@@ -361,6 +361,9 @@ def run_suite(context, binary_id, suite, *, test_filter=None, exact=False, env_o
     # Capture pure-test output so successful result lines cannot interleave
     # with test stdout. Existing GPUI/smoke diagnostics retain --nocapture.
     command = [suite["binary-path"], "--format", "pretty"] if verify_names else [suite["binary-path"], "--nocapture"]
+    if not verify_names and test_filter is None:
+        # Dots for passes; panics, failures and 60s hang warnings still print.
+        command += ["--format", "terse"]
     if threads is not None:
         command += ["--test-threads", str(threads)]
     if test_filter:

@@ -471,6 +471,27 @@ class RunnerTests(unittest.TestCase):
                 self.assertEqual(len(created), 1)
                 self.assertFalse(created[0].exists())
 
+    def test_only_whole_libtest_suites_use_the_terse_reporter(self):
+        # Smoke runs keep per-test lines, and name verification parses them.
+        with tempfile.TemporaryDirectory() as directory, patch.object(runner, "REPORTS", Path(directory)):
+            (runner.paths("ui") / "binaries.json").write_text(
+                json.dumps({"rust-build-meta": {"target-directory": directory}}))
+            suite = {"package-name": runner.UI, "binary-path": "ui", "cwd": directory,
+                     "testcases": {"smoke": {"ignored": False}}}
+            commands = []
+
+            def execute(name, command, **kwargs):
+                commands.append(command[1:])
+                (Path(directory) / f"{name}.log").write_text("test smoke ... ok\ntest result: ok. 1 passed; 0 failed;\n")
+                return 0
+
+            with patch.object(runner, "run", side_effect=execute):
+                runner.run_suite("ui", "suite", suite)
+                runner.run_suite("ui", "suite", suite, test_filter="smoke")
+                runner.run_suite("ui", "suite", suite, test_filter="smoke", verify_names=True)
+            self.assertEqual(commands, [["--nocapture", "--format", "terse"], ["--nocapture", "smoke"],
+                                        ["--format", "pretty", "smoke"]])
+
     def test_locked_ui_appdata_cannot_replace_the_suite_result(self):
         # A straggling child or antivirus can hold a file in the per-suite appdata.
         from types import SimpleNamespace
