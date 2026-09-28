@@ -3164,8 +3164,10 @@ fn collapsed_branch_popover_filter_spans_local_and_remote(cx: &mut gpui::TestApp
     let _visual_guard = crate::test_support::lock_visual_test();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
-    let (view, cx) = cx
-        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        window.activate_window();
+        GitCometView::new(store_for_view, events, None, window, cx)
+    });
 
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     state.repos[0].branches = Loadable::Ready(Arc::new(vec![Branch {
@@ -5261,6 +5263,7 @@ fn file_explorer_pins_and_marks_files_with_unsaved_editor_buffers(cx: &mut gpui:
                         text_fingerprint: 1,
                         saved_fingerprint: 2,
                         first_dirty_line: Some(0),
+                        disk: Default::default(),
                     },
                 );
                 pane.sync_unsaved_file_edits_rev(cx);
@@ -5438,6 +5441,7 @@ fn clicking_a_file_with_unsaved_edits_opens_the_editor(cx: &mut gpui::TestAppCon
                         text_fingerprint: 1,
                         saved_fingerprint: 2,
                         first_dirty_line: Some(0),
+                        disk: Default::default(),
                     },
                 );
                 pane.sync_unsaved_file_edits_rev(cx);

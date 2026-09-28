@@ -666,25 +666,28 @@ impl GitCometView {
                     }
                     return;
                 }
-                self.store.dispatch(Msg::StagePaths {
+                crate::view::status_actions::stage_or_unstage_paths(
+                    &self.store,
                     repo_id,
-                    paths: paths.into(),
-                });
+                    DiffArea::Unstaged,
+                    paths,
+                );
             }
             "unstage-all" => {
+                // An empty list unstages from the index, like the Unstage all
+                // button; the status list omits a staged rename's source path.
                 if let Some(repo_id) = self.active_repo_id()
                     && let Some(repo) = self.state.repos.iter().find(|r| r.id == repo_id)
-                {
-                    let paths: Vec<_> = repo
+                    && repo
                         .staged_status_entries()
-                        .map(|entries| entries.iter().map(|e| e.path.clone()).collect::<Vec<_>>())
-                        .unwrap_or_default();
-                    if !paths.is_empty() {
-                        self.store.dispatch(Msg::UnstagePaths {
-                            repo_id,
-                            paths: paths.into(),
-                        });
-                    }
+                        .is_some_and(|entries| !entries.is_empty())
+                {
+                    crate::view::status_actions::stage_or_unstage_paths(
+                        &self.store,
+                        repo_id,
+                        DiffArea::Staged,
+                        Vec::new(),
+                    );
                 }
             }
             "discard-all" => {
@@ -1334,10 +1337,11 @@ impl GitCometView {
                 // and an external edit to the same file could land first.
                 this.main_pane
                     .update(cx, |pane, cx| pane.flush_file_editor_buffer(cx));
-                // Capture the focused element before the platform blur() fires and clears it.
+                // Capture the focused element before our blur policy clears it.
                 // This is the restore target when opening the palette via a global hotkey while
                 // this window is in the background.
                 this.pre_palette_focus = window.focused(cx);
+                crate::window_focus::reset_on_deactivation(window, cx);
                 // A deactivation right after we asked for a move/resize grab is
                 // the compositor taking focus for the drag, not the user leaving
                 // the app. Remember it so the matching re-activation does not

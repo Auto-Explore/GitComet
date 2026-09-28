@@ -1837,8 +1837,10 @@ mod checkout_picker {
         repo_id: RepoId,
     ) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-        let (view, cx) =
-            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            window.activate_window();
+            GitCometView::new(store, events, None, window, cx)
+        });
 
         cx.update(|window, app| {
             crate::app::bind_text_input_keys_for_test(app);
@@ -3742,7 +3744,9 @@ fn rename_branch_prompt_existing_name_opens_collision_dialog(cx: &mut gpui::Test
     cx.simulate_keystrokes("escape");
     cx.run_until_parked();
     assert!(!cx.update(|_window, app| view.read(app).popover_host.read(app).is_open()));
-    assert!(store.snapshot().branch_exists_prompt.is_none());
+    wait_until("rename collision prompt cancellation", || {
+        store.snapshot().branch_exists_prompt.is_none()
+    });
 }
 
 #[gpui::test]
