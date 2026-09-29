@@ -238,3 +238,366 @@ fn a_partly_missing_solo_set_still_walks_its_live_refs() {
     );
     assert_eq!(mixed, vec!["on-feature".to_string(), "base".to_string()]);
 }
+
+fn uneven_first_parent_repo() -> tempfile::TempDir {
+    let dir = forked_repo();
+    run_git_at(
+        dir.path(),
+        &["commit", "--allow-empty", "-qm", "main-2"],
+        300,
+    );
+    run_git_at(
+        dir.path(),
+        &["commit", "--allow-empty", "-qm", "main-3"],
+        200,
+    );
+    // A merge must still expose only its first-parent edge and exclude the
+    // second parent's unique history unless that branch is also soloed.
+    run_git(dir.path(), &["checkout", "-qb", "side", "master~3"]);
+    run_git_at(
+        dir.path(),
+        &["commit", "--allow-empty", "-qm", "side-only"],
+        400,
+    );
+    run_git(dir.path(), &["checkout", "-q", "master"]);
+    run_git_at(
+        dir.path(),
+        &["merge", "--no-ff", "-qm", "merge-side", "side"],
+        500,
+    );
+    dir
+}
+
+fn first_parent_solos() -> HistorySoloSet {
+    HistorySoloSet::from_iter([
+        HistorySolo::local_branch("master"),
+        HistorySolo::local_branch("feature"),
+    ])
+}
+
+#[test]
+fn multi_tip_first_parent_solos_keep_children_before_parents_in_pages_and_index() {
+    let dir = uneven_first_parent_repo();
+    for (commit_graph, shallow) in [(false, false), (true, false), (true, true)] {
+        if commit_graph && !shallow {
+            run_git(dir.path(), &["commit-graph", "write", "--reachable"]);
+        }
+        if shallow {
+            // One branch stops above the shared base, while the other still
+            // reaches it. Stopping one chain must not hide the other's ancestry.
+            let boundary = git_stdout(dir.path(), &["rev-parse", "master~3"]);
+            std::fs::write(dir.path().join(".git/shallow"), format!("{boundary}\n")).unwrap();
+        }
+        let repo = GixBackend.open(dir.path()).unwrap();
+        let HistoryReadResult::Page { page, .. } = repo
+            .read_history(
+                HistoryMode::FirstParent,
+                None,
+                &first_parent_solos(),
+                &HistoryReadRequest::Page {
+                    limit: 100,
+                    cursor: None,
+                    snapshot: None,
+                },
+                &CancellationToken::new(),
+                &mut |_| {},
+            )
+            .unwrap()
+        else {
+            panic!("expected a page")
+        };
+        let mut expected = git_stdout(
+            dir.path(),
+            &["log", "--first-parent", "--format=%H", "master", "feature"],
+        )
+        .lines()
+        .map(str::to_owned)
+        .collect::<Vec<_>>();
+        expected.sort();
+        let ids = page
+            .commits
+            .iter()
+            .map(|commit| commit.id.as_ref().to_owned())
+            .collect::<Vec<_>>();
+        let mut actual = ids.clone();
+        actual.sort();
+        assert_eq!(
+            actual, expected,
+            "commit_graph={commit_graph}, shallow={shallow}"
+        );
+        for (row, commit) in page.commits.iter().enumerate() {
+            assert!(
+                commit.parent_ids.len() <= 1,
+                "only the first-parent edge is displayed"
+            );
+            for parent in &commit.parent_ids {
+                if let Some(parent_row) = ids.iter().position(|id| id == parent.as_ref()) {
+                    assert!(
+                        row < parent_row,
+                        "{} precedes its child {} (commit_graph={commit_graph}, shallow={shallow})",
+                        parent,
+                        commit.summary
+                    );
+                }
+            }
+        }
+        let index = repo
+            .build_history_index(
+                HistoryMode::FirstParent,
+                None,
+                &first_parent_solos(),
+                &CancellationToken::new(),
+                &mut |_| {},
+            )
+            .unwrap()
+            .unwrap();
+        let range = repo
+            .read_history_range(&index, 0..index.len(), &CancellationToken::new())
+            .unwrap();
+        assert_eq!(range.commits, page.commits);
+    }
+}
+
+#[test]
+fn multi_tip_first_parent_solos_resume_all_branches_after_reopening() {
+    let dir = uneven_first_parent_repo();
+    let solo = first_parent_solos();
+    let repo = GixBackend.open(dir.path()).unwrap();
+    let expected = summaries(repo.as_ref(), HistoryMode::FirstParent, &solo);
+    for legacy_hint in [false, true] {
+        let mut cursor = None;
+        let mut snapshot = None;
+        let mut actual = Vec::new();
+        for _ in 0..=expected.len() {
+            // Reopening loses the in-memory walk token on every page.
+            let repo = GixBackend.open(dir.path()).unwrap();
+            let HistoryReadResult::Page {
+                page,
+                snapshot: next_snapshot,
+            } = repo
+                .read_history(
+                    HistoryMode::FirstParent,
+                    None,
+                    &solo,
+                    &HistoryReadRequest::Page {
+                        limit: 1,
+                        cursor,
+                        snapshot,
+                    },
+                    &CancellationToken::new(),
+                    &mut |_| {},
+                )
+                .unwrap()
+            else {
+                panic!("expected a page")
+            };
+            actual.extend(page.commits.iter().map(|commit| commit.summary.to_string()));
+            cursor = page.next_cursor.clone();
+            let Some(next) = cursor.as_mut() else { break };
+            assert!(
+                next.resume_from.is_none(),
+                "multi-tip walks cannot resume from one parent"
+            );
+            if legacy_hint {
+                next.resume_from = page.commits.last().unwrap().parent_ids.first().cloned();
+            }
+            snapshot = next_snapshot;
+        }
+        assert_eq!(actual, expected, "legacy_hint={legacy_hint}");
+    }
+}
+
+#[test]
+fn remote_solos_follow_fetch_mappings_and_refresh_them_on_an_open_handle() {
+    let dir = forked_repo();
+    run_git(dir.path(), &["remote", "add", "origin", "."]);
+    run_git(
+        dir.path(),
+        &["update-ref", "refs/remotes/origin/feature", "master"],
+    );
+    run_git(
+        dir.path(),
+        &["update-ref", "refs/remotes/custom/review", "feature"],
+    );
+    let repo = GixBackend.open(dir.path()).unwrap();
+    run_git(
+        dir.path(),
+        &[
+            "config",
+            "remote.origin.fetch",
+            "+refs/heads/feature:refs/remotes/custom/review",
+        ],
+    );
+    assert!(
+        repo.list_remote_branches()
+            .unwrap()
+            .iter()
+            .any(|branch| branch.remote == "origin" && branch.name == "feature")
+    );
+    assert_remote_solos(repo.as_ref(), &["on-feature", "base"]);
+    run_git(
+        dir.path(),
+        &[
+            "config",
+            "--add",
+            "remote.origin.fetch",
+            "^refs/heads/feature",
+        ],
+    );
+    assert_remote_solos(repo.as_ref(), &[]);
+    run_git(dir.path(), &["remote", "remove", "origin"]);
+    assert_remote_solos(repo.as_ref(), &[]);
+}
+
+#[test]
+fn whole_remote_solo_includes_topic_head_but_skips_the_head_alias() {
+    let dir = forked_repo();
+    run_git(dir.path(), &["remote", "add", "origin", "."]);
+    run_git(
+        dir.path(),
+        &["update-ref", "refs/remotes/origin/topic/HEAD", "feature"],
+    );
+    // Point the alias outside the fetched namespace so including it is visible.
+    run_git(
+        dir.path(),
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/heads/master",
+        ],
+    );
+    let repo = GixBackend.open(dir.path()).unwrap();
+    assert_eq!(
+        summaries(
+            repo.as_ref(),
+            HistoryMode::AllBranches,
+            &HistorySoloSet::from_iter([HistorySolo::remote("origin")])
+        ),
+        ["on-feature", "base"]
+    );
+}
+
+fn assert_remote_solos(repo: &dyn GitRepository, expected: &[&str]) {
+    for target in [
+        HistorySolo::remote_branch("origin", "feature"),
+        HistorySolo::remote("origin"),
+    ] {
+        assert_eq!(
+            summaries(
+                repo,
+                HistoryMode::AllBranches,
+                &HistorySoloSet::from_iter([target])
+            ),
+            expected,
+        );
+    }
+}
+
+#[test]
+fn remote_solos_ignore_unrelated_and_excluded_dangling_refs() {
+    let dir = forked_repo();
+    run_git(dir.path(), &["remote", "add", "origin", "."]);
+    run_git(dir.path(), &["remote", "add", "other", "."]);
+    run_git(
+        dir.path(),
+        &["update-ref", "refs/remotes/origin/feature", "feature"],
+    );
+    run_git(
+        dir.path(),
+        &[
+            "config",
+            "--add",
+            "remote.origin.fetch",
+            "^refs/heads/excluded",
+        ],
+    );
+    // Test each kind independently: unrelated aliases, the selected remote's
+    // own HEAD alias, and branches excluded by a negative fetch refspec.
+    for dangling in [
+        "refs/remotes/other/HEAD",
+        "refs/remotes/origin/HEAD",
+        "refs/remotes/origin/excluded",
+    ] {
+        run_git(
+            dir.path(),
+            &["symbolic-ref", dangling, "refs/remotes/other/deleted"],
+        );
+        let repo = GixBackend.open(dir.path()).unwrap();
+        assert_remote_solos(repo.as_ref(), &["on-feature", "base"]);
+        let branches = repo.list_remote_branches().unwrap();
+        assert_eq!(branches.len(), 1);
+        assert_eq!(
+            (&*branches[0].remote, &*branches[0].name),
+            ("origin", "feature")
+        );
+        run_git(dir.path(), &["symbolic-ref", "--delete", dangling]);
+    }
+}
+
+#[test]
+fn remote_solos_include_exact_and_wildcard_fetch_destinations_outside_remotes() {
+    for (refspec, destination, excluded) in [
+        (
+            "+refs/heads/feature:refs/custom/review",
+            "refs/custom/review",
+            "refs/custom/master",
+        ),
+        (
+            "+refs/heads/*:refs/custom/*",
+            "refs/custom/feature",
+            "refs/custom/master",
+        ),
+        (
+            "+refs/heads/*:refs/heads/fetched/*",
+            "refs/heads/fetched/feature",
+            "refs/heads/fetched/master",
+        ),
+    ] {
+        let dir = forked_repo();
+        run_git(dir.path(), &["remote", "add", "origin", "."]);
+        run_git(dir.path(), &["config", "remote.origin.fetch", refspec]);
+        run_git(
+            dir.path(),
+            &[
+                "config",
+                "--add",
+                "remote.origin.fetch",
+                "^refs/heads/master",
+            ],
+        );
+        run_git(dir.path(), &["update-ref", destination, "feature"]);
+        run_git(dir.path(), &["update-ref", excluded, "master"]);
+        // A fetched tag and an unmapped conventional tracking ref must not
+        // contribute the other branch's unique history.
+        run_git(
+            dir.path(),
+            &["update-ref", "refs/remotes/origin/stale", "master"],
+        );
+        run_git(
+            dir.path(),
+            &[
+                "config",
+                "--add",
+                "remote.origin.fetch",
+                "+refs/tags/release:refs/tags/fetched-release",
+            ],
+        );
+        run_git(
+            dir.path(),
+            &["update-ref", "refs/tags/fetched-release", "master"],
+        );
+        for packed in [false, true] {
+            if packed {
+                run_git(dir.path(), &["pack-refs", "--all"]);
+            }
+            let repo = GixBackend.open(dir.path()).unwrap();
+            assert_remote_solos(repo.as_ref(), &["on-feature", "base"]);
+            let branches = repo.list_remote_branches().unwrap();
+            assert_eq!(branches.len(), 1, "{refspec}, packed={packed}");
+            assert_eq!(
+                (&*branches[0].remote, &*branches[0].name),
+                ("origin", "feature")
+            );
+        }
+    }
+}

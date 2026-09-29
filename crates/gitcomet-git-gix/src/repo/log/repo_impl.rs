@@ -172,19 +172,19 @@ impl GixRepo {
         if cache.entries.len() >= super::LOG_PAGED_WALK_CACHE_LIMIT {
             cache.entries.remove(0);
         }
-        // Date-order walks retain in-degree state proportional to history size.
-        if state.walk.is_date_order() {
+        // Topological walks retain state proportional to history size.
+        if state.walk.is_topological() {
             while cache
                 .entries
                 .iter()
-                .filter(|entry| entry.state.walk.is_date_order())
+                .filter(|entry| entry.state.walk.is_topological())
                 .count()
                 >= super::LOG_PAGED_TOPO_WALK_CACHE_LIMIT
             {
                 let Some(oldest) = cache
                     .entries
                     .iter()
-                    .position(|entry| entry.state.walk.is_date_order())
+                    .position(|entry| entry.state.walk.is_topological())
                 else {
                     break;
                 };
@@ -478,14 +478,12 @@ impl GixRepo {
             .and_then(|token| self.take_log_paged_walk(token, mode, &tips, shallow, author));
 
         // Tokens go stale on cache eviction or a change of tips, and then the
-        // walk has to be rebuilt. A first-parent cursor carries `resume_from`,
-        // which names the next commit outright, so that walk restarts there;
-        // anything else restarts at the tips and skips forward to `last_seen`.
-        // Only first-parent walks may read it: on any other mode the commit it
-        // names is one of many at that depth, and starting there would drop
-        // every branch beside it.
+        // walk has to be rebuilt. Only a single-tip first-parent walk can
+        // restart at `resume_from`: every other walk must restart at all tips
+        // and skip through `last_seen` so it does not lose parallel branches.
+        let single_chain = mode == HistoryMode::FirstParent && tips.len() == 1;
         let resume_tip = cursor
-            .filter(|_| mode == HistoryMode::FirstParent)
+            .filter(|_| single_chain)
             .and_then(|cursor| cursor.resume_from.as_ref())
             .and_then(object_id_from_commit_id);
         let (mut walk_state, mut cursor_gate) = match (cached_walk_state, resume_tip) {
@@ -543,7 +541,7 @@ impl GixRepo {
             commits,
             next_cursor,
         };
-        if mode == HistoryMode::FirstParent {
+        if single_chain {
             // A second way back into the history, for when the token is gone.
             apply_first_parent_resume_hint(&mut page);
         }
@@ -643,6 +641,14 @@ impl GixRepo {
         cancellation: Option<&CancellationToken>,
     ) -> Result<Arc<[gix::ObjectId]>> {
         if !solo.is_empty() {
+            if solo
+                .iter()
+                .any(|target| !matches!(target, HistorySolo::LocalBranch { .. }))
+            {
+                // Remote resolution uses fetch refspecs, which may have been
+                // changed by the CLI since this handle was opened.
+                return solo_tips(&self.reopen_repo()?, solo, cancellation);
+            }
             return solo_tips(repo, solo, cancellation);
         }
         if mode == HistoryMode::AllBranches {
@@ -1132,67 +1138,71 @@ pub(super) fn solo_tips(
     solo: &HistorySoloSet,
     cancellation: Option<&CancellationToken>,
 ) -> Result<Arc<[gix::ObjectId]>> {
-    let mut tips = Vec::new();
-    let mut seen = FxHashSet::default();
+    let mut tips = FxHashSet::default();
     for target in solo.iter() {
         if let Some(cancellation) = cancellation {
             cancellation.check_cancelled()?;
         }
-        append_solo_target_tips(repo, target, cancellation, &mut tips, &mut seen)?;
+        for reference in solo_references(repo, target, cancellation)? {
+            if let Some(cancellation) = cancellation {
+                cancellation.check_cancelled()?;
+            }
+            if let Some(id) = reference_commit_id(reference)? {
+                tips.insert(id);
+            }
+        }
     }
+    let mut tips: Vec<_> = tips.into_iter().collect();
     tips.sort_unstable();
     Ok(Arc::from(tips))
 }
 
-fn append_solo_target_tips(
-    repo: &gix::Repository,
+fn solo_references<'repo>(
+    repo: &'repo gix::Repository,
     solo: &HistorySolo,
     cancellation: Option<&CancellationToken>,
-    tips: &mut Vec<gix::ObjectId>,
-    seen: &mut FxHashSet<gix::ObjectId>,
-) -> Result<()> {
-    match solo {
-        HistorySolo::LocalBranch { .. } | HistorySolo::RemoteBranch { .. } => {
-            let name = solo
-                .ref_name()
-                .expect("a single-ref solo always names one ref");
-            let reference = repo.try_find_reference(name.as_str()).map_err(|e| {
-                Error::new(ErrorKind::Backend(format!("gix try_find_reference: {e}")))
-            })?;
-            if let Some(reference) = reference
-                && let Some(id) = reference_commit_id(reference)?
-                && seen.insert(id)
-            {
-                tips.push(id);
+) -> Result<Vec<gix::Reference<'repo>>> {
+    let names = match solo {
+        HistorySolo::LocalBranch { name } => vec![format!("refs/heads/{name}")],
+        HistorySolo::RemoteBranch { remote, branch } => {
+            if repo.try_find_remote(remote.as_bytes().as_bstr()).is_none() {
+                return Ok(Vec::new());
             }
+            let upstream = gitcomet_core::domain::Upstream {
+                remote: remote.to_string(),
+                branch: branch.to_string(),
+            };
+            super::super::remotes::tracking_refs_for_remote_branch(repo, &upstream)?
         }
         HistorySolo::Remote { name } => {
-            let prefix = format!("refs/remotes/{name}/");
-            let refs = repo
-                .references()
-                .map_err(|e| Error::new(ErrorKind::Backend(format!("gix references: {e}"))))?;
-            let iter = refs.prefixed(prefix.as_str()).map_err(|e| {
-                Error::new(ErrorKind::Backend(format!("gix references(prefixed): {e}")))
-            })?;
-            for reference in iter {
-                if let Some(cancellation) = cancellation {
-                    cancellation.check_cancelled()?;
-                }
-                let reference = reference
-                    .map_err(|e| Error::new(ErrorKind::Backend(format!("gix ref iter: {e}"))))?;
-                // `origin/HEAD` is a symbolic alias for a branch already in this
-                // prefix; following it would only duplicate that tip.
-                if reference.name().as_bstr().ends_with(b"/HEAD") {
-                    continue;
-                }
-                let Some(id) = reference_commit_id(reference)? else {
-                    continue;
-                };
-                if seen.insert(id) {
-                    tips.push(id);
-                }
-            }
+            let Some(remote) = repo
+                .try_find_remote(name.as_bytes().as_bstr())
+                .transpose()
+                .map_err(|e| {
+                    Error::new(ErrorKind::Backend(format!("gix find_remote {name}: {e}")))
+                })?
+            else {
+                return Ok(Vec::new());
+            };
+            return Ok(
+                super::super::remotes::remote_branch_refs(repo, &[remote], cancellation)?
+                    .into_iter()
+                    .map(|branch| branch.reference)
+                    .collect(),
+            );
+        }
+    };
+    let mut references = Vec::with_capacity(names.len());
+    for name in names {
+        if let Some(cancellation) = cancellation {
+            cancellation.check_cancelled()?;
+        }
+        if let Some(reference) = repo
+            .try_find_reference(name.as_str())
+            .map_err(|e| Error::new(ErrorKind::Backend(format!("gix try_find_reference: {e}"))))?
+        {
+            references.push(reference);
         }
     }
-    Ok(())
+    Ok(references)
 }

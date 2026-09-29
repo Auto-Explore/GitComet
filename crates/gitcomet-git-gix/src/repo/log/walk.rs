@@ -184,10 +184,18 @@ pub(crate) fn new_log_paged_walk(
     let tips: Vec<gix::ObjectId> = tips.into_iter().collect();
     let filter = log_paged_walk_filter(repo, shallow);
     let walk_cancellation = LogWalkCancellation::new(cancellation);
+    let multi_tip_first_parent = mode == HistoryMode::FirstParent && tips.len() > 1;
 
-    // The topo walk reports all parents in first-parent mode and cannot cross a
-    // shallow boundary whose missing parents are resolved during its setup.
-    let walk = if mode == HistoryMode::FirstParent || shallow.is_shallow() {
+    // A single first-parent chain is already topological. Multiple tips need
+    // in-degree ordering even in first-parent mode: a breadth-first queue can
+    // otherwise emit a shared ancestor before a longer branch reaches it.
+    let walk = if shallow.is_shallow() && multi_tip_first_parent {
+        if let Some(chunks) = chunks.as_mut() {
+            chunks.ordering_started();
+        }
+        new_first_parent_topological_fallback(repo, &tips, shallow, cancellation)?
+    } else if (mode == HistoryMode::FirstParent && !multi_tip_first_parent) || shallow.is_shallow()
+    {
         new_commit_time_walk(repo, &tips, parents, filter)?
     } else {
         if let Some(cancellation) = cancellation {
@@ -220,15 +228,23 @@ pub(crate) fn new_log_paged_walk(
                 if let Some(cancellation) = cancellation {
                     cancellation.check_cancelled()?;
                 }
-                super::LogPagedWalk::DateOrder(walk)
+                super::LogPagedWalk::DateOrder {
+                    walk,
+                    first_parent: mode == HistoryMode::FirstParent,
+                }
             }
-            // Fall back lazily when a missing ancestor prevents the in-degree pass.
+            // Missing ancestors can prevent gix's in-degree pass. Multi-tip
+            // first-parent walks must preserve topology in the fallback too.
             Err(error) if topo_build_error_is_missing_object(&error) => {
                 if let Some(cancellation) = cancellation {
                     cancellation.check_cancelled()?;
                 }
-                let filter = log_paged_walk_filter(repo, shallow);
-                new_commit_time_walk(repo, &tips, parents, filter)?
+                if multi_tip_first_parent {
+                    new_first_parent_topological_fallback(repo, &tips, shallow, cancellation)?
+                } else {
+                    let filter = log_paged_walk_filter(repo, shallow);
+                    new_commit_time_walk(repo, &tips, parents, filter)?
+                }
             }
             Err(error) => {
                 if let Some(cancellation) = cancellation {
@@ -245,6 +261,82 @@ pub(crate) fn new_log_paged_walk(
         walk,
         cancellation: walk_cancellation,
     })
+}
+
+/// gix's topo setup cannot resolve missing parents at shallow boundaries (or
+/// missing secondary parents of first-parent merges). Gather the first-parent
+/// chains independently, then release each parent only after all its children.
+fn new_first_parent_topological_fallback(
+    repo: &gix::ThreadSafeRepository,
+    tips: &[gix::ObjectId],
+    shallow: &super::ShallowSnapshot,
+    cancellation: Option<&CancellationToken>,
+) -> Result<super::LogPagedWalk> {
+    let mut commits = FxHashMap::default();
+    let mut discovered = Vec::new();
+    for &tip in tips {
+        if let Some(cancellation) = cancellation {
+            cancellation.check_cancelled()?;
+        }
+        let walk = new_commit_time_walk(
+            repo,
+            &[tip],
+            gix::traverse::commit::Parents::First,
+            log_paged_walk_filter(repo, shallow),
+        )?;
+        for info in walk {
+            if let Some(cancellation) = cancellation {
+                cancellation.check_cancelled()?;
+            }
+            let mut info =
+                info.map_err(|e| Error::new(ErrorKind::Backend(format!("gix walk: {e}"))))?;
+            if commits.contains_key(&info.id) {
+                break;
+            }
+            let boundary = shallow.0.binary_search(&info.id).is_ok();
+            if boundary {
+                info.parent_ids.clear();
+            }
+            discovered.push(info.id);
+            commits.insert(info.id, info);
+            if boundary {
+                break;
+            }
+        }
+    }
+    let mut children: FxHashMap<gix::ObjectId, usize> = FxHashMap::default();
+    for info in commits.values() {
+        if let Some(cancellation) = cancellation {
+            cancellation.check_cancelled()?;
+        }
+        for parent in &info.parent_ids {
+            *children.entry(*parent).or_default() += 1;
+        }
+    }
+    let mut ready: std::collections::VecDeque<_> = discovered
+        .into_iter()
+        .filter(|id| !children.contains_key(id))
+        .collect();
+    let mut ordered = Vec::with_capacity(commits.len());
+    while let Some(id) = ready.pop_front() {
+        if let Some(cancellation) = cancellation {
+            cancellation.check_cancelled()?;
+        }
+        let Some(info) = commits.remove(&id) else {
+            continue;
+        };
+        for parent in &info.parent_ids {
+            let count = children.get_mut(parent).expect("counted first-parent edge");
+            *count -= 1;
+            if *count == 0 {
+                ready.push_back(*parent);
+            }
+        }
+        ordered.push(info);
+    }
+    Ok(super::LogPagedWalk::PreorderedFirstParent(
+        ordered.into_iter(),
+    ))
 }
 
 pub(crate) fn topo_build_error_is_missing_object(error: &gix::Exn) -> bool {

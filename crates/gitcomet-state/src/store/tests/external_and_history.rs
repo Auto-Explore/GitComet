@@ -4562,7 +4562,7 @@ fn a_failed_branch_load_leaves_the_solo_alone() {
 
 /// The bug this guards: a repository finishing its startup loads dropped the
 /// user's solo on its own. Only the list that governs a target may retire it,
-/// and only when that list is loaded and non-empty.
+/// and only after that list has loaded successfully.
 #[test]
 fn other_ref_lists_loading_never_clear_a_solo() {
     let mut repos: FxHashMap<RepoId, Arc<dyn GitRepository>> = FxHashMap::default();
@@ -4598,10 +4598,9 @@ fn other_ref_lists_loading_never_clear_a_solo() {
     assert_eq!(state.repos[0].history_state.history_solo, solo);
 }
 
-/// An empty branch list is a repository that has not finished loading, not one
-/// whose branches were all deleted.
+/// An empty successful reply confirms absence just like a non-empty reply.
 #[test]
-fn an_empty_branch_list_never_clears_a_solo() {
+fn an_empty_loaded_branch_list_clears_a_solo() {
     let mut repos: FxHashMap<RepoId, Arc<dyn GitRepository>> = FxHashMap::default();
     let id_alloc = AtomicU64::new(1);
     let mut state = repo_state_for_solo_tests();
@@ -4609,7 +4608,7 @@ fn an_empty_branch_list_never_clears_a_solo() {
         HistorySoloSet::from_iter([gitcomet_core::domain::HistorySolo::local_branch("feature")]);
     state.repos[0].history_state.history_solo = solo.clone();
 
-    reduce(
+    let effects = reduce(
         &mut repos,
         &id_alloc,
         &mut state,
@@ -4619,7 +4618,178 @@ fn an_empty_branch_list_never_clears_a_solo() {
         }),
     );
 
-    assert_eq!(state.repos[0].history_state.history_solo, solo);
+    assert!(state.repos[0].history_state.history_solo.is_empty());
+    assert!(effects.iter().any(|effect| matches!(
+        effect, Effect::PersistRepoHistorySolo { solo, .. } if solo.is_empty()
+    )));
+}
+
+#[test]
+fn deleting_the_last_remote_or_tracking_branch_retires_and_persists_its_solo() {
+    use crate::msg::InternalMsg;
+    use gitcomet_core::domain::{HistorySolo, Remote, RemoteBranch};
+
+    for remote_branch in [false, true] {
+        let mut repos = FxHashMap::default();
+        let id_alloc = AtomicU64::new(1);
+        let mut state = repo_state_for_solo_tests();
+        let solo = HistorySoloSet::from_iter([if remote_branch {
+            HistorySolo::remote_branch("origin", "feature")
+        } else {
+            HistorySolo::remote("origin")
+        }]);
+        state.repos[0].history_state.history_solo = solo.clone();
+        state.repos[0].remotes = Loadable::Loading;
+        state.repos[0].remote_branches = Loadable::Loading;
+
+        // Startup loads for other lists cannot confirm this target is absent.
+        reduce(
+            &mut repos,
+            &id_alloc,
+            &mut state,
+            Msg::Internal(InternalMsg::BranchesLoaded {
+                repo_id: RepoId(1),
+                result: Ok(Vec::new()),
+            }),
+        );
+        assert_eq!(state.repos[0].history_state.history_solo, solo);
+
+        let error = gitcomet_core::error::Error::new(gitcomet_core::error::ErrorKind::Backend(
+            "load failed".into(),
+        ));
+        let failed = if remote_branch {
+            InternalMsg::RemoteBranchesLoaded {
+                repo_id: RepoId(1),
+                result: Err(error),
+            }
+        } else {
+            InternalMsg::RemotesLoaded {
+                repo_id: RepoId(1),
+                result: Err(error),
+            }
+        };
+        reduce(&mut repos, &id_alloc, &mut state, Msg::Internal(failed));
+        assert_eq!(state.repos[0].history_state.history_solo, solo);
+
+        let loaded = |present| {
+            Msg::Internal(if remote_branch {
+                InternalMsg::RemoteBranchesLoaded {
+                    repo_id: RepoId(1),
+                    result: Ok(if present {
+                        vec![RemoteBranch {
+                            remote: "origin".into(),
+                            name: "feature".into(),
+                            target: CommitId("a".repeat(40).into()),
+                        }]
+                    } else {
+                        Vec::new()
+                    }),
+                }
+            } else {
+                InternalMsg::RemotesLoaded {
+                    repo_id: RepoId(1),
+                    result: Ok(if present {
+                        vec![Remote {
+                            name: "origin".into(),
+                            url: None,
+                        }]
+                    } else {
+                        Vec::new()
+                    }),
+                }
+            })
+        };
+        reduce(&mut repos, &id_alloc, &mut state, loaded(true));
+        assert_eq!(state.repos[0].history_state.history_solo, solo);
+        let effects = reduce(&mut repos, &id_alloc, &mut state, loaded(false));
+        assert!(state.repos[0].history_state.history_solo.is_empty());
+        assert!(effects.iter().any(|effect| matches!(
+            effect, Effect::PersistRepoHistorySolo { solo, .. } if solo.is_empty()
+        )));
+        assert!(effects.iter().any(|effect| matches!(
+            effect, Effect::LoadLog { solo, cursor: None, .. } if solo.is_empty()
+        )));
+    }
+}
+
+#[test]
+fn external_remote_removal_refreshes_remotes_and_retires_the_whole_remote_solo() {
+    use crate::msg::{InternalMsg, RepoExternalChange};
+    use gitcomet_core::domain::{HistorySolo, Remote};
+
+    for change in [
+        RepoExternalChange::GitState,
+        RepoExternalChange {
+            verification_context: true,
+            ..Default::default()
+        },
+    ] {
+        let mut repos = FxHashMap::default();
+        let id_alloc = AtomicU64::new(1);
+        let mut state = repo_state_for_solo_tests();
+        let solo = HistorySoloSet::from_iter([HistorySolo::remote("origin")]);
+        let remotes = vec![Remote {
+            name: "origin".into(),
+            url: None,
+        }];
+        state.repos[0].history_state.history_solo = solo.clone();
+        state.repos[0].set_remotes(Loadable::Ready(remotes.clone()));
+        let changed = || Msg::RepoExternallyChanged {
+            repo_id: RepoId(1),
+            change,
+        };
+        let remote_loads = |effects: &[Effect]| {
+            effects
+                .iter()
+                .filter(|effect| matches!(effect, Effect::LoadRemotes { repo_id: RepoId(1) }))
+                .count()
+        };
+
+        let effects = reduce(&mut repos, &id_alloc, &mut state, changed());
+        assert_eq!(
+            remote_loads(&effects),
+            1,
+            "{change:?}: must revalidate configured remotes"
+        );
+        assert_eq!(state.repos[0].history_state.history_solo, solo);
+        let effects = reduce(&mut repos, &id_alloc, &mut state, changed());
+        assert_eq!(
+            remote_loads(&effects),
+            0,
+            "coalesce overlapping watcher events"
+        );
+
+        // A result captured before removal keeps the solo and replays the
+        // queued refresh. The final empty result retires it without a reload.
+        let effects = reduce(
+            &mut repos,
+            &id_alloc,
+            &mut state,
+            Msg::Internal(InternalMsg::RemotesLoaded {
+                repo_id: RepoId(1),
+                result: Ok(remotes),
+            }),
+        );
+        assert_eq!(remote_loads(&effects), 1);
+        assert_eq!(state.repos[0].history_state.history_solo, solo);
+        let effects = reduce(
+            &mut repos,
+            &id_alloc,
+            &mut state,
+            Msg::Internal(InternalMsg::RemotesLoaded {
+                repo_id: RepoId(1),
+                result: Ok(Vec::new()),
+            }),
+        );
+        assert_eq!(remote_loads(&effects), 0);
+        assert!(state.repos[0].history_state.history_solo.is_empty());
+        assert!(effects.iter().any(|effect| matches!(
+            effect, Effect::PersistRepoHistorySolo { solo, .. } if solo.is_empty()
+        )));
+        assert!(effects.iter().any(|effect| matches!(
+            effect, Effect::LoadLog { solo, cursor: None, .. } if solo.is_empty()
+        )));
+    }
 }
 
 /// An open repo showing `a.txt` from the working tree, with the initial

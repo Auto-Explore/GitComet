@@ -214,12 +214,19 @@ type LogPagedWalkFilter = Box<dyn FnMut(&gix::oid) -> bool + Send>;
 
 enum LogPagedWalk {
     CommitTime(gix::traverse::commit::Simple<gix::OdbHandleArc, LogPagedWalkFilter>),
-    DateOrder(gix::traverse::commit::Topo<log::CancellableLogWalkFind, LogPagedWalkFilter>),
+    DateOrder {
+        walk: gix::traverse::commit::Topo<log::CancellableLogWalkFind, LogPagedWalkFilter>,
+        first_parent: bool,
+    },
+    PreorderedFirstParent(std::vec::IntoIter<gix::traverse::commit::Info>),
 }
 
 impl LogPagedWalk {
-    fn is_date_order(&self) -> bool {
-        matches!(self, Self::DateOrder(_))
+    fn is_topological(&self) -> bool {
+        matches!(
+            self,
+            Self::DateOrder { .. } | Self::PreorderedFirstParent(_)
+        )
     }
 }
 
@@ -232,7 +239,18 @@ impl Iterator for LogPagedWalk {
     fn next(&mut self) -> Option<Self::Item> {
         match self {
             Self::CommitTime(walk) => walk.next().map(|info| info.map_err(Into::into)),
-            Self::DateOrder(walk) => walk.next().map(|info| info.map_err(Into::into)),
+            Self::DateOrder { walk, first_parent } => walk.next().map(|info| {
+                info.map(|mut info| {
+                    // gix follows first parents but still reports every parent.
+                    // Pages and the index must describe the edges we walked.
+                    if *first_parent {
+                        info.parent_ids.truncate(1);
+                    }
+                    info
+                })
+                .map_err(Into::into)
+            }),
+            Self::PreorderedFirstParent(walk) => walk.next().map(Ok),
         }
     }
 }

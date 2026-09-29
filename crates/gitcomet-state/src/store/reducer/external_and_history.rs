@@ -242,6 +242,17 @@ pub(super) fn repo_externally_changed(
 
     effects.extend(file_browser_effect);
 
+    // Remote removal and configuration edits can leave every tracking ref
+    // unchanged. Refresh the configured names too, so whole-remote solos can
+    // be retired when the completed list confirms their remote is gone.
+    if (change.git_state || change.verification_context)
+        && repo_state
+            .loads_in_flight
+            .request(RepoLoadsInFlight::REMOTES)
+    {
+        effects.push(Effect::LoadRemotes { repo_id });
+    }
+
     // Tag reloads are driven by the `tags` flag alone, independent of
     // `git_state`, so any change that sets `tags` refreshes them regardless of
     // which other lanes the event touched.
@@ -459,9 +470,9 @@ pub(super) enum SoloRefList {
 ///
 /// - the list that just loaded is the one that governs the target, so a remote
 ///   list arriving says nothing about a local branch; and
-/// - that list is `Ready` and non-empty. A list still loading, one that failed,
-///   or one momentarily empty during a repository's startup would otherwise
-///   read as "every ref was deleted" and silently drop the whole solo.
+/// - that list is `Ready` after its load completed successfully. An empty
+///   result confirms deletion too; startup uncertainty and failed loads are
+///   represented by the other `Loadable` states.
 pub(super) fn clear_missing_history_solo(
     state: &mut AppState,
     repo_id: crate::model::RepoId,
@@ -476,28 +487,22 @@ pub(super) fn clear_missing_history_solo(
     if solo.is_empty() {
         return Vec::new();
     }
-    /// `Some(list)` only when it is loaded and has entries; see above.
-    fn conclusive<T>(list: &Loadable<std::sync::Arc<Vec<T>>>) -> Option<&[T]> {
-        list.ready()
-            .map(|list| list.as_slice())
-            .filter(|list| !list.is_empty())
-    }
     let kept = solo.retaining(|target| match (target, loaded) {
         (HistorySolo::LocalBranch { name }, SoloRefList::LocalBranches) => {
-            match conclusive(&repo.branches) {
+            match repo.branches.ready() {
                 Some(branches) => branches.iter().any(|branch| branch.name == name.as_ref()),
                 None => true,
             }
         }
         (HistorySolo::RemoteBranch { remote, branch }, SoloRefList::RemoteBranches) => {
-            match conclusive(&repo.remote_branches) {
+            match repo.remote_branches.ready() {
                 Some(branches) => branches.iter().any(|candidate| {
                     candidate.remote == remote.as_ref() && candidate.name == branch.as_ref()
                 }),
                 None => true,
             }
         }
-        (HistorySolo::Remote { name }, SoloRefList::Remotes) => match conclusive(&repo.remotes) {
+        (HistorySolo::Remote { name }, SoloRefList::Remotes) => match repo.remotes.ready() {
             Some(remotes) => remotes.iter().any(|remote| remote.name == name.as_ref()),
             None => true,
         },

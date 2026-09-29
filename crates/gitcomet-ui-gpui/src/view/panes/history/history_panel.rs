@@ -463,9 +463,8 @@ impl HistoryView {
                 .to_string()
             })
             .into();
-        // A soloed walk shows one ref's commits and nothing else, which is
-        // drastic enough that the header has to say so rather than leave the
-        // mode name explaining a graph it no longer describes.
+        // Keep the solo visible in both the label and the selector's persistent
+        // highlight, including compact layouts that only show the chevron.
         let solo_label: Option<String> = self
             .active_repo()
             .and_then(|r| r.history_state.history_solo.label());
@@ -651,9 +650,16 @@ impl HistoryView {
                     .control_interaction(
                         InteractionStyle::header(theme).disabled_opacity(0.6),
                         InteractionState::default()
+                            .selected(
+                                solo_label.is_some(),
+                                theme.colors.interaction.selected_background,
+                            )
                             .open(scope_active)
                             .disabled(scope_repo_id.is_none()),
                     )
+                    .when(solo_label.is_some(), |d| {
+                        d.text_color(theme.colors.accent.foreground)
+                    })
                     .when(scope_label_visible, |d| {
                         d.child(
                             div()

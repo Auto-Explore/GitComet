@@ -118,6 +118,94 @@ pub(super) fn tracking_refs_for_remote_branch(
     Ok(tracking_refs)
 }
 
+pub(super) struct RemoteBranchRef<'repo> {
+    pub(super) remote: String,
+    pub(super) name: String,
+    pub(super) reference: gix::Reference<'repo>,
+}
+
+/// Match names before resolving targets: an unrelated or excluded dangling ref
+/// must not fail a remote's history or branch list. Fetch destinations can live
+/// anywhere under refs/, and negative refspecs apply to the mapped source names.
+pub(super) fn remote_branch_refs<'repo>(
+    repo: &'repo gix::Repository,
+    remotes: &[gix::Remote<'repo>],
+    cancellation: Option<&CancellationToken>,
+) -> Result<Vec<RemoteBranchRef<'repo>>> {
+    if remotes.is_empty() {
+        return Ok(Vec::new());
+    }
+    let refs = repo
+        .references()
+        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix references: {e}"))))?;
+    let iter = refs
+        .all()
+        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix references(all): {e}"))))?;
+    let mut references = Vec::with_capacity(iter.size_hint().0);
+    for reference in iter {
+        if let Some(cancellation) = cancellation {
+            cancellation.check_cancelled()?;
+        }
+        references.push(
+            reference.map_err(|e| Error::new(ErrorKind::Backend(format!("gix ref iter: {e}"))))?,
+        );
+    }
+
+    let null = repo.object_hash().null();
+    let mut branches = Vec::new();
+    for remote in remotes {
+        if let Some(cancellation) = cancellation {
+            cancellation.check_cancelled()?;
+        }
+        let Some(remote_name) = remote.name() else {
+            continue;
+        };
+        let remote_name = remote_name.as_bstr().to_str_lossy();
+        let head_alias = format!("refs/remotes/{remote_name}/HEAD");
+        let matches = gix::refspec::MatchGroup::from_fetch_specs(
+            remote
+                .refspecs(gix::remote::Direction::Fetch)
+                .iter()
+                .map(|spec| spec.to_ref()),
+        )
+        .match_rhs(references.iter().map(|reference| {
+            gix::refspec::match_group::Item {
+                full_ref_name: reference.name().as_bstr(),
+                // RHS matching needs only the name, not a resolved object.
+                target: &null,
+                object: None,
+            }
+        }));
+        for mapping in matches.mappings {
+            if let Some(cancellation) = cancellation {
+                cancellation.check_cancelled()?;
+            }
+            let gix::refspec::match_group::SourceRef::FullName(source) = mapping.lhs else {
+                continue;
+            };
+            let Some(name) = source.as_ref().strip_prefix(b"refs/heads/") else {
+                continue;
+            };
+            let Some(reference) = mapping.item_index.and_then(|index| references.get(index)) else {
+                continue;
+            };
+            // Only the exact alias is special; `topic/HEAD` is a real branch.
+            if name.is_empty()
+                || name == b"HEAD"
+                || reference.name().as_bstr() == head_alias.as_bytes()
+            {
+                continue;
+            }
+            branches.push(RemoteBranchRef {
+                remote: remote_name.to_string(),
+                name: name.to_str_lossy().into_owned(),
+                reference: reference.clone(),
+            });
+        }
+    }
+    Ok(branches)
+}
+
 pub(super) fn configured_upstream_of(reference: &gix::Reference<'_>) -> Option<Upstream> {
     let local_branch = reference
         .name()
@@ -892,12 +980,6 @@ impl GixRepo {
         // before the command and resurrect already-pruned tracking branches in
         // the UI.
         let repo = self.reopen_repo()?;
-        let refs = repo
-            .references()
-            .map_err(|e| Error::new(ErrorKind::Backend(format!("gix references: {e}"))))?;
-        let iter = refs
-            .remote_branches()
-            .map_err(|e| Error::new(ErrorKind::Backend(format!("gix remote_branches: {e}"))))?;
         let remotes = repo
             .remote_names()
             .into_iter()
@@ -911,12 +993,14 @@ impl GixRepo {
             })
             .collect::<Result<Vec<_>>>()?;
 
-        let mut tracking_refs = Vec::with_capacity(iter.size_hint().0);
-        for reference in iter {
+        let mut branches = Vec::new();
+        for RemoteBranchRef {
+            remote,
+            name,
+            mut reference,
+        } in remote_branch_refs(&repo, &remotes, Some(cancellation))?
+        {
             cancellation.check_cancelled()?;
-            let mut reference = reference
-                .map_err(|e| Error::new(ErrorKind::Backend(format!("gix ref iter: {e}"))))?;
-
             let target = match reference.try_id() {
                 Some(id) => id.detach(),
                 None => reference
@@ -929,56 +1013,11 @@ impl GixRepo {
             if !repo.has_object(target) {
                 continue;
             }
-            tracking_refs.push((reference.name().to_owned(), target));
-        }
-
-        // Reverse-map the complete tracking-ref set through each remote once.
-        // A local ref can legitimately produce more than one row when remote
-        // namespaces overlap; the remote and branch boundary remains explicit
-        // in every result.
-        let mut branches = Vec::with_capacity(tracking_refs.len());
-        for remote in &remotes {
-            cancellation.check_cancelled()?;
-            let Some(remote_name) = remote.name() else {
-                continue;
-            };
-            let matches = gix::refspec::MatchGroup::from_fetch_specs(
-                remote
-                    .refspecs(gix::remote::Direction::Fetch)
-                    .iter()
-                    .map(|spec| spec.to_ref()),
-            )
-            .match_rhs(tracking_refs.iter().map(|(name, target)| {
-                gix::refspec::match_group::Item {
-                    full_ref_name: name.as_bstr(),
-                    target: target.as_ref(),
-                    object: None,
-                }
-            }));
-
-            for mapping in matches.mappings {
-                let Some(item_index) = mapping.item_index else {
-                    continue;
-                };
-                let gix::refspec::match_group::SourceRef::FullName(source) = mapping.lhs else {
-                    continue;
-                };
-                let Some(name) = source.as_ref().strip_prefix(b"refs/heads/") else {
-                    continue;
-                };
-                let name = name.to_str_lossy();
-                if name.is_empty() || name == "HEAD" {
-                    continue;
-                }
-                let Some((_, target)) = tracking_refs.get(item_index) else {
-                    continue;
-                };
-                branches.push(RemoteBranch {
-                    remote: remote_name.as_bstr().to_str_lossy().into_owned(),
-                    name: name.into_owned(),
-                    target: CommitId(oid_to_arc_str(target)),
-                });
-            }
+            branches.push(RemoteBranch {
+                remote,
+                name,
+                target: CommitId(oid_to_arc_str(&target)),
+            });
         }
 
         // Stable sort: dedup keeps the first row, so ties must stay in
