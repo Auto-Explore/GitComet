@@ -42,6 +42,12 @@ fn worktree_picker_item(
 /// its geometry for exactly this viewport.
 pub(super) const WORKTREE_PICKER_LIST_MAX_HEIGHT_PX: f32 = 260.0;
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) enum WorktreeNavTarget {
+    Worktree(std::path::PathBuf),
+    Sort(super::worktree_picker_sort::WorktreePickerSort),
+}
+
 fn repo_for(this: &PopoverHost, repo_id: RepoId) -> Option<&RepoState> {
     this.state.repos.iter().find(|repo| repo.id == repo_id)
 }
@@ -53,6 +59,7 @@ fn rows_signature(this: &PopoverHost, repo_id: RepoId, is_remove: bool) -> u64 {
 
     super::rows_cache::signature(|hasher| {
         is_remove.hash(hasher);
+        this.worktree_picker_sort.hash(hasher);
         let Some(repo) = repo_for(this, repo_id) else {
             return;
         };
@@ -76,6 +83,13 @@ pub(super) fn cached(
         super::rows_cache::RowsCacheOwner::Worktree,
         rows_signature(this, repo_id, is_remove),
         query,
+    )
+    .with_order(
+        if this.worktree_picker_sort == super::worktree_picker_sort::WorktreePickerSort::GitOrder {
+            components::PickerPromptOrder::Relevance
+        } else {
+            components::PickerPromptOrder::Source
+        },
     );
     super::rows_cache::get_or_build(&this.worktree_picker_rows_cache, key, |_now| {
         let Some(repo) = repo_for(this, repo_id) else {
@@ -84,9 +98,14 @@ pub(super) fn cached(
         let Loadable::Ready(worktrees) = &repo.worktrees else {
             return (Vec::new(), Vec::new(), None);
         };
-        let (items, payloads) = worktrees
-            .iter()
-            .filter(|worktree| worktree.path != repo.spec.workdir)
+        let (items, payloads) = this
+            .worktree_picker_sort
+            .ordered(
+                worktrees
+                    .iter()
+                    .filter(|worktree| worktree.path != repo.spec.workdir),
+            )
+            .into_iter()
             .map(|worktree| {
                 let item = if is_remove {
                     components::PickerPromptItem::single(
@@ -112,8 +131,18 @@ pub(super) fn nav_targets(
     repo_id: RepoId,
     is_remove: bool,
     query: &str,
-) -> Vec<std::path::PathBuf> {
-    cached(this, repo_id, is_remove, query).filtered_payloads()
+) -> Vec<WorktreeNavTarget> {
+    if this.worktree_picker_sort_menu_open {
+        return super::worktree_picker_sort::WorktreePickerSort::ALL
+            .into_iter()
+            .map(WorktreeNavTarget::Sort)
+            .collect();
+    }
+    cached(this, repo_id, is_remove, query)
+        .filtered_payloads()
+        .into_iter()
+        .map(WorktreeNavTarget::Worktree)
+        .collect()
 }
 
 /// Opens the worktree, or the confirmation for removing it. Shared by the click
@@ -187,33 +216,37 @@ pub(super) fn panel(
     let built = cached(this, repo_id, is_remove, &query);
     let paths = Rc::clone(&built.payloads);
 
+    let mut prompt = components::PickerPrompt::new(search, this.picker_prompt_scroll.clone())
+        .query_row_trailing(super::worktree_picker_sort::button(this, cx))
+        .prebuilt_items(Rc::clone(&built.items), Rc::clone(&built.layout))
+        .tooltip_host(this.tooltip_host.clone())
+        .empty_text("No worktrees")
+        .max_height(scaled_px(WORKTREE_PICKER_LIST_MAX_HEIGHT_PX))
+        .selected_index(this.worktree_picker_selected_index);
+    if this.worktree_picker_sort_menu_open {
+        prompt = prompt.list_override(super::worktree_picker_sort::menu(this, cx));
+    }
     components::context_menu(
         theme,
-        components::PickerPrompt::new(search, this.picker_prompt_scroll.clone())
-            .prebuilt_items(Rc::clone(&built.items), Rc::clone(&built.layout))
-            .tooltip_host(this.tooltip_host.clone())
-            .empty_text("No worktrees")
-            .max_height(scaled_px(WORKTREE_PICKER_LIST_MAX_HEIGHT_PX))
-            .selected_index(this.worktree_picker_selected_index)
-            .render(
-                theme,
-                ui_scale_percent,
-                cx,
-                move |this, ix, e, window, cx| {
-                    let Some(path) = paths.get(ix).cloned() else {
-                        return;
-                    };
-                    activate(
-                        this,
-                        repo_id,
-                        is_remove,
-                        path,
-                        Some(e.position()),
-                        window,
-                        cx,
-                    );
-                },
-            ),
+        prompt.render(
+            theme,
+            ui_scale_percent,
+            cx,
+            move |this, ix, e, window, cx| {
+                let Some(path) = paths.get(ix).cloned() else {
+                    return;
+                };
+                activate(
+                    this,
+                    repo_id,
+                    is_remove,
+                    path,
+                    Some(e.position()),
+                    window,
+                    cx,
+                );
+            },
+        ),
     )
     .w(width.preferred_px(ui_scale))
 }

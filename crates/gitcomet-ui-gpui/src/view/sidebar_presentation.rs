@@ -828,6 +828,7 @@ mod tests {
             head: None,
             branch: Some("feature/old".into()),
             detached: false,
+            changed_at: None,
         }]));
         let mut open = repo_state(RepoId(2), "/tmp/feature");
         open.head_branch = Loadable::Ready("feature/old".into());
@@ -950,6 +951,7 @@ mod tests {
             head: None,
             branch: Some("feature/old".to_string()),
             detached: false,
+            changed_at: None,
         }]));
         repo.worktrees_rev = 1;
         repo.branch_sidebar_rev = 1;
@@ -982,6 +984,7 @@ mod tests {
                 head: None,
                 branch: Some("feature/new".to_string()),
                 detached: false,
+                changed_at: None,
             }]));
         state.repos[0].worktrees_rev = state.repos[0].worktrees_rev.wrapping_add(1);
         state.repos[0].branch_sidebar_rev = state.repos[0].branch_sidebar_rev.wrapping_add(1);
@@ -1005,12 +1008,14 @@ mod tests {
                 head: None,
                 branch: Some("main".to_string()),
                 detached: false,
+                changed_at: None,
             },
             gitcomet_core::domain::Worktree {
                 path: PathBuf::from("/tmp/repo-feature"),
                 head: None,
                 branch: Some("feature".to_string()),
                 detached: false,
+                changed_at: None,
             },
         ]);
         let mut repo = repo_state(RepoId(1), "/tmp/repo");
@@ -1072,6 +1077,7 @@ mod tests {
             head: None,
             branch: Some("feature".to_string()),
             detached: false,
+            changed_at: None,
         }]));
         repo.worktrees_rev = 1;
 
@@ -1089,6 +1095,7 @@ mod tests {
             head: None,
             branch: Some("feature".to_string()),
             detached: false,
+            changed_at: None,
         }]));
         repo.worktrees_rev = 1;
 
@@ -1108,6 +1115,7 @@ mod tests {
             head: None,
             branch: Some("feature".to_string()),
             detached: false,
+            changed_at: None,
         }]));
         repo.worktrees_rev = 1;
 
@@ -1124,6 +1132,7 @@ mod tests {
             head: None,
             branch: Some("feature/listed".to_string()),
             detached: false,
+            changed_at: None,
         }]));
         repo.worktrees_rev = 1;
 
@@ -1180,6 +1189,7 @@ mod tests {
             head: None,
             branch: Some("feature".to_string()),
             detached: false,
+            changed_at: None,
         }]));
         repo.worktrees_rev = 1;
         repo.branch_sidebar_rev = 1;
@@ -1208,6 +1218,7 @@ mod tests {
             head: None,
             branch: Some("feature".to_string()),
             detached: false,
+            changed_at: None,
         }]));
         repo.worktrees_rev = 1;
         repo.branch_sidebar_rev = 1;
@@ -1242,6 +1253,7 @@ mod tests {
             head: None,
             branch: Some("feature/old".to_string()),
             detached: false,
+            changed_at: None,
         }]));
         repo.worktrees_rev = 1;
         repo.branch_sidebar_rev = 1;
@@ -1266,6 +1278,7 @@ mod tests {
                 head: None,
                 branch: Some("feature/new".to_string()),
                 detached: false,
+                changed_at: None,
             }]));
         state.repos[0].worktrees_rev = state.repos[0].worktrees_rev.wrapping_add(1);
         state.repos[0].branch_sidebar_rev = state.repos[0].branch_sidebar_rev.wrapping_add(1);
@@ -1294,6 +1307,7 @@ mod tests {
             head: None,
             branch: Some("feature".to_string()),
             detached: false,
+            changed_at: None,
         }]));
         repo.worktrees_rev = 1;
         repo.branch_sidebar_rev = 1;
@@ -1315,6 +1329,7 @@ mod tests {
                 head: None,
                 branch: None,
                 detached: true,
+                changed_at: None,
             }]));
         state.repos[0].worktrees_rev = state.repos[0].worktrees_rev.wrapping_add(1);
         state.repos[0].branch_sidebar_rev = state.repos[0].branch_sidebar_rev.wrapping_add(1);

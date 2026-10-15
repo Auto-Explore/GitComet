@@ -89,6 +89,7 @@ impl PickerRowMenuTarget {
                 // The create row names a branch that does not exist yet, and a
                 // menu entry is not a row at all.
                 branch_picker::BranchPickerNavTarget::CreateBranch(_)
+                | branch_picker::BranchPickerNavTarget::Sort(_)
                 | branch_picker::BranchPickerNavTarget::RowAction(_) => None,
             },
             Self::Worktree { repo_id, row } => match row {
@@ -118,6 +119,7 @@ impl PickerRowMenuTarget {
                 // The create row names no worktree yet, and a menu entry is not
                 // a row at all.
                 worktree_badge_picker::WorktreeBadgeRow::CreateNew
+                | worktree_badge_picker::WorktreeBadgeRow::Sort(_)
                 | worktree_badge_picker::WorktreeBadgeRow::RowAction(_) => None,
             },
         }
@@ -265,6 +267,7 @@ pub(super) fn open(
         *index = None;
     }
     this.repo_picker_sort_menu_open = false;
+    this.branch_picker_sort_menu_open = false;
     cx.notify();
 }
 
@@ -303,6 +306,27 @@ pub(super) fn close_on_query_change(
         .as_ref()
         .is_some_and(|menu| menu.query != query)
     {
+        close(this, cx);
+    }
+}
+
+/// Dated checkout and worktree rows can move when a reload lands. Keep the
+/// menu's invoking row highlighted by identity, and dismiss it if that row is gone.
+pub(super) fn sync_dated_row(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>) {
+    if !branch_picker::is_checkout_picker(this)
+        && search_inputs::worktree_badge_picker_state(this).is_none()
+    {
+        return;
+    }
+    let Some(menu) = this.picker_row_menu.as_ref() else {
+        return;
+    };
+    if let Some(position) = menu.target.row_position(this, &menu.query) {
+        this.picker_row_menu
+            .as_mut()
+            .expect("menu is open")
+            .display_index = position;
+    } else {
         close(this, cx);
     }
 }

@@ -283,7 +283,13 @@ impl PopoverHost {
                 window,
                 cx,
                 |this| this.inline_branch_picker_active(),
-                |this| &mut this.branch_picker_selected_index,
+                |this| {
+                    if this.branch_picker_sort_menu_open {
+                        &mut this.branch_picker_sort_selected_index
+                    } else {
+                        &mut this.branch_picker_selected_index
+                    }
+                },
                 |this, query, cx| {
                     // A menu floating over a row takes the arrow keys, and an
                     // edit to the filter dismisses it — the rows underneath are
@@ -303,7 +309,13 @@ impl PopoverHost {
                     // would make Enter check out a branch other than the
                     // highlighted one.
                     if branch_picker::is_checkout_picker(this) {
-                        return Some(branch_picker::nav_targets(this, query));
+                        let changed = branch_picker_sort::query_changed(this, query);
+                        let targets = branch_picker::nav_targets(this, query);
+                        if changed {
+                            this.branch_picker_selected_index =
+                                (!query.is_empty() && !targets.is_empty()).then_some(0);
+                        }
+                        return Some(targets);
                     }
 
                     Some(
@@ -319,11 +331,15 @@ impl PopoverHost {
                         picker_row_menu::close(this, cx);
                         return;
                     }
-                    this.handle_inline_branch_picker_escape(cx)
+                    if branch_picker::is_checkout_picker(this) {
+                        branch_picker_sort::dismiss(this, cx);
+                    } else {
+                        this.handle_inline_branch_picker_escape(cx)
+                    }
                 },
                 |this, sel, cx| {
                     // The selection indexes the open menu's entries, not a row.
-                    if this.picker_row_menu.is_some() {
+                    if this.picker_row_menu.is_some() || this.branch_picker_sort_menu_open {
                         return;
                     }
                     let query = this
@@ -426,20 +442,40 @@ impl PopoverHost {
                     window,
                     cx,
                     |this| upstream_picker_state(this).is_some(),
-                    |this| &mut this.upstream_picker_selected_index,
+                    |this| {
+                        if this.branch_picker_sort_menu_open {
+                            &mut this.branch_picker_sort_selected_index
+                        } else {
+                            &mut this.upstream_picker_selected_index
+                        }
+                    },
                     |this, query, _cx| {
                         let (repo_id, branch) = upstream_picker_state(this)?;
+                        let changed = branch_picker_sort::query_changed(this, query);
                         let targets = upstream_picker::nav_targets(this, repo_id, &branch, query);
-                        let leading = upstream_picker::leading_action_count(this, repo_id, &branch);
-                        upstream_picker::clear_missing_branch_selection(
-                            &mut this.upstream_picker_selected_index,
-                            targets.len() - leading,
-                            leading,
-                        );
+                        if !this.branch_picker_sort_menu_open {
+                            let leading =
+                                upstream_picker::leading_action_count(this, repo_id, &branch);
+                            if changed {
+                                this.upstream_picker_selected_index = if query.is_empty() {
+                                    upstream_picker::initial_selected_index(this, repo_id, &branch)
+                                } else {
+                                    (targets.len() > leading).then_some(leading)
+                                };
+                            }
+                            upstream_picker::clear_missing_branch_selection(
+                                &mut this.upstream_picker_selected_index,
+                                targets.len() - leading,
+                                leading,
+                            );
+                        }
                         Some(targets)
                     },
-                    |this, cx| this.close_popover(cx),
+                    branch_picker_sort::dismiss,
                     |this, sel, cx| {
+                        if this.branch_picker_sort_menu_open {
+                            return;
+                        }
                         let Some((repo_id, branch)) = upstream_picker_state(this) else {
                             return;
                         };
@@ -449,7 +485,7 @@ impl PopoverHost {
                             .map(|input| input.read(cx).text().trim().to_string())
                             .unwrap_or_default();
                         let rows = upstream_picker::cached(this, repo_id, &branch, &query);
-                        // The fixed Create new / unlink action leads the branch
+                        // The pinned upstream / Create new row leads the branch
                         // list in the same navigation model and sits outside its
                         // scroll viewport. Translate global navigation indices to
                         // branch-row indices before revealing a row.
@@ -500,15 +536,25 @@ impl PopoverHost {
                     window,
                     cx,
                     |this| worktree_picker_state(this).is_some(),
-                    |this| &mut this.worktree_picker_selected_index,
+                    |this| {
+                        if this.worktree_picker_sort_menu_open {
+                            &mut this.worktree_picker_sort_selected_index
+                        } else {
+                            &mut this.worktree_picker_selected_index
+                        }
+                    },
                     |this, query, _cx| {
+                        worktree_picker_sort::query_changed(this, query);
                         let (repo_id, is_remove) = worktree_picker_state(this)?;
                         Some(worktree_picker::nav_targets(
                             this, repo_id, is_remove, query,
                         ))
                     },
-                    |this, cx| this.close_popover(cx),
+                    worktree_picker_sort::dismiss,
                     |this, sel, cx| {
+                        if this.worktree_picker_sort_menu_open {
+                            return;
+                        }
                         let Some((repo_id, is_remove)) = worktree_picker_state(this) else {
                             return;
                         };
@@ -526,13 +572,22 @@ impl PopoverHost {
                         );
                     },
                     |this, payload, _query, window, cx| {
-                        let Some(path) = payload else {
+                        let Some(target) = payload else {
                             return;
                         };
                         let Some((repo_id, is_remove)) = worktree_picker_state(this) else {
                             return;
                         };
-                        worktree_picker::activate(this, repo_id, is_remove, path, None, window, cx);
+                        match target {
+                            worktree_picker::WorktreeNavTarget::Worktree(path) => {
+                                worktree_picker::activate(
+                                    this, repo_id, is_remove, path, None, window, cx,
+                                );
+                            }
+                            worktree_picker::WorktreeNavTarget::Sort(sort) => {
+                                worktree_picker_sort::apply(this, sort, window, cx);
+                            }
+                        }
                     },
                 ));
         }
@@ -561,11 +616,18 @@ impl PopoverHost {
                     window,
                     cx,
                     |this| worktree_badge_picker_state(this).is_some(),
-                    |this| &mut this.worktree_badge_picker_selected_index,
+                    |this| {
+                        if this.worktree_picker_sort_menu_open {
+                            &mut this.worktree_picker_sort_selected_index
+                        } else {
+                            &mut this.worktree_badge_picker_selected_index
+                        }
+                    },
                     |this, query, cx| {
                         // A menu floating over a row takes the arrow keys, and an
                         // edit to the filter dismisses it.
                         picker_row_menu::close_on_query_change(this, query, cx);
+                        worktree_picker_sort::query_changed(this, query);
                         if let Some(actions) = picker_row_menu::nav_actions(this, cx) {
                             return Some(
                                 (0..actions.len())
@@ -578,17 +640,10 @@ impl PopoverHost {
                         // row than the highlighted one.
                         Some(worktree_badge_picker::nav_targets(this, repo_id, query))
                     },
-                    |this, cx| {
-                        // Escape backs out of the menu before it closes the picker.
-                        if this.picker_row_menu.is_some() {
-                            picker_row_menu::close(this, cx);
-                            return;
-                        }
-                        this.close_popover(cx)
-                    },
+                    worktree_picker_sort::dismiss,
                     |this, sel, cx| {
                         // The selection indexes the open menu's entries, not a row.
-                        if this.picker_row_menu.is_some() {
+                        if this.picker_row_menu.is_some() || this.worktree_picker_sort_menu_open {
                             return;
                         }
                         let Some(repo_id) = worktree_badge_picker_state(this) else {
@@ -901,7 +956,7 @@ fn ref_rows_spec(this: &PopoverHost) -> branch_picker::RefRowsSpec {
     }
 }
 
-fn worktree_picker_state(this: &PopoverHost) -> Option<(RepoId, bool)> {
+pub(super) fn worktree_picker_state(this: &PopoverHost) -> Option<(RepoId, bool)> {
     match &this.popover {
         Some(PopoverKind::Repo {
             repo_id,
@@ -914,7 +969,7 @@ fn worktree_picker_state(this: &PopoverHost) -> Option<(RepoId, bool)> {
     }
 }
 
-fn worktree_badge_picker_state(this: &PopoverHost) -> Option<RepoId> {
+pub(super) fn worktree_badge_picker_state(this: &PopoverHost) -> Option<RepoId> {
     match &this.popover {
         Some(PopoverKind::Repo {
             repo_id,

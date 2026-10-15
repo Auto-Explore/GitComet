@@ -26,6 +26,9 @@ pub struct UiSettings {
     pub change_tracking_view: Option<String>,
     pub file_list_layout: Option<String>,
     pub repo_picker_sort: Option<String>,
+    /// Shared sort preference for the Checkout and Upstream branch pickers.
+    pub branch_picker_sort: Option<String>,
+    pub worktree_picker_sort: Option<String>,
     /// Whole replacement set — the repository picker owns it and always writes
     /// every collapsed section it knows about.
     pub repo_picker_collapsed_sections: Option<BTreeSet<String>>,
@@ -126,6 +129,8 @@ pub fn persist_ui_settings_to_path(settings: UiSettings, path: &Path) -> io::Res
         apply_setting!(settings, file, change_tracking_view);
         apply_setting!(settings, file, file_list_layout);
         apply_setting!(settings, file, repo_picker_sort);
+        apply_setting!(settings, file, branch_picker_sort);
+        apply_setting!(settings, file, worktree_picker_sort);
         // Owned by the repository picker (`repo_picker::persist_collapsed_sections`).
         apply_setting!(settings, file, repo_picker_collapsed_sections);
         apply_setting!(settings, file, diff_scroll_sync);

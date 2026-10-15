@@ -2893,12 +2893,14 @@ mod tests {
                 head: Some(commit_id("aaaaaaaa")),
                 branch: Some("main".to_string()),
                 detached: false,
+                changed_at: None,
             },
             Worktree {
                 path: PathBuf::from("/tmp/repo-linked"),
                 head: Some(commit_id("bbbbbbbb")),
                 branch: Some("feature/topic".to_string()),
                 detached: false,
+                changed_at: None,
             },
         ]));
         repo.worktrees_rev = 1;
@@ -3012,12 +3014,14 @@ mod tests {
                 head: Some(commit_id("aaaaaaaa")),
                 branch: Some("main".to_string()),
                 detached: false,
+                changed_at: None,
             },
             Worktree {
                 path: PathBuf::from("/tmp/repo-linked"),
                 head: Some(commit_id("eeeeeeee")),
                 branch: None,
                 detached: true,
+                changed_at: None,
             },
         ]));
         repo.worktrees_rev = repo.worktrees_rev.wrapping_add(1);

@@ -146,6 +146,7 @@ fn worktree_tooltip_includes_branch_name() {
         head: None,
         branch: Some("feature/tooltip".to_string()),
         detached: false,
+        changed_at: None,
     }]));
 
     let expanded_key = branch_sidebar::expanded_default_section_storage_key(

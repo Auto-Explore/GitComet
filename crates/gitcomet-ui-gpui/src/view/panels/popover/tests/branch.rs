@@ -2282,8 +2282,8 @@ mod checkout_picker {
             Some(row_count - 1),
             "arrow-up from an unopened selection lands on the last row"
         );
-        // "main" sorts first on name length, then the 200 topics in order, so the
-        // last row is the last item that was built.
+        // "main" sorts before the 200 topics by name when dates are absent,
+        // so the last row is the last item that was built.
         assert_eq!(last_item_index, 200);
         assert!(
             cx.debug_bounds("picker_prompt_item_200").is_some(),
@@ -3757,6 +3757,7 @@ fn branch_exists_dialog_notes_worktree_holding_the_branch(cx: &mut gpui::TestApp
         head: None,
         branch: Some("main".to_string()),
         detached: false,
+        changed_at: None,
     }];
     let (_view, cx, _repo, _store) =
         open_rename_collision_prompt(cx, "rename-collision-worktree-note", "old", worktrees);

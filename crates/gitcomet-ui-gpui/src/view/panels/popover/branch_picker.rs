@@ -10,10 +10,14 @@ const REMOTE_SECTION: &str = "Remote Branches";
 /// worktree-add ref field — those always produce [`Ref`](Self::Ref).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum BranchPickerNavTarget {
+    Sort(super::branch_picker_sort::BranchPickerSort),
     /// A ref name: check it out, or fill in the field that asked for a ref.
     Ref(String),
     /// A remote-tracking branch; checking it out needs a local branch name.
-    RemoteBranch { remote: String, branch: String },
+    RemoteBranch {
+        remote: String,
+        branch: String,
+    },
     /// Create (and check out) a branch with this name.
     CreateBranch(String),
     /// The nth entry of the row menu floating over the picker, which takes the
@@ -162,7 +166,12 @@ pub(super) fn remote_branch_row(
 /// benchmarks build it without a popover. `now` is passed in for the same reason
 /// — the relative dates on the detail line would otherwise make every call
 /// distinct.
-pub(super) fn rows(repo: &RepoState, query: &str, now: std::time::SystemTime) -> BranchRows {
+pub(super) fn rows(
+    repo: &RepoState,
+    query: &str,
+    now: std::time::SystemTime,
+    sort: super::branch_picker_sort::BranchPickerSort,
+) -> BranchRows {
     let local_count = repo.branches.ready().map_or(0usize, |values| values.len());
     let remote_count = repo
         .remote_branches
@@ -181,7 +190,7 @@ pub(super) fn rows(repo: &RepoState, query: &str, now: std::time::SystemTime) ->
     let mut local_names: Vec<&str> = Vec::with_capacity(local_count);
     let branches_ready = matches!(repo.branches, Loadable::Ready(_));
     if let Loadable::Ready(branches) = &repo.branches {
-        for branch in branches.iter() {
+        for branch in sort.ordered(repo, branches.iter(), |branch| branch.name.clone()) {
             local_names.push(branch.name.as_str());
             if repo.hides_annex_ref(&branch.name) && head_branch != Some(branch.name.as_str()) {
                 continue;
@@ -202,7 +211,9 @@ pub(super) fn rows(repo: &RepoState, query: &str, now: std::time::SystemTime) ->
     }
 
     if let Loadable::Ready(remote_branches) = &repo.remote_branches {
-        for remote_branch in remote_branches.iter() {
+        for remote_branch in sort.ordered(repo, remote_branches.iter(), |branch| {
+            format!("{}/{}", branch.remote, branch.name)
+        }) {
             // `refs/remotes/<remote>/HEAD` is a symref, not a branch anyone
             // checks out by that name.
             if remote_branch.name == "HEAD" || repo.hides_annex_ref(&remote_branch.name) {
@@ -414,10 +425,14 @@ pub(super) fn ref_picker_prompt(
 /// these rows carry relative dates ("3 mins ago") on their detail line, and a
 /// raw reading would make every frame a distinct key, so it is bucketed —
 /// the dates advance at most once a minute.
-pub(super) fn rows_signature(repo: &RepoState) -> u64 {
+pub(super) fn rows_signature(
+    repo: &RepoState,
+    sort: super::branch_picker_sort::BranchPickerSort,
+) -> u64 {
     use std::hash::Hash;
 
     super::rows_cache::signature(|hasher| {
+        sort.hash(hasher);
         repo.id.hash(hasher);
         repo.head_branch_rev.hash(hasher);
         repo.branches_rev.hash(hasher);
@@ -443,17 +458,24 @@ pub(super) fn cached(
     };
     let key = super::rows_cache::RowsCacheKey::new(
         super::rows_cache::RowsCacheOwner::BranchCheckout,
-        rows_signature(repo),
+        rows_signature(repo, this.branch_picker_sort),
         query,
     )
-    .with_query_dependent_model();
+    .with_query_dependent_model()
+    .with_order(components::PickerPromptOrder::Source);
     super::rows_cache::get_or_build(&this.branch_picker_rows_cache, key, |now| {
-        let built = rows(repo, query, now);
+        let built = rows(repo, query, now, this.branch_picker_sort);
         (built.items, built.rows, built.marked_index)
     })
 }
 
 pub(super) fn nav_targets(this: &PopoverHost, query: &str) -> Vec<BranchPickerNavTarget> {
+    if this.branch_picker_sort_menu_open {
+        return super::branch_picker_sort::BranchPickerSort::ALL
+            .into_iter()
+            .map(BranchPickerNavTarget::Sort)
+            .collect();
+    }
     cached(this, query).filtered_payloads()
 }
 
@@ -466,6 +488,9 @@ pub(super) fn activate(
     cx: &mut gpui::Context<PopoverHost>,
 ) {
     match target {
+        BranchPickerNavTarget::Sort(sort) => {
+            super::branch_picker_sort::apply(this, sort, window, cx)
+        }
         // Menu entries never reach here: they run through the row menu itself.
         BranchPickerNavTarget::RowAction(_) => {}
         BranchPickerNavTarget::Ref(name) => {
@@ -562,62 +587,56 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
             _ => "No branches",
         };
 
-        menu = menu.child(
-            components::PickerPrompt::new(search, this.picker_prompt_scroll.clone())
-                // Prebuilt items and layout: the cache already filtered and
-                // sorted them, so `render` must not repeat that work.
-                .prebuilt_items(Rc::clone(&built.items), Rc::clone(&built.layout))
-                // Long ref lists render only what is on screen; keyboard
-                // navigation scrolls by the row geometry to match
-                .tooltip_host(this.tooltip_host.clone())
-                .empty_text(empty_text)
-                .max_height(scaled_px(components::PICKER_LIST_MAX_HEIGHT_PX))
-                .selected_index(
-                    // While a row menu is open the arrow keys walk its entries,
-                    // so the list's highlight marks the invoking row instead.
-                    this.picker_row_menu
-                        .as_ref()
-                        .map(|menu| menu.display_index)
-                        .or(this.branch_picker_selected_index),
-                )
-                .marked_index(built.marked_index)
-                // Right-click offers the branch its sidebar row offers, floating
-                // over the picker rather than replacing it.
-                .on_context_menu(cx.listener(
-                    move |this, event: &components::PickerPromptContextMenuEvent, _window, cx| {
-                        let (Some(repo_id), Some(row)) = (
-                            this.active_repo().map(|repo| repo.id),
-                            menu_payloads.get(event.original_index).cloned(),
-                        ) else {
-                            return;
-                        };
-                        let target = picker_row_menu::PickerRowMenuTarget::Branch { repo_id, row };
-                        if !target.has_menu(this) {
-                            return;
-                        }
-                        picker_row_menu::open(
-                            this,
-                            target,
-                            event.display_index,
-                            event.position,
-                            cx,
-                        );
-                    },
-                ))
-                .render(
-                    theme,
-                    ui_scale_percent,
-                    cx,
-                    move |this, ix, _e, window, cx| {
-                        let (Some(repo_id), Some(target)) =
-                            (repo_id, row_payloads.get(ix).cloned())
-                        else {
-                            return;
-                        };
-                        activate(this, repo_id, target, window, cx);
-                    },
-                ),
-        );
+        let mut prompt = components::PickerPrompt::new(search, this.picker_prompt_scroll.clone())
+            .query_row_trailing(super::branch_picker_sort::button(this, cx))
+            // Prebuilt items and layout: the cache already filtered and
+            // sorted them, so `render` must not repeat that work.
+            .prebuilt_items(Rc::clone(&built.items), Rc::clone(&built.layout))
+            // Long ref lists render only what is on screen; keyboard
+            // navigation scrolls by the row geometry to match
+            .tooltip_host(this.tooltip_host.clone())
+            .empty_text(empty_text)
+            .max_height(scaled_px(components::PICKER_LIST_MAX_HEIGHT_PX))
+            .selected_index(
+                // While a row menu is open the arrow keys walk its entries,
+                // so the list's highlight marks the invoking row instead.
+                this.picker_row_menu
+                    .as_ref()
+                    .map(|menu| menu.display_index)
+                    .or(this.branch_picker_selected_index),
+            )
+            .marked_index(built.marked_index)
+            // Right-click offers the branch its sidebar row offers, floating
+            // over the picker rather than replacing it.
+            .on_context_menu(cx.listener(
+                move |this, event: &components::PickerPromptContextMenuEvent, _window, cx| {
+                    let (Some(repo_id), Some(row)) = (
+                        this.active_repo().map(|repo| repo.id),
+                        menu_payloads.get(event.original_index).cloned(),
+                    ) else {
+                        return;
+                    };
+                    let target = picker_row_menu::PickerRowMenuTarget::Branch { repo_id, row };
+                    if !target.has_menu(this) {
+                        return;
+                    }
+                    picker_row_menu::open(this, target, event.display_index, event.position, cx);
+                },
+            ));
+        if this.branch_picker_sort_menu_open {
+            prompt = prompt.list_override(super::branch_picker_sort::menu(this, cx));
+        }
+        menu = menu.child(prompt.render(
+            theme,
+            ui_scale_percent,
+            cx,
+            move |this, ix, _e, window, cx| {
+                let (Some(repo_id), Some(target)) = (repo_id, row_payloads.get(ix).cloned()) else {
+                    return;
+                };
+                activate(this, repo_id, target, window, cx);
+            },
+        ));
 
         return components::context_menu(theme, menu).w(width.preferred_px(ui_scale));
     }
@@ -753,18 +772,24 @@ mod tests {
     }
 
     fn targets(repo: &RepoState) -> Vec<String> {
-        rows(repo, "", std::time::SystemTime::UNIX_EPOCH)
-            .rows
-            .into_iter()
-            .map(|target| match target {
-                BranchPickerNavTarget::Ref(name) => name,
-                BranchPickerNavTarget::RemoteBranch { remote, branch } => {
-                    format!("{remote}/{branch}")
-                }
-                BranchPickerNavTarget::CreateBranch(name) => format!("+{name}"),
-                BranchPickerNavTarget::RowAction(ix) => format!("#{ix}"),
-            })
-            .collect()
+        rows(
+            repo,
+            "",
+            std::time::SystemTime::UNIX_EPOCH,
+            Default::default(),
+        )
+        .rows
+        .into_iter()
+        .map(|target| match target {
+            BranchPickerNavTarget::Sort(sort) => sort.label().to_owned(),
+            BranchPickerNavTarget::Ref(name) => name,
+            BranchPickerNavTarget::RemoteBranch { remote, branch } => {
+                format!("{remote}/{branch}")
+            }
+            BranchPickerNavTarget::CreateBranch(name) => format!("+{name}"),
+            BranchPickerNavTarget::RowAction(ix) => format!("#{ix}"),
+        })
+        .collect()
     }
 
     #[test]
@@ -797,8 +822,8 @@ mod tests {
 
         repo.annex_refs_hidden = true;
         assert_eq!(targets(&repo), ["main", "synced/main", "origin/main"]);
-        let before = rows_signature(&repo);
+        let before = rows_signature(&repo, Default::default());
         repo.annex_refs_hidden = false;
-        assert_ne!(before, rows_signature(&repo));
+        assert_ne!(before, rows_signature(&repo, Default::default()));
     }
 }

@@ -294,18 +294,21 @@ fn listed_worktree_paths_by_branch_includes_closed_worktrees() {
             head: None,
             branch: Some("main".to_string()),
             detached: false,
+            changed_at: None,
         },
         Worktree {
             path: std::path::PathBuf::from("/tmp/repo-feature"),
             head: None,
             branch: Some("feature".to_string()),
             detached: false,
+            changed_at: None,
         },
         Worktree {
             path: std::path::PathBuf::from("/tmp/repo-detached"),
             head: None,
             branch: None,
             detached: true,
+            changed_at: None,
         },
     ]));
 
@@ -333,12 +336,14 @@ fn listed_worktree_paths_by_branch_prefers_first_branch_match() {
             head: None,
             branch: Some("feature/shared".to_string()),
             detached: false,
+            changed_at: None,
         },
         Worktree {
             path: std::path::PathBuf::from("/tmp/repo-feature-b"),
             head: None,
             branch: Some("feature/shared".to_string()),
             detached: false,
+            changed_at: None,
         },
     ]));
 
@@ -424,18 +429,21 @@ fn active_worktree_paths_by_branch_only_includes_open_worktrees() {
             head: None,
             branch: Some("main".to_string()),
             detached: false,
+            changed_at: None,
         },
         Worktree {
             path: std::path::PathBuf::from("/tmp/repo-feature"),
             head: None,
             branch: Some("feature".to_string()),
             detached: false,
+            changed_at: None,
         },
         Worktree {
             path: std::path::PathBuf::from("/tmp/repo-detached"),
             head: None,
             branch: None,
             detached: true,
+            changed_at: None,
         },
     ]));
 
@@ -480,6 +488,7 @@ fn active_worktree_paths_by_branch_skips_closed_worktrees() {
         head: None,
         branch: Some("feature".to_string()),
         detached: false,
+        changed_at: None,
     }]));
 
     let active = active_worktree_paths_by_branch(&repo, &[]);
@@ -500,6 +509,7 @@ fn active_worktree_paths_by_branch_uses_open_repo_head_branch_for_live_updates()
         head: None,
         branch: Some("feature/old".to_string()),
         detached: false,
+        changed_at: None,
     }]));
 
     let mut open_worktree = RepoState::new_opening(
@@ -533,6 +543,7 @@ fn active_worktree_paths_by_branch_falls_back_to_listed_branch_while_head_is_loa
         head: None,
         branch: Some("feature/listed".to_string()),
         detached: false,
+        changed_at: None,
     }]));
 
     let open_worktree = RepoState::new_opening(
@@ -563,6 +574,7 @@ fn active_worktree_paths_by_branch_hides_detached_open_worktrees() {
         head: None,
         branch: Some("feature/old".to_string()),
         detached: false,
+        changed_at: None,
     }]));
 
     let mut open_worktree = RepoState::new_opening(
@@ -594,12 +606,14 @@ fn active_worktree_paths_by_branch_keeps_first_listed_worktree_for_branch() {
             head: None,
             branch: Some("feature/shared".to_string()),
             detached: false,
+            changed_at: None,
         },
         Worktree {
             path: std::path::PathBuf::from("/tmp/repo-feature-b"),
             head: None,
             branch: Some("feature/shared".to_string()),
             detached: false,
+            changed_at: None,
         },
     ]));
 
@@ -728,6 +742,7 @@ fn active_worktree_paths_matches_open_repo_by_workdir_path() {
         head: None,
         branch: Some("feature/listed".to_string()),
         detached: false,
+        changed_at: None,
     }]));
 
     let mut open_repo = RepoState::new_opening(
@@ -1051,12 +1066,14 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
                 head: None,
                 branch: Some("main".to_string()),
                 detached: false,
+                changed_at: None,
             },
             Worktree {
                 path: feature_path.clone(),
                 head: None,
                 branch: Some("feature".to_string()),
                 detached: false,
+                changed_at: None,
             },
         ]),
     }));

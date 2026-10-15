@@ -23,6 +23,10 @@ pub struct UiSession {
     /// recents cap.
     pub pinned_repos: Vec<PathBuf>,
     pub repo_picker_sort: Option<String>,
+    /// Shared sort preference for the Checkout and Upstream branch pickers.
+    pub branch_picker_sort: Option<String>,
+    /// Shared sort preference for the worktree pickers.
+    pub worktree_picker_sort: Option<String>,
     /// Storage keys of the repository picker sections the user folded away.
     /// Every section defaults to expanded, so this only ever holds deviations.
     pub repo_picker_collapsed_sections: BTreeSet<String>,
@@ -135,6 +139,8 @@ pub(crate) struct UiSessionFile {
     recent_documents: Option<Vec<String>>,
     pinned_repos: Option<Vec<String>>,
     repo_picker_sort: Option<String>,
+    branch_picker_sort: Option<String>,
+    worktree_picker_sort: Option<String>,
     repo_picker_collapsed_sections: Option<BTreeSet<String>>,
     repo_sidebar_collapsed_items: Option<BTreeMap<String, BTreeSet<String>>>,
     repo_sidebar_pinned_branches: Option<BTreeMap<String, BTreeSet<String>>>,
@@ -328,6 +334,8 @@ pub fn load_from_path(path: &Path) -> UiSession {
             .collect(),
         pinned_repos,
         repo_picker_sort: file.repo_picker_sort,
+        branch_picker_sort: file.branch_picker_sort,
+        worktree_picker_sort: file.worktree_picker_sort,
         repo_picker_collapsed_sections: file.repo_picker_collapsed_sections.unwrap_or_default(),
         repo_sidebar_collapsed_items,
         repo_sidebar_pinned_branches,

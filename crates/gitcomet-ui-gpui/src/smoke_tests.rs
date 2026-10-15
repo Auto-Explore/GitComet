@@ -2422,6 +2422,7 @@ fn listed_worktree_badge_double_click_opens_closed_repo_tab(cx: &mut gpui::TestA
                 head: None,
                 branch: Some("feature/workspace".to_string()),
                 detached: false,
+                changed_at: None,
             }]),
         },
     ));
@@ -2482,6 +2483,7 @@ fn branch_worktree_badge_aligns_to_edge_and_branch_menu_opens_on_right_click(
                 head: None,
                 branch: Some("feature/workspace".to_string()),
                 detached: false,
+                changed_at: None,
             }]),
         },
     ));
@@ -2580,6 +2582,7 @@ fn worktree_branch_badge_shows_full_tooltip_when_truncated(cx: &mut gpui::TestAp
                 head: None,
                 branch: Some(branch.clone()),
                 detached: false,
+                changed_at: None,
             }]),
         },
     ));
@@ -2644,6 +2647,7 @@ fn worktree_branch_and_path_stay_within_one_sidebar_row(cx: &mut gpui::TestAppCo
                 head: None,
                 branch: Some(branch.clone()),
                 detached: false,
+                changed_at: None,
             }]),
         },
     ));
@@ -2745,6 +2749,7 @@ fn worktree_badge_appears_when_worktree_added_for_branch(cx: &mut gpui::TestAppC
                 head: None,
                 branch: Some("feature/workspace".to_string()),
                 detached: false,
+                changed_at: None,
             }]),
         },
     ));
@@ -2794,6 +2799,7 @@ fn worktree_badge_disappears_when_worktree_removed(cx: &mut gpui::TestAppContext
                 head: None,
                 branch: Some("feature/workspace".to_string()),
                 detached: false,
+                changed_at: None,
             }]),
         },
     ));
@@ -2870,6 +2876,7 @@ fn worktree_badge_disappears_when_worktree_detaches(cx: &mut gpui::TestAppContex
                 head: None,
                 branch: Some("feature/workspace".to_string()),
                 detached: false,
+                changed_at: None,
             }]),
         },
     ));
@@ -2889,6 +2896,7 @@ fn worktree_badge_disappears_when_worktree_detaches(cx: &mut gpui::TestAppContex
                 head: None,
                 branch: None,
                 detached: true,
+                changed_at: None,
             }]),
         },
     ));
@@ -2959,6 +2967,7 @@ fn worktree_badge_moves_when_worktree_branch_renames(cx: &mut gpui::TestAppConte
                 head: None,
                 branch: Some("feature/old".to_string()),
                 detached: false,
+                changed_at: None,
             }]),
         },
     ));
@@ -2978,6 +2987,7 @@ fn worktree_badge_moves_when_worktree_branch_renames(cx: &mut gpui::TestAppConte
                 head: None,
                 branch: Some("feature/new".to_string()),
                 detached: false,
+                changed_at: None,
             }]),
         },
     ));
@@ -3030,6 +3040,7 @@ fn worktree_branch_badge_hidden_for_detached_worktree_item(cx: &mut gpui::TestAp
                 head: None,
                 branch: None,
                 detached: true,
+                changed_at: None,
             }]),
         },
     ));
@@ -3087,6 +3098,7 @@ fn worktree_badge_survives_reload_repo_and_manual_worktree_resupply(cx: &mut gpu
                 head: None,
                 branch: Some("feature/workspace".to_string()),
                 detached: false,
+                changed_at: None,
             }]),
         },
     ));
@@ -3133,6 +3145,7 @@ fn worktree_badge_survives_reload_repo_and_manual_worktree_resupply(cx: &mut gpu
                 head: None,
                 branch: Some("feature/workspace".to_string()),
                 detached: false,
+                changed_at: None,
             }]),
         },
     ));
@@ -3182,6 +3195,7 @@ fn worktree_badge_reappears_after_sidebar_data_request_cycle(cx: &mut gpui::Test
                 head: None,
                 branch: Some("feature/workspace".to_string()),
                 detached: false,
+                changed_at: None,
             }]),
         },
     ));

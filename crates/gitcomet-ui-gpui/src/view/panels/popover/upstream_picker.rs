@@ -16,6 +16,21 @@ impl UpstreamTarget {
     fn display_name(&self) -> String {
         format!("{}/{}", self.remote, self.branch)
     }
+
+    fn display_name_for(&self, repo: &RepoState) -> String {
+        let lookup = self.display_name();
+        let ambiguous = repo.remote_branches.ready().is_some_and(|branches| {
+            branches.iter().any(|other| {
+                (other.remote != self.remote || other.name != self.branch)
+                    && format!("{}/{}", other.remote, other.name) == lookup
+            })
+        });
+        if ambiguous {
+            format!("{} / {}", self.remote, self.branch)
+        } else {
+            lookup
+        }
+    }
 }
 
 impl From<UpstreamTarget> for Upstream {
@@ -31,7 +46,7 @@ impl From<UpstreamTarget> for Upstream {
 pub(super) enum UpstreamNavTarget {
     Branch(UpstreamTarget),
     CreateNew,
-    Unlink,
+    Sort(super::branch_picker_sort::BranchPickerSort),
 }
 
 fn repo_for(this: &PopoverHost, repo_id: RepoId) -> Option<&RepoState> {
@@ -47,6 +62,18 @@ fn current_upstream<'a>(repo: &'a RepoState, branch: &str) -> Option<&'a Upstrea
         .as_ref()
 }
 
+fn pinned_target(this: &PopoverHost, repo_id: RepoId, branch: &str) -> Option<UpstreamTarget> {
+    let repo = repo_for(this, repo_id)?;
+    if !captured_branch_is_current(repo, branch) {
+        return None;
+    }
+    let upstream = current_upstream(repo, branch)?;
+    Some(UpstreamTarget {
+        remote: upstream.remote.clone(),
+        branch: upstream.branch.clone(),
+    })
+}
+
 fn can_unlink(repo: &RepoState, branch: &str) -> bool {
     captured_branch_is_current(repo, branch) && current_upstream(repo, branch).is_some()
 }
@@ -55,10 +82,16 @@ fn can_create_new(repo: &RepoState, branch: &str) -> bool {
     captured_branch_is_current(repo, branch) && current_upstream(repo, branch).is_none()
 }
 
-fn rows_signature(repo: &RepoState, branch: &str) -> u64 {
+fn rows_signature(
+    repo: &RepoState,
+    branch: &str,
+    sort: super::branch_picker_sort::BranchPickerSort,
+) -> u64 {
     use std::hash::Hash;
 
     super::rows_cache::signature(|hasher| {
+        sort.hash(hasher);
+        super::rows_cache::date_bucket(std::time::SystemTime::now()).hash(hasher);
         repo.id.hash(hasher);
         branch.hash(hasher);
         repo.branches_rev.hash(hasher);
@@ -83,9 +116,10 @@ pub(super) fn cached(
     };
     let key = super::rows_cache::RowsCacheKey::new(
         super::rows_cache::RowsCacheOwner::Upstream,
-        rows_signature(repo, branch),
+        rows_signature(repo, branch, this.branch_picker_sort),
         query,
-    );
+    )
+    .with_order(components::PickerPromptOrder::Source);
     super::rows_cache::get_or_build(&this.upstream_picker_rows_cache, key, |now| {
         let Some(remote_branches) = repo.remote_branches.ready() else {
             return (Vec::new(), Vec::new(), None);
@@ -107,37 +141,32 @@ pub(super) fn cached(
             if remote_branch.name == "HEAD" || repo.hides_annex_ref(&remote_branch.name) {
                 continue;
             }
+            if current.is_some_and(|upstream| {
+                upstream.remote == remote_branch.remote && upstream.branch == remote_branch.name
+            }) {
+                continue;
+            }
             targets.push(UpstreamTarget {
                 remote: remote_branch.remote.clone(),
                 branch: remote_branch.name.clone(),
             });
         }
 
-        // The current upstream is both the first row and the initially focused
-        // selection. Stable sorting leaves every other remote branch in the
-        // same order as the checkout picker/backend supplied it.
-        targets.sort_by_key(|target| {
-            !current.is_some_and(|upstream| {
-                upstream.remote == target.remote && upstream.branch == target.branch
-            })
-        });
-        let marked_index = targets
-            .first()
-            .filter(|target| {
-                current.is_some_and(|upstream| {
-                    upstream.remote == target.remote && upstream.branch == target.branch
-                })
-            })
-            .map(|_| 0);
-        let mut display_name_counts = rustc_hash::FxHashMap::default();
+        let targets = this
+            .branch_picker_sort
+            .ordered(repo, targets, UpstreamTarget::display_name);
+        let mut name_counts = rustc_hash::FxHashMap::default();
         for target in &targets {
-            *display_name_counts
-                .entry(target.display_name())
+            *name_counts.entry(target.display_name()).or_insert(0usize) += 1;
+        }
+        if let Some(upstream) = current {
+            *name_counts
+                .entry(format!("{}/{}", upstream.remote, upstream.branch))
                 .or_insert(0usize) += 1;
         }
         for target in &targets {
             let lookup_name = target.display_name();
-            let display_name = if display_name_counts.get(&lookup_name) == Some(&1) {
+            let display_name = if name_counts.get(&lookup_name) == Some(&1) {
                 lookup_name.clone()
             } else {
                 format!("{} / {}", target.remote, target.branch)
@@ -150,7 +179,7 @@ pub(super) fn cached(
             ));
         }
 
-        (items, targets, marked_index)
+        (items, targets, None)
     })
 }
 
@@ -160,9 +189,15 @@ pub(super) fn nav_targets(
     branch: &str,
     query: &str,
 ) -> Vec<UpstreamNavTarget> {
+    if this.branch_picker_sort_menu_open {
+        return super::branch_picker_sort::BranchPickerSort::ALL
+            .into_iter()
+            .map(UpstreamNavTarget::Sort)
+            .collect();
+    }
     let mut targets = Vec::new();
-    if repo_for(this, repo_id).is_some_and(|repo| can_unlink(repo, branch)) {
-        targets.push(UpstreamNavTarget::Unlink);
+    if let Some(target) = pinned_target(this, repo_id, branch) {
+        targets.push(UpstreamNavTarget::Branch(target));
     } else if repo_for(this, repo_id).is_some_and(|repo| can_create_new(repo, branch)) {
         targets.push(UpstreamNavTarget::CreateNew);
     }
@@ -195,14 +230,16 @@ pub(super) fn leading_action_count(this: &PopoverHost, repo_id: RepoId, branch: 
     )
 }
 
-/// Keep the current (first) remote branch selected when the picker opens. The
-/// fixed action is visually first, but selecting Unlink by default would make
-/// an accidental Enter destructive.
+/// Select the pinned upstream when present; otherwise select the first
+/// candidate, keeping Create new neutral until the user navigates to it.
 pub(super) fn initial_selected_index(
     this: &PopoverHost,
     repo_id: RepoId,
     branch: &str,
 ) -> Option<usize> {
+    if pinned_target(this, repo_id, branch).is_some() {
+        return Some(0);
+    }
     let leading_actions = leading_action_count(this, repo_id, branch);
     if !cached(this, repo_id, branch, "")
         .layout
@@ -273,7 +310,7 @@ pub(super) fn activate(
     match target {
         UpstreamNavTarget::Branch(target) => activate_branch(this, repo_id, branch, target, cx),
         UpstreamNavTarget::CreateNew => create_new(this, repo_id, branch, window, cx),
-        UpstreamNavTarget::Unlink => unlink(this, repo_id, branch, cx),
+        UpstreamNavTarget::Sort(sort) => super::branch_picker_sort::apply(this, sort, window, cx),
     }
 }
 
@@ -376,15 +413,10 @@ pub(super) fn panel(
     let query = search.read(cx).text().trim().to_string();
     let built = cached(this, repo_id, &branch, &query);
     let leading_action_count = usize::from(can_unlink_branch || can_create_new_branch);
-    if query.is_empty()
-        && this.upstream_picker_selected_index.is_none()
-        && let Some(marked_index) = built.marked_index
-        && built.layout.item_indices.contains(&marked_index)
-    {
-        // The picker can open before remote rows arrive. Keep the destructive
-        // Unlink action neutral while loading, then select the current upstream
-        // as soon as its row is available.
-        this.upstream_picker_selected_index = Some(leading_action_count + marked_index);
+    // Tracking configuration may arrive after the picker opens. Select its
+    // harmless pinned row once available, without moving a search selection.
+    if query.is_empty() && this.upstream_picker_selected_index.is_none() && can_unlink_branch {
+        this.upstream_picker_selected_index = Some(0);
     }
     let targets = Rc::clone(&built.payloads);
     let branch_count = built.layout.item_indices.len();
@@ -421,22 +453,68 @@ pub(super) fn panel(
         Some(_) => "No remote branches",
         None => "No repository",
     };
-    if can_unlink_branch {
+    if let Some(target) = pinned_target(this, repo_id, &branch) {
+        let repo = repo_for(this, repo_id).expect("pinned upstream has a repository");
+        let item = branch_picker::remote_branch_row(
+            repo,
+            target.display_name_for(repo),
+            &target.display_name(),
+            std::time::SystemTime::now(),
+        );
         let unlink_branch = branch.clone();
-        let unlink_entry = components::ContextMenuEntry::new(
-            "upstream_unlink",
-            components::ContextMenuText::new("Unlink upstream branch").max_lines(1),
+        let select_branch = branch.clone();
+        let unlink_button = super::button_tooltip(
+            components::Button::new("upstream_unlink", "")
+                .style(components::ButtonStyle::Transparent)
+                .focus_handle(this.upstream_unlink_focus_handle.clone())
+                .start_slot(crate::view::icons::svg_icon(
+                    "icons/unlink.svg",
+                    theme.colors.foreground.secondary,
+                    ui_scale.px(14.0),
+                ))
+                .on_click(theme, cx, move |this, _event, _window, cx| {
+                    cx.stop_propagation();
+                    unlink(this, repo_id, &unlink_branch, cx);
+                })
+                .debug_selector(|| "upstream_unlink".to_string()),
+            this.tooltip_host.clone(),
+            "Unlink upstream branch".into(),
+            cx,
+        );
+        let row = components::picker_row(
+            theme,
+            ui_scale,
+            &item,
+            components::PickerRowSpec {
+                id: "upstream_current_row".into(),
+                selector_prefix: "upstream_current",
+                key: components::PickerRowKey::Index(0),
+                row_selector: Some("upstream_current_row".into()),
+                selected: !this.branch_picker_sort_menu_open && selected_index == Some(0),
+                marked: true,
+                match_range: None,
+                leading_icon: None,
+            },
+            Some(this.tooltip_host.clone()),
+            cx,
         )
-        .icon(components::ContextMenuIconSlot::Icon(
-            "icons/unlink.svg".into(),
-        ))
-        .selected(selected_index == Some(0))
-        .tooltip_host(this.tooltip_host.clone())
-        .on_select(theme, ui_scale, cx, move |this, _e, _window, cx| {
-            unlink(this, repo_id, &unlink_branch, cx);
-        })
-        .debug_selector(|| "upstream_unlink".to_string());
-        content = content.child(unlink_entry);
+        .child(div().flex_none().self_start().child(unlink_button))
+        .on_mouse_down(MouseButton::Left, |_, window, _| window.prevent_default())
+        .on_click(cx.listener(move |this, _event: &ClickEvent, _window, cx| {
+            activate_branch(this, repo_id, &select_branch, target.clone(), cx);
+        }));
+        content = content.child(
+            div()
+                .px_1()
+                .pt_1()
+                .child(
+                    div()
+                        .text_size(theme.ui_text(12.0))
+                        .text_color(theme.colors.foreground.secondary)
+                        .child("Current upstream"),
+                )
+                .child(row),
+        );
     } else if can_create_new_branch {
         let create_branch = branch.clone();
         let create_entry = components::ContextMenuEntry::new(
@@ -461,33 +539,35 @@ pub(super) fn panel(
     }
 
     let select_branch = branch.clone();
-    content = content.child(
-        components::PickerPrompt::new(search, this.picker_prompt_scroll.clone())
-            .prebuilt_items(Rc::clone(&built.items), Rc::clone(&built.layout))
-            .tooltip_host(this.tooltip_host.clone())
-            .empty_text(empty_text)
-            .max_height(scaled_px(UPSTREAM_PICKER_LIST_MAX_HEIGHT_PX))
-            .selected_index(branch_selected_index)
-            .marked_index(built.marked_index)
-            .render(
-                theme,
-                ui_scale_percent,
+    let mut prompt = components::PickerPrompt::new(search, this.picker_prompt_scroll.clone())
+        .query_row_trailing(super::branch_picker_sort::button(this, cx))
+        .prebuilt_items(Rc::clone(&built.items), Rc::clone(&built.layout))
+        .tooltip_host(this.tooltip_host.clone())
+        .empty_text(empty_text)
+        .max_height(scaled_px(UPSTREAM_PICKER_LIST_MAX_HEIGHT_PX))
+        .selected_index(branch_selected_index)
+        .marked_index(built.marked_index);
+    if this.branch_picker_sort_menu_open {
+        prompt = prompt.list_override(super::branch_picker_sort::menu(this, cx));
+    }
+    content = content.child(prompt.render(
+        theme,
+        ui_scale_percent,
+        cx,
+        move |this, ix, _e, window, cx| {
+            let Some(target) = targets.get(ix).cloned() else {
+                return;
+            };
+            activate(
+                this,
+                repo_id,
+                &select_branch,
+                UpstreamNavTarget::Branch(target),
+                window,
                 cx,
-                move |this, ix, _e, window, cx| {
-                    let Some(target) = targets.get(ix).cloned() else {
-                        return;
-                    };
-                    activate(
-                        this,
-                        repo_id,
-                        &select_branch,
-                        UpstreamNavTarget::Branch(target),
-                        window,
-                        cx,
-                    );
-                },
-            ),
-    );
+            );
+        },
+    ));
 
     components::context_menu(theme, content).w(width.preferred_px(ui_scale))
 }

@@ -207,6 +207,8 @@ impl PopoverHost {
                     this.context_menu_selected_ix
                         .and_then(|ix| context_menu::selection_key(&model, ix))
                 });
+            let selected_branch = branch_picker_sort::selection(this, cx);
+            let selected_worktree = worktree_picker_sort::selection(this, cx);
             let next_state = this.store.project(Arc::clone(&model.read(cx).state));
             let next_hook_activity_rev = hook_activity_repo_id.and_then(|repo_id| {
                 next_state
@@ -216,6 +218,9 @@ impl PopoverHost {
                     .map(|repo| repo.feedback.hook_activity_rev)
             });
             this.state = next_state;
+            branch_picker_sort::restore_selection(this, selected_branch);
+            worktree_picker_sort::restore_selection(this, selected_worktree);
+            picker_row_menu::sync_dated_row(this, cx);
             if let Some(selected_action) = selected_action
                 && let Some(model) = this
                     .popover
@@ -910,10 +915,21 @@ impl PopoverHost {
             picker_row_menu_arrows: Default::default(),
             picker_row_menu_rows: Default::default(),
             picker_row_menu_revealed: Default::default(),
+            branch_picker_sort: Default::default(),
+            branch_picker_sort_menu_open: false,
+            branch_picker_sort_selected_index: None,
+            branch_picker_sort_query: String::new(),
+            branch_picker_sort_focus_handle: cx.focus_handle(),
+            upstream_unlink_focus_handle: cx.focus_handle(),
             branch_picker_selected_index: None,
             upstream_picker_selected_index: None,
             worktree_picker_selected_index: None,
             worktree_badge_picker_selected_index: None,
+            worktree_picker_sort: Default::default(),
+            worktree_picker_sort_menu_open: false,
+            worktree_picker_sort_selected_index: None,
+            worktree_picker_sort_query: String::new(),
+            worktree_picker_sort_focus_handle: cx.focus_handle(),
             pending_worktree_add_prefill: None,
             submodule_picker_selected_index: None,
             file_history_selected_index: None,
@@ -1362,6 +1378,10 @@ impl PopoverHost {
         self.context_menu_selected_ix = None;
         self.expanded_history_ref = None;
         self.picker_row_menu = None;
+        self.branch_picker_sort_menu_open = false;
+        self.branch_picker_sort_query.clear();
+        self.worktree_picker_sort_menu_open = false;
+        self.worktree_picker_sort_query.clear();
         self.menu_invoker_focus = None;
         self.focus_return = None;
         self.notify_fingerprint = 0;
@@ -1445,7 +1465,10 @@ impl PopoverHost {
     pub(super) fn prompt_tab_navigation_enabled(&self) -> bool {
         matches!(
             self.popover,
-            Some(PopoverKind::CreateBranchFromRefPrompt { .. })
+            Some(PopoverKind::BranchPicker {
+                purpose: BranchPickerPurpose::Checkout
+            }) | Some(PopoverKind::UpstreamPicker { .. })
+                | Some(PopoverKind::CreateBranchFromRefPrompt { .. })
                 | Some(PopoverKind::RenameBranchPrompt { .. })
                 | Some(PopoverKind::CheckoutRemoteBranchPrompt { .. })
                 | Some(PopoverKind::StashPrompt)
@@ -1548,6 +1571,19 @@ impl PopoverHost {
             return;
         }
         match self.popover.as_ref() {
+            Some(PopoverKind::BranchPicker {
+                purpose: BranchPickerPurpose::Checkout,
+            })
+            | Some(PopoverKind::UpstreamPicker { .. }) => branch_picker_sort::dismiss(self, cx),
+            Some(PopoverKind::Repo {
+                kind:
+                    RepoPopoverKind::Worktree(
+                        WorktreePopoverKind::BadgePicker
+                        | WorktreePopoverKind::OpenPicker
+                        | WorktreePopoverKind::RemovePicker,
+                    ),
+                ..
+            }) => worktree_picker_sort::dismiss(self, cx),
             Some(PopoverKind::CreateBranchFromRefPrompt { .. })
             | Some(PopoverKind::RenameBranchPrompt { .. })
             | Some(PopoverKind::StashPrompt)
@@ -1849,6 +1885,10 @@ impl PopoverHost {
         // popover kind draws `row_menu_layer`, so a menu left over from a closed
         // picker would spread its occluding scrim over an unrelated popover.
         self.picker_row_menu = None;
+        self.branch_picker_sort_menu_open = false;
+        self.branch_picker_sort_query.clear();
+        self.worktree_picker_sort_menu_open = false;
+        self.worktree_picker_sort_query.clear();
         self.branch_picker_selected_index = None;
         self.upstream_picker_selected_index = None;
         self.worktree_picker_selected_index = None;
@@ -1929,9 +1969,13 @@ impl PopoverHost {
                     let _ = self.ensure_repo_picker_search_input(window, cx);
                 }
                 PopoverKind::BranchPicker { .. } => {
+                    self.branch_picker_sort =
+                        branch_picker_sort::BranchPickerSort::from_session(&session::load());
                     let _ = self.ensure_branch_picker_search_input(window, cx);
                 }
                 PopoverKind::UpstreamPicker { repo_id, branch } => {
+                    self.branch_picker_sort =
+                        branch_picker_sort::BranchPickerSort::from_session(&session::load());
                     let _ = self.ensure_upstream_picker_search_input(window, cx);
                     self.upstream_picker_selected_index =
                         upstream_picker::initial_selected_index(self, *repo_id, branch);
@@ -2179,6 +2223,8 @@ impl PopoverHost {
                             WorktreePopoverKind::OpenPicker | WorktreePopoverKind::RemovePicker,
                         ),
                 } => {
+                    self.worktree_picker_sort =
+                        worktree_picker_sort::WorktreePickerSort::from_session(&session::load());
                     let _ = self.ensure_worktree_picker_search_input(window, cx);
                     self.store
                         .dispatch(Msg::LoadWorktrees { repo_id: *repo_id });
@@ -2187,6 +2233,8 @@ impl PopoverHost {
                     repo_id,
                     kind: RepoPopoverKind::Worktree(WorktreePopoverKind::BadgePicker),
                 } => {
+                    self.worktree_picker_sort =
+                        worktree_picker_sort::WorktreePickerSort::from_session(&session::load());
                     let _ = self.ensure_worktree_badge_picker_search_input(window, cx);
                     self.store
                         .dispatch(Msg::LoadWorktrees { repo_id: *repo_id });

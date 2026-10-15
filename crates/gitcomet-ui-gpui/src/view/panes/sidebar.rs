@@ -3531,6 +3531,7 @@ mod tests {
             head: None,
             branch: Some("feature/old".to_string()),
             detached: false,
+            changed_at: None,
         }]));
 
         let mut worktree_repo = repo_state(RepoId(2), "/tmp/repo-feature");
@@ -3557,6 +3558,7 @@ mod tests {
             head: None,
             branch: Some("feature".to_string()),
             detached: false,
+            changed_at: None,
         }]));
 
         let mut worktree_repo = repo_state(RepoId(2), "/tmp/repo-feature");
@@ -3582,6 +3584,7 @@ mod tests {
             head: None,
             branch: Some("feature".to_string()),
             detached: false,
+            changed_at: None,
         }]));
 
         let mut worktree_repo = repo_state(RepoId(2), "/tmp/repo-feature");
@@ -3697,6 +3700,7 @@ mod tests {
             head: None,
             branch: Some("feature".to_string()),
             detached: false,
+            changed_at: None,
         }]));
         let related = repo_state(RepoId(2), "/tmp/active-feature");
         let unrelated = repo_state(RepoId(3), "/tmp/unrelated");

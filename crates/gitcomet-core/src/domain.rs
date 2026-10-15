@@ -466,6 +466,9 @@ pub struct Worktree {
     pub head: Option<CommitId>,
     pub branch: Option<String>,
     pub detached: bool,
+    /// Unix seconds of the last sign of work here: the index was written or
+    /// HEAD moved. `None` when neither can be read.
+    pub changed_at: Option<i64>,
 }
 
 /// Uncommitted-change counts for one linked worktree, gathered by opening a

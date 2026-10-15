@@ -347,11 +347,17 @@ mod tests {
 
         for (label, bump) in bumps {
             let mut repo = repo();
-            let before = branch_picker::rows_signature(&repo);
+            let before = branch_picker::rows_signature(
+                &repo,
+                branch_picker_sort::BranchPickerSort::default(),
+            );
             bump(&mut repo);
             assert_ne!(
                 before,
-                branch_picker::rows_signature(&repo),
+                branch_picker::rows_signature(
+                    &repo,
+                    branch_picker_sort::BranchPickerSort::default()
+                ),
                 "{label} must invalidate the branch rows"
             );
         }

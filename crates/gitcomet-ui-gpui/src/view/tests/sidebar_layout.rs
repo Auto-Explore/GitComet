@@ -368,6 +368,7 @@ fn branch_sidebar_defaults_secondary_sections_to_collapsed() {
         head: None,
         branch: Some("main".to_string()),
         detached: false,
+        changed_at: None,
     }]));
     repo.submodules = Loadable::Ready(Arc::new(vec![Submodule {
         path: PathBuf::from("vendor/lib"),
@@ -566,6 +567,7 @@ fn branch_sidebar_collapses_branch_sections_without_hiding_other_sections() {
         head: None,
         branch: Some("main".to_string()),
         detached: false,
+        changed_at: None,
     }]));
     repo.submodules = Loadable::Ready(Arc::new(vec![Submodule {
         path: PathBuf::from("vendor/lib"),
@@ -2169,6 +2171,7 @@ fn sidebar_worktree_badges_share_one_right_edge_near_the_pane_edge(cx: &mut gpui
         head: None,
         branch: Some(branch.to_string()),
         detached: false,
+        changed_at: None,
     };
     // Names and badge labels of deliberately different widths: the badges are
     // pushed against the trailing edge, so none of that may reach their right

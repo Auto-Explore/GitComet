@@ -22,6 +22,7 @@ pub(super) fn fixture(count: usize, section: CollapsedSidebarSection) -> Arc<App
                 head: None,
                 branch: None,
                 detached: true,
+                changed_at: None,
             })
             .collect()
     } else {

@@ -5,6 +5,7 @@ use crate::util::{
 use gitcomet_core::domain::{CommitId, Worktree};
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::{CommandOutput, Result};
+use rustc_hash::FxHashMap;
 use std::path::Path;
 use std::process::Command;
 
@@ -13,7 +14,36 @@ impl GixRepo {
         let mut cmd = self.git_workdir_cmd();
         cmd.arg("worktree").arg("list").arg("--porcelain").arg("-z");
         let output = run_git_capture_bytes(cmd, "git worktree list --porcelain -z")?;
-        parse_git_worktree_list_porcelain_z(&output)
+        let mut worktrees = parse_git_worktree_list_porcelain_z(&output)?;
+        self.fill_worktree_changed_at(&mut worktrees);
+        Ok(worktrees)
+    }
+
+    /// Best effort: a worktree whose admin dir cannot be read keeps `None`.
+    fn fill_worktree_changed_at(&self, worktrees: &mut [Worktree]) {
+        let repo = self.repo();
+        let Ok(refs) = crate::refs::view(&repo) else {
+            return;
+        };
+        let linked = repo
+            .worktrees()
+            .unwrap_or_default()
+            .into_iter()
+            .filter_map(|proxy| {
+                let path = canonicalize_or_original(proxy.base().ok()?);
+                let head = format!("worktrees/{}/HEAD", proxy.id());
+                Some((path, (proxy.git_dir().to_path_buf(), head)))
+            })
+            .collect::<FxHashMap<_, _>>();
+        for (ix, worktree) in worktrees.iter_mut().enumerate() {
+            let (admin_dir, head) = match linked.get(&worktree.path) {
+                Some((admin_dir, head)) => (admin_dir.as_path(), head.as_str()),
+                // git lists the main worktree first.
+                None if ix == 0 => (repo.common_dir(), "main-worktree/HEAD"),
+                None => continue,
+            };
+            worktree.changed_at = worktree_changed_at(&refs, admin_dir, head);
+        }
     }
 
     pub(super) fn add_worktree_with_output_impl(
@@ -69,6 +99,25 @@ fn push_worktree_args(
     Ok(label)
 }
 
+/// The later of the index write and the newest HEAD reflog entry. Reflog file
+/// mtimes are useless here: `git gc` rewrites every worktree's reflog at once.
+fn worktree_changed_at(
+    refs: &crate::refs::RefsView<'_>,
+    admin_dir: &Path,
+    head: &str,
+) -> Option<i64> {
+    let index_written = std::fs::metadata(admin_dir.join("index"))
+        .and_then(|metadata| metadata.modified())
+        .ok()
+        .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+        .and_then(|since| i64::try_from(since.as_secs()).ok());
+    let head_moved = refs
+        .reflog(head, Some(1))
+        .ok()
+        .and_then(|lines| lines.first().map(|line| line.signature.time.seconds));
+    index_written.max(head_moved)
+}
+
 fn parse_git_worktree_list_porcelain_z(output: &[u8]) -> Result<Vec<Worktree>> {
     let mut out = Vec::new();
     let mut current: Option<Worktree> = None;
@@ -92,6 +141,7 @@ fn parse_git_worktree_list_porcelain_z(output: &[u8]) -> Result<Vec<Worktree>> {
                 head: None,
                 branch: None,
                 detached: false,
+                changed_at: None,
             });
             continue;
         }

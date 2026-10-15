@@ -185,6 +185,7 @@ pub(crate) fn build_synthetic_repo_state_with_tags(
             head: Some(target.clone()),
             branch: Some(format!("feature/worktree/{ix}")),
             detached: ix % 7 == 0,
+            changed_at: None,
         });
     }
     repo.worktrees = Loadable::Ready(Arc::new(worktrees_vec));

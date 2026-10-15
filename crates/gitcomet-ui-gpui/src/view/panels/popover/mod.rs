@@ -11,6 +11,7 @@ mod apply_file_change_confirm;
 mod author_filter;
 mod branch_exists_prompt;
 mod branch_picker;
+mod branch_picker_sort;
 mod checkout_remote_branch_prompt;
 mod cherry_pick_commit_confirm;
 mod clone_repo;
@@ -70,6 +71,7 @@ mod upstream_picker;
 mod worktree_add_prompt;
 mod worktree_badge_picker;
 mod worktree_picker;
+mod worktree_picker_sort;
 mod worktree_remove_confirm;
 
 #[derive(Clone, Debug)]
@@ -307,10 +309,21 @@ pub(in super::super) struct PopoverHost {
     picker_row_menu_arrows: menu_layer::MenuArrows,
     picker_row_menu_rows: context_menu::RowExtents,
     picker_row_menu_revealed: std::cell::Cell<Option<usize>>,
+    branch_picker_sort: branch_picker_sort::BranchPickerSort,
+    branch_picker_sort_menu_open: bool,
+    branch_picker_sort_selected_index: Option<usize>,
+    branch_picker_sort_query: String,
+    branch_picker_sort_focus_handle: FocusHandle,
+    upstream_unlink_focus_handle: FocusHandle,
     branch_picker_selected_index: Option<usize>,
     upstream_picker_selected_index: Option<usize>,
     worktree_picker_selected_index: Option<usize>,
     worktree_badge_picker_selected_index: Option<usize>,
+    worktree_picker_sort: worktree_picker_sort::WorktreePickerSort,
+    worktree_picker_sort_menu_open: bool,
+    worktree_picker_sort_selected_index: Option<usize>,
+    worktree_picker_sort_query: String,
+    worktree_picker_sort_focus_handle: FocusHandle,
     /// Path/reference the workspace badge's create row hands to the Add-worktree
     /// dialog. Consumed (and cleared) when that dialog opens, so a later
     /// open from elsewhere still starts blank.
@@ -463,7 +476,13 @@ pub(in crate::view) fn benchmark_branch_checkout_rows(
     query: &str,
     now: std::time::SystemTime,
 ) -> Vec<components::PickerPromptItem> {
-    branch_picker::rows(repo, query, now).items
+    branch_picker::rows(
+        repo,
+        query,
+        now,
+        branch_picker_sort::BranchPickerSort::default(),
+    )
+    .items
 }
 
 /// Rows the workspace badge's picker would show for `query`, for the picker
@@ -473,7 +492,38 @@ pub(in crate::view) fn benchmark_workspace_rows(
     repo: &RepoState,
     query: &str,
 ) -> Vec<components::PickerPromptItem> {
-    worktree_badge_picker::rows(repo, query).items
+    worktree_badge_picker::rows(
+        repo,
+        query,
+        worktree_picker_sort::WorktreePickerSort::default(),
+    )
+    .items
+}
+
+/// Buttons inside menus use the overlay tooltip host because ordinary tooltips
+/// are suppressed while a popover is open.
+fn button_tooltip(
+    button: gpui::Stateful<gpui::Div>,
+    tooltip_host: WeakEntity<TooltipHost>,
+    text: SharedString,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> gpui::Stateful<gpui::Div> {
+    let host_for_move = tooltip_host.clone();
+    let text_for_move = text.clone();
+    button
+        .on_mouse_move(cx.listener(move |_, event: &MouseMoveEvent, _, cx| {
+            let _ = host_for_move.update(cx, |host, cx| {
+                host.on_mouse_moved(event.position, cx);
+                host.set_tooltip_text_if_changed(Some(text_for_move.clone()), cx);
+            });
+        }))
+        .on_hover(cx.listener(move |_, hovering: &bool, _, cx| {
+            if !*hovering {
+                let _ = tooltip_host.update(cx, |host, cx| {
+                    host.clear_tooltip_if_matches(&text, cx);
+                });
+            }
+        }))
 }
 
 pub(in super::super) fn popover_ui_scale(cx: &mut gpui::Context<PopoverHost>) -> ui_scale::UiScale {

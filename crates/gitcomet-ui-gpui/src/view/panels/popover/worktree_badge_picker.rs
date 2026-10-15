@@ -11,6 +11,7 @@ pub(super) enum WorktreeBadgeRow {
     /// The nth entry of the row menu floating over the picker, which takes the
     /// arrow keys while it is up.
     RowAction(usize),
+    Sort(super::worktree_picker_sort::WorktreePickerSort),
 }
 
 /// Rows the picker displays, in render order, paired with what each one does
@@ -54,7 +55,11 @@ pub(super) fn suggested_worktree_path(repo: &RepoState, query: &str) -> String {
 /// Takes the repository rather than the host so the result is a pure function of
 /// its inputs, which is what lets [`rows_cache`](super::rows_cache) memoise it
 /// across frames.
-pub(super) fn rows(repo: &RepoState, query: &str) -> WorktreeBadgeRows {
+pub(super) fn rows(
+    repo: &RepoState,
+    query: &str,
+    sort: super::worktree_picker_sort::WorktreePickerSort,
+) -> WorktreeBadgeRows {
     let capacity = repo
         .worktrees
         .ready()
@@ -106,7 +111,7 @@ pub(super) fn rows(repo: &RepoState, query: &str) -> WorktreeBadgeRows {
         };
     };
 
-    for worktree in worktrees.iter() {
+    for worktree in sort.ordered(worktrees.iter()) {
         // Title line: the folder the worktree lives in, then what is checked out
         // in it — the two things that identify a worktree at a glance.
         let name = crate::view::path_display::repo_path_name(&worktree.path);
@@ -202,12 +207,23 @@ pub(super) fn cached(
     };
     let key = super::rows_cache::RowsCacheKey::new(
         super::rows_cache::RowsCacheOwner::Workspace,
-        rows_signature(repo),
+        super::rows_cache::signature(|hasher| {
+            use std::hash::Hash;
+            rows_signature(repo).hash(hasher);
+            this.worktree_picker_sort.hash(hasher);
+        }),
         query,
     )
-    .with_query_dependent_model();
+    .with_query_dependent_model()
+    .with_order(
+        if this.worktree_picker_sort == super::worktree_picker_sort::WorktreePickerSort::GitOrder {
+            components::PickerPromptOrder::Relevance
+        } else {
+            components::PickerPromptOrder::Source
+        },
+    );
     super::rows_cache::get_or_build(&this.worktree_badge_picker_rows_cache, key, |_now| {
-        let built = rows(repo, query);
+        let built = rows(repo, query, this.worktree_picker_sort);
         (built.items, built.rows, built.marked_index)
     })
 }
@@ -219,6 +235,12 @@ pub(super) fn nav_targets(
     repo_id: RepoId,
     query: &str,
 ) -> Vec<WorktreeBadgeRow> {
+    if this.worktree_picker_sort_menu_open {
+        return super::worktree_picker_sort::WorktreePickerSort::ALL
+            .into_iter()
+            .map(WorktreeBadgeRow::Sort)
+            .collect();
+    }
     cached(this, repo_id, query).filtered_payloads()
 }
 
@@ -234,6 +256,7 @@ pub(super) fn activate(
     match row {
         // Menu entries never reach here: they run through the row menu itself.
         WorktreeBadgeRow::RowAction(_) => {}
+        WorktreeBadgeRow::Sort(sort) => super::worktree_picker_sort::apply(this, sort, window, cx),
         WorktreeBadgeRow::Worktree(path) => {
             let is_current = this
                 .state
@@ -299,58 +322,63 @@ pub(super) fn panel(
     let row_payloads = Rc::clone(&built.payloads);
     let menu_payloads = Rc::clone(&built.payloads);
 
+    let mut prompt = components::PickerPrompt::new(search, this.picker_prompt_scroll.clone())
+        .query_row_trailing(super::worktree_picker_sort::button(this, cx))
+        // Prebuilt items and layout: the cache already filtered and sorted
+        // them, so `render` must not repeat that work.
+        .prebuilt_items(Rc::clone(&built.items), Rc::clone(&built.layout))
+        // Long ref lists render only what is on screen; keyboard
+        // navigation scrolls by the row geometry to match
+        .tooltip_host(this.tooltip_host.clone())
+        // Only reachable when the repo is gone: the create row always
+        // matches, so a present repo never yields an empty list.
+        .empty_text("No repository")
+        .max_height(scaled_px(components::PICKER_LIST_MAX_HEIGHT_PX))
+        .selected_index(
+            // While a row menu is open the arrow keys walk its entries, so
+            // the list's highlight marks the invoking row instead.
+            this.picker_row_menu
+                .as_ref()
+                .map(|menu| menu.display_index)
+                .or(this.worktree_badge_picker_selected_index),
+        )
+        .marked_index(built.marked_index)
+        // Right-click offers the worktree its sidebar row offers, floating
+        // over the picker rather than replacing it.
+        .on_context_menu(cx.listener(
+            move |this, event: &components::PickerPromptContextMenuEvent, _window, cx| {
+                this.worktree_picker_sort_menu_open = false;
+                let Some(row) = menu_payloads.get(event.original_index).cloned() else {
+                    return;
+                };
+                let target = picker_row_menu::PickerRowMenuTarget::Worktree { repo_id, row };
+                if !target.has_menu(this) {
+                    return;
+                }
+                picker_row_menu::open(this, target, event.display_index, event.position, cx);
+            },
+        ));
+    if this.worktree_picker_sort_menu_open {
+        prompt = prompt.list_override(super::worktree_picker_sort::menu(this, cx));
+    }
     components::context_menu(
         theme,
-        components::PickerPrompt::new(search, this.picker_prompt_scroll.clone())
-            // Prebuilt items and layout: the cache already filtered and sorted
-            // them, so `render` must not repeat that work.
-            .prebuilt_items(Rc::clone(&built.items), Rc::clone(&built.layout))
-            // Long ref lists render only what is on screen; keyboard
-            // navigation scrolls by the row geometry to match
-            .tooltip_host(this.tooltip_host.clone())
-            // Only reachable when the repo is gone: the create row always
-            // matches, so a present repo never yields an empty list.
-            .empty_text("No repository")
-            .max_height(scaled_px(components::PICKER_LIST_MAX_HEIGHT_PX))
-            .selected_index(
-                // While a row menu is open the arrow keys walk its entries, so
-                // the list's highlight marks the invoking row instead.
-                this.picker_row_menu
+        prompt.render(
+            theme,
+            ui_scale_percent,
+            cx,
+            move |this, ix, _e, window, cx| {
+                let Some(row) = row_payloads.get(ix).cloned() else {
+                    return;
+                };
+                let query = this
+                    .worktree_badge_picker_search_input
                     .as_ref()
-                    .map(|menu| menu.display_index)
-                    .or(this.worktree_badge_picker_selected_index),
-            )
-            .marked_index(built.marked_index)
-            // Right-click offers the worktree its sidebar row offers, floating
-            // over the picker rather than replacing it.
-            .on_context_menu(cx.listener(
-                move |this, event: &components::PickerPromptContextMenuEvent, _window, cx| {
-                    let Some(row) = menu_payloads.get(event.original_index).cloned() else {
-                        return;
-                    };
-                    let target = picker_row_menu::PickerRowMenuTarget::Worktree { repo_id, row };
-                    if !target.has_menu(this) {
-                        return;
-                    }
-                    picker_row_menu::open(this, target, event.display_index, event.position, cx);
-                },
-            ))
-            .render(
-                theme,
-                ui_scale_percent,
-                cx,
-                move |this, ix, _e, window, cx| {
-                    let Some(row) = row_payloads.get(ix).cloned() else {
-                        return;
-                    };
-                    let query = this
-                        .worktree_badge_picker_search_input
-                        .as_ref()
-                        .map(|input| input.read(cx).text().trim().to_string())
-                        .unwrap_or_default();
-                    activate(this, repo_id, row, &query, window, cx);
-                },
-            ),
+                    .map(|input| input.read(cx).text().trim().to_string())
+                    .unwrap_or_default();
+                activate(this, repo_id, row, &query, window, cx);
+            },
+        ),
     )
     .w(width.preferred_px(ui_scale))
 }

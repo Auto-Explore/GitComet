@@ -1502,6 +1502,74 @@ fn persist_ui_settings_round_trips_repo_picker_collapsed_sections() {
 }
 
 #[test]
+fn worktree_picker_sort_round_trips_and_survives_unrelated_settings_writes() {
+    let dir = tempfile::tempdir().expect("temporary session directory");
+    let path = dir.path().join("session.json");
+    assert_eq!(load_from_path(&path).worktree_picker_sort, None);
+    for key in [
+        "git_order",
+        "recent",
+        "name_ascending",
+        "name_descending",
+        "path_ascending",
+        "path_descending",
+    ] {
+        persist_ui_settings_to_path(
+            UiSettings {
+                worktree_picker_sort: Some(key.into()),
+                ..Default::default()
+            },
+            &path,
+        )
+        .expect("save worktree sort");
+        persist_ui_settings_to_path(
+            UiSettings {
+                branch_picker_sort: Some("recent".into()),
+                ..Default::default()
+            },
+            &path,
+        )
+        .expect("save unrelated settings");
+        assert_eq!(
+            load_from_path(&path).worktree_picker_sort.as_deref(),
+            Some(key)
+        );
+    }
+}
+
+#[test]
+fn branch_picker_sort_round_trips_and_survives_unrelated_settings_writes() {
+    let dir = tempfile::tempdir().expect("temporary session directory");
+    let path = dir.path().join("session.json");
+    assert_eq!(load_from_path(&path).branch_picker_sort, None);
+    for key in ["recent", "name_ascending", "name_descending"] {
+        persist_ui_settings_to_path(
+            UiSettings {
+                branch_picker_sort: Some(key.into()),
+                ..Default::default()
+            },
+            &path,
+        )
+        .expect("save branch sort");
+        persist_ui_settings_to_path(
+            UiSettings {
+                repo_picker_sort: Some("oldest".into()),
+                ..Default::default()
+            },
+            &path,
+        )
+        .expect("save unrelated settings");
+        assert_eq!(
+            load_from_path(&path).branch_picker_sort.as_deref(),
+            Some(key)
+        );
+    }
+    let saved: serde_json::Value =
+        serde_json::from_str(&fs::read_to_string(&path).unwrap()).unwrap();
+    assert_eq!(saved["version"], CURRENT_SESSION_FILE_VERSION);
+}
+
+#[test]
 fn remove_recent_repo_drops_entries_written_uncanonicalized() {
     let dir = env::temp_dir().join(format!(
         "gitcomet-remove-recent-legacy-test-{}-{}",

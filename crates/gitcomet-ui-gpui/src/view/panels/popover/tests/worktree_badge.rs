@@ -1,4 +1,5 @@
 use super::super::worktree_badge_picker::{self, WorktreeBadgeRow};
+use super::super::worktree_picker_sort::WorktreePickerSort;
 use super::*;
 use crate::view::panels::tests::{app_state_with_repo, opening_repo_state};
 use crate::view::test_support::{push_test_state, redraw};
@@ -8,12 +9,343 @@ use gitcomet_core::domain::{
 use gitcomet_state::model::{Loadable, RepoId, RepoState};
 use std::path::PathBuf;
 
+fn sort_click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+    let center = cx.debug_bounds(selector).expect(selector).center();
+    cx.simulate_mouse_move(center, None, gpui::Modifiers::default());
+    cx.simulate_mouse_down(center, gpui::MouseButton::Left, gpui::Modifiers::default());
+    cx.simulate_mouse_up(center, gpui::MouseButton::Left, gpui::Modifiers::default());
+    cx.run_until_parked();
+    redraw(cx);
+}
+
+#[test]
+fn worktree_sort_distinguishes_names_and_paths_and_breaks_duplicate_name_ties() {
+    let worktrees = [
+        worktree("/z/Alpha", None, None),
+        worktree("/a/zeta", Some("main"), None),
+        worktree("/b/Alpha", Some("feature"), None),
+        worktree("/c/beta", None, None),
+    ];
+    let paths = |sort: WorktreePickerSort| {
+        sort.ordered(&worktrees)
+            .into_iter()
+            .map(|worktree| worktree.path.clone())
+            .collect::<Vec<_>>()
+    };
+    let named = ["/b/Alpha", "/z/Alpha", "/c/beta", "/a/zeta"].map(PathBuf::from);
+    assert_eq!(paths(WorktreePickerSort::NameAscending), named);
+    assert_eq!(
+        paths(WorktreePickerSort::NameDescending),
+        named.into_iter().rev().collect::<Vec<_>>()
+    );
+    let pathed = ["/a/zeta", "/b/Alpha", "/c/beta", "/z/Alpha"].map(PathBuf::from);
+    assert_eq!(paths(WorktreePickerSort::PathAscending), pathed);
+    assert_eq!(
+        paths(WorktreePickerSort::PathDescending),
+        pathed.into_iter().rev().collect::<Vec<_>>()
+    );
+    assert_eq!(
+        paths(WorktreePickerSort::GitOrder),
+        worktrees
+            .iter()
+            .map(|worktree| worktree.path.clone())
+            .collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn worktree_recent_sort_puts_latest_change_first_and_undated_last() {
+    let dated = |path: &str, changed_at: Option<i64>| Worktree {
+        changed_at,
+        ..worktree(path, None, None)
+    };
+    let worktrees = [
+        dated("/z/undated", None),
+        dated("/a/old", Some(-100)),
+        dated("/c/zulu", Some(200)),
+        dated("/b/Alpha", Some(200)),
+        dated("/d/latest", Some(300)),
+    ];
+    assert_eq!(
+        WorktreePickerSort::Recent
+            .ordered(&worktrees)
+            .into_iter()
+            .map(|worktree| worktree.path.clone())
+            .collect::<Vec<_>>(),
+        ["/d/latest", "/b/Alpha", "/c/zulu", "/a/old", "/z/undated"].map(PathBuf::from)
+    );
+}
+
+#[test]
+fn missing_or_unknown_session_worktree_sort_defaults_to_git_order() {
+    let mut session = gitcomet_state::session::UiSession::default();
+    assert_eq!(
+        WorktreePickerSort::from_session(&session),
+        WorktreePickerSort::GitOrder
+    );
+    session.worktree_picker_sort = Some("unsupported".into());
+    assert_eq!(
+        WorktreePickerSort::from_session(&session),
+        WorktreePickerSort::GitOrder
+    );
+    for sort in WorktreePickerSort::ALL {
+        session.worktree_picker_sort = Some(sort.storage_key().into());
+        assert_eq!(WorktreePickerSort::from_session(&session), sort);
+    }
+}
+
+/// `repo_with_worktrees` dated so Recent reads main, feature, detached.
+fn dated_repo(repo_id: RepoId, [main, feature, detached]: [i64; 3]) -> RepoState {
+    let mut repo = repo_with_worktrees(repo_id);
+    let Loadable::Ready(worktrees) = &mut repo.worktrees else {
+        unreachable!("worktrees are ready");
+    };
+    for (worktree, changed_at) in Arc::make_mut(worktrees)
+        .iter_mut()
+        .zip([main, feature, detached])
+    {
+        worktree.changed_at = Some(changed_at);
+    }
+    repo
+}
+
+fn push_reload(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<GitCometView>,
+    repo_id: RepoId,
+    mut repo: RepoState,
+    rev: u64,
+) {
+    repo.worktrees_rev = rev;
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            push_test_state(view, app_state_with_repo(repo, repo_id), cx)
+        })
+    });
+    redraw(cx);
+}
+
+#[gpui::test]
+fn worktree_recent_sort_keeps_selection_and_row_menu_on_their_worktree_across_reloads(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::super::picker_row_menu;
+    let repo_id = RepoId(1);
+    let (view, cx) = open_worktree_badge_picker(cx, dated_repo(repo_id, [300, 200, 100]), repo_id);
+    sort_click(cx, "worktree_picker_sort_button");
+    sort_click(cx, "worktree_picker_sort_option_1");
+    let host = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let host = view.read(app).popover_host.read(app);
+            (
+                host.worktree_badge_picker_selected_index,
+                host.picker_row_menu.as_ref().map(|menu| menu.display_index),
+            )
+        })
+    };
+    cx.update(|_, app| {
+        view.read(app).popover_host.clone().update(app, |host, _| {
+            assert_eq!(host.worktree_picker_sort, WorktreePickerSort::Recent);
+            host.worktree_badge_picker_selected_index = Some(2);
+        })
+    });
+
+    // feature (row 2) becomes the latest change: the highlight moves with it.
+    push_reload(cx, &view, repo_id, dated_repo(repo_id, [300, 400, 100]), 1);
+    assert_eq!(host(cx), (Some(1), None));
+    assert_eq!(
+        cx.update(|_, app| worktree_badge_picker::nav_targets(
+            view.read(app).popover_host.read(app),
+            repo_id,
+            ""
+        )),
+        vec![
+            WorktreeBadgeRow::CreateNew,
+            WorktreeBadgeRow::Worktree("/tmp/ws/feature".into()),
+            WorktreeBadgeRow::Worktree("/tmp/ws/main".into()),
+            WorktreeBadgeRow::Worktree("/tmp/ws/detached".into()),
+        ]
+    );
+
+    // A row menu follows its worktree the same way.
+    cx.update(|_, app| {
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            picker_row_menu::open(
+                host,
+                picker_row_menu::PickerRowMenuTarget::Worktree {
+                    repo_id,
+                    row: WorktreeBadgeRow::Worktree("/tmp/ws/detached".into()),
+                },
+                3,
+                gpui::point(gpui::px(220.0), gpui::px(120.0)),
+                cx,
+            )
+        });
+    });
+    push_reload(cx, &view, repo_id, dated_repo(repo_id, [300, 400, 500]), 2);
+    assert_eq!(host(cx).1, Some(1));
+}
+
+#[gpui::test]
+fn worktree_open_picker_recent_sort_keeps_selection_on_its_worktree_across_reloads(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::super::worktree_picker::{self, WorktreeNavTarget};
+    let repo_id = RepoId(1);
+    let (view, cx) = open_worktree_badge_picker(cx, dated_repo(repo_id, [300, 200, 100]), repo_id);
+    cx.update(|window, app| {
+        view.read(app).popover_host.clone().update(app, |host, cx| {
+            host.open_popover_centered(
+                PopoverKind::worktree(repo_id, WorktreePopoverKind::OpenPicker),
+                window,
+                cx,
+            );
+        });
+    });
+    redraw(cx);
+    sort_click(cx, "worktree_picker_sort_button");
+    sort_click(cx, "worktree_picker_sort_option_1");
+    cx.update(|_, app| {
+        view.read(app).popover_host.clone().update(app, |host, _| {
+            host.worktree_picker_selected_index = Some(1);
+        })
+    });
+    push_reload(cx, &view, repo_id, dated_repo(repo_id, [300, 50, 100]), 1);
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        // The repository's own workdir is not listed here.
+        assert_eq!(
+            worktree_picker::nav_targets(host, repo_id, false, ""),
+            vec![
+                WorktreeNavTarget::Worktree("/tmp/ws/detached".into()),
+                WorktreeNavTarget::Worktree("/tmp/ws/feature".into()),
+            ]
+        );
+        assert_eq!(host.worktree_picker_selected_index, Some(0));
+    });
+}
+
+#[gpui::test]
+fn worktree_badge_sort_keeps_create_first_and_marks_the_current_worktree_after_filtering(
+    cx: &mut gpui::TestAppContext,
+) {
+    let repo_id = RepoId(1);
+    let (view, cx) = open_worktree_badge_picker(cx, repo_with_worktrees(repo_id), repo_id);
+    sort_click(cx, "worktree_picker_sort_button");
+    sort_click(cx, "worktree_picker_sort_option_3");
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        assert_eq!(
+            host.worktree_picker_sort,
+            WorktreePickerSort::NameDescending
+        );
+        let built = worktree_badge_picker::cached(host, repo_id, "/tmp/ws");
+        assert_eq!(
+            built.filtered_payloads(),
+            vec![
+                WorktreeBadgeRow::CreateNew,
+                WorktreeBadgeRow::Worktree("/tmp/ws/main".into()),
+                WorktreeBadgeRow::Worktree("/tmp/ws/feature".into()),
+                WorktreeBadgeRow::Worktree("/tmp/ws/detached".into()),
+            ]
+        );
+        assert_eq!(built.marked_index, Some(1));
+    });
+    // The first worktree in descending order is the active one. Enter should
+    // dismiss it rather than open the detached worktree from the old order.
+    simulate_key_press(cx, "down");
+    simulate_key_press(cx, "down");
+    simulate_key_press(cx, "enter");
+    assert!(cx.update(|_, app| view.read(app).popover_host.read(app).popover.is_none()));
+}
+
+#[gpui::test]
+fn worktree_sort_menu_supports_keyboard_selection_escape_and_search(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let (view, cx) = open_worktree_badge_picker(cx, repo_with_worktrees(repo_id), repo_id);
+    sort_click(cx, "worktree_picker_sort_button");
+    simulate_key_press(cx, "down");
+    simulate_key_press(cx, "enter");
+    assert_eq!(
+        cx.update(|_, app| view.read(app).popover_host.read(app).worktree_picker_sort),
+        WorktreePickerSort::Recent
+    );
+    assert!(cx.debug_bounds("picker_prompt_item_0").is_some());
+    sort_click(cx, "worktree_picker_sort_button");
+    simulate_key_press(cx, "escape");
+    assert!(cx.update(|_, app| view.read(app).popover_host.read(app).popover.is_some()));
+    assert!(cx.debug_bounds("worktree_picker_sort_option_0").is_none());
+    sort_click(cx, "worktree_picker_sort_button");
+    cx.simulate_input("feature");
+    cx.run_until_parked();
+    redraw(cx);
+    assert!(cx.debug_bounds("worktree_picker_sort_option_0").is_none());
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        assert_eq!(
+            worktree_badge_picker::nav_targets(host, repo_id, "feature"),
+            vec![
+                WorktreeBadgeRow::CreateNew,
+                WorktreeBadgeRow::Worktree("/tmp/ws/feature".into()),
+            ]
+        );
+    });
+}
+
+#[gpui::test]
+fn worktree_open_and_remove_pickers_use_sorted_rows_for_keyboard_navigation(
+    cx: &mut gpui::TestAppContext,
+) {
+    use super::super::worktree_picker::{self, WorktreeNavTarget};
+    let repo_id = RepoId(1);
+    let (view, cx) = open_worktree_badge_picker(cx, repo_with_worktrees(repo_id), repo_id);
+    for is_remove in [false, true] {
+        cx.update(|window, app| {
+            view.read(app).popover_host.clone().update(app, |host, cx| {
+                host.open_popover_centered(
+                    PopoverKind::worktree(
+                        repo_id,
+                        if is_remove {
+                            WorktreePopoverKind::RemovePicker
+                        } else {
+                            WorktreePopoverKind::OpenPicker
+                        },
+                    ),
+                    window,
+                    cx,
+                );
+            });
+        });
+        redraw(cx);
+        sort_click(cx, "worktree_picker_sort_button");
+        sort_click(cx, "worktree_picker_sort_option_3");
+        cx.update(|_, app| {
+            let host = view.read(app).popover_host.read(app);
+            assert_eq!(
+                worktree_picker::nav_targets(host, repo_id, is_remove, ""),
+                vec![
+                    WorktreeNavTarget::Worktree("/tmp/ws/feature".into()),
+                    WorktreeNavTarget::Worktree("/tmp/ws/detached".into()),
+                ]
+            );
+        });
+    }
+    simulate_key_press(cx, "down");
+    simulate_key_press(cx, "enter");
+    cx.update(|_, app| {
+        assert!(matches!(view.read(app).popover_host.read(app).popover.as_ref(), Some(PopoverKind::Repo {
+            kind: RepoPopoverKind::Worktree(WorktreePopoverKind::RemoveConfirm { path, .. }), ..
+        }) if path == Path::new("/tmp/ws/feature")));
+    });
+}
+
 fn worktree(path: &str, branch: Option<&str>, head: Option<&str>) -> Worktree {
     Worktree {
         path: PathBuf::from(path),
         head: head.map(|h| CommitId(std::sync::Arc::from(h))),
         branch: branch.map(str::to_string),
         detached: branch.is_none(),
+        changed_at: None,
     }
 }
 

@@ -2863,6 +2863,7 @@ mod worktree_dirty_tests {
             head: Some(CommitId("abc123".into())),
             branch: Some("side".into()),
             detached: false,
+            changed_at: None,
         }
     }
 
@@ -3224,6 +3225,7 @@ mod worktree_dirty_files_tests {
             head: Some(CommitId("abc123".into())),
             branch: Some("side".into()),
             detached: false,
+            changed_at: None,
         }
     }
 
