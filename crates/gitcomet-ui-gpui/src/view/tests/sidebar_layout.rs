@@ -2916,9 +2916,7 @@ fn explorer_external_drop_writes_to_highlighted_folder_in_sidebar_and_popup(
                 ignored: false,
             },
         ]));
-        state.repos[0]
-            .file_browser
-            .expanded_dirs
+        Arc::make_mut(&mut state.repos[0].file_browser.expanded_dirs)
             .insert(Arc::new(PathBuf::from("destination")));
         state.repos[0].file_browser.bump_rev();
         store.replace_snapshot_for_test(Arc::new(state));

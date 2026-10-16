@@ -1342,9 +1342,7 @@ pub(super) fn reveal_file_browser_path(
         if ancestor.as_os_str().is_empty() {
             continue;
         }
-        repo_state
-            .file_browser
-            .expanded_dirs
+        Arc::make_mut(&mut repo_state.file_browser.expanded_dirs)
             .insert(Arc::new(ancestor.to_path_buf()));
     }
     if !repo_state.file_browser.search_query.is_empty() {
@@ -1392,10 +1390,10 @@ pub(super) fn toggle_file_browser_dir(
         }
         let path = Arc::new(path);
         if repo_state.file_browser.expanded_dirs.contains(&path) {
-            repo_state.file_browser.expanded_dirs.remove(&path);
+            Arc::make_mut(&mut repo_state.file_browser.expanded_dirs).remove(&path);
             repo_state.file_browser.cancel_pending_expansions(&path);
         } else {
-            repo_state.file_browser.expanded_dirs.insert(path);
+            Arc::make_mut(&mut repo_state.file_browser.expanded_dirs).insert(path);
         }
         repo_state.file_browser.bump_rev();
         if repo_state.file_browser.show_ignored {
@@ -1441,7 +1439,7 @@ pub(super) fn set_file_browser_dir_expanded_recursive(
 
     let previous_len = repo_state.file_browser.expanded_dirs.len();
     if expanded {
-        repo_state.file_browser.expanded_dirs.extend(
+        Arc::make_mut(&mut repo_state.file_browser.expanded_dirs).extend(
             entries
                 .iter()
                 .filter(|entry| {
@@ -1463,10 +1461,7 @@ pub(super) fn set_file_browser_dir_expanded_recursive(
         }
     } else {
         // Include remembered descendants that a lazy listing no longer contains.
-        repo_state
-            .file_browser
-            .expanded_dirs
-            .retain(|p| !p.starts_with(&path));
+        Arc::make_mut(&mut repo_state.file_browser.expanded_dirs).retain(|p| !p.starts_with(&path));
         repo_state.file_browser.cancel_pending_expansions(&path);
     }
 
@@ -1770,14 +1765,18 @@ pub(super) fn file_browser_loaded(
             let pending = repo_state.file_browser.pending_reopen.take();
             repo_state.file_browser.entries = match result {
                 Ok(v) => {
-                    repo_state.file_browser.expanded_dirs.extend(
-                        v.iter()
-                            .filter(|entry| {
-                                entry.kind == gitcomet_core::domain::FileEntryKind::Directory
-                                    && expansions.iter().any(|root| entry.path.starts_with(root))
-                            })
-                            .map(|entry| Arc::clone(&entry.path)),
-                    );
+                    if !expansions.is_empty() {
+                        Arc::make_mut(&mut repo_state.file_browser.expanded_dirs).extend(
+                            v.iter()
+                                .filter(|entry| {
+                                    entry.kind == gitcomet_core::domain::FileEntryKind::Directory
+                                        && expansions
+                                            .iter()
+                                            .any(|root| entry.path.starts_with(root))
+                                })
+                                .map(|entry| Arc::clone(&entry.path)),
+                        );
+                    }
                     // A complete listing drops selected paths that are gone; a
                     // partial one (a newer walk is queued) may predate them.
                     let selection = &repo_state.file_browser.selection;

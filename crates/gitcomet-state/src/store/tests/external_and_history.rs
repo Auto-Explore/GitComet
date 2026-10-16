@@ -4283,9 +4283,7 @@ fn state_with_loaded_file_browser(sidebar_mode: SidebarMode) -> (AppState, RepoI
         depth: 0,
         ignored: false,
     }]));
-    state.repos[0]
-        .file_browser
-        .expanded_dirs
+    Arc::make_mut(&mut state.repos[0].file_browser.expanded_dirs)
         .insert(Arc::new(PathBuf::from("src")));
     (state, repo_id)
 }

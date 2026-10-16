@@ -67,7 +67,7 @@ fn the_history_fingerprint_ignores_file_browser_search() {
 
     let browser = &mut state.repos[0].file_browser;
     browser.search_query = "src".into();
-    browser.expanded_dirs.insert(Arc::new(PathBuf::from("src")));
+    Arc::make_mut(&mut browser.expanded_dirs).insert(Arc::new(PathBuf::from("src")));
     browser.bump_rev();
     assert_eq!(before, fingerprint(&state));
 

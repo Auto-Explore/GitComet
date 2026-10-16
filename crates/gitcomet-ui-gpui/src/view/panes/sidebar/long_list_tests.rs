@@ -7,6 +7,37 @@ use std::path::PathBuf;
 
 #[test]
 #[ignore = "allocation and timing probe"]
+fn explorer_expansion_snapshot_allocation_probe() {
+    for count in [1_000, 10_000] {
+        let browser = gitcomet_state::model::FileBrowserState {
+            expanded_dirs: (0..count)
+                .map(|i| Arc::new(PathBuf::from(format!("folder/directory-{i:06}"))))
+                .collect::<FxHashSet<_>>()
+                .into(),
+            ..Default::default()
+        };
+        for _ in 0..5 {
+            let ((snapshot, elapsed), metrics) = crate::perf_alloc::measure_allocations(|| {
+                let start = std::time::Instant::now();
+                let snapshot = browser.clone();
+                (snapshot, start.elapsed())
+            });
+            assert_eq!(snapshot.expanded_dirs.len(), count);
+            println!(
+                "expanded={count} alloc_ops={} realloc_ops={} alloc_bytes={} retained_bytes={} elapsed_ns={}",
+                metrics.alloc_ops,
+                metrics.realloc_ops,
+                metrics.alloc_bytes,
+                metrics.net_alloc_bytes,
+                elapsed.as_nanos(),
+            );
+            std::hint::black_box(snapshot);
+        }
+    }
+}
+
+#[test]
+#[ignore = "allocation and timing probe"]
 fn explorer_selection_snapshot_allocation_probe() {
     for count in [20_000, 100_000] {
         let paths: Vec<_> = (0..count)

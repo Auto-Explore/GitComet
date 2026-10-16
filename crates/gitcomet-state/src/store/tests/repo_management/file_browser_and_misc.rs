@@ -200,9 +200,7 @@ fn recursive_expand_opens_the_folder_and_every_directory_under_it() {
 fn recursive_collapse_closes_exactly_the_subtree_it_opened() {
     let (mut repos, id_alloc, mut state, repo_id) = state_with_file_browser_tree();
     for path in ["other", "src", "src/nested", "src/no-longer-listed/deep"] {
-        state.repos[0]
-            .file_browser
-            .expanded_dirs
+        Arc::make_mut(&mut state.repos[0].file_browser.expanded_dirs)
             .insert(Arc::new(PathBuf::from(path)));
     }
 
@@ -219,7 +217,7 @@ fn recursive_collapse_closes_exactly_the_subtree_it_opened() {
 
     let expanded = &state.repos[0].file_browser.expanded_dirs;
     assert_eq!(
-        expanded,
+        expanded.as_ref(),
         &[Arc::new(PathBuf::from("other"))]
             .into_iter()
             .collect::<FxHashSet<_>>(),
@@ -273,9 +271,7 @@ fn recursive_expand_does_not_match_name_prefixes_of_sibling_folders() {
 fn recursive_collapse_of_an_empty_path_leaves_the_tree_alone() {
     let (mut repos, id_alloc, mut state, repo_id) = state_with_file_browser_tree();
     for path in ["other", "src", "src/nested"] {
-        state.repos[0]
-            .file_browser
-            .expanded_dirs
+        Arc::make_mut(&mut state.repos[0].file_browser.expanded_dirs)
             .insert(Arc::new(PathBuf::from(path)));
     }
     let rev_before = state.repos[0].file_browser.file_browser_rev;
@@ -306,9 +302,7 @@ fn recursive_collapse_of_an_empty_path_leaves_the_tree_alone() {
 fn recursive_expand_of_an_already_expanded_subtree_does_not_bump_the_rev() {
     let (mut repos, id_alloc, mut state, repo_id) = state_with_file_browser_tree();
     for path in ["src", "src/nested"] {
-        state.repos[0]
-            .file_browser
-            .expanded_dirs
+        Arc::make_mut(&mut state.repos[0].file_browser.expanded_dirs)
             .insert(Arc::new(PathBuf::from(path)));
     }
     let rev_before = state.repos[0].file_browser.file_browser_rev;

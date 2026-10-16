@@ -40,12 +40,8 @@ fn explorer_state() -> Arc<AppState> {
         dir("zulu", "zulu", 0),
         file("two.rs", "zulu/two.rs", 1),
     ]));
-    repo.file_browser
-        .expanded_dirs
-        .insert(Arc::new(PathBuf::from("alpha")));
-    repo.file_browser
-        .expanded_dirs
-        .insert(Arc::new(PathBuf::from("zulu")));
+    Arc::make_mut(&mut repo.file_browser.expanded_dirs).insert(Arc::new(PathBuf::from("alpha")));
+    Arc::make_mut(&mut repo.file_browser.expanded_dirs).insert(Arc::new(PathBuf::from("zulu")));
     repo.file_browser.bump_rev();
     Arc::new(AppState {
         active_repo: Some(repo.id),
@@ -287,9 +283,7 @@ fn collapsed_folder_state() -> Arc<AppState> {
         dir("zulu", "zulu", 0),
         file("two.rs", "zulu/two.rs", 1),
     ]));
-    repo.file_browser
-        .expanded_dirs
-        .insert(Arc::new(PathBuf::from("zulu")));
+    Arc::make_mut(&mut repo.file_browser.expanded_dirs).insert(Arc::new(PathBuf::from("zulu")));
     repo.file_browser.bump_rev();
     Arc::new(AppState {
         active_repo: Some(repo.id),
@@ -652,9 +646,7 @@ fn explorer_external_drag_highlights_subtrees_root_and_excludes_controls(
         entries.insert(2, dir("nested", "alpha/nested", 1));
         entries.insert(3, file("child.txt", "alpha/nested/child.txt", 2));
     }
-    state.repos[0]
-        .file_browser
-        .expanded_dirs
+    Arc::make_mut(&mut state.repos[0].file_browser.expanded_dirs)
         .insert(Arc::new(PathBuf::from("alpha/nested")));
     let state = Arc::new(state);
     cx.update(|_, app| {

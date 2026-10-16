@@ -2839,9 +2839,7 @@ fn set_file_browser_source_keeps_tree_shape_and_emits_load() {
     {
         let repo = repo_mut(&mut state, repo_id);
         repo.file_browser.entries = Loadable::Ready(Arc::new(vec![tree_file("src/lib.rs")]));
-        repo.file_browser
-            .expanded_dirs
-            .insert(Arc::new(PathBuf::from("src")));
+        Arc::make_mut(&mut repo.file_browser.expanded_dirs).insert(Arc::new(PathBuf::from("src")));
         repo.file_browser.search_query = "lib".to_string();
     }
     let rev_before = repo_mut(&mut state, repo_id).file_browser.file_browser_rev;

@@ -70,12 +70,13 @@ pub(super) fn paths_changed(
             selection.paths = selection.paths.iter().filter_map(|p| retarget(p)).collect();
             selection.focused = selection.focused.as_deref().and_then(retarget);
             selection.anchor = selection.anchor.as_deref().and_then(retarget);
-            repo.file_browser.expanded_dirs = repo
-                .file_browser
-                .expanded_dirs
-                .iter()
-                .filter_map(|p| retarget(p).map(Arc::new))
-                .collect();
+            repo.file_browser.expanded_dirs = Arc::new(
+                repo.file_browser
+                    .expanded_dirs
+                    .iter()
+                    .filter_map(|p| retarget(p).map(Arc::new))
+                    .collect(),
+            );
             for paths in [
                 &mut repo.file_browser.revealed_paths,
                 &mut repo.file_browser.pending_recursive_expansions,
@@ -171,10 +172,12 @@ mod tests {
             .into();
         selection.focused = Some("folder/nested/file".into());
         selection.anchor = Some("folder".into());
-        repo.file_browser.expanded_dirs = ["folder", "folder/nested", "unrelated"]
-            .into_iter()
-            .map(|path| Arc::new(PathBuf::from(path)))
-            .collect();
+        repo.file_browser.expanded_dirs = Arc::new(
+            ["folder", "folder/nested", "unrelated"]
+                .into_iter()
+                .map(|path| Arc::new(PathBuf::from(path)))
+                .collect(),
+        );
         repo.file_browser.revealed_paths = ["folder/nested/file", "keep.txt"]
             .into_iter()
             .map(PathBuf::from)
@@ -363,7 +366,7 @@ mod tests {
                 [PathBuf::from("unrelated")].into_iter().collect()
             );
             assert_eq!(
-                browser.expanded_dirs,
+                *browser.expanded_dirs,
                 [Arc::new(PathBuf::from("unrelated"))].into_iter().collect()
             );
             Arc::make_mut(&mut browser.selection).click("next.txt".into(), &[], true, false, false);
@@ -425,7 +428,7 @@ mod tests {
             Some(Path::new("renamed"))
         );
         assert_eq!(
-            browser.expanded_dirs,
+            *browser.expanded_dirs,
             ["renamed", "renamed/nested", "unrelated"]
                 .into_iter()
                 .map(|p| Arc::new(PathBuf::from(p)))

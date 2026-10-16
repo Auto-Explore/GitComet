@@ -29,7 +29,7 @@ pub struct FileBrowserState {
     pub active: bool,
     pub source: FileSource,
     pub entries: Loadable<Arc<Vec<FileEntry>>>,
-    pub expanded_dirs: FxHashSet<Arc<PathBuf>>,
+    pub expanded_dirs: Arc<FxHashSet<Arc<PathBuf>>>,
     /// Subtrees to expand after their ignored descendants have been loaded.
     pub pending_recursive_expansions: FxHashSet<PathBuf>,
     pub search_query: String,
@@ -55,7 +55,7 @@ impl Default for FileBrowserState {
             active: false,
             source: FileSource::default(),
             entries: Loadable::NotLoaded,
-            expanded_dirs: FxHashSet::default(),
+            expanded_dirs: Arc::default(),
             pending_recursive_expansions: FxHashSet::default(),
             search_query: String::new(),
             file_browser_rev: 0,

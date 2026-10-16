@@ -5,9 +5,127 @@ use crate::model::{FileBrowserSettings, SidebarMode};
 use crate::msg::ControlEffect;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::domain::{FileEntry, FileEntryKind, FileSource};
+use rustc_hash::FxHashSet;
 use std::sync::atomic::AtomicU64;
 
 type Repos = RepositoryRuntimes;
+
+#[test]
+fn explorer_expansion_snapshots_share_until_mutated() {
+    let (mut repos, ids, mut state, repo_id) = ready_state(SidebarMode::Files);
+    state.repos[0].file_browser.entries =
+        Loadable::Ready(Arc::new(vec![dir_entry("src"), dir_entry("src/nested")]));
+    let saved = state.clone();
+    assert!(std::ptr::eq(
+        state.repos[0]
+            .file_browser
+            .expanded_dirs
+            .iter()
+            .next()
+            .unwrap(),
+        saved.repos[0]
+            .file_browser
+            .expanded_dirs
+            .iter()
+            .next()
+            .unwrap(),
+    ));
+    let mut refreshed = saved.clone();
+    reduce(
+        &mut repos,
+        &ids,
+        &mut refreshed,
+        Msg::Internal(crate::msg::InternalMsg::FileBrowserLoaded {
+            cancellation: None,
+            repo_id,
+            source: FileSource::WorkingDirectory,
+            result: Ok(vec![dir_entry("src"), dir_entry("src/nested")]),
+        }),
+    );
+    assert!(Arc::ptr_eq(
+        &refreshed.repos[0].file_browser.expanded_dirs,
+        &saved.repos[0].file_browser.expanded_dirs,
+    ));
+    let root = &saved.repos[0].spec.workdir;
+    for (message, expected) in [
+        (
+            Msg::ToggleFileBrowserDir {
+                repo_id,
+                path: "src".into(),
+            },
+            vec![],
+        ),
+        (
+            Msg::ToggleFileBrowserDir {
+                repo_id,
+                path: "other".into(),
+            },
+            vec!["src", "other"],
+        ),
+        (
+            Msg::RevealFileBrowserPath {
+                repo_id,
+                path: "other/file".into(),
+            },
+            vec!["src", "other"],
+        ),
+        (
+            Msg::SetFileBrowserDirExpandedRecursive {
+                repo_id,
+                path: "src".into(),
+                expanded: true,
+            },
+            vec!["src", "src/nested"],
+        ),
+        (
+            Msg::SetFileBrowserDirExpandedRecursive {
+                repo_id,
+                path: "src".into(),
+                expanded: false,
+            },
+            vec![],
+        ),
+        (
+            Msg::Internal(crate::msg::InternalMsg::FileBrowserLoaded {
+                cancellation: None,
+                repo_id,
+                source: FileSource::WorkingDirectory,
+                result: Ok(vec![dir_entry("src"), dir_entry("src/nested")]),
+            }),
+            vec!["src", "src/nested"],
+        ),
+        (
+            Msg::FilesystemPathsChanged(vec![gitcomet_core::filesystem::PathChange {
+                old: Some(root.join("src")),
+                new: Some(root.join("renamed")),
+            }]),
+            vec!["renamed"],
+        ),
+    ] {
+        let mut next = saved.clone();
+        next.repos[0]
+            .file_browser
+            .pending_recursive_expansions
+            .insert("src".into());
+        reduce(&mut repos, &ids, &mut next, message);
+        assert_eq!(
+            next.repos[0]
+                .file_browser
+                .expanded_dirs
+                .iter()
+                .map(|path| path.as_path())
+                .collect::<FxHashSet<_>>(),
+            expected.into_iter().map(Path::new).collect(),
+        );
+        assert_eq!(saved.repos[0].file_browser.expanded_dirs.len(), 1);
+        assert!(
+            saved.repos[0]
+                .file_browser
+                .expanded_dirs
+                .contains(&Arc::new(PathBuf::from("src"))),
+        );
+    }
+}
 
 #[test]
 fn explorer_selection_snapshots_share_until_mutated() {
@@ -447,9 +565,7 @@ fn ready_state(sidebar_mode: SidebarMode) -> (Repos, AtomicU64, AppState, RepoId
     state.repos[0].set_status(Loadable::Ready(Arc::new(RepoStatus::default())));
     state.repos[0].file_browser.active = true;
     state.repos[0].file_browser.entries = Loadable::Ready(Arc::new(vec![dir_entry("src")]));
-    state.repos[0]
-        .file_browser
-        .expanded_dirs
+    Arc::make_mut(&mut state.repos[0].file_browser.expanded_dirs)
         .insert(Arc::new(PathBuf::from("src")));
     (Default::default(), AtomicU64::new(1), state, repo_id)
 }

@@ -128,7 +128,7 @@ fn check_recursive_expansion(earlier_load: bool) {
     assert!(finish(&mut state, entries).is_empty());
     let browser = &state.repos[0].file_browser;
     assert_eq!(
-        browser.expanded_dirs,
+        *browser.expanded_dirs,
         ["ignored", "ignored/nested", "ignored/nested/deeper"]
             .into_iter()
             .map(|p| Arc::new(PathBuf::from(p)))

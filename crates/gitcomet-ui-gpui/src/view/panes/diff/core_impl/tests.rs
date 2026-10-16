@@ -258,7 +258,7 @@ fn notify_fingerprint_ignores_file_browser_search() {
 
     let browser = &mut state.repos[0].file_browser;
     browser.search_query = "src".into();
-    browser.expanded_dirs.insert(Arc::new("src".into()));
+    Arc::make_mut(&mut browser.expanded_dirs).insert(Arc::new("src".into()));
     browser.bump_rev();
     assert_eq!(
         before,

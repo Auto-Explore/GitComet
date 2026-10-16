@@ -1787,8 +1787,7 @@ fn file_browser_folder_menu_offers_tree_os_and_copy_actions(cx: &mut gpui::TestA
 #[gpui::test]
 fn file_browser_folder_menu_toggle_label_follows_expanded_state(cx: &mut gpui::TestAppContext) {
     let model = file_browser_folder_menu_model(cx, |repo| {
-        repo.file_browser
-            .expanded_dirs
+        Arc::make_mut(&mut repo.file_browser.expanded_dirs)
             .insert(Arc::new(std::path::PathBuf::from("src")));
     });
 
