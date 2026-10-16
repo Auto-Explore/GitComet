@@ -54,10 +54,9 @@ impl<K: std::hash::Hash + Eq, V, S: std::hash::BuildHasher> InstrumentedLruCache
     }
 
     pub fn put(&mut self, key: K, value: V) -> Option<V> {
-        let will_evict =
-            self.cache.peek(&key).is_none() && self.cache.len() >= self.cache.cap().get();
+        let was_full = self.cache.len() >= self.cache.cap().get();
         let previous = self.cache.put(key, value);
-        if will_evict {
+        if was_full && previous.is_none() {
             self.metrics.evictions = self.metrics.evictions.saturating_add(1);
         }
         previous
@@ -147,5 +146,47 @@ impl<K: Eq> LruTouchQueue<K> {
 
     pub fn pop_oldest(&mut self) -> Option<K> {
         self.order.pop_front()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::cell::Cell;
+    use std::hash::BuildHasher;
+
+    struct CountingHashBuilder<'a>(&'a Cell<usize>);
+
+    impl BuildHasher for CountingHashBuilder<'_> {
+        type Hasher = FxHasher;
+
+        fn build_hasher(&self) -> Self::Hasher {
+            self.0.set(self.0.get() + 1);
+            FxHasher::default()
+        }
+    }
+
+    #[test]
+    fn put_counts_evictions_without_a_second_key_lookup() {
+        let hashes = Cell::new(0);
+        let mut cache = InstrumentedLruCache::with_hasher(1, CountingHashBuilder(&hashes));
+        assert_eq!(cache.put(1, None), None);
+        assert_eq!(cache.metrics().evictions, 0);
+
+        hashes.set(0);
+        assert_eq!(cache.put(1, Some(10)), Some(None));
+        let replacement_hashes = hashes.get();
+        assert_eq!(cache.metrics().evictions, 0);
+
+        hashes.set(0);
+        assert_eq!(cache.put(2, None), None);
+        let insertion_hashes = hashes.get();
+        assert_eq!(cache.metrics().evictions, 1);
+        assert_eq!(cache.len(), 1);
+        assert_eq!(cache.peek(&1), None);
+        assert_eq!(cache.peek(&2), Some(&None));
+        println!("replacement_hashes={replacement_hashes} insertion_hashes={insertion_hashes}");
+        assert_eq!(replacement_hashes, 1);
+        assert!(insertion_hashes <= 3);
     }
 }
