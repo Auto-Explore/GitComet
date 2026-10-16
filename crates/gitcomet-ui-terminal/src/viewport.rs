@@ -1519,15 +1519,13 @@ impl TerminalViewportView {
             let fresh = term_lock
                 .try_lock_unfair()
                 .map(|term| make_terminal_content(&term));
-            let content = if let Some(content) = fresh {
-                self.last_content = Some(content.clone());
-                content
+            if let Some(content) = fresh {
+                self.last_content = Some(content);
             } else {
                 self.schedule_paint_retry(cx);
-                let Some(content) = self.last_content.clone() else {
-                    return TerminalCanvasPaintState::default();
-                };
-                content
+            }
+            let Some(content) = self.last_content.as_ref() else {
+                return TerminalCanvasPaintState::default();
             };
             let display_offset = content.display_offset;
 
