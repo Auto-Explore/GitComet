@@ -1,6 +1,7 @@
 use gitcomet_core::domain::{DiffArea, FileSource, FileStatusKind};
 use gitcomet_state::model::{RepoId, RepoState};
 use rustc_hash::FxHashMap;
+use std::collections::hash_map::Entry;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
@@ -12,8 +13,12 @@ pub(super) struct FileBrowserStatusCache {
 
 #[derive(Default)]
 pub(super) struct FileBrowserStatusBadges {
-    files: FxHashMap<PathBuf, FileStatusKind>,
-    directories: FxHashMap<PathBuf, FileStatusKind>,
+    paths: FxHashMap<PathBuf, PathBadge>,
+}
+
+struct PathBadge {
+    file: Option<FileStatusKind>,
+    directory: Option<FileStatusKind>,
 }
 
 impl FileBrowserStatusCache {
@@ -28,26 +33,34 @@ impl FileBrowserStatusCache {
         );
         if self.key != Some(key) {
             let mut badges = FileBrowserStatusBadges::default();
-            // Preserve the existing badge precedence: first unstaged change,
-            // then first staged change, including directory descendants.
             for area in [DiffArea::Unstaged, DiffArea::Staged] {
                 for status in repo.status_entries_for_area(area).unwrap_or(&[]) {
-                    badges
-                        .files
-                        .entry(status.path.clone())
-                        .or_insert(status.kind);
+                    match badges.paths.entry(status.path.clone()) {
+                        Entry::Occupied(mut slot) => {
+                            slot.get_mut().file.get_or_insert(status.kind);
+                            continue;
+                        }
+                        Entry::Vacant(slot) => {
+                            slot.insert(PathBadge {
+                                file: Some(status.kind),
+                                directory: (!status.path.as_os_str().is_empty())
+                                    .then_some(status.kind),
+                            });
+                        }
+                    }
                     for ancestor in status
                         .path
                         .ancestors()
+                        .skip(1)
                         .take_while(|p| !p.as_os_str().is_empty())
                     {
-                        let std::collections::hash_map::Entry::Vacant(slot) =
-                            badges.directories.entry(ancestor.to_path_buf())
-                        else {
-                            // Its parents already have the earlier badge too.
+                        let Entry::Vacant(slot) = badges.paths.entry(ancestor.to_path_buf()) else {
                             break;
                         };
-                        slot.insert(status.kind);
+                        slot.insert(PathBadge {
+                            file: None,
+                            directory: Some(status.kind),
+                        });
                     }
                 }
             }
@@ -60,13 +73,12 @@ impl FileBrowserStatusCache {
 
 impl FileBrowserStatusBadges {
     pub(super) fn get(&self, path: &Path, directory: bool) -> Option<FileStatusKind> {
+        let badge = self.paths.get(path)?;
         if directory {
-            &self.directories
+            badge.directory
         } else {
-            &self.files
+            badge.file
         }
-        .get(path)
-        .copied()
     }
 }
 
@@ -217,6 +229,49 @@ mod tests {
                 badges.get(Path::new("folder"), true),
                 Some(FileStatusKind::Untracked)
             );
+        }
+    }
+
+    #[test]
+    #[ignore = "allocation and timing probe"]
+    fn status_badge_build_allocation_probe() {
+        for count in [20_000, 100_000] {
+            let mut repo = repo();
+            repo.worktree_status = Loadable::Ready(Arc::new(
+                (0..count)
+                    .map(|i| {
+                        status(
+                            &format!("folder/nested/file-{i:06}"),
+                            FileStatusKind::Untracked,
+                        )
+                    })
+                    .collect(),
+            ));
+            for _ in 0..5 {
+                let mut cache = FileBrowserStatusCache::default();
+                let ((badges, elapsed), metrics) = crate::perf_alloc::measure_allocations(|| {
+                    let start = std::time::Instant::now();
+                    let badges = cache.get(&repo).unwrap();
+                    (badges, start.elapsed())
+                });
+                assert_eq!(
+                    badges.get(Path::new("folder/nested/file-000000"), false),
+                    Some(FileStatusKind::Untracked)
+                );
+                assert_eq!(
+                    badges.get(Path::new("folder"), true),
+                    Some(FileStatusKind::Untracked)
+                );
+                println!(
+                    "files={count} alloc_ops={} realloc_ops={} alloc_bytes={} retained_bytes={} elapsed_us={}",
+                    metrics.alloc_ops,
+                    metrics.realloc_ops,
+                    metrics.alloc_bytes,
+                    metrics.net_alloc_bytes,
+                    elapsed.as_micros(),
+                );
+                std::hint::black_box(badges);
+            }
         }
     }
 }
