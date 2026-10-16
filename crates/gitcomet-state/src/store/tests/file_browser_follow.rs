@@ -218,6 +218,44 @@ fn hiding_dot_files_drops_them_from_the_selection_unless_revealed() {
 }
 
 #[test]
+fn complete_listings_prune_focus_and_anchor_without_selected_paths() {
+    for (path, focused, anchored) in [
+        ("src", true, false),
+        ("gone", true, false),
+        ("", true, false),
+        ("src", false, true),
+        ("gone", false, true),
+        ("", false, true),
+    ] {
+        let (mut repos, ids, mut state, repo_id) = ready_state(SidebarMode::Files);
+        let selection = Arc::make_mut(&mut state.repos[0].file_browser.selection);
+        selection.focused = focused.then(|| path.into());
+        selection.anchor = anchored.then(|| path.into());
+        reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            Msg::Internal(crate::msg::InternalMsg::FileBrowserLoaded {
+                cancellation: None,
+                repo_id,
+                source: FileSource::WorkingDirectory,
+                result: Ok(vec![dir_entry("src")]),
+            }),
+        );
+        let selection = &state.repos[0].file_browser.selection;
+        assert!(selection.paths.is_empty());
+        assert_eq!(
+            selection.focused,
+            (focused && path != "gone").then(|| PathBuf::from(path)),
+        );
+        assert_eq!(
+            selection.anchor,
+            (anchored && path != "gone").then(|| PathBuf::from(path)),
+        );
+    }
+}
+
+#[test]
 fn a_complete_listing_drops_selected_paths_that_are_gone() {
     let (mut repos, ids, mut state, repo_id) = ready_state(SidebarMode::Files);
     Arc::make_mut(&mut state.repos[0].file_browser.selection).paths = ["src", "ignored.log"]

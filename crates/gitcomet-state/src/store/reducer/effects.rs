@@ -1780,7 +1780,12 @@ pub(super) fn file_browser_loaded(
                     );
                     // A complete listing drops selected paths that are gone; a
                     // partial one (a newer walk is queued) may predate them.
-                    if !has_pending {
+                    let selection = &repo_state.file_browser.selection;
+                    if !has_pending
+                        && (!selection.paths.is_empty()
+                            || selection.focused.is_some()
+                            || selection.anchor.is_some())
+                    {
                         let present: FxHashSet<&std::path::Path> =
                             v.iter().map(|entry| entry.path.as_path()).collect();
                         Arc::make_mut(&mut repo_state.file_browser.selection)
