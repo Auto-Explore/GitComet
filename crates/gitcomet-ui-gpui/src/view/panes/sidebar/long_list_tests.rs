@@ -7,6 +7,44 @@ use std::path::PathBuf;
 
 #[test]
 #[ignore = "allocation and timing probe"]
+fn path_display_cache_scan_allocation_probe() {
+    use gitcomet_text::path_display::{PathDisplayCache, cached_path_display};
+
+    for count in [5_000, 8_192] {
+        let paths: Vec<_> = (0..count)
+            .map(|ix| PathBuf::from(format!("src/cache/module-{ix:06}/file.rs")))
+            .collect();
+        for _ in 0..5 {
+            let mut cache = PathDisplayCache::default();
+            for path in &paths {
+                std::hint::black_box(cached_path_display(&mut cache, path));
+            }
+            let ((digest, elapsed), metrics) = crate::perf_alloc::measure_allocations(|| {
+                use std::hash::{Hash, Hasher};
+                let start = std::time::Instant::now();
+                let mut digest = rustc_hash::FxHasher::default();
+                for path in &paths {
+                    cached_path_display(&mut cache, path)
+                        .as_ref()
+                        .hash(&mut digest);
+                }
+                (digest.finish(), start.elapsed())
+            });
+            assert_eq!(cache.len(), count);
+            println!(
+                "paths={count} alloc_ops={} realloc_ops={} alloc_bytes={} net_alloc_bytes={} elapsed_ns={} digest={digest}",
+                metrics.alloc_ops,
+                metrics.realloc_ops,
+                metrics.alloc_bytes,
+                metrics.net_alloc_bytes,
+                elapsed.as_nanos(),
+            );
+        }
+    }
+}
+
+#[test]
+#[ignore = "allocation and timing probe"]
 fn explorer_reveal_snapshot_allocation_probe() {
     for count in [100, 1_000] {
         let browser = gitcomet_state::model::FileBrowserState {

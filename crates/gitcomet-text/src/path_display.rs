@@ -41,6 +41,7 @@ pub struct PathDisplayCache {
     present_hash_counts: FxHashMap<u64, u16>,
     #[cfg(not(windows))]
     overflow_tail_active: bool,
+    admission_pending: bool,
 }
 
 impl Default for PathDisplayCache {
@@ -75,6 +76,7 @@ impl Default for PathDisplayCache {
             ),
             #[cfg(not(windows))]
             overflow_tail_active: false,
+            admission_pending: false,
         }
     }
 }
@@ -96,6 +98,7 @@ impl PathDisplayCache {
     pub fn clear(&mut self) {
         PATH_DISPLAY_BENCH_COUNTERS.with(PathDisplayBenchCounters::record_clear);
 
+        self.admission_pending = false;
         self.recent.clear();
         self.previous.clear();
         self.recent_entries = 0;
@@ -109,6 +112,7 @@ impl PathDisplayCache {
     }
 
     fn rotate_generations(&mut self) {
+        self.admission_pending = false;
         #[cfg(any(test, feature = "benchmarks"))]
         PATH_DISPLAY_BENCH_COUNTERS.with(PathDisplayBenchCounters::record_clear);
         #[cfg(not(windows))]
@@ -312,50 +316,62 @@ pub fn cached_path_display(cache: &mut PathDisplayCache, path: &Path) -> SharedS
         return s.clone();
     }
 
+    let preserve_previous =
+        cache.recent_entries >= PathDisplayCache::RECENT_MAX_ENTRIES && !cache.admission_pending;
     // Skip the previous-generation lookup entirely when it is empty.
     // This avoids a redundant hash + probe on cold caches and after clear().
     #[cfg(not(windows))]
     if cache.previous_entries != 0
-        && let Some(s) = cache_remove(
-            &mut cache.previous,
-            &mut cache.previous_entries,
-            &mut cache.present_hash_counts,
-            path_key_hash,
-            path_key,
-        )
+        && let Some(s) = if preserve_previous {
+            cache_lookup(&cache.previous, path_key_hash, path_key)
+        } else {
+            cache_remove(
+                &mut cache.previous,
+                &mut cache.previous_entries,
+                &mut cache.present_hash_counts,
+                path_key_hash,
+                path_key,
+            )
+        }
     {
         #[cfg(any(test, feature = "benchmarks"))]
         PATH_DISPLAY_BENCH_COUNTERS.with(PathDisplayBenchCounters::record_hit);
         cache.overflow_tail_active = false;
         // Promote to recent so subsequent lookups hit the fast path.
         // Check capacity before inserting to maintain the size invariant.
-        if cache.recent_entries >= PathDisplayCache::RECENT_MAX_ENTRIES {
-            cache.rotate_generations();
+        if !preserve_previous {
+            if cache.recent_entries >= PathDisplayCache::RECENT_MAX_ENTRIES {
+                cache.rotate_generations();
+            }
+            cache_insert(
+                &mut cache.recent,
+                &mut cache.recent_entries,
+                &mut cache.present_hash_counts,
+                path_key_hash,
+                s.clone(),
+            );
         }
-        cache_insert(
-            &mut cache.recent,
-            &mut cache.recent_entries,
-            &mut cache.present_hash_counts,
-            path_key_hash,
-            s.clone(),
-        );
         return s;
     }
 
     #[cfg(windows)]
     if cache.previous_entries != 0
-        && let Some(s) = cache.previous.remove(path)
+        && let Some(s) = if preserve_previous {
+            cache.previous.get(path).cloned()
+        } else {
+            cache.previous.remove(path)
+        }
     {
         #[cfg(any(test, feature = "benchmarks"))]
         PATH_DISPLAY_BENCH_COUNTERS.with(PathDisplayBenchCounters::record_hit);
-        cache.previous_entries = cache.previous_entries.saturating_sub(1);
-        // Promote to recent so subsequent lookups hit the fast path.
-        // Check capacity before inserting to maintain the size invariant.
-        if cache.recent_entries >= PathDisplayCache::RECENT_MAX_ENTRIES {
-            cache.rotate_generations();
+        if !preserve_previous {
+            cache.previous_entries = cache.previous_entries.saturating_sub(1);
+            if cache.recent_entries >= PathDisplayCache::RECENT_MAX_ENTRIES {
+                cache.rotate_generations();
+            }
+            cache.recent.insert(path.to_path_buf(), s.clone());
+            cache.recent_entries = cache.recent_entries.saturating_add(1);
         }
-        cache.recent.insert(path.to_path_buf(), s.clone());
-        cache.recent_entries = cache.recent_entries.saturating_add(1);
         return s;
     }
 
@@ -365,6 +381,7 @@ pub fn cached_path_display(cache: &mut PathDisplayCache, path: &Path) -> SharedS
         if cache.previous_entries == 0 || cache.len() < PathDisplayCache::MAX_ENTRIES {
             cache.rotate_generations();
         } else {
+            cache.admission_pending = true;
             // Once both generations are full, keep the hot working set and
             // skip caching one-off overflow misses instead of invalidating the
             // entire previous generation on every long unique tail.
@@ -591,6 +608,147 @@ mod tests {
         let display_arc: Arc<str> = display.into();
 
         assert!(Arc::ptr_eq(&cached_arc, &display_arc));
+    }
+
+    #[test]
+    fn repeated_working_sets_within_capacity_stay_cached() {
+        for count in [4_097, 6_144, 8_192] {
+            let paths: Vec<_> = (0..count)
+                .map(|ix| PathBuf::from(format!("src/cache/module-{ix:06}/file.rs")))
+                .collect();
+            let mut cache = PathDisplayCache::default();
+            for path in &paths {
+                let _ = cached_path_display(&mut cache, path);
+            }
+            bench_reset();
+            for order in 0..3 {
+                for ix in 0..count {
+                    let ix = match order {
+                        0 => ix,
+                        1 => count - ix - 1,
+                        _ => ix * 7 % count,
+                    };
+                    let path = &paths[ix];
+                    assert_eq!(
+                        cached_path_display(&mut cache, path).as_ref(),
+                        path_display_string(path),
+                    );
+                }
+            }
+            assert_eq!(
+                bench_snapshot(),
+                PathDisplayBenchSnapshot {
+                    cache_hits: (count * 3) as u64,
+                    cache_misses: 0,
+                    cache_clears: 0,
+                },
+                "working set of {count} paths",
+            );
+            assert_eq!(cache.len(), count);
+        }
+    }
+
+    #[test]
+    fn overflow_admission_recovers_a_stable_working_set() {
+        let paths: Vec<_> = (0..8_192)
+            .map(|ix| PathBuf::from(format!("src/cache/module-{ix:06}/file.rs")))
+            .collect();
+        let mut cache = PathDisplayCache::default();
+        for path in &paths {
+            let _ = cached_path_display(&mut cache, path);
+        }
+        let incoming = PathBuf::from("src/cache/new-working-set/file.rs");
+        let _ = cached_path_display(&mut cache, &incoming);
+        for path in &paths[4_096..4_099] {
+            let _ = cached_path_display(&mut cache, path);
+        }
+        let _ = cached_path_display(&mut cache, &paths[0]);
+        bench_reset();
+        let _ = cached_path_display(&mut cache, &incoming);
+        let _ = cached_path_display(&mut cache, &incoming);
+        assert_eq!(bench_snapshot().cache_hits, 1);
+        assert_eq!(bench_snapshot().cache_misses, 1);
+
+        let mut working_set = paths;
+        working_set.remove(1);
+        working_set.push(incoming);
+        for path in &working_set {
+            let _ = cached_path_display(&mut cache, path);
+        }
+        bench_reset();
+        for path in &working_set {
+            assert_eq!(
+                cached_path_display(&mut cache, path).as_ref(),
+                path_display_string(path),
+            );
+        }
+        assert_eq!(
+            bench_snapshot(),
+            PathDisplayBenchSnapshot {
+                cache_hits: 8_192,
+                cache_misses: 0,
+                cache_clears: 0,
+            },
+        );
+        assert_eq!(cache.len(), 8_192);
+        cache.clear();
+        for path in &working_set {
+            let _ = cached_path_display(&mut cache, path);
+        }
+        bench_reset();
+        for path in &working_set {
+            let _ = cached_path_display(&mut cache, path);
+        }
+        assert_eq!(bench_snapshot().cache_misses, 0);
+        assert_eq!(cache.len(), 8_192);
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn preserved_collision_bucket_counts_survive_admission() {
+        let mut cache = PathDisplayCache::default();
+        let target = "src/collision/first/path.rs";
+        let other = "src/collision/second/path.rs";
+        let collision_hash = super::path_display_cache_key(target);
+        for label in [target, other] {
+            super::cache_insert(
+                &mut cache.previous,
+                &mut cache.previous_entries,
+                &mut cache.present_hash_counts,
+                collision_hash,
+                gpui_shared_string::SharedString::new(label),
+            );
+        }
+        for ix in 2..4_096 {
+            let label = format!("src/collision/previous-{ix:06}.rs");
+            super::cache_insert(
+                &mut cache.previous,
+                &mut cache.previous_entries,
+                &mut cache.present_hash_counts,
+                super::path_display_cache_key(&label),
+                label.into(),
+            );
+        }
+        for ix in 0..4_096 {
+            let path = PathBuf::from(format!("src/collision/recent-{ix:06}.rs"));
+            let _ = cached_path_display(&mut cache, &path);
+        }
+        assert_eq!(
+            cached_path_display(&mut cache, Path::new(target)).as_ref(),
+            target
+        );
+        assert_eq!(cache.present_hash_counts.get(&collision_hash), Some(&2));
+        assert!(super::cache_lookup(&cache.previous, collision_hash, other).is_some());
+
+        let _ = cached_path_display(&mut cache, Path::new("src/collision/incoming.rs"));
+        assert_eq!(
+            cached_path_display(&mut cache, Path::new(target)).as_ref(),
+            target
+        );
+        assert_eq!(cache.present_hash_counts.get(&collision_hash), Some(&1));
+        assert!(cache_contains_recent(&cache, Path::new(target)));
+        assert!(super::cache_lookup(&cache.previous, collision_hash, other).is_none());
+        assert_eq!(cache.len(), 4_097);
     }
 
     #[test]
