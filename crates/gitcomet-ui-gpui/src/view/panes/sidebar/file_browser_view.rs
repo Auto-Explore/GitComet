@@ -354,21 +354,25 @@ impl SidebarPaneView {
                 })
                 .collect()
         } else {
-            let visible_mask = self.file_browser_visible_mask(entries);
+            let mut collapsed_depth = None;
 
             entries
                 .iter()
                 .enumerate()
-                .filter(|(i, _)| visible_mask.contains(i))
-                .map(|(i, entry)| {
-                    let is_expanded = entry.kind == FileEntryKind::Directory
-                        && repo.file_browser.expanded_dirs.contains(&entry.path);
-                    FileBrowserVisibleRow::Entry {
+                .filter_map(|(i, entry)| {
+                    if collapsed_depth.is_some_and(|depth| entry.depth > depth) {
+                        return None;
+                    }
+                    let is_directory = entry.kind == FileEntryKind::Directory;
+                    let is_expanded =
+                        is_directory && repo.file_browser.expanded_dirs.contains(&entry.path);
+                    collapsed_depth = (is_directory && !is_expanded).then_some(entry.depth);
+                    Some(FileBrowserVisibleRow::Entry {
                         entry_index: i,
                         depth: entry.depth,
-                        is_directory: entry.kind == FileEntryKind::Directory,
+                        is_directory,
                         is_expanded,
-                    }
+                    })
                 })
                 .collect()
         };
@@ -430,39 +434,6 @@ impl SidebarPaneView {
             }));
         }
         rows
-    }
-
-    pub(super) fn file_browser_visible_mask(&self, entries: &[FileEntry]) -> FxHashSet<usize> {
-        let Some(repo) = self.active_repo() else {
-            return FxHashSet::default();
-        };
-        let expanded = &repo.file_browser.expanded_dirs;
-
-        let mut visible = FxHashSet::default();
-        let mut skip_until_sibling: Option<(usize, usize)> = None;
-
-        for (i, entry) in entries.iter().enumerate() {
-            if let Some((skip_depth, sibling_end)) = skip_until_sibling {
-                if i < sibling_end && entry.depth > skip_depth {
-                    continue;
-                }
-                skip_until_sibling = None;
-            }
-
-            visible.insert(i);
-
-            if entry.kind == FileEntryKind::Directory && !expanded.contains(&entry.path) {
-                let skip_depth = entry.depth;
-                let sibling_end = entries[i + 1..]
-                    .iter()
-                    .position(|e| e.depth <= skip_depth)
-                    .map(|pos| i + 1 + pos)
-                    .unwrap_or(entries.len());
-                skip_until_sibling = Some((skip_depth, sibling_end));
-            }
-        }
-
-        visible
     }
 
     pub(in super::super::super) fn render_file_browser_rows(
