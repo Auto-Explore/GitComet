@@ -6,6 +6,31 @@ use std::sync::atomic::AtomicU64;
 
 const REPO: RepoId = RepoId(1);
 
+#[test]
+fn listing_options_share_expansions_and_preserve_in_flight_inputs() {
+    let mut browser = FileBrowserState::default();
+    Arc::make_mut(&mut browser.expanded_dirs).insert(Arc::new(PathBuf::from("ignored")));
+    let options = Options::from(&browser);
+    assert!(std::ptr::eq(
+        browser
+            .expanded_dirs
+            .iter()
+            .next()
+            .unwrap()
+            .as_os_str()
+            .as_encoded_bytes(),
+        options
+            .expanded
+            .iter()
+            .next()
+            .unwrap()
+            .as_os_str()
+            .as_encoded_bytes(),
+    ));
+    Arc::make_mut(&mut browser.expanded_dirs).clear();
+    assert!(options.expanded.contains(&PathBuf::from("ignored")));
+}
+
 fn dispatch(state: &mut AppState, msg: Msg) -> Vec<Effect> {
     crate::store::reducer::reduce(&mut Default::default(), &AtomicU64::new(2), state, msg)
 }

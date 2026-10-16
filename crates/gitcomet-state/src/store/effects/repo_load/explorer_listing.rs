@@ -2,6 +2,7 @@ use crate::model::FileBrowserState;
 use gitcomet_core::domain::{FileEntry, FileEntryKind};
 use gitcomet_core::error::Error;
 use gitcomet_core::services::{CancellationToken, Result};
+use rustc_hash::FxHashSet;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -9,7 +10,7 @@ use std::sync::Arc;
 #[derive(Clone, Default)]
 pub(in crate::store::effects) struct Options {
     ignored: bool,
-    expanded: BTreeSet<PathBuf>,
+    expanded: Arc<FxHashSet<Arc<PathBuf>>>,
     recursive: BTreeSet<PathBuf>,
     revealed: BTreeSet<PathBuf>,
     search: bool,
@@ -19,11 +20,7 @@ impl From<&FileBrowserState> for Options {
     fn from(browser: &FileBrowserState) -> Self {
         Self {
             ignored: browser.show_ignored,
-            expanded: browser
-                .expanded_dirs
-                .iter()
-                .map(|p| (**p).clone())
-                .collect(),
+            expanded: Arc::clone(&browser.expanded_dirs),
             recursive: browser
                 .pending_recursive_expansions
                 .iter()
