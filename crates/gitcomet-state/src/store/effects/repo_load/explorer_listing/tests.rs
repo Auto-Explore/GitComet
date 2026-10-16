@@ -7,6 +7,35 @@ use std::sync::atomic::AtomicU64;
 const REPO: RepoId = RepoId(1);
 
 #[test]
+fn listing_options_share_reveals_and_preserve_in_flight_inputs() {
+    let mut browser = FileBrowserState::default();
+    Arc::make_mut(&mut browser.revealed_paths).insert(PathBuf::from("ignored/nested/file.txt"));
+    let options = Options::from(&browser);
+    assert!(std::ptr::eq(
+        browser
+            .revealed_paths
+            .iter()
+            .next()
+            .unwrap()
+            .as_os_str()
+            .as_encoded_bytes(),
+        options
+            .revealed
+            .iter()
+            .next()
+            .unwrap()
+            .as_os_str()
+            .as_encoded_bytes(),
+    ));
+    Arc::make_mut(&mut browser.revealed_paths).clear();
+    assert!(
+        options
+            .revealed
+            .contains(Path::new("ignored/nested/file.txt"))
+    );
+}
+
+#[test]
 fn listing_options_share_expansions_and_preserve_in_flight_inputs() {
     let mut browser = FileBrowserState::default();
     Arc::make_mut(&mut browser.expanded_dirs).insert(Arc::new(PathBuf::from("ignored")));

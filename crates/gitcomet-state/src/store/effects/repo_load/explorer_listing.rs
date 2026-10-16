@@ -12,7 +12,7 @@ pub(in crate::store::effects) struct Options {
     ignored: bool,
     expanded: Arc<FxHashSet<Arc<PathBuf>>>,
     recursive: BTreeSet<PathBuf>,
-    revealed: BTreeSet<PathBuf>,
+    revealed: Arc<FxHashSet<PathBuf>>,
     search: bool,
 }
 
@@ -26,7 +26,7 @@ impl From<&FileBrowserState> for Options {
                 .iter()
                 .cloned()
                 .collect(),
-            revealed: browser.revealed_paths.iter().cloned().collect(),
+            revealed: Arc::clone(&browser.revealed_paths),
             search: !browser.search_query.trim().is_empty(),
         }
     }
