@@ -60,3 +60,67 @@ fn highlight_ranges_are_sorted_and_merged() {
     let ranges = file_search_highlight_ranges(&matchers, "reader.rs");
     assert_eq!(ranges, vec![0..1, 5..6, 7..8]);
 }
+
+#[gpui::test]
+fn filtered_tree_keeps_ancestors_across_matching_sibling_subtrees(cx: &mut gpui::TestAppContext) {
+    use crate::view::test_support::TestBackend;
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let mut state = super::long_list_tests::file_fixture(0);
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    repo.file_browser.search_query = "match".into();
+    repo.file_browser.entries = Loadable::Ready(Arc::new(
+        [
+            ("src", FileEntryKind::Directory),
+            ("src/left", FileEntryKind::Directory),
+            ("src/left/deep", FileEntryKind::Directory),
+            ("src/left/deep/match.rs", FileEntryKind::File),
+            ("src/left/match.rs", FileEntryKind::File),
+            ("src/right", FileEntryKind::Directory),
+            ("src/right/deep", FileEntryKind::Directory),
+            ("src/right/deep/match.rs", FileEntryKind::File),
+            ("src/right/other.rs", FileEntryKind::File),
+            ("root-match.rs", FileEntryKind::File),
+        ]
+        .into_iter()
+        .map(|(path, kind)| FileEntry {
+            name: path.rsplit('/').next().unwrap().into(),
+            path: Arc::new(path.into()),
+            kind,
+            depth: path.matches('/').count(),
+            ignored: false,
+        })
+        .collect(),
+    ));
+    cx.update(|_, app| {
+        let pane = view.read(app).sidebar_pane.clone();
+        pane.update(app, |pane, _| {
+            pane.state = state;
+            let repo = pane.active_repo().unwrap();
+            let rows = pane.compute_file_browser_visible_rows(repo, Vec::new());
+            let Loadable::Ready(entries) = &repo.file_browser.entries else {
+                panic!("file entries must be ready");
+            };
+            let paths: Vec<_> = rows
+                .iter()
+                .map(|row| entries[row.entry_index().unwrap()].path.to_str().unwrap())
+                .collect();
+            assert_eq!(
+                paths,
+                [
+                    "src",
+                    "src/left",
+                    "src/left/deep",
+                    "src/left/deep/match.rs",
+                    "src/left/match.rs",
+                    "src/right",
+                    "src/right/deep",
+                    "src/right/deep/match.rs",
+                    "root-match.rs",
+                ]
+            );
+        });
+    });
+}

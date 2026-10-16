@@ -325,8 +325,8 @@ impl SidebarPaneView {
                     matching_entry_indices.insert(i);
                     let mut parent = entry.path.parent();
                     while let Some(p) = parent {
-                        if !p.as_os_str().is_empty() {
-                            ancestor_paths.insert(Arc::new(p.to_path_buf()));
+                        if p.as_os_str().is_empty() || !ancestor_paths.insert(p) {
+                            break;
                         }
                         parent = p.parent();
                     }
@@ -337,7 +337,8 @@ impl SidebarPaneView {
                 .iter()
                 .enumerate()
                 .filter(|(i, entry)| {
-                    matching_entry_indices.contains(i) || ancestor_paths.contains(&entry.path)
+                    matching_entry_indices.contains(i)
+                        || ancestor_paths.contains(entry.path.as_path())
                 })
                 .map(|(i, entry)| {
                     let is_expanded = match entry.kind {
