@@ -32,6 +32,7 @@ type PathDisplayCacheMap = FxHashMap<PathBuf, SharedString>;
 
 /// A bounded two-generation cache. Keeping the previous generation avoids the
 /// all-or-nothing cliff when a large repo first crosses the cache cap.
+#[derive(Default)]
 pub struct PathDisplayCache {
     recent: PathDisplayCacheMap,
     previous: PathDisplayCacheMap,
@@ -42,34 +43,6 @@ pub struct PathDisplayCache {
     #[cfg(not(windows))]
     overflow_tail_active: bool,
     admission_pending: bool,
-}
-
-impl Default for PathDisplayCache {
-    fn default() -> Self {
-        Self {
-            #[cfg(not(windows))]
-            recent: FxHashMap::with_capacity_and_hasher(
-                Self::RECENT_MAX_ENTRIES,
-                Default::default(),
-            ),
-            #[cfg(windows)]
-            recent: FxHashMap::with_capacity_and_hasher(
-                Self::RECENT_MAX_ENTRIES,
-                Default::default(),
-            ),
-            previous: FxHashMap::default(),
-            recent_entries: 0,
-            previous_entries: 0,
-            #[cfg(not(windows))]
-            present_hash_counts: FxHashMap::with_capacity_and_hasher(
-                Self::MAX_ENTRIES,
-                Default::default(),
-            ),
-            #[cfg(not(windows))]
-            overflow_tail_active: false,
-            admission_pending: false,
-        }
-    }
 }
 
 impl PathDisplayCache {
@@ -391,6 +364,14 @@ pub fn cached_path_display(cache: &mut PathDisplayCache, path: &Path) -> SharedS
     #[cfg(not(windows))]
     {
         cache.overflow_tail_active = false;
+    }
+
+    if cache.is_empty() {
+        cache.recent.reserve(PathDisplayCache::RECENT_MAX_ENTRIES);
+        #[cfg(not(windows))]
+        cache
+            .present_hash_counts
+            .reserve(PathDisplayCache::MAX_ENTRIES);
     }
 
     #[cfg(not(windows))]
