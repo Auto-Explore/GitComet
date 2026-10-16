@@ -90,7 +90,7 @@ pub(super) fn paths_changed(
                 .iter()
                 .filter_map(|p| retarget(p))
                 .collect();
-            for entry in &mut repo.navigation.view_history.entries {
+            for entry in Arc::make_mut(&mut repo.navigation.view_history.entries) {
                 if entry.source == FileSource::WorkingDirectory
                     && let Some(next) = retarget(&entry.path)
                 {
@@ -103,9 +103,7 @@ pub(super) fn paths_changed(
                 .iter_mut()
                 .map(|view| &mut view.target)
                 .chain(
-                    repo.navigation
-                        .main_history
-                        .entries
+                    Arc::make_mut(&mut repo.navigation.main_history.entries)
                         .iter_mut()
                         .filter_map(|entry| entry.diff_target.as_mut()),
                 )
@@ -262,6 +260,7 @@ mod tests {
                             old.clone(),
                         );
                     }
+                    let saved_navigation = state.repos[0].navigation.clone();
                     paths_changed(
                         &mut state,
                         &[PathChange {
@@ -272,6 +271,12 @@ mod tests {
                     let repo = &state.repos[0];
                     assert_eq!(repo.navigation.view_history.entries[0].path, new);
                     assert_eq!(repo.navigation.view_history.entries[1].path, old);
+                    assert_eq!(saved_navigation.view_history.entries[0].path, old);
+                    for (entry, target) in
+                        saved_navigation.main_history.entries.iter().zip(&targets)
+                    {
+                        assert_eq!(entry.diff_target.as_ref(), Some(target));
+                    }
                     for (entry, target) in repo.navigation.main_history.entries.iter().zip(&targets)
                     {
                         assert_eq!(

@@ -103,6 +103,106 @@ fn entry(name: &str) -> ViewHistoryEntry {
 }
 
 #[test]
+fn navigation_snapshots_share_history_until_entries_change() {
+    type HistoryUpdate = fn(&mut NavStack<ViewHistoryEntry>);
+
+    let mut history: NavStack<ViewHistoryEntry> = NavStack::default();
+    for path in ["a", "b", "c"] {
+        history.record(entry(path));
+    }
+    let saved = history.clone();
+    assert_eq!(history.entries.as_ptr(), saved.entries.as_ptr());
+
+    let unchanged: [HistoryUpdate; 7] = [
+        |stack| stack.record(entry("c")),
+        |stack| stack.reconcile(entry("c"), false),
+        |stack| stack.reconcile(entry("c"), true),
+        |stack| stack.replace_current(entry("c")),
+        |stack| {
+            stack.step(ViewNavDir::Back);
+        },
+        |stack| stack.seek_or_record(entry("a")),
+        |stack| {
+            stack.step(ViewNavDir::Back);
+            stack.reconcile(entry("different"), false);
+        },
+    ];
+    for update in unchanged {
+        let mut next = saved.clone();
+        update(&mut next);
+        assert_eq!(next.entries.as_ptr(), saved.entries.as_ptr());
+    }
+
+    let changed: [(HistoryUpdate, &[&str]); 7] = [
+        (|stack| stack.record(entry("d")), &["a", "b", "c", "d"]),
+        (
+            |stack| stack.reconcile(entry("d"), true),
+            &["a", "b", "c", "d"],
+        ),
+        (|stack| stack.reconcile(entry("d"), false), &["a", "b", "d"]),
+        (|stack| stack.replace_current(entry("d")), &["a", "b", "d"]),
+        (|stack| stack.replace_current(entry("b")), &["a", "b"]),
+        (|stack| stack.clear(), &[]),
+        (
+            |stack| stack.seek_or_record(entry("d")),
+            &["a", "b", "c", "d"],
+        ),
+    ];
+    for (update, expected) in changed {
+        let mut next = saved.clone();
+        update(&mut next);
+        assert_eq!(
+            next.entries.as_slice(),
+            expected.iter().map(|path| entry(path)).collect::<Vec<_>>(),
+        );
+        assert_eq!(
+            saved.entries.as_slice(),
+            [entry("a"), entry("b"), entry("c")]
+        );
+        assert_eq!(saved.cursor, 2);
+    }
+
+    let empty: NavStack<ViewHistoryEntry> = NavStack::default();
+    let insert: [HistoryUpdate; 3] = [
+        |stack| stack.record(entry("a")),
+        |stack| stack.reconcile(entry("a"), false),
+        |stack| stack.replace_current(entry("a")),
+    ];
+    for update in insert {
+        let mut next = empty.clone();
+        update(&mut next);
+        assert_eq!(next.entries.as_slice(), [entry("a")]);
+        assert_eq!(next.cursor, 0);
+        assert!(empty.entries.is_empty());
+    }
+    let mut cleared = empty.clone();
+    cleared.clear();
+    assert!(std::sync::Arc::ptr_eq(&cleared.entries, &empty.entries));
+}
+
+#[test]
+fn clearing_shared_navigation_history_does_not_clone_entries() {
+    #[derive(Debug, PartialEq)]
+    struct ClearEntry(u8);
+
+    impl Clone for ClearEntry {
+        fn clone(&self) -> Self {
+            panic!("clearing shared history must not clone entries")
+        }
+    }
+
+    let mut history: NavStack<ClearEntry> = NavStack::default();
+    history.record(ClearEntry(1));
+    history.record(ClearEntry(2));
+    let saved = history.clone();
+    history.clear();
+    assert!(history.entries.is_empty());
+    assert_eq!(history.cursor, 0);
+    assert_eq!(saved.entries.as_slice(), [ClearEntry(1), ClearEntry(2)]);
+    assert_eq!(saved.cursor, 1);
+}
+
+#[test]
 fn nav_stack_reconcile_seeds_origin_pushes_and_updates_in_place() {
     let history_view = MainViewSnapshot {
         diff_target: None,
@@ -139,7 +239,7 @@ fn nav_stack_reconcile_seeds_origin_pushes_and_updates_in_place() {
     h.reconcile(commit_view.clone(), true);
     h.reconcile(file_view.clone(), true);
     assert_eq!(
-        h.entries,
+        *h.entries,
         vec![history_view.clone(), commit_view.clone(), file_view.clone()]
     );
     assert_eq!(h.cursor, 2);
@@ -201,7 +301,7 @@ fn view_history_new_open_truncates_forward() {
     h.step(ViewNavDir::Back);
     h.record(entry("d"));
     assert_eq!(
-        h.entries,
+        *h.entries,
         vec![entry("a"), entry("d")],
         "forward history past the cursor is truncated on a new open"
     );
@@ -218,7 +318,7 @@ fn seek_or_record_moves_cursor_to_existing_entry_without_mutating() {
     // Realign onto an entry already present: only the cursor moves.
     h.seek_or_record(entry("a"));
     assert_eq!(h.cursor, 0);
-    assert_eq!(h.entries, vec![entry("a"), entry("b"), entry("c")]);
+    assert_eq!(*h.entries, vec![entry("a"), entry("b"), entry("c")]);
     assert!(h.can_forward());
 }
 
@@ -229,7 +329,7 @@ fn seek_or_record_appends_when_entry_absent() {
     h.record(entry("b"));
     // An entry not in the stack is recorded as a fresh destination.
     h.seek_or_record(entry("z"));
-    assert_eq!(h.entries, vec![entry("a"), entry("b"), entry("z")]);
+    assert_eq!(*h.entries, vec![entry("a"), entry("b"), entry("z")]);
     assert_eq!(h.cursor, 2);
 }
 
@@ -238,7 +338,7 @@ fn view_history_dedupes_repeat_of_current() {
     let mut h: NavStack<ViewHistoryEntry> = NavStack::default();
     h.record(entry("a"));
     h.record(entry("a"));
-    assert_eq!(h.entries, vec![entry("a")]);
+    assert_eq!(*h.entries, vec![entry("a")]);
     assert_eq!(h.cursor, 0);
 }
 
@@ -271,7 +371,7 @@ fn reconcile_leaves_history_intact_when_parked_mid_stack() {
     // the historical entry nor drop the forward entry "c".
     h.reconcile(entry("x"), false);
     assert_eq!(
-        h.entries,
+        *h.entries,
         vec![entry("a"), entry("b"), entry("c")],
         "background change while parked mid-stack must not mutate saved history"
     );
@@ -287,7 +387,7 @@ fn reconcile_folds_background_change_into_live_tail() {
     h.record(entry("b"));
     // At the live tail a background change still folds in place (no new step).
     h.reconcile(entry("b2"), false);
-    assert_eq!(h.entries, vec![entry("a"), entry("b2")]);
+    assert_eq!(*h.entries, vec![entry("a"), entry("b2")]);
     assert_eq!(h.cursor, 1);
 }
 

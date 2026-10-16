@@ -2,6 +2,52 @@
 
 use super::*;
 
+#[test]
+#[ignore = "allocation and timing probe"]
+fn navigation_snapshot_allocation_probe() {
+    use gitcomet_state::model::{
+        MainViewSnapshot, NAV_HISTORY_CAP, RepoNavigationState, ViewHistoryEntry,
+    };
+
+    for count in [16, NAV_HISTORY_CAP] {
+        let mut navigation = RepoNavigationState::default();
+        for i in 0..count {
+            let path = std::path::PathBuf::from(format!("folder/nested/file-{i:06}.rs"));
+            navigation.view_history.record(ViewHistoryEntry {
+                source: gitcomet_core::domain::FileSource::WorkingDirectory,
+                path: path.clone(),
+                old_path: None,
+            });
+            navigation.main_history.record(MainViewSnapshot {
+                diff_target: Some(DiffTarget::working_tree(path, DiffArea::Unstaged)),
+                content_preview: true,
+                edit_mode: false,
+                selected_commit: None,
+                range_selection: None,
+                worktree_selection: None,
+            });
+        }
+        for _ in 0..5 {
+            let ((snapshot, elapsed), metrics) = crate::perf_alloc::measure_allocations(|| {
+                let start = std::time::Instant::now();
+                let snapshot = navigation.clone();
+                (snapshot, start.elapsed())
+            });
+            assert_eq!(snapshot.view_history.entries.len(), count);
+            assert_eq!(snapshot.main_history.entries.len(), count);
+            println!(
+                "entries_per_stack={count} alloc_ops={} realloc_ops={} alloc_bytes={} retained_bytes={} elapsed_ns={}",
+                metrics.alloc_ops,
+                metrics.realloc_ops,
+                metrics.alloc_bytes,
+                metrics.net_alloc_bytes,
+                elapsed.as_nanos(),
+            );
+            std::hint::black_box(snapshot);
+        }
+    }
+}
+
 fn set_change_tracking_view_for_test(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::super::GitCometView>,

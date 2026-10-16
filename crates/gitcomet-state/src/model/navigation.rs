@@ -145,14 +145,14 @@ pub struct MainViewSnapshot {
 /// within `entries`.
 #[derive(Clone, Debug)]
 pub struct NavStack<T> {
-    pub entries: Vec<T>,
+    pub entries: Arc<Vec<T>>,
     pub cursor: usize,
 }
 
 impl<T> Default for NavStack<T> {
     fn default() -> Self {
         Self {
-            entries: Vec::new(),
+            entries: Arc::default(),
             cursor: 0,
         }
     }
@@ -165,13 +165,14 @@ impl<T: Clone + PartialEq> NavStack<T> {
         if self.entries.get(self.cursor) == Some(&entry) {
             return;
         }
-        self.entries.truncate(self.cursor.saturating_add(1));
-        self.entries.push(entry);
-        if self.entries.len() > NAV_HISTORY_CAP {
-            let overflow = self.entries.len() - NAV_HISTORY_CAP;
-            self.entries.drain(0..overflow);
+        let entries = Arc::make_mut(&mut self.entries);
+        entries.truncate(self.cursor.saturating_add(1));
+        entries.push(entry);
+        if entries.len() > NAV_HISTORY_CAP {
+            let overflow = entries.len() - NAV_HISTORY_CAP;
+            entries.drain(0..overflow);
         }
-        self.cursor = self.entries.len() - 1;
+        self.cursor = entries.len() - 1;
     }
 
     /// Keep the stack in sync with the currently displayed `cur` view.
@@ -192,18 +193,19 @@ impl<T: Clone + PartialEq> NavStack<T> {
             return;
         }
         if self.entries.is_empty() {
-            self.entries.push(cur);
+            Arc::make_mut(&mut self.entries).push(cur);
             self.cursor = 0;
             return;
         }
         if push {
-            self.entries.truncate(self.cursor.saturating_add(1));
-            self.entries.push(cur);
-            if self.entries.len() > NAV_HISTORY_CAP {
-                let overflow = self.entries.len() - NAV_HISTORY_CAP;
-                self.entries.drain(0..overflow);
+            let entries = Arc::make_mut(&mut self.entries);
+            entries.truncate(self.cursor.saturating_add(1));
+            entries.push(cur);
+            if entries.len() > NAV_HISTORY_CAP {
+                let overflow = entries.len() - NAV_HISTORY_CAP;
+                entries.drain(0..overflow);
             }
-            self.cursor = self.entries.len() - 1;
+            self.cursor = entries.len() - 1;
             return;
         }
         // Non-`push` (background) change. Only fold it into the live tail; when
@@ -224,18 +226,19 @@ impl<T: Clone + PartialEq> NavStack<T> {
         if self.entries.get(self.cursor) == Some(&entry) {
             return;
         }
-        if self.entries.is_empty() {
-            self.entries.push(entry);
+        let entries = Arc::make_mut(&mut self.entries);
+        if entries.is_empty() {
+            entries.push(entry);
             self.cursor = 0;
             return;
         }
-        if self.cursor > 0 && self.entries.get(self.cursor - 1) == Some(&entry) {
+        if self.cursor > 0 && entries.get(self.cursor - 1) == Some(&entry) {
             // Replacing this entry made it match the previous one. Remove only
             // the duplicate current entry so any forward history survives.
-            self.entries.remove(self.cursor);
+            entries.remove(self.cursor);
             self.cursor -= 1;
         } else {
-            self.entries[self.cursor] = entry;
+            entries[self.cursor] = entry;
         }
     }
 
@@ -243,7 +246,11 @@ impl<T: Clone + PartialEq> NavStack<T> {
     /// (full reload / reopen): saved snapshots may reference commits or file
     /// revisions that no longer resolve, so back/forward must start fresh.
     pub fn clear(&mut self) {
-        self.entries.clear();
+        if let Some(entries) = Arc::get_mut(&mut self.entries) {
+            entries.clear();
+        } else if !self.entries.is_empty() {
+            self.entries = Arc::default();
+        }
         self.cursor = 0;
     }
 
