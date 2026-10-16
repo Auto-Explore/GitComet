@@ -1723,9 +1723,9 @@ fn explorer_undo_redo_disabled_states_follow_filesystem_availability(
 #[gpui::test]
 fn explorer_rename_is_disabled_for_a_multi_selection(cx: &mut gpui::TestAppContext) {
     let model = file_browser_menu_model(cx, "src/a.rs", false, |state| {
-        let selection = &mut state.repos[0].file_browser.selection.paths;
-        selection.insert(std::path::PathBuf::from("src/a.rs"));
-        selection.insert(std::path::PathBuf::from("src"));
+        let selection = Arc::make_mut(&mut state.repos[0].file_browser.selection);
+        selection.paths.insert(std::path::PathBuf::from("src/a.rs"));
+        selection.paths.insert(std::path::PathBuf::from("src"));
     });
 
     assert!(context_menu_entry_disabled(&model, "Rename…"));

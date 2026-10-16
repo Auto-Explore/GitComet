@@ -778,23 +778,27 @@ fn reduce_inner(
             context_menu,
         } => {
             if let Some(repo) = state.repos.iter_mut().find(|r| r.id == repo_id) {
-                repo.file_browser
-                    .selection
-                    .click(path, &visible, toggle, range, context_menu);
+                Arc::make_mut(&mut repo.file_browser.selection).click(
+                    path,
+                    &visible,
+                    toggle,
+                    range,
+                    context_menu,
+                );
                 repo.file_browser.bump_rev();
             }
             vec![]
         }
         Msg::FocusExplorerPath { repo_id, path } => {
             if let Some(repo) = state.repos.iter_mut().find(|r| r.id == repo_id) {
-                repo.file_browser.selection.focused = Some(path);
+                Arc::make_mut(&mut repo.file_browser.selection).focused = Some(path);
                 repo.file_browser.bump_rev();
             }
             Vec::new()
         }
         Msg::SelectAllExplorerPaths { repo_id, visible } => {
             if let Some(repo) = state.repos.iter_mut().find(|r| r.id == repo_id) {
-                repo.file_browser.selection.select_all(&visible);
+                Arc::make_mut(&mut repo.file_browser.selection).select_all(&visible);
                 repo.file_browser.bump_rev();
             }
             vec![]

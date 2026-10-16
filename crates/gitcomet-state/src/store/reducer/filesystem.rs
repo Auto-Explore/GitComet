@@ -66,25 +66,10 @@ pub(super) fn paths_changed(
                     .retarget(&absolute)
                     .and_then(|next| next.strip_prefix(root).ok().map(Path::to_path_buf))
             };
-            repo.file_browser.selection.paths = repo
-                .file_browser
-                .selection
-                .paths
-                .iter()
-                .filter_map(|p| retarget(p))
-                .collect();
-            repo.file_browser.selection.focused = repo
-                .file_browser
-                .selection
-                .focused
-                .as_deref()
-                .and_then(retarget);
-            repo.file_browser.selection.anchor = repo
-                .file_browser
-                .selection
-                .anchor
-                .as_deref()
-                .and_then(retarget);
+            let selection = Arc::make_mut(&mut repo.file_browser.selection);
+            selection.paths = selection.paths.iter().filter_map(|p| retarget(p)).collect();
+            selection.focused = selection.focused.as_deref().and_then(retarget);
+            selection.anchor = selection.anchor.as_deref().and_then(retarget);
             repo.file_browser.expanded_dirs = repo
                 .file_browser
                 .expanded_dirs
@@ -180,11 +165,12 @@ mod tests {
                 workdir: root.into(),
             },
         );
-        repo.file_browser.selection.paths = ["folder", "folder/nested/file", "keep.txt"]
+        let selection = Arc::make_mut(&mut repo.file_browser.selection);
+        selection.paths = ["folder", "folder/nested/file", "keep.txt"]
             .map(PathBuf::from)
             .into();
-        repo.file_browser.selection.focused = Some("folder/nested/file".into());
-        repo.file_browser.selection.anchor = Some("folder".into());
+        selection.focused = Some("folder/nested/file".into());
+        selection.anchor = Some("folder".into());
         repo.file_browser.expanded_dirs = ["folder", "folder/nested", "unrelated"]
             .into_iter()
             .map(|path| Arc::new(PathBuf::from(path)))
@@ -380,9 +366,7 @@ mod tests {
                 browser.expanded_dirs,
                 [Arc::new(PathBuf::from("unrelated"))].into_iter().collect()
             );
-            browser
-                .selection
-                .click("next.txt".into(), &[], true, false, false);
+            Arc::make_mut(&mut browser.selection).click("next.txt".into(), &[], true, false, false);
             let result = Filesystem::default().execute(
                 Request::new(Operation::Duplicate {
                     sources: browser

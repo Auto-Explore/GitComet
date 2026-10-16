@@ -770,12 +770,9 @@ fn explorer_inline_editor_fits_rows_and_focus_does_not_shift_labels(cx: &mut gpu
         test_support::redraw(cx);
         let label = cx.debug_bounds("explorer_label_1").unwrap();
         let mut focused = (*state).clone();
-        focused.repos[0].file_browser.selection.focused = Some(PathBuf::from("alpha/one.rs"));
-        focused.repos[0]
-            .file_browser
-            .selection
-            .paths
-            .insert(PathBuf::from("alpha/one.rs"));
+        let selection = Arc::make_mut(&mut focused.repos[0].file_browser.selection);
+        selection.focused = Some(PathBuf::from("alpha/one.rs"));
+        selection.paths.insert(PathBuf::from("alpha/one.rs"));
         let focused = Arc::new(focused);
         cx.update(|_, app| {
             view.update(app, |view, cx| {

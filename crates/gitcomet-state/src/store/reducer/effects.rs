@@ -1331,10 +1331,13 @@ pub(super) fn reveal_file_browser_path(
     // `ancestors()` yields the path itself first — skip it, a file is not a
     // directory to expand — and stops before the empty root component.
     repo_state.file_browser.revealed_paths.insert(path.clone());
-    repo_state
-        .file_browser
-        .selection
-        .click(path.clone(), &[], false, false, false);
+    Arc::make_mut(&mut repo_state.file_browser.selection).click(
+        path.clone(),
+        &[],
+        false,
+        false,
+        false,
+    );
     for ancestor in path.ancestors().skip(1) {
         if ancestor.as_os_str().is_empty() {
             continue;
@@ -1780,9 +1783,7 @@ pub(super) fn file_browser_loaded(
                     if !has_pending {
                         let present: FxHashSet<&std::path::Path> =
                             v.iter().map(|entry| entry.path.as_path()).collect();
-                        repo_state
-                            .file_browser
-                            .selection
+                        Arc::make_mut(&mut repo_state.file_browser.selection)
                             .retain(|path| present.contains(path));
                     }
                     let entries = Arc::new(v);

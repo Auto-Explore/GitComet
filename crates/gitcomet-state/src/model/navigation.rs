@@ -20,7 +20,7 @@ pub struct PendingFileBrowserReopen {
 
 #[derive(Clone, Debug)]
 pub struct FileBrowserState {
-    pub selection: crate::explorer::Selection,
+    pub selection: Arc<crate::explorer::Selection>,
     pub show_hidden: bool,
     pub show_ignored: bool,
     pub revealed_paths: FxHashSet<PathBuf>,
@@ -48,7 +48,7 @@ pub struct FileBrowserState {
 impl Default for FileBrowserState {
     fn default() -> Self {
         Self {
-            selection: crate::explorer::Selection::default(),
+            selection: Arc::default(),
             show_hidden: true,
             show_ignored: false,
             revealed_paths: FxHashSet::default(),

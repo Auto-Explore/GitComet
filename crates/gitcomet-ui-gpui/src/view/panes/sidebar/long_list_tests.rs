@@ -5,6 +5,39 @@ use gitcomet_core::domain::{
 };
 use std::path::PathBuf;
 
+#[test]
+#[ignore = "allocation and timing probe"]
+fn explorer_selection_snapshot_allocation_probe() {
+    for count in [20_000, 100_000] {
+        let paths: Vec<_> = (0..count)
+            .map(|i| PathBuf::from(format!("folder/nested/file-{i:06}")))
+            .collect();
+        let mut selection = gitcomet_state::explorer::Selection::default();
+        selection.select_all(&paths);
+        let browser = gitcomet_state::model::FileBrowserState {
+            selection: selection.into(),
+            ..Default::default()
+        };
+        for _ in 0..5 {
+            let ((snapshot, elapsed), metrics) = crate::perf_alloc::measure_allocations(|| {
+                let start = std::time::Instant::now();
+                let snapshot = browser.clone();
+                (snapshot, start.elapsed())
+            });
+            assert_eq!(snapshot.selection.paths.len(), count);
+            println!(
+                "selected={count} alloc_ops={} realloc_ops={} alloc_bytes={} retained_bytes={} elapsed_ns={}",
+                metrics.alloc_ops,
+                metrics.realloc_ops,
+                metrics.alloc_bytes,
+                metrics.net_alloc_bytes,
+                elapsed.as_nanos(),
+            );
+            std::hint::black_box(snapshot);
+        }
+    }
+}
+
 pub(super) fn fixture(count: usize, section: CollapsedSidebarSection) -> Arc<AppState> {
     let mut repo = RepoState::new_opening(
         RepoId(81),

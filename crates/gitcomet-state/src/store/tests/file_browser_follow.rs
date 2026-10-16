@@ -10,6 +10,83 @@ use std::sync::atomic::AtomicU64;
 type Repos = RepositoryRuntimes;
 
 #[test]
+fn explorer_selection_snapshots_share_until_mutated() {
+    let (mut repos, ids, mut state, repo_id) = ready_state(SidebarMode::Files);
+    let visible: Vec<_> = [".hidden", "src", "other"]
+        .into_iter()
+        .map(PathBuf::from)
+        .collect();
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::SelectAllExplorerPaths {
+            repo_id,
+            visible: visible.clone(),
+        },
+    );
+    let saved = state.clone();
+    assert!(std::ptr::eq(
+        &state.repos[0].file_browser.selection.paths,
+        &saved.repos[0].file_browser.selection.paths,
+    ));
+    let root = &state.repos[0].spec.workdir;
+    for message in [
+        Msg::SelectExplorerPath {
+            repo_id,
+            path: "next".into(),
+            visible: Vec::new(),
+            toggle: false,
+            range: false,
+            context_menu: false,
+        },
+        Msg::FocusExplorerPath {
+            repo_id,
+            path: "next".into(),
+        },
+        Msg::SelectAllExplorerPaths {
+            repo_id,
+            visible: vec!["next".into()],
+        },
+        Msg::RevealFileBrowserPath {
+            repo_id,
+            path: "next".into(),
+        },
+        Msg::SetExplorerVisibility {
+            repo_id,
+            hidden: Some(false),
+            ignored: None,
+        },
+        Msg::Internal(crate::msg::InternalMsg::FileBrowserLoaded {
+            cancellation: None,
+            repo_id,
+            source: FileSource::WorkingDirectory,
+            result: Ok(vec![dir_entry("src")]),
+        }),
+        Msg::FilesystemPathsChanged(vec![gitcomet_core::filesystem::PathChange {
+            old: Some(root.join("src")),
+            new: Some(root.join("renamed")),
+        }]),
+    ] {
+        let mut next = saved.clone();
+        reduce(&mut repos, &ids, &mut next, message);
+        assert_ne!(
+            next.repos[0].file_browser.selection,
+            saved.repos[0].file_browser.selection,
+        );
+        assert_eq!(
+            saved.repos[0].file_browser.selection.paths,
+            visible.iter().cloned().collect(),
+        );
+        assert_eq!(
+            saved.repos[0].file_browser.selection.focused.as_deref(),
+            Some(Path::new(".hidden")),
+        );
+        assert!(saved.repos[0].file_browser.selection.anchor.is_none());
+    }
+}
+
+#[test]
 fn opening_a_background_document_preserves_the_active_repository_and_its_loads() {
     let (mut repos, ids, mut state, repo_id) = ready_state(SidebarMode::Files);
     let effects = reduce(
@@ -113,8 +190,9 @@ fn hiding_dot_files_drops_them_from_the_selection_unless_revealed() {
         .collect();
     let file_browser = &mut state.repos[0].file_browser;
     file_browser.show_ignored = true;
-    file_browser.selection.paths = paths.iter().cloned().collect();
-    file_browser.selection.focused = Some(paths[0].clone());
+    let selection = Arc::make_mut(&mut file_browser.selection);
+    selection.paths = paths.iter().cloned().collect();
+    selection.focused = Some(paths[0].clone());
     file_browser
         .revealed_paths
         .insert(PathBuf::from(".github/ci.yml"));
@@ -142,7 +220,7 @@ fn hiding_dot_files_drops_them_from_the_selection_unless_revealed() {
 #[test]
 fn a_complete_listing_drops_selected_paths_that_are_gone() {
     let (mut repos, ids, mut state, repo_id) = ready_state(SidebarMode::Files);
-    state.repos[0].file_browser.selection.paths = ["src", "ignored.log"]
+    Arc::make_mut(&mut state.repos[0].file_browser.selection).paths = ["src", "ignored.log"]
         .into_iter()
         .map(PathBuf::from)
         .collect();

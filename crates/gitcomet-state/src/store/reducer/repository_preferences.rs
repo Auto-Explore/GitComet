@@ -3,6 +3,7 @@ use crate::model::{
 };
 use crate::msg::Effect;
 use crate::msg::PersistenceEffect;
+use std::sync::Arc;
 
 pub(super) fn update(
     state: &AppState,
@@ -65,7 +66,7 @@ fn apply_explorer_visibility(
         // Keyboard actions must not reach rows that just disappeared.
         if !hidden {
             let revealed = &repo.file_browser.revealed_paths;
-            repo.file_browser.selection.retain(|path| {
+            Arc::make_mut(&mut repo.file_browser.selection).retain(|path| {
                 !crate::explorer::is_hidden_path(path)
                     || revealed.iter().any(|shown| shown.starts_with(path))
             });
