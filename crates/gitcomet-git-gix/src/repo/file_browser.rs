@@ -127,20 +127,20 @@ fn flatten_worktree_paths(paths: Vec<(String, bool)>) -> Vec<FileEntry> {
         let mut components = path.split('/').filter(|c| !c.is_empty()).peekable();
         while let Some(component) = components.next() {
             if components.peek().is_some() || is_directory {
-                node = node.dirs.entry(component.to_string()).or_default();
+                node = node.dirs.entry(component.to_owned()).or_default();
             } else {
-                node.files.insert(component.to_string());
+                node.files.insert(component.to_owned());
             }
         }
     }
 
     let mut out = Vec::with_capacity(path_count);
-    flatten_worktree_dir(&root, "", 0, &mut out);
+    flatten_worktree_dir(root, "", 0, &mut out);
     out
 }
 
 fn flatten_worktree_dir(
-    dir: &WorktreeDir,
+    dir: WorktreeDir,
     parent_path: &str,
     depth: usize,
     out: &mut Vec<FileEntry>,
@@ -153,13 +153,11 @@ fn flatten_worktree_dir(
         }
     };
 
-    for (name, child) in &dir.dirs {
-        // `PathBuf::from(String)` reuses the buffer: one allocation per entry
-        // for the Arc rather than String + PathBuf + Arc.
-        let path = join(name);
+    for (name, child) in dir.dirs {
+        let path = join(&name);
         let child_path = Arc::new(PathBuf::from(path));
         out.push(FileEntry {
-            name: name.clone(),
+            name,
             path: Arc::clone(&child_path),
             kind: FileEntryKind::Directory,
             depth,
@@ -173,10 +171,11 @@ fn flatten_worktree_dir(
         );
     }
 
-    for name in &dir.files {
+    for name in dir.files {
+        let path = Arc::new(PathBuf::from(join(&name)));
         out.push(FileEntry {
-            name: name.clone(),
-            path: Arc::new(PathBuf::from(join(name))),
+            name,
+            path,
             kind: FileEntryKind::File,
             depth,
             ignored: false,
