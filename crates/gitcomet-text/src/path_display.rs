@@ -57,16 +57,7 @@ impl Default for PathDisplayCache {
                 Self::RECENT_MAX_ENTRIES,
                 Default::default(),
             ),
-            #[cfg(not(windows))]
-            previous: FxHashMap::with_capacity_and_hasher(
-                Self::RECENT_MAX_ENTRIES,
-                Default::default(),
-            ),
-            #[cfg(windows)]
-            previous: FxHashMap::with_capacity_and_hasher(
-                Self::RECENT_MAX_ENTRIES,
-                Default::default(),
-            ),
+            previous: FxHashMap::default(),
             recent_entries: 0,
             previous_entries: 0,
             #[cfg(not(windows))]
@@ -124,6 +115,7 @@ impl PathDisplayCache {
         self.previous_entries = 0;
         std::mem::swap(&mut self.previous, &mut self.recent);
         std::mem::swap(&mut self.previous_entries, &mut self.recent_entries);
+        self.recent.reserve(Self::RECENT_MAX_ENTRIES);
         debug_assert!(self.recent.is_empty());
         debug_assert_eq!(self.recent_entries, 0);
     }
