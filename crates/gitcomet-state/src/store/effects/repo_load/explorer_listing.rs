@@ -45,7 +45,7 @@ pub(super) fn augment(
     }
     let mut entries: BTreeMap<PathBuf, FileEntryKind> = base
         .into_iter()
-        .map(|e| ((*e.path).clone(), e.kind))
+        .map(|e| (Arc::unwrap_or_clone(e.path), e.kind))
         .collect();
     let original: BTreeSet<_> = entries.keys().cloned().collect();
     let mut pending = vec![PathBuf::new()];
