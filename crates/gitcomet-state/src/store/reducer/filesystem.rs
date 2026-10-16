@@ -77,12 +77,19 @@ pub(super) fn paths_changed(
                     .filter_map(|p| retarget(p).map(Arc::new))
                     .collect(),
             );
-            for paths in [
-                &mut repo.file_browser.revealed_paths,
-                &mut repo.file_browser.pending_recursive_expansions,
-            ] {
-                *paths = paths.iter().filter_map(|p| retarget(p)).collect();
-            }
+            repo.file_browser.revealed_paths = Arc::new(
+                repo.file_browser
+                    .revealed_paths
+                    .iter()
+                    .filter_map(|p| retarget(p))
+                    .collect(),
+            );
+            repo.file_browser.pending_recursive_expansions = repo
+                .file_browser
+                .pending_recursive_expansions
+                .iter()
+                .filter_map(|p| retarget(p))
+                .collect();
             for entry in &mut repo.navigation.view_history.entries {
                 if entry.source == FileSource::WorkingDirectory
                     && let Some(next) = retarget(&entry.path)
@@ -178,10 +185,12 @@ mod tests {
                 .map(|path| Arc::new(PathBuf::from(path)))
                 .collect(),
         );
-        repo.file_browser.revealed_paths = ["folder/nested/file", "keep.txt"]
-            .into_iter()
-            .map(PathBuf::from)
-            .collect();
+        repo.file_browser.revealed_paths = Arc::new(
+            ["folder/nested/file", "keep.txt"]
+                .into_iter()
+                .map(PathBuf::from)
+                .collect(),
+        );
         repo.file_browser.pending_recursive_expansions = ["folder", "unrelated"]
             .into_iter()
             .map(PathBuf::from)
@@ -358,7 +367,7 @@ mod tests {
             assert!(browser.selection.focused.is_none());
             assert!(browser.selection.anchor.is_none());
             assert_eq!(
-                browser.revealed_paths,
+                *browser.revealed_paths,
                 [PathBuf::from("keep.txt")].into_iter().collect()
             );
             assert_eq!(
@@ -400,7 +409,7 @@ mod tests {
         );
         let browser = &state.repos[0].file_browser;
         assert_eq!(
-            browser.revealed_paths,
+            *browser.revealed_paths,
             ["renamed/nested/file", "keep.txt"]
                 .into_iter()
                 .map(PathBuf::from)

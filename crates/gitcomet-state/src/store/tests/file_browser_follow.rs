@@ -11,6 +11,97 @@ use std::sync::atomic::AtomicU64;
 type Repos = RepositoryRuntimes;
 
 #[test]
+fn explorer_reveal_snapshots_share_until_paths_change() {
+    let (mut repos, ids, mut state, repo_id) = ready_state(SidebarMode::Files);
+    state.repos[0].file_browser.revealed_paths = [PathBuf::from("src/file")]
+        .into_iter()
+        .collect::<FxHashSet<_>>()
+        .into();
+    let saved = state.clone();
+    assert!(std::ptr::eq(
+        state.repos[0]
+            .file_browser
+            .revealed_paths
+            .iter()
+            .next()
+            .unwrap(),
+        saved.repos[0]
+            .file_browser
+            .revealed_paths
+            .iter()
+            .next()
+            .unwrap(),
+    ));
+    let mut repeated = saved.clone();
+    reduce(
+        &mut repos,
+        &ids,
+        &mut repeated,
+        Msg::RevealFileBrowserPath {
+            repo_id,
+            path: "src/file".into(),
+        },
+    );
+    assert!(std::ptr::eq(
+        repeated.repos[0]
+            .file_browser
+            .revealed_paths
+            .iter()
+            .next()
+            .unwrap(),
+        saved.repos[0]
+            .file_browser
+            .revealed_paths
+            .iter()
+            .next()
+            .unwrap(),
+    ));
+    let root = &saved.repos[0].spec.workdir;
+    for (message, expected) in [
+        (
+            Msg::RevealFileBrowserPath {
+                repo_id,
+                path: "other/file".into(),
+            },
+            vec!["src/file", "other/file"],
+        ),
+        (
+            Msg::FilesystemPathsChanged(vec![gitcomet_core::filesystem::PathChange {
+                old: Some(root.join("src")),
+                new: Some(root.join("renamed")),
+            }]),
+            vec!["renamed/file"],
+        ),
+        (
+            Msg::FilesystemPathsChanged(vec![gitcomet_core::filesystem::PathChange {
+                old: Some(root.join("src")),
+                new: None,
+            }]),
+            vec![],
+        ),
+    ] {
+        let mut next = saved.clone();
+        reduce(&mut repos, &ids, &mut next, message);
+        assert_eq!(
+            next.repos[0]
+                .file_browser
+                .revealed_paths
+                .iter()
+                .map(|path| path.as_path())
+                .collect::<FxHashSet<_>>(),
+            expected.into_iter().map(Path::new).collect(),
+        );
+        assert_eq!(saved.repos[0].file_browser.revealed_paths.len(), 1);
+        assert!(
+            saved.repos[0]
+                .file_browser
+                .revealed_paths
+                .contains(Path::new("src/file"))
+        );
+    }
+}
+
+#[test]
 fn explorer_expansion_snapshots_share_until_mutated() {
     let (mut repos, ids, mut state, repo_id) = ready_state(SidebarMode::Files);
     state.repos[0].file_browser.entries =
@@ -311,9 +402,7 @@ fn hiding_dot_files_drops_them_from_the_selection_unless_revealed() {
     let selection = Arc::make_mut(&mut file_browser.selection);
     selection.paths = paths.iter().cloned().collect();
     selection.focused = Some(paths[0].clone());
-    file_browser
-        .revealed_paths
-        .insert(PathBuf::from(".github/ci.yml"));
+    Arc::make_mut(&mut file_browser.revealed_paths).insert(PathBuf::from(".github/ci.yml"));
     reduce(
         &mut repos,
         &ids,

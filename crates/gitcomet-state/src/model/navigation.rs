@@ -23,7 +23,7 @@ pub struct FileBrowserState {
     pub selection: Arc<crate::explorer::Selection>,
     pub show_hidden: bool,
     pub show_ignored: bool,
-    pub revealed_paths: FxHashSet<PathBuf>,
+    pub revealed_paths: Arc<FxHashSet<PathBuf>>,
     /// Entered by "Start file browsing" and left by "Exit file browsing".
     /// Selecting the working-tree row changes the source without exiting.
     pub active: bool,
@@ -51,7 +51,7 @@ impl Default for FileBrowserState {
             selection: Arc::default(),
             show_hidden: true,
             show_ignored: false,
-            revealed_paths: FxHashSet::default(),
+            revealed_paths: Arc::default(),
             active: false,
             source: FileSource::default(),
             entries: Loadable::NotLoaded,

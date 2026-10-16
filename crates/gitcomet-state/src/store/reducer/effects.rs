@@ -1330,7 +1330,9 @@ pub(super) fn reveal_file_browser_path(
     };
     // `ancestors()` yields the path itself first — skip it, a file is not a
     // directory to expand — and stops before the empty root component.
-    repo_state.file_browser.revealed_paths.insert(path.clone());
+    if !repo_state.file_browser.revealed_paths.contains(&path) {
+        Arc::make_mut(&mut repo_state.file_browser.revealed_paths).insert(path.clone());
+    }
     Arc::make_mut(&mut repo_state.file_browser.selection).click(
         path.clone(),
         &[],

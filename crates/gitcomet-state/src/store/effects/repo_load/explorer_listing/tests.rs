@@ -231,7 +231,7 @@ fn explicitly_revealed_ignored_files_remain_listed_after_file_or_parent_renames(
             "ignored/nested/deeper/new.txt"
         });
         assert_eq!(
-            state.repos[0].file_browser.revealed_paths,
+            *state.repos[0].file_browser.revealed_paths,
             [new.to_path_buf()].into_iter().collect()
         );
         let entries = list(&state);
