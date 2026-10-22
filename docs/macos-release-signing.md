@@ -3,7 +3,7 @@
 This repository already contains the basic macOS release flow:
 
 - [`scripts/package-macos.sh`](../scripts/package-macos.sh) builds the macOS app bundle, signs the bundled executable and app when a signing identity is provided, and emits the macOS `.dmg` artifact.
-- [`scripts/notarize-macos.sh`](../scripts/notarize-macos.sh) submits the packaged DMG to Apple's notary service and, once Apple accepts it, staples the resulting ticket to the staged `.app` bundle and DMG and validates the stapled artifacts, retrying `stapler` calls that fail.
+- [`scripts/notarize-macos.sh`](../scripts/notarize-macos.sh) submits the packaged DMG to Apple's notary service and stops unless Apple accepts it. It then staples the resulting ticket to the staged `.app` bundle and DMG and validates them, retrying `stapler` calls that fail.
 - [`.github/workflows/build-release-artifacts.yml`](../.github/workflows/build-release-artifacts.yml) wires the same process into release CI.
 
 ## What You Need
@@ -82,7 +82,7 @@ The packaging and notarization scripts already run the important checks for you:
 - [`scripts/package-macos.sh`](../scripts/package-macos.sh) signs with Hardened Runtime and runs `codesign --verify` on the app and standalone binary.
 - [`scripts/notarize-macos.sh`](../scripts/notarize-macos.sh) submits the DMG with `notarytool` and stops unless Apple's verdict is `Accepted`, printing the submission's log when Apple returns another verdict, such as `Invalid`. It then staples the `.app` and `.dmg`, validates stapling, then runs `codesign --verify` and `spctl --assess`. `stapler staple` downloads the ticket from Apple's servers and can lose that connection, so every `stapler` call is retried up to five times, waiting 10, 20, 40 and 80 seconds between attempts.
 
-[`scripts/test-notarize-macos.sh`](../scripts/test-notarize-macos.sh) checks the notarization script's stop and retry paths against fake `xcrun`, `codesign` and `spctl` commands, so it runs on any OS. Deployment CI runs it whenever the script changes.
+[`scripts/test-notarize-macos.sh`](../scripts/test-notarize-macos.sh) checks the notarization script's stop and retry paths against fakes of the macOS tools it calls, so it runs without macOS. Deployment CI runs it whenever the script changes.
 
 After a successful local run, you can manually spot-check the finished artifacts:
 
