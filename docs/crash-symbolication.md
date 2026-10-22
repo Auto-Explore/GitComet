@@ -107,8 +107,8 @@ CARGO_PROFILE_RELEASE_DEBUG=line-tables-only \
 CARGO_PROFILE_RELEASE_SPLIT_DEBUGINFO=packed \
   cargo build -p gitcomet --release --locked --features ui-gpui,gix --bin gitcomet
 scripts/emit-breakpad-symbols.sh --input target/release/gitcomet.dSYM \
-  --store /tmp/symstore --arch "$(uname -m)" --module-name gitcomet \
-  --allow-missing-cfi
+  --unwind-binary target/release/gitcomet \
+  --store /tmp/symstore --arch "$(uname -m)" --module-name gitcomet
 ```
 
 `--module-name` is not optional here. `dump_syms` names the module after the
@@ -135,17 +135,24 @@ first.
 
 ### Unwind data on macOS
 
-`emit-breakpad-symbols.sh` requires STACK (CFI) records, because without them a
-stackwalker falls back to scanning — the "Found by: stack scanning" frames that
-make a report unreadable. macOS is the exception and runs with
-`--allow-missing-cfi`: `dsymutil` puts DWARF in the `.dSYM` but leaves
-`__eh_frame` in the linked binary, and `dump_syms` reads a single file with no
-macOS equivalent of the `.pdb`/`.exe` re-pairing it performs on Windows.
+`emit-breakpad-symbols.sh` requires STACK (CFI) records on every platform,
+because without them a stackwalker falls back to scanning — the "Found by: stack
+scanning" frames that make a report unreadable. On macOS, `dsymutil` moves the
+DWARF into the `.dSYM` but the usable unwind tables (`__unwind_info`,
+`__eh_frame`) stay in the linked binary. `--unwind-binary` therefore hands
+`dump_syms` both files: functions, lines and inlines come from the `.dSYM`, and
+STACK records come from the binary, under the debug ID they share.
+`package-macos.sh` passes `target/<mode>/gitcomet` after checking its UUID
+against the `.dSYM`. A binary from another build contributes no STACK records,
+so the job fails rather than publishing symbols without CFI.
 
-The macOS job therefore emits a `::warning` when STACK records are absent. If
-that warning appears on the first release, macOS stacks are unwinding by
-scanning; recovering CFI would mean also dumping the linked binary and merging
-its STACK records into the same debug ID.
+macOS symbols for v0.3.2 and earlier were published without STACK records, so
+crashes in those versions still unwind by scanning.
+
+`dump_syms` still logs `[ERROR] CFI: CfiError { kind: BadDebugInfo, … }` while
+reading the `.dSYM`'s own unwind sections. The STACK records it writes are the
+binary's regardless, and the `CFI: present` line that follows is the check that
+counts.
 
 For debuggers that cannot read Breakpad `.sym`, CI also keeps the Windows `.pdb`
 (`windows-debug-symbols-*`) and the macOS `.dSYM`, tarred so the bundle wrapper

@@ -6,7 +6,7 @@ source "${SCRIPT_DIR}/lib/cli.sh"
 
 usage() {
   cat <<'EOF'
-Usage: scripts/emit-breakpad-symbols.sh --input PATH --store DIR [--arch ARCH] [--module-name NAME] [--min-bytes N] [--allow-missing-inlines] [--allow-missing-cfi]
+Usage: scripts/emit-breakpad-symbols.sh --input PATH --store DIR [--arch ARCH] [--module-name NAME] [--min-bytes N] [--allow-missing-inlines] [--unwind-binary PATH]
 
 Converts a binary, .pdb or .dSYM into a Breakpad .sym file and writes it into a
 symbol store laid out as NAME/DEBUG_ID/NAME.sym, which is what
@@ -32,11 +32,11 @@ Options:
                        behaviour that a toolchain bump could change; that is a
                        symbol-quality regression, not a reason to redden six
                        release jobs with no override.
-  --allow-missing-cfi  Warn instead of failing when no STACK records are
-                       produced. Needed on macOS, where dsymutil keeps DWARF in
-                       the .dSYM but leaves __eh_frame in the linked binary, and
-                       dump_syms reads only one file (unlike Windows, which
-                       re-pairs a .pdb with its .exe).
+  --unwind-binary      Linked Mach-O binary a .dSYM input was split from.
+                       dsymutil moves the DWARF into the .dSYM but leaves the
+                       unwind tables (__unwind_info, __eh_frame) in the binary,
+                       so dump_syms reads both to emit STACK records. Only valid
+                       with a .dSYM input, and only for the same build.
 EOF
 }
 
@@ -46,7 +46,7 @@ arch=""
 module_name=""
 module_name_given=0
 min_bytes=1048576
-allow_missing_cfi=0
+unwind_binary=""
 allow_missing_inlines=0
 
 while [[ $# -gt 0 ]]; do
@@ -77,9 +77,10 @@ while [[ $# -gt 0 ]]; do
       min_bytes="$2"
       shift 2
       ;;
-    --allow-missing-cfi)
-      allow_missing_cfi=1
-      shift
+    --unwind-binary)
+      require_value "$@"
+      unwind_binary="$2"
+      shift 2
       ;;
     --allow-missing-inlines)
       allow_missing_inlines=1
@@ -147,6 +148,18 @@ if [[ -z "$module_name" && ( -d "$input" || "$input" == *.dSYM ) ]]; then
   exit 2
 fi
 
+if [[ -n "$unwind_binary" ]]; then
+  if [[ ! -d "$input" && "$input" != *.dSYM ]]; then
+    echo "--unwind-binary only applies to a .dSYM input: $input" >&2
+    echo "Binaries and .pdb files already lead dump_syms to their own unwind tables." >&2
+    exit 2
+  fi
+  if [[ ! -f "$unwind_binary" ]]; then
+    echo "Unwind binary not found: $unwind_binary" >&2
+    exit 1
+  fi
+fi
+
 if ! command -v dump_syms >/dev/null 2>&1; then
   echo "dump_syms is not on PATH. Install it with scripts/install-dump-syms.sh." >&2
   exit 1
@@ -196,6 +209,17 @@ if [[ -n "$module_name" ]]; then
   ln -s "$dwarf_input" "$dump_input"
 fi
 
+dump_inputs=("$dump_input")
+if [[ -n "$unwind_binary" ]]; then
+  unwind_input="$unwind_binary"
+  if [[ "$unwind_input" != /* ]]; then
+    unwind_input="$(cd "$(dirname "$unwind_input")" && pwd)/$(basename "$unwind_input")"
+  fi
+  mkdir "${link_dir}/unwind"
+  ln -s "$unwind_input" "${link_dir}/unwind/${module_name}"
+  dump_inputs+=("${link_dir}/unwind/${module_name}")
+fi
+
 dump_syms_args=(--store "$staging" --inlines)
 if [[ -n "$arch" ]]; then
   # Guards against picking the wrong slice out of a universal binary.
@@ -203,7 +227,7 @@ if [[ -n "$arch" ]]; then
 fi
 
 echo "Generating Breakpad symbols from ${input}"
-dump_syms "${dump_syms_args[@]}" "$dump_input"
+dump_syms "${dump_syms_args[@]}" "${dump_inputs[@]}"
 
 find "$staging" -type f -name '*.sym' | sort >"$sym_list"
 
@@ -257,11 +281,13 @@ while IFS= read -r sym; do
   # make a crash report unreadable.
   if [[ "$has_stack" -eq 1 ]]; then
     echo "  CFI: present"
-  elif [[ "$allow_missing_cfi" -eq 1 ]]; then
-    echo "::warning title=No CFI in symbols::${rel} has no STACK records; stacks will rely on scanning."
   else
     echo "Symbol file has no STACK records (no CFI): ${rel}" >&2
-    echo "Pass --allow-missing-cfi only if this input genuinely cannot carry unwind data." >&2
+    if [[ -n "$unwind_binary" ]]; then
+      echo "Check that ${unwind_binary} is the build this .dSYM was split from; dump_syms takes no unwind tables from any other build." >&2
+    elif [[ -d "$input" || "$input" == *.dSYM ]]; then
+      echo "A .dSYM holds no unwind tables; pass the linked binary with --unwind-binary." >&2
+    fi
     exit 1
   fi
 

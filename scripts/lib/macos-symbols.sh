@@ -112,19 +112,12 @@ extract_macos_symbols() {
     exit 1
   fi
 
-  # A dSYM carries DWARF but not __eh_frame, which stays in the linked binary,
-  # and dump_syms reads a single file with no macOS equivalent of the .pdb/.exe
-  # re-pairing it does on Windows. Requiring CFI here would fail every macOS
-  # release; the warning keeps the gap visible instead.
-  #
-  # --module-name must match the executable a crash report names, which is
-  # Contents/MacOS/gitcomet in the bundle.
   "${repo_root}/scripts/emit-breakpad-symbols.sh" \
     --input "$symbol_input" \
+    --unwind-binary "$bin_src" \
     --store "$symbols_abs" \
     --arch "$arch" \
-    --module-name gitcomet \
-    --allow-missing-cfi
+    --module-name gitcomet
 
   SYMBOL_INPUT="$symbol_input"
 }
