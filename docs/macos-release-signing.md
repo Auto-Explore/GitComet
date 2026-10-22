@@ -3,7 +3,7 @@
 This repository already contains the basic macOS release flow:
 
 - [`scripts/package-macos.sh`](../scripts/package-macos.sh) builds the macOS app bundle, signs the bundled executable and app when a signing identity is provided, and emits the macOS `.dmg` artifact.
-- [`scripts/notarize-macos.sh`](../scripts/notarize-macos.sh) submits the packaged DMG to Apple's notary service, staples the resulting ticket to the staged `.app` bundle and DMG, and validates the stapled artifacts.
+- [`scripts/notarize-macos.sh`](../scripts/notarize-macos.sh) submits the packaged DMG to Apple's notary service and, once Apple accepts it, staples the resulting ticket to the staged `.app` bundle and DMG and validates the stapled artifacts, retrying `stapler` calls that fail.
 - [`.github/workflows/build-release-artifacts.yml`](../.github/workflows/build-release-artifacts.yml) wires the same process into release CI.
 
 ## What You Need
