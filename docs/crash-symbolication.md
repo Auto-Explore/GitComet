@@ -145,6 +145,9 @@ STACK records come from the binary, under the debug ID they share.
 `package-macos.sh` passes `target/<mode>/gitcomet` after checking its UUID
 against the `.dSYM`. A binary from another build contributes no STACK records,
 so the job fails rather than publishing symbols without CFI.
+[`scripts/test-emit-breakpad-symbols.sh`](../scripts/test-emit-breakpad-symbols.sh)
+checks this pairing and its refusals against a fake `dump_syms` on any OS; the
+macOS packaging smoke job in Deployment CI checks it against the real one.
 
 macOS symbols for v0.3.2 and earlier were published without STACK records, so
 crashes in those versions still unwind by scanning.

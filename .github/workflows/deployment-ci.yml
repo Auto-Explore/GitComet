@@ -31,6 +31,7 @@ on:
       - "packaging/linux/**"
       - "assets/linux/**"
       - "scripts/emit-breakpad-symbols.sh"
+      - "scripts/test-emit-breakpad-symbols.sh"
       - "scripts/install-dump-syms.sh"
       - "scripts/dump-syms-pins.sh"
       - "scripts/lib/cli.sh"
@@ -74,6 +75,7 @@ on:
       - "packaging/linux/**"
       - "assets/linux/**"
       - "scripts/emit-breakpad-symbols.sh"
+      - "scripts/test-emit-breakpad-symbols.sh"
       - "scripts/install-dump-syms.sh"
       - "scripts/dump-syms-pins.sh"
       - "scripts/lib/cli.sh"
@@ -122,6 +124,7 @@ jobs:
           bash -n scripts/check-linux-runtime-deps.sh
           bash -n scripts/test-linux-runtime-deps.sh
           bash -n scripts/emit-breakpad-symbols.sh
+          bash -n scripts/test-emit-breakpad-symbols.sh
           bash -n scripts/install-dump-syms.sh
           bash -n scripts/dump-syms-pins.sh
           bash -n scripts/lib/cli.sh
@@ -236,6 +239,9 @@ jobs:
 
       - name: Test macOS notarization script
         run: scripts/test-notarize-macos.sh
+
+      - name: Test Breakpad symbol emission
+        run: scripts/test-emit-breakpad-symbols.sh
 
       - name: Install actionlint for Microsoft Store workflow tests
         env:
