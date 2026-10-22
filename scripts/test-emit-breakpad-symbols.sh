@@ -13,12 +13,13 @@ cat > "$fake_bin/dump_syms" <<'FAKE_DUMP_SYMS'
 set -euo pipefail
 
 store=""
+inlines=0
 inputs=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --store) store="$2"; shift 2 ;;
     --arch) shift 2 ;;
-    --inlines) shift ;;
+    --inlines) inlines=1; shift ;;
     *) inputs+=("$1"); shift ;;
   esac
 done
@@ -47,7 +48,10 @@ write_sym() {
   {
     printf 'MODULE Mac arm64 %s %s\n' "$debug_id" "$module"
     if [[ "$with_debug_info" -eq 1 ]]; then
-      printf 'FILE 0 src/main.rs\nFUNC 1000 10 0 main\nINLINE 0 1000 0 1 1000 4\n'
+      printf 'FILE 0 src/main.rs\nFUNC 1000 10 0 main\n'
+      if [[ "$inlines" -eq 1 ]]; then
+        printf 'INLINE 0 1000 0 1 1000 4\n'
+      fi
     else
       printf 'PUBLIC 1000 0 main\n'
     fi
