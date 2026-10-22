@@ -15,11 +15,18 @@ set -euo pipefail
 case "${1:-} ${2:-}" in
   "notarytool submit")
     printf 'notarytool submit\n' >> "$FAKE_CALL_LOG"
-    printf '  id: 00000000-0000-4000-8000-000000000000\n  status: %s\n' "$FAKE_NOTARY_STATUS"
+    submission_id="00000000-0000-4000-8000-000000000000"
+    printf 'Conducting pre-submission checks for %s and initiating connection to the Apple notary service...\n' "$(basename "$3")"
+    printf 'Submission ID received\n  id: %s\n' "$submission_id"
+    printf 'Successfully uploaded file\n  id: %s\n  path: %s\n' "$submission_id" "$3"
+    printf 'Waiting for processing to complete. Wait timeout is set to 7200.0 second(s).\n\n'
+    printf 'Current status: In Progress...\n'
     if [[ "$FAKE_NOTARY_STATUS" == "In Progress" ]]; then
       printf 'Error: Timeout waiting for submission to complete.\n' >&2
       exit 75
     fi
+    printf 'Current status: %s........Processing complete\n' "$FAKE_NOTARY_STATUS"
+    printf '  id: %s\n  status: %s\n\n' "$submission_id" "$FAKE_NOTARY_STATUS"
     ;;
   "notarytool info")
     printf 'notarytool info %s\n' "$3" >> "$FAKE_CALL_LOG"
