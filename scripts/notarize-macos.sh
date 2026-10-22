@@ -218,7 +218,7 @@ run_stapler() {
 
   while :; do
     status=0
-    xcrun stapler "$action" "$target" || status=$?
+    xcrun stapler "$action" -v "$target" || status=$?
     if [[ $status -eq 0 ]]; then
       return 0
     fi

@@ -18,7 +18,11 @@ case "${1:-} ${2:-}" in
     printf '  id: 00000000-0000-4000-8000-000000000000\n  status: Accepted\n'
     ;;
   "stapler staple" | "stapler validate")
-    target_name="$(basename "$3")"
+    if [[ $# -ne 4 || "$3" != "-v" ]]; then
+      printf 'Expected xcrun stapler <action> -v <path>, got: xcrun %s\n' "$*" >&2
+      exit 91
+    fi
+    target_name="$(basename "$4")"
     printf 'stapler %s %s\n' "$2" "$target_name" >> "$FAKE_CALL_LOG"
     if [[ "$2 $target_name" == "$FAKE_STAPLER_FAIL_CALL" ]]; then
       failures_file="$FAKE_STATE_DIR/stapler-failures"
