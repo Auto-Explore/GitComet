@@ -206,11 +206,38 @@ if [[ $submit_status -ne 0 ]]; then
 fi
 rm -f "$submit_log"
 
+stapler_attempts=5
+stapler_first_retry_delay_seconds=10
+
+run_stapler() {
+  local action="$1"
+  local target="$2"
+  local attempt=1
+  local delay="$stapler_first_retry_delay_seconds"
+  local status
+
+  while :; do
+    status=0
+    xcrun stapler "$action" "$target" || status=$?
+    if [[ $status -eq 0 ]]; then
+      return 0
+    fi
+    if [[ $attempt -ge $stapler_attempts ]]; then
+      echo "xcrun stapler ${action} failed ${attempt} times for ${target}; last exit status ${status}." >&2
+      return "$status"
+    fi
+    echo "::warning title=Stapler retry::xcrun stapler ${action} failed for ${target} (exit ${status}); retrying in ${delay}s (attempt $((attempt + 1)) of ${stapler_attempts})."
+    sleep "$delay"
+    attempt=$((attempt + 1))
+    delay=$((delay * 2))
+  done
+}
+
 echo "Stapling notarization tickets"
-xcrun stapler staple "$app_path"
-xcrun stapler staple "$dmg_path"
-xcrun stapler validate "$app_path"
-xcrun stapler validate "$dmg_path"
+run_stapler staple "$app_path"
+run_stapler staple "$dmg_path"
+run_stapler validate "$app_path"
+run_stapler validate "$dmg_path"
 
 echo "Verifying signed macOS artifacts"
 codesign --verify --deep --strict --verbose=2 "$app_path"

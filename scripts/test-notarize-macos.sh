@@ -1,0 +1,186 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+repo_dir="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+temp_dir="$(mktemp -d)"
+trap 'rm -rf -- "$temp_dir"' EXIT
+
+fake_bin="$temp_dir/bin"
+mkdir -p "$fake_bin"
+
+cat > "$fake_bin/xcrun" <<'FAKE_XCRUN'
+#!/usr/bin/env bash
+set -euo pipefail
+
+case "${1:-} ${2:-}" in
+  "notarytool submit")
+    printf 'notarytool submit\n' >> "$FAKE_CALL_LOG"
+    printf '  id: 00000000-0000-4000-8000-000000000000\n  status: Accepted\n'
+    ;;
+  "stapler staple" | "stapler validate")
+    target_name="$(basename "$3")"
+    printf 'stapler %s %s\n' "$2" "$target_name" >> "$FAKE_CALL_LOG"
+    if [[ "$2 $target_name" == "$FAKE_STAPLER_FAIL_CALL" ]]; then
+      failures_file="$FAKE_STATE_DIR/stapler-failures"
+      failures="$(cat "$failures_file" 2>/dev/null || printf '0')"
+      if [[ "$failures" -lt "$FAKE_STAPLER_FAIL_TIMES" ]]; then
+        printf '%s\n' "$((failures + 1))" > "$failures_file"
+        printf 'error is Error Domain=NSURLErrorDomain Code=-1005 "The network connection was lost."\n' >&2
+        printf 'The staple and validate action failed! Error 68.\n' >&2
+        exit 68
+      fi
+    fi
+    printf 'The staple and validate action worked!\n'
+    ;;
+  *)
+    printf 'Unexpected xcrun command: %s\n' "$*" >&2
+    exit 90
+    ;;
+esac
+FAKE_XCRUN
+
+cat > "$fake_bin/sleep" <<'FAKE_SLEEP'
+#!/usr/bin/env bash
+printf 'sleep %s\n' "$*" >> "$FAKE_CALL_LOG"
+FAKE_SLEEP
+
+for tool in codesign spctl; do
+  cat > "$fake_bin/$tool" <<FAKE_TOOL
+#!/usr/bin/env bash
+printf '%s\n' '$tool' >> "\$FAKE_CALL_LOG"
+FAKE_TOOL
+done
+
+chmod +x "$fake_bin"/*
+
+release_root="gitcomet-v0.0.0-test-macos-x86_64"
+dmg_name="${release_root}.dmg"
+
+run_notarize() {
+  local case_name="$1"
+  local fail_call="$2"
+  local fail_times="$3"
+  local case_dir="$temp_dir/$case_name"
+  local app_dir="$case_dir/dist/stage/$release_root/GitComet.app"
+
+  mkdir -p "$app_dir/Contents/MacOS" "$case_dir/state"
+  printf '#!/bin/sh\n' > "$app_dir/Contents/MacOS/gitcomet"
+  chmod +x "$app_dir/Contents/MacOS/gitcomet"
+  printf 'synthetic dmg' > "$case_dir/dist/$dmg_name"
+  printf 'synthetic key' > "$case_dir/AuthKey_TEST.p8"
+  : > "$case_dir/calls.txt"
+
+  PATH="$fake_bin:$PATH" \
+    FAKE_CALL_LOG="$case_dir/calls.txt" \
+    FAKE_STATE_DIR="$case_dir/state" \
+    FAKE_STAPLER_FAIL_CALL="$fail_call" \
+    FAKE_STAPLER_FAIL_TIMES="$fail_times" \
+    "$repo_dir/scripts/notarize-macos.sh" \
+      --version 0.0.0-test \
+      --arch x86_64 \
+      --out-dir "$case_dir/dist" \
+      --api-key "$case_dir/AuthKey_TEST.p8" \
+      --key-id TEST \
+      --issuer 00000000-0000-4000-8000-000000000000 \
+      > "$case_dir/stdout.txt" \
+      2> "$case_dir/stderr.txt"
+}
+
+expect_exit() {
+  local case_name="$1"
+  local expected_status="$2"
+  local actual_status=0
+  shift 2
+
+  run_notarize "$case_name" "$@" || actual_status=$?
+  if [[ "$actual_status" -ne "$expected_status" ]]; then
+    printf 'notarize-macos.sh exited %s for %s, expected %s. Its stderr:\n' \
+      "$actual_status" "$case_name" "$expected_status" >&2
+    cat "$temp_dir/$case_name/stderr.txt" >&2
+    exit 1
+  fi
+}
+
+expect_calls() {
+  local case_name="$1"
+  local expected="$2"
+  local actual
+
+  actual="$(cat "$temp_dir/$case_name/calls.txt")"
+  if [[ "$actual" != "$expected" ]]; then
+    printf 'Unexpected call sequence for %s.\n--- expected\n%s\n--- actual\n%s\n' \
+      "$case_name" "$expected" "$actual" >&2
+    exit 1
+  fi
+}
+
+expect_output() {
+  local case_name="$1"
+  local stream="$2"
+  local expected="$3"
+  local output_file="$temp_dir/$case_name/$stream.txt"
+
+  if ! grep -Fq -- "$expected" "$output_file"; then
+    printf 'Expected %s %s to contain:\n%s\n--- actual\n' "$case_name" "$stream" "$expected" >&2
+    cat "$output_file" >&2
+    exit 1
+  fi
+}
+
+expect_exit clean 0 none 0
+expect_calls clean "notarytool submit
+stapler staple GitComet.app
+stapler staple $dmg_name
+stapler validate GitComet.app
+stapler validate $dmg_name
+codesign
+spctl
+spctl
+spctl"
+
+expect_exit dmg-staple-drops-once 0 "staple $dmg_name" 1
+expect_calls dmg-staple-drops-once "notarytool submit
+stapler staple GitComet.app
+stapler staple $dmg_name
+sleep 10
+stapler staple $dmg_name
+stapler validate GitComet.app
+stapler validate $dmg_name
+codesign
+spctl
+spctl
+spctl"
+expect_output dmg-staple-drops-once stdout \
+  "::warning title=Stapler retry::xcrun stapler staple failed for $temp_dir/dmg-staple-drops-once/dist/$dmg_name (exit 68); retrying in 10s (attempt 2 of 5)."
+
+expect_exit app-validate-drops-twice 0 "validate GitComet.app" 2
+expect_calls app-validate-drops-twice "notarytool submit
+stapler staple GitComet.app
+stapler staple $dmg_name
+stapler validate GitComet.app
+sleep 10
+stapler validate GitComet.app
+sleep 20
+stapler validate GitComet.app
+stapler validate $dmg_name
+codesign
+spctl
+spctl
+spctl"
+
+expect_exit dmg-staple-stays-down 68 "staple $dmg_name" 99
+expect_calls dmg-staple-stays-down "notarytool submit
+stapler staple GitComet.app
+stapler staple $dmg_name
+sleep 10
+stapler staple $dmg_name
+sleep 20
+stapler staple $dmg_name
+sleep 40
+stapler staple $dmg_name
+sleep 80
+stapler staple $dmg_name"
+expect_output dmg-staple-stays-down stderr \
+  "xcrun stapler staple failed 5 times for $temp_dir/dmg-staple-stays-down/dist/$dmg_name; last exit status 68."
+
+printf '%s\n' 'macOS notarization stapling tests passed.'

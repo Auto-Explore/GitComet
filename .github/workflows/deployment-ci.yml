@@ -18,6 +18,8 @@ on:
       - "scripts/.shellcheckrc"
       - "scripts/cargo-flatten-dupes.sh"
       - "scripts/package-macos.sh"
+      - "scripts/notarize-macos.sh"
+      - "scripts/test-notarize-macos.sh"
       - "scripts/macos-cargo-config.sh"
       - "scripts/generate-homebrew-cask.sh"
       - "scripts/build-apt-repo.sh"
@@ -59,6 +61,8 @@ on:
       - "scripts/.shellcheckrc"
       - "scripts/cargo-flatten-dupes.sh"
       - "scripts/package-macos.sh"
+      - "scripts/notarize-macos.sh"
+      - "scripts/test-notarize-macos.sh"
       - "scripts/macos-cargo-config.sh"
       - "scripts/generate-homebrew-cask.sh"
       - "scripts/build-apt-repo.sh"
@@ -107,6 +111,7 @@ jobs:
           bash -n scripts/cargo-flatten-dupes.sh
           bash -n scripts/package-macos.sh
           bash -n scripts/notarize-macos.sh
+          bash -n scripts/test-notarize-macos.sh
           bash -n scripts/macos-cargo-config.sh
           bash -n scripts/generate-homebrew-cask.sh
           bash -n scripts/build-apt-repo.sh
@@ -228,6 +233,9 @@ jobs:
             echo "dump_syms $triple -> $asset ($sha)"
           done
           grep -Fq 'setup-dump-syms' .github/workflows/build-release-artifacts.yml
+
+      - name: Test macOS notarization stapler retries
+        run: scripts/test-notarize-macos.sh
 
       - name: Install actionlint for Microsoft Store workflow tests
         env:
