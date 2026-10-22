@@ -19,7 +19,7 @@ case "${1:-} ${2:-}" in
       printf 'Submission accepted by a notarytool whose output format changed.\n'
       exit 0
     fi
-    submission_id="00000000-0000-4000-8000-000000000000"
+    submission_id="17f5cf05-712a-4d28-ae45-6317fdabc149"
     printf 'Conducting pre-submission checks for %s and initiating connection to the Apple notary service...\n' "$(basename "$3")"
     printf 'Submission ID received\n  id: %s\n' "$submission_id"
     printf 'Successfully uploaded file\n  id: %s\n  path: %s\n' "$submission_id" "$3"
@@ -214,16 +214,16 @@ expect_output dmg-staple-stays-down stderr \
 
 expect_exit notary-invalid 1 Invalid none 0
 expect_calls notary-invalid "notarytool submit
-notarytool log 00000000-0000-4000-8000-000000000000"
+notarytool log 17f5cf05-712a-4d28-ae45-6317fdabc149"
 expect_output notary-invalid stderr \
-  "::error title=Notarization not accepted::Apple's notary service reported status 'Invalid' for submission 00000000-0000-4000-8000-000000000000, so there is no ticket to staple. Its log follows."
+  "::error title=Notarization not accepted::Apple's notary service reported status 'Invalid' for submission 17f5cf05-712a-4d28-ae45-6317fdabc149, so there is no ticket to staple. Its log follows."
 expect_output notary-invalid stdout '"message": "The signature of the binary is invalid."'
 
 expect_exit notary-wait-times-out 75 "In Progress" none 0
 expect_calls notary-wait-times-out "notarytool submit
-notarytool info 00000000-0000-4000-8000-000000000000"
+notarytool info 17f5cf05-712a-4d28-ae45-6317fdabc149"
 expect_output notary-wait-times-out stdout \
-  "Submission did not complete successfully; current status for 00000000-0000-4000-8000-000000000000:"
+  "Submission did not complete successfully; current status for 17f5cf05-712a-4d28-ae45-6317fdabc149:"
 
 expect_exit notary-output-unreadable 1 unreadable none 0
 expect_calls notary-output-unreadable "notarytool submit"
