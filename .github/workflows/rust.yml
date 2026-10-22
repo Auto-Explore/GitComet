@@ -68,6 +68,14 @@ jobs:
           curl -fsSL https://raw.githubusercontent.com/rhysd/actionlint/v1.7.12/scripts/download-actionlint.bash -o "$RUNNER_TEMP/actionlint-installer.bash"
           bash "$RUNNER_TEMP/actionlint-installer.bash" 1.7.12 "$RUNNER_TEMP"
           "$RUNNER_TEMP/actionlint" -color
+      # The repository caps artifact retention at 7 days, and GitHub silently
+      # shortens a longer request to that cap.
+      - name: Check artifact retention
+        run: |
+          if grep -rnE "retention-days: *[\"']?([89]|[1-9][0-9]+)[\"']? *(#.*)?$" .github/workflows .github/actions; then
+            echo "::error title=Retention above repository cap::Artifacts are kept at most 7 days; request 7 or fewer."
+            exit 1
+          fi
 
   audit:
     name: Dependency audit (cargo-audit)

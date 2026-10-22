@@ -224,13 +224,6 @@ jobs:
           grep -Fq "grep -v '^symbols/'" .github/workflows/deploy-apt-repo.yml
           grep -Fq 'HOMEBREW_TAP_TOKEN' .github/workflows/deploy-homebrew-tap.yml
 
-          # The repository caps artifact retention at 7 days, and GitHub
-          # silently shortens a longer request to that cap.
-          if grep -rnE 'retention-days: *([89]|[1-9][0-9]+) *$' .github/workflows .github/actions; then
-            echo "::error title=Retention above repository cap::Artifacts are kept at most 7 days; request 7 or fewer."
-            exit 1
-          fi
-
           # dump_syms pins live in one resolver script; every workflow resolves
           # through it, so there is nothing to skew. Assert the resolver itself
           # answers for every pinned triple.
