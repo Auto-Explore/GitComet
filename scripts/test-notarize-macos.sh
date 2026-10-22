@@ -15,6 +15,10 @@ set -euo pipefail
 case "${1:-} ${2:-}" in
   "notarytool submit")
     printf 'notarytool submit\n' >> "$FAKE_CALL_LOG"
+    if [[ "$FAKE_NOTARY_STATUS" == "unreadable" ]]; then
+      printf 'Submission accepted by a notarytool whose output format changed.\n'
+      exit 0
+    fi
     submission_id="00000000-0000-4000-8000-000000000000"
     printf 'Conducting pre-submission checks for %s and initiating connection to the Apple notary service...\n' "$(basename "$3")"
     printf 'Submission ID received\n  id: %s\n' "$submission_id"
@@ -220,5 +224,10 @@ expect_calls notary-wait-times-out "notarytool submit
 notarytool info 00000000-0000-4000-8000-000000000000"
 expect_output notary-wait-times-out stdout \
   "Submission did not complete successfully; current status for 00000000-0000-4000-8000-000000000000:"
+
+expect_exit notary-output-unreadable 1 unreadable none 0
+expect_calls notary-output-unreadable "notarytool submit"
+expect_output notary-output-unreadable stderr \
+  "::error title=Notarization status unknown::notarytool exited 0 without a '  status:' line, so whether Apple accepted the DMG is unknown; its output is above."
 
 printf '%s\n' 'macOS notarization tests passed.'

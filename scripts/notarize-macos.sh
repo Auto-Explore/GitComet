@@ -206,6 +206,11 @@ if [[ $submit_status -ne 0 ]]; then
   exit "$submit_status"
 fi
 
+if [[ -z "$notary_status" ]]; then
+  echo "::error title=Notarization status unknown::notarytool exited 0 without a '  status:' line, so whether Apple accepted the DMG is unknown; its output is above." >&2
+  exit 1
+fi
+
 if [[ "$notary_status" != "Accepted" ]]; then
   echo "::error title=Notarization not accepted::Apple's notary service reported status '${notary_status}' for submission ${submission_id}, so there is no ticket to staple. Its log follows." >&2
   xcrun notarytool log "$submission_id" "${notary_args[@]}" || true
