@@ -241,7 +241,7 @@ jobs:
           done
           grep -Fq 'setup-dump-syms' .github/workflows/build-release-artifacts.yml
 
-      - name: Test macOS notarization stapler retries
+      - name: Test macOS notarization script
         run: scripts/test-notarize-macos.sh
 
       - name: Install actionlint for Microsoft Store workflow tests
