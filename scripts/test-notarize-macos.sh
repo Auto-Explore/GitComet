@@ -15,14 +15,13 @@ set -euo pipefail
 case "${1:-} ${2:-}" in
   "notarytool submit")
     printf 'notarytool submit\n' >> "$FAKE_CALL_LOG"
-    if [[ "$FAKE_NOTARY_STATUS" == "unreadable" ]]; then
-      printf 'Submission accepted by a notarytool whose output format changed.\n'
-      exit 0
-    fi
     submission_id="17f5cf05-712a-4d28-ae45-6317fdabc149"
     printf 'Conducting pre-submission checks for %s and initiating connection to the Apple notary service...\n' "$(basename "$3")"
     printf 'Submission ID received\n  id: %s\n' "$submission_id"
     printf 'Successfully uploaded file\n  id: %s\n  path: %s\n' "$submission_id" "$3"
+    if [[ " $* " != *" --wait "* || -z "$FAKE_NOTARY_STATUS" ]]; then
+      exit 0
+    fi
     printf 'Waiting for processing to complete. Wait timeout is set to 7200.0 second(s).\n\n'
     printf 'Current status: In Progress...\n'
     if [[ "$FAKE_NOTARY_STATUS" == "In Progress" ]]; then
@@ -225,9 +224,9 @@ notarytool info 17f5cf05-712a-4d28-ae45-6317fdabc149"
 expect_output notary-wait-times-out stdout \
   "Submission did not complete successfully; current status for 17f5cf05-712a-4d28-ae45-6317fdabc149:"
 
-expect_exit notary-output-unreadable 1 unreadable none 0
-expect_calls notary-output-unreadable "notarytool submit"
-expect_output notary-output-unreadable stderr \
+expect_exit notary-result-missing 1 "" none 0
+expect_calls notary-result-missing "notarytool submit"
+expect_output notary-result-missing stderr \
   "::error title=Notarization status unknown::notarytool exited 0 without a '  status:' line, so whether Apple accepted the DMG is unknown; its output is above."
 
 printf '%s\n' 'macOS notarization tests passed.'
