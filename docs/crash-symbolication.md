@@ -149,7 +149,9 @@ its STACK records into the same debug ID.
 
 For debuggers that cannot read Breakpad `.sym`, CI also keeps the Windows `.pdb`
 (`windows-debug-symbols-*`) and the macOS `.dSYM`, tarred so the bundle wrapper
-survives the artifact round-trip (`macos-dsym-*`).
+survives the artifact round-trip (`macos-dsym-*`). They are kept for seven days,
+the repository's artifact retention limit. After that, crashes are symbolized
+from the Breakpad store alone.
 
 All of these artifacts, and the `symbols-*` ones feeding the store, are uploaded
 only when the build carries a `release_id`, because `publish_symbols` is their
