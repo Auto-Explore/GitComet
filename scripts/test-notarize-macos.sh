@@ -16,6 +16,14 @@ case "${1:-} ${2:-}" in
   "notarytool submit")
     printf 'notarytool submit\n' >> "$FAKE_CALL_LOG"
     printf '  id: 00000000-0000-4000-8000-000000000000\n  status: %s\n' "$FAKE_NOTARY_STATUS"
+    if [[ "$FAKE_NOTARY_STATUS" == "In Progress" ]]; then
+      printf 'Error: Timeout waiting for submission to complete.\n' >&2
+      exit 75
+    fi
+    ;;
+  "notarytool info")
+    printf 'notarytool info %s\n' "$3" >> "$FAKE_CALL_LOG"
+    printf '  status: %s\n' "$FAKE_NOTARY_STATUS"
     ;;
   "notarytool log")
     printf 'notarytool log %s\n' "$3" >> "$FAKE_CALL_LOG"
@@ -199,5 +207,11 @@ notarytool log 00000000-0000-4000-8000-000000000000"
 expect_output notary-invalid stderr \
   "::error title=Notarization not accepted::Apple's notary service reported status 'Invalid' for submission 00000000-0000-4000-8000-000000000000, so there is no ticket to staple. Its log follows."
 expect_output notary-invalid stdout '"message": "The signature of the binary is invalid."'
+
+expect_exit notary-wait-times-out 75 "In Progress" none 0
+expect_calls notary-wait-times-out "notarytool submit
+notarytool info 00000000-0000-4000-8000-000000000000"
+expect_output notary-wait-times-out stdout \
+  "Submission did not complete successfully; current status for 00000000-0000-4000-8000-000000000000:"
 
 printf '%s\n' 'macOS notarization tests passed.'
