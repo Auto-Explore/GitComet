@@ -80,7 +80,7 @@ Repeat the same packaging and notarization flow on Intel macOS for `--arch x86_6
 The packaging and notarization scripts already run the important checks for you:
 
 - [`scripts/package-macos.sh`](../scripts/package-macos.sh) signs with Hardened Runtime and runs `codesign --verify` on the app and standalone binary.
-- [`scripts/notarize-macos.sh`](../scripts/notarize-macos.sh) submits the DMG with `notarytool`, staples the `.app` and `.dmg`, validates stapling, then runs `codesign --verify` and `spctl --assess`. `stapler staple` downloads the ticket from Apple's servers and can lose that connection, so every `stapler` call is retried up to five times, waiting 10, 20, 40 and 80 seconds between attempts.
+- [`scripts/notarize-macos.sh`](../scripts/notarize-macos.sh) submits the DMG with `notarytool` and stops with Apple's submission log unless the result is `Accepted`. It then staples the `.app` and `.dmg`, validates stapling, then runs `codesign --verify` and `spctl --assess`. `stapler staple` downloads the ticket from Apple's servers and can lose that connection, so every `stapler` call is retried up to five times, waiting 10, 20, 40 and 80 seconds between attempts.
 
 After a successful local run, you can manually spot-check the finished artifacts:
 

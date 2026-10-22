@@ -15,7 +15,11 @@ set -euo pipefail
 case "${1:-} ${2:-}" in
   "notarytool submit")
     printf 'notarytool submit\n' >> "$FAKE_CALL_LOG"
-    printf '  id: 00000000-0000-4000-8000-000000000000\n  status: Accepted\n'
+    printf '  id: 00000000-0000-4000-8000-000000000000\n  status: %s\n' "$FAKE_NOTARY_STATUS"
+    ;;
+  "notarytool log")
+    printf 'notarytool log %s\n' "$3" >> "$FAKE_CALL_LOG"
+    printf '{"status": "%s", "issues": [{"message": "The signature of the binary is invalid."}]}\n' "$FAKE_NOTARY_STATUS"
     ;;
   "stapler staple" | "stapler validate")
     if [[ $# -ne 4 || "$3" != "-v" ]]; then
@@ -62,8 +66,9 @@ dmg_name="${release_root}.dmg"
 
 run_notarize() {
   local case_name="$1"
-  local fail_call="$2"
-  local fail_times="$3"
+  local notary_status="$2"
+  local fail_call="$3"
+  local fail_times="$4"
   local case_dir="$temp_dir/$case_name"
   local app_dir="$case_dir/dist/stage/$release_root/GitComet.app"
 
@@ -77,6 +82,7 @@ run_notarize() {
   PATH="$fake_bin:$PATH" \
     FAKE_CALL_LOG="$case_dir/calls.txt" \
     FAKE_STATE_DIR="$case_dir/state" \
+    FAKE_NOTARY_STATUS="$notary_status" \
     FAKE_STAPLER_FAIL_CALL="$fail_call" \
     FAKE_STAPLER_FAIL_TIMES="$fail_times" \
     "$repo_dir/scripts/notarize-macos.sh" \
@@ -131,7 +137,7 @@ expect_output() {
   fi
 }
 
-expect_exit clean 0 none 0
+expect_exit clean 0 Accepted none 0
 expect_calls clean "notarytool submit
 stapler staple GitComet.app
 stapler staple $dmg_name
@@ -142,7 +148,7 @@ spctl
 spctl
 spctl"
 
-expect_exit dmg-staple-drops-once 0 "staple $dmg_name" 1
+expect_exit dmg-staple-drops-once 0 Accepted "staple $dmg_name" 1
 expect_calls dmg-staple-drops-once "notarytool submit
 stapler staple GitComet.app
 stapler staple $dmg_name
@@ -157,7 +163,7 @@ spctl"
 expect_output dmg-staple-drops-once stdout \
   "::warning title=Stapler retry::xcrun stapler staple failed for $temp_dir/dmg-staple-drops-once/dist/$dmg_name (exit 68); retrying in 10s (attempt 2 of 5)."
 
-expect_exit app-validate-drops-twice 0 "validate GitComet.app" 2
+expect_exit app-validate-drops-twice 0 Accepted "validate GitComet.app" 2
 expect_calls app-validate-drops-twice "notarytool submit
 stapler staple GitComet.app
 stapler staple $dmg_name
@@ -172,7 +178,7 @@ spctl
 spctl
 spctl"
 
-expect_exit dmg-staple-stays-down 68 "staple $dmg_name" 99
+expect_exit dmg-staple-stays-down 68 Accepted "staple $dmg_name" 99
 expect_calls dmg-staple-stays-down "notarytool submit
 stapler staple GitComet.app
 stapler staple $dmg_name
@@ -187,4 +193,11 @@ stapler staple $dmg_name"
 expect_output dmg-staple-stays-down stderr \
   "xcrun stapler staple failed 5 times for $temp_dir/dmg-staple-stays-down/dist/$dmg_name; last exit status 68."
 
-printf '%s\n' 'macOS notarization stapling tests passed.'
+expect_exit notary-invalid 1 Invalid none 0
+expect_calls notary-invalid "notarytool submit
+notarytool log 00000000-0000-4000-8000-000000000000"
+expect_output notary-invalid stderr \
+  "::error title=Notarization not accepted::Apple's notary service reported status 'Invalid' for submission 00000000-0000-4000-8000-000000000000, so there is no ticket to staple. Its log follows."
+expect_output notary-invalid stdout '"message": "The signature of the binary is invalid."'
+
+printf '%s\n' 'macOS notarization tests passed.'

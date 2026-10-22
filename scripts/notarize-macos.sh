@@ -191,9 +191,11 @@ set +e
 xcrun notarytool submit "$dmg_path" "${notary_args[@]}" --wait --timeout "$wait_timeout" 2>&1 | tee "$submit_log"
 submit_status=${PIPESTATUS[0]}
 set -e
+submission_id="$(sed -n 's/^  id: //p' "$submit_log" | tail -n1)"
+notary_status="$(sed -n 's/^  status: //p' "$submit_log" | tail -n1)"
+rm -f "$submit_log"
 
 if [[ $submit_status -ne 0 ]]; then
-  submission_id="$(sed -n 's/^  id: //p' "$submit_log" | tail -n1)"
   if [[ -n "$submission_id" ]]; then
     echo "Submission did not complete successfully; current status for $submission_id:"
     xcrun notarytool info "$submission_id" "${notary_args[@]}" || true
@@ -201,10 +203,14 @@ if [[ $submit_status -ne 0 ]]; then
     echo "Submission did not complete successfully and no submission id could be parsed from notarytool output." >&2
   fi
   echo "Apple's notary service can hold uploads for additional analysis. If this stays in progress for many hours, treat it as an Apple-side queue or account issue rather than a local packaging failure." >&2
-  rm -f "$submit_log"
   exit "$submit_status"
 fi
-rm -f "$submit_log"
+
+if [[ "$notary_status" != "Accepted" ]]; then
+  echo "::error title=Notarization not accepted::Apple's notary service reported status '${notary_status}' for submission ${submission_id}, so there is no ticket to staple. Its log follows." >&2
+  xcrun notarytool log "$submission_id" "${notary_args[@]}" || true
+  exit 1
+fi
 
 stapler_attempts=5
 stapler_first_retry_delay_seconds=10
