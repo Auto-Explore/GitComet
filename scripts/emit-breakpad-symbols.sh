@@ -21,10 +21,11 @@ Options:
   --store              Symbol store root to write into (created if missing)
   --arch               Architecture to select from a fat binary (macOS)
   --module-name        Module name to record, overriding the one dump_syms
-                       derives from the input file name. Required for a .dSYM,
-                       whose name matches neither the executable a crash report
-                       carries nor what the store is keyed on. Rejected for a
-                       .pdb, where dump_syms already names it correctly.
+                       derives from the input file name (for a .dSYM, from the
+                       --unwind-binary file). Required for a .dSYM, so the store
+                       key is the executable name a crash report carries, never
+                       a build path. Rejected for a .pdb, where dump_syms already
+                       names it correctly.
   --min-bytes          Minimum acceptable .sym size (default: 1048576)
   --allow-missing-inlines
                        Warn instead of failing when no INLINE records are
@@ -35,8 +36,9 @@ Options:
   --unwind-binary      Linked Mach-O binary a .dSYM input was split from.
                        dsymutil moves the DWARF into the .dSYM but leaves the
                        unwind tables (__unwind_info, __eh_frame) in the binary,
-                       so dump_syms reads both to emit STACK records. Only valid
-                       with a .dSYM input, and only for the same build.
+                       so dump_syms reads both to emit STACK records. Required
+                       for a .dSYM, rejected for any other input, and it must be
+                       the same build.
 EOF
 }
 
@@ -140,24 +142,35 @@ if [[ -n "$module_name" && "$input" == *.pdb ]]; then
   exit 2
 fi
 
-if [[ -z "$module_name" && ( -d "$input" || "$input" == *.dSYM ) ]]; then
+input_is_dsym=0
+if [[ -d "$input" || "$input" == *.dSYM ]]; then
+  input_is_dsym=1
+fi
+
+if [[ "$input_is_dsym" -eq 1 && -z "$module_name" ]]; then
   echo "--module-name is required when reading a .dSYM: $input" >&2
-  echo "Without it the module is named after the bundle or the hashed file inside" >&2
-  echo "it, and a stackwalker looking up MODULE/DEBUG_ID/MODULE.sym finds neither." >&2
+  echo "dump_syms names the module after the --unwind-binary file, which need not be" >&2
+  echo "the executable name a crash report carries and a stackwalker looks up." >&2
   echo "Pass the executable's name, e.g. --module-name gitcomet." >&2
   exit 2
 fi
 
-if [[ -n "$unwind_binary" ]]; then
-  if [[ ! -d "$input" && "$input" != *.dSYM ]]; then
-    echo "--unwind-binary only applies to a .dSYM input: $input" >&2
-    echo "Binaries and .pdb files already lead dump_syms to their own unwind tables." >&2
-    exit 2
-  fi
-  if [[ ! -f "$unwind_binary" ]]; then
-    echo "Unwind binary not found: $unwind_binary" >&2
-    exit 1
-  fi
+if [[ "$input_is_dsym" -eq 1 && -z "$unwind_binary" ]]; then
+  echo "--unwind-binary is required for a .dSYM: $input" >&2
+  echo "dsymutil leaves the unwind tables in the linked binary, so the .dSYM alone" >&2
+  echo "yields no STACK records. Pass the binary it was split from." >&2
+  exit 2
+fi
+
+if [[ "$input_is_dsym" -eq 0 && -n "$unwind_binary" ]]; then
+  echo "--unwind-binary only applies to a .dSYM input: $input" >&2
+  echo "Binaries and .pdb files already lead dump_syms to their own unwind tables." >&2
+  exit 2
+fi
+
+if [[ -n "$unwind_binary" && ! -f "$unwind_binary" ]]; then
+  echo "Unwind binary not found: $unwind_binary" >&2
+  exit 1
 fi
 
 if ! command -v dump_syms >/dev/null 2>&1; then
@@ -174,23 +187,17 @@ link_dir="$(mktemp -d)"
 sym_list="$(mktemp)"
 trap 'rm -rf "$staging" "$link_dir" "$sym_list"' EXIT
 
-# dump_syms names the module after the file it is handed, and the store path
-# follows that name. Hand it a correctly named symlink rather than rewriting its
-# output, so the MODULE line and the store path stay consistent by construction.
-dump_input="$input"
-if [[ -n "$module_name" ]]; then
+dump_inputs=()
+named_input="$input"
+if [[ "$input_is_dsym" -eq 1 ]]; then
   dwarf_input="$input"
-
   if [[ -d "$input" ]]; then
     dwarf_dir="${input%/}/Contents/Resources/DWARF"
     if [[ ! -d "$dwarf_dir" ]]; then
-      echo "--module-name expects a file or a .dSYM bundle, and ${input} is neither." >&2
+      echo "Expected a .dSYM bundle with Contents/Resources/DWARF: ${input}" >&2
       exit 1
     fi
 
-    # Dotfiles excluded so a .DS_Store cannot fail a valid bundle. Counted with
-    # grep rather than an array: macOS runners ship bash 3.2, which has no
-    # mapfile.
     dwarf_files="$(find "$dwarf_dir" -maxdepth 1 -type f ! -name '.*' | sort)"
     dwarf_count="$(printf '%s' "$dwarf_files" | grep -c . || true)"
     if [[ "$dwarf_count" -ne 1 ]]; then
@@ -200,25 +207,18 @@ if [[ -n "$module_name" ]]; then
     fi
     dwarf_input="$dwarf_files"
   fi
-
-  if [[ "$dwarf_input" != /* ]]; then
-    dwarf_input="$(cd "$(dirname "$dwarf_input")" && pwd)/$(basename "$dwarf_input")"
-  fi
-
-  dump_input="${link_dir}/${module_name}"
-  ln -s "$dwarf_input" "$dump_input"
+  dump_inputs+=("$dwarf_input")
+  named_input="$unwind_binary"
 fi
 
-dump_inputs=("$dump_input")
-if [[ -n "$unwind_binary" ]]; then
-  unwind_input="$unwind_binary"
-  if [[ "$unwind_input" != /* ]]; then
-    unwind_input="$(cd "$(dirname "$unwind_input")" && pwd)/$(basename "$unwind_input")"
+if [[ -n "$module_name" ]]; then
+  if [[ "$named_input" != /* ]]; then
+    named_input="$(cd "$(dirname "$named_input")" && pwd)/$(basename "$named_input")"
   fi
-  mkdir "${link_dir}/unwind"
-  ln -s "$unwind_input" "${link_dir}/unwind/${module_name}"
-  dump_inputs+=("${link_dir}/unwind/${module_name}")
+  ln -s "$named_input" "${link_dir}/${module_name}"
+  named_input="${link_dir}/${module_name}"
 fi
+dump_inputs+=("$named_input")
 
 dump_syms_args=(--store "$staging" --inlines)
 if [[ -n "$arch" ]]; then
@@ -233,6 +233,16 @@ find "$staging" -type f -name '*.sym' | sort >"$sym_list"
 
 if [[ ! -s "$sym_list" ]]; then
   echo "dump_syms reported success but wrote no .sym file." >&2
+  exit 1
+fi
+
+sym_count="$(grep -c . "$sym_list")"
+if [[ "$input_is_dsym" -eq 1 && "$sym_count" -ne 1 ]]; then
+  echo "dump_syms wrote ${sym_count} symbol files for ${input} and ${unwind_binary}, so they are not the same build:" >&2
+  while IFS= read -r sym; do
+    printf '  %s\n' "${sym#"$staging"/}" >&2
+  done <"$sym_list"
+  echo "Pass the binary this .dSYM was split from." >&2
   exit 1
 fi
 
@@ -283,11 +293,6 @@ while IFS= read -r sym; do
     echo "  CFI: present"
   else
     echo "Symbol file has no STACK records (no CFI): ${rel}" >&2
-    if [[ -n "$unwind_binary" ]]; then
-      echo "Check that ${unwind_binary} is the build this .dSYM was split from; dump_syms takes no unwind tables from any other build." >&2
-    elif [[ -d "$input" || "$input" == *.dSYM ]]; then
-      echo "A .dSYM holds no unwind tables; pass the linked binary with --unwind-binary." >&2
-    fi
     exit 1
   fi
 
