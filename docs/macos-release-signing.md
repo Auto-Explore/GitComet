@@ -94,6 +94,15 @@ xcrun stapler validate dist/gitcomet-v0.2.0-macos-arm64.dmg
 
 If all of those commands return success, the signed macOS app bundle and DMG are in good shape.
 
+If `notarize-macos.sh` stops with `Stapler failed`, Apple accepted the DMG, but its ticket could not be fetched. Locally the artifacts are still in `dist/`, so once Apple's ticket service answers again, staple both without resubmitting, then run the checks above:
+
+```bash
+xcrun stapler staple dist/stage/gitcomet-v0.2.0-macos-arm64/GitComet.app
+xcrun stapler staple dist/gitcomet-v0.2.0-macos-arm64.dmg
+```
+
+In CI, the failed release run has already deleted its draft release and tag, so dispatch the release workflow again. That rebuilds and resubmits.
+
 ## GitHub Setup
 
 Use repository-level or organization-level GitHub Actions secrets for the macOS signing values used by the reusable release workflow.

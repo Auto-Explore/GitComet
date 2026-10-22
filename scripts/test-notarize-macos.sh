@@ -191,7 +191,7 @@ stapler staple $dmg_name
 sleep 80
 stapler staple $dmg_name"
 expect_output dmg-staple-stays-down stderr \
-  "xcrun stapler staple failed 5 times for $temp_dir/dmg-staple-stays-down/dist/$dmg_name; last exit status 68."
+  "::error title=Stapler failed::xcrun stapler staple failed 5 times for $temp_dir/dmg-staple-stays-down/dist/$dmg_name (last exit status 68) after Apple accepted the notarization; see docs/macos-release-signing.md."
 
 expect_exit notary-invalid 1 Invalid none 0
 expect_calls notary-invalid "notarytool submit

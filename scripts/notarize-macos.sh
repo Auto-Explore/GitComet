@@ -229,7 +229,7 @@ run_stapler() {
       return 0
     fi
     if [[ $attempt -ge $stapler_attempts ]]; then
-      echo "xcrun stapler ${action} failed ${attempt} times for ${target}; last exit status ${status}." >&2
+      echo "::error title=Stapler failed::xcrun stapler ${action} failed ${attempt} times for ${target} (last exit status ${status}) after Apple accepted the notarization; see docs/macos-release-signing.md." >&2
       return "$status"
     fi
     echo "::warning title=Stapler retry::xcrun stapler ${action} failed for ${target} (exit ${status}); retrying in ${delay}s (attempt $((attempt + 1)) of ${stapler_attempts})."
