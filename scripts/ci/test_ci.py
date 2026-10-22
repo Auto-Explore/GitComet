@@ -1278,6 +1278,15 @@ class CacheTests(unittest.TestCase):
             self.assertRegex(version, r"^\d+\.\d+$",
                              f"{name}: an exact patch makes setup-python reinstall when an image caches another patch")
 
+    def test_no_artifact_upload_asks_for_more_than_the_retention_cap(self):
+        github = Path(__file__).resolve().parents[2] / ".github"
+        requests = [(path.name, int(days)) for path in sorted(github.rglob("*.yml"))
+                    for days in re.findall(r"retention-days:\s*['\"]?(\d+)", path.read_text(encoding="utf-8"))]
+        self.assertGreaterEqual(len(requests), 1)
+        for name, days in requests:
+            self.assertLessEqual(days, 7, f"{name}: the repository keeps artifacts at most 7 days, "
+                                          "and upload-artifact shortens a longer request with only a warning")
+
     def test_every_job_running_ci_helpers_sets_up_their_python(self):
         # The runners' system Python 3.10 has no tomllib, which cache.py (and report.py through it) imports.
         for workflow in sorted((Path(__file__).resolve().parents[2] / ".github/workflows").glob("*.yml")):
