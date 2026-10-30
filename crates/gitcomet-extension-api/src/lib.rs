@@ -44,9 +44,10 @@ pub mod storage;
 pub use services::{RepositoryReader, StoreView, SyntaxService};
 
 pub use contributions::{
-    BottomPanelDescriptor, ChromeDescriptor, CloseDecision, CloseGuard, CloseRequest, CloseScope,
-    CommandContext, CommandDescriptor, CommandHandler, DetailsTabDescriptor, EntryOrigin,
-    GateDecision, MenuLocation, Navigate, NavigationAvailability, PanelArea, PanelContentPolicy,
+    BottomPanelDescriptor, CanvasOverlayDescriptor, CanvasOverlayObserver, CanvasOverlayVisibility,
+    ChromeDescriptor, CloseDecision, CloseGuard, CloseRequest, CloseScope, CommandContext,
+    CommandDescriptor, CommandHandler, DetailsTabDescriptor, EntryOrigin, GateDecision,
+    MenuLocation, Navigate, NavigationAvailability, PanelArea, PanelContentPolicy,
     PanelTabDescriptor, RepositoryEntryGate, RepositoryEntryRequest, RepositoryViewContext,
     RepositoryViewDescriptor, SettingsPageContext, SettingsPageDescriptor, SettingsTarget,
     SidebarSectionDescriptor, SidebarTabDescriptor, StatusItemDescriptor, ViewBuilder, ViewFocus,
