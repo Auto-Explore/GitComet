@@ -752,6 +752,7 @@ impl GitCometView {
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Div {
         let theme = self.theme;
+        let right_dock = docks.right;
         let scaled_px = crate::ui_scale::scaler(self.ui_scale_percent);
         div()
             .flex_1()
@@ -801,7 +802,7 @@ impl GitCometView {
                             // keep a hairline between main and the strip.
                             d.border_l_1().border_color(theme.colors.stroke.default)
                         })
-                        .children(docks.right),
+                        .when_some(right_dock, |d, dock| d.child(dock)),
                 )
                 .child(
                     // Keep the full resize hit target without reserving a
@@ -1045,9 +1046,10 @@ impl GitCometView {
             self.dock_hosts.end_frame();
             self.sync_diff_side_panel(cx);
             let maximized = zoomed.is_some();
+            let main_content = self.repository_main_content(cx);
             let main_content = match zoomed {
                 Some((_, dock)) => dock,
-                None => self.repository_main_content(cx),
+                None => main_content,
             };
             let docks = DockFrame {
                 left: left_dock,
