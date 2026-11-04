@@ -949,6 +949,7 @@ use parse::*;
 use survey::{SurveyPromptSession, current_unix_seconds};
 use workspaces::*;
 
+mod dock_layout;
 mod documents;
 mod extensions;
 mod history_mode;
@@ -964,6 +965,7 @@ mod survey;
 mod test_support;
 mod workspaces;
 
+pub use dock_layout::*;
 pub use documents::*;
 pub use history_mode::*;
 pub(crate) use locations::default_session_file_path;
