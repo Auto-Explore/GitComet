@@ -223,6 +223,7 @@ impl Render for GitCometView {
                     cx.stop_propagation();
                 }),
             )
+            .map(|root| self.register_dock_actions(root, cx))
             .on_action(cx.listener(|this, _: &ToggleRevealCommit, window, cx| {
                 // The availability gate lives in `toggle_reveal_commit`, which
                 // the app-level handler reaches too. Claiming the action either
@@ -483,6 +484,21 @@ impl GitCometView {
                     cx.stop_propagation();
                     crate::press_gesture::claim_press(cx);
                     crate::text_selection_owner::preserve(cx);
+                    // Double-click puts the dock back to its default width.
+                    if e.click_count == 2
+                        && let PaneDivider::Menu(menu) = handle
+                    {
+                        let side = match menu {
+                            SidePane::Sidebar => super::dock::DockSide::Left,
+                            SidePane::Details => super::dock::DockSide::Right,
+                        };
+                        this.run_dock_command(
+                            super::dock::DockCommand::ResetDockSize(side),
+                            None,
+                            cx,
+                        );
+                        return;
+                    }
                     match handle {
                         PaneDivider::Panel(id) => this
                             .repositories

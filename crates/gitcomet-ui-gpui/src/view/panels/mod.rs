@@ -152,6 +152,8 @@ pub(in crate::view) enum ContextMenuAction {
         forward: bool,
         row: crate::view::nav_timeline::NavigationRow,
     },
+    /// A layout command from a panel's or a section's menu.
+    Dock(crate::view::dock::DockCommand),
     PreviewDisableBareMode {
         repo_id: RepoId,
     },

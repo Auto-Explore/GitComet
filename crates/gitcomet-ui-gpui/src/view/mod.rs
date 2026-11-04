@@ -358,6 +358,7 @@ mod diff_side_panel;
 mod diff_text_model;
 mod diff_text_selection;
 mod diff_utils;
+pub(crate) mod dock;
 pub(crate) mod documents;
 pub(crate) mod error_notices;
 pub(crate) mod extension_host;

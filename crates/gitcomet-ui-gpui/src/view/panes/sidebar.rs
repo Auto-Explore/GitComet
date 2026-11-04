@@ -1,9 +1,11 @@
 mod contributions;
 mod details;
+mod dock;
 mod header;
 pub(in crate::view) mod hidden_sections;
 mod keyboard;
 pub(in crate::view) mod section_preferences;
+pub(in crate::view) use dock::{SidebarDockConfig, SidebarTabSet};
 
 pub(in crate::view) struct SidebarHeaderChanged;
 
@@ -407,6 +409,8 @@ impl ClickedWorktree {
 }
 
 pub(in super::super) struct SidebarPaneView {
+    /// The tabs and sections the dock layout gives this pane.
+    dock: SidebarDockConfig,
     /// Tabs contributed after Branches and Files; `None` without any.
     extension_tabs: Option<SidebarExtensionTabs>,
     file_history: Option<(
@@ -809,6 +813,7 @@ impl SidebarPaneView {
         );
 
         let mut this = Self {
+            dock: SidebarDockConfig::default(),
             explorer_focus: cx.focus_handle(),
             explorer_pending_focus: None,
             explorer_name_input: cx.new(|cx| {
@@ -1618,7 +1623,9 @@ impl SidebarPaneView {
                 .unwrap_or(&empty);
             sidebar_presentation::sidebar_data_request(
                 collapsed,
-                self.expanded_branches_visible && self.state.sidebar_mode == SidebarMode::Branches,
+                self.expanded_branches_visible
+                    && self.sidebar_mode() == SidebarMode::Branches
+                    && self.dock.tabs.branches,
                 &self.branch_filter_query,
                 self.collapsed_popover_section
                     .as_ref()
@@ -1751,7 +1758,7 @@ impl SidebarPaneView {
     }
 
     fn file_history_shown(&self, cx: &gpui::App) -> bool {
-        self.file_history_selected && self.visible_file_history(cx).is_some()
+        self.dock_shows_history(cx)
     }
 
     pub(in crate::view) fn open_file_history(
@@ -1807,16 +1814,16 @@ impl SidebarPaneView {
         let theme = AppTheme::current(cx);
 
         self.apply_pending_file_browser_reveal(cx);
-        let tab_bar = self.render_tab_bar(theme, cx);
-        let mode = self.state.sidebar_mode;
+        let tab_bar = self.dock.header.then(|| self.render_tab_bar(theme, cx));
+        let mode = self.sidebar_mode();
         let contributed = self
             .extension_tabs
             .as_ref()
-            .filter(|tabs| tabs.showing().is_some())
+            .filter(|tabs| self.dock.extension_tabs && tabs.showing().is_some())
             .and_then(|tabs| tabs.view.clone());
         let history = self
             .visible_file_history(cx)
-            .filter(|_| self.file_history_selected);
+            .filter(|_| self.dock_shows_history(cx));
         let branches = history.is_none() && contributed.is_none() && mode == SidebarMode::Branches;
         let content = match (history, contributed, mode) {
             (Some(pane), _, _) => div()
@@ -1831,6 +1838,10 @@ impl SidebarPaneView {
                 .debug_selector(|| "sidebar_extension_tab_content".to_string())
                 .child(view)
                 .into_any_element(),
+            _ if !self.dock.tabs.branches && !self.dock.tabs.files => {
+                components::empty_state(theme, "File history", "No file history is open.")
+                    .into_any_element()
+            }
             (None, None, SidebarMode::Branches) => self.render_branches_content(theme, window, cx),
             (None, None, SidebarMode::Files) => self.render_file_browser_content(theme, cx),
         };
@@ -1849,7 +1860,7 @@ impl SidebarPaneView {
             .when(branches, |pane| {
                 pane.on_key_down(cx.listener(Self::on_branch_key_down))
             })
-            .child(tab_bar)
+            .children(tab_bar)
             .child(content)
     }
 
@@ -2098,7 +2109,7 @@ impl SidebarPaneView {
         let files_visible = self
             .collapsed_popover_section
             .as_ref()
-            .map_or(self.state.sidebar_mode == SidebarMode::Files, |section| {
+            .map_or(self.sidebar_mode() == SidebarMode::Files, |section| {
                 *section == CollapsedSidebarSection::Files
             });
         if !files_visible {
@@ -2153,8 +2164,7 @@ impl SidebarPaneView {
             self.pending_file_browser_reveal_at = None;
             return;
         }
-        if self.collapsed_popover_section.is_none() && self.state.sidebar_mode != SidebarMode::Files
-        {
+        if self.collapsed_popover_section.is_none() && self.sidebar_mode() != SidebarMode::Files {
             return;
         }
         let Some(repo) = self.active_repo() else {
@@ -2560,6 +2570,23 @@ impl SidebarPaneView {
             let _ = root_view.update(cx, |root, cx| {
                 root.main_pane.update(cx, |pane, cx| {
                     pane.reveal_history_commit(repo_id, target, Some(LogScope::AllBranches), cx);
+                });
+            });
+        });
+    }
+
+    /// Select `commit_id` in the log, as a tag row's click does.
+    pub(in crate::view) fn reveal_commit_in_history(
+        &mut self,
+        repo_id: RepoId,
+        commit_id: CommitId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let root_view = self.root_view.clone();
+        cx.defer(move |cx| {
+            let _ = root_view.update(cx, |root, cx| {
+                root.main_pane.update(cx, |pane, cx| {
+                    pane.reveal_history_commit(repo_id, commit_id, None, cx);
                 });
             });
         });
