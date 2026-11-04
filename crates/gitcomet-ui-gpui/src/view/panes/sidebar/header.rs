@@ -1,4 +1,5 @@
 use super::*;
+use crate::kit::click::PointerClickExt as _;
 use crate::view::branch_sidebar::worktree_sort::WorktreeSort;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -402,7 +403,7 @@ impl SidebarPaneView {
                             theme: theme_for_drag,
                         })
                     })
-                    .on_mouse_down(
+                    .on_pointer_click(
                         MouseButton::Right,
                         cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                             cx.stop_propagation();
