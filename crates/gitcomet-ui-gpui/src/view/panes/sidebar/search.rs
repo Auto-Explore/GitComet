@@ -81,7 +81,7 @@ impl SidebarPaneView {
     fn search_targets_files(&self) -> bool {
         self.collapsed_popover_section
             .as_ref()
-            .map_or(self.state.sidebar_mode == SidebarMode::Files, |section| {
+            .map_or(self.sidebar_mode() == SidebarMode::Files, |section| {
                 *section == CollapsedSidebarSection::Files
             })
     }
@@ -98,7 +98,7 @@ impl SidebarPaneView {
         let files = self.search_targets_files();
         if self.collapsed_popover_section.is_none()
             && !matches!(
-                self.state.sidebar_mode,
+                self.sidebar_mode(),
                 SidebarMode::Files | SidebarMode::Branches
             )
         {

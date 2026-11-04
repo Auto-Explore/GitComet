@@ -44,13 +44,14 @@ impl SidebarPaneView {
         let contributed = self
             .extension_tabs
             .as_ref()
+            .filter(|_| self.dock.extension_tabs)
             .and_then(SidebarExtensionTabs::showing);
         let active = if self.file_history_shown(cx) {
             SidebarTabTarget::History
         } else if let Some(index) = contributed {
             SidebarTabTarget::Extension(index)
         } else {
-            match self.state.sidebar_mode {
+            match self.sidebar_mode() {
                 SidebarMode::Branches => SidebarTabTarget::Branches,
                 SidebarMode::Files => SidebarTabTarget::Files,
             }
@@ -62,11 +63,13 @@ impl SidebarPaneView {
             Option<SharedString>,
             SharedString,
         )> = Vec::new();
-        if self
-            .extension_tabs
-            .as_ref()
-            .is_none_or(|tabs| tabs.host_tabs)
-        {
+        let dock_tabs = self.dock.tabs;
+        let host_tabs = !self.dock.extension_tabs
+            || self
+                .extension_tabs
+                .as_ref()
+                .is_none_or(|tabs| tabs.host_tabs);
+        if host_tabs && dock_tabs.branches {
             tabs.push((
                 SidebarTabTarget::Branches,
                 "sidebar_tab_branches".into(),
@@ -74,6 +77,8 @@ impl SidebarPaneView {
                 Some("icons/git_branch.svg".into()),
                 "Branches".into(),
             ));
+        }
+        if host_tabs && dock_tabs.files {
             tabs.push((
                 SidebarTabTarget::Files,
                 "sidebar_tab_files".into(),
@@ -82,7 +87,9 @@ impl SidebarPaneView {
                 "Files".into(),
             ));
         }
-        if let Some(pane) = self.visible_file_history(cx) {
+        if dock_tabs.history
+            && let Some(pane) = self.visible_file_history(cx)
+        {
             let title = pane
                 .read(cx)
                 .target
@@ -97,7 +104,12 @@ impl SidebarPaneView {
                 title.into(),
             ));
         }
-        for (index, title, icon) in self.extension_tabs.iter().flat_map(|tabs| &tabs.tabs) {
+        for (index, title, icon) in self
+            .extension_tabs
+            .iter()
+            .filter(|_| self.dock.extension_tabs)
+            .flat_map(|tabs| &tabs.tabs)
+        {
             tabs.push((
                 SidebarTabTarget::Extension(*index),
                 format!("sidebar_tab_extension_{index}").into(),
@@ -331,6 +343,8 @@ impl SidebarPaneView {
         } else {
             bg
         };
+        let shown_panel = self.shown_dock_panel(cx);
+        let theme_for_drag = theme;
         let icon_size = scaled_px(14.0);
         let tools_row = active
             .tools()
@@ -368,5 +382,38 @@ impl SidebarPaneView {
             )
             .id("sidebar_header")
             .debug_selector(|| "sidebar_header".to_string())
+            // The strip stands for the tab it shows: right-click opens that
+            // panel's layout menu, dragging moves it to another dock.
+            .when_some(shown_panel, |strip, panel| {
+                let panel = gitcomet_state::session::PanelId::from(panel);
+                let title: SharedString = match panel.as_str() {
+                    gitcomet_state::session::panel_ids::FILES => "Files".into(),
+                    gitcomet_state::session::panel_ids::FILE_HISTORY => "File History".into(),
+                    _ => "Branches".into(),
+                };
+                let drag = crate::view::dock::DockPanelDrag {
+                    panel: panel.clone(),
+                    title,
+                };
+                strip
+                    .on_drag(drag, move |drag, _offset, _window, cx| {
+                        cx.new(|_| crate::view::dock::DockDragPreview {
+                            title: drag.title.clone(),
+                            theme: theme_for_drag,
+                        })
+                    })
+                    .on_mouse_down(
+                        MouseButton::Right,
+                        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                            cx.stop_propagation();
+                            this.open_dock_menu(
+                                crate::view::dock::DockMenuTarget::Panel(panel.clone()),
+                                e.position,
+                                window,
+                                cx,
+                            );
+                        }),
+                    )
+            })
     }
 }

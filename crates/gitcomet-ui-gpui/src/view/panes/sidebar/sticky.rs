@@ -730,6 +730,7 @@ impl SidebarPaneView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        let branches_mode = self.sidebar_mode() == SidebarMode::Branches;
         if self.sticky_context.as_ref().is_some_and(|context| {
             context.click_guard.is_some_and(|guard| {
                 guard.viewport != bounds || Some(guard.metrics) != context.metrics
@@ -823,7 +824,7 @@ impl SidebarPaneView {
         let mut offset = offset;
         if let Some(mut animation) = self.sidebar_scroll_animation.take() {
             let valid = self.state.active_repo == Some(animation.repo_id)
-                && self.state.sidebar_mode == SidebarMode::Branches
+                && branches_mode
                 && bounds == animation.bounds
                 && metrics == animation.metrics
                 && (current - animation.last_offset).abs() <= 0.5;

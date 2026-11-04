@@ -82,6 +82,9 @@ pub(in crate::view) struct ComparisonCardCache {
 }
 
 pub(in super::super) struct DetailsPaneView {
+    /// The change sections the dock layout keeps in this pane, in order
+    /// (ids from `gitcomet_state::session::section_ids`).
+    pub(in crate::view) change_sections: Vec<&'static str>,
     pub(in crate::view) file_controllers: std::cell::RefCell<
         FxHashMap<
             (RepoId, crate::view::rows::FileListId),
@@ -104,7 +107,7 @@ pub(in super::super) struct DetailsPaneView {
     /// lives on the history view, so this copy is what repaints the pane.
     pub(in super::super) history_find_query: Option<HistoryFindQuery>,
     pub(in super::super) commit_step_availability: (bool, bool),
-    root_view: WeakEntity<GitCometView>,
+    pub(in crate::view) root_view: WeakEntity<GitCometView>,
     diff_renderer: WeakEntity<DiffRenderer>,
     pub(in crate::view) tooltip_host: WeakEntity<TooltipHost>,
     notify_fingerprint: u64,
@@ -648,6 +651,7 @@ impl DetailsPaneView {
             default_file_list_sort,
             file_list_layout,
             file_list_layout_override: FxHashMap::default(),
+            change_sections: gitcomet_state::session::DEFAULT_CHANGES_SECTIONS.to_vec(),
             file_controllers: Default::default(),
             status_section_order: std::cell::RefCell::new(Default::default()),
             status_footer_position: Default::default(),
@@ -1734,6 +1738,20 @@ impl DetailsPaneView {
     /// Whether keyboard focus is anywhere in this pane.
     pub(in crate::view) fn contains_focus(&self, window: &Window, cx: &App) -> bool {
         self.details_focus.contains_focused(window, cx)
+    }
+}
+
+impl DetailsPaneView {
+    /// The change sections the dock layout keeps here; repaints on a change.
+    pub(in crate::view) fn set_change_sections(
+        &mut self,
+        sections: Vec<&'static str>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.change_sections != sections {
+            self.change_sections = sections;
+            cx.notify();
+        }
     }
 }
 

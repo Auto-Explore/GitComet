@@ -104,6 +104,21 @@ impl SidebarSection {
             .find(|section| section.storage_key() == key)
     }
 
+    /// The built-in section a dock layout's section id names.
+    pub(super) fn for_dock_section(id: &str) -> Option<Self> {
+        use gitcomet_state::session::section_ids;
+        Some(match id {
+            section_ids::LOCAL_BRANCHES => Self::Local,
+            section_ids::REMOTE_BRANCHES => Self::Remote,
+            section_ids::WORKTREES => Self::Worktrees,
+            section_ids::SUBMODULES => Self::Submodules,
+            section_ids::ANNEX => Self::Annex,
+            section_ids::STASHES => Self::Stashes,
+            section_ids::TAGS => Self::Tags,
+            _ => return None,
+        })
+    }
+
     /// The section as the extension API names it.
     pub(super) const fn builtin(self) -> gitcomet_extension_api::BuiltinSection {
         use gitcomet_extension_api::BuiltinSection;

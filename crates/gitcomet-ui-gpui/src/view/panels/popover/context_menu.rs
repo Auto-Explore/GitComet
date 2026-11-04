@@ -24,6 +24,7 @@ pub(super) mod diff_actions;
 mod diff_editor;
 mod diff_hunk;
 mod diff_placement;
+mod dock_menu;
 mod explorer_operations;
 mod explorer_settings;
 mod export;
@@ -1104,6 +1105,7 @@ impl PopoverHost {
             }
             PopoverKind::ChangeTrackingSettings => Some(change_tracking_settings::model(self)),
             PopoverKind::UiScalePicker => Some(ui_scale_picker::model(cx)),
+            PopoverKind::DockMenu(menu) => Some(dock_menu::model(menu)),
             PopoverKind::InteractiveRebaseActionMenu {
                 ix,
                 can_squash,

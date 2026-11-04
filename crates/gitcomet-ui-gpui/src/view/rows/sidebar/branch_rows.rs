@@ -1605,8 +1605,13 @@ impl SidebarPaneView {
             .map(|(ix, row, stuck)| {
                 let slot = ctx.row_slot(ix, stuck);
                 let spacer = matches!(row, BranchSidebarRow::SectionSpacer);
-                let element = Self::render_sidebar_row(this, &ctx, row, slot, cx);
                 let tree = surface != SidebarRowSurface::Rail;
+                let dock_section = dock_section_of(&row).filter(|_| tree);
+                let element = Self::render_sidebar_row(this, &ctx, row, slot, cx);
+                let element = match dock_section {
+                    Some(section) => dock_section_header(section, ix, element, ctx.theme),
+                    None => element,
+                };
                 if !spacer && (tree || stepped == Some(ix)) {
                     Self::branch_row_surface(
                         element,
@@ -1956,6 +1961,53 @@ impl SidebarPaneView {
             ),
         }
     }
+}
+
+/// The dock layout section a built-in section's header stands for.
+fn dock_section_of(row: &BranchSidebarRow) -> Option<&'static str> {
+    use gitcomet_state::session::section_ids;
+    Some(match row {
+        BranchSidebarRow::SectionHeader {
+            section: BranchSection::Local,
+            ..
+        } => section_ids::LOCAL_BRANCHES,
+        BranchSidebarRow::SectionHeader {
+            section: BranchSection::Remote,
+            ..
+        } => section_ids::REMOTE_BRANCHES,
+        BranchSidebarRow::StashHeader { .. } => section_ids::STASHES,
+        BranchSidebarRow::TagsHeader { .. } => section_ids::TAGS,
+        BranchSidebarRow::WorktreesHeader { .. } => section_ids::WORKTREES,
+        BranchSidebarRow::SubmodulesHeader { .. } => section_ids::SUBMODULES,
+        BranchSidebarRow::AnnexHeader { .. } => section_ids::ANNEX,
+        _ => return None,
+    })
+}
+
+/// A section header that can be dragged to another panel. Its right-click
+/// opens the section's own menu, which leads to the layout menu.
+fn dock_section_header(
+    section: &'static str,
+    ix: usize,
+    header: AnyElement,
+    theme: AppTheme,
+) -> AnyElement {
+    let section = gitcomet_state::session::SectionId::from(section);
+    let drag = crate::view::dock::DockSectionDrag {
+        title: section.title().to_owned().into(),
+        section,
+    };
+    div()
+        .id(("dock_section_header", ix))
+        .w_full()
+        .child(header)
+        .on_drag(drag, move |drag, _offset, _window, cx| {
+            cx.new(|_| crate::view::dock::DockDragPreview {
+                title: drag.title.clone(),
+                theme,
+            })
+        })
+        .into_any_element()
 }
 
 fn tone_color(theme: AppTheme, tone: gitcomet_extension_api::SidebarTone) -> gpui::Rgba {
