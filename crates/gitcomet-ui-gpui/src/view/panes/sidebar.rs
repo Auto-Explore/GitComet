@@ -1609,49 +1609,70 @@ impl SidebarPaneView {
     }
 
     fn dispatch_sidebar_data_request_if_needed(&mut self, cx: &mut gpui::Context<Self>) {
-        let Some(repo) = self.active_repo() else {
-            self.last_sidebar_request = None;
-            return;
-        };
-        let request = if matches!(repo.open, Loadable::Ready(()))
-            && !self.awaiting_section_overrides(repo)
-        {
-            let empty = BTreeSet::new();
-            let collapsed = self
-                .sidebar_collapsed_items_by_repo
-                .get(branch_sidebar::layout_path(repo))
-                .unwrap_or(&empty);
-            sidebar_presentation::sidebar_data_request(
-                collapsed,
-                self.expanded_branches_visible
-                    && self.sidebar_mode() == SidebarMode::Branches
-                    && self.dock.tabs.branches,
-                &self.branch_filter_query,
-                self.collapsed_popover_section
-                    .as_ref()
-                    .and_then(CollapsedSidebarSection::storage_key),
-                |section, key| {
-                    !self.sidebar_preferences.hidden_sections.contains(key)
-                        && !self.section_overridden(section)
-                },
-            )
-        } else {
-            // Wait for this repository's saved folds and section overrides.
-            // Worktree badges are independent of section visibility.
-            SidebarDataRequest {
-                worktrees: true,
-                ..Default::default()
-            }
-        };
-        let repo_id = repo.id;
-        // A tab switch can cancel reads even between two snapshots of the same tab.
-        let next = Some((repo_id, repo.load_epoch, request));
+        let next = self
+            .active_repo()
+            .map(|repo| (repo.id, repo.load_epoch, self.sidebar_data_needs(repo)));
+        // A tab switch can cancel reads even between two snapshots of the
+        // same tab, so the epoch counts as well.
         if self.last_sidebar_request == next {
             return;
         }
         self.last_sidebar_request = next;
+
+        // The store keeps one request per repository, so the window sends
+        // what all of its sidebar panes need together. Deferred: the window
+        // reads every pane, and this one may be inside the window's update.
+        let root = self.root_view.clone();
         let store = Arc::clone(&self.store);
-        cx.defer(move |_cx| store.dispatch(Msg::EnsureSidebarData { repo_id, request }));
+        cx.defer(move |cx| {
+            let sent = root.update(cx, |root, cx| root.dispatch_sidebar_data_request(cx));
+            if sent.is_err()
+                && let Some((repo_id, _, request)) = next
+            {
+                store.dispatch(Msg::EnsureSidebarData { repo_id, request });
+            }
+        });
+    }
+
+    /// What this pane's branch list needs loaded for `repo`. A pane without
+    /// a branch list (Files or File History on its own) needs nothing.
+    fn sidebar_data_needs(&self, repo: &RepoState) -> SidebarDataRequest {
+        if !self.dock.tabs.branches {
+            return SidebarDataRequest::default();
+        }
+        if !matches!(repo.open, Loadable::Ready(())) || self.awaiting_section_overrides(repo) {
+            // Wait for this repository's saved folds and section overrides.
+            // Worktree badges are independent of section visibility.
+            return SidebarDataRequest {
+                worktrees: true,
+                ..Default::default()
+            };
+        }
+        let empty = BTreeSet::new();
+        let collapsed = self
+            .sidebar_collapsed_items_by_repo
+            .get(branch_sidebar::layout_path(repo))
+            .unwrap_or(&empty);
+        sidebar_presentation::sidebar_data_request(
+            collapsed,
+            self.expanded_branches_visible && self.sidebar_mode() == SidebarMode::Branches,
+            &self.branch_filter_query,
+            self.collapsed_popover_section
+                .as_ref()
+                .and_then(CollapsedSidebarSection::storage_key),
+            |section, key| {
+                !self.sidebar_preferences.hidden_sections.contains(key)
+                    && !self.section_overridden(section)
+            },
+        )
+    }
+
+    /// What this pane last asked for, for the window to combine with its
+    /// other panes' requests.
+    pub(in crate::view) fn sidebar_data_request(
+        &self,
+    ) -> Option<(RepoId, RepoLoadEpoch, SidebarDataRequest)> {
+        self.last_sidebar_request
     }
 
     pub(in super::super) fn branch_sidebar_presentation_cached(
@@ -1761,30 +1782,44 @@ impl SidebarPaneView {
         self.dock_shows_history(cx)
     }
 
-    pub(in crate::view) fn open_file_history(
+    /// The window's one file history, made on first use. The main pane keeps
+    /// it; a pane the layout gives the File History tab shares it.
+    pub(in crate::view) fn ensure_file_history(
         &mut self,
         store: Arc<AppStore>,
         ui_model: Entity<AppUiModel>,
-        repo_id: RepoId,
-        path: std::path::PathBuf,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
-    ) {
-        let (pane, _) = self.file_history.get_or_insert_with(|| {
-            let init = panes::file_history::FileHistoryPaneInit {
-                root_view: self.root_view.clone(),
-            };
-            let pane = cx.new(|cx| {
-                panes::file_history::FileHistoryPaneView::new(store, ui_model, init, window, cx)
-            });
-            let subscription = cx.observe(&pane, |_, _, cx| {
-                cx.emit(SidebarHeaderChanged);
-                cx.notify();
-            });
-            (pane, subscription)
+    ) -> Entity<panes::file_history::FileHistoryPaneView> {
+        if let Some(pane) = self.file_history_pane() {
+            return pane.clone();
+        }
+        let init = panes::file_history::FileHistoryPaneInit {
+            root_view: self.root_view.clone(),
+        };
+        let pane = cx.new(|cx| {
+            panes::file_history::FileHistoryPaneView::new(store, ui_model, init, window, cx)
         });
-        pane.update(cx, |pane, cx| pane.open(repo_id, path, window, cx));
-        self.show_file_history(window, cx);
+        self.share_file_history(&pane, cx);
+        pane
+    }
+
+    /// Shows `pane` under this pane's File History tab.
+    pub(in crate::view) fn share_file_history(
+        &mut self,
+        pane: &Entity<panes::file_history::FileHistoryPaneView>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.file_history_pane() == Some(pane) {
+            return;
+        }
+        let subscription = cx.observe(pane, |_, _, cx| {
+            cx.emit(SidebarHeaderChanged);
+            cx.notify();
+        });
+        self.file_history = Some((pane.clone(), subscription));
+        cx.emit(SidebarHeaderChanged);
+        cx.notify();
     }
 
     /// Selects the history tab and leaves a contributed tab.
