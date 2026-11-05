@@ -1142,10 +1142,15 @@ impl PopoverHost {
         let model = self
             .gate_bare_menu(model)
             .with_extension_entries(self.menu.extension_items.clone());
-        // A section header's menu ends with hiding the section.
+        // A section header's menu ends with hiding the section. A built-in
+        // section's leads to its layout menu before that.
         let section = crate::view::panes::hidden_sections::section_of_menu(kind, &self.state.repos);
         match section {
-            Some(section) => model.with_hide_section(section.key, &section.title),
+            Some(section) => match SidebarSection::for_storage_key(&section.key) {
+                Some(builtin) => dock_menu::with_layout_entry(model, builtin.dock_section()),
+                None => model,
+            }
+            .with_hide_section(section.key, &section.title),
             None => model,
         }
     }

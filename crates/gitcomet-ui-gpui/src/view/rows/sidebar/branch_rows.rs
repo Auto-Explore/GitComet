@@ -1965,23 +1965,23 @@ impl SidebarPaneView {
 
 /// The dock layout section a built-in section's header stands for.
 fn dock_section_of(row: &BranchSidebarRow) -> Option<&'static str> {
-    use gitcomet_state::session::section_ids;
-    Some(match row {
+    let section = match row {
         BranchSidebarRow::SectionHeader {
             section: BranchSection::Local,
             ..
-        } => section_ids::LOCAL_BRANCHES,
+        } => SidebarSection::Local,
         BranchSidebarRow::SectionHeader {
             section: BranchSection::Remote,
             ..
-        } => section_ids::REMOTE_BRANCHES,
-        BranchSidebarRow::StashHeader { .. } => section_ids::STASHES,
-        BranchSidebarRow::TagsHeader { .. } => section_ids::TAGS,
-        BranchSidebarRow::WorktreesHeader { .. } => section_ids::WORKTREES,
-        BranchSidebarRow::SubmodulesHeader { .. } => section_ids::SUBMODULES,
-        BranchSidebarRow::AnnexHeader { .. } => section_ids::ANNEX,
+        } => SidebarSection::Remote,
+        BranchSidebarRow::StashHeader { .. } => SidebarSection::Stashes,
+        BranchSidebarRow::TagsHeader { .. } => SidebarSection::Tags,
+        BranchSidebarRow::WorktreesHeader { .. } => SidebarSection::Worktrees,
+        BranchSidebarRow::SubmodulesHeader { .. } => SidebarSection::Submodules,
+        BranchSidebarRow::AnnexHeader { .. } => SidebarSection::Annex,
         _ => return None,
-    })
+    };
+    Some(section.dock_section())
 }
 
 /// A section header that can be dragged to another panel. Its right-click
