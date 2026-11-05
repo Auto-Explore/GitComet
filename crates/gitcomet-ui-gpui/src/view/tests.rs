@@ -360,6 +360,7 @@ mod bare_mode;
 mod canvas_overlays;
 mod close_confirmations;
 mod commit_box_items;
+mod dock_panels;
 mod extension_sidebar;
 mod extension_signals;
 mod extension_view_panels;

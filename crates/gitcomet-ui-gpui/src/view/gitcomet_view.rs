@@ -1404,7 +1404,7 @@ impl GitCometView {
                 Default::default()
             },
             dock_popped_out: std::collections::BTreeMap::new(),
-            dock_present: Vec::new(),
+            dock_present: Default::default(),
             bottom_panel_fill: false,
             sidebar_collapsed: restored_sidebar_collapsed,
             sidebar_collapsed_popover: None,
@@ -1815,21 +1815,27 @@ impl GitCometView {
         if self.state.active_repo != Some(repo_id) {
             return;
         }
-        self.set_sidebar_collapsed(false, cx);
         // The tab lists commits the History view shows. Shown before the tab
         // is selected, since changing the view may select a sidebar tab of
         // its own.
         self.show_history_view(window, cx);
-        self.sidebar_pane.update(cx, |sidebar, cx| {
-            sidebar.open_file_history(
-                self.store.clone(),
-                self.ui_model.clone(),
-                repo_id,
-                path,
-                window,
-                cx,
-            );
+        let store = Arc::clone(&self.store);
+        let ui_model = self.ui_model.clone();
+        let history = self.sidebar_pane.update(cx, |pane, cx| {
+            pane.ensure_file_history(store, ui_model, window, cx)
         });
+        history.update(cx, |pane, cx| pane.open(repo_id, path, window, cx));
+        // The tab may live in another dock, or in a window of its own: show
+        // it where it is, and leave the other docks as they are.
+        let panel = super::dock::PanelId::from(super::dock::panel_ids::FILE_HISTORY);
+        if let Some(popped) = self.dock_popped_out.get(&panel) {
+            let _ = popped.window.update(cx, |_, window, _| window.activate());
+        } else {
+            self.update_dock_layout(|layout| layout.show_panel(&panel), cx);
+        }
+        if let Some(pane) = self.dock_sidebar_pane_for(super::dock::panel_ids::FILE_HISTORY, cx) {
+            pane.update(cx, |pane, cx| pane.show_file_history(window, cx));
+        }
     }
 
     pub(super) fn set_sidebar_collapsed(&mut self, collapsed: bool, cx: &mut gpui::Context<Self>) {
