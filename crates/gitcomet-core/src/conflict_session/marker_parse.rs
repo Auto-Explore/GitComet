@@ -354,30 +354,21 @@ pub fn reader_has_conflict_markers<R: std::io::BufRead>(
     }
 }
 
-pub fn worktree_file_has_conflict_markers(path: &std::path::Path) -> std::io::Result<bool> {
+/// Whether the working-tree file at `path` still holds a conflict block. A
+/// link, a folder or a missing file has no text to scan.
+pub fn worktree_file_has_conflict_markers(
+    workdir: &std::path::Path,
+    path: &std::path::Path,
+) -> std::io::Result<bool> {
+    use crate::path_utils::{open_worktree_regular_file, worktree_entry_metadata};
+
     const MAX_SCANNED_BYTES: u64 = 16 * 1024 * 1024;
     const BUFFER_BYTES: usize = 64 * 1024;
-    match std::fs::metadata(path) {
-        Ok(metadata) if !metadata.is_file() => return Ok(false),
-        Ok(_) => {}
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error),
+    if worktree_entry_metadata(workdir, path)?.is_none_or(|(_, metadata)| !metadata.is_file()) {
+        return Ok(false);
     }
-    #[cfg(unix)]
-    let opened = rustix::fs::open(
-        path,
-        rustix::fs::OFlags::RDONLY | rustix::fs::OFlags::NONBLOCK | rustix::fs::OFlags::CLOEXEC,
-        rustix::fs::Mode::empty(),
-    )
-    .map(std::fs::File::from)
-    .map_err(std::io::Error::from);
-    #[cfg(not(unix))]
-    let opened = std::fs::File::open(path);
-    let file = match opened {
-        Ok(file) if file.metadata()?.is_file() => file,
-        Ok(_) => return Ok(false),
-        Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(false),
-        Err(error) => return Err(error),
+    let Some(file) = open_worktree_regular_file(workdir, path)? else {
+        return Ok(false);
     };
     reader_has_conflict_markers(
         std::io::BufReader::with_capacity(BUFFER_BYTES, file),

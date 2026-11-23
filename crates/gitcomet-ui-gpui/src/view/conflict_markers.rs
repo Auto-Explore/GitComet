@@ -245,7 +245,7 @@ pub(in crate::view) fn check<T: StageOwner>(
                 };
                 let mut unresolved = Vec::new();
                 for path in &paths {
-                    if worktree_file_has_conflict_markers(&directory.join(path)).map_err(|error| format!("Could not check {} for conflict markers: {error}", path.display()))? {
+                    if worktree_file_has_conflict_markers(&directory, path).map_err(|error| format!("Could not check {} for conflict markers: {error}", path.display()))? {
                         unresolved.push(path.clone());
                     }
                 }
