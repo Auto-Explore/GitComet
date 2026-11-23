@@ -186,6 +186,7 @@ fn a_partial_staging_write_or_failed_install_preserves_the_original() {
         let error = service
             .save_file_with(
                 &path,
+                None,
                 Some(&version),
                 SavePolicy::Merge,
                 |file| {
@@ -224,6 +225,7 @@ fn a_failed_restore_preserves_both_files_and_names_the_recovery_directory() {
     let error = service
         .save_file_with(
             &path,
+            None,
             Some(&version),
             SavePolicy::Merge,
             |file| file.write_all(b"mine"),
