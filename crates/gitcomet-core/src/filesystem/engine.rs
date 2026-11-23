@@ -374,13 +374,29 @@ impl Filesystem {
         expected: Option<&DiskVersion>,
         overwrite: bool,
     ) -> io::Result<DiskVersion> {
-        self.save_with_identity(path, bytes, expected, overwrite)
+        self.save_with_identity(path, None, bytes, expected, overwrite)
+            .map(|(_, version)| version)
+    }
+
+    pub fn save_worktree(
+        &mut self,
+        root: &Path,
+        relative: &Path,
+        bytes: &[u8],
+        expected: Option<&DiskVersion>,
+        overwrite: bool,
+    ) -> io::Result<DiskVersion> {
+        let root = resolve_save_worktree(root, overwrite)?;
+        let relative = crate::path_utils::validated_repo_relative_path(relative)?;
+        let target = crate::path_utils::symlink_free_write_target(&root, &relative)?;
+        self.save_with_identity(&target, Some(&root), bytes, expected, overwrite)
             .map(|(_, version)| version)
     }
 
     fn save_with_identity(
         &mut self,
         path: &Path,
+        worktree: Option<&Path>,
         bytes: &[u8],
         expected: Option<&DiskVersion>,
         overwrite: bool,
@@ -391,7 +407,18 @@ impl Filesystem {
                 "Filesystem service is shutting down",
             ));
         }
-        let path = save_identity(path, overwrite)?;
+        let requested = path;
+        let path = save_identity(requested, overwrite)?;
+        if let Some(root) = worktree {
+            let relative = path
+                .strip_prefix(root)
+                .map_err(|_| invalid("Save path is outside the repository worktree"))?;
+            crate::path_utils::validated_repo_relative_path(relative)?;
+            let requested_relative = requested
+                .strip_prefix(root)
+                .map_err(|_| invalid("Save path is outside the repository worktree"))?;
+            crate::path_utils::symlink_free_write_target(root, requested_relative)?;
+        }
         protect(&path, false, &Cancellation::default())?;
         let metadata = match fs::symlink_metadata(&path) {
             Ok(metadata) => Some(metadata),
@@ -542,7 +569,13 @@ impl Filesystem {
                 } else {
                     path.clone()
                 };
-                self.save_with_identity(&target, contents, expected.as_ref(), *overwrite)
+                self.save_with_identity(
+                    &target,
+                    worktree.as_deref(),
+                    contents,
+                    expected.as_ref(),
+                    *overwrite,
+                )
             });
             let (target, outcome, saved_version, changes) = match saved {
                 Ok((target, version)) => (
