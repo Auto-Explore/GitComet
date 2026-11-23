@@ -1,6 +1,6 @@
 use std::fs::{File, OpenOptions};
 use std::io::{self, Write as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 /// Create an application-owned directory, owner-only where the platform has
 /// Unix permissions.
@@ -32,6 +32,74 @@ pub fn ensure_private_dir(path: &Path) -> io::Result<()> {
         builder.mode(0o700);
     }
     builder.create(path)
+}
+
+pub fn private_product_cache_dir(name: &str) -> io::Result<PathBuf> {
+    let root = crate::platform::dirs::state_dir()
+        .filter(|path| path.is_absolute())
+        .ok_or_else(|| io::Error::other("Cannot locate the user cache directory"))?;
+    private_cache_dir_in(&root, name)
+}
+
+pub fn private_cache_dir_in(root: &Path, name: &str) -> io::Result<PathBuf> {
+    if Path::new(name).file_name() != Some(std::ffi::OsStr::new(name)) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Invalid cache directory name",
+        ));
+    }
+    ensure_private_dir(root)?;
+    let root = std::fs::canonicalize(root)?;
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+
+        let owner = rustix::process::geteuid().as_raw();
+        for ancestor in root.ancestors() {
+            let metadata = std::fs::symlink_metadata(ancestor)?;
+            if !metadata.is_dir()
+                || ![0, owner].contains(&metadata.uid())
+                || (metadata.mode() & 0o022 != 0 && metadata.mode() & 0o1000 == 0)
+            {
+                return Err(io::Error::new(
+                    io::ErrorKind::PermissionDenied,
+                    "Cache parent is not trusted",
+                ));
+            }
+        }
+    }
+    let path = root.join(name);
+    ensure_private_dir(&path)?;
+    let metadata = std::fs::symlink_metadata(&path)?;
+    if !metadata.is_dir() || metadata.is_symlink() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidInput,
+            "Cache is not a regular directory",
+        ));
+    }
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::MetadataExt as _;
+
+        if metadata.uid() != rustix::process::geteuid().as_raw() || metadata.mode() & 0o077 != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "Cache directory is not private",
+            ));
+        }
+    }
+    #[cfg(windows)]
+    {
+        use std::os::windows::fs::MetadataExt as _;
+        const FILE_ATTRIBUTE_REPARSE_POINT: u32 = 0x400;
+        if metadata.file_attributes() & FILE_ATTRIBUTE_REPARSE_POINT != 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "Cache is a filesystem redirect",
+            ));
+        }
+    }
+    Ok(path)
 }
 
 /// The directory a private file lives in; a bare file name is refused.
