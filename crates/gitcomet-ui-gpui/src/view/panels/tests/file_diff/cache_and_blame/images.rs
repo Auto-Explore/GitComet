@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::panes::diff::diff_cache::take_image_diff_decodes_for_tests;
 
 #[gpui::test]
 fn retargeting_before_the_worker_runs_skips_the_obsolete_image_decode(
@@ -10,7 +11,7 @@ fn retargeting_before_the_worker_runs_skips_the_obsolete_image_decode(
     let workdir = tempfile::tempdir().unwrap();
     let old = std::path::Path::new("old.svg");
     let new = std::path::Path::new("new.svg");
-    let old_bytes = format!("test SVG fallback {}", workdir.path().display());
+    let old_bytes = image_diff_svg_fixture(10, 10, "#0000ff");
     let new_bytes = image_diff_svg_fixture(20, 20, "#ff0000");
     let show = |cx: &mut gpui::VisualTestContext, rev, path: &std::path::Path, bytes: &[u8]| {
         seed_file_image_diff_state_with_rev(
@@ -33,24 +34,17 @@ fn retargeting_before_the_worker_runs_skips_the_obsolete_image_decode(
         });
     };
 
-    // The SVG fallback leaves a file only when its decoder actually ran.
-    show(cx, 1, old, old_bytes.as_bytes());
-    let fallback = cx.update(|_, app| {
-        view.read(app)
-            .diff_renderer
-            .read(app)
-            .file_image_diff_cache_new_svg_path
-            .clone()
-            .unwrap()
-    });
-    show(cx, 2, new, &new_bytes);
-    std::fs::remove_file(&fallback).unwrap();
+    take_image_diff_decodes_for_tests();
     crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
-        show(cx, 3, old, old_bytes.as_bytes());
-        show(cx, 4, new, &new_bytes);
+        show(cx, 1, old, &old_bytes);
+        show(cx, 2, new, &new_bytes);
         cx.run_until_parked();
     });
-    assert!(!fallback.exists(), "superseded SVG was decoded");
+    assert_eq!(
+        take_image_diff_decodes_for_tests(),
+        1,
+        "only the image still shown is decoded"
+    );
     cx.update(|_, app| {
         let pane = view.read(app).diff_renderer.read(app);
         assert_eq!(
@@ -422,7 +416,7 @@ fn file_image_diff_cache_keeps_distinct_valid_svg_sides_on_render_fast_path(
 }
 
 #[gpui::test]
-fn file_image_diff_cache_falls_back_to_cached_svg_paths_for_invalid_svg_payloads(
+fn file_image_diff_cache_never_serves_paths_for_invalid_svg_payloads(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -445,30 +439,13 @@ fn file_image_diff_cache_falls_back_to_cached_svg_paths_for_invalid_svg_payloads
         Some(&b"<not-valid-svg-old>"[..]),
         Some(&b"<not-valid-svg-new>"[..]),
     );
-    wait_for_file_image_diff_cache(
-        cx,
-        &view,
-        "invalid svg image diff fallback cache build",
-        |pane| {
-            pane.file_image_diff_cache_old.is_none()
-                && pane.file_image_diff_cache_new.is_none()
-                && pane.file_image_diff_cache_old_svg_path.is_some()
-                && pane.file_image_diff_cache_new_svg_path.is_some()
-        },
-    );
-
-    cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
-        assert!(
-            pane.file_image_diff_cache_old_svg_path
-                .as_ref()
-                .is_some_and(|path| path.exists())
-        );
-        assert!(
-            pane.file_image_diff_cache_new_svg_path
-                .as_ref()
-                .is_some_and(|path| path.exists())
-        );
+    wait_for_file_image_diff_cache(cx, &view, "invalid SVG image diff cache", |pane| {
+        pane.file_image_diff_cache_complete
+            && pane.file_image_diff_cache_failed
+            && pane.file_image_diff_cache_old.is_none()
+            && pane.file_image_diff_cache_new.is_none()
+            && pane.file_image_diff_cache_old_svg_path.is_none()
+            && pane.file_image_diff_cache_new_svg_path.is_none()
     });
 }
 
@@ -659,7 +636,7 @@ fn image_preview_controls_and_wheel_take_precedence_over_window_zoom(
 }
 
 #[gpui::test]
-fn image_preview_lifecycle_invalid_svg_path_keeps_the_unavailable_placeholder(
+fn image_preview_lifecycle_invalid_svg_keeps_the_unavailable_placeholder(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -680,11 +657,8 @@ fn image_preview_lifecycle_invalid_svg_path_keeps_the_unavailable_placeholder(
     });
     cx.update(|_, app| {
         let pane = view.read(app).diff_renderer.read(app);
-        assert!(
-            pane.file_image_diff_cache_new_svg_path.is_some(),
-            "exercise the legacy SVG path renderer"
-        );
-        assert!(!pane.file_image_diff_cache_failed);
+        assert!(pane.file_image_diff_cache_new_svg_path.is_none());
+        assert!(pane.file_image_diff_cache_failed);
     });
     let deadline = std::time::Instant::now() + DEFAULT_MAIN_PANE_WAIT_TIMEOUT;
     loop {

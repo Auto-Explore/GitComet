@@ -15,7 +15,11 @@ fn image_preview_lifecycle_document_keeps_valid_images_over_the_detail_budget() 
         .expect("a detail budget must not turn a valid picture into an error document");
     assert!(
         input.source.is_none(),
-        "an over-budget image uses the legacy renderer"
+        "an over-budget image skips the detailed renderer"
+    );
+    assert!(
+        input.preview.is_some(),
+        "the fallback keeps the decoded snapshot"
     );
 }
 
@@ -47,7 +51,7 @@ fn image_preview_lifecycle_document_keeps_legacy_decoders_for_mislabeled_files(
     });
     assert!(
         cx.debug_bounds("document_image_fallback").is_some(),
-        "the document mounts the legacy image renderer"
+        "the document mounts the fallback image renderer"
     );
 }
 

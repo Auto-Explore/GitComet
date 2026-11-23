@@ -31,6 +31,17 @@ const IMAGE_DIFF_SVG_PREVIEW_MAX_EDGE_PX: f32 = 1024.0;
 static IMAGE_DIFF_CACHE_STARTUP_CLEANUP: std::sync::Once = std::sync::Once::new();
 static IMAGE_DIFF_CACHE_WRITE_COUNT: AtomicUsize = AtomicUsize::new(0);
 
+#[cfg(test)]
+thread_local! {
+    static IMAGE_DIFF_DECODES: std::cell::Cell<usize> = const { std::cell::Cell::new(0) };
+}
+
+/// Image diffs decoded since the last call, which resets the count.
+#[cfg(test)]
+pub(in crate::view) fn take_image_diff_decodes_for_tests() -> usize {
+    IMAGE_DIFF_DECODES.with(|decodes| decodes.replace(0))
+}
+
 #[derive(Clone, Copy, Debug)]
 struct RasterPreviewPolicy {
     max_edge_px: u32,
@@ -170,7 +181,7 @@ fn decode_file_image_diff_bytes(
     match format {
         gpui::ImageFormat::Svg => {
             if let Some(path) = cached_path {
-                *path = Some(cached_image_diff_path(bytes, "svg")?);
+                *path = cached_normalized_svg(&svg::parse(bytes).ok()?);
             }
             None
         }
@@ -549,9 +560,11 @@ fn decode_file_image_diff_preview_side(
                 };
             }
             DecodedImageDiffPreview {
+                cached_path: source
+                    .as_ref()
+                    .and_then(|source| cached_normalized_svg(source.svg()?)),
                 source,
                 render: None,
-                cached_path: cached_image_diff_path(bytes, "svg"),
             }
         }
         _ => DecodedImageDiffPreview {
@@ -570,9 +583,10 @@ fn file_image_diff_signature(file: &gitcomet_core::domain::FileDiffImage) -> u64
     hasher.finish()
 }
 
-fn cached_image_diff_path(bytes: &[u8], extension: &str) -> Option<std::path::PathBuf> {
+fn cached_normalized_svg(tree: &resvg::usvg::Tree) -> Option<std::path::PathBuf> {
+    let normalized = tree.to_string(&resvg::usvg::WriteOptions::default());
     cleanup_image_diff_cache_startup_once();
-    image_diff_cache_path(&image_diff_cache_dir().ok()?, bytes, extension).ok()
+    image_diff_cache_path(&image_diff_cache_dir().ok()?, normalized.as_bytes(), "svg").ok()
 }
 
 /// Content-addressed cache file, written once and reused on later rebuilds.
@@ -689,6 +703,8 @@ fn build_file_image_diff_cache_rebuild(
     file: &gitcomet_core::domain::FileDiffImage,
     workdir: &std::path::Path,
 ) -> ImageDiffCacheRebuild {
+    #[cfg(test)]
+    IMAGE_DIFF_DECODES.with(|decodes| decodes.set(decodes.get() + 1));
     // A name without a known extension leaves the format to the bytes.
     let format = image_format_for_path(&file.path).or_else(|| {
         [file.new.as_deref(), file.old.as_deref()]

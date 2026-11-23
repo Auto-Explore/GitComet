@@ -1,6 +1,7 @@
 //! Font resolution and rasterization shared by bounded previews and detail tiles.
 use resvg::{tiny_skia, usvg};
 use std::sync::LazyLock;
+use std::sync::atomic::{AtomicBool, Ordering};
 
 // Filters need a whole-image canvas and can allocate additional intermediate
 // layers. Larger renders keep the bounded preview instead of losing filter input.
@@ -26,13 +27,31 @@ static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(|| {
 
 static OPTIONS: LazyLock<usvg::Options> = LazyLock::new(usvg::Options::default);
 
-static RESOLVERS: LazyLock<usvg::Resolvers<'static>> = LazyLock::new(|| usvg::Resolvers {
-    font: &*FONTS,
-    ..Default::default()
-});
+static RESOLVERS: LazyLock<usvg::Resolvers<'static>> =
+    LazyLock::new(|| svg_resolvers(Box::new(|_, _, _| None)));
+
+fn svg_resolvers(resolve_string: usvg::ImageHrefStringResolverFn<'_>) -> usvg::Resolvers<'_> {
+    usvg::Resolvers {
+        image_href: usvg::ImageHrefResolver {
+            resolve_string,
+            ..Default::default()
+        },
+        font: &*FONTS,
+    }
+}
 
 pub fn parse(bytes: &[u8]) -> Result<usvg::Tree, usvg::Error> {
     usvg::Tree::from_data(bytes, &OPTIONS, &RESOLVERS)
+}
+
+pub fn requests_external_images(bytes: &[u8]) -> Result<bool, usvg::Error> {
+    let external = AtomicBool::new(false);
+    let resolvers = svg_resolvers(Box::new(|_, _, _| {
+        external.store(true, Ordering::Relaxed);
+        None
+    }));
+    usvg::Tree::from_data(bytes, &OPTIONS, &resolvers)?;
+    Ok(external.load(Ordering::Relaxed))
 }
 
 pub fn raster_region(
