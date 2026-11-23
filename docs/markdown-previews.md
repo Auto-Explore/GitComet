@@ -12,6 +12,8 @@ Click a link to open its menu; Cmd-click or Ctrl-click follows it directly. Drag
 
 By default, remote images wait for approval. Loading one contacts the server named in the document, which can see your IP address and when you viewed the image. You can load a single image or all images in the current preview. To change this behavior, use the remote Markdown image setting in **Settings → Security / Privacy**. Upgrading preserves your saved choice.
 
+Local images use regular files inside the working tree, up to 64 MiB per file. Paths through symbolic links and Git metadata are blocked.
+
 ## Embedding a preview
 
 `WindowHost::create_markdown_view` returns a content-height view. Place it inside the extension's scroll container, supply the source, and associate that container's `ScrollHandle`:
