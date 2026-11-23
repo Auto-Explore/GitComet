@@ -132,6 +132,8 @@ GitComet uses your installed Git for some operations. A copied repository folder
 
 Open a shared folder directly only if you trust the person who supplied its `.git` directory. For an unfamiliar project, clone it from its remote URL. If you only have a local copy, Git recommends making a fresh clone with `git clone --no-local` before opening it. [Git security guidance](https://git-scm.com/docs/git#_security)
 
+**Settings → Security / Privacy → Allowed remote protocols** controls which explicit URL schemes you can enter. Clone, fetch, pull, push, remote-ref lookups, and submodule operations also apply your HTTP, HTTPS, Git, FTP, and FTPS settings after Git rewrites a URL. Git treats SSH aliases as one transport. Configured remotes continue to use Git's rules for file and SSH transports so local paths and SCP-style addresses remain usable. Git’s own rules also govern custom transport helpers selected by a rewrite. Git LFS and git-annex use their own connection settings.
+
 ### GitComet User Survey
 
 We’re running this short survey to better understand how people use our Git GUI client in their daily work. Your feedback will help us improve the product and prioritize the features that matter most.
