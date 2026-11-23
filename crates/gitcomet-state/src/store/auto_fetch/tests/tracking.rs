@@ -170,6 +170,7 @@ fn tracking_broadcast_includes_linked_tabs_in_the_initiating_store() {
                     workdir: PathBuf::from(workdir),
                     common_dir: Some(PathBuf::from(common)),
                     repository: None,
+                    remote_url_policy: Default::default(),
                     active: false,
                     needs_refresh: true,
                 })
@@ -216,6 +217,7 @@ fn tracking_broadcast_includes_tabs_whose_git_directory_is_not_known_yet() {
             workdir: PathBuf::from(workdir),
             common_dir: common.map(PathBuf::from),
             repository: None,
+            remote_url_policy: Default::default(),
             active: false,
             needs_refresh: true,
         })

@@ -5,9 +5,9 @@
 
 use super::GixRepo;
 use crate::util::{
-    git_workdir_cmd_for, path_buf_from_git_bytes, push_literal_paths, run_git_background_output,
-    run_git_capture, run_git_simple, run_git_with_output, submodule_script_path,
-    validate_hex_commit_id, validate_ref_like_arg,
+    git_remote_cmd_for, git_workdir_cmd_for, path_buf_from_git_bytes, push_literal_paths,
+    run_git_background_output, run_git_capture, run_git_simple, run_git_with_output,
+    submodule_script_path, validate_hex_commit_id, validate_ref_like_arg,
 };
 use gitcomet_core::commit_identity::CommitIdentity;
 use gitcomet_core::domain::{
@@ -15,6 +15,7 @@ use gitcomet_core::domain::{
     SubmoduleStatus, SubmoduleSync, short_commit_id,
 };
 use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::remote_url::current_remote_url_policy;
 use gitcomet_core::services::{
     CancellationToken, CommandOutput, CommitOperationOutcome, GitHooks, Result,
 };
@@ -129,7 +130,7 @@ impl GixRepo {
         validate_ref_like_arg(&branch.remote, "remote name")?;
         validate_ref_like_arg(&branch.refname, "branch name")?;
         validate_ref_like_arg(&branch.remote_ref, "branch name")?;
-        let mut push = git_workdir_cmd_for(&workdir);
+        let mut push = git_remote_cmd_for(&workdir, current_remote_url_policy());
         push.arg("push")
             .arg("--")
             .arg(&branch.remote)
@@ -596,7 +597,7 @@ impl GixRepo {
         } else {
             // Not fetched yet: Git fetches it the way `submodule update`
             // does, still without forcing over local changes.
-            let mut update = self.git_workdir_cmd();
+            let mut update = self.git_remote_cmd();
             update
                 .arg("submodule")
                 .arg("update")
@@ -959,7 +960,7 @@ fn remote_names(workdir: &Path) -> Result<Vec<String>> {
 /// The tags `remote` has, as (name, object id), or `None` when it cannot be
 /// asked.
 fn remote_tags(workdir: &Path, remote: &str) -> Option<Vec<(String, String)>> {
-    let mut cmd = git_workdir_cmd_for(workdir);
+    let mut cmd = git_remote_cmd_for(workdir, current_remote_url_policy());
     cmd.arg("ls-remote")
         .arg("--tags")
         .arg("--refs")

@@ -171,7 +171,7 @@ impl GixRepo {
     /// `refs/heads/refs/heads/<branch>` or a tag.
     fn advertised_branch_tip(&self, upstream: &Upstream) -> Result<Option<CommitId>> {
         let reference = format!("refs/heads/{}", upstream.branch);
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_remote_cmd();
         cmd.args(["ls-remote", "--refs", "--", &upstream.remote, &reference]);
         let listing = run_git_capture(cmd, "git ls-remote --refs")?;
         Ok(listing
@@ -198,7 +198,7 @@ impl GixRepo {
             return Ok((advertised, output));
         }
         let refspec = request.refspec(tracking);
-        let mut cmd = self.git_workdir_cmd();
+        let mut cmd = self.git_remote_cmd();
         cmd.args([
             "fetch",
             "--progress",
