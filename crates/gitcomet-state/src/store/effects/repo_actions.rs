@@ -890,7 +890,8 @@ pub(super) fn schedule_stage(
                 };
                 for path in conflicts.as_slice() {
                     if gitcomet_core::conflict_session::worktree_file_has_conflict_markers(
-                        &repo.spec().workdir.join(path),
+                        &repo.spec().workdir,
+                        path,
                     )? {
                         return Err(Error::new(ErrorKind::Backend(format!(
                             "{} contains conflict markers. Stage again to review them.",
