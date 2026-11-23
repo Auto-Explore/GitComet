@@ -534,6 +534,32 @@ fn allow_file_submodule_transport_uses_git_config_not_protocol_allowlist() {
     );
 }
 
+#[test]
+fn unapproved_submodule_file_transport_cannot_inherit_a_file_allowlist() {
+    let mut cmd = Command::new("git");
+    cmd.env("GIT_ALLOW_PROTOCOL", "file:https");
+    deny_file_submodule_transport(&mut cmd);
+    assert!(cmd.get_args().any(|arg| arg == "protocol.file.allow=never"));
+    assert_eq!(
+        cmd.get_envs()
+            .find_map(|(key, value)| (key == "GIT_ALLOW_PROTOCOL").then_some(value))
+            .flatten(),
+        Some(OsStr::new("https"))
+    );
+}
+
+#[test]
+fn invalid_submodule_source_errors_omit_url_credentials() {
+    let error = local_submodule_source(
+        Path::new("."),
+        Path::new("module"),
+        b"https://test:fixture-secret@example.invalid:not-a-port/repo".as_bstr(),
+        RemoteUrlPolicy::default(),
+    )
+    .unwrap_err();
+    assert_eq!(error.to_string(), "invalid submodule source");
+}
+
 fn git_config_failure(stderr: &str) -> Error {
     Error::new(ErrorKind::Git(GitFailure::new(
         "git config --global gitcomet.submodule.allowfiletransport-example true",
