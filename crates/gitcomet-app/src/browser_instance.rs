@@ -1,6 +1,8 @@
 use gitcomet_ui_gpui::{BrowserOpenRequest, BrowserOpenTarget};
 use gitcomet_ui_gpui::{BrowserRequestReceiver, BrowserRequestSender, browser_request_channel};
+use hmac::{Hmac, KeyInit, Mac};
 use serde::{Deserialize, Serialize};
+use sha2::Sha256;
 use std::fs::{self, OpenOptions, TryLockError};
 use std::io::{self, BufRead, BufReader, Read, Write};
 use std::net::{Ipv4Addr, SocketAddrV4, TcpListener, TcpStream};
@@ -11,7 +13,7 @@ use std::thread;
 use std::time::{Duration, Instant};
 use uuid::Uuid;
 
-const PROTOCOL_VERSION: u32 = 1;
+const PROTOCOL_VERSION: u32 = 2;
 const PORT_BASE: u16 = 42_000;
 const PORT_SPAN: u16 = 20_000;
 const PORT_CANDIDATES: u16 = 16;
@@ -441,6 +443,7 @@ fn handle_connection(
     stream.set_nonblocking(false)?;
     stream.set_read_timeout(Some(IO_TIMEOUT))?;
     stream.set_write_timeout(Some(IO_TIMEOUT))?;
+    identify_server(&mut stream, &descriptor.token)?;
     if let Err(error) = enqueue_request(&mut stream, descriptor, requests) {
         // Nothing was queued: say so, so the client may start a primary
         // instead of guessing whether the request was delivered.
@@ -504,6 +507,36 @@ fn enqueue_request(
     Ok(())
 }
 
+fn server_proof(token: &str, challenge: &[u8; 16]) -> Hmac<Sha256> {
+    let mut mac = Hmac::new_from_slice(token.as_bytes()).expect("HMAC accepts keys of any length");
+    mac.update(b"browser-instance-server-v2");
+    mac.update(challenge);
+    mac
+}
+
+fn identify_server(stream: &mut TcpStream, token: &str) -> io::Result<()> {
+    let mut challenge = [0; 16];
+    stream.read_exact(&mut challenge)?;
+    stream.write_all(&server_proof(token, &challenge).finalize().into_bytes())
+}
+
+fn verify_server(stream: &mut TcpStream, token: &str) -> io::Result<()> {
+    let challenge = Uuid::new_v4();
+    stream.set_read_timeout(Some(IO_TIMEOUT))?;
+    stream.set_write_timeout(Some(IO_TIMEOUT))?;
+    stream.write_all(challenge.as_bytes())?;
+    let mut proof = [0; 32];
+    stream.read_exact(&mut proof)?;
+    server_proof(token, challenge.as_bytes())
+        .verify_slice(&proof)
+        .map_err(|_| {
+            io::Error::new(
+                io::ErrorKind::PermissionDenied,
+                "unrecognized browser broker",
+            )
+        })
+}
+
 fn connect_to_descriptor(descriptor: &InstanceDescriptor) -> io::Result<TcpStream> {
     if descriptor.version != PROTOCOL_VERSION {
         return Err(io::Error::new(
@@ -519,7 +552,9 @@ fn connect_to_descriptor(descriptor: &InstanceDescriptor) -> io::Result<TcpStrea
         ));
     }
     let address = SocketAddrV4::new(Ipv4Addr::LOCALHOST, descriptor.port);
-    TcpStream::connect_timeout(&address.into(), CONNECT_TIMEOUT)
+    let mut stream = TcpStream::connect_timeout(&address.into(), CONNECT_TIMEOUT)?;
+    verify_server(&mut stream, &descriptor.token)?;
+    Ok(stream)
 }
 
 #[cfg(test)]
@@ -551,11 +586,7 @@ fn send_request(
     // The broker queues a request only once it has read the whole line, so
     // a failure before the line is out (a broker closing its listener as it
     // shuts down, say) delivered nothing.
-    let sent = stream
-        .set_read_timeout(Some(IO_TIMEOUT))
-        .and_then(|()| stream.set_write_timeout(Some(IO_TIMEOUT)))
-        .and_then(|()| stream.write_all(&line))
-        .and_then(|()| stream.flush());
+    let sent = stream.write_all(&line).and_then(|()| stream.flush());
     if sent.is_err() {
         return Ok(false);
     }
@@ -783,8 +814,9 @@ mod tests {
             write_descriptor(&path, &descriptor).unwrap();
             let published = fs::read(&path).unwrap();
             let server = thread::spawn(move || {
-                let (stream, _) = listener.accept().unwrap();
+                let (mut stream, _) = listener.accept().unwrap();
                 stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
+                identify_server(&mut stream, "lost-ack-fixture").unwrap();
                 let mut line = String::new();
                 BufReader::new(stream).read_line(&mut line).unwrap();
                 let wire: WireRequest = serde_json::from_str(&line).unwrap();
@@ -805,21 +837,27 @@ mod tests {
     }
 
     // Answers one connection per reply (None closes silently); returns the tokens.
-    fn fake_broker(replies: Vec<Option<&'static [u8]>>) -> (u16, thread::JoinHandle<Vec<String>>) {
+    fn fake_broker(
+        token: &'static str,
+        replies: Vec<Option<&'static [u8]>>,
+    ) -> (u16, thread::JoinHandle<Vec<String>>) {
         let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
         let port = listener.local_addr().unwrap().port();
         let server = thread::spawn(move || {
             replies
                 .into_iter()
-                .map(|reply| {
+                .filter_map(|reply| {
                     let (mut stream, _) = listener.accept().unwrap();
                     stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
+                    identify_server(&mut stream, token).unwrap();
                     let mut line = String::new();
-                    BufReader::new(&mut stream).read_line(&mut line).unwrap();
+                    if BufReader::new(&mut stream).read_line(&mut line).unwrap() == 0 {
+                        return None;
+                    }
                     if let Some(reply) = reply {
                         stream.write_all(reply).unwrap();
                     }
-                    serde_json::from_str::<WireRequest>(&line).unwrap().token
+                    Some(serde_json::from_str::<WireRequest>(&line).unwrap().token)
                 })
                 .collect()
         });
@@ -834,6 +872,42 @@ mod tests {
             pid,
             product: this_product(),
         }
+    }
+
+    #[test]
+    fn a_listener_must_identify_itself_before_receiving_a_repository_path() {
+        let directory = tempfile::tempdir().unwrap();
+        let path = directory.path().join("instance.json");
+        let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+        let port = listener.local_addr().unwrap().port();
+        let descriptor = fake_descriptor(port, "test-only-instance-token", std::process::id());
+        write_descriptor(&path, &descriptor).unwrap();
+        let peer = thread::spawn(move || {
+            let (mut stream, _) = listener.accept().unwrap();
+            stream.set_read_timeout(Some(IO_TIMEOUT)).unwrap();
+            stream.write_all(&[0; 32]).unwrap();
+            stream.shutdown(std::net::Shutdown::Write).unwrap();
+            let mut received = Vec::new();
+            stream.read_to_end(&mut received).unwrap();
+            received
+        });
+        let mut built = false;
+        let delivered = forward_if_running_at(&path, || {
+            built = true;
+            request(
+                "example-repository".into(),
+                BrowserOpenTarget::ExistingWindow,
+            )
+        })
+        .unwrap();
+        let received = peer.join().unwrap();
+        assert!(!delivered);
+        assert!(!built);
+        assert!(
+            !received
+                .windows(descriptor.token.len())
+                .any(|w| w == descriptor.token.as_bytes())
+        );
     }
 
     #[test]
@@ -877,14 +951,11 @@ mod tests {
         let descriptor = read_descriptor(&path).unwrap();
         // The broker serves one connection at a time and waits IO_TIMEOUT
         // on this silent one, so the next is still queued when it stops.
-        let _stall = connect_to_descriptor(&descriptor).unwrap();
-        let queued = connect_to_descriptor(&descriptor).unwrap();
+        let address = (Ipv4Addr::LOCALHOST, descriptor.port);
+        let _stall = TcpStream::connect(address).unwrap();
+        let mut queued = TcpStream::connect(address).unwrap();
         drop(primary);
-        let late = request("late".into(), BrowserOpenTarget::NewWindow);
-        assert!(
-            !send_request(queued, &descriptor, &late).unwrap(),
-            "a closed broker queued nothing, so the launch may claim"
-        );
+        assert!(verify_server(&mut queued, &descriptor.token).is_err());
         assert!(receiver.try_recv().is_none());
     }
 
@@ -931,7 +1002,7 @@ mod tests {
         ] {
             let dir = tempfile::tempdir().unwrap();
             let path = reserve_candidate_ports(dir.path()).0;
-            let (port, server) = fake_broker(vec![reply]);
+            let (port, server) = fake_broker("unrelated", vec![reply]);
             write_descriptor(&path, &fake_descriptor(port, "stale", pid)).unwrap();
             let launch = request("repo".into(), BrowserOpenTarget::ExistingWindow);
             let result = start_after_reservation(&path, launch);
@@ -940,7 +1011,7 @@ mod tests {
                 "{reply:?}: {:?}",
                 result.err()
             );
-            assert_eq!(server.join().unwrap(), ["stale"]);
+            assert!(server.join().unwrap().is_empty());
         }
     }
 
@@ -955,7 +1026,7 @@ mod tests {
             panic!("claim unexpectedly forwarded");
         };
         // The new primary rejects the stale token until it publishes its own.
-        let (stale_port, stale) = fake_broker(vec![Some(b"rejected\n")]);
+        let (stale_port, stale) = fake_broker("stale", vec![Some(b"rejected\n")]);
         write_descriptor(&path, &fake_descriptor(stale_port, "stale", u32::MAX)).unwrap();
         let waiter_path = path.clone();
         let waiter = thread::spawn(move || {
@@ -963,7 +1034,7 @@ mod tests {
                 .map(|result| matches!(result, StartResult::Forwarded))
         });
         assert_eq!(stale.join().unwrap(), ["stale"]);
-        let (port, published) = fake_broker(vec![Some(b"ok\n")]);
+        let (port, published) = fake_broker("fresh", vec![Some(b"ok\n")]);
         write_descriptor(&path, &fake_descriptor(port, "fresh", std::process::id())).unwrap();
         assert!(matches!(waiter.join().unwrap(), Ok(true)));
         assert_eq!(published.join().unwrap(), ["fresh"]);
@@ -1419,6 +1490,7 @@ mod tests {
         wire.push(b'\n');
         let client = thread::spawn(move || {
             let mut stream = TcpStream::connect(address).expect("connect");
+            verify_server(&mut stream, "token").expect("verify the listening broker");
             let (head, tail) = wire.split_at(wire.len() / 2);
             stream.write_all(head).expect("write first half");
             thread::sleep(Duration::from_millis(200));
