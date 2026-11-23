@@ -799,6 +799,27 @@ fn assert_launch_falls_back(case: &str, break_forwarding: impl FnOnce(&Path)) {
     drop(primary);
 }
 
+#[test]
+fn another_byte_does_not_extend_an_expired_broker_exchange() {
+    let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).unwrap();
+    let mut peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (mut socket, _) = listener.accept().unwrap();
+    peer.write_all(b"ab").unwrap();
+    let mut stream = BrokerIo::new(&mut socket);
+    let mut byte = [0; 1];
+    stream.read_exact(&mut byte).unwrap();
+    assert_eq!(&byte, b"a");
+    stream.deadline = Instant::now();
+    assert_eq!(
+        stream.read_exact(&mut byte).unwrap_err().kind(),
+        io::ErrorKind::TimedOut
+    );
+    assert_eq!(
+        stream.write_all(b"x").unwrap_err().kind(),
+        io::ErrorKind::TimedOut
+    );
+}
+
 // Guards against WouldBlock when accepted sockets are non-blocking and
 // read timeouts would otherwise be ignored.
 #[test]
