@@ -12,12 +12,13 @@ mod items;
 
 const STASH_ICON_PATH: &str = crate::view::icons::STASH_ICON_PATH;
 
-const BRANCH_TREE_BASE_PAD_PX: f32 = 8.0;
+const BRANCH_TREE_BASE_PAD_PX: f32 = 4.0;
 const BRANCH_TREE_HEADER_PAD_PX: f32 = 4.0;
-const BRANCH_TREE_DEPTH_STEP_PX: f32 = 14.0;
-const BRANCH_TREE_TOGGLE_SLOT_PX: f32 = 14.0;
+const BRANCH_TREE_DEPTH_STEP_PX: f32 = 12.0;
+const BRANCH_TREE_TOGGLE_SLOT_PX: f32 = 12.0;
 const BRANCH_TREE_ICON_SLOT_PX: f32 = 16.0;
-const BRANCH_TREE_GAP_PX: f32 = 6.0;
+const BRANCH_TREE_ICON_PX: f32 = 14.0;
+const BRANCH_TREE_GAP_PX: f32 = 4.0;
 /// Extra indent every row takes while the history is focused, making room for
 /// the eye column on the left. Reserved on every row, not just branch rows, so
 /// the sections keep lining up with each other.
@@ -38,7 +39,7 @@ const BRANCH_ROW_TRAILING_PAD_PX: f32 = 4.0;
 
 /// What every row of one `render_sidebar_rows` call shares, built once per
 /// call. Its methods are the shared row pieces (icons, slots, indents).
-struct SidebarRowContext {
+pub(in crate::view) struct SidebarRowContext {
     repo_id: RepoId,
     /// The list's surface, before a row's pinned override.
     surface: SidebarRowSurface,
@@ -140,11 +141,11 @@ impl SidebarRowContext {
         self.scale.px(value)
     }
 
-    fn row_height(&self) -> Pixels {
+    pub(in crate::view) fn row_height(&self) -> Pixels {
         sidebar_list_row_height(self.theme, self.ui_scale_percent)
     }
 
-    fn trailing_pad(&self) -> Pixels {
+    pub(in crate::view) fn trailing_pad(&self) -> Pixels {
         self.px(self.content_inset + BRANCH_ROW_TRAILING_PAD_PX)
     }
 
@@ -160,9 +161,16 @@ impl SidebarRowContext {
             + depth as f32 * BRANCH_TREE_DEPTH_STEP_PX)
     }
 
+    /// Rows of flat sections (worktrees, stashes, tags, submodules, annex)
+    /// have nothing to toggle: they skip the empty slot and start where a
+    /// depth-0 branch's icon does.
+    pub(in crate::view) fn leaf_indent_px(&self) -> Pixels {
+        self.indent_px(0) + self.px(BRANCH_TREE_TOGGLE_SLOT_PX + BRANCH_TREE_GAP_PX)
+    }
+
     /// Section headers sit close to the left edge; only the folder rows below
     /// them need the toggle slot's room.
-    fn header_indent_px(&self) -> Pixels {
+    pub(in crate::view) fn header_indent_px(&self) -> Pixels {
         self.px(self.content_inset + BRANCH_TREE_HEADER_PAD_PX)
     }
 
@@ -274,14 +282,39 @@ impl SidebarRowContext {
             })
     }
 
-    fn tree_icon_slot(&self, path: &'static str, color: gpui::Rgba, size_px: f32) -> gpui::Div {
+    fn icon_slot(&self, icon: impl IntoElement) -> gpui::Div {
         div()
             .w(self.px(BRANCH_TREE_ICON_SLOT_PX))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .child(self.svg_icon(path, color, size_px))
+            .child(icon)
+    }
+
+    fn tree_icon_slot(&self, path: &'static str, color: gpui::Rgba, size_px: f32) -> gpui::Div {
+        self.icon_slot(self.svg_icon(path, color, size_px))
+    }
+
+    pub(in crate::view) fn gap(&self) -> Pixels {
+        self.px(BRANCH_TREE_GAP_PX)
+    }
+
+    /// A header's chevron in the icon's slot, so the title lines up with the
+    /// built-in headers' titles.
+    pub(in crate::view) fn header_chevron_slot(&self, collapsed: bool) -> gpui::Div {
+        self.icon_slot(self.svg_collapse(collapsed))
+    }
+
+    /// The icon slot for an icon path an extension names at runtime.
+    pub(in crate::view) fn named_icon_slot(&self, path: SharedString) -> gpui::Div {
+        // `svg()` is a mask in the text colour; without one it paints nothing.
+        self.icon_slot(
+            gpui::svg()
+                .path(path)
+                .size(self.px(BRANCH_TREE_ICON_PX))
+                .text_color(self.icon_primary),
+        )
     }
 
     fn branch_tree_color(&self, section: BranchSection) -> gpui::Rgba {
@@ -499,9 +532,9 @@ impl SidebarPaneView {
                     title,
                     collapsed,
                     ..
-                } => this.contributed_header(section, title, collapsed, cx),
+                } => this.contributed_header(&ctx, section, title, collapsed, cx),
                 BranchSidebarRow::ContributionItem { section, row, .. } => {
-                    this.contributed_row(section, row, cx)
+                    this.contributed_row(&ctx, section, row, cx)
                 }
                 BranchSidebarRow::SectionHeader {
                     section,

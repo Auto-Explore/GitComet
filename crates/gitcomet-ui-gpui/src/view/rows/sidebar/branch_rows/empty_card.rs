@@ -60,8 +60,8 @@ impl SidebarPaneView {
             0 => div()
                 .flex()
                 .items_center()
-                .gap(ctx.px(BRANCH_TREE_GAP_PX))
-                .child(ctx.tree_icon_slot(icon, ctx.icon_primary, 14.0))
+                .gap(ctx.gap())
+                .child(ctx.tree_icon_slot(icon, ctx.icon_primary, BRANCH_TREE_ICON_PX))
                 .child(
                     div()
                         .min_w(px(0.0))

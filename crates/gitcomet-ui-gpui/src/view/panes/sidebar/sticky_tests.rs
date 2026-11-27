@@ -1928,9 +1928,9 @@ fn sticky_sidebar_surfaces_and_pin_alignment_follow_theme_density_and_scale(
             let header_icon = cx
                 .debug_bounds(format!("sidebar_header_icon_{local}").leak())
                 .unwrap();
-            // Section headers sit closer to the left edge than the rows
-            // below them: they have no toggle slot of their own.
-            assert!(header_icon.left() < pin.left());
+            // The rows' toggle column starts at the header icon's column, so
+            // a row's own icon nests one toggle slot right of the header's.
+            assert_eq!(header_icon.left(), pin.left());
             assert!(header_icon.left() < pin_icon.left());
             assert_eq!(pin_icon.size.width, header_icon.size.width);
             assert!(cx.debug_bounds("sidebar_pinned_heading").is_none());

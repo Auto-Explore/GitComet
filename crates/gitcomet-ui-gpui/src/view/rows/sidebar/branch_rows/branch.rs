@@ -165,7 +165,7 @@ impl SidebarPaneView {
             .group(row_group.clone())
             .flex()
             .items_center()
-            .gap(ctx.px(BRANCH_TREE_GAP_PX))
+            .gap(ctx.gap())
             .pl(ctx.indent_px(if full_label { 0 } else { usize::from(depth) }))
             .pr(ctx.trailing_pad())
             .bg(row_surface)
@@ -183,8 +183,12 @@ impl SidebarPaneView {
                 },
             ))
             .child(
-                ctx.tree_icon_slot("icons/git_branch.svg", branch_icon_color, 14.0)
-                    .debug_selector(move || format!("sidebar_branch_icon_{surface:?}_{ix}")),
+                ctx.tree_icon_slot(
+                    "icons/git_branch.svg",
+                    branch_icon_color,
+                    BRANCH_TREE_ICON_PX,
+                )
+                .debug_selector(move || format!("sidebar_branch_icon_{surface:?}_{ix}")),
             )
             .child(
                 // Long branch names run into the trailing badges;

@@ -1,5 +1,6 @@
 use super::*;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
+use crate::view::rows::sidebar::branch_rows::SidebarRowContext;
 use gitcomet_extension_api::{
     RepositoryHandle, RepositoryViewContext, SidebarProvider, SidebarSectionRows,
 };
@@ -142,6 +143,7 @@ impl SidebarPaneView {
 
     pub(in crate::view) fn contributed_header(
         &self,
+        ctx: &SidebarRowContext,
         section: usize,
         title: SharedString,
         collapsed: bool,
@@ -149,18 +151,17 @@ impl SidebarPaneView {
     ) -> AnyElement {
         div()
             .id(("sidebar_contribution_header", section))
-            .h(crate::view::rows::sidebar::sidebar_list_row_height(
-                AppTheme::current(cx),
-                crate::ui_scale::current(cx).percent,
-            ))
-            .px_2()
+            .debug_selector(move || format!("sidebar_contribution_header_{section}"))
+            .h(ctx.row_height())
+            .pl(ctx.header_indent_px())
+            .pr(ctx.trailing_pad())
             .flex()
             .items_center()
-            .gap_2()
+            .gap(ctx.gap())
             // Sized like the built-in section headers and rows.
             .text_size(AppTheme::current(cx).ui_text(14.0))
             .font_weight(gpui::FontWeight::MEDIUM)
-            .child(if collapsed { "▸" } else { "▾" })
+            .child(ctx.header_chevron_slot(collapsed))
             .child(title)
             .control_interaction(
                 controls::InteractionStyle::new(AppTheme::current(cx)),
@@ -186,6 +187,7 @@ impl SidebarPaneView {
     }
     pub(in crate::view) fn contributed_row(
         &self,
+        ctx: &SidebarRowContext,
         section: usize,
         row: usize,
         cx: &mut gpui::Context<Self>,
@@ -204,23 +206,15 @@ impl SidebarPaneView {
         div()
             .id(SharedString::from(id))
             .debug_selector(move || selector.clone())
-            .h(crate::view::rows::sidebar::sidebar_list_row_height(
-                AppTheme::current(cx),
-                crate::ui_scale::current(cx).percent,
-            ))
-            .px_2()
+            .h(ctx.row_height())
+            .pl(ctx.leaf_indent_px())
+            .pr(ctx.trailing_pad())
             .flex()
             .items_center()
-            .gap_2()
+            .gap(ctx.gap())
             .text_size(AppTheme::current(cx).ui_text(14.0))
             .when_some(data.icon.clone(), |row, icon| {
-                // `svg()` is a mask in the text colour; without one it paints nothing.
-                row.child(
-                    gpui::svg()
-                        .path(icon)
-                        .size_4()
-                        .text_color(AppTheme::current(cx).colors.foreground.secondary),
-                )
+                row.child(ctx.named_icon_slot(icon))
             })
             .child(div().flex_1().overflow_hidden().child(data.label.clone()))
             .when_some(data.mark.clone(), |row, mark| {

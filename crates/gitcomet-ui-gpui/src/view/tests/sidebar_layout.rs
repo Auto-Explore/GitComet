@@ -1846,6 +1846,69 @@ fn active_branch_locate_button_expands_scrolls_and_selects_like_its_row(
     cx.run_until_parked();
 }
 
+/// Flat sections (worktrees, stashes, tags) have nothing to toggle, so their
+/// icons start where a depth-0 branch's does, one step right of the header's.
+#[gpui::test]
+fn flat_section_rows_line_up_with_depth_zero_branches(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+
+    let mut state = view_state_with_active_ready_repo(RepoId(1));
+    state.sidebar_mode = gitcomet_state::model::SidebarMode::Branches;
+    state.repos[0].head_branch = Loadable::Ready("main".to_string());
+    state.repos[0].branches = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Branch {
+        name: "main".to_string(),
+        target: CommitId("deadbeef".into()),
+        upstream: None,
+        divergence: None,
+    }]));
+    state.repos[0].branches_rev = 1;
+    state.repos[0].worktrees = Loadable::Ready(Arc::new(vec![Worktree {
+        bare: false,
+        path: PathBuf::from("/tmp/linked-worktree"),
+        head: None,
+        branch: Some("feature".to_string()),
+        detached: false,
+    }]));
+    state.repos[0].worktrees_rev = 1;
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_snapshot(cx, &view);
+    test_support::redraw(cx);
+
+    let sidebar_pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
+    let (header_ix, branch_ix, worktree_ix) = cx.update(|_window, app| {
+        sidebar_pane.update(app, |pane, _cx| {
+            let rows = pane.branch_sidebar_presentation_cached().unwrap().rows;
+            let find = |pred: &dyn Fn(&BranchSidebarRow) -> bool| {
+                rows.iter().position(pred).expect("expected the row")
+            };
+            (
+                find(&|row| matches!(row, BranchSidebarRow::SectionHeader { .. })),
+                find(&|row| matches!(row, BranchSidebarRow::Branch { .. })),
+                find(&|row| matches!(row, BranchSidebarRow::WorktreeItem { .. })),
+            )
+        })
+    });
+    let mut bounds = |selector: String| {
+        cx.debug_bounds(selector.clone().leak())
+            .unwrap_or_else(|| panic!("missing {selector}"))
+    };
+    let header_icon = bounds(format!("sidebar_header_icon_{header_ix}"));
+    let branch_icon = bounds(format!("sidebar_branch_icon_Tree_{branch_ix}"));
+    let worktree_label = bounds(format!("worktree_path_label_{worktree_ix}"));
+
+    // One toggle slot plus its gap nests a row under its header.
+    assert_eq!(branch_icon.left() - header_icon.left(), px(12.0 + 4.0));
+    // A flat section's row has no toggle slot yet starts its icon where a
+    // branch's does: the label follows one icon slot and one gap later.
+    assert_eq!(
+        worktree_label.left() - branch_icon.left(),
+        branch_icon.size.width + px(4.0)
+    );
+}
+
 /// The two sidebar lists swap in place, so a row in one must be exactly as tall
 /// as a row in the other -- at either density.
 #[gpui::test]

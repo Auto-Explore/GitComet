@@ -12,7 +12,7 @@ use std::num::NonZeroU32;
 
 mod badges;
 mod branch_lookup;
-mod branch_rows;
+pub(in crate::view) mod branch_rows;
 mod file_rows;
 mod search_labels;
 
