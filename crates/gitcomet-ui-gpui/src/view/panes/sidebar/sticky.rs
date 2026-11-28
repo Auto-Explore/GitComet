@@ -324,6 +324,16 @@ impl SidebarPaneView {
         if click_guard.is_some_and(|guard| guard.held) {
             return;
         }
+        // A clicked branch counts as selected only once the history selects
+        // its tip; until then keep the old paths instead of dropping them.
+        let selection_pending = self
+            .selected_branch()
+            .is_some_and(|selected| selected.repo_id == repo.id)
+            && tip.is_some()
+            && tip != repo.history_state.selected_commit;
+        if click_guard.is_some() && selection_pending {
+            return;
+        }
         if let Some(context) = &self.sticky_context
             && Rc::ptr_eq(&context.rows, &presentation.rows)
             && context.head.as_deref() == head

@@ -2141,3 +2141,107 @@ fn sticky_sidebar_pinned_groups_expand_cache_and_unpin_as_single_roots(
     assert!(cx.debug_bounds("sidebar_pinned_area").is_none());
     cx.update(|_, app| assert!(pane.read(app).saved_sidebar_pinned_branches().is_empty()));
 }
+
+#[gpui::test]
+fn sticky_group_stays_while_selection_moves_to_a_sibling_branch(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{Commit, LogPage};
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    // The head is outside the group, so only the selection keeps it stuck.
+    let mut state = long_list_tests::branch_fixture(200);
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    if let Loadable::Ready(branches) = &mut repo.branches {
+        Arc::make_mut(branches)[101].target = CommitId("b".into());
+    }
+    let commit = |id: &str| Commit {
+        id: CommitId(id.into()),
+        parent_ids: Default::default(),
+        summary: id.into(),
+        author: "Test".into(),
+        time: std::time::SystemTime::UNIX_EPOCH,
+    };
+    repo.history_state.log = Loadable::Ready(Arc::new(LogPage {
+        commits: vec![commit("b"), commit("a")],
+        next_cursor: None,
+    }));
+    repo.history_state.selected_commit = Some(CommitId("a".into()));
+    let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.store.replace_snapshot_for_test(state.clone());
+            test_support::push_test_state(view, state.clone(), cx);
+            view.set_sidebar_collapsed(false, cx);
+        });
+    });
+    test_support::redraw(cx);
+    let first = BranchMenuTarget::local("shared/topic-000100");
+    let sibling = BranchMenuTarget::local("shared/topic-000101");
+    let (group_ix, sibling_ix) = cx.update(|_, app| {
+        pane.update(app, |pane, cx| {
+            pane.selected_branch = Some(SelectedBranch {
+                repo_id: RepoId(81),
+                target: first.clone(),
+            });
+            let p = pane.branch_sidebar_presentation_cached().unwrap();
+            let group_ix = p.structure.headers[&SharedString::from(
+                branch_sidebar::local_group_storage_key("shared"),
+            )];
+            let row_of = |target: &BranchMenuTarget| {
+                p.rows
+                    .iter()
+                    .position(|row| matches!(row, BranchSidebarRow::Branch { target: candidate, .. } if candidate == target))
+                    .unwrap()
+            };
+            let first_ix = row_of(&first);
+            let sibling_ix = row_of(&sibling);
+            // The group's own row is far above; both branches sit lower down.
+            let tops = pane.sidebar_row_tops_for_test();
+            pane.branches_scroll.0.borrow().base_handle.set_offset(point(
+                px(0.0),
+                -(px(tops.top(first_ix)) - px(tops.line()) * 4.0),
+            ));
+            cx.notify();
+            (group_ix, sibling_ix)
+        })
+    });
+    test_support::redraw(cx);
+    let group = selector(group_ix);
+    assert!(
+        cx.debug_bounds(group).is_some(),
+        "the selected branch keeps its group stuck"
+    );
+
+    let branch: &'static str = format!("branch_row_81_{sibling_ix}").leak();
+    let at = cx.debug_bounds(branch).unwrap().center();
+    cx.simulate_click(at, gpui::Modifiers::default());
+    test_support::redraw(cx);
+    assert!(
+        cx.debug_bounds(group).is_some(),
+        "the group stays stuck while the sibling's commit is being selected"
+    );
+    test_support::drain_store_worker(&view, cx);
+    cx.update(|_, app| view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx)));
+    test_support::redraw(cx);
+    let selected_commit = cx.update(|_, app| {
+        pane.read(app)
+            .active_repo()
+            .and_then(|repo| repo.history_state.selected_commit.clone())
+    });
+    assert_eq!(selected_commit, Some(CommitId("b".into())));
+    assert!(
+        cx.debug_bounds(group).is_some(),
+        "the group stays stuck once the sibling is selected, without moving the pointer"
+    );
+    cx.simulate_mouse_move(
+        point(px(900.0), px(500.0)),
+        None,
+        gpui::Modifiers::default(),
+    );
+    test_support::redraw(cx);
+    assert!(
+        cx.debug_bounds(group).is_some(),
+        "the sibling's own path keeps the group stuck"
+    );
+}
