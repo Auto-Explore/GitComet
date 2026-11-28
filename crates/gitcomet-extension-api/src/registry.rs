@@ -78,6 +78,7 @@ pub struct Registrar {
     sidebar_sections: Vec<(ContributionId, SidebarSectionDescriptor)>,
     history_annotators: Vec<(ContributionId, HistoryAnnotator)>,
     sidebar_providers: Vec<(ContributionId, crate::SidebarProvider)>,
+    sidebar_decorators: Vec<(ContributionId, crate::SidebarDecorator)>,
     edition_strip: Vec<(ContributionId, ChromeDescriptor)>,
     title_bar_brand: Vec<(ContributionId, ChromeDescriptor)>,
     status_items: Vec<(ContributionId, StatusItemDescriptor)>,
@@ -110,6 +111,7 @@ impl Registrar {
             sidebar_sections: Vec::new(),
             history_annotators: Vec::new(),
             sidebar_providers: Vec::new(),
+            sidebar_decorators: Vec::new(),
             edition_strip: Vec::new(),
             title_bar_brand: Vec::new(),
             status_items: Vec::new(),
@@ -245,6 +247,17 @@ impl Registrar {
     ) -> &mut Self {
         if let Some(id) = self.id(local) {
             self.sidebar_providers.push((id, provider));
+        }
+        self
+    }
+
+    pub fn sidebar_decorator(
+        &mut self,
+        local: impl Into<Cow<'static, str>>,
+        decorator: crate::SidebarDecorator,
+    ) -> &mut Self {
+        if let Some(id) = self.id(local) {
+            self.sidebar_decorators.push((id, decorator));
         }
         self
     }
@@ -510,6 +523,7 @@ pub struct Registry {
     sidebar_sections: Vec<(ContributionId, SidebarSectionDescriptor)>,
     history_annotators: Vec<(ContributionId, HistoryAnnotator)>,
     sidebar_providers: Vec<(ContributionId, crate::SidebarProvider)>,
+    sidebar_decorators: Vec<(ContributionId, crate::SidebarDecorator)>,
     edition_strip: Vec<(ContributionId, ChromeDescriptor)>,
     title_bar_brand: Vec<(ContributionId, ChromeDescriptor)>,
     status_items: Vec<(ContributionId, StatusItemDescriptor)>,
@@ -576,6 +590,9 @@ impl Registry {
             registry
                 .sidebar_providers
                 .extend(registrar.sidebar_providers);
+            registry
+                .sidebar_decorators
+                .extend(registrar.sidebar_decorators);
             registry.edition_strip.extend(registrar.edition_strip);
             registry
                 .crash_report_actions
@@ -642,6 +659,10 @@ impl Registry {
             (
                 "sidebar provider",
                 duplicates(registry.sidebar_providers.iter().map(|(id, _)| id)),
+            ),
+            (
+                "sidebar decorator",
+                duplicates(registry.sidebar_decorators.iter().map(|(id, _)| id)),
             ),
             (
                 "status item",
@@ -800,6 +821,10 @@ impl Registry {
 
     pub fn sidebar_providers(&self) -> &[(ContributionId, crate::SidebarProvider)] {
         &self.sidebar_providers
+    }
+
+    pub fn sidebar_decorators(&self) -> &[(ContributionId, crate::SidebarDecorator)] {
+        &self.sidebar_decorators
     }
 
     pub fn history_annotators(&self) -> &[(ContributionId, HistoryAnnotator)] {

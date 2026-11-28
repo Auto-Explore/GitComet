@@ -1062,7 +1062,7 @@ mod contributed {
     use crate::view::branch_sidebar::RowHeight;
     use crate::view::sidebar_presentation::ContributedSections;
     use gitcomet_extension_api::{
-        BuiltinSection, HostedAction, SidebarLine, SidebarPlacement, SidebarRow,
+        BuiltinSection, HostedAction, SidebarLine, SidebarOverrides, SidebarPlacement, SidebarRow,
         SidebarSectionRows, SidebarSpan,
     };
 
@@ -1087,6 +1087,29 @@ mod contributed {
         revision: u64,
         sections: &[SidebarSectionRows],
     ) -> SidebarPresentation {
+        build_with(
+            cache,
+            state,
+            collapsed,
+            query,
+            scope,
+            ContributedSections {
+                revision,
+                sections,
+                replacing: &[],
+                overrides: &SidebarOverrides::default(),
+            },
+        )
+    }
+
+    fn build_with(
+        cache: &mut SidebarPresentationCache,
+        state: &AppState,
+        collapsed: &BTreeMap<PathBuf, BTreeSet<String>>,
+        query: &str,
+        scope: Option<&str>,
+        contributed: ContributedSections<'_>,
+    ) -> SidebarPresentation {
         build_sidebar_presentation_scoped(
             cache,
             state,
@@ -1095,7 +1118,7 @@ mod contributed {
             query,
             Default::default(),
             scope,
-            Some(ContributedSections { revision, sections }),
+            Some(contributed),
         )
         .unwrap()
     }
@@ -1306,6 +1329,231 @@ mod contributed {
             .map(BranchSidebarRow::height)
             .collect();
         assert_eq!(heights, [RowHeight::TwoLine, RowHeight::Line]);
+    }
+
+    use gitcomet_extension_api::{
+        BranchRowKey, BranchRowOverride, BuiltinRowKey, SectionOverride, SidebarRowOverride,
+        SidebarRowPatch,
+    };
+
+    /// The review fixture with two tags and the tags section open.
+    fn with_tags() -> (AppState, BTreeMap<PathBuf, BTreeSet<String>>) {
+        let (mut state, _) = review_cache_fixture();
+        state.repos[0].tags = Loadable::Ready(Arc::new(
+            ["v1", "v2"]
+                .map(|name| gitcomet_core::domain::Tag {
+                    name: name.into(),
+                    target: CommitId("a".into()),
+                    created: None,
+                })
+                .to_vec(),
+        ));
+        let open_tags = branch_sidebar::expanded_default_section_storage_key(
+            branch_sidebar::tags_section_storage_key(),
+        )
+        .unwrap();
+        let collapsed = BTreeMap::from([(
+            state.repos[0].spec.workdir.clone(),
+            BTreeSet::from([open_tags]),
+        )]);
+        (state, collapsed)
+    }
+
+    fn changed(
+        state: &AppState,
+        collapsed: &BTreeMap<PathBuf, BTreeSet<String>>,
+        query: &str,
+        overrides: &SidebarOverrides,
+        sections: &[SidebarSectionRows],
+        replacing: &[(BuiltinSection, usize)],
+    ) -> SidebarPresentation {
+        build_with(
+            &mut SidebarPresentationCache::default(),
+            state,
+            collapsed,
+            query,
+            None,
+            ContributedSections {
+                revision: 1,
+                sections,
+                replacing,
+                overrides,
+            },
+        )
+    }
+
+    fn branch_names(p: &SidebarPresentation) -> Vec<String> {
+        p.rows
+            .iter()
+            .filter_map(|row| match row {
+                BranchSidebarRow::Branch { name, .. } => Some(name.to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_hidden_branch_is_gone_from_the_tree_search_and_match_count() {
+        let (state, collapsed) = with_tags();
+        let hide = SidebarOverrides::new().with_branch(
+            BranchRowKey::Local("feat/A".into()),
+            BranchRowOverride::Hide,
+        );
+        let p = changed(&state, &collapsed, "", &hide, &[], &[]);
+        assert!(!branch_names(&p).iter().any(|name| name.ends_with('A')));
+        assert!(branch_names(&p).iter().any(|name| name.ends_with('B')));
+        let searched = changed(&state, &collapsed, "feat/", &hide, &[], &[]);
+        assert_eq!(searched.match_count, 1);
+    }
+
+    fn pinned(overrides: &SidebarOverrides) -> SidebarPresentation {
+        let (state, pins) = review_cache_fixture();
+        build_sidebar_presentation_scoped(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::new(),
+            &pins,
+            "",
+            Default::default(),
+            None,
+            Some(ContributedSections {
+                revision: 1,
+                sections: &[],
+                replacing: &[],
+                overrides,
+            }),
+        )
+        .unwrap()
+    }
+
+    fn has_feat_group(rows: &[BranchSidebarRow]) -> bool {
+        rows.iter()
+            .any(|row| matches!(row, BranchSidebarRow::GroupHeader { label, .. } if label.as_ref() == "feat/"))
+    }
+
+    #[test]
+    fn hiding_a_folders_every_branch_drops_the_folder_in_the_tree_and_pins() {
+        let shown = pinned(&SidebarOverrides::new());
+        assert!(has_feat_group(&shown.pins) && has_feat_group(&shown.rows[shown.pins.len()..]));
+        let hide = SidebarOverrides::new()
+            .with_branch(
+                BranchRowKey::Local("feat/A".into()),
+                BranchRowOverride::Hide,
+            )
+            .with_branch(
+                BranchRowKey::Local("feat/B".into()),
+                BranchRowOverride::Hide,
+            );
+        let p = pinned(&hide);
+        assert!(!has_feat_group(&p.rows), "{:?}", p.rows);
+        assert!(p.pins.is_empty(), "{:?}", p.pins);
+    }
+
+    #[test]
+    fn hiding_the_local_branches_hides_their_pins() {
+        let p = pinned(
+            &SidebarOverrides::new()
+                .with_section(BuiltinSection::LocalBranches, SectionOverride::Hide),
+        );
+        assert!(p.pins.is_empty(), "{:?}", p.pins);
+        assert!(branch_names(&p).is_empty());
+    }
+
+    #[test]
+    fn an_empty_replacement_reads_as_hiding_the_section() {
+        let (state, collapsed) = with_tags();
+        let sections = [section("own-tags", SidebarPlacement::End, &[])];
+        let replace = SidebarOverrides::new().with_section(
+            BuiltinSection::Tags,
+            SectionOverride::Replace(sections[0].clone()),
+        );
+        let p = changed(
+            &state,
+            &collapsed,
+            "",
+            &replace,
+            &sections,
+            &[(BuiltinSection::Tags, 0)],
+        );
+        assert!(!p.rows.iter().any(|row| matches!(
+            row,
+            BranchSidebarRow::TagsHeader { .. } | BranchSidebarRow::ContributionHeader { .. }
+        )));
+    }
+
+    #[test]
+    fn a_hidden_section_drops_its_header_and_rows() {
+        let (state, collapsed) = with_tags();
+        let hide =
+            SidebarOverrides::new().with_section(BuiltinSection::Tags, SectionOverride::Hide);
+        let p = changed(&state, &collapsed, "", &hide, &[], &[]);
+        assert!(!p.rows.iter().any(|row| matches!(
+            row,
+            BranchSidebarRow::TagsHeader { .. } | BranchSidebarRow::TagItem { .. }
+        )));
+        assert!(!branch_names(&p).is_empty());
+    }
+
+    #[test]
+    fn a_replaced_section_sits_in_the_built_in_sections_place() {
+        let (state, collapsed) = with_tags();
+        let sections = [section("own-tags", SidebarPlacement::End, &["release"])];
+        let replace = SidebarOverrides::new().with_section(
+            BuiltinSection::Tags,
+            SectionOverride::Replace(sections[0].clone()),
+        );
+        let p = changed(
+            &state,
+            &collapsed,
+            "",
+            &replace,
+            &sections,
+            &[(BuiltinSection::Tags, 0)],
+        );
+        assert!(!p.rows.iter().any(|row| matches!(
+            row,
+            BranchSidebarRow::TagsHeader { .. } | BranchSidebarRow::TagItem { .. }
+        )));
+        let plain = changed(&state, &collapsed, "", &SidebarOverrides::new(), &[], &[]);
+        let tags_at = header_ix(&plain, branch_sidebar::tags_section_storage_key());
+        assert_eq!(header_ix(&p, &sections[0].id), tags_at);
+        assert_eq!(
+            p.rows
+                .iter()
+                .filter(|row| matches!(row, BranchSidebarRow::ContributionHeader { .. }))
+                .count(),
+            1,
+            "drawn once, in place, not again at its own placement"
+        );
+    }
+
+    #[test]
+    fn a_detail_line_from_an_extension_makes_a_row_two_lines() {
+        let (state, collapsed) = with_tags();
+        let decorate = SidebarOverrides::new()
+            .with_row(
+                BuiltinRowKey::Tag("v1".into()),
+                SidebarRowOverride::Decorate(SidebarRowPatch::new().with_detail(
+                    SidebarLine::new().with(SidebarSpan::text("note", Default::default())),
+                )),
+            )
+            .with_row(
+                BuiltinRowKey::Tag("v2".into()),
+                SidebarRowOverride::Replace(Box::new(SidebarRow::new(
+                    "own",
+                    "own",
+                    HostedAction::new("Open", |_| {}),
+                ))),
+            );
+        let p = changed(&state, &collapsed, "", &decorate, &[], &[]);
+        let heights: Vec<_> = p
+            .rows
+            .iter()
+            .zip(p.heights.iter())
+            .filter(|(row, _)| matches!(row, BranchSidebarRow::TagItem { .. }))
+            .map(|(_, height)| *height)
+            .collect();
+        assert_eq!(heights, [RowHeight::Line, RowHeight::TwoLine]);
     }
 
     #[test]

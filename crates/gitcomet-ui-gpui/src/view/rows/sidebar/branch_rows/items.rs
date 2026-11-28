@@ -28,7 +28,8 @@ impl SidebarPaneView {
         let row_group: SharedString = format!("stash_row_{}_{}", repo_id.0, index).into();
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
 
-        div()
+        let patch = ctx.patch_for(gitcomet_extension_api::BuiltinRowKey::Stash(id.clone()));
+        let row = div()
             .id(("stash_sidebar_row", index))
             .debug_selector(move || format!("stash_sidebar_row_{index}"))
             .relative()
@@ -38,7 +39,7 @@ impl SidebarPaneView {
             .gap(ctx.gap())
             .pl(ctx.leaf_indent_px())
             .pr(ctx.trailing_pad())
-            .h(ctx.row_height())
+            .h(ctx.item_height(patch))
             .w_full()
             .interactive_row(row_style, row_state)
             .child(ctx.tree_icon_slot(STASH_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX))
@@ -97,7 +98,14 @@ impl SidebarPaneView {
                     );
                 }),
             )
-            .gitcomet_tooltip(theme, tooltip.clone())
+            .when_some(
+                ctx.with_extension_tooltip(
+                    Some(tooltip.clone()),
+                    patch.and_then(|patch| patch.tooltip.as_ref()),
+                ),
+                |row, tooltip| row.gitcomet_tooltip(theme, tooltip),
+            );
+        ctx.decorate_item_row(row, patch, format!("stash_detail_{index}"))
             .into_any_element()
     }
 
@@ -140,7 +148,8 @@ impl SidebarPaneView {
             cx,
         );
 
-        div()
+        let patch = ctx.patch_for(gitcomet_extension_api::BuiltinRowKey::Tag(name.to_string()));
+        let row = div()
             .id(("tag_sidebar_row", ix))
             .debug_selector(move || format!("tag_sidebar_row_{ix}"))
             .relative()
@@ -150,7 +159,7 @@ impl SidebarPaneView {
             .gap(ctx.gap())
             .pl(ctx.leaf_indent_px())
             .pr(ctx.trailing_pad())
-            .h(ctx.row_height())
+            .h(ctx.item_height(patch))
             .w_full()
             .interactive_row(row_style, row_state)
             .children(focus_eye)
@@ -217,7 +226,14 @@ impl SidebarPaneView {
                     );
                 }),
             )
-            .gitcomet_tooltip(theme, tooltip_name)
+            .when_some(
+                ctx.with_extension_tooltip(
+                    Some(tooltip_name),
+                    patch.and_then(|patch| patch.tooltip.as_ref()),
+                ),
+                |row, tooltip| row.gitcomet_tooltip(theme, tooltip),
+            );
+        ctx.decorate_item_row(row, patch, format!("tag_detail_{ix}"))
             .into_any_element()
     }
 
@@ -245,6 +261,11 @@ impl SidebarPaneView {
             .map(|name| name.to_string_lossy().into_owned().into())
             .unwrap_or_else(|| path_label.clone());
         let listed = this.listed_worktree(&path);
+        let patch = ctx
+            .patch_for(gitcomet_extension_api::BuiltinRowKey::Worktree(
+                path.clone(),
+            ))
+            .cloned();
         // Like a branch row, selected while the history's selected commit is
         // this worktree's head.
         let selected = listed
@@ -403,6 +424,10 @@ impl SidebarPaneView {
                         }),
                 )
             });
+        let name_line = match &patch {
+            Some(patch) => name_line.children(ctx.spans(&patch.trailing)),
+            None => name_line,
+        };
         // The row's extra height is this line's; the default line height overflows it.
         let detail_height = sidebar_detail_line_height(ctx.ui_scale_percent);
         let detail_line = div()
@@ -436,6 +461,21 @@ impl SidebarPaneView {
                     .flex_none()
                     .whitespace_nowrap()
                     .child(activity),
+            )
+            // An extension's detail follows the host's time, e.g. a merge state.
+            .when_some(
+                patch.as_ref().and_then(|patch| patch.detail.as_ref()),
+                |line, detail| {
+                    line.child(
+                        div()
+                            .debug_selector(move || format!("worktree_extension_detail_{ix}"))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(ctx.gap())
+                            .children(ctx.spans(&detail.spans)),
+                    )
+                },
             );
 
         div()
@@ -452,6 +492,13 @@ impl SidebarPaneView {
             .when(selected, |row| {
                 row.row_accent(theme.colors.accent.foreground)
             })
+            .when_some(
+                ctx.with_extension_tooltip(
+                    None,
+                    patch.as_ref().and_then(|patch| patch.tooltip.as_ref()),
+                ),
+                |row, tooltip| row.gitcomet_tooltip(theme, tooltip),
+            )
             // One icon centred on both lines.
             .child(
                 ctx.tree_icon_slot(WORKTREE_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX)
@@ -610,10 +657,13 @@ impl SidebarPaneView {
         let context_menu_invoker_for_right_click = context_menu_invoker.clone();
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
 
-        div()
+        let patch = ctx.patch_for(gitcomet_extension_api::BuiltinRowKey::Submodule(
+            path.clone(),
+        ));
+        let row = div()
             .id(("submodule_item", ix))
             .relative()
-            .h(ctx.row_height())
+            .h(ctx.item_height(patch))
             .w_full()
             .flex()
             .items_center()
@@ -711,7 +761,14 @@ impl SidebarPaneView {
                     );
                 }),
             )
-            .gitcomet_tooltip(theme, tooltip.clone())
+            .when_some(
+                ctx.with_extension_tooltip(
+                    Some(tooltip.clone()),
+                    patch.and_then(|patch| patch.tooltip.as_ref()),
+                ),
+                |row, tooltip| row.gitcomet_tooltip(theme, tooltip),
+            );
+        ctx.decorate_item_row(row, patch, format!("submodule_detail_{ix}"))
             .into_any_element()
     }
 }

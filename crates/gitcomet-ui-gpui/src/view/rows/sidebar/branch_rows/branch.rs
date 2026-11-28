@@ -80,6 +80,7 @@ impl SidebarPaneView {
             badge_worktree_path.as_deref(),
             active_worktree_path.as_deref(),
         );
+        let patch = ctx.branch_patch(&target).cloned();
         let branch_selected = branch_row_is_selected(
             selected_branch.as_ref(),
             repo_id,
@@ -271,9 +272,32 @@ impl SidebarPaneView {
             end_accessories = end_accessories.child(worktree_badge);
         }
 
+        // An extension's spans follow the name; the name truncates first.
+        if let Some(patch) = patch.as_ref().filter(|patch| !patch.trailing.is_empty()) {
+            row = row.child(
+                div()
+                    .debug_selector(move || format!("branch_extension_spans_{ix}"))
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap(ctx.gap())
+                    .text_size(theme.ui_text(12.0))
+                    .children(ctx.spans(&patch.trailing)),
+            );
+        }
         if show_branch_badges {
             row = row.child(end_accessories);
         }
+        let tooltip = crate::view::branch_sidebar::branch_sidebar_branch_tooltip(
+            full_name_for_tooltip.as_ref(),
+            is_upstream,
+        );
+        let tooltip = ctx
+            .with_extension_tooltip(
+                Some(tooltip),
+                patch.as_ref().and_then(|patch| patch.tooltip.as_ref()),
+            )
+            .unwrap_or_default();
 
         row = row
             .on_activate(
@@ -362,13 +386,7 @@ impl SidebarPaneView {
                     );
                 }),
             )
-            .gitcomet_tooltip(
-                theme,
-                crate::view::branch_sidebar::branch_sidebar_branch_tooltip(
-                    full_name_for_tooltip.as_ref(),
-                    is_upstream,
-                ),
-            );
+            .gitcomet_tooltip(theme, tooltip);
 
         row.into_any_element()
     }

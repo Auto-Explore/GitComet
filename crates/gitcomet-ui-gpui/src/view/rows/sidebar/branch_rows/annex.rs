@@ -184,11 +184,14 @@ impl SidebarPaneView {
             ctx.icon_primary
         };
         let uuid_for_menu = uuid.to_string();
-        div()
+        let patch = ctx.patch_for(gitcomet_extension_api::BuiltinRowKey::Annex(
+            uuid.to_string(),
+        ));
+        let row = div()
             .id(("annex_repository", ix))
             .debug_selector(move || format!("annex_repository_{ix}"))
             .relative()
-            .h(ctx.row_height())
+            .h(ctx.item_height(patch))
             .w_full()
             .flex()
             .items_center()
@@ -239,7 +242,12 @@ impl SidebarPaneView {
                         cx,
                     );
                 }),
-            )
+            );
+        let row = row.when_some(
+            ctx.with_extension_tooltip(None, patch.and_then(|patch| patch.tooltip.as_ref())),
+            |row, tooltip| row.gitcomet_tooltip(theme, tooltip),
+        );
+        ctx.decorate_item_row(row, patch, format!("annex_detail_{ix}"))
             .into_any_element()
     }
 }

@@ -1,7 +1,8 @@
 //! Revisioned rows and file sets for the repository sidebar.
 use crate::{HostedAction, RepositoryViewContext, RowMark, SlotSignal};
+use gitcomet_core::domain::CommitId;
 use gitcomet_ui_kit::gpui::{App, SharedString};
-use std::{path::PathBuf, rc::Rc, sync::Arc, time::SystemTime};
+use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::Arc, time::SystemTime};
 
 /// A theme colour for contributed text and icons, so rows follow the theme.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
@@ -303,5 +304,178 @@ impl SidebarFileSet {
             )
             .with_icon("icons/file.svg")
         })
+    }
+}
+
+/// A built-in row other than a branch, by what it shows.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum BuiltinRowKey {
+    Worktree(PathBuf),
+    Stash(CommitId),
+    Tag(String),
+    Submodule(PathBuf),
+    /// A git-annex repository, by its UUID.
+    Annex(String),
+}
+
+/// A branch row, by the branch it shows.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum BranchRowKey {
+    Local(String),
+    Remote { remote: String, branch: String },
+}
+
+/// What an extension adds to a built-in row. Trailing spans follow the
+/// row's own content on its first line; a detail line goes under it (after
+/// the row's own second line on a worktree) and makes a one-line row two
+/// lines tall.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct SidebarRowPatch {
+    pub trailing: Vec<SidebarSpan>,
+    pub detail: Option<SidebarLine>,
+    pub tooltip: Option<SharedString>,
+}
+
+impl SidebarRowPatch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_trailing(mut self, span: SidebarSpan) -> Self {
+        self.trailing.push(span);
+        self
+    }
+
+    pub fn with_detail(mut self, detail: SidebarLine) -> Self {
+        self.detail = Some(detail);
+        self
+    }
+
+    pub fn with_tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+}
+
+#[derive(Clone)]
+#[non_exhaustive]
+pub enum SidebarRowOverride {
+    Hide,
+    /// The row is drawn as this one, in the built-in row's place; its own
+    /// click, double click and menu are gone.
+    Replace(Box<SidebarRow>),
+    Decorate(SidebarRowPatch),
+}
+
+/// What an extension adds to a branch row: spans after the name, which
+/// truncates first, and a tooltip. Branch rows stay one line, since they
+/// stick to the top of the sidebar.
+#[derive(Clone, Debug, Default, PartialEq)]
+#[non_exhaustive]
+pub struct BranchRowPatch {
+    pub trailing: Vec<SidebarSpan>,
+    pub tooltip: Option<SharedString>,
+}
+
+impl BranchRowPatch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_trailing(mut self, span: SidebarSpan) -> Self {
+        self.trailing.push(span);
+        self
+    }
+
+    pub fn with_tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+}
+
+#[derive(Clone)]
+#[non_exhaustive]
+pub enum BranchRowOverride {
+    Hide,
+    /// One line in the branch's place: it keeps the branch's pins and sticky
+    /// position, but its checkout, drag, focus eye and branch menu are gone.
+    Replace(Box<SidebarLineRow>),
+    Decorate(BranchRowPatch),
+}
+
+#[derive(Clone)]
+#[non_exhaustive]
+pub enum SectionOverride {
+    Hide,
+    /// These rows in the built-in section's place; their placement is
+    /// ignored.
+    Replace(SidebarSectionRows),
+}
+
+/// One decorator's changes to the built-in sidebar for one repository.
+/// Where two decorators touch the same row, the later registration wins.
+#[derive(Clone, Default)]
+#[non_exhaustive]
+pub struct SidebarOverrides {
+    pub rows: HashMap<BuiltinRowKey, SidebarRowOverride>,
+    pub branches: HashMap<BranchRowKey, BranchRowOverride>,
+    pub sections: HashMap<BuiltinSection, SectionOverride>,
+}
+
+impl SidebarOverrides {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_row(mut self, key: BuiltinRowKey, change: SidebarRowOverride) -> Self {
+        self.rows.insert(key, change);
+        self
+    }
+
+    pub fn with_branch(mut self, key: BranchRowKey, change: BranchRowOverride) -> Self {
+        self.branches.insert(key, change);
+        self
+    }
+
+    pub fn with_section(mut self, section: BuiltinSection, change: SectionOverride) -> Self {
+        self.sections.insert(section, change);
+        self
+    }
+
+    /// Adds `other`'s changes over this one's.
+    pub fn extend(&mut self, other: SidebarOverrides) {
+        self.rows.extend(other.rows);
+        self.branches.extend(other.branches);
+        self.sections.extend(other.sections);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty() && self.branches.is_empty() && self.sections.is_empty()
+    }
+}
+
+pub type SidebarOverridesProvider = Rc<dyn Fn(&RepositoryViewContext, &App) -> SidebarOverrides>;
+
+/// Hides, replaces or decorates built-in rows and sections. Invoked when its
+/// revision or the repository lifetime changes; the host keeps the result.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct SidebarDecorator {
+    pub signal: SlotSignal,
+    pub overrides: SidebarOverridesProvider,
+}
+
+impl SidebarDecorator {
+    pub fn new(
+        signal: SlotSignal,
+        overrides: impl Fn(&RepositoryViewContext, &App) -> SidebarOverrides + 'static,
+    ) -> Self {
+        Self {
+            signal,
+            overrides: Rc::new(overrides),
+        }
     }
 }

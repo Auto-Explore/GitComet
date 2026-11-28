@@ -2089,7 +2089,7 @@ impl SidebarPaneView {
             line: f32::from(window.pixel_snap(sidebar_list_row_height(theme, ui_scale_percent))),
             detail: f32::from(window.pixel_snap(sidebar_detail_line_height(ui_scale_percent))),
         };
-        let tops = self.sidebar_row_tops(&presentation.rows, metrics);
+        let tops = self.sidebar_row_tops(&presentation, metrics);
         let list = variable_height_list(
             "branch_sidebar",
             tops.offsets(),

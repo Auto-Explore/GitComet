@@ -67,6 +67,8 @@ pub(in crate::view) struct SidebarRowContext {
     /// One clock read per frame, for the rows' relative times.
     pub(in crate::view) now: std::time::SystemTime,
     timezone: date_time::Timezone,
+    /// Extensions' changes to built-in rows, looked up for visible rows only.
+    overrides: Option<std::rc::Rc<gitcomet_extension_api::SidebarOverrides>>,
 }
 
 /// What a row's eye shows.
@@ -139,6 +141,7 @@ impl SidebarRowContext {
             },
             now: std::time::SystemTime::now(),
             timezone: this.timezone,
+            overrides: this.sidebar_overrides(),
         }
     }
 
@@ -313,6 +316,159 @@ impl SidebarRowContext {
     /// The icon slot for an icon path an extension names at runtime.
     pub(in crate::view) fn named_icon_slot(&self, path: SharedString) -> gpui::Div {
         self.tinted_icon_slot(path, self.icon_primary)
+    }
+
+    /// An extension's change to a built-in row other than a branch.
+    pub(in crate::view) fn row_change(
+        &self,
+        row: &BranchSidebarRow,
+    ) -> Option<&gitcomet_extension_api::SidebarRowOverride> {
+        let key = crate::view::sidebar_presentation::builtin_row_key(row)?;
+        self.overrides.as_deref()?.rows.get(&key)
+    }
+
+    pub(in crate::view) fn branch_change(
+        &self,
+        target: &BranchMenuTarget,
+    ) -> Option<&gitcomet_extension_api::BranchRowOverride> {
+        let key = crate::view::sidebar_presentation::branch_row_key(target);
+        self.overrides.as_deref()?.branches.get(&key)
+    }
+
+    pub(in crate::view) fn branch_patch(
+        &self,
+        target: &BranchMenuTarget,
+    ) -> Option<&gitcomet_extension_api::BranchRowPatch> {
+        match self.branch_change(target)? {
+            gitcomet_extension_api::BranchRowOverride::Decorate(patch) => Some(patch),
+            _ => None,
+        }
+    }
+
+    /// A one-line item row's height: a line, plus one when an extension adds
+    /// a detail line under it.
+    pub(in crate::view) fn item_height(
+        &self,
+        patch: Option<&gitcomet_extension_api::SidebarRowPatch>,
+    ) -> Pixels {
+        if patch.is_some_and(|patch| patch.detail.is_some()) {
+            self.row_height() + sidebar_detail_line_height(self.ui_scale_percent)
+        } else {
+            self.row_height()
+        }
+    }
+
+    /// A line of secondary detail spans, sized to the row's detail line.
+    pub(in crate::view) fn detail_line(
+        &self,
+        spans: &[gitcomet_extension_api::SidebarSpan],
+        selector: String,
+    ) -> gpui::Div {
+        let height = sidebar_detail_line_height(self.ui_scale_percent);
+        div()
+            .debug_selector(move || selector.clone())
+            .h(height)
+            .line_height(height)
+            .text_size(self.theme.ui_text(12.0))
+            .text_color(self.theme.colors.foreground.secondary)
+            .flex()
+            .items_center()
+            .gap(self.gap())
+            .min_w(px(0.0))
+            .overflow_hidden()
+            .children(self.spans(spans))
+    }
+
+    /// Adds an extension's decoration to a one-line item row: its spans end
+    /// the row's line, and its detail line wraps under the label as a second
+    /// line, so the row's hover and clicks cover both.
+    pub(in crate::view) fn decorate_item_row(
+        &self,
+        row: gpui::Stateful<gpui::Div>,
+        patch: Option<&gitcomet_extension_api::SidebarRowPatch>,
+        selector: String,
+    ) -> gpui::Stateful<gpui::Div> {
+        let Some(patch) = patch else {
+            return row;
+        };
+        let row = row.children(self.spans(&patch.trailing));
+        match &patch.detail {
+            Some(detail) => row.flex_wrap().content_center().gap_y(px(0.0)).child(
+                self.detail_line(&detail.spans, selector)
+                    .w_full()
+                    .pl(self.px(BRANCH_TREE_ICON_SLOT_PX + BRANCH_TREE_GAP_PX)),
+            ),
+            None => row,
+        }
+    }
+
+    /// A row's tooltip with an extension's line after its own, so either
+    /// alone or both read as one tooltip on every row kind.
+    pub(in crate::view) fn with_extension_tooltip(
+        &self,
+        own: Option<SharedString>,
+        extension: Option<&SharedString>,
+    ) -> Option<SharedString> {
+        match (own, extension) {
+            (Some(own), Some(extension)) => Some(format!("{own}\n{extension}").into()),
+            (own, extension) => own.or_else(|| extension.cloned()),
+        }
+    }
+
+    /// The decoration an extension adds to the built-in row with `key`.
+    pub(in crate::view) fn patch_for(
+        &self,
+        key: gitcomet_extension_api::BuiltinRowKey,
+    ) -> Option<&gitcomet_extension_api::SidebarRowPatch> {
+        match self.overrides.as_deref()?.rows.get(&key)? {
+            gitcomet_extension_api::SidebarRowOverride::Decorate(patch) => Some(patch),
+            _ => None,
+        }
+    }
+
+    /// Spans laid out left to right; text truncates before icons, marks and
+    /// times do.
+    pub(in crate::view) fn spans(
+        &self,
+        spans: &[gitcomet_extension_api::SidebarSpan],
+    ) -> Vec<AnyElement> {
+        let ctx = self;
+        let theme = ctx.theme;
+        spans
+            .iter()
+            .map(|span| match span {
+                gitcomet_extension_api::SidebarSpan::Text { text, tone } => div()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_color(tone_color(theme, *tone))
+                    .child(text.clone())
+                    .into_any_element(),
+                gitcomet_extension_api::SidebarSpan::Icon { path, tone } => ctx
+                    .tinted_icon_slot(path.clone(), tone_color(theme, *tone))
+                    .into_any_element(),
+                gitcomet_extension_api::SidebarSpan::Mark(mark) => div()
+                    .flex_none()
+                    .child(crate::view::hosted::row_mark(
+                        mark,
+                        ui_scale::UiScale::from_percent(ctx.ui_scale_percent)
+                            .with_appearance(theme.metrics),
+                    ))
+                    .into_any_element(),
+                gitcomet_extension_api::SidebarSpan::Time(at) => {
+                    let secs = at
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |since| since.as_secs() as i64);
+                    div()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .child(date_time::format_relative_time(secs, ctx.now))
+                        .into_any_element()
+                }
+                _ => div().into_any_element(),
+            })
+            .collect()
     }
 
     pub(in crate::view) fn tinted_icon_slot(
@@ -557,6 +713,29 @@ impl SidebarPaneView {
         slot: SidebarRowSlot,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
+        // An extension's replacement takes the row's place and key.
+        let replacement = match &row {
+            BranchSidebarRow::Branch { target, .. } => match ctx.branch_change(target) {
+                Some(gitcomet_extension_api::BranchRowOverride::Replace(line)) => {
+                    Some(gitcomet_extension_api::SidebarRow::from((**line).clone()))
+                }
+                _ => None,
+            },
+            _ => match ctx.row_change(&row) {
+                Some(gitcomet_extension_api::SidebarRowOverride::Replace(replacement)) => {
+                    Some((**replacement).clone())
+                }
+                _ => None,
+            },
+        };
+        if let Some(replacement) = replacement {
+            return Self::extension_row(
+                ctx,
+                format!("sidebar_replaced_{}", slot.ix),
+                &replacement,
+                cx,
+            );
+        }
         match row {
             BranchSidebarRow::ContributionHeader {
                 section,
@@ -749,5 +928,17 @@ impl SidebarPaneView {
                 cx,
             ),
         }
+    }
+}
+
+fn tone_color(theme: AppTheme, tone: gitcomet_extension_api::SidebarTone) -> gpui::Rgba {
+    match tone {
+        gitcomet_extension_api::SidebarTone::Secondary => theme.colors.foreground.secondary,
+        gitcomet_extension_api::SidebarTone::Muted => theme.colors.foreground.disabled,
+        gitcomet_extension_api::SidebarTone::Accent => theme.colors.accent.foreground,
+        gitcomet_extension_api::SidebarTone::Success => theme.colors.status.success.foreground,
+        gitcomet_extension_api::SidebarTone::Warning => theme.colors.status.warning.foreground,
+        gitcomet_extension_api::SidebarTone::Danger => theme.colors.status.danger.foreground,
+        _ => theme.colors.foreground.primary,
     }
 }

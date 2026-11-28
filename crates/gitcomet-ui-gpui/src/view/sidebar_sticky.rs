@@ -52,13 +52,13 @@ pub(in crate::view) struct RowTops {
 }
 
 impl RowTops {
-    pub(super) fn new(rows: &[BranchSidebarRow], metrics: RowMetrics) -> Self {
-        let mut tops = Vec::with_capacity(rows.len() + 1);
+    pub(super) fn new(heights: &[RowHeight], metrics: RowMetrics) -> Self {
+        let mut tops = Vec::with_capacity(heights.len() + 1);
         // Summed in f64 so a long list does not drift from its rows.
         let mut top = 0.0_f64;
         tops.push(px(0.0));
-        for row in rows {
-            top += f64::from(metrics.height(row.height()));
+        for height in heights {
+            top += f64::from(metrics.height(*height));
             tops.push(px(top as f32));
         }
         Self {
@@ -559,8 +559,9 @@ mod tests {
             },
             BranchSidebarRow::SectionSpacer,
         ];
+        let heights: Vec<_> = rows.iter().map(BranchSidebarRow::height).collect();
         let tops = RowTops::new(
-            &rows,
+            &heights,
             RowMetrics {
                 line: 24.0,
                 detail: 16.0,

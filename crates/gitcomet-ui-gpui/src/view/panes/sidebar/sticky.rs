@@ -14,6 +14,7 @@ pub(super) struct SelectionCache {
 
 pub(super) struct StickyContext {
     rows: Rc<[BranchSidebarRow]>,
+    heights: Rc<[branch_sidebar::RowHeight]>,
     head: Option<String>,
     selected: Option<BranchMenuTarget>,
     selected_pin_key: Option<SharedString>,
@@ -51,7 +52,7 @@ impl StickyContext {
         {
             return Some(tops.clone());
         }
-        let tops = RowTops::new(&self.rows, metrics);
+        let tops = RowTops::new(&self.heights, metrics);
         *cache = Some((metrics, tops.clone()));
         Some(tops)
     }
@@ -391,8 +392,7 @@ impl SidebarPaneView {
         eligible_rows.sort_unstable();
         eligible_rows.dedup();
         // Stuck rows are drawn one line tall and stack line by line.
-        eligible_rows
-            .retain(|ix| presentation.rows[*ix].height() == branch_sidebar::RowHeight::Line);
+        eligible_rows.retain(|ix| presentation.heights[*ix] == branch_sidebar::RowHeight::Line);
         let anchor = self.sticky_context.as_ref().and_then(|old| {
             if old.anchor.is_some() || Rc::ptr_eq(&old.rows, &presentation.rows) {
                 return old.anchor.clone();
@@ -402,6 +402,7 @@ impl SidebarPaneView {
         let metrics = self.sticky_context.as_ref().and_then(|old| old.metrics);
         let next = StickyContext {
             rows: Rc::clone(&presentation.rows),
+            heights: Rc::clone(&presentation.heights),
             head,
             selected,
             selected_pin_key: self.selected_branch_pin_key.clone(),
@@ -519,17 +520,17 @@ impl SidebarPaneView {
     /// when it holds these rows. A metrics change re-anchors the scroll.
     pub(super) fn sidebar_row_tops(
         &mut self,
-        rows: &Rc<[BranchSidebarRow]>,
+        presentation: &SidebarPresentation,
         metrics: RowMetrics,
     ) -> RowTops {
         match &mut self.sticky_context {
-            Some(context) if Rc::ptr_eq(&context.rows, rows) => {
+            Some(context) if Rc::ptr_eq(&context.rows, &presentation.rows) => {
                 context.set_metrics(metrics, &self.branches_scroll);
                 context
                     .tops()
-                    .unwrap_or_else(|| RowTops::new(rows, metrics))
+                    .unwrap_or_else(|| RowTops::new(&presentation.heights, metrics))
             }
-            _ => RowTops::new(rows, metrics),
+            _ => RowTops::new(&presentation.heights, metrics),
         }
     }
 
