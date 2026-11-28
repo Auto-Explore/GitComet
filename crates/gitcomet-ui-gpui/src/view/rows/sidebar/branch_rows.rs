@@ -43,8 +43,8 @@ pub(in crate::view) struct SidebarRowContext {
     repo_id: RepoId,
     /// The list's surface, before a row's pinned override.
     surface: SidebarRowSurface,
-    theme: AppTheme,
-    ui_scale_percent: u32,
+    pub(in crate::view) theme: AppTheme,
+    pub(in crate::view) ui_scale_percent: u32,
     scale: ui_scale::UiScale,
     is_collapsed_popover: bool,
     header_activation: controls::ControlActivation,
@@ -65,7 +65,7 @@ pub(in crate::view) struct SidebarRowContext {
     focus_eyes: bool,
     content_inset: f32,
     /// One clock read per frame, for the rows' relative times.
-    now: std::time::SystemTime,
+    pub(in crate::view) now: std::time::SystemTime,
 }
 
 /// What a row's eye shows.
@@ -310,12 +310,20 @@ impl SidebarRowContext {
 
     /// The icon slot for an icon path an extension names at runtime.
     pub(in crate::view) fn named_icon_slot(&self, path: SharedString) -> gpui::Div {
+        self.tinted_icon_slot(path, self.icon_primary)
+    }
+
+    pub(in crate::view) fn tinted_icon_slot(
+        &self,
+        path: SharedString,
+        color: gpui::Rgba,
+    ) -> gpui::Div {
         // `svg()` is a mask in the text colour; without one it paints nothing.
         self.icon_slot(
             gpui::svg()
                 .path(path)
                 .size(self.px(BRANCH_TREE_ICON_PX))
-                .text_color(self.icon_primary),
+                .text_color(color),
         )
     }
 
@@ -552,8 +560,8 @@ impl SidebarPaneView {
                 section,
                 title,
                 collapsed,
-                ..
-            } => this.contributed_header(ctx, section, title, collapsed, cx),
+                collapse_key,
+            } => this.contributed_header(ctx, section, title, collapsed, collapse_key, cx),
             BranchSidebarRow::ContributionItem { section, row, .. } => {
                 this.contributed_row(ctx, section, row, cx)
             }

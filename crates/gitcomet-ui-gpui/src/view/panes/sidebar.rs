@@ -1390,15 +1390,10 @@ impl SidebarPaneView {
             self.branch_search_options,
             self.collapsed_popover_section
                 .and_then(|section| section.storage_key()),
+            self.contributions
+                .as_ref()
+                .map(contributions::SidebarContributions::sections),
         )?;
-        let presentation = if self.collapsed_popover_section.is_none() {
-            match &mut self.contributions {
-                Some(contributions) => contributions.project(presentation),
-                None => presentation,
-            }
-        } else {
-            presentation
-        };
         self.update_sticky_context(&presentation);
         Some(presentation)
     }
@@ -1682,6 +1677,9 @@ impl SidebarPaneView {
             &self.branch_filter_query,
             self.branch_search_options,
             section.storage_key(),
+            self.contributions
+                .as_ref()
+                .map(contributions::SidebarContributions::sections),
         )
     }
 

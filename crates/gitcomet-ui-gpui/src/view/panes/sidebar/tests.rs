@@ -454,6 +454,7 @@ fn filter_rows(query: &str, section: CollapsedSidebarSection) -> Vec<BranchSideb
         query,
         Default::default(),
         section.storage_key(),
+        None,
     )
     .unwrap()
     .rows

@@ -1,19 +1,22 @@
 use super::*;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::view::rows::sidebar::branch_rows::SidebarRowContext;
+use crate::view::sidebar_presentation::ContributedSections;
 use gitcomet_extension_api::{
-    RepositoryHandle, RepositoryViewContext, SidebarProvider, SidebarSectionRows,
+    RepositoryHandle, RepositoryViewContext, SidebarProvider, SidebarSectionRows, SidebarSpan,
+    SidebarTone,
 };
-use std::rc::Rc;
 
 pub(super) struct SidebarContributions {
     providers: Vec<(gitcomet_extension_api::ContributionId, SidebarProvider)>,
     revisions: Vec<u64>,
     repository: Option<(RepoId, u64)>,
     sections: Vec<SidebarSectionRows>,
-    collapsed: FxHashSet<SharedString>,
-    projection: Option<(Rc<[BranchSidebarRow]>, SidebarPresentation)>,
+    /// Bumped on every rebuild of `sections`; the presentation splices them
+    /// into the sidebar again only when it moves.
+    revision: u64,
 }
+
 impl SidebarContributions {
     pub(super) fn new(cx: &App) -> Option<Self> {
         let registry = crate::view::extension_host::registry(cx)?;
@@ -25,63 +28,15 @@ impl SidebarContributions {
             revisions: Vec::new(),
             repository: None,
             sections: Vec::new(),
-            collapsed: Default::default(),
-            projection: None,
+            revision: 0,
         })
     }
 
-    pub(super) fn project(&mut self, mut base: SidebarPresentation) -> SidebarPresentation {
-        if let Some((rows, cached)) = &self.projection
-            && Rc::ptr_eq(rows, &base.rows)
-            && Rc::ptr_eq(&cached.search, &base.search)
-        {
-            return cached.clone();
+    pub(super) fn sections(&self) -> ContributedSections<'_> {
+        ContributedSections {
+            revision: self.revision,
+            sections: &self.sections,
         }
-        let source = base.rows.clone();
-        let mut rows = base.rows.to_vec();
-        for (section, data) in self.sections.iter().enumerate() {
-            let collapsed = self.collapsed.contains(&data.id);
-            let items: Vec<_> = data
-                .rows
-                .iter()
-                .enumerate()
-                .filter(|(_, row)| base.search.matches_ref(&row.label))
-                .collect();
-            if items.is_empty() {
-                continue;
-            }
-            rows.push(BranchSidebarRow::ContributionHeader {
-                section,
-                title: data.title.clone(),
-                collapsed,
-                collapse_key: data.id.clone(),
-            });
-            if !collapsed {
-                rows.extend(items.into_iter().map(|(row, data)| {
-                    BranchSidebarRow::ContributionItem {
-                        section,
-                        row,
-                        label: data.label.clone(),
-                        key: format!("{}/{}", self.sections[section].id, data.id).into(),
-                    }
-                }));
-            }
-        }
-        // The built-in rows keep the keys the presentation gave them.
-        let mut row_keys = base.row_keys.to_vec();
-        row_keys.extend(
-            rows[source.len()..]
-                .iter()
-                .map(crate::view::sidebar_sticky::row_key),
-        );
-        base.rows = rows.into();
-        base.row_keys = row_keys.into();
-        base.structure = Rc::new(crate::view::sidebar_sticky::SidebarStructure::with_pins(
-            &base.rows,
-            base.pins.len(),
-        ));
-        self.projection = Some((source, base.clone()));
-        base
     }
 }
 
@@ -112,7 +67,7 @@ impl SidebarPaneView {
             .map(|(_, provider)| provider.signal.revision())
             .collect();
         providers.sections.clear();
-        providers.projection = None;
+        providers.revision += 1;
         let Some(repo) = repo else {
             return;
         };
@@ -150,6 +105,7 @@ impl SidebarPaneView {
         section: usize,
         title: SharedString,
         collapsed: bool,
+        collapse_key: SharedString,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         div()
@@ -174,20 +130,12 @@ impl SidebarPaneView {
                 false,
                 controls::ControlActivation::Action,
                 cx.listener(move |view, _, _, cx| {
-                    if let Some(providers) = &mut view.contributions
-                        && let Some(data) = providers.sections.get(section)
-                    {
-                        let key = data.id.clone();
-                        if !providers.collapsed.remove(&key) {
-                            providers.collapsed.insert(key);
-                        }
-                        providers.projection = None;
-                        cx.notify();
-                    }
+                    view.toggle_active_repo_collapse_key(collapse_key.clone(), cx);
                 }),
             )
             .into_any_element()
     }
+
     pub(in crate::view) fn contributed_row(
         &self,
         ctx: &SidebarRowContext,
@@ -203,38 +151,142 @@ impl SidebarPaneView {
         else {
             return div().into_any_element();
         };
-        let action = data.action.clone();
+        let theme = AppTheme::current(cx);
+        let line = &data.line;
+        let action = line.action.clone();
+        let secondary = line.secondary_action.clone();
         let id = format!("sidebar_contribution_{section}_{row}");
         let selector = id.clone();
-        div()
-            .id(SharedString::from(id))
-            .debug_selector(move || selector.clone())
-            .h(ctx.row_height())
-            .pl(ctx.leaf_indent_px())
-            .pr(ctx.trailing_pad())
+        let label_line = div()
             .flex()
             .items_center()
             .gap(ctx.gap())
-            .text_size(AppTheme::current(cx).ui_text(14.0))
-            .when_some(data.icon.clone(), |row, icon| {
-                row.child(ctx.named_icon_slot(icon))
-            })
-            .child(div().flex_1().overflow_hidden().child(data.label.clone()))
-            .when_some(data.mark.clone(), |row, mark| {
+            .min_w(px(0.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(line.label.clone()),
+            )
+            .when_some(line.mark.clone(), |row, mark| {
                 row.child(crate::view::hosted::row_mark(
                     &mark,
                     ui_scale::UiScale::current(cx),
                 ))
             })
+            .children(sidebar_spans(ctx, &line.trailing));
+        let detail = data.detail.as_ref().map(|detail| {
+            div()
+                .debug_selector(move || format!("sidebar_contribution_detail_{section}_{row}"))
+                .h(sidebar_detail_line_height(ctx.ui_scale_percent))
+                .line_height(sidebar_detail_line_height(ctx.ui_scale_percent))
+                .text_size(theme.ui_text(12.0))
+                .text_color(theme.colors.foreground.secondary)
+                .flex()
+                .items_center()
+                .gap(ctx.gap())
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .children(sidebar_spans(ctx, &detail.spans))
+        });
+        div()
+            .id(SharedString::from(id))
+            .debug_selector(move || selector.clone())
+            .size_full()
+            .pl(ctx.leaf_indent_px())
+            .pr(ctx.trailing_pad())
+            .flex()
+            .items_center()
+            .gap(ctx.gap())
+            .text_size(theme.ui_text(14.0))
+            .when_some(line.icon.clone(), |row, icon| {
+                row.child(ctx.named_icon_slot(icon))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .child(label_line)
+                    .children(detail),
+            )
+            .when_some(line.tooltip.clone(), |row, tooltip| {
+                row.gitcomet_tooltip(theme, tooltip)
+            })
             .control_interaction(
-                controls::InteractionStyle::new(AppTheme::current(cx)),
+                controls::InteractionStyle::new(theme),
                 controls::InteractionState::default(),
             )
             .on_activate(
                 false,
-                controls::ControlActivation::Action,
-                move |_, _, cx| action.invoke(cx),
+                controls::ControlActivation::Composite,
+                move |event: &ClickEvent, _, cx| {
+                    if !event.standard_click() {
+                        return;
+                    }
+                    match (&secondary, event.click_count()) {
+                        (Some(secondary), count) if count >= 2 => secondary.invoke(cx),
+                        _ => action.invoke(cx),
+                    }
+                },
             )
             .into_any_element()
+    }
+}
+
+/// Spans laid out left to right; text truncates before icons, marks and
+/// times do.
+fn sidebar_spans(ctx: &SidebarRowContext, spans: &[SidebarSpan]) -> Vec<AnyElement> {
+    let theme = ctx.theme;
+    spans
+        .iter()
+        .map(|span| match span {
+            SidebarSpan::Text { text, tone } => div()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_color(tone_color(theme, *tone))
+                .child(text.clone())
+                .into_any_element(),
+            SidebarSpan::Icon { path, tone } => ctx
+                .tinted_icon_slot(path.clone(), tone_color(theme, *tone))
+                .into_any_element(),
+            SidebarSpan::Mark(mark) => div()
+                .flex_none()
+                .child(crate::view::hosted::row_mark(
+                    mark,
+                    ui_scale::UiScale::from_percent(ctx.ui_scale_percent)
+                        .with_appearance(theme.metrics),
+                ))
+                .into_any_element(),
+            SidebarSpan::Time(at) => {
+                let secs = at
+                    .duration_since(std::time::UNIX_EPOCH)
+                    .map_or(0, |since| since.as_secs() as i64);
+                div()
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .child(date_time::format_relative_time(secs, ctx.now))
+                    .into_any_element()
+            }
+            _ => div().into_any_element(),
+        })
+        .collect()
+}
+
+fn tone_color(theme: AppTheme, tone: SidebarTone) -> gpui::Rgba {
+    match tone {
+        SidebarTone::Secondary => theme.colors.foreground.secondary,
+        SidebarTone::Muted => theme.colors.foreground.disabled,
+        SidebarTone::Accent => theme.colors.accent.foreground,
+        SidebarTone::Success => theme.colors.status.success.foreground,
+        SidebarTone::Warning => theme.colors.status.warning.foreground,
+        SidebarTone::Danger => theme.colors.status.danger.foreground,
+        _ => theme.colors.foreground.primary,
     }
 }

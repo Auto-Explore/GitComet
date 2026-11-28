@@ -7,6 +7,7 @@ use super::caches::{
 use super::sidebar_search::SidebarSearch;
 use super::*;
 use gitcomet_core::text_search::TextSearchOptions;
+use gitcomet_extension_api::{BuiltinSection, SidebarPlacement, SidebarSectionRows};
 use gitcomet_state::model::SidebarDataRequest;
 use rustc_hash::{FxHashMap, FxHasher};
 use std::collections::{BTreeMap, BTreeSet};
@@ -72,6 +73,21 @@ pub(in crate::view) struct SidebarPresentationCache {
     // Pin/collapse mutations explicitly invalidate this view-owned cache.
     // Comparing entire pin sets here would make every scroll frame O(pins).
     projection: Option<SidebarProjection>,
+    contributed: Option<ContributedSplice>,
+}
+
+/// Extension sections for the active repository. `revision` changes with
+/// every rebuild of `sections`, so a spliced tree is reused until then.
+#[derive(Clone, Copy)]
+pub(in crate::view) struct ContributedSections<'a> {
+    pub(in crate::view) revision: u64,
+    pub(in crate::view) sections: &'a [SidebarSectionRows],
+}
+
+struct ContributedSplice {
+    tree: Rc<[BranchSidebarRow]>,
+    revision: u64,
+    rows: Rc<[BranchSidebarRow]>,
 }
 
 struct SidebarProjection {
@@ -235,6 +251,7 @@ pub(in crate::view) fn build_sidebar_presentation(
         branch_filter,
         TextSearchOptions::default(),
         None,
+        None,
     )
 }
 
@@ -246,6 +263,7 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
     branch_filter: &str,
     options: TextSearchOptions,
     scope: Option<&str>,
+    contributed: Option<ContributedSections<'_>>,
 ) -> Option<SidebarPresentation> {
     if !cache.search.as_ref().is_some_and(|search| {
         search.query == branch_filter.trim() && search.matcher.options() == options
@@ -283,6 +301,12 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
         repo,
         collapsed_items,
     );
+    let tree = match contributed.filter(|contributed| !contributed.sections.is_empty()) {
+        Some(contributed) => {
+            spliced_tree_cached(&mut cache.contributed, tree, contributed, collapsed_items)
+        }
+        None => tree,
+    };
     // The base tree already tracks content, including identical repo refreshes.
     // Its identity also tells us whether the unfiltered pinned rows can be reused.
     let raw_pins = cache
@@ -386,6 +410,7 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
             matches!(
                 row,
                 BranchSidebarRow::Branch { .. }
+                    | BranchSidebarRow::ContributionItem { .. }
                     | BranchSidebarRow::WorktreeItem { .. }
                     | BranchSidebarRow::SubmoduleItem { .. }
                     | BranchSidebarRow::AnnexRepositoryItem { .. }
@@ -410,6 +435,104 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
         presentation: presentation.clone(),
     });
     Some(presentation)
+}
+
+fn spliced_tree_cached(
+    cache: &mut Option<ContributedSplice>,
+    tree: Rc<[BranchSidebarRow]>,
+    contributed: ContributedSections<'_>,
+    collapsed_items: &BTreeSet<String>,
+) -> Rc<[BranchSidebarRow]> {
+    if let Some(cached) = cache
+        && Rc::ptr_eq(&cached.tree, &tree)
+        && cached.revision == contributed.revision
+    {
+        return Rc::clone(&cached.rows);
+    }
+    let rows: Rc<[BranchSidebarRow]> =
+        splice_contributed(&tree, contributed.sections, collapsed_items).into();
+    *cache = Some(ContributedSplice {
+        tree,
+        revision: contributed.revision,
+        rows: Rc::clone(&rows),
+    });
+    rows
+}
+
+/// Places each contributed section among the built-in ones, so search, the
+/// rail, spacers, keys and sticky headers treat its rows like their own.
+fn splice_contributed(
+    tree: &[BranchSidebarRow],
+    sections: &[SidebarSectionRows],
+    collapsed_items: &BTreeSet<String>,
+) -> Vec<BranchSidebarRow> {
+    let is_section_header = |row: &BranchSidebarRow| {
+        super::sidebar_sticky::header_key(row)
+            .is_some_and(|key| branch_sidebar::is_top_level_collapse_key(key))
+    };
+    let header_of = |wanted: BuiltinSection| {
+        tree.iter()
+            .position(|row| builtin_section(row) == Some(wanted))
+    };
+    // `inserts[ix]` goes before `tree[ix]`; the last entry is the end.
+    let mut inserts: Vec<Vec<BranchSidebarRow>> = vec![Vec::new(); tree.len() + 1];
+    for (section, data) in sections.iter().enumerate() {
+        if data.rows.is_empty() {
+            continue;
+        }
+        let at = match data.placement {
+            SidebarPlacement::Before(builtin) => header_of(builtin),
+            SidebarPlacement::After(builtin) => header_of(builtin).map(|header| {
+                tree[header + 1..]
+                    .iter()
+                    .position(is_section_header)
+                    .map_or(tree.len(), |next| header + 1 + next)
+            }),
+            _ => None,
+        }
+        .unwrap_or(tree.len());
+        let collapsed = branch_sidebar::is_collapsed(collapsed_items, &data.id);
+        let rows = &mut inserts[at];
+        rows.push(BranchSidebarRow::ContributionHeader {
+            section,
+            title: data.title.clone(),
+            collapsed,
+            collapse_key: data.id.clone(),
+        });
+        if !collapsed {
+            rows.extend(data.rows.iter().enumerate().map(|(row, item)| {
+                BranchSidebarRow::ContributionItem {
+                    section,
+                    row,
+                    label: item.line.label.clone(),
+                    key: format!("{}/{}", data.id, item.line.id).into(),
+                    two_line: item.detail.is_some(),
+                }
+            }));
+        }
+    }
+    let mut spliced = Vec::with_capacity(tree.len() + inserts.iter().map(Vec::len).sum::<usize>());
+    for (row, before) in tree.iter().zip(&mut inserts) {
+        spliced.append(before);
+        spliced.push(row.clone());
+    }
+    spliced.append(inserts.last_mut().expect("one more insert slot than rows"));
+    spliced
+}
+
+fn builtin_section(row: &BranchSidebarRow) -> Option<BuiltinSection> {
+    Some(match row {
+        BranchSidebarRow::SectionHeader { section, .. } => match section {
+            branch_sidebar::BranchSection::Local => BuiltinSection::LocalBranches,
+            branch_sidebar::BranchSection::Remote => BuiltinSection::RemoteBranches,
+        },
+        BranchSidebarRow::WorktreesHeader { .. } => BuiltinSection::Worktrees,
+        BranchSidebarRow::SubmodulesHeader { .. } => BuiltinSection::Submodules,
+        BranchSidebarRow::AnnexHeader { .. } => BuiltinSection::Annex,
+        BranchSidebarRow::StashHeader { .. } => BuiltinSection::Stashes,
+        BranchSidebarRow::TagsHeader { .. } => BuiltinSection::Tags,
+        _ => return None,
+    })
 }
 
 fn branch_sidebar_rows_cached(

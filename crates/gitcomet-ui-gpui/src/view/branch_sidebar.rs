@@ -281,6 +281,7 @@ pub(super) enum BranchSidebarRow {
         row: usize,
         label: SharedString,
         key: SharedString,
+        two_line: bool,
     },
     SectionHeader {
         section: BranchSection,
@@ -414,7 +415,9 @@ impl BranchSidebarRow {
     pub(super) fn height(&self) -> RowHeight {
         match self {
             Self::EmptyCard { .. } => RowHeight::Card,
-            Self::WorktreeItem { .. } => RowHeight::TwoLine,
+            Self::WorktreeItem { .. } | Self::ContributionItem { two_line: true, .. } => {
+                RowHeight::TwoLine
+            }
             _ => RowHeight::Line,
         }
     }

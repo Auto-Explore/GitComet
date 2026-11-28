@@ -48,6 +48,7 @@ impl SidebarSearch {
         for (ix, row) in rows.iter().enumerate() {
             let (level, header) = match row {
                 BranchSidebarRow::SectionHeader { .. }
+                | BranchSidebarRow::ContributionHeader { .. }
                 | BranchSidebarRow::WorktreesHeader { .. }
                 | BranchSidebarRow::SubmodulesHeader { .. }
                 | BranchSidebarRow::AnnexHeader { .. }
@@ -81,6 +82,7 @@ impl SidebarSearch {
                     .matcher
                     .is_match(&format!("stash@{{{index}}}: {message}")),
                 BranchSidebarRow::TagItem { name, .. } => self.matcher.is_match(name),
+                BranchSidebarRow::ContributionItem { label, .. } => self.matches_ref(label),
                 BranchSidebarRow::AnnexRepositoryItem { name, .. } => self.matcher.is_match(name),
                 BranchSidebarRow::Placeholder { message, .. }
                 | BranchSidebarRow::WorktreePlaceholder { message }
