@@ -408,6 +408,7 @@ pub(super) enum BranchSidebarRow {
     TagItem {
         name: SharedString,
         target: CommitId,
+        created: Option<std::time::SystemTime>,
     },
 }
 
@@ -1008,6 +1009,7 @@ impl SortedTagRows {
                     .map(|ix| BranchSidebarRow::TagItem {
                         name: tags[ix].name.clone().into(),
                         target: tags[ix].target.clone(),
+                        created: tags[ix].created,
                     })
                     .collect();
                 self.0.insert((Arc::clone(tags), rows))

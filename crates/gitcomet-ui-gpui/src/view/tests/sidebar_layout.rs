@@ -1415,6 +1415,7 @@ fn collapsed_tags_popover_renders_tag_rows(cx: &mut gpui::TestAppContext) {
     state.repos[0].tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
         name: "v1.0".into(),
         target: CommitId("abc123".into()),
+        created: None,
     }]));
     store.replace_snapshot_for_test(Arc::new(state));
     sync_view_snapshot(cx, &view);
@@ -1867,6 +1868,7 @@ fn empty_section_card_is_one_tall_row_that_survives_partial_scroll(cx: &mut gpui
             .map(|ix| gitcomet_core::domain::Tag {
                 name: format!("v{ix:03}"),
                 target: CommitId(format!("tag-{ix:03}").into()),
+                created: None,
             })
             .collect(),
     ));

@@ -49,14 +49,17 @@ fn tag_menu_lists_delete_entries_for_commit_tags(cx: &mut gpui::TestAppContext) 
                 gitcomet_core::domain::Tag {
                     name: "release".to_string(),
                     target: commit_id.clone(),
+                    created: None,
                 },
                 gitcomet_core::domain::Tag {
                     name: "v1.0.0".to_string(),
                     target: commit_id.clone(),
+                    created: None,
                 },
                 gitcomet_core::domain::Tag {
                     name: "other".to_string(),
                     target: other_commit,
+                    created: None,
                 },
             ]));
 
@@ -160,14 +163,17 @@ fn tag_menu_with_name_is_scoped_to_that_tag(cx: &mut gpui::TestAppContext) {
                 gitcomet_core::domain::Tag {
                     name: "release".to_string(),
                     target: commit_id.clone(),
+                    created: None,
                 },
                 gitcomet_core::domain::Tag {
                     name: "v1.0.0".to_string(),
                     target: commit_id.clone(),
+                    created: None,
                 },
                 gitcomet_core::domain::Tag {
                     name: "other".to_string(),
                     target: other_commit,
+                    created: None,
                 },
             ]));
 
@@ -235,6 +241,7 @@ fn tag_menu_lists_remote_push_and_delete_entries(cx: &mut gpui::TestAppContext) 
             repo.tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
                 name: "v2.0.0".to_string(),
                 target: commit_id.clone(),
+                created: None,
             }]));
             repo.remotes = Loadable::Ready(Arc::new(vec![
                 gitcomet_core::domain::Remote {
@@ -364,10 +371,12 @@ fn combined_ref_menu_scopes_actions_to_expanded_tag(cx: &mut gpui::TestAppContex
                 gitcomet_core::domain::Tag {
                     name: "release".to_string(),
                     target: commit_id.clone(),
+                    created: None,
                 },
                 gitcomet_core::domain::Tag {
                     name: "v1.0.0".to_string(),
                     target: commit_id.clone(),
+                    created: None,
                 },
             ]));
             repo.remotes = Loadable::Ready(Arc::new(vec![
@@ -461,6 +470,7 @@ fn tag_ref_menu_requests_remote_tags_when_not_loaded(cx: &mut gpui::TestAppConte
     repo.tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
         name: "release".to_string(),
         target: commit_id.clone(),
+        created: None,
     }]));
     repo.remote_tags = Loadable::NotLoaded;
 

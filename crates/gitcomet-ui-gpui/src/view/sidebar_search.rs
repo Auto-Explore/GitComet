@@ -226,6 +226,7 @@ mod tests {
         let tag = |name: &str| BranchSidebarRow::TagItem {
             name: name.to_string().into(),
             target: gitcomet_core::domain::CommitId("t".into()),
+            created: None,
         };
         let rows = [tag("v1.2.0"), tag("nightly")];
         assert!(matches!(

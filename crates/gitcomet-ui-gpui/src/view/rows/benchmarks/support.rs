@@ -721,6 +721,7 @@ pub(crate) fn build_tags_targeting_commits(commits: &[Commit], count: usize) -> 
         tags.push(Tag {
             name: format!("v{}.{}.{}", ix / 100, (ix / 10) % 10, ix % 10),
             target,
+            created: None,
         });
     }
     tags

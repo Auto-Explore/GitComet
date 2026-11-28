@@ -428,6 +428,7 @@ fn sticky_sidebar_section_gaps_close_when_headers_stick(cx: &mut gpui::TestAppCo
             .map(|i| Tag {
                 name: format!("v{i}"),
                 target: CommitId("a".into()),
+                created: None,
             })
             .collect(),
     ));
@@ -1727,6 +1728,7 @@ fn sticky_sidebar_tag_identity_follows_the_name_and_invalidates_cached_rows() {
         repo.tags = Loadable::Ready(Arc::new(vec![Tag {
             name: name.into(),
             target: CommitId(target.into()),
+            created: None,
         }]));
         repo.tags_rev += 1;
         repo.branch_sidebar_rev += 1;

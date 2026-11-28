@@ -415,6 +415,8 @@ pub(in super::super) struct SidebarPaneView {
     sidebar_request_fingerprint: SidebarRequestFingerprint,
     pub(in super::super) active_context_menu_invoker: Option<SharedString>,
     selected_branch: Option<SelectedBranch>,
+    /// The day a tag's age falls on is read in this timezone.
+    pub(in super::super) timezone: date_time::Timezone,
     // A branch can appear in several pinned groups and as an individual pin.
     // Keep the clicked copy's stable row key; None selects the tree copy.
     selected_branch_pin_key: Option<SharedString>,
@@ -725,6 +727,7 @@ impl SidebarPaneView {
             sidebar_request_fingerprint: SidebarRequestFingerprint::default(),
             active_context_menu_invoker: None,
             selected_branch: None,
+            timezone: date_time::Timezone::default(),
             selected_branch_pin_key: None,
             file_search_options: TextSearchOptions::default(),
             file_browser_rows_cache: std::cell::RefCell::new(None),
@@ -863,6 +866,17 @@ impl SidebarPaneView {
 
     pub(in super::super) fn active_repo(&self) -> Option<&RepoState> {
         self.active_repo_index.get(&self.state)
+    }
+
+    pub(in super::super) fn set_timezone(
+        &mut self,
+        timezone: date_time::Timezone,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.timezone != timezone {
+            self.timezone = timezone;
+            cx.notify();
+        }
     }
 
     /// Read at render, not carried in the rows, so an activity time or head

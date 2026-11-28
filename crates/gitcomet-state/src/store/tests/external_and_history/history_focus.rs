@@ -407,6 +407,7 @@ fn tag_named(name: &str) -> gitcomet_core::domain::Tag {
     gitcomet_core::domain::Tag {
         name: name.to_string(),
         target: CommitId("a".repeat(40).into()),
+        created: None,
     }
 }
 

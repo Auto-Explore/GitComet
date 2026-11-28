@@ -938,6 +938,7 @@ fn tag(name: &str) -> gitcomet_core::domain::Tag {
     gitcomet_core::domain::Tag {
         name: name.into(),
         target: commit_id("eeeeeeee"),
+        created: None,
     }
 }
 

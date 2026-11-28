@@ -1804,6 +1804,7 @@ mod cache_regressions {
             .map(|row| Tag {
                 name: format!("v{row}"),
                 target: presentation.graph.projection.commit_id(row % 100).unwrap(),
+                created: None,
             })
             .collect();
         let _capture = history_perf::capture();

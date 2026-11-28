@@ -986,6 +986,7 @@ fn a_rebuild_with_the_same_tag_list_reuses_its_sorted_rows() {
         .map(|name| gitcomet_core::domain::Tag {
             name: name.into(),
             target: CommitId("a".into()),
+            created: None,
         })
         .to_vec(),
     ));
@@ -1037,6 +1038,7 @@ fn a_rebuild_with_the_same_tag_list_reuses_its_sorted_rows() {
         .map(|name| gitcomet_core::domain::Tag {
             name: name.into(),
             target: CommitId("a".into()),
+            created: None,
         })
         .to_vec(),
     ));

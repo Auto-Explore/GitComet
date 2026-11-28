@@ -66,6 +66,7 @@ pub(in crate::view) struct SidebarRowContext {
     content_inset: f32,
     /// One clock read per frame, for the rows' relative times.
     pub(in crate::view) now: std::time::SystemTime,
+    timezone: date_time::Timezone,
 }
 
 /// What a row's eye shows.
@@ -137,6 +138,7 @@ impl SidebarRowContext {
                 components::ROW_HIGHLIGHT_INSET_PX
             },
             now: std::time::SystemTime::now(),
+            timezone: this.timezone,
         }
     }
 
@@ -610,9 +612,11 @@ impl SidebarPaneView {
             BranchSidebarRow::TagPlaceholder { message } => {
                 ctx.placeholder_row("tag_placeholder", slot.ix, message)
             }
-            BranchSidebarRow::TagItem { name, target } => {
-                Self::sidebar_tag_item_row(this, ctx, slot, name, target, cx)
-            }
+            BranchSidebarRow::TagItem {
+                name,
+                target,
+                created,
+            } => Self::sidebar_tag_item_row(this, ctx, slot, name, target, created, cx),
             BranchSidebarRow::Placeholder {
                 section: _,
                 message,

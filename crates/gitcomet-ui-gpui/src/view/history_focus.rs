@@ -160,6 +160,7 @@ mod tests {
                 .map(|name| gitcomet_core::domain::Tag {
                     name: name.to_string(),
                     target: CommitId("a".repeat(40).into()),
+                    created: None,
                 })
                 .to_vec(),
         ));

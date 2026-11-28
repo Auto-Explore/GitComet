@@ -700,6 +700,9 @@ pub struct RefMetadata {
 pub struct Tag {
     pub name: String,
     pub target: CommitId,
+    /// The tagger's time for an annotated tag, the commit's for a
+    /// lightweight one; `None` when neither can be read.
+    pub created: Option<std::time::SystemTime>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

@@ -12,6 +12,7 @@ fn tag_fixture_with_focus(focus: HistoryFocusSet) -> Arc<AppState> {
     repo.tags = Loadable::Ready(Arc::new(vec![Tag {
         name: "v1.0".into(),
         target: CommitId("abc123".into()),
+        created: None,
     }]));
     repo.history_state.history_focus = focus;
     state
@@ -156,4 +157,33 @@ fn sidebar_tag_eye_focuses_the_tag(cx: &mut gpui::TestAppContext) {
         );
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
+}
+
+#[gpui::test]
+fn a_tag_row_ends_with_its_age_when_the_tag_has_a_time(cx: &mut gpui::TestAppContext) {
+    let mut state = tag_fixture();
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    if let Loadable::Ready(tags) = &mut repo.tags {
+        Arc::make_mut(tags)[0].created =
+            Some(std::time::SystemTime::now() - std::time::Duration::from_secs(5 * 86_400));
+    }
+    let (_view, _store, cx, ix, _) = render_tag_row(cx, state);
+    let row = cx
+        .debug_bounds(format!("tag_sidebar_row_{ix}").leak())
+        .unwrap();
+    let age = cx
+        .debug_bounds(format!("tag_age_{ix}").leak())
+        .expect("the tag's age");
+    assert!(age.size.width > px(0.0));
+    assert!(row.left() < age.left() && age.right() <= row.right());
+    assert!(
+        (age.center().y - row.center().y).abs() < px(1.0),
+        "on the row's one line: {age:?} in {row:?}"
+    );
+}
+
+#[gpui::test]
+fn a_tag_row_without_a_time_shows_no_age(cx: &mut gpui::TestAppContext) {
+    let (_view, _store, cx, ix, _) = render_tag_row(cx, tag_fixture());
+    assert!(cx.debug_bounds(format!("tag_age_{ix}").leak()).is_none());
 }

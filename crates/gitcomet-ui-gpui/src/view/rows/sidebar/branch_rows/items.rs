@@ -108,11 +108,18 @@ impl SidebarPaneView {
         slot: SidebarRowSlot,
         name: SharedString,
         target: CommitId,
+        created: Option<std::time::SystemTime>,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let SidebarRowSlot { ix, row_style, .. } = slot;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
+        let age = created.map(|at| {
+            let secs = at
+                .duration_since(std::time::UNIX_EPOCH)
+                .map_or(0, |since| since.as_secs() as i64);
+            date_time::format_age_or_date(secs, ctx.now, ctx.timezone)
+        });
         let context_menu_invoker: SharedString = format!("tag_menu_{}_{}", repo_id.0, name).into();
         let context_menu_active =
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
@@ -172,6 +179,17 @@ impl SidebarPaneView {
                 .render(ctx.ui_scale_percent)
                 .flex_1(),
             )
+            .when_some(age, |row, age| {
+                row.child(
+                    div()
+                        .debug_selector(move || format!("tag_age_{ix}"))
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .text_size(theme.ui_text(12.0))
+                        .text_color(theme.colors.foreground.secondary)
+                        .child(age),
+                )
+            })
             .on_activate(
                 false,
                 controls::ControlActivation::Composite,

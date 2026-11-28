@@ -2454,6 +2454,7 @@ fn commit_card_branch_badges_open_the_sidebar_branch_menu(cx: &mut gpui::TestApp
             repo.tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
                 name: "v1.0".into(),
                 target: target.clone(),
+                created: None,
             }]));
             push_test_state(this, Arc::new(state), cx);
         });

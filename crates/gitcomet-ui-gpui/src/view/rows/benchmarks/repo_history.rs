@@ -591,9 +591,14 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
                 message.len().hash(&mut h);
                 tooltip.len().hash(&mut h);
             }
-            BranchSidebarRow::TagItem { name, target } => {
+            BranchSidebarRow::TagItem {
+                name,
+                target,
+                created,
+            } => {
                 name.hash(&mut h);
                 target.hash(&mut h);
+                created.hash(&mut h);
             }
             BranchSidebarRow::SectionSpacer
             | BranchSidebarRow::EmptyCard { .. }

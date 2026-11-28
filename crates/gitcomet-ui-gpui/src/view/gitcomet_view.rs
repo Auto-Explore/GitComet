@@ -810,6 +810,7 @@ impl GitCometView {
                 cx,
             );
             pane.set_expanded_branches_visible(!restored_sidebar_collapsed, cx);
+            pane.set_timezone(timezone, cx);
             pane
         });
         let sidebar_header_subscription = cx.subscribe(
