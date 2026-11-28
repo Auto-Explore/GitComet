@@ -21,8 +21,14 @@ pub enum SidebarTone {
 #[derive(Clone, Debug, PartialEq)]
 #[non_exhaustive]
 pub enum SidebarSpan {
-    Text { text: SharedString, tone: SidebarTone },
-    Icon { path: SharedString, tone: SidebarTone },
+    Text {
+        text: SharedString,
+        tone: SidebarTone,
+    },
+    Icon {
+        path: SharedString,
+        tone: SidebarTone,
+    },
     Mark(RowMark),
     /// Shown as a relative time ("5 mins ago"), formatted on every paint so
     /// it never goes stale.
@@ -120,7 +126,8 @@ impl SidebarLineRow {
         self
     }
 
-    /// Runs on a double click.
+    /// Runs on the second click of a double click; the first click of it
+    /// has already run `action`, as on the built-in rows.
     pub fn with_secondary_action(mut self, action: HostedAction) -> Self {
         self.secondary_action = Some(action);
         self

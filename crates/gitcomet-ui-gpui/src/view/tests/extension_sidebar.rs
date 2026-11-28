@@ -133,6 +133,8 @@ fn contributed_rows_draw_two_lines_and_run_their_click_actions(cx: &mut gpui::Te
         "placed before the local branches"
     );
 
+    // A double click is a click, then a second press with a click count of
+    // two: the first runs the action, the second the secondary one.
     cx.simulate_click(two_line.center(), gpui::Modifiers::default());
     cx.run_until_parked();
     assert_eq!((clicks.get(), double_clicks.get()), (1, 0));
