@@ -354,30 +354,32 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
         pins.len(),
     ));
     let mut pin_root = String::new();
-    let row_keys = rows
-        .iter()
-        .enumerate()
-        .map(|(ix, row)| {
-            if matches!(row, BranchSidebarRow::SectionSpacer) {
+    let mut row_keys = Vec::<SharedString>::with_capacity(rows.len());
+    for (ix, row) in rows.iter().enumerate() {
+        let key = match row {
+            BranchSidebarRow::SectionSpacer => {
                 let next = rows.get(ix + 1).map(super::sidebar_sticky::row_key);
-                return format!("gap:{}", next.unwrap_or_default()).into();
+                format!("gap:{}", next.unwrap_or_default()).into()
             }
-            let key = super::sidebar_sticky::row_key(row);
-            if ix < pins.len() {
-                if matches!(
-                    row,
-                    BranchSidebarRow::Branch { depth: 0, .. }
-                        | BranchSidebarRow::GroupHeader { depth: 0, .. }
-                ) {
-                    pin_root = key.to_string();
+            _ => {
+                let key = super::sidebar_sticky::row_key(row);
+                if ix < pins.len() {
+                    if matches!(
+                        row,
+                        BranchSidebarRow::Branch { depth: 0, .. }
+                            | BranchSidebarRow::GroupHeader { depth: 0, .. }
+                    ) {
+                        pin_root = key.to_string();
+                    }
+                    format!("pin:{}:{pin_root}:{key}", pin_root.len()).into()
+                } else {
+                    format!("tree:{key}").into()
                 }
-                format!("pin:{}:{pin_root}:{key}", pin_root.len()).into()
-            } else {
-                format!("tree:{key}").into()
             }
-        })
-        .collect::<Vec<SharedString>>()
-        .into();
+        };
+        row_keys.push(key);
+    }
+    let row_keys: Rc<[SharedString]> = row_keys.into();
     let match_count = rows
         .iter()
         .filter(|row| {

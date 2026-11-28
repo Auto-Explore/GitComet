@@ -510,6 +510,7 @@ mod tests {
             head: None,
             branch: Some(branch.to_string()),
             detached: false,
+            last_activity: None,
         }
     }
 

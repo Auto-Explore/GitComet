@@ -67,12 +67,15 @@ impl SidebarContributions {
                 }));
             }
         }
+        // The built-in rows keep the keys the presentation gave them.
+        let mut row_keys = base.row_keys.to_vec();
+        row_keys.extend(
+            rows[source.len()..]
+                .iter()
+                .map(crate::view::sidebar_sticky::row_key),
+        );
         base.rows = rows.into();
-        base.row_keys = base
-            .rows
-            .iter()
-            .map(crate::view::sidebar_sticky::row_key)
-            .collect();
+        base.row_keys = row_keys.into();
         base.structure = Rc::new(crate::view::sidebar_sticky::SidebarStructure::with_pins(
             &base.rows,
             base.pins.len(),

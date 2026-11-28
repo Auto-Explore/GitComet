@@ -41,9 +41,16 @@ pub(super) enum EmptySection {
     Stashes,
 }
 
-/// Rows an empty-section card spans; the list is uniform, so the card is
-/// drawn as one slice per row.
-pub(super) const EMPTY_CARD_ROWS: u8 = 3;
+/// How tall the sidebar list draws a row; the list turns it into pixels.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum RowHeight {
+    /// One line. Only these rows may stick: the sticky layout stacks lines.
+    Line,
+    /// A line plus a smaller detail line under it.
+    TwoLine,
+    /// An empty section's card: a title, a pitch and an action.
+    Card,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum BranchSection {
@@ -282,10 +289,9 @@ pub(super) enum BranchSidebarRow {
         collapse_key: SharedString,
     },
     SectionSpacer,
-    /// One row-high slice of an empty section's card.
+    /// An empty section's card, [`RowHeight::Card`] tall.
     EmptyCard {
         section: EmptySection,
-        part: u8,
     },
     Placeholder {
         section: BranchSection,
@@ -402,6 +408,16 @@ pub(super) enum BranchSidebarRow {
         name: SharedString,
         target: CommitId,
     },
+}
+
+impl BranchSidebarRow {
+    pub(super) fn height(&self) -> RowHeight {
+        match self {
+            Self::EmptyCard { .. } => RowHeight::Card,
+            Self::WorktreeItem { .. } => RowHeight::TwoLine,
+            _ => RowHeight::Line,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -2533,5 +2549,5 @@ fn push_branch_sidebar_branch_row(
 mod tests;
 
 fn push_empty_card(rows: &mut Vec<BranchSidebarRow>, section: EmptySection) {
-    rows.extend((0..EMPTY_CARD_ROWS).map(|part| BranchSidebarRow::EmptyCard { section, part }));
+    rows.push(BranchSidebarRow::EmptyCard { section });
 }

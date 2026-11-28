@@ -4108,6 +4108,7 @@ fn branch_exists_dialog_notes_worktree_holding_the_branch(cx: &mut gpui::TestApp
         head: None,
         branch: Some("main".to_string()),
         detached: false,
+        last_activity: None,
     }];
     let (_view, cx, _repo, _store) =
         open_rename_collision_prompt(cx, "rename-collision-worktree-note", "old", worktrees);

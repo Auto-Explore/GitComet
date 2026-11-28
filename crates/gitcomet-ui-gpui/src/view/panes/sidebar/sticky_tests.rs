@@ -442,19 +442,18 @@ fn sticky_sidebar_section_gaps_close_when_headers_stick(cx: &mut gpui::TestAppCo
     });
     cx.simulate_resize(gpui::size(px(1100.0), px(1100.0)));
     test_support::redraw(cx);
-    let (rows, sections, remote, row_height) = cx.update(|_, app| {
+    let (rows, sections, remote, tops) = cx.update(|_, app| {
         pane.update(app, |pane, _| {
             let p = pane.branch_sidebar_presentation_cached().unwrap();
-            let handle = pane.branches_scroll.0.borrow();
-            let row_height = handle.last_item_size.unwrap().contents.height / p.rows.len() as f32;
             (
                 p.rows.clone(),
                 p.structure.sections.clone(),
                 p.structure.headers[branch_sidebar::remote_section_storage_key()],
-                row_height,
+                pane.sidebar_row_tops_for_test(),
             )
         })
     });
+    let row_height = px(tops.line());
     assert_eq!(sections.len(), 6);
     for section in &sections[1..] {
         assert!(matches!(rows[section - 1], BranchSidebarRow::SectionSpacer));
@@ -485,7 +484,7 @@ fn sticky_sidebar_section_gaps_close_when_headers_stick(cx: &mut gpui::TestAppCo
         let mut painted = Vec::new();
         for ix in decorated.iter().copied() {
             let bounds = cx.debug_bounds(selector(ix)).unwrap();
-            painted.push((ix, bounds, natural + row_height * ix));
+            painted.push((ix, bounds, natural + px(tops.top(ix))));
         }
         painted
     };
@@ -539,7 +538,7 @@ fn sticky_sidebar_section_gaps_close_when_headers_stick(cx: &mut gpui::TestAppCo
     // Scrolling along, a section shows one blank slot above its header.
     let last_local = remote - 2;
     assert!(matches!(rows[last_local], BranchSidebarRow::Branch { .. }));
-    set_offset(cx, row_height * remote - px(400.0));
+    set_offset(cx, px(tops.top(remote)) - px(400.0));
     let painted = sticky(cx);
     assert_stacks_touch(&painted);
     let (_, header, natural) = *painted.iter().find(|(ix, ..)| *ix == remote).unwrap();
@@ -552,7 +551,7 @@ fn sticky_sidebar_section_gaps_close_when_headers_stick(cx: &mut gpui::TestAppCo
     // Leaving the stack, the gap grows from zero rather than jumping.
     let rank = painted.iter().position(|(ix, ..)| *ix == remote).unwrap();
     for (natural_y, gap) in [(rank as f32 - 0.5, 0.0), (rank as f32 + 0.5, 0.5)] {
-        set_offset(cx, row_height * remote - row_height * natural_y);
+        set_offset(cx, px(tops.top(remote)) - row_height * natural_y);
         let painted = sticky(cx);
         assert_eq!(painted[rank].0, remote);
         assert!(
@@ -948,9 +947,11 @@ fn sticky_sidebar_double_click_keeps_the_scrolled_branch_under_the_pointer(
                 matches!(row, BranchSidebarRow::Branch { target: candidate, .. } if candidate == &target)
             }).unwrap();
             let before = pane.sticky_context.as_ref().unwrap().eligible_rows.partition_point(|row| *row < ix);
+            let tops = pane.sidebar_row_tops_for_test();
             let handle = pane.branches_scroll.0.borrow();
-            let height = handle.last_item_size.unwrap().contents.height / p.rows.len() as f32;
-            handle.base_handle.set_offset(point(px(0.0), -height * (ix - before)));
+            handle
+                .base_handle
+                .set_offset(point(px(0.0), -(px(tops.top(ix)) - px(tops.line()) * before)));
             cx.notify();
             ix
         })
@@ -1053,30 +1054,29 @@ fn sticky_selected_branches_follow_both_edges_and_survive_compaction(
             })
         });
         test_support::redraw(cx);
-        let (rows, eligible, selected_ix, row_height, viewport, max_offset) =
-            cx.update(|_, app| {
-                pane.update(app, |pane, _| {
-                    let p = pane.branch_sidebar_presentation_cached().unwrap();
-                    let selected_ix = p.rows.iter().position(|row| matches!(row,
+        let (rows, eligible, selected_ix, tops, viewport, max_offset) = cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                let p = pane.branch_sidebar_presentation_cached().unwrap();
+                let selected_ix = p.rows.iter().position(|row| matches!(row,
                     BranchSidebarRow::Branch { target: candidate, .. } if candidate == &target
                 )).unwrap();
-                    let handle = pane.branches_scroll.0.borrow();
-                    let row_height =
-                        handle.last_item_size.unwrap().contents.height / p.rows.len() as f32;
-                    (
-                        p.rows,
-                        pane.sticky_context.as_ref().unwrap().eligible_rows.clone(),
-                        selected_ix,
-                        row_height,
-                        handle.base_handle.bounds(),
-                        handle.base_handle.max_offset().y,
-                    )
-                })
-            });
+                let tops = pane.sidebar_row_tops_for_test();
+                let handle = pane.branches_scroll.0.borrow();
+                (
+                    p.rows,
+                    pane.sticky_context.as_ref().unwrap().eligible_rows.clone(),
+                    selected_ix,
+                    tops,
+                    handle.base_handle.bounds(),
+                    handle.base_handle.max_offset().y,
+                )
+            })
+        });
+        let row_height = px(tops.line());
         let rank = eligible.iter().position(|ix| *ix == selected_ix).unwrap();
         for offset in [
             px(0.0),
-            row_height * selected_ix - viewport.size.height / 2.0,
+            px(tops.top(selected_ix)) - viewport.size.height / 2.0,
             max_offset,
         ] {
             cx.update(|_, app| {
@@ -1853,12 +1853,11 @@ fn sticky_sidebar_surfaces_and_pin_alignment_follow_theme_density_and_scale(
                                     BranchSidebarRow::GroupHeader { .. }
                                         | BranchSidebarRow::RemoteHeader { .. }
                                 );
+                                let tops = pane.sidebar_row_tops_for_test();
                                 let handle = pane.branches_scroll.0.borrow();
-                                let row_height = handle.last_item_size.unwrap().contents.height
-                                    / p.rows.len() as f32;
                                 let natural_top = handle.base_handle.bounds().top()
                                     + handle.base_handle.offset().y
-                                    + row_height * ix;
+                                    + px(tops.top(ix));
                                 Some((ix, group, natural_top))
                             })
                             .collect::<Vec<_>>()

@@ -9,6 +9,7 @@ use gitcomet_core::services::{CancellationToken, CommandOutput, Result, Worktree
 use gix::bstr::ByteSlice as _;
 use std::path::Path;
 use std::process::Command;
+use std::time::SystemTime;
 
 mod native_config;
 #[cfg(test)]
@@ -35,7 +36,9 @@ impl GixRepo {
             cancellation.check_cancelled()?;
             if let Some(worktree) = sole_primary_worktree(&repo) {
                 cancellation.check_cancelled()?;
-                return Ok(vec![worktree]);
+                let mut worktrees = vec![worktree];
+                fill_last_activity(&repo, &mut worktrees);
+                return Ok(worktrees);
             }
         }
         cancellation.check_cancelled()?;
@@ -46,7 +49,10 @@ impl GixRepo {
             "git worktree list --porcelain -z",
             cancellation,
         )?;
-        parse_git_worktree_list_porcelain_z(&output)
+        let mut worktrees = parse_git_worktree_list_porcelain_z(&output)?;
+        cancellation.check_cancelled()?;
+        fill_last_activity(&self.repo(), &mut worktrees);
+        Ok(worktrees)
     }
 
     /// A stale negative only forgoes the native path; a positive is not evidence
@@ -189,6 +195,7 @@ fn sole_primary_worktree(repo: &gix::Repository) -> Option<Worktree> {
         head: Some(CommitId(super::oid_to_arc_str(&id))),
         branch,
         detached,
+        last_activity: None,
     };
     canonicalize_worktree_path(&mut worktree);
     Some(worktree)
@@ -256,6 +263,7 @@ pub(super) fn parse_git_worktree_list_porcelain_z(output: &[u8]) -> Result<Vec<W
                 head: None,
                 branch: None,
                 detached: false,
+                last_activity: None,
             });
             continue;
         }
@@ -289,6 +297,51 @@ pub(super) fn parse_git_worktree_list_porcelain_z(output: &[u8]) -> Result<Vec<W
     }
 
     Ok(out)
+}
+
+/// Best effort: a worktree whose admin dir cannot be read keeps `None`.
+fn fill_last_activity(repo: &gix::Repository, worktrees: &mut [Worktree]) {
+    let Ok(refs) = crate::refs::view(repo) else {
+        return;
+    };
+    let linked = repo
+        .worktrees()
+        .unwrap_or_default()
+        .into_iter()
+        .filter_map(|proxy| {
+            let path = canonicalize_or_original(proxy.base().ok()?);
+            let head = format!("worktrees/{}/HEAD", proxy.id().ok()?);
+            Some((path, (proxy.git_dir().to_path_buf(), head)))
+        })
+        .collect::<rustc_hash::FxHashMap<_, _>>();
+    for (ix, worktree) in worktrees.iter_mut().enumerate() {
+        let (admin_dir, head) = match linked.get(&worktree.path) {
+            Some((admin_dir, head)) => (admin_dir.as_path(), head.as_str()),
+            // Git lists the main worktree first.
+            None if ix == 0 && !worktree.bare => (repo.common_dir(), "main-worktree/HEAD"),
+            None => continue,
+        };
+        worktree.last_activity = last_activity(&refs, admin_dir, head);
+    }
+}
+
+/// Reflog file mtimes are useless here: `git gc` rewrites every worktree's
+/// reflog at once, so the newest entry's own time is read instead.
+fn last_activity(
+    refs: &crate::refs::RefsView<'_>,
+    admin_dir: &Path,
+    head: &str,
+) -> Option<SystemTime> {
+    let index_written = std::fs::metadata(admin_dir.join("index"))
+        .and_then(|metadata| metadata.modified())
+        .ok();
+    let head_moved = refs
+        .reflog(head, Some(1))
+        .ok()
+        .and_then(|lines| lines.into_iter().next())
+        .and_then(|line| u64::try_from(line.signature.time.seconds).ok())
+        .map(|secs| SystemTime::UNIX_EPOCH + std::time::Duration::from_secs(secs));
+    index_written.max(head_moved)
 }
 
 fn canonicalize_worktree_path(worktree: &mut Worktree) {

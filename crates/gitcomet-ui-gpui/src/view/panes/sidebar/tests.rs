@@ -160,6 +160,7 @@ fn sidebar_notify_fingerprint_tracks_live_worktree_badge_branch_changes() {
         head: None,
         branch: Some("feature/old".to_string()),
         detached: false,
+        last_activity: None,
     }]));
 
     let mut worktree_repo = repo_state(RepoId(2), "/tmp/repo-feature");
@@ -187,6 +188,7 @@ fn sidebar_notify_fingerprint_tracks_worktree_badge_removal_when_tab_closes() {
         head: None,
         branch: Some("feature".to_string()),
         detached: false,
+        last_activity: None,
     }]));
 
     let mut worktree_repo = repo_state(RepoId(2), "/tmp/repo-feature");
@@ -213,6 +215,7 @@ fn sidebar_notify_fingerprint_tracks_worktree_badge_removal_when_worktree_detach
         head: None,
         branch: Some("feature".to_string()),
         detached: false,
+        last_activity: None,
     }]));
 
     let mut worktree_repo = repo_state(RepoId(2), "/tmp/repo-feature");
@@ -329,6 +332,7 @@ fn sidebar_notify_fingerprint_ignores_unrelated_open_repo_branch_changes() {
         head: None,
         branch: Some("feature".to_string()),
         detached: false,
+        last_activity: None,
     }]));
     let related = repo_state(RepoId(2), "/tmp/active-feature");
     let unrelated = repo_state(RepoId(3), "/tmp/unrelated");

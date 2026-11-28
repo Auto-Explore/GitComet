@@ -8,6 +8,7 @@ fn listing(branch: &str) -> Arc<Vec<Worktree>> {
         head: Some(CommitId(branch.into())),
         branch: Some(branch.into()),
         detached: false,
+        last_activity: None,
     }])
 }
 

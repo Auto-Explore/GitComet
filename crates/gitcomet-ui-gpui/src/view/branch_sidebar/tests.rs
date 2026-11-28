@@ -539,6 +539,7 @@ fn populated_repo() -> RepoState {
             head: Some(commit_id("aaaaaaaa")),
             branch: Some("main".to_string()),
             detached: false,
+            last_activity: None,
         },
         Worktree {
             bare: false,
@@ -546,6 +547,7 @@ fn populated_repo() -> RepoState {
             head: Some(commit_id("bbbbbbbb")),
             branch: Some("feature/topic".to_string()),
             detached: false,
+            last_activity: None,
         },
     ]));
     repo.worktrees_rev = 1;
@@ -660,6 +662,7 @@ fn source_fingerprint_reuses_unchanged_partitions_when_worktrees_change() {
             head: Some(commit_id("aaaaaaaa")),
             branch: Some("main".to_string()),
             detached: false,
+            last_activity: None,
         },
         Worktree {
             bare: false,
@@ -667,6 +670,7 @@ fn source_fingerprint_reuses_unchanged_partitions_when_worktrees_change() {
             head: Some(commit_id("eeeeeeee")),
             branch: None,
             detached: true,
+            last_activity: None,
         },
     ]));
     repo.worktrees_rev = repo.worktrees_rev.wrapping_add(1);

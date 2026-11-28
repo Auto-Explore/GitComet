@@ -64,6 +64,8 @@ pub(in crate::view) struct SidebarRowContext {
     /// never in the collapsed rail's popover, which has no room for it.
     focus_eyes: bool,
     content_inset: f32,
+    /// One clock read per frame, for the rows' relative times.
+    now: std::time::SystemTime,
 }
 
 /// What a row's eye shows.
@@ -134,6 +136,7 @@ impl SidebarRowContext {
             } else {
                 components::ROW_HIGHLIGHT_INSET_PX
             },
+            now: std::time::SystemTime::now(),
         }
     }
 
@@ -162,10 +165,9 @@ impl SidebarRowContext {
     }
 
     /// Rows of flat sections (worktrees, stashes, tags, submodules, annex)
-    /// have nothing to toggle: they skip the empty slot and start where a
-    /// depth-0 branch's icon does.
+    /// nest nothing, so their icon sits in their header's icon column.
     pub(in crate::view) fn leaf_indent_px(&self) -> Pixels {
-        self.indent_px(0) + self.px(BRANCH_TREE_TOGGLE_SLOT_PX + BRANCH_TREE_GAP_PX)
+        self.header_indent_px()
     }
 
     /// Section headers sit close to the left edge; only the folder rows below
@@ -315,6 +317,27 @@ impl SidebarRowContext {
                 .size(self.px(BRANCH_TREE_ICON_PX))
                 .text_color(self.icon_primary),
         )
+    }
+
+    fn row_slot(
+        &self,
+        surface: SidebarRowSurface,
+        ix: usize,
+        row: &BranchSidebarRow,
+        stuck: bool,
+    ) -> SidebarRowSlot {
+        let surface = if ix < self.pin_count && surface != SidebarRowSurface::Rail {
+            SidebarRowSurface::Pins
+        } else {
+            surface
+        };
+        let row_surface = sidebar_row_background(self.theme, surface, row, stuck);
+        SidebarRowSlot {
+            ix,
+            stuck,
+            row_style: components::InteractiveRowStyle::new(self.theme, row_surface).flat(),
+            row_surface,
+        }
     }
 
     fn branch_tree_color(&self, section: BranchSection) -> gpui::Rgba {
@@ -509,237 +532,210 @@ impl SidebarPaneView {
                 })
             })
             .map(|(ix, row, stuck)| {
-                let surface = if ix < ctx.pin_count && surface != SidebarRowSurface::Rail {
-                    SidebarRowSurface::Pins
-                } else {
-                    surface
-                };
-                let row_surface = sidebar_row_background(ctx.theme, surface, &row, stuck);
-                let row_style = components::InteractiveRowStyle::new(ctx.theme, row_surface).flat();
-                let slot = SidebarRowSlot {
-                    ix,
-                    stuck,
-                    row_style,
-                    row_surface,
-                };
-                (row, slot)
-            })
-            // One method per row kind keeps each kind's builder temporaries in
-            // its own stack frame (opt-level 0 gives every temporary a slot).
-            .map(|(row, slot)| match row {
-                BranchSidebarRow::ContributionHeader {
-                    section,
-                    title,
-                    collapsed,
-                    ..
-                } => this.contributed_header(&ctx, section, title, collapsed, cx),
-                BranchSidebarRow::ContributionItem { section, row, .. } => {
-                    this.contributed_row(&ctx, section, row, cx)
-                }
-                BranchSidebarRow::SectionHeader {
-                    section,
-                    top_border: _,
-                    collapsed,
-                    collapse_key,
-                } => Self::sidebar_section_header_row(
-                    this,
-                    &ctx,
-                    slot,
-                    section,
-                    collapsed,
-                    collapse_key,
-                    cx,
-                ),
-                BranchSidebarRow::EmptyCard { section, part } => {
-                    Self::sidebar_empty_card_row(this, &ctx, slot.ix, section, part, cx)
-                }
-                // A full slot: uniform_list sizes every row from item 0.
-                BranchSidebarRow::SectionSpacer => div()
-                    .id(("branch_section_spacer", slot.ix))
-                    .h(ctx.row_height())
-                    .w_full()
-                    .into_any_element(),
-                BranchSidebarRow::StashHeader {
-                    top_border: _,
-                    collapsed,
-                    collapse_key,
-                } => Self::sidebar_stash_header_row(this, &ctx, slot, collapsed, collapse_key, cx),
-                BranchSidebarRow::StashPlaceholder { message } => {
-                    ctx.placeholder_row("stash_placeholder", slot.ix, message)
-                }
-                BranchSidebarRow::StashItem {
-                    id,
-                    index,
-                    message,
-                    tooltip,
-                    ..
-                } => {
-                    Self::sidebar_stash_item_row(this, &ctx, slot, index, id, message, tooltip, cx)
-                }
-                BranchSidebarRow::TagsHeader {
-                    top_border: _,
-                    collapsed,
-                    collapse_key,
-                } => Self::sidebar_tags_header_row(this, &ctx, slot, collapsed, collapse_key, cx),
-                BranchSidebarRow::TagPlaceholder { message } => {
-                    ctx.placeholder_row("tag_placeholder", slot.ix, message)
-                }
-                BranchSidebarRow::TagItem { name, target } => {
-                    Self::sidebar_tag_item_row(this, &ctx, slot, name, target, cx)
-                }
-                BranchSidebarRow::Placeholder {
-                    section: _,
-                    message,
-                } => ctx.placeholder_row("branch_placeholder", slot.ix, message),
-                BranchSidebarRow::WorktreesHeader {
-                    top_border: _,
-                    collapsed,
-                    collapse_key,
-                } => Self::sidebar_worktrees_header_row(
-                    this,
-                    &ctx,
-                    slot,
-                    collapsed,
-                    collapse_key,
-                    cx,
-                ),
-                BranchSidebarRow::WorktreePlaceholder { message } => {
-                    ctx.placeholder_row("worktree_placeholder", slot.ix, message)
-                }
-                BranchSidebarRow::WorktreeItem {
-                    path,
-                    branch,
-                    detached,
-                    is_active,
-                } => Self::sidebar_worktree_item_row(
-                    this, &ctx, slot, path, branch, detached, is_active, cx,
-                ),
-                BranchSidebarRow::SubmodulesHeader {
-                    top_border: _,
-                    collapsed,
-                    collapse_key,
-                } => Self::sidebar_submodules_header_row(
-                    this,
-                    &ctx,
-                    slot,
-                    collapsed,
-                    collapse_key,
-                    cx,
-                ),
-                BranchSidebarRow::AnnexHeader {
-                    collapsed,
-                    collapse_key,
-                    summary,
-                } => Self::sidebar_annex_header_row(
-                    this,
-                    &ctx,
-                    slot,
-                    collapsed,
-                    collapse_key,
-                    summary,
-                    cx,
-                ),
-                BranchSidebarRow::AnnexPlaceholder {
-                    message,
-                    can_init,
-                    can_restage,
-                } => Self::sidebar_annex_placeholder_row(
-                    &ctx,
-                    slot,
-                    message,
-                    can_init,
-                    can_restage,
-                    cx,
-                ),
-                BranchSidebarRow::AnnexRepositoryItem {
-                    uuid,
-                    name,
-                    detail,
-                    here,
-                    untrusted,
-                } => Self::sidebar_annex_repository_row(
-                    this, &ctx, slot, uuid, name, detail, here, untrusted, cx,
-                ),
-                BranchSidebarRow::SubmodulePlaceholder { message, can_load } => {
-                    Self::sidebar_submodule_placeholder_row(&ctx, slot.ix, message, can_load, cx)
-                }
-                BranchSidebarRow::SubmoduleItem {
-                    path,
-                    status,
-                    recorded_head,
-                    checked_out_head,
-                } => Self::sidebar_submodule_item_row(
-                    this,
-                    &ctx,
-                    slot,
-                    path,
-                    status,
-                    recorded_head,
-                    checked_out_head,
-                    cx,
-                ),
-                BranchSidebarRow::RemoteHeader {
-                    name,
-                    collapsed,
-                    collapse_key,
-                    hidden_in_history,
-                } => Self::sidebar_remote_header_row(
-                    this,
-                    &ctx,
-                    slot,
-                    name,
-                    collapsed,
-                    collapse_key,
-                    hidden_in_history,
-                    cx,
-                ),
-                BranchSidebarRow::GroupHeader {
-                    label,
-                    path,
-                    remote,
-                    section,
-                    depth,
-                    collapsed,
-                    collapse_key,
-                } => Self::sidebar_group_header_row(
-                    this,
-                    &ctx,
-                    slot,
-                    label,
-                    path,
-                    remote,
-                    section,
-                    depth,
-                    collapsed,
-                    collapse_key,
-                    cx,
-                ),
-                BranchSidebarRow::Branch {
-                    name,
-                    target,
-                    section,
-                    depth,
-                    muted,
-                    divergence_ahead,
-                    divergence_behind,
-                    is_head,
-                    is_upstream,
-                } => Self::sidebar_branch_row(
-                    this,
-                    &ctx,
-                    slot,
-                    name,
-                    target,
-                    section,
-                    depth,
-                    muted,
-                    divergence_ahead,
-                    divergence_behind,
-                    is_head,
-                    is_upstream,
-                    cx,
-                ),
+                let slot = ctx.row_slot(surface, ix, &row, stuck);
+                Self::render_sidebar_row(this, &ctx, row, slot, cx)
             })
             .collect()
+    }
+
+    // One method per row kind keeps each kind's builder temporaries in
+    // its own stack frame (opt-level 0 gives every temporary a slot).
+    fn render_sidebar_row(
+        this: &mut Self,
+        ctx: &SidebarRowContext,
+        row: BranchSidebarRow,
+        slot: SidebarRowSlot,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        match row {
+            BranchSidebarRow::ContributionHeader {
+                section,
+                title,
+                collapsed,
+                ..
+            } => this.contributed_header(ctx, section, title, collapsed, cx),
+            BranchSidebarRow::ContributionItem { section, row, .. } => {
+                this.contributed_row(ctx, section, row, cx)
+            }
+            BranchSidebarRow::SectionHeader {
+                section,
+                top_border: _,
+                collapsed,
+                collapse_key,
+            } => Self::sidebar_section_header_row(
+                this,
+                ctx,
+                slot,
+                section,
+                collapsed,
+                collapse_key,
+                cx,
+            ),
+            BranchSidebarRow::EmptyCard { section } => {
+                Self::sidebar_empty_card_row(this, ctx, slot.ix, section, cx)
+            }
+            BranchSidebarRow::SectionSpacer => div()
+                .id(("branch_section_spacer", slot.ix))
+                .h(ctx.row_height())
+                .w_full()
+                .into_any_element(),
+            BranchSidebarRow::StashHeader {
+                top_border: _,
+                collapsed,
+                collapse_key,
+            } => Self::sidebar_stash_header_row(this, ctx, slot, collapsed, collapse_key, cx),
+            BranchSidebarRow::StashPlaceholder { message } => {
+                ctx.placeholder_row("stash_placeholder", slot.ix, message)
+            }
+            BranchSidebarRow::StashItem {
+                id,
+                index,
+                message,
+                tooltip,
+                ..
+            } => Self::sidebar_stash_item_row(this, ctx, slot, index, id, message, tooltip, cx),
+            BranchSidebarRow::TagsHeader {
+                top_border: _,
+                collapsed,
+                collapse_key,
+            } => Self::sidebar_tags_header_row(this, ctx, slot, collapsed, collapse_key, cx),
+            BranchSidebarRow::TagPlaceholder { message } => {
+                ctx.placeholder_row("tag_placeholder", slot.ix, message)
+            }
+            BranchSidebarRow::TagItem { name, target } => {
+                Self::sidebar_tag_item_row(this, ctx, slot, name, target, cx)
+            }
+            BranchSidebarRow::Placeholder {
+                section: _,
+                message,
+            } => ctx.placeholder_row("branch_placeholder", slot.ix, message),
+            BranchSidebarRow::WorktreesHeader {
+                top_border: _,
+                collapsed,
+                collapse_key,
+            } => Self::sidebar_worktrees_header_row(this, ctx, slot, collapsed, collapse_key, cx),
+            BranchSidebarRow::WorktreePlaceholder { message } => {
+                ctx.placeholder_row("worktree_placeholder", slot.ix, message)
+            }
+            BranchSidebarRow::WorktreeItem {
+                path,
+                branch,
+                detached,
+                is_active,
+            } => Self::sidebar_worktree_item_row(
+                this, ctx, slot, path, branch, detached, is_active, cx,
+            ),
+            BranchSidebarRow::SubmodulesHeader {
+                top_border: _,
+                collapsed,
+                collapse_key,
+            } => Self::sidebar_submodules_header_row(this, ctx, slot, collapsed, collapse_key, cx),
+            BranchSidebarRow::AnnexHeader {
+                collapsed,
+                collapse_key,
+                summary,
+            } => Self::sidebar_annex_header_row(
+                this,
+                ctx,
+                slot,
+                collapsed,
+                collapse_key,
+                summary,
+                cx,
+            ),
+            BranchSidebarRow::AnnexPlaceholder {
+                message,
+                can_init,
+                can_restage,
+            } => Self::sidebar_annex_placeholder_row(ctx, slot, message, can_init, can_restage, cx),
+            BranchSidebarRow::AnnexRepositoryItem {
+                uuid,
+                name,
+                detail,
+                here,
+                untrusted,
+            } => Self::sidebar_annex_repository_row(
+                this, ctx, slot, uuid, name, detail, here, untrusted, cx,
+            ),
+            BranchSidebarRow::SubmodulePlaceholder { message, can_load } => {
+                Self::sidebar_submodule_placeholder_row(ctx, slot.ix, message, can_load, cx)
+            }
+            BranchSidebarRow::SubmoduleItem {
+                path,
+                status,
+                recorded_head,
+                checked_out_head,
+            } => Self::sidebar_submodule_item_row(
+                this,
+                ctx,
+                slot,
+                path,
+                status,
+                recorded_head,
+                checked_out_head,
+                cx,
+            ),
+            BranchSidebarRow::RemoteHeader {
+                name,
+                collapsed,
+                collapse_key,
+                hidden_in_history,
+            } => Self::sidebar_remote_header_row(
+                this,
+                ctx,
+                slot,
+                name,
+                collapsed,
+                collapse_key,
+                hidden_in_history,
+                cx,
+            ),
+            BranchSidebarRow::GroupHeader {
+                label,
+                path,
+                remote,
+                section,
+                depth,
+                collapsed,
+                collapse_key,
+            } => Self::sidebar_group_header_row(
+                this,
+                ctx,
+                slot,
+                label,
+                path,
+                remote,
+                section,
+                depth,
+                collapsed,
+                collapse_key,
+                cx,
+            ),
+            BranchSidebarRow::Branch {
+                name,
+                target,
+                section,
+                depth,
+                muted,
+                divergence_ahead,
+                divergence_behind,
+                is_head,
+                is_upstream,
+            } => Self::sidebar_branch_row(
+                this,
+                ctx,
+                slot,
+                name,
+                target,
+                section,
+                depth,
+                muted,
+                divergence_ahead,
+                divergence_behind,
+                is_head,
+                is_upstream,
+                cx,
+            ),
+        }
     }
 }
