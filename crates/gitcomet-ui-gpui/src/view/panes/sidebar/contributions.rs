@@ -235,7 +235,7 @@ impl SidebarPaneView {
                     ui_scale::UiScale::current(cx),
                 ))
             })
-            .children(ctx.spans(&line.trailing));
+            .children(ctx.trailing_spans(&line.trailing, format!("{id}_spans")));
         let detail = data
             .detail
             .as_ref()

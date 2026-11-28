@@ -358,6 +358,25 @@ impl SidebarRowContext {
         }
     }
 
+    /// An extension's spans after a row's own content, at the size of the
+    /// row's other trailing text; `None` when there are none.
+    pub(in crate::view) fn trailing_spans(
+        &self,
+        spans: &[gitcomet_extension_api::SidebarSpan],
+        selector: String,
+    ) -> Option<gpui::Div> {
+        (!spans.is_empty()).then(|| {
+            div()
+                .debug_selector(move || selector.clone())
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(self.gap())
+                .text_size(self.theme.ui_text(12.0))
+                .children(self.spans(spans))
+        })
+    }
+
     /// A line of secondary detail spans, sized to the row's detail line.
     pub(in crate::view) fn detail_line(
         &self,
@@ -391,7 +410,7 @@ impl SidebarRowContext {
         let Some(patch) = patch else {
             return row;
         };
-        let row = row.children(self.spans(&patch.trailing));
+        let row = row.children(self.trailing_spans(&patch.trailing, format!("{selector}_spans")));
         match &patch.detail {
             Some(detail) => row.flex_wrap().content_center().gap_y(px(0.0)).child(
                 self.detail_line(&detail.spans, selector)

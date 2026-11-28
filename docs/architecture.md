@@ -85,3 +85,18 @@ Hosted panes accept source context actions targeted at the clicked side and line
 The sidebar holds an on-demand [file history tab](../crates/gitcomet-ui-gpui/src/view/panes/file_history.rs) bound to one file. It drives the main diff through the existing `ShowFileChangesAtCommit` and `OpenFileAtCommit` messages and follows later diff target changes.
 
 The [sidebar heading](../crates/gitcomet-ui-gpui/src/view/panes/sidebar/header.rs) places Branches, Files, History and registered `SidebarTabDescriptor` contributions in one shared segmented control. The active label stays full; inactive labels truncate and then collapse to icons. Sidebar and details tab contributions without an icon use `icons/box.svg`. The same measured control determines the sidebar's minimum width, including its active tools, so pane resizing cannot hide tabs. Selection and tab visibility changes invalidate the parent layout before drawing. A larger minimum widens the sidebar; a smaller minimum leaves its current width intact until resized.
+
+## Branch sidebar list
+
+The branch sidebar is one [virtualized list](../crates/gitcomet-ui-kit/src/variable_height_list.rs) that builds only the rows in view; a row is one line, two lines (worktrees, and any row an extension gives a detail line) or a three-line empty-section card.
+
+Extensions add to it from data, never views:
+
+| Extension point | What it does |
+|---|---|
+| `SidebarProvider` | Adds sections of rows, placed before or after a built-in section or at the end. |
+| `SidebarDecorator` | Hides, replaces or decorates built-in rows, branches and whole sections; a later decorator wins where two touch the same one. |
+
+- Both are rebuilt only when their `SlotSignal` revision or the repository changes.
+- [The presentation](../crates/gitcomet-ui-gpui/src/view/sidebar_presentation.rs) splices them in before search, so contributed and hidden rows behave like built-in ones in search, match counts, the collapsed rail, saved collapse state and sticky headers, and a folder left empty goes too.
+- Branch rows stay one line, since they stick to the top. A replaced branch keeps its pins and sticky place but runs the extension's actions instead of checkout.

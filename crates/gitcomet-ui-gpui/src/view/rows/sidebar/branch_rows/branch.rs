@@ -273,16 +273,9 @@ impl SidebarPaneView {
         }
 
         // An extension's spans follow the name; the name truncates first.
-        if let Some(patch) = patch.as_ref().filter(|patch| !patch.trailing.is_empty()) {
-            row = row.child(
-                div()
-                    .debug_selector(move || format!("branch_extension_spans_{ix}"))
-                    .flex_none()
-                    .flex()
-                    .items_center()
-                    .gap(ctx.gap())
-                    .text_size(theme.ui_text(12.0))
-                    .children(ctx.spans(&patch.trailing)),
+        if let Some(patch) = &patch {
+            row = row.children(
+                ctx.trailing_spans(&patch.trailing, format!("branch_extension_spans_{ix}")),
             );
         }
         if show_branch_badges {

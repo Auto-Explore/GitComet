@@ -425,7 +425,9 @@ impl SidebarPaneView {
                 )
             });
         let name_line = match &patch {
-            Some(patch) => name_line.children(ctx.spans(&patch.trailing)),
+            Some(patch) => name_line.children(
+                ctx.trailing_spans(&patch.trailing, format!("worktree_extension_spans_{ix}")),
+            ),
             None => name_line,
         };
         // The row's extra height is this line's; the default line height overflows it.

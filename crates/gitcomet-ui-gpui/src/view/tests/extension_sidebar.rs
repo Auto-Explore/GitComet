@@ -189,10 +189,12 @@ impl Extension for Decorations {
                     .with_row(
                         BuiltinRowKey::Tag("v1".into()),
                         SidebarRowOverride::Decorate(
-                            SidebarRowPatch::new().with_detail(
-                                SidebarLine::new()
-                                    .with(SidebarSpan::text("shipped", SidebarTone::Secondary)),
-                            ),
+                            SidebarRowPatch::new()
+                                .with_trailing(SidebarSpan::text("beta", SidebarTone::Accent))
+                                .with_detail(
+                                    SidebarLine::new()
+                                        .with(SidebarSpan::text("shipped", SidebarTone::Secondary)),
+                                ),
                         ),
                     )
             }),
@@ -304,10 +306,9 @@ fn decorators_replace_and_decorate_built_in_rows(cx: &mut gpui::TestAppContext) 
     let replaced = cx
         .debug_bounds(format!("sidebar_replaced_{feature}").leak())
         .expect("the replacement in the branch's place");
-    assert!(
-        cx.debug_bounds(format!("branch_extension_spans_{}", branch_ix("main")).leak())
-            .is_some()
-    );
+    let branch_spans = cx
+        .debug_bounds(format!("branch_extension_spans_{}", branch_ix("main")).leak())
+        .expect("the decorated branch's spans");
 
     let tag = rows
         .iter()
@@ -323,6 +324,13 @@ fn decorators_replace_and_decorate_built_in_rows(cx: &mut gpui::TestAppContext) 
     assert_eq!(
         tag_row.size.height,
         replaced.size.height + detail.size.height
+    );
+    let tag_spans = cx
+        .debug_bounds(format!("tag_detail_{tag}_spans").leak())
+        .expect("the tag's spans");
+    assert_eq!(
+        tag_spans.size.height, branch_spans.size.height,
+        "extension spans share one size on every row kind"
     );
 
     cx.simulate_click(replaced.center(), gpui::Modifiers::default());
