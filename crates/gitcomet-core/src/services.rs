@@ -2070,6 +2070,20 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// One state per worktree, in order, against `base`.
+    fn worktree_merge_states(
+        &self,
+        _worktrees: &[Worktree],
+        _base: &crate::worktree_merge::MergeBase,
+        cancellation: &CancellationToken,
+    ) -> Result<Vec<crate::worktree_merge::WorktreeMergeState>> {
+        cancellation.check_cancelled()?;
+
+        Err(Error::new(ErrorKind::Unsupported(
+            "worktree merge status is not implemented for this backend",
+        )))
+    }
+
     /// Tip-commit author/date/summary for every local and remote-tracking ref,
     /// as `(short refname, metadata)` pairs. Purely decorative — callers render
     /// name-only rows when this is unavailable, so backends may leave it
