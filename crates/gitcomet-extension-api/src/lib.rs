@@ -52,9 +52,9 @@ pub use contributions::{
     NavigationAvailability, PanelArea, PanelContentPolicy, PanelTabDescriptor, RefMenuContext,
     RefMenuHandler, RefMenuItemDescriptor, RefMenuTarget, RepositoryEntryGate,
     RepositoryEntryRequest, RepositoryViewContext, RepositoryViewDescriptor, SettingsPageContext,
-    SettingsPageDescriptor, SettingsTarget, SidebarSectionDescriptor, SidebarTabDescriptor,
-    StatusItemDescriptor, UpdateCheckAction, ViewBuilder, ViewFocus, ViewNavigation, ViewTarget,
-    WindowGateDescriptor, WindowGatePredicate,
+    SettingsPageDescriptor, SettingsTarget, SidebarTabDescriptor, StatusItemDescriptor,
+    UpdateCheckAction, ViewBuilder, ViewFocus, ViewNavigation, ViewTarget, WindowGateDescriptor,
+    WindowGatePredicate,
 };
 /// Revision-pinned state types hosted panes take.
 pub use gitcomet_state::diff_session::ChangeSource;

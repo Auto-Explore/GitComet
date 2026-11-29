@@ -22,9 +22,8 @@ use gitcomet_extension_api::{
     RepositoryEntryRequest, RepositoryViewContext, RepositoryViewDescriptor, RowGlyph, RowMark,
     SettingsPageContext, SettingsPageDescriptor, ShellEvent, SidebarDecorator, SidebarGroup,
     SidebarLine, SidebarOverrides, SidebarPlacement, SidebarProvider, SidebarRow,
-    SidebarRowOverride, SidebarRowPatch, SidebarSectionDescriptor, SidebarSectionRows, SidebarSpan,
-    SidebarTone, SlotSignal, StatusItemDescriptor, WindowExtension, WindowGateDescriptor,
-    WindowHost,
+    SidebarRowOverride, SidebarRowPatch, SidebarSectionRows, SidebarSpan, SidebarTone, SlotSignal,
+    StatusItemDescriptor, WindowExtension, WindowGateDescriptor, WindowHost,
 };
 use gitcomet_ui_kit::components::{Button, ButtonStyle};
 use gitcomet_ui_kit::gpui::prelude::*;
@@ -942,13 +941,6 @@ impl Extension for ReviewExtension {
                 })
                 .with_icon(ICON_PATH),
             )
-            .sidebar_section(
-                "review-sidebar",
-                SidebarSectionDescriptor::new("Review", |context, _window, cx| {
-                    cx.new(|cx| ReviewCount::new(context, "example_review_sidebar", cx))
-                        .into()
-                }),
-            )
             .status_item(
                 "review-status",
                 StatusItemDescriptor::new(|window, _, cx| {
@@ -1082,7 +1074,6 @@ mod tests {
         assert_eq!(registry.bottom_panels().len(), 1);
         assert_eq!(registry.canvas_overlays().len(), 1);
         assert_eq!(registry.details_tabs().len(), 1);
-        assert_eq!(registry.sidebar_sections().len(), 1);
         assert_eq!(registry.key_bindings().len(), 1);
         assert_eq!(registry.menu_items(MenuLocation::Application).count(), 1);
         assert_eq!(registry.menu_items(MenuLocation::RepositoryTab).count(), 1);

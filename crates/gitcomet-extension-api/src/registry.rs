@@ -4,8 +4,8 @@ use crate::contributions::{
     BottomPanelDescriptor, CanvasOverlayDescriptor, ChromeDescriptor, CloseGuard,
     CommandDescriptor, CommitBoxItemDescriptor, CrashReportAction, CrashReportDismiss,
     DetailsTabDescriptor, MenuLocation, RefMenuItemDescriptor, RepositoryEntryGate,
-    RepositoryViewDescriptor, SettingsPageDescriptor, SidebarSectionDescriptor,
-    SidebarTabDescriptor, StatusItemDescriptor, UpdateCheckAction, WindowGateDescriptor,
+    RepositoryViewDescriptor, SettingsPageDescriptor, SidebarTabDescriptor, StatusItemDescriptor,
+    UpdateCheckAction, WindowGateDescriptor,
 };
 use crate::id::{ContributionId, ExtensionId};
 use crate::{BarItemLocation, BuiltinBarItem, Extension, HistoryAnnotator};
@@ -75,7 +75,6 @@ pub struct Registrar {
     canvas_overlays: Vec<(ContributionId, CanvasOverlayDescriptor)>,
     details_tabs: Vec<(ContributionId, DetailsTabDescriptor)>,
     sidebar_tabs: Vec<(ContributionId, SidebarTabDescriptor)>,
-    sidebar_sections: Vec<(ContributionId, SidebarSectionDescriptor)>,
     history_annotators: Vec<(ContributionId, HistoryAnnotator)>,
     sidebar_providers: Vec<(ContributionId, crate::SidebarProvider)>,
     sidebar_decorators: Vec<(ContributionId, crate::SidebarDecorator)>,
@@ -108,7 +107,6 @@ impl Registrar {
             canvas_overlays: Vec::new(),
             details_tabs: Vec::new(),
             sidebar_tabs: Vec::new(),
-            sidebar_sections: Vec::new(),
             history_annotators: Vec::new(),
             sidebar_providers: Vec::new(),
             sidebar_decorators: Vec::new(),
@@ -269,17 +267,6 @@ impl Registrar {
     ) -> &mut Self {
         if let Some(id) = self.id(local) {
             self.history_annotators.push((id, provider));
-        }
-        self
-    }
-
-    pub fn sidebar_section(
-        &mut self,
-        local: impl Into<Cow<'static, str>>,
-        descriptor: SidebarSectionDescriptor,
-    ) -> &mut Self {
-        if let Some(id) = self.id(local) {
-            self.sidebar_sections.push((id, descriptor));
         }
         self
     }
@@ -520,7 +507,6 @@ pub struct Registry {
     canvas_overlays: Vec<(ContributionId, CanvasOverlayDescriptor)>,
     details_tabs: Vec<(ContributionId, DetailsTabDescriptor)>,
     sidebar_tabs: Vec<(ContributionId, SidebarTabDescriptor)>,
-    sidebar_sections: Vec<(ContributionId, SidebarSectionDescriptor)>,
     history_annotators: Vec<(ContributionId, HistoryAnnotator)>,
     sidebar_providers: Vec<(ContributionId, crate::SidebarProvider)>,
     sidebar_decorators: Vec<(ContributionId, crate::SidebarDecorator)>,
@@ -583,7 +569,6 @@ impl Registry {
             registry.canvas_overlays.extend(registrar.canvas_overlays);
             registry.details_tabs.extend(registrar.details_tabs);
             registry.sidebar_tabs.extend(registrar.sidebar_tabs);
-            registry.sidebar_sections.extend(registrar.sidebar_sections);
             registry
                 .history_annotators
                 .extend(registrar.history_annotators);
@@ -647,10 +632,6 @@ impl Registry {
             (
                 "sidebar tab",
                 duplicates(registry.sidebar_tabs.iter().map(|(id, _)| id)),
-            ),
-            (
-                "sidebar section",
-                duplicates(registry.sidebar_sections.iter().map(|(id, _)| id)),
             ),
             (
                 "history annotator",
@@ -829,10 +810,6 @@ impl Registry {
 
     pub fn history_annotators(&self) -> &[(ContributionId, HistoryAnnotator)] {
         &self.history_annotators
-    }
-
-    pub fn sidebar_sections(&self) -> &[(ContributionId, SidebarSectionDescriptor)] {
-        &self.sidebar_sections
     }
 
     /// The crash banner's native report-review action, when provided.
