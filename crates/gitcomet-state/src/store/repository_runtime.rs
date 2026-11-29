@@ -6,6 +6,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::SystemTime;
 
 use super::effects::worktree_list::WorktreeListPublisher;
+use super::effects::worktree_merge::WorktreeMergeCache;
 use super::executor::{LatestTaskSlot, SelectedDiffSlots};
 use super::repo_load_trace;
 use gitcomet_core::domain::DiffTarget;
@@ -43,6 +44,7 @@ pub(super) struct RepositoryRuntime {
     connection: RepositoryConnection,
     load_scope: Option<RepoTaskScope>,
     worktree_cache: WorktreeCacheLease,
+    worktree_merge_cache: Arc<Mutex<WorktreeMergeCache>>,
 }
 
 impl RepositoryRuntime {
@@ -54,6 +56,7 @@ impl RepositoryRuntime {
                 lifetime,
                 open: Arc::new(AtomicBool::new(true)),
             },
+            worktree_merge_cache: Arc::default(),
         }
     }
 
@@ -138,6 +141,15 @@ impl RepositoryRuntimes {
             RepositoryConnection::Opening => None,
             RepositoryConnection::Opened(repository) => Some(repository),
         }
+    }
+
+    pub(super) fn worktree_merge_cache(
+        &self,
+        repo_id: &RepoId,
+    ) -> Option<Arc<Mutex<WorktreeMergeCache>>> {
+        self.entries
+            .get(repo_id)
+            .map(|runtime| Arc::clone(&runtime.worktree_merge_cache))
     }
 
     pub(super) fn has_repository(&self, repo_id: &RepoId) -> bool {

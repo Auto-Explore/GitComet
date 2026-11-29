@@ -374,6 +374,11 @@ impl std::fmt::Debug for InternalMsg {
                 .field("repo_id", repo_id)
                 .field("result", result)
                 .finish(),
+            InternalMsg::WorktreeMergeLoaded { repo_id, result } => f
+                .debug_struct("WorktreeMergeLoaded")
+                .field("repo_id", repo_id)
+                .field("result", result)
+                .finish(),
             InternalMsg::RefMetadataLoaded { repo_id, result } => f
                 .debug_struct("RefMetadataLoaded")
                 .field("repo_id", repo_id)

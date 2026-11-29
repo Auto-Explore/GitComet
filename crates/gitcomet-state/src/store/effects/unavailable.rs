@@ -199,6 +199,12 @@ pub(super) fn send_unavailable_git_effect_result(
                 result: Err(git_unavailable_error(runtime)),
             },
         )),
+        Effect::LoadWorktreeMerge { repo_id, .. } => send(Msg::Internal(
+            crate::msg::InternalMsg::WorktreeMergeLoaded {
+                repo_id,
+                result: Err(git_unavailable_error(runtime)),
+            },
+        )),
         Effect::LoadSubmodules { repo_id } => {
             send(Msg::Internal(crate::msg::InternalMsg::SubmodulesLoaded {
                 repo_id,

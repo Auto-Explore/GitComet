@@ -10,6 +10,7 @@ use crate::session;
 use gitcomet_core::domain::*;
 use gitcomet_core::git_operation::GitOperationId;
 use gitcomet_core::services::SequencerState;
+use gitcomet_core::worktree_merge::WorktreeMergeState;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -187,6 +188,10 @@ pub struct RepoState {
     /// being viewed. Only worktrees with changes are kept.
     pub worktree_dirty: Loadable<Arc<Vec<WorktreeDirtySummary>>>,
     pub worktree_dirty_rev: u64,
+    /// Each listed worktree's merge state against the default base, loaded
+    /// while the sidebar's Worktrees section is open.
+    pub worktree_merge: Loadable<Arc<FxHashMap<PathBuf, WorktreeMergeState>>>,
+    pub worktree_merge_rev: u64,
     /// Tip-commit author/date/summary per short refname, loaded on demand by
     /// pickers that display it. Invalidated whenever the branch or
     /// remote-branch lists change, so it never outlives the refs it describes.
@@ -457,6 +462,8 @@ impl RepoState {
             worktrees_read_seq: 0,
             worktree_dirty: Loadable::NotLoaded,
             worktree_dirty_rev: 0,
+            worktree_merge: Loadable::NotLoaded,
+            worktree_merge_rev: 0,
             ref_metadata: Loadable::NotLoaded,
             ref_metadata_rev: 0,
             submodules: Loadable::NotLoaded,
@@ -704,6 +711,17 @@ impl RepoState {
         }
         self.worktree_dirty = worktree_dirty;
         self.worktree_dirty_rev = self.worktree_dirty_rev.wrapping_add(1);
+    }
+
+    pub(crate) fn set_worktree_merge(
+        &mut self,
+        worktree_merge: Loadable<Arc<FxHashMap<PathBuf, WorktreeMergeState>>>,
+    ) {
+        if self.worktree_merge == worktree_merge {
+            return;
+        }
+        self.worktree_merge = worktree_merge;
+        self.worktree_merge_rev = self.worktree_merge_rev.wrapping_add(1);
     }
 
     pub(crate) fn set_ref_metadata(

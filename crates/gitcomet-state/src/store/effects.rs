@@ -20,6 +20,7 @@ mod status;
 mod unavailable;
 mod util;
 pub(super) mod worktree_list;
+pub(super) mod worktree_merge;
 
 /// Releases one runtime's ownership without disturbing other stores or tabs.
 pub(super) use repo_load::{release_all_worktree_scan_handles, release_worktree_scan_handles};
@@ -515,6 +516,22 @@ pub(super) fn schedule_effect(
                     files_for,
                     cancellation,
                     publisher,
+                );
+            }
+        }
+        Effect::LoadWorktreeMerge { repo_id, worktrees } => {
+            if let Some(cache) = repos.worktree_merge_cache(&repo_id)
+                && let Some((msg_tx, cancellation)) =
+                    repo_load_context(thread_state, repos, msg_tx, repo_id)
+            {
+                worktree_merge::schedule_load_worktree_merge(
+                    metadata_executor,
+                    repos,
+                    msg_tx,
+                    repo_id,
+                    worktrees,
+                    cache,
+                    cancellation,
                 );
             }
         }

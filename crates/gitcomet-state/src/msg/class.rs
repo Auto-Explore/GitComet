@@ -488,6 +488,7 @@ fn internal_class(message: &InternalMsg) -> MsgClass {
         InternalMsg::ConflictFileLoaded { .. } => COMPLETION,
         InternalMsg::WorktreesLoaded { .. } => COMPLETION,
         InternalMsg::WorktreeDirtyLoaded { .. } => COMPLETION,
+        InternalMsg::WorktreeMergeLoaded { .. } => COMPLETION,
         InternalMsg::RefMetadataLoaded { .. } => COMPLETION,
         InternalMsg::SubmodulesLoaded { .. } => COMPLETION,
         InternalMsg::LargeFileSupportLoaded { .. } => COMPLETION.prepares(QUERIES),

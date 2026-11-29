@@ -31,6 +31,8 @@ pub enum LoadKind {
     LfsLocks,
     /// Serialized because each scan rewrites the numbering used by dropunused.
     AnnexUnused,
+    /// Background: it only decorates the sidebar's worktree rows.
+    WorktreeMerge,
 }
 
 impl LoadKind {

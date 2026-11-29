@@ -46,6 +46,7 @@ mod submodule_trust;
 #[cfg(test)]
 pub(super) mod test_inputs;
 mod util;
+mod worktree_merge;
 mod worktree_removal;
 
 use crate::model::{AppState, ComparisonSource, Loadable, RepoId};

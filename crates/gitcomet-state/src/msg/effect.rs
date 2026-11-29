@@ -106,6 +106,10 @@ pub enum Effect {
         /// selected. See [`gitcomet_core::domain::WorktreeDirtySummary`].
         files_for: Option<PathBuf>,
     },
+    LoadWorktreeMerge {
+        repo_id: RepoId,
+        worktrees: std::sync::Arc<Vec<Worktree>>,
+    },
 
     LoadSubmodules {
         repo_id: RepoId,
@@ -409,6 +413,7 @@ impl Effect {
             | Self::LoadBlame { .. }
             | Self::LoadWorktrees { .. }
             | Self::LoadWorktreeDirty { .. }
+            | Self::LoadWorktreeMerge { .. }
             | Self::LoadSubmodules { .. }
             | Self::LoadLargeFileSupport { .. }
             | Self::LoadLfsLocks { .. }

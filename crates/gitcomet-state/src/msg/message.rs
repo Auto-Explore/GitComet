@@ -1630,6 +1630,13 @@ pub enum InternalMsg {
         scope: crate::model::WorktreeDirtyScope,
         result: Result<Vec<WorktreeDirtySummary>, Error>,
     },
+    WorktreeMergeLoaded {
+        repo_id: RepoId,
+        result: Result<
+            Arc<rustc_hash::FxHashMap<PathBuf, gitcomet_core::worktree_merge::WorktreeMergeState>>,
+            Error,
+        >,
+    },
     RefMetadataLoaded {
         repo_id: RepoId,
         result: Result<Arc<rustc_hash::FxHashMap<String, RefMetadata>>, Error>,

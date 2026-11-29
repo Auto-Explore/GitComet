@@ -310,6 +310,9 @@ pub(super) fn reduce(
             scope,
             result,
         } => effects::worktree_dirty_loaded(state, repo_id, scope, result),
+        InternalMsg::WorktreeMergeLoaded { repo_id, result } => {
+            super::worktree_merge::worktree_merge_loaded(state, repo_id, result)
+        }
         InternalMsg::RefMetadataLoaded { repo_id, result } => {
             effects::ref_metadata_loaded(state, repo_id, result)
         }

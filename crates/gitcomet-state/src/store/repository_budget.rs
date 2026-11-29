@@ -198,6 +198,10 @@ pub(super) fn descriptor_read_failure(message: &InternalMsg) -> Option<RepoId> {
             result: Err(error),
             ..
         }
+        | InternalMsg::WorktreeMergeLoaded {
+            repo_id,
+            result: Err(error),
+        }
         | InternalMsg::SubmodulesLoaded {
             repo_id,
             result: Err(error),

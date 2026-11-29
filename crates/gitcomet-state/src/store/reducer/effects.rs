@@ -11,6 +11,7 @@ use crate::model::{
 use crate::msg::{CommitSelectMode, Effect, WorktreeListRead};
 use crate::msg::{ReferenceEffect, RepoCommandEffect, StatusEffect};
 use crate::store::reducer::prepared::ReducerInputs;
+use crate::store::reducer::worktree_merge::request_worktree_merge_effect;
 use gitcomet_core::domain::{
     Branch, Commit, CommitDetails, CommitId, CommitSignature, FileEntry, FileSource,
     FileStatusKind, RecentCommitMessage, RefMetadata, ReflogEntry, Remote, RemoteBranch, RemoteTag,
@@ -63,7 +64,11 @@ pub(super) fn worktrees_loaded(
             match result {
                 Ok(worktrees) => {
                     repo_state.worktrees_read_seq = read.seq;
+                    let listed = repo_state.worktrees_rev;
                     repo_state.set_worktrees_shared(Loadable::Ready(worktrees));
+                    if repo_state.worktrees_rev != listed {
+                        effects.extend(request_worktree_merge_effect(repo_state));
+                    }
                 }
                 Err(e) => {
                     // Only explicit loads publish errors. Cancelled replies are
@@ -1129,9 +1134,13 @@ pub(super) fn ensure_sidebar_data(
         return Vec::new();
     };
 
+    let worktrees_opened = request.worktrees && !repo_state.sidebar_data_request.worktrees;
     repo_state.set_sidebar_data_request(request);
     let mut effects = Vec::new();
     append_ensure_sidebar_data_effects(repo_state, &mut effects);
+    if worktrees_opened {
+        effects.extend(request_worktree_merge_effect(repo_state));
+    }
     effects
 }
 
@@ -2018,7 +2027,11 @@ pub(super) fn branches_loaded(
                 Ok(v) => Loadable::Ready(v),
                 Err(e) => error_loadable(inputs, repo_state, &e),
             };
+            let listed = repo_state.branches_rev;
             repo_state.set_branches(branches);
+            if repo_state.branches_rev != listed {
+                effects.extend(request_worktree_merge_effect(repo_state));
+            }
         }
         if repo_state.loads_in_flight.finish(LoadKind::Branches) {
             effects.push(Effect::References(ReferenceEffect::LoadBranches {
@@ -2051,7 +2064,11 @@ pub(super) fn remotes_loaded(
                 Ok(v) => Loadable::Ready(v),
                 Err(e) => error_loadable(inputs, repo_state, &e),
             };
+            let listed = repo_state.remotes_rev;
             repo_state.set_remotes(remotes);
+            if repo_state.remotes_rev != listed {
+                effects.extend(request_worktree_merge_effect(repo_state));
+            }
         }
         if repo_state.loads_in_flight.finish(LoadKind::Remotes) {
             effects.push(Effect::References(ReferenceEffect::LoadRemotes { repo_id }));
@@ -2122,7 +2139,11 @@ pub(super) fn remote_branches_loaded(
                 Ok(v) => Loadable::Ready(v),
                 Err(e) => error_loadable(inputs, repo_state, &e),
             };
+            let listed = repo_state.remote_branches_rev;
             repo_state.set_remote_branches(branches);
+            if repo_state.remote_branches_rev != listed {
+                effects.extend(request_worktree_merge_effect(repo_state));
+            }
         }
     }
     effects.extend(super::history_filter::clear_missing_history_focus(
