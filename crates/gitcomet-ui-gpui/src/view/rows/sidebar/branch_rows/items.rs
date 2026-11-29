@@ -227,10 +227,13 @@ impl SidebarPaneView {
         let worktree_tab_open = open_worktree_repo.is_some();
         let branch_badge_label =
             worktree_branch_badge_label(branch.as_ref(), detached, open_worktree_repo);
-        let branch_badge_colors = worktree_badge_colors(
-            ctx.worktree_badge_palette,
-            worktree_tab_open,
-            context_menu_active,
+        let branch_badge_colors = ctx.lane_badge_colors(
+            branch.as_ref().map_or("", |name| name.as_ref()),
+            worktree_badge_colors(
+                ctx.worktree_badge_palette,
+                worktree_tab_open,
+                context_menu_active,
+            ),
         );
         let context_menu_invoker_for_right_click = context_menu_invoker.clone();
         let row_group: SharedString = format!("worktree_row_{}_{}", repo_id.0, ix).into();

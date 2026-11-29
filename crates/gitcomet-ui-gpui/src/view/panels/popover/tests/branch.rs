@@ -181,6 +181,7 @@ impl GitRepository for TrackingRepo {
                     target: CommitId("HEAD".into()),
                     upstream: None,
                     divergence: None,
+                    publication: Default::default(),
                 })
                 .collect())
         };
@@ -2077,6 +2078,7 @@ mod checkout_picker {
             target: commit_id("399f41d0000000000000000000000000000000aa"),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         }
     }
 
@@ -3001,6 +3003,7 @@ fn review_ancestor_collapse_during_search_preserves_saved_collapse(cx: &mut gpui
         target: CommitId("a".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     }]));
     let state = Arc::new(AppState {
         active_repo: Some(repo_id),
@@ -3085,6 +3088,7 @@ fn branch_group_menu_model_filtered(
         target: CommitId("aaaaaaaaaaaa".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     };
     let remote_branch = |remote: &str, name: &str| gitcomet_core::domain::RemoteBranch {
         remote: remote.to_string(),
@@ -3184,6 +3188,7 @@ fn branch_group_delete_confirm_names_with_head(
         target: CommitId("aaaaaaaaaaaa".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     };
 
     cx.update(|_window, app| {
@@ -3329,6 +3334,7 @@ fn branch_group_menu_disables_delete_when_nothing_is_deletable(cx: &mut gpui::Te
             target: CommitId("aaaaaaaaaaaa".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         }]));
         repo.head_branch = Loadable::Ready("feat/only".to_string());
     });
@@ -3378,6 +3384,7 @@ fn branch_group_menu_counts_a_branch_named_exactly_the_group(cx: &mut gpui::Test
             target: CommitId("aaaaaaaaaaaa".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         });
         repo.branches = Loadable::Ready(Arc::new(branches));
     };
@@ -3493,6 +3500,7 @@ fn branch_section_menu_model(
                         target: CommitId("aaaaaaaaaaaa".into()),
                         upstream: None,
                         divergence: None,
+                        publication: Default::default(),
                     })
                     .collect(),
             ));
@@ -3608,6 +3616,7 @@ fn activate_sidebar_action_with(
         target: CommitId("aaaaaaaaaaaa".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     };
 
     cx.update(|_window, app| {

@@ -18,6 +18,7 @@ fn pinned_group_trees_preserve_identity_metadata_and_nested_collapse() {
             ahead: 3,
             behind: 2,
         }),
+        publication: Default::default(),
     };
     repo.branches = Loadable::Ready(Arc::new(vec![
         branch("main"),
@@ -186,6 +187,7 @@ fn annex_repo() -> RepoState {
         target: commit_id("aaaaaaaa"),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     };
     repo.branches = Loadable::Ready(Arc::new(vec![
         branch("main"),
@@ -518,6 +520,7 @@ fn populated_repo() -> RepoState {
             branch: "main".to_string(),
         }),
         divergence: None,
+        publication: Default::default(),
     }]));
     repo.branches_rev = 1;
     repo.remotes = Loadable::Ready(Arc::new(vec![Remote {
@@ -720,6 +723,7 @@ fn remote_rows_dedup_upstream_branches_that_also_exist_as_remote_refs() {
             branch: "feature".to_string(),
         }),
         divergence: None,
+        publication: Default::default(),
     }]));
     repo.branches_rev = 1;
     repo.remotes = Loadable::Ready(Arc::new(vec![Remote {
@@ -770,6 +774,7 @@ fn remote_rows_do_not_recreate_a_missing_upstream_tracking_ref() {
             branch: "fix/below_EOF_click".to_string(),
         }),
         divergence: None,
+        publication: Default::default(),
     }]));
     repo.remotes = Loadable::Ready(Arc::new(vec![Remote {
         name: "origin".to_string(),

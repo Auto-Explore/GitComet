@@ -497,6 +497,7 @@ mod tests {
                 branch: branch.to_string(),
             }),
             divergence: None,
+            publication: Default::default(),
         }
     }
 

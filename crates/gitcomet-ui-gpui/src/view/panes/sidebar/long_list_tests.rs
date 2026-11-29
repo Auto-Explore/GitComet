@@ -187,6 +187,7 @@ pub(super) fn branch_fixture(count: usize) -> Arc<AppState> {
                 target: CommitId("a".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             })
             .collect(),
     ));

@@ -757,6 +757,7 @@ mod tests {
             target: CommitId("a".repeat(40).into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         }
     }
 

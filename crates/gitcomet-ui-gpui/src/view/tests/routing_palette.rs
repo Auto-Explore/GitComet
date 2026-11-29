@@ -222,6 +222,7 @@ fn push_request_on_an_annex_adjusted_branch_never_offers_set_upstream() {
         target: CommitId("deadbeef".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     }]));
     let mut support = gitcomet_core::large_files::LargeFileSupport::default();
     support.annex.uuid = Some("u".into());

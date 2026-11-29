@@ -3120,6 +3120,7 @@ fn push_lifecycle_uses_cached_tracking_branch_context() {
             branch: "main".to_string(),
         }),
         divergence: None,
+        publication: Default::default(),
     }]));
 
     let backend: Arc<dyn GitBackend> = Arc::new(PanicOpenBackend);

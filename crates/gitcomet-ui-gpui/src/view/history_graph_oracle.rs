@@ -420,6 +420,7 @@ impl OracleGraphWalk {
             edges_out,
             node_col: lane_col(node_col),
             node_color_ix,
+            node_dotted: false,
             is_merge,
             from_node_cols,
         };

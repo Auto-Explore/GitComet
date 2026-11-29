@@ -5,7 +5,6 @@ fn test_row_visual(theme: AppTheme) -> HistoryRowVisual {
     HistoryRowVisual {
         lane: history_graph::lane_color(theme, 3),
         background: theme.colors.surface.canvas,
-        selected: false,
         related_to_selection: None,
     }
 }
@@ -55,6 +54,7 @@ impl Render for InitialsCacheTestView {
                         row,
                         &author,
                         progress,
+                        false,
                         window,
                     );
                 };
@@ -629,7 +629,11 @@ fn branch_chip(
         .into();
     HistoryBranchChipVm {
         text: HistoryTextVm::new(SharedString::from(text.to_string())),
-        kind: HistoryBranchChipKind::Branch { is_head, targets },
+        kind: HistoryBranchChipKind::Branch {
+            is_head,
+            targets,
+            sync: HistoryBranchSync::Settled,
+        },
     }
 }
 
@@ -771,6 +775,7 @@ fn ref_item(kind: HistoryRefListItemKind) -> HistoryRefListItem {
     HistoryRefListItem {
         text: HistoryTextVm::new(SharedString::from("chip")),
         kind,
+        status: None,
     }
 }
 
@@ -952,7 +957,6 @@ fn sidebar_selected_branch_ring_stands_out_on_a_selected_shared_tip() {
         for color in 0..crate::theme::GRAPH_LANE_PALETTE_SIZE {
             let row = HistoryRowVisual {
                 lane: history_graph::lane_color(theme, color as u8),
-                selected: true,
                 related_to_selection: Some(true),
                 ..test_row_visual(theme)
             };
@@ -969,7 +973,6 @@ fn sidebar_selected_branch_ring_stands_out_on_a_selected_shared_tip() {
                     history_branch_chip_style_kind(&chip, selected.as_ref()),
                     false,
                 );
-                assert!(picked.selected, "{key}: the picked ring is drawn thicker");
                 assert!(
                     contrast_ratio(picked.border, picked.bg) >= 3.0,
                     "{key} lane {color}: the sidebar-selected {name} ring blends into its fill"
@@ -979,7 +982,6 @@ fn sidebar_selected_branch_ring_stands_out_on_a_selected_shared_tip() {
                     history_branch_chip_style_kind(&chip, None),
                 ] {
                     let other = history_chip_visual(theme, row, other, false);
-                    assert!(!other.selected);
                     assert_ne!(picked.border, other.border);
                 }
             }
@@ -988,53 +990,10 @@ fn sidebar_selected_branch_ring_stands_out_on_a_selected_shared_tip() {
 }
 
 #[test]
-fn chips_share_the_lane_color_and_activate_for_the_row_or_lane() {
-    for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
-        let row = test_row_visual(theme);
-        for kind in [
-            HistoryChipStyleKind::Tag,
-            HistoryChipStyleKind::Head { selected: false },
-            HistoryChipStyleKind::Branch { selected: false },
-        ] {
-            let plain = history_chip_visual(theme, row, kind, false);
-            let selected = history_chip_visual(
-                theme,
-                HistoryRowVisual {
-                    selected: true,
-                    ..row
-                },
-                kind,
-                false,
-            );
-            let on_lane = history_chip_visual(
-                theme,
-                HistoryRowVisual {
-                    related_to_selection: Some(true),
-                    ..row
-                },
-                kind,
-                false,
-            );
-            assert_ne!(plain.bg, selected.bg);
-            assert_eq!(selected.bg, row.lane);
-            assert_eq!(on_lane.bg, selected.bg);
-        }
-        let head = branch_chip("main", true, &[(BranchSection::Local, "main")]);
-        assert_eq!(
-            history_branch_chip_icons(&head).as_slice(),
-            [HistoryBranchChipIcon::Check, HistoryBranchChipIcon::Local]
-        );
-    }
-}
-
-#[test]
 fn chips_with_open_context_menus_keep_a_distinct_outline() {
     for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
-        for selected in [false, true] {
-            let row = HistoryRowVisual {
-                selected,
-                ..test_row_visual(theme)
-            };
+        {
+            let row = test_row_visual(theme);
             for kind in [
                 HistoryChipStyleKind::Tag,
                 HistoryChipStyleKind::Head { selected: false },
@@ -1085,18 +1044,14 @@ fn chip_menu_invokers_identify_the_exact_chip() {
 #[test]
 fn chip_icons_keep_contrast_on_lane_colored_fills() {
     for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
-        for selected in [false, true] {
-            let row = HistoryRowVisual {
-                selected,
-                ..test_row_visual(theme)
-            };
+        {
+            let row = test_row_visual(theme);
             let visual = history_chip_visual(
                 theme,
                 row,
                 HistoryChipStyleKind::Head { selected: false },
                 false,
             );
-            // Every icon layer is painted in the chip's text colour.
             assert!(contrast_ratio(visual.text, visual.bg) >= 4.5);
         }
     }
@@ -1118,10 +1073,9 @@ fn chip_foregrounds_fit_every_lane_and_custom_theme_surface() {
         AppTheme::from_key("sunset_veil").unwrap(),
     ] {
         for color in 0..crate::theme::GRAPH_LANE_PALETTE_SIZE {
-            for selected in [false, true] {
+            {
                 let row = HistoryRowVisual {
                     lane: history_graph::lane_color(theme, color as u8),
-                    selected,
                     ..test_row_visual(theme)
                 };
                 for open in [false, true] {
@@ -1266,26 +1220,218 @@ fn ref_dots_require_room_for_one_whole_dot() {
     }
 }
 
+fn local_chip(name: &str, is_head: bool, sync: HistoryBranchSync) -> HistoryBranchChipVm {
+    HistoryBranchChipVm {
+        text: HistoryTextVm::new(SharedString::from(name.to_string())),
+        kind: HistoryBranchChipKind::Branch {
+            is_head,
+            targets: vec![test_branch_target(BranchSection::Local, name)].into(),
+            sync,
+        },
+    }
+}
+
+/// One row per pill state: arrows and counts replace the location icon, and
+/// the current branch keeps its check mark in front of them.
 #[test]
-fn chip_lane_activation_respects_lifetime_and_selected_rows() {
-    let theme = AppTheme::gitcomet_dark();
-    let row = history_graph::GraphRow {
-        lanes_now: Default::default(),
-        lanes_next: Default::default(),
-        joins_in: Default::default(),
-        edges_out: Default::default(),
-        node_col: 0,
-        node_color_ix: 3,
-        is_merge: false,
-        from_node_cols: Default::default(),
+fn branch_pill_marks_follow_the_sync_state() {
+    use HistoryBranchChipIcon::{Ahead, Behind, Check, Local, UpstreamGone};
+    let cases = [
+        (HistoryBranchSync::Settled, false, vec![Local]),
+        (
+            HistoryBranchSync::Tracking {
+                ahead: 2,
+                behind: 0,
+            },
+            false,
+            vec![Ahead(2)],
+        ),
+        (
+            HistoryBranchSync::Tracking {
+                ahead: 0,
+                behind: 3,
+            },
+            false,
+            vec![Behind(3)],
+        ),
+        (
+            HistoryBranchSync::Tracking {
+                ahead: 2,
+                behind: 3,
+            },
+            false,
+            vec![Ahead(2), Behind(3)],
+        ),
+        (
+            HistoryBranchSync::Unpushed { commits: 4 },
+            false,
+            vec![Ahead(4)],
+        ),
+        (HistoryBranchSync::UpstreamGone, false, vec![UpstreamGone]),
+        (
+            HistoryBranchSync::Unpushed { commits: 2 },
+            true,
+            vec![Check, Ahead(2)],
+        ),
+        (HistoryBranchSync::Settled, true, vec![Check, Local]),
+    ];
+    for (sync, is_head, expected) in cases {
+        assert_eq!(
+            history_branch_chip_icons(&local_chip("feature", is_head, sync)).as_slice(),
+            expected.as_slice(),
+            "{sync:?} head={is_head}"
+        );
+    }
+    assert_eq!(UpstreamGone.path(), "icons/cloud_off.svg");
+    assert_eq!(Ahead(1).path(), "icons/arrow_up.svg");
+    assert_eq!(Behind(1).path(), "icons/arrow_down.svg");
+}
+
+#[test]
+fn branch_pill_counts_cap_at_99_plus() {
+    let label = |icon: HistoryBranchChipIcon| icon.count_label().map(|label| label.to_string());
+    assert_eq!(label(HistoryBranchChipIcon::Ahead(1)), Some("1".into()));
+    assert_eq!(label(HistoryBranchChipIcon::Behind(99)), Some("99".into()));
+    assert_eq!(label(HistoryBranchChipIcon::Ahead(100)), Some("99+".into()));
+    assert_eq!(label(HistoryBranchChipIcon::Local), None);
+    assert_eq!(label(HistoryBranchChipIcon::UpstreamGone), None);
+}
+
+struct SyncChipsTestView {
+    checked: Rc<std::cell::Cell<bool>>,
+}
+
+impl Render for SyncChipsTestView {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let checked = self.checked.clone();
+        super::super::canvas::keyed_canvas(
+            "sync_chips_test",
+            |_, _, _| (),
+            move |_, _, window, cx| {
+                assert_sync_chips_reserve_their_counts(window, cx);
+                checked.set(true);
+            },
+        )
+        .size_full()
+    }
+}
+
+#[gpui::test]
+fn sync_counts_take_their_room_before_the_name_truncates(cx: &mut gpui::TestAppContext) {
+    let checked = Rc::new(std::cell::Cell::new(false));
+    let (_view, cx) = cx.add_window_view({
+        let checked = checked.clone();
+        |_, _| SyncChipsTestView { checked }
+    });
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+    });
+    assert!(checked.get());
+}
+
+fn assert_sync_chips_reserve_their_counts(window: &mut Window, cx: &mut App) {
+    let commit_id = CommitId("tip".into());
+    let style = window.text_style();
+    let name = "feature/a-very-long-name-that-needs-clipping";
+    let budget = Bounds::new(point(px(25.0), px(10.0)), size(px(140.0), px(28.0)));
+    let layout = |chip: HistoryBranchChipVm, window: &mut Window| {
+        layout_history_ref_chips(
+            AppTheme::gitcomet_dark(),
+            test_row_visual(AppTheme::gitcomet_dark()),
+            budget,
+            RepoId(1),
+            &commit_id,
+            &[],
+            &[chip],
+            None,
+            None,
+            &style,
+            px(11.0),
+            px(16.0),
+            window,
+        )
     };
-    let lane = Some(super::super::history_graph_paint::SelectedLane::span(
-        3, 10, 20,
-    ));
-    let background = theme.colors.surface.canvas;
-    assert!(HistoryRowVisual::new(theme, &row, 15, lane, false, background).refs_active());
-    assert!(!HistoryRowVisual::new(theme, &row, 30, lane, false, background).refs_active());
-    assert!(HistoryRowVisual::new(theme, &row, 30, lane, true, background).refs_active());
-    assert!(!HistoryRowVisual::new(theme, &row, 15, None, false, background).refs_active());
-    assert!(HistoryRowVisual::new(theme, &row, 15, None, true, background).refs_active());
+
+    let settled = layout(local_chip(name, false, HistoryBranchSync::Settled), window);
+    let ahead = layout(
+        local_chip(
+            name,
+            false,
+            HistoryBranchSync::Tracking {
+                ahead: 12,
+                behind: 3,
+            },
+        ),
+        window,
+    );
+    paint_history_ref_chips(&ahead, window, cx);
+    assert_eq!((settled.shown, ahead.shown), (1, 1));
+    let (settled, ahead_chip) = (&settled.chips[0], &ahead.chips[0]);
+    assert!(settled.counts.is_empty());
+    assert_eq!(
+        ahead_chip
+            .counts
+            .iter()
+            .map(|count| count.text.to_string())
+            .collect::<Vec<_>>(),
+        ["12", "3"]
+    );
+    // The pill holds its name, arrows and counts, inside the budget.
+    let m = &ahead.metrics;
+    let painted_end = ahead_chip.bounds.left()
+        + m.pad_x
+        + ahead_chip.shaped.width
+        + m.text_icon_gap
+        + ahead_chip
+            .icons
+            .iter()
+            .map(|icon| icon.size(m.icon_size, m.combined_icon_size))
+            .fold(px(0.0), |end, width| end + width)
+        + m.icon_gap * (ahead_chip.icons.len() - 1) as f32
+        + ahead_chip
+            .counts
+            .iter()
+            .map(|count| m.count_gap + count.width)
+            .fold(px(0.0), |end, width| end + width);
+    assert!(painted_end <= ahead_chip.bounds.right() - m.pad_x + px(0.01));
+    assert!(ahead.bounds.right() <= budget.right());
+    assert!(ahead_chip.shaped.width < settled.shaped.width);
+
+    let head = layout(
+        local_chip("dev", true, HistoryBranchSync::Unpushed { commits: 2 }),
+        window,
+    );
+    assert_eq!(
+        head.chips[0].icons.as_slice(),
+        [
+            HistoryBranchChipIcon::Check,
+            HistoryBranchChipIcon::Ahead(2)
+        ]
+    );
+    assert_eq!(head.chips[0].counts.len(), 1);
+    assert!(head.bounds.right() <= budget.right());
+}
+
+/// Arrows and counts are green to push and orange to pull, as in the sidebar,
+/// on the chip's solid theme surface.
+#[test]
+fn branch_pill_counts_use_the_sidebar_push_and_pull_colours() {
+    for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
+        for kind in [
+            HistoryChipStyleKind::Branch { selected: false },
+            HistoryChipStyleKind::Head { selected: false },
+        ] {
+            let visual = history_chip_visual(theme, test_row_visual(theme), kind, false);
+            assert_eq!(visual.bg, crate::view::rows::sidebar::chip_surface(theme));
+            assert_eq!(
+                HistoryBranchChipIcon::Ahead(1).color(&visual),
+                theme.colors.status.success.foreground
+            );
+            assert_eq!(
+                HistoryBranchChipIcon::Behind(1).color(&visual),
+                theme.colors.status.warning.foreground
+            );
+            assert_eq!(HistoryBranchChipIcon::Local.color(&visual), visual.icon);
+        }
+    }
 }

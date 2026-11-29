@@ -519,6 +519,9 @@ impl SidebarPaneView {
         let state = Arc::clone(&ui_model.read(cx).state);
         let documents = ui_model.read(cx).documents.clone();
         let documents_subscription = cx.observe(documents.changes(), |_, _, cx| cx.notify());
+        // Badges take the log's lane colours, which settle after the graph paints.
+        cx.observe_global::<crate::view::caches::HistoryBranchLanes>(|_, cx| cx.notify())
+            .detach();
         let mut sidebar_presentation_cache = SidebarPresentationCache::default();
         let initial_fingerprint = SidebarNotifyFingerprint::from_state_with_cache(
             &state,

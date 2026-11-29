@@ -9,6 +9,7 @@ fn review_cache_fixture() -> (AppState, BTreeMap<PathBuf, BTreeSet<String>>) {
                 target: CommitId("a".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             })
             .to_vec(),
     ));
@@ -213,6 +214,7 @@ fn scoped_flyout_keeps_nested_folder_state_and_shares_section_rows() {
                 target: CommitId("a".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             })
             .to_vec(),
     ));
@@ -294,6 +296,7 @@ fn combined_pins_keep_distinct_identity_and_share_filtered_group_context() {
                 target: CommitId("a".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             })
             .to_vec(),
     ));
@@ -991,6 +994,7 @@ fn a_rebuild_with_the_same_tag_list_reuses_its_sorted_rows() {
         target: CommitId("a".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     }]));
     state.repos[0].branches_rev += 1;
     let second = build(&mut cache, &state);

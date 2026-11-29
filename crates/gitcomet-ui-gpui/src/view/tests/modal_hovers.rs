@@ -72,6 +72,7 @@ fn arm_hovers(view: &mut GitCometView, cx: &mut gpui::Context<GitCometView>) {
             summary: "A commit message".into(),
             author: "A contributor".into(),
             when: "Today".into(),
+            worktrees: Default::default(),
             source_bounds: bounds,
             source_pointer_x: bounds.center().x,
         },
@@ -87,6 +88,7 @@ fn arm_hovers(view: &mut GitCometView, cx: &mut gpui::Context<GitCometView>) {
             kind: HistoryRefListItemKind::LocalBranch {
                 name: "main".into(),
             },
+            status: None,
         }]
         .into(),
         bounds.center(),

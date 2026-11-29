@@ -19,6 +19,7 @@ fn branch_named(name: &str) -> gitcomet_core::domain::Branch {
         target: CommitId("a".repeat(40).into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     }
 }
 

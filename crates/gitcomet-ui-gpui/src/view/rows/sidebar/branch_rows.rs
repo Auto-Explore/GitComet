@@ -53,6 +53,7 @@ struct SidebarRowContext {
     worktree_badges: crate::view::sidebar_presentation::WorktreeBadgeIndex,
     repo_workdir: Option<std::path::PathBuf>,
     worktree_badge_palette: WorktreeBadgePalette,
+    branch_lanes: crate::view::caches::HistoryBranchLanes,
     icon_primary: gpui::Rgba,
     icon_current: gpui::Rgba,
     icon_muted: gpui::Rgba,
@@ -116,6 +117,10 @@ impl SidebarRowContext {
             worktree_badges: presentation.worktree_badges,
             repo_workdir: this.active_repo().map(|r| r.spec.workdir.clone()),
             worktree_badge_palette: worktree_badge_palette(theme),
+            branch_lanes: cx
+                .try_global::<crate::view::caches::HistoryBranchLanes>()
+                .cloned()
+                .unwrap_or_default(),
             icon_primary: theme.colors.foreground.secondary,
             icon_current: theme.colors.accent.foreground,
             icon_muted: with_alpha(
@@ -341,6 +346,39 @@ impl SidebarRowContext {
         )
     }
 
+    /// The log's lane colour for a branch, by display name.
+    fn branch_lane(&self, name: &str) -> Option<gpui::Rgba> {
+        self.branch_lanes
+            .lane(self.repo_id, name)
+            .map(|lane| crate::view::history_graph::lane_color(self.theme, lane))
+    }
+
+    /// A badge's colours in the worktree chip style: a faint lane wash, lane
+    /// border and icon, high-contrast text. Neutral when the log has no lane.
+    fn lane_badge_colors(&self, name: &str, neutral: WorktreeBadgeColors) -> WorktreeBadgeColors {
+        lane_badge_colors(self.theme, neutral, self.branch_lane(name))
+    }
+
+    fn badge_chip(&self, colors: WorktreeBadgeColors) -> gpui::Div {
+        let theme = self.theme;
+        div()
+            .flex()
+            .items_center()
+            .gap(self.px(3.0))
+            .px(self.px(6.0))
+            .h(worktree_badge_height(
+                ui_scale::UiScale::from_percent(self.ui_scale_percent)
+                    .with_appearance(theme.metrics),
+            ))
+            .rounded(px(theme.radii.control))
+            .text_size(theme.ui_text(11.0))
+            .text_color(colors.text)
+            .bg(colors.bg)
+            .border_1()
+            .border_color(colors.border)
+    }
+
+    /// Push and pull counts are plain coloured text, no chip.
     fn divergence_badge(
         &self,
         icon_path: &'static str,
@@ -348,12 +386,11 @@ impl SidebarRowContext {
         count: NonZeroU32,
         debug_selector: Option<String>,
     ) -> gpui::Div {
-        let theme = self.theme;
         let mut badge = div()
             .flex()
             .items_center()
             .gap_1()
-            .text_size(theme.ui_text(12.0))
+            .text_size(self.theme.ui_text(12.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(color)
             .child(self.svg_icon(icon_path, color, 11.0))
@@ -364,24 +401,15 @@ impl SidebarRowContext {
         badge
     }
 
-    fn upstream_badge(&self, debug_selector: Option<String>) -> gpui::Div {
-        let theme = self.theme;
+    fn upstream_badge(&self, name: &str, debug_selector: Option<String>) -> gpui::Div {
         // The active upstream is a ref relationship, but it
         // uses the same compact control-shaped chip as the
         // worktree badge so the sidebar's status badges read as
         // one family.
-        let colors = upstream_badge_colors(self.worktree_badge_palette);
-        let mut badge = div()
-            .flex()
-            .items_center()
-            .gap(self.px(3.0))
-            .px(self.px(6.0))
-            .rounded(px(theme.radii.control))
-            .text_size(theme.ui_text(11.0))
-            .text_color(colors.text)
-            .bg(colors.bg)
-            .border_1()
-            .border_color(colors.border)
+        let colors =
+            self.lane_badge_colors(name, upstream_badge_colors(self.worktree_badge_palette));
+        let mut badge = self
+            .badge_chip(colors)
             .child(self.svg_icon("icons/cloud.svg", colors.icon, 9.0))
             .child("Upstream");
         if let Some(debug_selector) = debug_selector {

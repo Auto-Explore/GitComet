@@ -226,19 +226,17 @@ impl SidebarPaneView {
 
         if divergence_behind.is_some() || divergence_ahead.is_some() {
             if let Some(behind) = divergence_behind {
-                let color = theme.colors.status.warning.foreground;
                 end_accessories = end_accessories.child(ctx.divergence_badge(
                     "icons/arrow_down.svg",
-                    color,
+                    theme.colors.status.warning.foreground,
                     behind,
                     Some(format!("branch_pull_badge_{ix}")),
                 ));
             }
             if let Some(ahead) = divergence_ahead {
-                let color = theme.colors.status.success.foreground;
                 end_accessories = end_accessories.child(ctx.divergence_badge(
                     "icons/arrow_up.svg",
-                    color,
+                    theme.colors.status.success.foreground,
                     ahead,
                     Some(format!("branch_push_badge_{ix}")),
                 ));
@@ -247,7 +245,7 @@ impl SidebarPaneView {
 
         if is_upstream && section == BranchSection::Remote {
             end_accessories = end_accessories
-                .child(ctx.upstream_badge(Some(format!("branch_upstream_badge_{ix}"))));
+                .child(ctx.upstream_badge(&name, Some(format!("branch_upstream_badge_{ix}"))));
         }
 
         if show_worktree_badge {
@@ -391,10 +389,13 @@ impl SidebarPaneView {
         let worktree_badge_tooltip: SharedString = worktree_badge_path.display().to_string().into();
         let branch_name_for_click = name.to_string();
         let branch_name_for_right_click = branch_name_for_click.clone();
-        let badge_colors = worktree_badge_colors(
-            ctx.worktree_badge_palette,
-            has_active_worktree,
-            worktree_menu_active,
+        let badge_colors = ctx.lane_badge_colors(
+            name,
+            worktree_badge_colors(
+                ctx.worktree_badge_palette,
+                has_active_worktree,
+                worktree_menu_active,
+            ),
         );
         div()
             .id(("branch_worktree_badge", ix))

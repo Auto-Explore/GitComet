@@ -362,6 +362,7 @@ mod tests {
             target: CommitId("before".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         }]));
         repo.set_remote_branches(Loadable::Ready(vec![RemoteBranch {
             remote: "origin".into(),

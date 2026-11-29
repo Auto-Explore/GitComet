@@ -41,6 +41,8 @@ fn assert_ref_node_paint(
                     q.bounds.size.width == q.bounds.size.height
                         && q.bounds.size.width.0 <= 1.5 * scale + 1.0
                         && q.background == node.border_color
+                        // A dotted node ring has dots on this line too.
+                        && !node.bounds.contains(&q.bounds.center())
                 })
                 .collect();
             assert!(!dots.is_empty(), "the ref group has a leader");

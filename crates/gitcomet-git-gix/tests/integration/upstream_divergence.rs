@@ -1,5 +1,5 @@
 use crate::git_cli::run_git;
-use gitcomet_core::domain::UpstreamDivergence;
+use gitcomet_core::domain::{BranchPublication, UpstreamDivergence};
 use gitcomet_core::services::GitBackend;
 use gitcomet_git_gix::GixBackend;
 use std::fs;
@@ -215,4 +215,129 @@ fn upstream_divergence_returns_none_on_detached_head() {
         .expect("read divergence");
 
     assert_eq!(divergence, None);
+}
+
+fn init_work_repo(path: &Path) {
+    fs::create_dir_all(path).unwrap();
+    run_git(path, &["init", "-b", "main"]);
+    run_git(path, &["config", "user.email", "you@example.com"]);
+    run_git(path, &["config", "user.name", "You"]);
+    run_git(path, &["config", "commit.gpgsign", "false"]);
+}
+
+fn commit_file(repo: &Path, name: &str) {
+    fs::write(repo.join(name), format!("{name}\n")).unwrap();
+    run_git(repo, &["add", name]);
+    run_git(repo, &["-c", "commit.gpgsign=false", "commit", "-m", name]);
+}
+
+fn branch_publications(repo: &Path) -> Vec<(String, BranchPublication)> {
+    let opened = GixBackend.open(repo).expect("open repository");
+    let mut branches: Vec<_> = opened
+        .list_branches(&gitcomet_core::services::CancellationToken::new())
+        .expect("list branches")
+        .into_iter()
+        .map(|branch| (branch.name, branch.publication))
+        .collect();
+    branches.sort_by(|a, b| a.0.cmp(&b.0));
+    branches
+}
+
+fn add_origin(root: &Path, work_repo: &Path) {
+    let remote_repo = root.join("remote.git");
+    fs::create_dir_all(&remote_repo).unwrap();
+    run_git(&remote_repo, &["init", "--bare", "-b", "main"]);
+    let origin_url = git_remote_url(&remote_repo);
+    run_git(work_repo, &["remote", "add", "origin", origin_url.as_str()]);
+}
+
+#[test]
+fn branches_without_upstream_count_commits_on_no_remote() {
+    let dir = tempfile::tempdir().unwrap();
+    let work_repo = dir.path().join("work");
+    init_work_repo(&work_repo);
+    add_origin(dir.path(), &work_repo);
+    commit_file(&work_repo, "base.txt");
+    run_git(&work_repo, &["push", "-u", "origin", "main"]);
+    commit_file(&work_repo, "ahead.txt");
+    run_git(&work_repo, &["branch", "--no-track", "copy", "origin/main"]);
+    run_git(&work_repo, &["switch", "-c", "feature"]);
+    commit_file(&work_repo, "one.txt");
+    commit_file(&work_repo, "two.txt");
+
+    assert_eq!(
+        branch_publications(&work_repo),
+        [
+            (
+                "copy".to_owned(),
+                BranchPublication::Unpushed { commits: 0 }
+            ),
+            // main's `ahead.txt` is under feature too, and on no remote.
+            (
+                "feature".to_owned(),
+                BranchPublication::Unpushed { commits: 3 }
+            ),
+            // A live upstream counts through its divergence instead.
+            ("main".to_owned(), BranchPublication::NotMeasured),
+        ]
+    );
+}
+
+#[test]
+fn branches_without_tracking_config_still_count_commits_on_no_remote() {
+    let dir = tempfile::tempdir().unwrap();
+    let work_repo = dir.path().join("work");
+    init_work_repo(&work_repo);
+    add_origin(dir.path(), &work_repo);
+    commit_file(&work_repo, "base.txt");
+    // No `-u`: no branch section, so listing takes the loose-ref path.
+    run_git(&work_repo, &["push", "origin", "main"]);
+    commit_file(&work_repo, "local.txt");
+
+    assert_eq!(
+        branch_publications(&work_repo),
+        [(
+            "main".to_owned(),
+            BranchPublication::Unpushed { commits: 1 }
+        )]
+    );
+}
+
+#[test]
+fn deleted_upstream_reads_as_gone_without_a_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let work_repo = dir.path().join("work");
+    init_work_repo(&work_repo);
+    add_origin(dir.path(), &work_repo);
+    commit_file(&work_repo, "base.txt");
+    run_git(&work_repo, &["push", "-u", "origin", "main"]);
+    run_git(&work_repo, &["switch", "-c", "merged"]);
+    commit_file(&work_repo, "merged.txt");
+    run_git(&work_repo, &["push", "-u", "origin", "merged"]);
+    run_git(&work_repo, &["push", "origin", "--delete", "merged"]);
+
+    assert_eq!(
+        branch_publications(&work_repo),
+        [
+            ("main".to_owned(), BranchPublication::NotMeasured),
+            ("merged".to_owned(), BranchPublication::UpstreamGone),
+        ]
+    );
+}
+
+#[test]
+fn repository_without_remote_measures_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let work_repo = dir.path().join("work");
+    init_work_repo(&work_repo);
+    commit_file(&work_repo, "base.txt");
+    run_git(&work_repo, &["branch", "side"]);
+
+    assert_eq!(
+        branch_publications(&work_repo),
+        [
+            ("main".to_owned(), BranchPublication::NotMeasured),
+            ("side".to_owned(), BranchPublication::NotMeasured),
+        ]
+    );
 }

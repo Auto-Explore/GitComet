@@ -49,6 +49,7 @@ fn author_run_base(commits: Vec<Commit>) -> (HistoryBaseCache, LogPage) {
             branches_rev: 0,
             remote_branches: Default::default(),
             stashes_rev: 0,
+            line_tips: Default::default(),
         },
         &page,
         AppTheme::gitcomet_dark(),
@@ -110,6 +111,7 @@ fn author_runs_ignore_links_beyond_the_window_context() {
         edges_out: Default::default(),
         node_col: 0,
         node_color_ix: 0,
+        node_dotted: false,
         is_merge: false,
         from_node_cols: Default::default(),
     };
@@ -213,6 +215,7 @@ fn the_base_cache_indexes_every_visible_commit_by_id() {
             branches_rev: 0,
             remote_branches: Default::default(),
             stashes_rev: 0,
+            line_tips: Default::default(),
         },
         &page,
         AppTheme::gitcomet_dark(),

@@ -1731,6 +1731,7 @@ fn remote_branch_menu_preserves_exact_identity_and_uses_its_loaded_tip(
                 target: CommitId("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             }]));
             // Both exact refs intentionally render as `team/alice/main`.
             repo.remote_branches = Loadable::Ready(Arc::new(vec![
@@ -1926,6 +1927,7 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
                     branch: "feature/awesome".to_string(),
                 }),
                 divergence: None,
+                publication: Default::default(),
             }]));
             repo.remote_branches = Loadable::Ready(Arc::new(vec![
                 gitcomet_core::domain::RemoteBranch {
@@ -2078,6 +2080,7 @@ fn remote_branch_menu_offers_set_tracking_upstream_only_without_current_upstream
                 target: CommitId("deadbeef".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             }]));
             repo.remote_branches =
                 Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
@@ -2169,6 +2172,7 @@ fn remote_branch_menu_offers_set_tracking_upstream_only_without_current_upstream
                     branch: "main".to_string(),
                 }),
                 divergence: None,
+                publication: Default::default(),
             }]));
             let state = Arc::new(AppState {
                 repos: vec![repo],
@@ -2237,6 +2241,7 @@ fn pull_and_push_picker_headers_include_tracking_branch_name(cx: &mut gpui::Test
                     branch: "feature/awesome".to_string(),
                 }),
                 divergence: None,
+                publication: Default::default(),
             }]));
 
             let state = Arc::new(AppState {
@@ -2309,6 +2314,7 @@ fn pull_menu_disables_every_pull_mode_without_an_upstream(cx: &mut gpui::TestApp
                     target: CommitId("deadbeef".into()),
                     upstream,
                     divergence: None,
+                    publication: Default::default(),
                 }]));
                 repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
                     name: "origin".to_string(),

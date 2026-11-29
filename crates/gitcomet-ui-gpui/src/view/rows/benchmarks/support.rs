@@ -134,6 +134,7 @@ pub(crate) fn build_synthetic_repo_state_with_tags(
             ahead: 1,
             behind: 2,
         }),
+        publication: Default::default(),
     });
     for ix in 0..local_branches.saturating_sub(1) {
         branches.push(Branch {
@@ -141,6 +142,7 @@ pub(crate) fn build_synthetic_repo_state_with_tags(
             target: target.clone(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         });
     }
     repo.branches = Loadable::Ready(Arc::new(branches));
@@ -669,6 +671,7 @@ pub(crate) fn build_branches_targeting_commits(
             ahead: 1,
             behind: 2,
         }),
+        publication: Default::default(),
     });
     let commit_len = commits.len().max(1);
     for ix in 0..local_count.saturating_sub(1) {
@@ -682,6 +685,7 @@ pub(crate) fn build_branches_targeting_commits(
             target,
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         });
     }
 

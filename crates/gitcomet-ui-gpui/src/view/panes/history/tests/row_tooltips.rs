@@ -59,6 +59,26 @@ fn tooltip_is_retracted_after_row_removal(
             label: "main".into(),
         });
     }
+    if area == HistoryRowHoverArea::Worktree {
+        use gitcomet_core::domain::Worktree;
+        repo.worktrees = Loadable::Ready(Arc::new(vec![
+            Worktree {
+                path: repo.spec.workdir.clone(),
+                bare: false,
+                head: Some(CommitId("c01".into())),
+                branch: Some("main".into()),
+                detached: false,
+            },
+            Worktree {
+                path: repo.spec.workdir.join(".worktrees").join("cool-feature"),
+                bare: false,
+                head: Some(CommitId("c00".into())),
+                branch: Some("cool-feature".into()),
+                detached: false,
+            },
+        ]));
+        repo.worktrees_rev = 1;
+    }
     let state = Arc::new(AppState {
         repos: vec![repo],
         active_repo: Some(RepoId(1)),
@@ -98,6 +118,14 @@ fn tooltip_is_retracted_after_row_removal(
         assert_eq!(
             crate::view::test_support::tooltip_text(cx, &view).as_deref(),
             Some("a")
+        );
+    }
+    if area == HistoryRowHoverArea::Worktree {
+        let path = Path::new(".worktrees").join("cool-feature");
+        let expected = format!("a\nWorktree cool-feature ({})", path.display());
+        assert_eq!(
+            crate::view::test_support::tooltip_text(cx, &view).as_deref(),
+            Some(expected.as_str()),
         );
     }
     if matches!(removal, Removal::HostClear) {
@@ -269,4 +297,9 @@ fn clearing_the_comparison_mark_retracts_its_tooltip_without_mouse_movement(
         HistoryRowHoverArea::ComparisonMark,
         Removal::ClearComparisonMark,
     );
+}
+
+#[gpui::test]
+fn worktree_commit_marker_shows_its_relative_folder(cx: &mut gpui::TestAppContext) {
+    tooltip_is_retracted_after_row_removal(cx, HistoryRowHoverArea::Worktree, Removal::HideGraph);
 }

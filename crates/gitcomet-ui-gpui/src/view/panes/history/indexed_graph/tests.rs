@@ -9,6 +9,102 @@ fn raw(row: usize) -> [u8; 20] {
 }
 
 #[test]
+fn branch_line_style_uses_remote_branch_presence_and_survives_checkpoints() {
+    use gitcomet_core::domain::Upstream;
+    let count = CHECKPOINT_STRIDE + 4;
+    let cancellation = CancellationToken::new();
+    let mut builder = HistoryIndexBuilder::new(
+        HistorySnapshot("line-style".into()),
+        LogScope::AllBranches,
+        20,
+    )
+    .unwrap();
+    for row in 0..count {
+        let parent = match row {
+            0 => Some(2),
+            1 => Some(CHECKPOINT_STRIDE + 1),
+            row if row < count - 1 => Some(row + 1),
+            _ => None,
+        };
+        let parent = parent.map(raw);
+        builder
+            .push(&raw(row), parent.iter().map(|id| id.as_slice()), false)
+            .unwrap();
+    }
+    let index = builder.finish(&cancellation).unwrap();
+    let id = |row| index.commit_id(row).unwrap();
+    let upstream = |branch: &str| Upstream {
+        remote: "origin".into(),
+        branch: branch.into(),
+    };
+    let branches = [
+        Branch {
+            name: "local-main".into(),
+            target: id(0),
+            upstream: None,
+            divergence: None,
+            publication: Default::default(),
+        },
+        Branch {
+            name: "feature".into(),
+            target: id(1),
+            upstream: Some(upstream("feature")),
+            divergence: None,
+            publication: Default::default(),
+        },
+    ];
+    let remotes = [
+        RemoteBranch {
+            remote: "origin".into(),
+            name: "main".into(),
+            target: id(CHECKPOINT_STRIDE),
+        },
+        RemoteBranch {
+            remote: "origin".into(),
+            name: "feature".into(),
+            target: id(CHECKPOINT_STRIDE + 1),
+        },
+    ];
+    let head = id(0);
+    let graph = IndexedGraph::build_styled_reusing(
+        index,
+        &branches,
+        &remotes,
+        &[],
+        Some("local-main"),
+        Some(head.as_ref()),
+        &cancellation,
+        None,
+        &HistoryRemoteRefs::new(&remotes).tips,
+    )
+    .unwrap();
+    let tip = graph.window(0..2, &cancellation).unwrap();
+    assert!(tip.rows[0].node_dotted);
+    // The edge leaving a local-only commit is on no remote either.
+    assert!(tip.rows[0].lanes_next[0].dotted());
+    // `feature` tracks `origin/feature` but is a commit ahead of it: its
+    // tip and the edge down to the upstream's commit are on no remote.
+    assert!(tip.rows[1].node_dotted);
+    let remote_col = usize::from(tip.rows[1].node_col);
+    assert!(tip.rows[1].lanes_next[remote_col].dotted());
+
+    let window = graph
+        .window(CHECKPOINT_STRIDE..count, &cancellation)
+        .unwrap();
+    // Past a checkpoint, the restored lane keeps its dotted flag.
+    let published = &window.rows[0];
+    assert!(!published.node_dotted);
+    assert!(published.lanes_now[0].dotted());
+    assert!(!published.lanes_next[0].dotted());
+    // The unpushed edge from `feature` runs past this row in its own lane.
+    assert!(published.lanes_next[remote_col].dotted());
+    let fork = &window.rows[1];
+    assert!(!fork.node_dotted);
+    assert!(fork.lanes_now[remote_col].dotted());
+    assert!(!fork.lanes_next[0].dotted());
+}
+
+#[test]
 fn checkpoint_windows_match_continuous_graph_and_attribution() {
     for (linear, width) in [(true, 1), (false, 83), (false, 512)] {
         let count = 4200;
@@ -45,12 +141,14 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
                 target: commits[0].id.clone(),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             },
             Branch {
                 name: "feature".into(),
                 target: commits[35].id.clone(),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             },
         ];
         let graph = IndexedGraph::build(
@@ -75,6 +173,7 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
             branches_rev: 0,
             remote_branches: Default::default(),
             stashes_rev: 0,
+            line_tips: Default::default(),
         };
         let page = LogPage {
             commits,
@@ -203,6 +302,7 @@ fn plain_rows_build_the_graph_the_general_path_builds() {
         target: id(row),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     };
     for (seed, width) in [(1, 1), (2, 3), (3, 12), (4, 60)] {
         let count = 5_000;

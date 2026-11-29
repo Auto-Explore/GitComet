@@ -289,6 +289,7 @@ impl HistoryView {
             branches_rev: repo.branches_rev,
             remote_branches: HistoryRemoteBranchesKey::of(repo),
             stashes_rev: repo.stashes_rev,
+            line_tips: self.history_remote_refs(repo).tips.clone(),
         }
     }
 
@@ -469,10 +470,11 @@ impl HistoryView {
                             && old.branches == branches
                             && old.remotes == remotes
                             && old.stashes == stashes
+                            && old.key.line_tips == task_key.line_tips
                     });
                     let graph = match reusable {
                         Some(old) => old.graph.clone(),
-                        None => Arc::new(IndexedGraph::build_reusing(
+                        None => Arc::new(IndexedGraph::build_styled_reusing(
                             index,
                             &branches,
                             &remotes,
@@ -481,6 +483,7 @@ impl HistoryView {
                             head.as_deref(),
                             &cancellation,
                             previous.as_ref().map(|old| old.graph.as_ref()),
+                            &task_key.line_tips,
                         )?),
                     };
                     let presentation = Arc::new(Presentation {
@@ -1723,6 +1726,7 @@ mod cache_regressions {
             target: head.clone(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         }]);
         let graph = Arc::new(
             IndexedGraph::build(
@@ -1751,6 +1755,7 @@ mod cache_regressions {
                 hidden: Default::default(),
             },
             stashes_rev: 1,
+            line_tips: Default::default(),
         };
         let presentation = Presentation {
             key,

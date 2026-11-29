@@ -171,6 +171,7 @@ fn remote_upstream_branch_is_marked() {
             branch: "main".to_string(),
         }),
         divergence: None,
+        publication: Default::default(),
     }]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -223,12 +224,14 @@ fn branch_sidebar_keeps_leaf_before_children_when_branch_is_also_group() {
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
         Branch {
             name: "feature/topic".to_string(),
             target: CommitId("feedface".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
     ]));
 
@@ -283,24 +286,28 @@ fn branch_sidebar_sorts_unsorted_local_branches() {
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
         Branch {
             name: "zeta".to_string(),
             target: CommitId("feedface".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
         Branch {
             name: "feature".to_string(),
             target: CommitId("cafebabe".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
         Branch {
             name: "alpha".to_string(),
             target: CommitId("8badf00d".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
     ]));
 
@@ -334,6 +341,7 @@ fn remote_section_excludes_upstream_without_remote_tracking_ref() {
             branch: "feature".to_string(),
         }),
         divergence: None,
+        publication: Default::default(),
     }]));
     repo.remotes = Loadable::Ready(Arc::new(vec![Remote {
         name: "origin".to_string(),
@@ -452,30 +460,35 @@ fn branch_sidebar_sorts_groups_before_branches_case_insensitively() {
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
         Branch {
             name: "topic/zeta".to_string(),
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
         Branch {
             name: "Alpha".to_string(),
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
         Branch {
             name: "topic/beta".to_string(),
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
         Branch {
             name: "topic/Alpha".to_string(),
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
     ]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![
@@ -559,6 +572,7 @@ fn branch_sidebar_collapses_branch_sections_without_hiding_other_sections() {
         target: CommitId("deadbeef".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     }]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -694,24 +708,28 @@ fn branch_sidebar_collapses_local_branch_groups() {
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
         Branch {
             name: "feature/one".to_string(),
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
         Branch {
             name: "feature/two".to_string(),
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
         Branch {
             name: "main".to_string(),
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
     ]));
 
@@ -761,6 +779,7 @@ fn branch_sidebar_collapses_local_section_without_hiding_remote_rows() {
         target: CommitId("deadbeef".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     }]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -894,6 +913,7 @@ fn branch_sidebar_exposes_stable_collapse_keys_for_persistence() {
         target: CommitId("deadbeef".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     }]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -1257,6 +1277,7 @@ fn collapsed_branch_popover_search_keeps_its_section_scope(cx: &mut gpui::TestAp
         target: CommitId("deadbeef".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     }]));
     state.repos[0].remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -1732,6 +1753,7 @@ fn active_branch_locate_button_expands_scrolls_and_selects_like_its_row(
         target,
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     };
     let mut branches = (0..80)
         .map(|ix| {
@@ -1864,6 +1886,7 @@ fn the_file_explorer_and_the_branch_tree_share_one_row_height(cx: &mut gpui::Tes
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         }]));
         state.repos[0].file_browser.entries = Loadable::Ready(Arc::new(vec![FileEntry {
             name: "a.rs".to_string(),
@@ -2190,6 +2213,7 @@ fn sidebar_worktree_badges_share_one_right_edge_near_the_pane_edge(cx: &mut gpui
         target: CommitId("1111111111111111".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     };
     let worktree = |path: &str, branch: &str| gitcomet_core::domain::Worktree {
         bare: false,
@@ -2270,6 +2294,7 @@ fn right_clicking_a_branch_group_row_opens_the_group_context_menu(cx: &mut gpui:
         target: gitcomet_core::domain::CommitId("aaaaaaaaaaaa".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     };
     state.repos[0].head_branch = Loadable::Ready("main".to_string());
     state.repos[0].branches = Loadable::Ready(Arc::new(vec![

@@ -930,6 +930,7 @@ fn branch_click_history_reveal_target_switches_head_local_branch_to_full_reachab
         target: target.clone(),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     }]));
 
     assert_eq!(
@@ -956,6 +957,7 @@ fn branch_click_history_reveal_target_switches_non_head_local_branch_to_all_bran
         target: target.clone(),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     }]));
 
     assert_eq!(
@@ -1072,6 +1074,7 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
                     branch: "main".to_string(),
                 }),
                 divergence: None,
+                publication: Default::default(),
             },
             Branch {
                 name: "feature".to_string(),
@@ -1084,6 +1087,7 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
                     ahead: 3,
                     behind: 2,
                 }),
+                publication: Default::default(),
             },
         ]),
     }));
@@ -1473,12 +1477,14 @@ fn branch_reveal_marks_the_branch_chip_on_the_revealed_history_row(cx: &mut gpui
                 target: commit_id("main-tip"),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             },
             Branch {
                 name: "feature".to_string(),
                 target: feature_tip.clone(),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             },
         ]),
     }));
@@ -1585,6 +1591,7 @@ fn branch_reveal_routes_through_main_pane_and_selects_commit(cx: &mut gpui::Test
             target: target.clone(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         }]),
     }));
     store_for_assert.dispatch(Msg::Internal(InternalMsg::LogLoaded {
@@ -1701,6 +1708,7 @@ fn branch_reveal_closes_open_history_refs_hover_without_reentrant_root_update(
             target: target.clone(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         }]),
     }));
     store_for_assert.dispatch(Msg::Internal(InternalMsg::LogLoaded {
@@ -1738,6 +1746,7 @@ fn branch_reveal_closes_open_history_refs_hover_without_reentrant_root_update(
         kind: HistoryRefListItemKind::LocalBranch {
             name: "main".to_string(),
         },
+        status: None,
     }]
     .into();
     cx.update(|window, app| {

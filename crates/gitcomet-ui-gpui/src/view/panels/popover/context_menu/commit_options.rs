@@ -90,6 +90,7 @@ mod tests {
             target: CommitId(target.into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         }
     }
 

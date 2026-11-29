@@ -233,7 +233,6 @@ fn paint_row(
                         row,
                         0,
                         None,
-                        false,
                         theme.colors.surface.canvas,
                     ),
                     &HistoryAuthorVm::new("Ada Lovelace".into()),

@@ -6,10 +6,6 @@ pub const GIT_MERGE_ICON_PATH: &str = "icons/git_merge.svg";
 /// so it stays legible inside a 16px node. The retained-mode icon keeps
 /// its own weight for the sidebar and action bar.
 pub const GIT_STASH_NODE_ICON_PATH: &str = "icons/git_stash.svg";
-/// Marks the "Uncommitted changes" nodes. Lucide `code` — two chevrons, which
-/// stay legible inside a 16px node.
-/// Node-only, hence the heavier stroke than the retained-mode icons.
-pub const UNCOMMITTED_NODE_ICON_PATH: &str = "icons/code.svg";
 
 pub fn svg_icon(path: impl Into<gpui::SharedString>, color: gpui::Rgba, size: Pixels) -> gpui::Svg {
     gpui::svg()

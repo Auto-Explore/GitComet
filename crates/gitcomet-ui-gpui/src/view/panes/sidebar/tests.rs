@@ -28,6 +28,7 @@ fn active_local_branch_target_requires_matching_ready_branch_data() {
         target: CommitId("current-tip".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     }]));
 
     assert_eq!(
@@ -412,12 +413,14 @@ fn repo_with_local_and_remote_branches() -> RepoState {
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
         gitcomet_core::domain::Branch {
             name: "main".to_string(),
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
     ]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![

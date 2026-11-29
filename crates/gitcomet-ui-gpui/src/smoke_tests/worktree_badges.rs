@@ -28,6 +28,7 @@ fn branch_worktree_badge_aligns_to_edge_and_branch_menu_opens_on_right_click(
                 target: CommitId("deadbeef".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             }]),
         },
     ));
@@ -289,6 +290,7 @@ fn worktree_badge_appears_when_worktree_added_for_branch(cx: &mut gpui::TestAppC
                 target: CommitId("deadbeef".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             }]),
         },
     ));
@@ -338,6 +340,7 @@ fn worktree_badge_disappears_when_worktree_removed(cx: &mut gpui::TestAppContext
                 target: CommitId("deadbeef".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             }]),
         },
     ));
@@ -409,6 +412,7 @@ fn worktree_badge_disappears_when_worktree_detaches(cx: &mut gpui::TestAppContex
                 target: CommitId("deadbeef".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             }]),
         },
     ));
@@ -491,12 +495,14 @@ fn worktree_badge_moves_when_worktree_branch_renames(cx: &mut gpui::TestAppConte
                     target: CommitId("deadbeef".into()),
                     upstream: None,
                     divergence: None,
+                    publication: Default::default(),
                 },
                 Branch {
                     name: "feature/new".to_string(),
                     target: CommitId("deadbeef".into()),
                     upstream: None,
                     divergence: None,
+                    publication: Default::default(),
                 },
             ]),
         },
@@ -625,6 +631,7 @@ fn worktree_badge_survives_reload_repo_and_manual_worktree_resupply(cx: &mut gpu
                 target: CommitId("deadbeef".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             }]),
         },
     ));
@@ -671,6 +678,7 @@ fn worktree_badge_survives_reload_repo_and_manual_worktree_resupply(cx: &mut gpu
                 target: CommitId("deadbeef".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             }]),
         },
     ));
@@ -720,6 +728,7 @@ fn worktree_badge_reappears_after_sidebar_data_request_cycle(cx: &mut gpui::Test
                 target: CommitId("deadbeef".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             }]),
         },
     ));

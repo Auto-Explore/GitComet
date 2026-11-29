@@ -100,6 +100,7 @@ fn displayed_column_coalescing_matches_generic_coalescing() {
             edges_out: Default::default(),
             node_col: node_col as u16,
             node_color_ix: 0,
+            node_dotted: false,
             is_merge: false,
             from_node_cols: history_graph::from_node_cols_of(&lanes),
         };
@@ -217,6 +218,7 @@ fn displayed_column_coalescing_visits_only_displayed_columns_and_the_edge_winner
             edges_out: Default::default(),
             node_col: 0,
             node_color_ix: 0,
+            node_dotted: false,
             is_merge: false,
             from_node_cols: Default::default(),
         };

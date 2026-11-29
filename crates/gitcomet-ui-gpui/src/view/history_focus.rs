@@ -153,6 +153,7 @@ mod tests {
                 target: CommitId("a".repeat(40).into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             },
         ]));
         repo.tags = gitcomet_state::model::Loadable::Ready(std::sync::Arc::new(

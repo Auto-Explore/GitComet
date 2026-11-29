@@ -1,8 +1,8 @@
 //! Building the history list's base and decoration caches off the UI thread.
 
 use super::{
-    AppTheme, Arc, Branch, Commit, CommitId, FxHashMap, FxHashSet, HistoryAuthorVm,
-    HistoryBaseCache, HistoryBaseCacheRequest, HistoryBaseRowVm, HistoryDecorationCache,
+    Arc, Branch, Commit, CommitId, FxHashMap, FxHashSet, HistoryAuthorVm, HistoryBaseCache,
+    HistoryBaseCacheRequest, HistoryBaseRowVm, HistoryDecorationCache,
     HistoryDecorationCacheRequest, HistoryDecorationRowVm, HistoryRefListItem,
     HistoryRefListItemKind, HistoryShortShaVm, HistoryTextVm, HistoryVisibleIndices, HistoryWhenVm,
     LogPage, LogScope, RemoteBranch, SharedString, SmallVec, StashEntry, Tag,
@@ -12,6 +12,7 @@ use super::{
     build_history_visible_indices, history_graph, history_ref_items_from_displayed_refs,
     next_history_stash_tip_for_commit_ix, related_commit_contains,
 };
+use crate::view::caches::HistoryRemoteRefs;
 use crate::view::caches::HistoryStashTip;
 
 #[cfg(test)]
@@ -100,6 +101,31 @@ pub(in crate::view) fn build_history_page_graph<'a>(
     stashes: &'a [StashEntry],
     commits: &'a [Commit],
 ) -> HistoryPageGraph<'a> {
+    build_history_page_graph_styled(
+        history_scope,
+        history_focus,
+        detached_head_commit,
+        head_branch,
+        branches,
+        remote_branches,
+        stashes,
+        commits,
+        None,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+fn build_history_page_graph_styled<'a>(
+    history_scope: LogScope,
+    history_focus: &gitcomet_core::domain::HistoryFocusSet,
+    detached_head_commit: Option<&'a CommitId>,
+    head_branch: Option<&'a str>,
+    branches: &'a [Branch],
+    remote_branches: &'a [RemoteBranch],
+    stashes: &'a [StashEntry],
+    commits: &'a [Commit],
+    line_refs: Option<&FxHashSet<CommitId>>,
+) -> HistoryPageGraph<'a> {
     let stash_analysis = analyze_history_stashes(commits, stashes);
     let stash_helper_ids = stash_analysis.stash_helper_ids;
     let visible_indices = build_history_visible_indices(commits, &stash_helper_ids);
@@ -113,14 +139,24 @@ pub(in crate::view) fn build_history_page_graph<'a>(
         commits,
     );
     let branch_heads = graph_branch_heads(history_scope, branches, remote_branches);
+    let dotted = line_refs
+        .map(|tips| HistoryRemoteRefs::dotted_page(tips, commits, &visible_indices))
+        .unwrap_or_default();
     let rows = if stash_helper_ids.is_empty() {
-        history_graph::compute_graph_lanes(commits, branch_heads, head_target).into()
+        history_graph::compute_graph_lanes_styled(commits, branch_heads, head_target, &dotted)
+            .into()
     } else {
         let visible_commit_refs = visible_indices
             .iter()
             .map(|ix| &commits[ix])
             .collect::<Vec<_>>();
-        history_graph::compute_graph_lanes(&visible_commit_refs, branch_heads, head_target).into()
+        history_graph::compute_graph_lanes_styled(
+            &visible_commit_refs,
+            branch_heads,
+            head_target,
+            &dotted,
+        )
+        .into()
     };
     HistoryPageGraph {
         stash_tips: stash_analysis.stash_tips,
@@ -130,10 +166,30 @@ pub(in crate::view) fn build_history_page_graph<'a>(
     }
 }
 
+#[cfg(test)]
 pub(super) fn build_history_base_cache(
+    mut request: HistoryBaseCacheRequest,
+    page: &LogPage,
+    _theme: super::AppTheme,
+    head_branch: Option<&str>,
+    branches: &[Branch],
+    remote_branches: &[RemoteBranch],
+    stashes: &[StashEntry],
+) -> HistoryBaseCache {
+    request.line_tips = HistoryRemoteRefs::new(remote_branches).tips;
+    build_history_base_cache_styled(
+        request,
+        page,
+        head_branch,
+        branches,
+        remote_branches,
+        stashes,
+    )
+}
+
+pub(super) fn build_history_base_cache_styled(
     request: HistoryBaseCacheRequest,
     page: &LogPage,
-    _theme: AppTheme,
     head_branch: Option<&str>,
     branches: &[Branch],
     remote_branches: &[RemoteBranch],
@@ -144,7 +200,7 @@ pub(super) fn build_history_base_cache(
         visible_indices,
         head_target,
         rows: graph_rows,
-    } = build_history_page_graph(
+    } = build_history_page_graph_styled(
         request.history_scope,
         &request.history_focus,
         request.detached_head_commit.as_ref(),
@@ -153,6 +209,7 @@ pub(super) fn build_history_base_cache(
         remote_branches,
         stashes,
         &page.commits,
+        Some(&request.line_tips),
     );
     let has_stash_tips = !stash_tips.is_empty();
     let mut author_cache: FxHashMap<&str, HistoryAuthorVm> =

@@ -1616,6 +1616,7 @@ mod tests {
             target: CommitId("deadbeef".into()),
             upstream,
             divergence: None,
+            publication: Default::default(),
         }
     }
 

@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_core::domain::{Upstream, UpstreamDivergence};
 use std::path::PathBuf;
 use std::time::SystemTime;
 
@@ -26,12 +27,14 @@ fn history_branch_text_cache_precomputes_head_and_remote_labels() {
             target: commit_a.clone(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
         Branch {
             name: "feature".to_string(),
             target: commit_a.clone(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
     ];
     let remote_branches = vec![
@@ -81,18 +84,21 @@ fn history_branch_text_dedups_and_orders_duplicate_names() {
             target: commit.clone(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
         Branch {
             name: "apple".to_string(),
             target: commit.clone(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
         Branch {
             name: "topic".to_string(),
             target: commit.clone(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
     ];
     let remote_branches = vec![
@@ -140,6 +146,7 @@ fn history_branch_chips_merge_same_named_local_and_remote_refs_on_one_commit() {
         target: commit.clone(),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     }];
     let remote_branches = vec![
         RemoteBranch {
@@ -179,7 +186,10 @@ fn history_branch_chips_merge_same_named_local_and_remote_refs_on_one_commit() {
     let head = head_chips.expect("expected head chips");
     assert_eq!(head.len(), 1);
     assert_eq!(head[0].text.as_ref(), "main");
-    let HistoryBranchChipKind::Branch { is_head, targets } = &head[0].kind else {
+    let HistoryBranchChipKind::Branch {
+        is_head, targets, ..
+    } = &head[0].kind
+    else {
         panic!("expected a branch chip");
     };
     assert!(*is_head);
@@ -202,6 +212,7 @@ fn history_branch_chips_do_not_merge_same_name_across_commits() {
         target: local_commit.clone(),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     }];
     let remote_branches = vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -235,6 +246,7 @@ fn history_branch_chips_keep_slash_named_local_ref_distinct_from_remote_ref() {
         target: commit.clone(),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     }];
     let remote_branches = vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -262,6 +274,7 @@ fn history_branch_chips_keep_detached_head_in_its_own_chip() {
         target: commit.clone(),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     }];
     let remote_branches = vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -328,18 +341,21 @@ fn history_ref_items_preserve_display_order_and_ref_types_for_attached_head() {
             target: commit.clone(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
         Branch {
             name: "feature".to_string(),
             target: commit.clone(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
         Branch {
             name: "feature".to_string(),
             target: commit.clone(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
     ];
     let remote_branches = vec![RemoteBranch {
@@ -418,6 +434,7 @@ fn history_ref_items_preserve_detached_head_as_informational() {
         target: commit.clone(),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     }];
     let remote_branches = vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -460,6 +477,7 @@ fn history_ref_items_keep_local_and_remote_refs_with_same_display_text() {
         target: commit.clone(),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     }];
     let remote_branches = vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -584,6 +602,7 @@ fn detached_head_history_branch_text_adds_head_label_once() {
         target: commit.clone(),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     }];
     let remote_branches = vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -799,4 +818,200 @@ fn branch_sidebar_cache_fingerprint_changes_when_worktrees_rev_bumps() {
     let fingerprint_after = BranchSidebarFingerprint::from_repo(&repo);
 
     assert_ne!(fingerprint_before, fingerprint_after);
+}
+
+fn sync_branch(
+    name: &str,
+    target: &CommitId,
+    upstream: bool,
+    divergence: Option<(usize, usize)>,
+    publication: BranchPublication,
+) -> Branch {
+    Branch {
+        name: name.to_owned(),
+        target: target.clone(),
+        upstream: upstream.then(|| Upstream {
+            remote: "origin".into(),
+            branch: name.to_owned(),
+        }),
+        divergence: divergence.map(|(ahead, behind)| UpstreamDivergence { ahead, behind }),
+        publication,
+    }
+}
+
+fn chip_sync(chips: &HistoryBranchChips) -> HistoryBranchSync {
+    let HistoryBranchChipKind::Branch { sync, .. } = chips[0].kind else {
+        panic!("expected a branch chip");
+    };
+    sync
+}
+
+/// Each row of the pill-state table, from the branch data the backend lists.
+#[test]
+fn branch_chip_sync_follows_upstream_divergence_and_publication() {
+    let unmeasured = BranchPublication::NotMeasured;
+    let cases = [
+        (
+            sync_branch("a", &commit_id("a"), true, Some((0, 0)), unmeasured),
+            HistoryBranchSync::Settled,
+        ),
+        (
+            sync_branch("a", &commit_id("a"), true, Some((2, 0)), unmeasured),
+            HistoryBranchSync::Tracking {
+                ahead: 2,
+                behind: 0,
+            },
+        ),
+        (
+            sync_branch("a", &commit_id("a"), true, Some((2, 3)), unmeasured),
+            HistoryBranchSync::Tracking {
+                ahead: 2,
+                behind: 3,
+            },
+        ),
+        // A pending upstream has no divergence yet.
+        (
+            sync_branch("a", &commit_id("a"), true, None, unmeasured),
+            HistoryBranchSync::Settled,
+        ),
+        (
+            sync_branch(
+                "a",
+                &commit_id("a"),
+                false,
+                None,
+                BranchPublication::Unpushed { commits: 4 },
+            ),
+            HistoryBranchSync::Unpushed { commits: 4 },
+        ),
+        (
+            sync_branch(
+                "a",
+                &commit_id("a"),
+                false,
+                None,
+                BranchPublication::Unpushed { commits: 0 },
+            ),
+            HistoryBranchSync::Settled,
+        ),
+        // No remote at all.
+        (
+            sync_branch("a", &commit_id("a"), false, None, unmeasured),
+            HistoryBranchSync::Settled,
+        ),
+        (
+            sync_branch(
+                "a",
+                &commit_id("a"),
+                false,
+                None,
+                BranchPublication::UpstreamGone,
+            ),
+            HistoryBranchSync::UpstreamGone,
+        ),
+    ];
+    for (branch, expected) in cases {
+        let branches = [branch];
+        let (chips, _) = build_history_branch_chips_by_target(&branches, &[], None, None);
+        assert_eq!(
+            chip_sync(&chips[commit_id("a").as_ref()]),
+            expected,
+            "{branches:?}"
+        );
+    }
+}
+
+#[test]
+fn branch_chip_grouped_with_its_remote_on_one_commit_stays_settled() {
+    let tip = commit_id("a");
+    let branches = [sync_branch(
+        "main",
+        &tip,
+        false,
+        None,
+        BranchPublication::Unpushed { commits: 2 },
+    )];
+    let remotes = [RemoteBranch {
+        remote: "origin".into(),
+        name: "main".into(),
+        target: tip.clone(),
+    }];
+    let (chips, head) =
+        build_history_branch_chips_by_target(&branches, &remotes, Some("main"), Some(tip.as_ref()));
+    assert_eq!(chip_sync(&chips[tip.as_ref()]), HistoryBranchSync::Settled);
+    assert_eq!(
+        chip_sync(&head.expect("head chips")),
+        HistoryBranchSync::Settled
+    );
+
+    // The current branch's pill counts like any other.
+    let (_, head) =
+        build_history_branch_chips_by_target(&branches, &[], Some("main"), Some(tip.as_ref()));
+    assert_eq!(
+        chip_sync(&head.expect("head chips")),
+        HistoryBranchSync::Unpushed { commits: 2 }
+    );
+}
+
+#[test]
+fn refs_hover_says_the_sync_state_in_words() {
+    let tip = commit_id("a");
+    let status = |branch: Branch| {
+        let branches = [branch];
+        let (items, _) = build_history_branch_ref_items_by_target(&branches, &[], None, None);
+        items[tip.as_ref()][0]
+            .status
+            .as_ref()
+            .map(|s| s.to_string())
+    };
+    let unmeasured = BranchPublication::NotMeasured;
+    assert_eq!(
+        status(sync_branch("side", &tip, true, Some((1, 0)), unmeasured)).as_deref(),
+        Some("1 commit not pushed to origin/side")
+    );
+    assert_eq!(
+        status(sync_branch("side", &tip, true, Some((0, 3)), unmeasured)).as_deref(),
+        Some("3 commits to pull from origin/side")
+    );
+    assert_eq!(
+        status(sync_branch("side", &tip, true, Some((2, 3)), unmeasured)).as_deref(),
+        Some("2 commits not pushed and 3 to pull from origin/side")
+    );
+    assert_eq!(
+        status(sync_branch(
+            "side",
+            &tip,
+            false,
+            None,
+            BranchPublication::Unpushed { commits: 2 }
+        ))
+        .as_deref(),
+        Some("Never pushed. 2 commits exist only on this computer.")
+    );
+    assert_eq!(
+        status(sync_branch(
+            "side",
+            &tip,
+            false,
+            None,
+            BranchPublication::Unpushed { commits: 1 }
+        ))
+        .as_deref(),
+        Some("Never pushed. 1 commit exists only on this computer.")
+    );
+    assert_eq!(
+        status(sync_branch(
+            "side",
+            &tip,
+            false,
+            None,
+            BranchPublication::UpstreamGone
+        ))
+        .as_deref(),
+        Some("Its remote branch was deleted.")
+    );
+    assert_eq!(
+        status(sync_branch("side", &tip, true, Some((0, 0)), unmeasured)),
+        None
+    );
 }

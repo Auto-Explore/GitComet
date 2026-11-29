@@ -407,6 +407,7 @@ fn copy_branch_name_entries_follow_the_commits_branches(cx: &mut gpui::TestAppCo
         target: target.clone(),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
     };
     let remote = |name: &str, target: &CommitId| RemoteBranch {
         remote: "origin".into(),

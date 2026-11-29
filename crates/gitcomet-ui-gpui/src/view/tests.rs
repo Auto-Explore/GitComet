@@ -267,6 +267,7 @@ fn repo_with_push_state(
         target: CommitId("deadbeef".into()),
         upstream,
         divergence: None,
+        publication: Default::default(),
     }]));
     repo.remotes = remotes;
     repo

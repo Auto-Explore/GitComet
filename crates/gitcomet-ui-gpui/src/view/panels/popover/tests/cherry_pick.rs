@@ -212,6 +212,7 @@ fn cherry_pick_colours(
                         target: CommitId((*target).into()),
                         upstream: None,
                         divergence: None,
+                        publication: Default::default(),
                     })
                     .collect(),
             ));

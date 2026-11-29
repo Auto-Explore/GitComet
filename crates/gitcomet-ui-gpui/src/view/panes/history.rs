@@ -1,12 +1,13 @@
 use super::super::*;
 use crate::view::caches::{
-    HistoryListPlan, HistoryListPlanCache, HistoryShortShaVm, HistoryVisibleIndices, HistoryWhenVm,
-    HistoryWorktreeChipsByHead, HistoryWorktreeChipsCache, HistoryWorktreeRowAnchor,
+    HistoryListPlan, HistoryListPlanCache, HistoryRemoteRefs, HistoryShortShaVm,
+    HistoryVisibleIndices, HistoryWhenVm, HistoryWorktreeChipsCache, HistoryWorktreeRowAnchor,
     analyze_history_stashes, build_history_branch_chips_by_target,
     build_history_branch_containment_bits, build_history_branch_ref_items_by_target,
     build_history_branch_text_by_target, build_history_tag_names_by_target,
-    build_history_visible_indices, history_ref_items_from_displayed_refs,
-    history_worktree_chips_by_head, next_history_stash_tip_for_commit_ix, related_commit_contains,
+    build_history_visible_indices, history_node_worktrees_by_head,
+    history_ref_items_from_displayed_refs, history_worktree_chips_by_head,
+    next_history_stash_tip_for_commit_ix, related_commit_contains,
 };
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use gitcomet_state::history_filter::HistoryFilterMsg;
@@ -30,6 +31,13 @@ mod viewport;
 pub(in crate::view) use cache_build::build_history_page_graph;
 use cache_build::*;
 pub(in crate::view) use columns::*;
+
+struct HistoryLineTipsCache {
+    repo_id: RepoId,
+    remotes_rev: u64,
+    lifetime: u64,
+    refs: Arc<HistoryRemoteRefs>,
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct HistorySelectedListIndexCache {
@@ -591,6 +599,7 @@ pub(in super::super) struct HistoryView {
     pub(in crate::view) loading: loading::HistoryLoading,
     history_selected_lane_color_cache: Option<HistorySelectedLaneColorCache>,
     pub(in super::super) history_stash_ids_cache: Option<HistoryStashIdsCache>,
+    history_line_tips_cache: std::cell::RefCell<Option<HistoryLineTipsCache>>,
     history_worktree_chips_cache: Option<HistoryWorktreeChipsCache>,
     pub(in super::super) history_scroll: UniformListScrollHandle,
     pub(in super::super) history_panel_focus_handle: FocusHandle,
@@ -614,6 +623,7 @@ pub(in crate::view) enum HistoryRowHoverArea {
     ComparisonMark,
     Date,
     Author,
+    Worktree,
 }
 
 impl HistoryView {
@@ -846,6 +856,8 @@ impl HistoryView {
             let comparison_mark_changed = previous_repo
                 .map(|repo| &repo.navigation.comparison_mark)
                 != next_repo.map(|repo| &repo.navigation.comparison_mark);
+            let worktrees_changed = previous_repo.map(|repo| repo.worktrees_rev)
+                != next_repo.map(|repo| repo.worktrees_rev);
             let index_status_changed = previous_repo
                 .map(|repo| repo.history_state.indexed.status_rev)
                 != next_repo.map(|repo| repo.history_state.indexed.status_rev);
@@ -906,7 +918,10 @@ impl HistoryView {
             let hovered_badge_changed = match this.row_hover {
                 Some((_, HistoryRowHoverArea::Signature)) => signatures_changed,
                 Some((_, HistoryRowHoverArea::ComparisonMark)) => comparison_mark_changed,
-                Some((_, HistoryRowHoverArea::Date | HistoryRowHoverArea::Author)) | None => false,
+                Some((_, HistoryRowHoverArea::Author | HistoryRowHoverArea::Worktree)) => {
+                    worktrees_changed
+                }
+                Some((_, HistoryRowHoverArea::Date)) | None => false,
             };
             if hovered_badge_changed {
                 // A badge can be removed or replaced under a resting pointer.
@@ -991,6 +1006,7 @@ impl HistoryView {
             loading: Default::default(),
             history_selected_lane_color_cache: None,
             history_stash_ids_cache: None,
+            history_line_tips_cache: Default::default(),
             history_worktree_chips_cache: None,
             history_scroll: UniformListScrollHandle::default(),
             history_panel_focus_handle,
@@ -1119,11 +1135,35 @@ impl HistoryView {
             .map(|branch| branch.target.clone())
     }
 
+    pub(in crate::view) fn history_remote_refs(&self, repo: &RepoState) -> Arc<HistoryRemoteRefs> {
+        let mut cache = self.history_line_tips_cache.borrow_mut();
+        if let Some(cached) = cache.as_ref()
+            && cached.repo_id == repo.id
+            && cached.lifetime == repo.lifetime()
+            && cached.remotes_rev == repo.remote_branches_rev
+        {
+            return cached.refs.clone();
+        }
+        let remotes = repo
+            .remote_branches
+            .ready()
+            .map_or(&[][..], |rows| rows.as_slice());
+        let refs = Arc::new(HistoryRemoteRefs::new(remotes));
+        *cache = Some(HistoryLineTipsCache {
+            repo_id: repo.id,
+            lifetime: repo.lifetime(),
+            remotes_rev: repo.remote_branches_rev,
+            refs: refs.clone(),
+        });
+        refs
+    }
+
     fn history_base_cache_request_for_repo(
         &self,
         repo: &RepoState,
         page: &LogPage,
     ) -> HistoryBaseCacheRequest {
+        let current_branch = repo.history_state.history_scope.is_current_branch_mode();
         HistoryBaseCacheRequest {
             repo_id: repo.id,
             history_scope: repo.history_state.history_scope,
@@ -1135,17 +1175,14 @@ impl HistoryView {
             head_branch_rev: repo.head_branch_rev,
             detached_head_commit: repo.detached_head_commit.clone(),
             head_branch_target: Self::attached_head_target_for_repo(repo),
-            branches_rev: if repo.history_state.history_scope.is_current_branch_mode() {
-                0
-            } else {
-                repo.branches_rev
-            },
-            remote_branches: if repo.history_state.history_scope.is_current_branch_mode() {
+            branches_rev: if current_branch { 0 } else { repo.branches_rev },
+            remote_branches: if current_branch {
                 HistoryRemoteBranchesKey::default()
             } else {
                 HistoryRemoteBranchesKey::of(repo)
             },
             stashes_rev: repo.stashes_rev,
+            line_tips: self.history_remote_refs(repo).tips.clone(),
         }
     }
 
@@ -2215,7 +2252,7 @@ impl HistoryView {
     /// those commits' rows.
     pub(in super::super) fn ensure_history_worktree_chips_cache(
         &mut self,
-    ) -> Option<Arc<HistoryWorktreeChipsByHead>> {
+    ) -> Option<HistoryWorktreeChipsCache> {
         let Some(repo) = self.active_repo() else {
             self.history_worktree_chips_cache = None;
             return None;
@@ -2228,18 +2265,20 @@ impl HistoryView {
             && cache.repo_id == repo.id
             && cache.worktrees_rev == repo.worktrees_rev
         {
-            return Some(Arc::clone(&cache.chips));
+            return Some(cache.clone());
         }
         let chips = Arc::new(history_worktree_chips_by_head(
             worktrees,
             &repo.spec.workdir,
         ));
-        self.history_worktree_chips_cache = Some(HistoryWorktreeChipsCache {
+        let cache = HistoryWorktreeChipsCache {
             repo_id: repo.id,
             worktrees_rev: repo.worktrees_rev,
-            chips: Arc::clone(&chips),
-        });
-        Some(chips)
+            chips,
+            nodes: Arc::new(history_node_worktrees_by_head(worktrees)),
+        };
+        self.history_worktree_chips_cache = Some(cache.clone());
+        Some(cache)
     }
 
     pub(in super::super) fn ensure_history_cache(&mut self, cx: &mut gpui::Context<Self>) {
@@ -2309,8 +2348,6 @@ impl HistoryView {
         let seq = self.history_cache_seq;
         self.history_cache_inflight = Some(request_for_task.clone());
 
-        let theme = AppTheme::current(cx);
-
         cx.spawn(
             async move |view: WeakEntity<HistoryView>, cx: &mut gpui::AsyncApp| {
                 let request_for_update = request_for_task.clone();
@@ -2319,10 +2356,9 @@ impl HistoryView {
 
                 let build_rebuild = move || {
                     let base = base_reuse.unwrap_or_else(|| {
-                        build_history_base_cache(
+                        build_history_base_cache_styled(
                             base_request_for_build,
                             page.as_ref(),
-                            theme,
                             head_branch.as_deref(),
                             branches.as_ref(),
                             remote_branches.as_ref(),

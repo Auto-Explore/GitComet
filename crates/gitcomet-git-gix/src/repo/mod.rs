@@ -219,6 +219,12 @@ type DivergenceCache = std::sync::Mutex<
 >;
 const DIVERGENCE_CACHE_LIMIT: usize = 512;
 
+/// Commits on no remote branch, for branches without an upstream, keyed by the
+/// branch tip, a hash of every remote branch tip and the shallow boundary.
+/// Shares [`DIVERGENCE_CACHE_LIMIT`].
+type UnpushedCache =
+    std::sync::Mutex<rustc_hash::FxHashMap<(gix::ObjectId, u64, ShallowSnapshot), usize>>;
+
 type RefMetadataCache =
     std::sync::Mutex<Option<(u64, Arc<rustc_hash::FxHashMap<String, RefMetadata>>)>>;
 
@@ -437,6 +443,7 @@ pub(crate) struct GixRepo {
     tree_index_cache: std::sync::Mutex<Option<TreeIndexCacheEntry>>,
     history_cache: log::cache::HistoryCache,
     divergence_cache: DivergenceCache,
+    unpushed_cache: UnpushedCache,
     /// `list_ref_metadata` output keyed by the ref namespace fingerprint; the
     /// `git for-each-ref` spawn and parse only rerun when a ref moved.
     ref_metadata_cache: RefMetadataCache,
@@ -500,6 +507,7 @@ impl GixRepo {
             tree_index_cache: std::sync::Mutex::new(None),
             history_cache: Default::default(),
             divergence_cache: DivergenceCache::default(),
+            unpushed_cache: UnpushedCache::default(),
             ref_metadata_cache: std::sync::Mutex::new(None),
             preview_blob_verified: std::sync::Mutex::default(),
             worktree_source_memo: std::sync::Mutex::default(),

@@ -29,6 +29,7 @@ fn repo_with_branches(branches: usize) -> RepoState {
                 target: commit_id(),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
             })
             .collect(),
     ));

@@ -43,6 +43,24 @@ borders, branch colors, and history mode intact.
 When on, the gradient follows each window's effective theme. Theme authors can
 adjust or disable it with [`graph_fade_opacity`](themes.md#graph-gradient).
 
+### Push and pull counts on branch pills
+
+A local branch pill shows an arrow and a count when the branch has commits to
+push or pull. Hover the pill to read the same state in words. Counts above 99
+show as 99+.
+
+| Branch state | Pill shows |
+| --- | --- |
+| Ahead of its upstream | ↑ and the commits to push |
+| Behind its upstream | ↓ and the commits to pull |
+| Diverged from its upstream | Both arrows and counts |
+| No upstream, with commits on no remote branch | ↑ and those commits |
+| Upstream branch deleted on the remote | A faint crossed-out cloud |
+| In sync, or nothing to push | The computer or cloud icon |
+
+A repository with no remote shows no counts. A local branch on the same commit
+as a remote branch of the same name shows as in sync.
+
 ## History context menu
 
 Right-click anywhere on a history row, including its branch and tag badges, to

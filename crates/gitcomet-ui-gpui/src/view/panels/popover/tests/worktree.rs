@@ -175,12 +175,14 @@ fn repo_with_default_branch(repo_id: RepoId) -> RepoState {
                 branch: "main".to_string(),
             }),
             divergence: None,
+            publication: Default::default(),
         },
         gitcomet_core::domain::Branch {
             name: "feat/free".to_string(),
             target,
             upstream: None,
             divergence: None,
+            publication: Default::default(),
         },
     ]));
     repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
