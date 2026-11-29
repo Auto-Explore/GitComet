@@ -469,3 +469,133 @@ fn a_worktree_decoration_follows_the_time_on_the_second_line(cx: &mut gpui::Test
     assert!(time.right() <= extension.left());
     assert!(detail_line.top() <= extension.top() && extension.bottom() <= detail_line.bottom());
 }
+
+/// A section with a button and a menu on its row, and a decorator adding to
+/// the worktree menu.
+struct Tools {
+    row_clicks: Rc<Cell<usize>>,
+    button_clicks: Rc<Cell<usize>>,
+}
+
+impl Extension for Tools {
+    fn id(&self) -> ExtensionId {
+        ExtensionId::new("com.example.tools").unwrap()
+    }
+
+    fn register(&self, r: &mut Registrar) {
+        let row_clicks = self.row_clicks.clone();
+        let button_clicks = self.button_clicks.clone();
+        r.sidebar_provider(
+            "tools",
+            SidebarProvider::new(SlotSignal::default(), move |_, _| {
+                let row_clicks = row_clicks.clone();
+                let button_clicks = button_clicks.clone();
+                vec![
+                    SidebarSectionRows::new(
+                        "tools",
+                        "Tools",
+                        vec![
+                            SidebarRow::new(
+                                "agent",
+                                "agent",
+                                HostedAction::new("Open", move |_| {
+                                    row_clicks.set(row_clicks.get() + 1)
+                                }),
+                            )
+                            .with_trailing(SidebarSpan::button(
+                                "icons/copy.svg",
+                                "Copy",
+                                HostedAction::new("Copy", move |_| {
+                                    button_clicks.set(button_clicks.get() + 1)
+                                }),
+                            ))
+                            .with_menu(|_| {
+                                vec![HostedMenuItem::action(HostedAction::new("Stop", |_| {}))]
+                            }),
+                        ],
+                    )
+                    .with_placement(SidebarPlacement::Before(BuiltinSection::LocalBranches)),
+                ]
+            }),
+        );
+        r.sidebar_decorator(
+            "worktree-menu",
+            SidebarDecorator::new(SlotSignal::default(), |_, _| SidebarOverrides::new())
+                .with_row_menu(|_, key, _| match key {
+                    BuiltinRowKey::Worktree(_) => vec![HostedMenuItem::action(HostedAction::new(
+                        "Review worktree",
+                        |_| {},
+                    ))],
+                    _ => Vec::new(),
+                }),
+        );
+    }
+}
+
+#[gpui::test]
+fn row_buttons_menus_and_decorator_menus_reach_their_rows(cx: &mut gpui::TestAppContext) {
+    let row_clicks = Rc::new(Cell::new(0));
+    let button_clicks = Rc::new(Cell::new(0));
+    let (view, cx, pane) = open_decorated(
+        cx,
+        vec![Box::new(Tools {
+            row_clicks: row_clicks.clone(),
+            button_clicks: button_clicks.clone(),
+        })],
+    );
+    let button = cx
+        .debug_bounds("sidebar_contribution_0_0_spans_button_0")
+        .expect("the row's button");
+    cx.simulate_click(button.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        (row_clicks.get(), button_clicks.get()),
+        (0, 1),
+        "the button's click is its own"
+    );
+
+    let right_click = |cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels>| {
+        cx.update(|_, app| {
+            let host = view.read(app).popover_host.clone();
+            host.update(app, |host, cx| host.close_popover(cx));
+        });
+        cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+        cx.simulate_mouse_down(at, MouseButton::Right, gpui::Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, gpui::Modifiers::default());
+        cx.run_until_parked();
+        test_support::redraw(cx);
+    };
+    let row = cx.debug_bounds("sidebar_contribution_0_0").unwrap();
+    right_click(cx, row.center());
+    assert!(
+        cx.update(|_, app| matches!(
+            test_support::popover_kind(view.read(app), app),
+            Some(PopoverKind::Hosted { menu: true, .. })
+        )),
+        "the row's own menu"
+    );
+
+    let worktree = cx.update(|_, app| {
+        pane.update(app, |pane, _| {
+            pane.branch_sidebar_presentation_cached()
+                .unwrap()
+                .rows
+                .iter()
+                .position(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }))
+                .unwrap()
+        })
+    });
+    let at = cx
+        .debug_bounds(format!("worktree_row_1_{worktree}").leak())
+        .unwrap()
+        .center();
+    right_click(cx, at);
+    let labels = cx.update(|_, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| host.open_menu_labels_for_test(cx))
+    });
+    assert!(
+        labels.len() > 1 && labels.last().map(String::as_str) == Some("Review worktree"),
+        "the worktree's own menu, then the decorator's entry: {labels:?}"
+    );
+}

@@ -94,8 +94,8 @@ Extensions add to it from data, never views:
 
 | Extension point | What it does |
 |---|---|
-| `SidebarProvider` | Adds sections of rows, placed before or after a built-in section or at the end. |
-| `SidebarDecorator` | Hides, replaces or decorates built-in rows, branches and whole sections; a later decorator wins where two touch the same one. |
+| `SidebarProvider` | Adds sections of rows, placed before or after a built-in section or at the end. Rows can carry a second line, buttons and a right-click menu, and sit in collapsible groups; an empty section can show a caption. |
+| `SidebarDecorator` | Hides, replaces or decorates built-in rows, branches and whole sections, and adds entries to built-in rows' menus; a later decorator wins where two touch the same one. |
 
 - Both are rebuilt only when their `SlotSignal` revision or the repository changes.
 - [The presentation](../crates/gitcomet-ui-gpui/src/view/sidebar_presentation.rs) splices them in before search, so contributed and hidden rows behave like built-in ones in search, match counts, the collapsed rail, saved collapse state and sticky headers, and a folder left empty goes too.

@@ -257,7 +257,8 @@ pub(super) fn header_key(row: &BranchSidebarRow) -> Option<&SharedString> {
         | BranchSidebarRow::StashHeader { collapse_key, .. }
         | BranchSidebarRow::TagsHeader { collapse_key, .. }
         | BranchSidebarRow::RemoteHeader { collapse_key, .. }
-        | BranchSidebarRow::GroupHeader { collapse_key, .. } => Some(collapse_key),
+        | BranchSidebarRow::GroupHeader { collapse_key, .. }
+        | BranchSidebarRow::ContributionGroup { collapse_key, .. } => Some(collapse_key),
         _ => None,
     }
 }
@@ -265,6 +266,9 @@ pub(super) fn header_key(row: &BranchSidebarRow) -> Option<&SharedString> {
 pub(super) fn row_key(row: &BranchSidebarRow) -> SharedString {
     match row {
         BranchSidebarRow::ContributionItem { key, .. } => key.clone(),
+        BranchSidebarRow::ContributionCaption { section, .. } => {
+            format!("caption:{section}").into()
+        }
         BranchSidebarRow::Branch { target, .. } => format!("branch:{target:?}").into(),
         BranchSidebarRow::WorktreeItem { path, .. } => {
             format!("worktree:{}", path.display()).into()

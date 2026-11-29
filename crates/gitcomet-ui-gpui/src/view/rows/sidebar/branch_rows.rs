@@ -175,6 +175,11 @@ impl SidebarRowContext {
         self.header_indent_px()
     }
 
+    /// Where a flat row's label starts: past its icon.
+    pub(in crate::view) fn label_indent_px(&self) -> Pixels {
+        self.leaf_indent_px() + self.px(BRANCH_TREE_ICON_SLOT_PX + BRANCH_TREE_GAP_PX)
+    }
+
     /// Section headers sit close to the left edge; only the folder rows below
     /// them need the toggle slot's room.
     pub(in crate::view) fn header_indent_px(&self) -> Pixels {
@@ -366,6 +371,7 @@ impl SidebarRowContext {
         selector: String,
     ) -> Option<gpui::Div> {
         (!spans.is_empty()).then(|| {
+            let elements = self.spans(spans, &selector);
             div()
                 .debug_selector(move || selector.clone())
                 .flex_none()
@@ -373,7 +379,7 @@ impl SidebarRowContext {
                 .items_center()
                 .gap(self.gap())
                 .text_size(self.theme.ui_text(12.0))
-                .children(self.spans(spans))
+                .children(elements)
         })
     }
 
@@ -384,6 +390,7 @@ impl SidebarRowContext {
         selector: String,
     ) -> gpui::Div {
         let height = sidebar_detail_line_height(self.ui_scale_percent);
+        let elements = self.spans(spans, &selector);
         div()
             .debug_selector(move || selector.clone())
             .h(height)
@@ -395,7 +402,7 @@ impl SidebarRowContext {
             .gap(self.gap())
             .min_w(px(0.0))
             .overflow_hidden()
-            .children(self.spans(spans))
+            .children(elements)
     }
 
     /// Adds an extension's decoration to a one-line item row: its spans end
@@ -447,15 +454,19 @@ impl SidebarRowContext {
 
     /// Spans laid out left to right; text truncates before icons, marks and
     /// times do.
+    /// `id` names the line; a button span's element id and selector derive
+    /// from it.
     pub(in crate::view) fn spans(
         &self,
         spans: &[gitcomet_extension_api::SidebarSpan],
+        id: &str,
     ) -> Vec<AnyElement> {
         let ctx = self;
         let theme = ctx.theme;
         spans
             .iter()
-            .map(|span| match span {
+            .enumerate()
+            .map(|(ix, span)| match span {
                 gitcomet_extension_api::SidebarSpan::Text { text, tone } => div()
                     .min_w(px(0.0))
                     .overflow_hidden()
@@ -485,9 +496,58 @@ impl SidebarRowContext {
                         .child(date_time::format_relative_time(secs, ctx.now))
                         .into_any_element()
                 }
+                gitcomet_extension_api::SidebarSpan::Button {
+                    icon,
+                    tooltip,
+                    action,
+                } => {
+                    let action = action.clone();
+                    let selector = format!("{id}_button_{ix}");
+                    div()
+                        .id(SharedString::from(selector.clone()))
+                        .debug_selector(move || selector.clone())
+                        .flex_none()
+                        .size(ctx.px(BRANCH_TREE_ICON_SLOT_PX + BRANCH_TREE_GAP_PX))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(theme.radii.control))
+                        .control_interaction(
+                            controls::InteractionStyle::new(theme),
+                            controls::InteractionState::default(),
+                        )
+                        .gitcomet_tooltip(theme, tooltip.clone())
+                        .child(
+                            gpui::svg()
+                                .path(icon.clone())
+                                .size(ctx.px(12.0))
+                                .text_color(theme.colors.foreground.secondary),
+                        )
+                        // Its own click, never the row's.
+                        .on_activate(
+                            false,
+                            controls::ControlActivation::Action,
+                            move |_, _, cx| {
+                                cx.stop_propagation();
+                                action.invoke(cx);
+                            },
+                        )
+                        .into_any_element()
+                }
                 _ => div().into_any_element(),
             })
             .collect()
+    }
+
+    /// An extension icon's colour; the default keeps the sidebar's icon colour.
+    pub(in crate::view) fn icon_tone_color(
+        &self,
+        tone: gitcomet_extension_api::SidebarTone,
+    ) -> gpui::Rgba {
+        match tone {
+            gitcomet_extension_api::SidebarTone::Primary => self.icon_primary,
+            tone => tone_color(self.theme, tone),
+        }
     }
 
     pub(in crate::view) fn tinted_icon_slot(
@@ -762,8 +822,20 @@ impl SidebarPaneView {
                 collapsed,
                 collapse_key,
             } => this.contributed_header(ctx, section, title, collapsed, collapse_key, cx),
-            BranchSidebarRow::ContributionItem { section, row, .. } => {
-                this.contributed_row(ctx, section, row, cx)
+            BranchSidebarRow::ContributionItem {
+                section,
+                group,
+                row,
+                ..
+            } => this.contributed_row(ctx, section, group, row, cx),
+            BranchSidebarRow::ContributionGroup {
+                label,
+                collapsed,
+                collapse_key,
+                ..
+            } => this.contributed_group(ctx, slot.ix, label, collapsed, collapse_key, cx),
+            BranchSidebarRow::ContributionCaption { text, .. } => {
+                Self::contributed_caption(ctx, slot.ix, text)
             }
             BranchSidebarRow::SectionHeader {
                 section,

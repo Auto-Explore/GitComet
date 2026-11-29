@@ -184,6 +184,7 @@ impl SidebarPaneView {
             ctx.icon_primary
         };
         let uuid_for_menu = uuid.to_string();
+        let menu_key = gitcomet_extension_api::BuiltinRowKey::Annex(uuid.to_string());
         let patch = ctx.patch_for(gitcomet_extension_api::BuiltinRowKey::Annex(
             uuid.to_string(),
         ));
@@ -236,7 +237,8 @@ impl SidebarPaneView {
                                 uuid: uuid_for_menu.clone(),
                             },
                         )
-                        .invoked_by(context_menu_invoker.clone()),
+                        .invoked_by(context_menu_invoker.clone())
+                        .with_extension_items(this.extension_row_menu(menu_key.clone(), cx)),
                         e.position,
                         window,
                         cx,

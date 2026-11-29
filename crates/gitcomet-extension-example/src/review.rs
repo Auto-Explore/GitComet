@@ -20,10 +20,11 @@ use gitcomet_extension_api::{
     HistoryAnnotator, HistoryRowAnnotation, HostedAction, HostedMenuItem, MenuLocation,
     NotificationKind, RefMenuContext, RefMenuItemDescriptor, RefMenuTarget, Registrar,
     RepositoryEntryRequest, RepositoryViewContext, RepositoryViewDescriptor, RowGlyph, RowMark,
-    SettingsPageContext, SettingsPageDescriptor, ShellEvent, SidebarDecorator, SidebarLine,
-    SidebarOverrides, SidebarPlacement, SidebarProvider, SidebarRow, SidebarRowOverride,
-    SidebarRowPatch, SidebarSectionDescriptor, SidebarSectionRows, SidebarSpan, SidebarTone,
-    SlotSignal, StatusItemDescriptor, WindowExtension, WindowGateDescriptor, WindowHost,
+    SettingsPageContext, SettingsPageDescriptor, ShellEvent, SidebarDecorator, SidebarGroup,
+    SidebarLine, SidebarOverrides, SidebarPlacement, SidebarProvider, SidebarRow,
+    SidebarRowOverride, SidebarRowPatch, SidebarSectionDescriptor, SidebarSectionRows, SidebarSpan,
+    SidebarTone, SlotSignal, StatusItemDescriptor, WindowExtension, WindowGateDescriptor,
+    WindowHost,
 };
 use gitcomet_ui_kit::components::{Button, ButtonStyle};
 use gitcomet_ui_kit::gpui::prelude::*;
@@ -707,19 +708,74 @@ fn sidebar_rows(context: &RepositoryViewContext, cx: &App) -> Vec<SidebarSection
     let window = context.window.clone();
     let workdir = context.repository.workdir().to_path_buf();
     let count = review_count(context, cx);
-    vec![
-        SidebarSectionRows::new(
-            "example-review-actions",
-            "Review actions",
-            vec![
-                SidebarRow::new(
-                    "mark-reviewed",
-                    "Mark reviewed",
-                    HostedAction::new("Mark reviewed", move |cx| {
-                        mark_reviewed(&window, &workdir, cx)
-                    }),
-                )
+    let mark = {
+        let window = window.clone();
+        let workdir = workdir.clone();
+        move || {
+            let window = window.clone();
+            let workdir = workdir.clone();
+            HostedAction::new("Mark reviewed", move |cx| {
+                mark_reviewed(&window, &workdir, cx)
+            })
+        }
+    };
+    let copy_path = {
+        let path = workdir.to_string_lossy().into_owned();
+        move || {
+            let path = path.clone();
+            HostedAction::new("Copy path", move |cx| {
+                cx.write_to_clipboard(gitcomet_ui_kit::gpui::ClipboardItem::new_string(
+                    path.clone(),
+                ))
+            })
+        }
+    };
+    let reviewed_branches: Vec<SidebarRow> = cx
+        .try_global::<ReviewsGlobal>()
+        .map(|global| {
+            global
+                .0
+                .read(cx)
+                .reviewed_refs
+                .iter()
+                .filter(|(path, _)| *path == workdir)
+                .filter_map(|(_, target)| match target {
+                    RefMenuTarget::LocalBranch { name } => Some(name.clone()),
+                    _ => None,
+                })
+                .map(|name| {
+                    let window = window.clone();
+                    let message = format!("{name} was marked reviewed");
+                    SidebarRow::new(
+                        name.clone(),
+                        name,
+                        HostedAction::new("Show", move |cx| {
+                            let _ = window.notify(message.clone(), cx);
+                        }),
+                    )
+                    .with_icon("icons/git_branch.svg")
+                    .with_icon_tone(SidebarTone::Success)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut section = SidebarSectionRows::new(
+        "example-review-actions",
+        "Review actions",
+        vec![
+            SidebarRow::new("mark-reviewed", "Mark reviewed", mark())
                 .with_icon(ICON_PATH)
+                .with_trailing(SidebarSpan::button(
+                    "icons/copy.svg",
+                    "Copy the repository's path",
+                    copy_path(),
+                ))
+                .with_menu(move |_| {
+                    vec![
+                        HostedMenuItem::action(mark()),
+                        HostedMenuItem::action(copy_path()),
+                    ]
+                })
                 .with_detail(SidebarLine::new().with(SidebarSpan::text(
                     match count {
                         0 => "Not reviewed in this window".to_string(),
@@ -728,9 +784,39 @@ fn sidebar_rows(context: &RepositoryViewContext, cx: &App) -> Vec<SidebarSection
                     },
                     SidebarTone::Secondary,
                 ))),
-            ],
-        )
-        .with_placement(SidebarPlacement::After(BuiltinSection::Worktrees)),
+        ],
+    )
+    .with_icon(ICON_PATH)
+    .with_placement(SidebarPlacement::After(BuiltinSection::Worktrees));
+    if !reviewed_branches.is_empty() {
+        section = section.with_group(
+            SidebarGroup::new(
+                "reviewed-branches",
+                format!("{} reviewed branches", reviewed_branches.len()),
+                reviewed_branches,
+            )
+            .collapsed_by_default(),
+        );
+    }
+    vec![section]
+}
+
+/// A worktree row's menu gains "Mark reviewed", for that worktree.
+fn worktree_menu(
+    context: &RepositoryViewContext,
+    key: &BuiltinRowKey,
+    _cx: &App,
+) -> Vec<HostedMenuItem> {
+    let BuiltinRowKey::Worktree(path) = key else {
+        return Vec::new();
+    };
+    let window = context.window.clone();
+    let path = path.clone();
+    vec![
+        HostedMenuItem::action(HostedAction::new("Mark reviewed", move |cx| {
+            mark_reviewed(&window, &path, cx)
+        }))
+        .with_icon(ICON_PATH),
     ]
 }
 
@@ -946,7 +1032,8 @@ impl Extension for ReviewExtension {
             )
             .sidebar_decorator(
                 "review-marks",
-                SidebarDecorator::new(REVIEW_SIGNAL.clone(), sidebar_marks),
+                SidebarDecorator::new(REVIEW_SIGNAL.clone(), sidebar_marks)
+                    .with_row_menu(worktree_menu),
             );
     }
 

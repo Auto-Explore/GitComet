@@ -278,10 +278,25 @@ pub(super) enum BranchSidebarRow {
     },
     ContributionItem {
         section: usize,
+        /// The section's group the row is in, if any.
+        group: Option<usize>,
         row: usize,
         label: SharedString,
         key: SharedString,
         two_line: bool,
+    },
+    /// A contributed section's collapsible line over some of its rows.
+    ContributionGroup {
+        section: usize,
+        group: usize,
+        label: SharedString,
+        collapsed: bool,
+        collapse_key: SharedString,
+    },
+    /// What an empty contributed section says instead of rows.
+    ContributionCaption {
+        section: usize,
+        text: SharedString,
     },
     SectionHeader {
         section: BranchSection,

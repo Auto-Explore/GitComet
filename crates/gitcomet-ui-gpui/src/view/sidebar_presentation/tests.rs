@@ -1556,6 +1556,116 @@ mod contributed {
         assert_eq!(heights, [RowHeight::Line, RowHeight::TwoLine]);
     }
 
+    fn item_labels(p: &SidebarPresentation) -> Vec<String> {
+        p.rows
+            .iter()
+            .filter_map(|row| match row {
+                BranchSidebarRow::ContributionItem { label, .. } => Some(label.to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_group_starts_collapsed_opens_on_its_key_and_under_search() {
+        let (state, _) = review_cache_fixture();
+        let open_row =
+            |label: &str| SidebarRow::new(label, label, HostedAction::new("Open", |_| {}));
+        let sections = [
+            section("agents", SidebarPlacement::End, &["live-1"]).with_group(
+                gitcomet_extension_api::SidebarGroup::new(
+                    "stopped",
+                    "2 stopped",
+                    vec![open_row("old-1"), open_row("old-2")],
+                )
+                .collapsed_by_default(),
+            ),
+        ];
+        let closed = build(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::new(),
+            "",
+            None,
+            1,
+            &sections,
+        );
+        assert_eq!(item_labels(&closed), ["live-1"]);
+        let group = closed
+            .rows
+            .iter()
+            .position(|row| {
+                matches!(
+                    row,
+                    BranchSidebarRow::ContributionGroup {
+                        collapsed: true,
+                        ..
+                    }
+                )
+            })
+            .expect("the group's line");
+        assert!(
+            !closed.structure.sections.contains(&group)
+                && !matches!(closed.rows[group - 1], BranchSidebarRow::SectionSpacer),
+            "a group is not a section"
+        );
+
+        let key = format!("group:extension:{}/stopped", sections[0].id);
+        let opened = build(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::from([(state.repos[0].spec.workdir.clone(), BTreeSet::from([key]))]),
+            "",
+            None,
+            1,
+            &sections,
+        );
+        assert_eq!(item_labels(&opened), ["live-1", "old-1", "old-2"]);
+
+        let searched = build(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::new(),
+            "old-2",
+            None,
+            1,
+            &sections,
+        );
+        assert_eq!(item_labels(&searched), ["old-2"]);
+        assert!(
+            searched
+                .rows
+                .iter()
+                .any(|row| matches!(row, BranchSidebarRow::ContributionGroup { .. })),
+            "the group's line stays over its match"
+        );
+    }
+
+    #[test]
+    fn an_empty_section_shows_its_caption_or_nothing() {
+        let (state, _) = review_cache_fixture();
+        let quiet = section("quiet", SidebarPlacement::End, &[]);
+        let captioned =
+            section("agents", SidebarPlacement::End, &[]).with_empty_caption("No sessions today.");
+        let p = build(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::new(),
+            "",
+            None,
+            1,
+            &[quiet.clone(), captioned.clone()],
+        );
+        assert!(
+            p.rows.iter().all(|row| !matches!(row, BranchSidebarRow::ContributionHeader { collapse_key, .. } if *collapse_key == quiet.id))
+        );
+        let header = header_ix(&p, &captioned.id);
+        assert!(matches!(
+            &p.rows[header + 1],
+            BranchSidebarRow::ContributionCaption { text, .. } if text.as_ref() == "No sessions today."
+        ));
+    }
+
     #[test]
     fn the_spliced_tree_is_rebuilt_only_when_the_revision_moves() {
         let (state, _) = review_cache_fixture();

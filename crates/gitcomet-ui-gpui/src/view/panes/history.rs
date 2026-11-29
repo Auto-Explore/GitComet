@@ -1642,23 +1642,14 @@ impl HistoryView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let id = super::super::extension_host::next_dialog_id();
-        let root_view = self.root_view.clone();
-        let window_handle = window.window_handle();
-        cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let _ = root_view.request(
-                    RootRequest::OpenHostedMenu {
-                        id,
-                        items,
-                        invoker,
-                        anchor,
-                    },
-                    Some(window),
-                    cx,
-                );
-            });
-        });
+        crate::view::gitcomet_view_requests::open_hosted_menu_deferred(
+            self.root_view.clone(),
+            items,
+            invoker,
+            anchor,
+            window,
+            cx,
+        );
     }
 
     pub(in super::super) fn open_popover_for_bounds(

@@ -9,7 +9,7 @@ use super::*;
 use gitcomet_core::text_search::TextSearchOptions;
 use gitcomet_extension_api::{
     BranchRowKey, BranchRowOverride, BuiltinRowKey, BuiltinSection, SidebarOverrides,
-    SidebarPlacement, SidebarRowOverride, SidebarSectionRows,
+    SidebarPlacement, SidebarRow, SidebarRowOverride, SidebarSectionRows,
 };
 use gitcomet_state::model::SidebarDataRequest;
 use rustc_hash::{FxHashMap, FxHasher};
@@ -118,6 +118,7 @@ struct ContributedSplice {
     tree: Rc<[BranchSidebarRow]>,
     pins: Rc<[BranchSidebarRow]>,
     revision: u64,
+    searching: bool,
     rows: Rc<[BranchSidebarRow]>,
     shown_pins: Rc<[BranchSidebarRow]>,
 }
@@ -405,6 +406,7 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
             raw_pins,
             contributed,
             collapsed_items,
+            !search.matcher.is_empty(),
         ),
         None => (tree, raw_pins),
     };
@@ -538,16 +540,18 @@ fn spliced_tree_cached(
     pins: Rc<[BranchSidebarRow]>,
     contributed: ContributedSections<'_>,
     collapsed_items: &BTreeSet<String>,
+    searching: bool,
 ) -> (Rc<[BranchSidebarRow]>, Rc<[BranchSidebarRow]>) {
     if let Some(cached) = cache
         && Rc::ptr_eq(&cached.tree, &tree)
         && Rc::ptr_eq(&cached.pins, &pins)
         && cached.revision == contributed.revision
+        && cached.searching == searching
     {
         return (Rc::clone(&cached.rows), Rc::clone(&cached.shown_pins));
     }
     let rows: Rc<[BranchSidebarRow]> =
-        splice_contributed(&tree, contributed, collapsed_items).into();
+        splice_contributed(&tree, contributed, collapsed_items, searching).into();
     let shown_pins: Rc<[BranchSidebarRow]> = if contributed.overrides.is_empty() {
         Rc::clone(&pins)
     } else {
@@ -557,6 +561,7 @@ fn spliced_tree_cached(
         tree,
         pins,
         revision: contributed.revision,
+        searching,
         rows: Rc::clone(&rows),
         shown_pins: Rc::clone(&shown_pins),
     });
@@ -569,6 +574,7 @@ fn splice_contributed(
     tree: &[BranchSidebarRow],
     contributed: ContributedSections<'_>,
     collapsed_items: &BTreeSet<String>,
+    searching: bool,
 ) -> Vec<BranchSidebarRow> {
     let sections = contributed.sections;
     let is_section_header = |row: &BranchSidebarRow| {
@@ -579,6 +585,19 @@ fn splice_contributed(
         tree.iter()
             .position(|row| builtin_section(row) == Some(wanted))
     };
+    let items = |section: usize, group: Option<usize>, prefix: &str, rows: &[SidebarRow]| {
+        rows.iter()
+            .enumerate()
+            .map(|(row, item)| BranchSidebarRow::ContributionItem {
+                section,
+                group,
+                row,
+                label: item.line.label.clone(),
+                key: format!("{prefix}/{}", item.line.id).into(),
+                two_line: item.detail.is_some(),
+            })
+            .collect::<Vec<_>>()
+    };
     let section_rows = |section: usize, data: &SidebarSectionRows| {
         let collapsed = branch_sidebar::is_collapsed(collapsed_items, &data.id);
         let mut rows = vec![BranchSidebarRow::ContributionHeader {
@@ -587,24 +606,48 @@ fn splice_contributed(
             collapsed,
             collapse_key: data.id.clone(),
         }];
-        if !collapsed {
-            rows.extend(data.rows.iter().enumerate().map(|(row, item)| {
-                BranchSidebarRow::ContributionItem {
-                    section,
-                    row,
-                    label: item.line.label.clone(),
-                    key: format!("{}/{}", data.id, item.line.id).into(),
-                    two_line: item.detail.is_some(),
-                }
-            }));
+        if collapsed {
+            return rows;
+        }
+        rows.extend(items(section, None, &data.id, &data.rows));
+        for (group, data_group) in data.groups.iter().enumerate() {
+            // Not a section key, so a group never stacks as a section does.
+            let collapse_key: SharedString =
+                format!("group:extension:{}/{}", data.id, data_group.id).into();
+            // A stored key flips the group from its default; search shows all.
+            let collapsed = !searching
+                && collapsed_items.contains(collapse_key.as_ref())
+                    != data_group.collapsed_by_default;
+            rows.push(BranchSidebarRow::ContributionGroup {
+                section,
+                group,
+                label: data_group.label.clone(),
+                collapsed,
+                collapse_key: collapse_key.clone(),
+            });
+            if !collapsed {
+                rows.extend(items(section, Some(group), &collapse_key, &data_group.rows));
+            }
+        }
+        if data.rows.is_empty()
+            && data.groups.is_empty()
+            && let Some(text) = &data.empty_caption
+        {
+            rows.push(BranchSidebarRow::ContributionCaption {
+                section,
+                text: text.clone(),
+            });
         }
         rows
+    };
+    let shows = |data: &SidebarSectionRows| {
+        !data.rows.is_empty() || !data.groups.is_empty() || data.empty_caption.is_some()
     };
     // `inserts[ix]` goes before `tree[ix]`; the last entry is the end.
     let mut inserts: Vec<Vec<BranchSidebarRow>> = vec![Vec::new(); tree.len() + 1];
     for (section, data) in sections.iter().enumerate() {
         let replaces = contributed.replacing.iter().any(|(_, ix)| *ix == section);
-        if data.rows.is_empty() || replaces {
+        if !shows(data) || replaces {
             continue;
         }
         let at = match data.placement {
@@ -640,7 +683,7 @@ fn splice_contributed(
             .replacing
             .iter()
             .find(|(replaced, _)| is_section_header(row) && Some(*replaced) == builtin_section(row))
-            && !sections[*replacement].rows.is_empty()
+            && shows(&sections[*replacement])
         {
             spliced.extend(section_rows(*replacement, &sections[*replacement]));
         }

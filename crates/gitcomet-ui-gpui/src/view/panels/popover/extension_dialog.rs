@@ -146,35 +146,7 @@ impl PopoverHost {
         id: u64,
         items: Vec<gitcomet_extension_api::HostedMenuItem>,
     ) {
-        use gitcomet_extension_api::HostedMenuItem;
-        let mut entries = Vec::with_capacity(items.len());
-        let mut tooltips = FxHashMap::default();
-        for item in items {
-            let entry = match item {
-                HostedMenuItem::Action {
-                    action,
-                    icon,
-                    disabled,
-                    tooltip,
-                    ..
-                } => {
-                    if let Some(tooltip) = tooltip {
-                        tooltips.insert(entries.len(), tooltip);
-                    }
-                    ContextMenuItem::Entry {
-                        label: action.label().clone(),
-                        icon,
-                        shortcut: None,
-                        disabled,
-                        action: Box::new(ContextMenuAction::Hosted(action)),
-                    }
-                }
-                HostedMenuItem::Header(label) => ContextMenuItem::Header(label.into()),
-                HostedMenuItem::Separator => ContextMenuItem::Separator,
-                _ => continue,
-            };
-            entries.push(entry);
-        }
+        let (entries, tooltips) = hosted_menu_entries(items, 0);
         self.extension_dialog = Some(ExtensionDialog {
             id,
             title: "".into(),
@@ -209,4 +181,42 @@ impl PopoverHost {
             self.close_popover_and_restore_focus(window, cx);
         }
     }
+}
+
+/// An extension's menu items as context menu entries, and their tooltips by
+/// entry index counted from `first`.
+pub(in crate::view) fn hosted_menu_entries(
+    items: Vec<gitcomet_extension_api::HostedMenuItem>,
+    first: usize,
+) -> (Vec<ContextMenuItem>, FxHashMap<usize, SharedString>) {
+    use gitcomet_extension_api::HostedMenuItem;
+    let mut entries = Vec::with_capacity(items.len());
+    let mut tooltips = FxHashMap::default();
+    for item in items {
+        let entry = match item {
+            HostedMenuItem::Action {
+                action,
+                icon,
+                disabled,
+                tooltip,
+                ..
+            } => {
+                if let Some(tooltip) = tooltip {
+                    tooltips.insert(first + entries.len(), tooltip);
+                }
+                ContextMenuItem::Entry {
+                    label: action.label().clone(),
+                    icon,
+                    shortcut: None,
+                    disabled,
+                    action: Box::new(ContextMenuAction::Hosted(action)),
+                }
+            }
+            HostedMenuItem::Header(label) => ContextMenuItem::Header(label.into()),
+            HostedMenuItem::Separator => ContextMenuItem::Separator,
+            _ => continue,
+        };
+        entries.push(entry);
+    }
+    (entries, tooltips)
 }

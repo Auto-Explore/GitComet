@@ -54,7 +54,9 @@ impl SidebarSearch {
                 | BranchSidebarRow::AnnexHeader { .. }
                 | BranchSidebarRow::StashHeader { .. }
                 | BranchSidebarRow::TagsHeader { .. } => (0, true),
-                BranchSidebarRow::RemoteHeader { .. } => (1, true),
+                BranchSidebarRow::RemoteHeader { .. }
+                | BranchSidebarRow::ContributionGroup { .. } => (1, true),
+                BranchSidebarRow::ContributionItem { group: Some(_), .. } => (2, false),
                 BranchSidebarRow::GroupHeader { depth, .. } => (usize::from(*depth) + 2, true),
                 BranchSidebarRow::Branch { depth, .. } => (usize::from(*depth) + 2, false),
                 BranchSidebarRow::SectionSpacer => continue,

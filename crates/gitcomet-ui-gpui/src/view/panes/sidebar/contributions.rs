@@ -1,4 +1,5 @@
 use super::*;
+use crate::kit::click::PointerClickExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::view::rows::sidebar::branch_rows::SidebarRowContext;
 use crate::view::sidebar_presentation::ContributedSections;
@@ -85,24 +86,14 @@ impl SidebarPaneView {
         providers.replacing.clear();
         providers.overrides = Rc::default();
         providers.revision += 1;
-        let Some(repo) = repo else {
+        if repo.is_none() {
+            return;
+        }
+        let Some(context) = self.repository_view_context(cx) else {
             return;
         };
-        let Ok(Some(host)) = self.root_view.read_with(cx, |root, _| {
-            root.extension_window
-                .as_ref()
-                .map(|extension| extension.host())
-        }) else {
+        let Some(providers) = &mut self.contributions else {
             return;
-        };
-        let context = RepositoryViewContext {
-            repository: RepositoryHandle::new(
-                host.id(),
-                repo.id,
-                repo.lifetime(),
-                repo.spec.workdir.clone(),
-            ),
-            window: host,
         };
         for (id, provider) in &providers.providers {
             crate::view::perf::extension_dispatch();
@@ -156,7 +147,18 @@ impl SidebarPaneView {
             // Sized like the built-in section headers and rows.
             .text_size(AppTheme::current(cx).ui_text(14.0))
             .font_weight(gpui::FontWeight::MEDIUM)
-            .child(ctx.header_chevron_slot(collapsed))
+            // An icon like the built-in sections', or the collapse chevron.
+            .child(
+                match self
+                    .contributions
+                    .as_ref()
+                    .and_then(|contributions| contributions.sections.get(section))
+                    .and_then(|data| data.icon.clone())
+                {
+                    Some(icon) => ctx.named_icon_slot(icon),
+                    None => ctx.header_chevron_slot(collapsed),
+                },
+            )
             .child(title)
             .control_interaction(
                 controls::InteractionStyle::new(AppTheme::current(cx)),
@@ -172,6 +174,69 @@ impl SidebarPaneView {
             .into_any_element()
     }
 
+    /// What every extension's sidebar callback is told: this window and its
+    /// active repository.
+    fn repository_view_context(&self, cx: &App) -> Option<RepositoryViewContext> {
+        let repo = self
+            .state
+            .active_repo
+            .and_then(|id| self.state.repos.iter().find(|repo| repo.id == id))?;
+        let host = self
+            .root_view
+            .read_with(cx, |root, _| {
+                root.extension_window
+                    .as_ref()
+                    .map(|extension| extension.host())
+            })
+            .ok()
+            .flatten()?;
+        Some(RepositoryViewContext {
+            repository: RepositoryHandle::new(
+                host.id(),
+                repo.id,
+                repo.lifetime(),
+                repo.spec.workdir.clone(),
+            ),
+            window: host,
+        })
+    }
+
+    /// The decorators' entries for a built-in row's menu, asked on the
+    /// right-click; each decorator's apart from the next.
+    pub(in crate::view) fn extension_row_menu(
+        &self,
+        key: gitcomet_extension_api::BuiltinRowKey,
+        cx: &App,
+    ) -> Vec<gitcomet_extension_api::HostedMenuItem> {
+        let Some(contributions) = &self.contributions else {
+            return Vec::new();
+        };
+        let menus: Vec<_> = contributions
+            .decorators
+            .iter()
+            .filter_map(|(_, decorator)| decorator.row_menu.clone())
+            .collect();
+        if menus.is_empty() {
+            return Vec::new();
+        }
+        let Some(context) = self.repository_view_context(cx) else {
+            return Vec::new();
+        };
+        let mut items = Vec::new();
+        for menu in menus {
+            crate::view::perf::extension_dispatch();
+            let more = menu(&context, &key, cx);
+            if more.is_empty() {
+                continue;
+            }
+            if !items.is_empty() {
+                items.push(gitcomet_extension_api::HostedMenuItem::Separator);
+            }
+            items.extend(more);
+        }
+        items
+    }
+
     pub(in crate::view) fn sidebar_overrides(&self) -> Option<Rc<SidebarOverrides>> {
         self.contributions
             .as_ref()
@@ -182,6 +247,7 @@ impl SidebarPaneView {
         &self,
         ctx: &SidebarRowContext,
         section: usize,
+        group: Option<usize>,
         row: usize,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
@@ -189,16 +255,97 @@ impl SidebarPaneView {
             .contributions
             .as_ref()
             .and_then(|p| p.sections.get(section))
-            .and_then(|s| s.rows.get(row))
+            .and_then(|s| match group {
+                Some(group) => s.groups.get(group)?.rows.get(row),
+                None => s.rows.get(row),
+            })
         else {
             return div().into_any_element();
         };
-        Self::extension_row(
-            ctx,
-            format!("sidebar_contribution_{section}_{row}"),
-            data,
-            cx,
-        )
+        let id = match group {
+            Some(group) => format!("sidebar_contribution_{section}_g{group}_{row}"),
+            None => format!("sidebar_contribution_{section}_{row}"),
+        };
+        Self::extension_row(ctx, id, data, cx)
+    }
+
+    /// A contributed group's line: its chevron and label, quieter than a
+    /// header, toggling the rows under it.
+    pub(in crate::view) fn contributed_group(
+        &self,
+        ctx: &SidebarRowContext,
+        ix: usize,
+        label: SharedString,
+        collapsed: bool,
+        collapse_key: SharedString,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let theme = ctx.theme;
+        div()
+            .id(("sidebar_contribution_group", ix))
+            .debug_selector(move || format!("sidebar_contribution_group_{ix}"))
+            .h(ctx.row_height())
+            .w_full()
+            .pl(ctx.leaf_indent_px())
+            .pr(ctx.trailing_pad())
+            .flex()
+            .items_center()
+            .gap(ctx.gap())
+            .text_size(theme.ui_text(12.0))
+            .text_color(theme.colors.foreground.secondary)
+            .child(ctx.header_chevron_slot(collapsed))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(label),
+            )
+            .control_interaction(
+                controls::InteractionStyle::new(theme),
+                controls::InteractionState::default(),
+            )
+            .on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(move |view, _, _, cx| {
+                    view.toggle_active_repo_collapse_key(collapse_key.clone(), cx);
+                }),
+            )
+            .into_any_element()
+    }
+
+    /// What an empty contributed section says, quietly, in place of rows.
+    pub(in crate::view) fn contributed_caption(
+        ctx: &SidebarRowContext,
+        ix: usize,
+        text: SharedString,
+    ) -> AnyElement {
+        let theme = ctx.theme;
+        div()
+            .id(("sidebar_contribution_caption", ix))
+            .debug_selector(move || format!("sidebar_contribution_caption_{ix}"))
+            .h(ctx.row_height())
+            .w_full()
+            .pl(ctx.label_indent_px())
+            .pr(ctx.trailing_pad())
+            .flex()
+            .items_center()
+            .text_size(theme.ui_text(12.0))
+            .text_color(theme.colors.foreground.secondary)
+            .child(
+                div()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(text.clone()),
+            )
+            // A caption longer than the sidebar is wide reads in full here.
+            .gitcomet_tooltip(theme, text)
+            .into_any_element()
     }
 
     /// An extension's row: a contributed one, or one drawn in a built-in
@@ -213,6 +360,8 @@ impl SidebarPaneView {
         let line = &data.line;
         let action = line.action.clone();
         let secondary = line.secondary_action.clone();
+        let menu = line.menu.clone();
+        let menu_invoker: SharedString = format!("{id}_menu").into();
         let selector = id.clone();
         let detail_selector = format!("{id}_detail");
         let label_line = div()
@@ -251,7 +400,7 @@ impl SidebarPaneView {
             .gap(ctx.gap())
             .text_size(theme.ui_text(14.0))
             .when_some(line.icon.clone(), |row, icon| {
-                row.child(ctx.named_icon_slot(icon))
+                row.child(ctx.tinted_icon_slot(icon, ctx.icon_tone_color(line.icon_tone)))
             })
             .child(
                 div()
@@ -282,6 +431,26 @@ impl SidebarPaneView {
                     }
                 },
             )
+            .when_some(menu, |row, menu| {
+                row.on_pointer_click(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        let items = menu(cx);
+                        if items.is_empty() {
+                            return;
+                        }
+                        crate::view::gitcomet_view_requests::open_hosted_menu_deferred(
+                            this.root_view.clone(),
+                            items,
+                            menu_invoker.clone(),
+                            e.position,
+                            window,
+                            cx,
+                        );
+                    }),
+                )
+            })
             .into_any_element()
     }
 }

@@ -477,6 +477,17 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
                 key.hash(&mut h);
                 two_line.hash(&mut h);
             }
+            BranchSidebarRow::ContributionGroup {
+                label,
+                collapsed,
+                collapse_key,
+                ..
+            } => {
+                label.hash(&mut h);
+                collapsed.hash(&mut h);
+                collapse_key.hash(&mut h);
+            }
+            BranchSidebarRow::ContributionCaption { text, .. } => text.hash(&mut h),
             BranchSidebarRow::SectionHeader {
                 section,
                 top_border,

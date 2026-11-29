@@ -28,6 +28,7 @@ impl SidebarPaneView {
         let row_group: SharedString = format!("stash_row_{}_{}", repo_id.0, index).into();
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
 
+        let menu_key = gitcomet_extension_api::BuiltinRowKey::Stash(id.clone());
         let patch = ctx.patch_for(gitcomet_extension_api::BuiltinRowKey::Stash(id.clone()));
         let row = div()
             .id(("stash_sidebar_row", index))
@@ -91,7 +92,8 @@ impl SidebarPaneView {
                             index,
                             message: stash_message_for_right_click.clone(),
                         })
-                        .invoked_by(context_menu_invoker_for_right_click.clone()),
+                        .invoked_by(context_menu_invoker_for_right_click.clone())
+                        .with_extension_items(this.extension_row_menu(menu_key.clone(), cx)),
                         e.position,
                         window,
                         cx,
@@ -148,6 +150,7 @@ impl SidebarPaneView {
             cx,
         );
 
+        let menu_key = gitcomet_extension_api::BuiltinRowKey::Tag(name.to_string());
         let patch = ctx.patch_for(gitcomet_extension_api::BuiltinRowKey::Tag(name.to_string()));
         let row = div()
             .id(("tag_sidebar_row", ix))
@@ -219,7 +222,8 @@ impl SidebarPaneView {
                             commit_id: target.clone(),
                             name: Some(name.to_string()),
                         })
-                        .invoked_by(context_menu_invoker.clone()),
+                        .invoked_by(context_menu_invoker.clone())
+                        .with_extension_items(this.extension_row_menu(menu_key.clone(), cx)),
                         e.position,
                         window,
                         cx,
@@ -261,6 +265,7 @@ impl SidebarPaneView {
             .map(|name| name.to_string_lossy().into_owned().into())
             .unwrap_or_else(|| path_label.clone());
         let listed = this.listed_worktree(&path);
+        let menu_key = gitcomet_extension_api::BuiltinRowKey::Worktree(path.clone());
         let patch = ctx
             .patch_for(gitcomet_extension_api::BuiltinRowKey::Worktree(
                 path.clone(),
@@ -432,53 +437,57 @@ impl SidebarPaneView {
         };
         // The row's extra height is this line's; the default line height overflows it.
         let detail_height = sidebar_detail_line_height(ctx.ui_scale_percent);
-        let detail_line = div()
-            .debug_selector(move || format!("worktree_detail_{ix}"))
-            .h(detail_height)
-            .line_height(detail_height)
-            .min_w(px(0.0))
-            .flex()
-            .items_center()
-            .gap(ctx.gap())
-            .text_size(theme.ui_text(12.0))
-            .text_color(theme.colors.foreground.secondary)
-            .child(
-                div().flex_1().min_w(px(0.0)).overflow_hidden().child(
-                    components::TruncatedText::path(path_label.clone(), theme.ui_text(12.0))
-                        .id(("worktree_path_detail_text", ix))
-                        .highlights(search_label_highlights(
-                            &ctx.filter_query,
-                            &path_label,
-                            theme.colors.accent.foreground,
-                        ))
-                        // Explicit: TruncatedText's deferred measure misses ancestor colours.
-                        .text_color(theme.colors.foreground.secondary)
-                        .full_text_tooltip(this.tooltip_host.clone())
-                        .render(cx),
-                ),
-            )
-            .child(
-                div()
-                    .debug_selector(move || format!("worktree_activity_{ix}"))
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .child(activity),
-            )
-            // An extension's detail follows the host's time, e.g. a merge state.
-            .when_some(
-                patch.as_ref().and_then(|patch| patch.detail.as_ref()),
-                |line, detail| {
-                    line.child(
-                        div()
-                            .debug_selector(move || format!("worktree_extension_detail_{ix}"))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap(ctx.gap())
-                            .children(ctx.spans(&detail.spans)),
-                    )
-                },
-            );
+        let detail_line =
+            div()
+                .debug_selector(move || format!("worktree_detail_{ix}"))
+                .h(detail_height)
+                .line_height(detail_height)
+                .min_w(px(0.0))
+                .flex()
+                .items_center()
+                .gap(ctx.gap())
+                .text_size(theme.ui_text(12.0))
+                .text_color(theme.colors.foreground.secondary)
+                .child(
+                    div().flex_1().min_w(px(0.0)).overflow_hidden().child(
+                        components::TruncatedText::path(path_label.clone(), theme.ui_text(12.0))
+                            .id(("worktree_path_detail_text", ix))
+                            .highlights(search_label_highlights(
+                                &ctx.filter_query,
+                                &path_label,
+                                theme.colors.accent.foreground,
+                            ))
+                            // Explicit: TruncatedText's deferred measure misses ancestor colours.
+                            .text_color(theme.colors.foreground.secondary)
+                            .full_text_tooltip(this.tooltip_host.clone())
+                            .render(cx),
+                    ),
+                )
+                .child(
+                    div()
+                        .debug_selector(move || format!("worktree_activity_{ix}"))
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .child(activity),
+                )
+                // An extension's detail follows the host's time, e.g. a merge state.
+                .when_some(
+                    patch.as_ref().and_then(|patch| patch.detail.as_ref()),
+                    |line, detail| {
+                        line.child(
+                            div()
+                                .debug_selector(move || format!("worktree_extension_detail_{ix}"))
+                                .flex_none()
+                                .flex()
+                                .items_center()
+                                .gap(ctx.gap())
+                                .children(ctx.spans(
+                                    &detail.spans,
+                                    &format!("worktree_extension_detail_{ix}"),
+                                )),
+                        )
+                    },
+                );
 
         div()
             .id(("worktree_item", ix))
@@ -550,7 +559,8 @@ impl SidebarPaneView {
                                 branch: branch_for_menu.clone(),
                             },
                         ))
-                        .invoked_by(context_menu_invoker_for_right_click.clone()),
+                        .invoked_by(context_menu_invoker_for_right_click.clone())
+                        .with_extension_items(this.extension_row_menu(menu_key.clone(), cx)),
                         e.position,
                         window,
                         cx,
@@ -659,6 +669,7 @@ impl SidebarPaneView {
         let context_menu_invoker_for_right_click = context_menu_invoker.clone();
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
 
+        let menu_key = gitcomet_extension_api::BuiltinRowKey::Submodule(path.clone());
         let patch = ctx.patch_for(gitcomet_extension_api::BuiltinRowKey::Submodule(
             path.clone(),
         ));
@@ -756,7 +767,8 @@ impl SidebarPaneView {
                                 path: path_for_menu.clone(),
                             },
                         ))
-                        .invoked_by(context_menu_invoker_for_right_click.clone()),
+                        .invoked_by(context_menu_invoker_for_right_click.clone())
+                        .with_extension_items(this.extension_row_menu(menu_key.clone(), cx)),
                         e.position,
                         window,
                         cx,
