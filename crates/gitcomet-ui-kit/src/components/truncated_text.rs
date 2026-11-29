@@ -3,12 +3,11 @@ use crate::text_truncation::{
     shape_truncated_line_cached_with_path_anchor, truncated_line_ellipsis_x,
 };
 use crate::tooltip_host::TooltipHost;
-use gpui::EntityId;
 use gpui::prelude::*;
 use gpui::{
     AbsoluteLength, App, AvailableSpace, Bounds, Context, Element, ElementId, FontWeight,
     GlobalElementId, HighlightStyle, InspectorElementId, IntoElement, LayoutId, Pixels, Rgba,
-    SharedString, TextAlign, WeakEntity, Window, div, point, px, size,
+    SharedString, TextAlign, TextStyle, WeakEntity, Window, div, point, px, size,
 };
 use palette::IntoColor;
 use rustc_hash::FxHasher;
@@ -193,7 +192,6 @@ impl TruncatedText {
         .then(|| self.tooltip_host.clone())
         .flatten();
         let tooltip_text = self.text.clone();
-        let owner_view_id = cx.entity_id();
         let truncated = tooltip_host.as_ref().map(|_| Rc::new(Cell::new(false)));
         let root_id = self.id.clone().or_else(|| {
             tooltip_host
@@ -208,7 +206,6 @@ impl TruncatedText {
             focus_range: self.focus_range,
             layout: TruncatedTextLayoutState::default(),
             truncated: truncated.clone(),
-            owner_view_id,
             path_alignment_group: self.path_alignment_group,
             text_color: self.text_color,
             text_size: self.text_size,
@@ -264,7 +261,17 @@ fn fallback_tooltip_element_id(
 struct TruncatedTextLayoutState(Rc<RefCell<Option<TruncatedTextLayoutInner>>>);
 
 struct TruncatedTextLayoutInner {
+    /// Truncated on its own; a path in an alignment group may paint another.
     line: Arc<TruncatedLineLayout>,
+    alignment: Option<PathAlignment>,
+}
+
+/// What a truncated path needs to shape itself again at the group's anchor.
+struct PathAlignment {
+    base_style: TextStyle,
+    max_width: Option<Pixels>,
+    style_key: u64,
+    natural_ellipsis_x: Pixels,
 }
 
 struct TruncatedTextElement {
@@ -274,12 +281,47 @@ struct TruncatedTextElement {
     focus_range: Option<Range<usize>>,
     layout: TruncatedTextLayoutState,
     truncated: Option<Rc<Cell<bool>>>,
-    owner_view_id: EntityId,
     path_alignment_group: Option<PathTruncationAlignmentGroup>,
     text_color: Option<Rgba>,
     text_size: AbsoluteLength,
     font_weight: Option<FontWeight>,
     font_family: Option<SharedString>,
+}
+
+impl TruncatedTextElement {
+    /// The measured line, or the same path with its ellipsis moved left to the
+    /// anchor its alignment group settled on for this frame.
+    fn line_to_paint(
+        &self,
+        inner: &TruncatedTextLayoutInner,
+        window: &mut Window,
+        cx: &mut App,
+    ) -> Arc<TruncatedLineLayout> {
+        let (Some(alignment), Some(group)) = (&inner.alignment, &self.path_alignment_group) else {
+            return Arc::clone(&inner.line);
+        };
+        let line = match group.anchor_for_paint(alignment.max_width, alignment.style_key) {
+            Some(anchor) if anchor < alignment.natural_ellipsis_x => {
+                shape_truncated_line_cached_with_path_anchor(
+                    window,
+                    cx,
+                    &alignment.base_style,
+                    &self.text,
+                    alignment.max_width,
+                    self.profile,
+                    self.highlights.as_ref(),
+                    self.focus_range.clone(),
+                    Some(anchor),
+                )
+            }
+            _ => Arc::clone(&inner.line),
+        };
+        #[cfg(any(test, feature = "test-support"))]
+        if let Some(ellipsis_x) = truncated_line_ellipsis_x(&line) {
+            group.record_painted_ellipsis(ellipsis_x);
+        }
+        line
+    }
 }
 
 impl Element for TruncatedTextElement {
@@ -307,7 +349,6 @@ impl Element for TruncatedTextElement {
         let highlights = Arc::clone(&self.highlights);
         let focus_range = self.focus_range.clone();
         let truncated = self.truncated.clone();
-        let owner_view_id = self.owner_view_id;
         let path_alignment_group = self.path_alignment_group.clone();
         let text_color = self.text_color;
         let text_size = self.text_size;
@@ -332,12 +373,6 @@ impl Element for TruncatedTextElement {
                 if let Some(font_family) = font_family.as_ref() {
                     base_style.font_family = font_family.clone();
                 }
-                let alignment_style_key = (profile == TextTruncationProfile::Path)
-                    .then(|| path_alignment_style_key(&base_style, window.rem_size()));
-                let path_ellipsis_anchor = path_alignment_group.as_ref().and_then(|group| {
-                    alignment_style_key
-                        .and_then(|style_key| group.path_anchor_for_layout(max_width, style_key))
-                });
                 let line = shape_truncated_line_cached_with_path_anchor(
                     window,
                     cx,
@@ -347,17 +382,26 @@ impl Element for TruncatedTextElement {
                     profile,
                     highlights.as_ref(),
                     focus_range.clone(),
-                    path_ellipsis_anchor,
+                    None,
                 );
-                if profile == TextTruncationProfile::Path
-                    && path_ellipsis_anchor.is_none()
-                    && let Some(group) = path_alignment_group.as_ref()
-                    && let Some(style_key) = alignment_style_key
-                    && let Some(ellipsis_x) = truncated_line_ellipsis_x(&line)
-                    && group.report_natural_ellipsis(max_width, style_key, ellipsis_x)
-                {
-                    cx.notify(owner_view_id);
-                }
+                // The group's anchor is known only once every row has
+                // reported, so the aligned line is shaped at paint.
+                let alignment = match path_alignment_group.as_ref() {
+                    Some(group) if profile == TextTruncationProfile::Path => {
+                        truncated_line_ellipsis_x(&line).map(|natural_ellipsis_x| {
+                            let style_key =
+                                path_alignment_style_key(&base_style, window.rem_size());
+                            group.report_natural_ellipsis(max_width, style_key, natural_ellipsis_x);
+                            PathAlignment {
+                                base_style,
+                                max_width,
+                                style_key,
+                                natural_ellipsis_x,
+                            }
+                        })
+                    }
+                    _ => None,
+                };
                 if let Some(truncated) = truncated.as_ref() {
                     truncated.set(line.truncated);
                 }
@@ -367,7 +411,7 @@ impl Element for TruncatedTextElement {
                 let size = size(width, line.line_height);
                 layout_state
                     .0
-                    .replace(Some(TruncatedTextLayoutInner { line }));
+                    .replace(Some(TruncatedTextLayoutInner { line, alignment }));
                 size
             },
         );
@@ -400,11 +444,12 @@ impl Element for TruncatedTextElement {
         let Some(inner) = binding.as_ref() else {
             return;
         };
+        let line = self.line_to_paint(inner, window, cx);
 
-        if inner.line.has_background_runs {
-            let _ = inner.line.shaped_line.paint_background(
+        if line.has_background_runs {
+            let _ = line.shaped_line.paint_background(
                 point(bounds.left(), bounds.top()),
-                inner.line.line_height,
+                line.line_height,
                 TextAlign::Left,
                 None,
                 window,
@@ -412,9 +457,9 @@ impl Element for TruncatedTextElement {
             );
         }
 
-        let _ = inner.line.shaped_line.paint(
+        let _ = line.shaped_line.paint(
             point(bounds.left(), bounds.top()),
-            inner.line.line_height,
+            line.line_height,
             TextAlign::Left,
             None,
             window,
@@ -463,8 +508,10 @@ mod tests {
         );
     }
 
-    const PATH_A: &str = "src/components/really_long_directory_name/rows/file_name_alpha.rs";
-    const PATH_B: &str = "src/components/dir/another_super_long_directory_name/file_name_beta.rs";
+    // Truncated on their own, the two keep prefixes of different lengths
+    // (`aa` and `aa/b`), so their ellipses line up only through the group.
+    const PATH_A: &str = "aa/bbbbbbbbbbbb/cc/dd/name_a.rs";
+    const PATH_B: &str = "aa/b/cccccccccccccc/dd/name_b.rs";
 
     struct TruncatedTextPathAlignmentTestView {
         group: PathTruncationAlignmentGroup,
@@ -573,28 +620,44 @@ mod tests {
         );
     }
 
+    fn draw_once(cx: &mut gpui::VisualTestContext) {
+        cx.update(|window, app| {
+            window.refresh();
+            let _ = window.draw(app);
+        });
+    }
+
+    /// The rows line up in the frame that first draws them, and again in the
+    /// first frame at a new width: the anchor used to arrive a frame late, so
+    /// a resized list drew its paths unaligned and then shrank them.
     #[gpui::test]
-    fn truncated_text_path_alignment_converges_in_layout_passes(cx: &mut gpui::TestAppContext) {
+    fn truncated_text_paths_align_in_the_frame_that_draws_them(cx: &mut gpui::TestAppContext) {
         clear_truncated_layout_cache_for_test();
         let (view, cx) =
             cx.add_window_view(|_window, _cx| TruncatedTextPathAlignmentTestView::new());
 
-        cx.update(|window, app| {
-            window.refresh();
-            let _ = window.draw(app);
-        });
+        for width in [px(190.0), px(230.0)] {
+            cx.update(|_window, app| {
+                view.update(app, |view, cx| {
+                    view.width = width;
+                    cx.notify();
+                })
+            });
+            draw_once(cx);
 
-        let after_first_draw = cx.update(|_window, app| view.read(app).group.snapshot_for_test());
-        assert!(after_first_draw.layout_key.is_some());
-
-        cx.update(|window, app| {
-            window.refresh();
-            let _ = window.draw(app);
-        });
-
-        let after_second_draw = cx.update(|_window, app| view.read(app).group.snapshot_for_test());
-        assert!(after_second_draw.layout_key.is_some());
-        assert!(after_second_draw.resolved_anchor.is_some());
-        assert_eq!(after_second_draw.pending_anchor, None);
+            let (anchor, painted) = cx.update(|_window, app| {
+                let group = &view.read(app).group;
+                (
+                    group.snapshot_for_test().anchor,
+                    group.painted_ellipsis_for_test(),
+                )
+            });
+            let anchor = anchor.expect("both paths are truncated at this width");
+            assert_eq!(painted.len(), 2, "at {width:?}");
+            assert!(
+                painted.iter().all(|x| *x <= anchor) && painted[0] == painted[1],
+                "one draw at {width:?} must align both ellipses on {anchor:?}, painted {painted:?}"
+            );
+        }
     }
 }

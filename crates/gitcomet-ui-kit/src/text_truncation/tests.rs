@@ -1624,144 +1624,56 @@ fn path_profile_anchor_does_not_apply_once_filename_tail_tier_is_needed(
 }
 
 #[test]
-fn path_alignment_group_promotes_pending_anchor_on_second_render() {
+fn path_alignment_group_anchors_on_the_leftmost_report_of_one_render() {
     let group = PathTruncationAlignmentGroup::default();
 
     group.begin_visible_rows(7);
-    assert_eq!(group.path_anchor_for_layout(Some(px(180.0)), 11), None);
-    assert!(group.report_natural_ellipsis(Some(px(180.0)), 11, px(52.0)));
-    assert!(!group.report_natural_ellipsis(Some(px(180.0)), 11, px(48.0)));
+    assert_eq!(group.anchor_for_paint(Some(px(180.0)), 11), None);
+    group.report_natural_ellipsis(Some(px(180.0)), 11, px(52.0));
+    group.report_natural_ellipsis(Some(px(180.0)), 11, px(48.0));
+    group.report_natural_ellipsis(Some(px(180.0)), 11, px(60.0));
 
-    let after_first_render = group.snapshot_for_test();
-    assert_eq!(after_first_render.resolved_anchor, None);
-    assert_eq!(after_first_render.pending_anchor, Some(px(48.0)));
-
-    group.begin_visible_rows(7);
-    assert_eq!(
-        group.path_anchor_for_layout(Some(px(180.0)), 11),
-        Some(px(48.0))
-    );
-
-    let after_second_render = group.snapshot_for_test();
-    assert_eq!(after_second_render.resolved_anchor, Some(px(48.0)));
-    assert_eq!(after_second_render.pending_anchor, None);
+    assert_eq!(group.anchor_for_paint(Some(px(180.0)), 11), Some(px(48.0)));
+    let snapshot = group.snapshot_for_test();
+    assert_eq!(snapshot.visible_signature, Some(7));
+    assert_eq!(snapshot.anchor, Some(px(48.0)));
 }
 
-/// A uniform list lays its first item out on its own every frame before the
-/// visible rows, and rows can differ in width. Neither pass may reset the
-/// other: with one shared slot the anchor never resolved and every frame
-/// asked the owner view to render again.
+/// A uniform list renders and measures an item on its own before the visible
+/// rows. What that pass reports must not reach the rows that paint.
 #[test]
-fn path_alignment_group_converges_across_passes_and_widths_in_one_frame() {
-    let group = PathTruncationAlignmentGroup::default();
-    let frame = |group: &PathTruncationAlignmentGroup| {
-        let mut notified = 0;
-        // The measure pass: the first item, unconstrained.
-        group.begin_visible_rows(1);
-        let _ = group.path_anchor_for_layout(None, 11);
-        // The visible rows, at two widths.
-        group.begin_visible_rows(2);
-        for (width, ellipsis) in [(346.0, 58.0), (346.0, 60.0), (274.0, 50.0)] {
-            if group.path_anchor_for_layout(Some(px(width)), 11).is_none()
-                && group.report_natural_ellipsis(Some(px(width)), 11, px(ellipsis))
-            {
-                notified += 1;
-            }
-        }
-        notified
-    };
-    assert_eq!(frame(&group), 2, "each width reports once");
-    assert_eq!(
-        frame(&group),
-        0,
-        "the second frame uses the resolved anchors"
-    );
-    assert_eq!(frame(&group), 0);
-    assert_eq!(
-        group.path_anchor_for_layout(Some(px(346.0)), 11),
-        Some(px(58.0))
-    );
-    assert_eq!(
-        group.path_anchor_for_layout(Some(px(274.0)), 11),
-        Some(px(50.0))
-    );
-}
-
-#[test]
-fn path_alignment_group_resets_when_visible_signature_changes() {
+fn path_alignment_group_drops_the_reports_of_an_earlier_render() {
     let group = PathTruncationAlignmentGroup::default();
 
     group.begin_visible_rows(1);
-    let _ = group.path_anchor_for_layout(Some(px(160.0)), 11);
-    let _ = group.report_natural_ellipsis(Some(px(160.0)), 11, px(44.0));
-    group.begin_visible_rows(1);
-    assert_eq!(
-        group.path_anchor_for_layout(Some(px(160.0)), 11),
-        Some(px(44.0))
-    );
-
+    group.report_natural_ellipsis(Some(px(160.0)), 11, px(20.0));
     group.begin_visible_rows(2);
-    assert_eq!(group.path_anchor_for_layout(Some(px(160.0)), 11), None);
+    assert_eq!(group.anchor_for_paint(Some(px(160.0)), 11), None);
 
-    let snapshot = group.snapshot_for_test();
-    assert_eq!(snapshot.visible_signature, Some(2));
-    assert_eq!(snapshot.resolved_anchor, None);
-    assert_eq!(snapshot.pending_anchor, None);
+    group.report_natural_ellipsis(Some(px(160.0)), 11, px(44.0));
+    assert_eq!(group.anchor_for_paint(Some(px(160.0)), 11), Some(px(44.0)));
 }
 
+/// Rows of one list differ in width and so in where an ellipsis can sit.
 #[test]
-fn path_alignment_group_resets_when_width_changes() {
+fn path_alignment_group_keeps_an_anchor_per_width_and_style() {
     let group = PathTruncationAlignmentGroup::default();
 
     group.begin_visible_rows(9);
-    let _ = group.path_anchor_for_layout(Some(px(120.0)), 11);
-    let _ = group.report_natural_ellipsis(Some(px(120.0)), 11, px(36.0));
-    group.begin_visible_rows(9);
-    assert_eq!(
-        group.path_anchor_for_layout(Some(px(120.0)), 11),
-        Some(px(36.0))
-    );
+    group.report_natural_ellipsis(Some(px(346.0)), 11, px(58.0));
+    group.report_natural_ellipsis(Some(px(274.0)), 11, px(50.0));
+    group.report_natural_ellipsis(Some(px(346.0)), 22, px(40.0));
 
-    group.begin_visible_rows(9);
-    assert_eq!(group.path_anchor_for_layout(Some(px(140.0)), 11), None);
-
-    let snapshot = group.snapshot_for_test();
+    assert_eq!(group.anchor_for_paint(Some(px(346.0)), 11), Some(px(58.0)));
+    assert_eq!(group.anchor_for_paint(Some(px(274.0)), 11), Some(px(50.0)));
+    assert_eq!(group.anchor_for_paint(Some(px(346.0)), 22), Some(px(40.0)));
     assert_eq!(
-        snapshot.layout_key,
+        group.snapshot_for_test().layout_key,
         Some(PathAlignmentLayoutKey {
-            width_key: Some(width_cache_key(px(140.0))),
-            style_key: 11,
-        })
-    );
-    assert_eq!(snapshot.resolved_anchor, None);
-    assert_eq!(snapshot.pending_anchor, None);
-}
-
-#[test]
-fn path_alignment_group_resets_when_style_metrics_change() {
-    let group = PathTruncationAlignmentGroup::default();
-
-    group.begin_visible_rows(13);
-    let _ = group.path_anchor_for_layout(Some(px(120.0)), 11);
-    let _ = group.report_natural_ellipsis(Some(px(120.0)), 11, px(36.0));
-    group.begin_visible_rows(13);
-    assert_eq!(
-        group.path_anchor_for_layout(Some(px(120.0)), 11),
-        Some(px(36.0))
-    );
-
-    group.begin_visible_rows(13);
-    assert_eq!(group.path_anchor_for_layout(Some(px(120.0)), 22), None);
-    let snapshot = group.snapshot_for_test();
-    assert_eq!(
-        snapshot.layout_key,
-        Some(PathAlignmentLayoutKey {
-            width_key: Some(width_cache_key(px(120.0))),
+            width_key: Some(width_cache_key(px(346.0))),
             style_key: 22,
         })
     );
-    assert_eq!(snapshot.resolved_anchor, None);
-    assert_eq!(snapshot.pending_anchor, None);
 }
 
 #[gpui::test]

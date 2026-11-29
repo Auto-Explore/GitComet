@@ -601,8 +601,8 @@ pub(crate) fn emit_status_truncation_sidecar(
         json!(metrics.truncated_shapes),
     );
     payload.insert(
-        "path_alignment_notifications".to_string(),
-        json!(metrics.path_alignment_notifications),
+        "path_aligned_shapes".to_string(),
+        json!(metrics.path_aligned_shapes),
     );
     payload.insert(
         "candidate_measurements".to_string(),

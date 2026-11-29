@@ -297,6 +297,12 @@ impl FileListView {
         self.path_alignment_group.snapshot_for_test()
     }
 
+    /// Where each truncated row of the last draw painted its ellipsis.
+    #[cfg(test)]
+    pub(crate) fn painted_path_ellipses_for_test(&self) -> Vec<Pixels> {
+        self.path_alignment_group.painted_ellipsis_for_test()
+    }
+
     #[cfg(test)]
     pub(crate) fn test_collapse_directory(&mut self, path: std::path::PathBuf) {
         let path: Arc<Path> = path.into();

@@ -268,9 +268,21 @@ fn flat_rows_align_their_path_ellipses(cx: &mut gpui::TestAppContext) {
         .to_vec();
     let (_list, entity, _shell, cx) = mount_changes(cx, changes, Some(flat));
     draw(cx);
-    let aligned = cx.update(|_, app| entity.read(app).path_alignment_for_test());
+    let (aligned, painted) = cx.update(|_, app| {
+        let list = entity.read(app);
+        (
+            list.path_alignment_for_test(),
+            list.painted_path_ellipses_for_test(),
+        )
+    });
     assert!(aligned.visible_signature.is_some(), "{aligned:?}");
-    assert!(aligned.resolved_anchor.is_some(), "{aligned:?}");
+    let anchor = aligned.anchor.expect("both rows are truncated");
+    // A frame carries nothing over, so its rows align among themselves.
+    assert_eq!(painted.len(), 2, "{painted:?}");
+    assert!(
+        painted.iter().all(|x| *x <= anchor) && painted[0] == painted[1],
+        "anchor {anchor:?}, painted {painted:?}"
+    );
 }
 
 /// A list's first marks show at whatever revision they carry, zero too: a
