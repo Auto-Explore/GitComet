@@ -46,7 +46,7 @@ fn worktree_picker_item(
         parts.push(components::PickerPromptItemPart::separator("  "));
     }
     parts.push(components::PickerPromptItemPart::path(
-        path.display().to_string(),
+        crate::view::path_display::home_relative_display(path).to_string(),
     ));
     components::PickerPromptItem::from_parts(parts)
 }
@@ -104,7 +104,8 @@ pub(super) fn cached(
             .map(|worktree| {
                 let item = if is_remove {
                     components::PickerPromptItem::single(
-                        worktree.path.display().to_string(),
+                        crate::view::path_display::home_relative_display(&worktree.path)
+                            .to_string(),
                         components::TextTruncationProfile::Path,
                     )
                 } else {

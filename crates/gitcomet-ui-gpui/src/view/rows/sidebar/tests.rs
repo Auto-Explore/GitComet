@@ -1810,3 +1810,17 @@ fn branch_reveal_closes_open_history_refs_hover_without_reentrant_root_update(
             })
     });
 }
+
+#[test]
+fn a_worktree_row_names_its_folder_and_shows_where_it_sits() {
+    let (name, location) = super::branch_rows::worktree_name_and_location(std::path::Path::new(
+        "/tmp/demo/repo-canvas",
+    ));
+    assert_eq!(
+        (name.as_ref(), location.as_ref()),
+        ("repo-canvas", "/tmp/demo")
+    );
+    let (name, location) =
+        super::branch_rows::worktree_name_and_location(std::path::Path::new("/"));
+    assert_eq!((name.as_ref(), location.as_ref()), ("/", "/"));
+}

@@ -1033,3 +1033,20 @@ fn tone_color(theme: AppTheme, tone: gitcomet_extension_api::SidebarTone) -> gpu
         _ => theme.colors.foreground.primary,
     }
 }
+
+/// A worktree row's two labels: its folder's name, and on line 2 where that
+/// folder sits, since the name already says which folder it is.
+pub(in crate::view::rows) fn worktree_name_and_location(
+    path: &std::path::Path,
+) -> (SharedString, SharedString) {
+    match path.file_name() {
+        Some(name) => (
+            name.to_string_lossy().into_owned().into(),
+            crate::view::path_display::home_relative_display(path.parent().unwrap_or(path)),
+        ),
+        None => {
+            let whole = crate::view::path_display::home_relative_display(path);
+            (whole.clone(), whole)
+        }
+    }
+}

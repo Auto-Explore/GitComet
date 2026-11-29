@@ -219,6 +219,77 @@ pub fn path_display_string(path: &Path) -> String {
         .unwrap_or_else(|| path.to_string_lossy().into_owned())
 }
 
+/// A directory as people read it: under the home directory it starts with
+/// `~` (`~/git/GitComet`, `~\source\repo` on Windows). For text people
+/// read, never for a path the app uses.
+pub fn home_relative_display(path: &Path) -> SharedString {
+    // As spelled, and resolved: listed paths are canonical, so a home behind
+    // a symlink (`/home` -> `/var/home`) only matches resolved.
+    static HOMES: std::sync::OnceLock<Vec<String>> = std::sync::OnceLock::new();
+    let homes = HOMES.get_or_init(|| {
+        let var = if cfg!(windows) { "USERPROFILE" } else { "HOME" };
+        let Some(home) = std::env::var_os(var).filter(|home| !home.is_empty()) else {
+            return Vec::new();
+        };
+        let home = std::path::PathBuf::from(home);
+        let mut homes = vec![path_display_string(&home)];
+        if let Ok(resolved) = std::fs::canonicalize(&home) {
+            let resolved = path_display_string(&resolved);
+            if !homes.contains(&resolved) {
+                homes.push(resolved);
+            }
+        }
+        homes
+    });
+    home_relative_any(&path_display_string(path), homes)
+}
+
+/// [`home_relative`] against each spelling of the home, the first that
+/// shortens winning.
+fn home_relative_any(shown: &str, homes: &[String]) -> SharedString {
+    homes
+        .iter()
+        .map(|home| home_relative(shown, Some(home), std::path::MAIN_SEPARATOR, cfg!(windows)))
+        .find(|label| label.starts_with('~'))
+        .unwrap_or_else(|| shown.to_owned().into())
+}
+
+/// [`home_relative_display`] on display strings, for a given home, path
+/// separator and whether names ignore case (Windows).
+fn home_relative(
+    shown: &str,
+    home: Option<&str>,
+    separator: char,
+    ignore_case: bool,
+) -> SharedString {
+    let home = home
+        .map(|home| home.trim_end_matches(separator))
+        // The root is no one's home worth shortening.
+        .filter(|home| !home.is_empty() && !home.ends_with(':'));
+    let Some(home) = home else {
+        return shown.to_owned().into();
+    };
+    let starts = shown.len() >= home.len()
+        && shown.is_char_boundary(home.len())
+        && if ignore_case {
+            shown[..home.len()].eq_ignore_ascii_case(home)
+        } else {
+            shown[..home.len()] == *home
+        };
+    if !starts {
+        return shown.to_owned().into();
+    }
+    let rest = &shown[home.len()..];
+    if rest.is_empty() {
+        return "~".into();
+    }
+    // `/home/username` is not under `/home/user`.
+    if !rest.starts_with(separator) {
+        return shown.to_owned().into();
+    }
+    format!("~{rest}").into()
+}
+
 pub fn path_display_shared(path: &Path) -> SharedString {
     path_display_string(path).into()
 }

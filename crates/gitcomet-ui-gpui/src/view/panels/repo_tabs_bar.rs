@@ -397,7 +397,7 @@ impl RepoTabsBarView {
         if repo.feedback.missing_on_disk {
             return format!(
                 "Repository not found!\n{}",
-                path_display::path_display_string(&repo.spec.workdir)
+                path_display::home_relative_display(&repo.spec.workdir)
             )
             .into();
         }
@@ -455,7 +455,7 @@ impl RepoTabsBarView {
         };
         format!(
             "{}\n{detail}{freshness}",
-            path_display::path_display_string(&repo.spec.workdir)
+            path_display::home_relative_display(&repo.spec.workdir)
         )
         .into()
     }

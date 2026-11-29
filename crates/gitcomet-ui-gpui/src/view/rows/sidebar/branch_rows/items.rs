@@ -259,11 +259,7 @@ impl SidebarPaneView {
         let path_for_open = path.clone();
         let path_for_menu = path.clone();
         let branch_for_menu = branch.as_ref().map(|name| name.to_string());
-        let path_label = this.cached_path_display(&path);
-        let name: SharedString = path
-            .file_name()
-            .map(|name| name.to_string_lossy().into_owned().into())
-            .unwrap_or_else(|| path_label.clone());
+        let (name, path_label) = worktree_name_and_location(&path);
         let listed = this.listed_worktree(&path);
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Worktree(path.clone());
         let patch = ctx
@@ -437,9 +433,13 @@ impl SidebarPaneView {
         };
         // The row's extra height is this line's; the default line height overflows it.
         let detail_height = sidebar_detail_line_height(ctx.ui_scale_percent);
+        let full_path = crate::view::path_display::home_relative_display(&path);
         let detail_line =
             div()
+                .id(("worktree_detail", ix))
                 .debug_selector(move || format!("worktree_detail_{ix}"))
+                // The whole path, since this line leaves out the folder's own name.
+                .gitcomet_tooltip(theme, full_path)
                 .h(detail_height)
                 .line_height(detail_height)
                 .min_w(px(0.0))
@@ -459,7 +459,6 @@ impl SidebarPaneView {
                             ))
                             // Explicit: TruncatedText's deferred measure misses ancestor colours.
                             .text_color(theme.colors.foreground.secondary)
-                            .full_text_tooltip(this.tooltip_host.clone())
                             .render(cx),
                     ),
                 )
