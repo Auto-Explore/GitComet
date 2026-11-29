@@ -567,22 +567,86 @@ impl HistoryRowVisual {
         selected: bool,
         background: gpui::Rgba,
     ) -> Self {
+        Self::for_node(
+            theme,
+            row.node_color_ix,
+            row_ix,
+            selected_lane,
+            selected,
+            background,
+        )
+    }
+
+    fn for_node(
+        theme: AppTheme,
+        node_color_ix: history_graph::LaneColorIx,
+        row_ix: usize,
+        selected_lane: Option<super::history_graph_paint::SelectedLane>,
+        selected: bool,
+        background: gpui::Rgba,
+    ) -> Self {
         Self {
             lane: super::history_graph_paint::lane_wash_color(
                 theme,
-                row.node_color_ix,
+                node_color_ix,
                 row_ix,
                 selected_lane,
             ),
             background,
             selected,
             related_to_selection: selected_lane
-                .map(|lane| lane.covers(theme, row_ix, row.node_color_ix)),
+                .map(|lane| lane.covers(theme, row_ix, node_color_ix)),
         }
     }
 
     fn refs_active(self) -> bool {
         self.selected || self.related_to_selection == Some(true)
+    }
+}
+
+/// A branch chip's colours for a commit, for chips outside the history that
+/// show the same branch, so the two read as one.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::view) struct RefChipColors {
+    pub(in crate::view) bg: gpui::Rgba,
+    pub(in crate::view) border: gpui::Rgba,
+    pub(in crate::view) text: gpui::Rgba,
+}
+
+/// [`RefChipColors`] for a commit whose node is `node_color_ix` on row `row_ix`,
+/// as the history would draw its branch chip over `background`. `row_ix` and
+/// `selected_lane` count rows from the same origin.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::view) fn ref_chip_colors(
+    theme: AppTheme,
+    node_color_ix: history_graph::LaneColorIx,
+    row_ix: usize,
+    selected_lane: Option<super::history_graph_paint::SelectedLane>,
+    row_selected: bool,
+    background: gpui::Rgba,
+    branch_selected: bool,
+    menu_open: bool,
+) -> RefChipColors {
+    let row = HistoryRowVisual::for_node(
+        theme,
+        node_color_ix,
+        row_ix,
+        selected_lane,
+        row_selected,
+        background,
+    );
+    let visual = history_chip_visual(
+        theme,
+        row,
+        HistoryChipStyleKind::Branch {
+            selected: branch_selected,
+        },
+        menu_open,
+    );
+    RefChipColors {
+        bg: visual.bg,
+        border: visual.border,
+        text: visual.text,
     }
 }
 

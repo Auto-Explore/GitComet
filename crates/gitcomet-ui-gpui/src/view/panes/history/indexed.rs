@@ -112,6 +112,8 @@ pub(in crate::view) struct WindowCache {
     pub loaded: Vec<bool>,
     pub labels: Arc<[Option<SharedString>]>,
     pub selected_lane: Option<crate::view::rows::history_graph_paint::SelectedLane>,
+    /// [`Self::selected_lane`] in rows of the whole graph.
+    pub selected_lane_absolute: Option<crate::view::rows::history_graph_paint::SelectedLane>,
     key: WindowKey,
     // Keep pointer-based dependency identities alive for the lifetime of the cache.
     _presentation: Arc<Presentation>,
@@ -1063,14 +1065,15 @@ impl HistoryView {
                         let mut cached = old_window.take().unwrap();
                         cancellation.check_cancelled()?;
                         if cached.key.selection != selection {
-                            cached.selected_lane = match selection {
+                            cached.selected_lane_absolute = match selection {
                                 Some((row, branch)) => {
-                                    shown
-                                        .graph
-                                        .selected_lane(row, branch, start, &cancellation)?
+                                    shown.graph.selected_lane(row, branch, 0, &cancellation)?
                                 }
                                 None => None,
                             };
+                            cached.selected_lane = cached
+                                .selected_lane_absolute
+                                .map(|lane| lane.relative_to(start));
                         }
                         if (cached.key.tags_visible, cached.key.tags_rev)
                             != (task_key.tags_visible, task_key.tags_rev)
@@ -1097,14 +1100,13 @@ impl HistoryView {
                         .collect();
                     let graph = shown.graph.window(context.clone(), &cancellation)?;
                     let window_rows = start - context.start..end - context.start;
-                    let selected_lane = match selection {
+                    let selected_lane_absolute = match selection {
                         Some((row, branch)) => {
-                            shown
-                                .graph
-                                .selected_lane(row, branch, start, &cancellation)?
+                            shown.graph.selected_lane(row, branch, 0, &cancellation)?
                         }
                         None => None,
                     };
+                    let selected_lane = selected_lane_absolute.map(|lane| lane.relative_to(start));
                     gitcomet_core::history_perf::record(
                         gitcomet_core::history_perf::Work::TextWindowBuild,
                     );
@@ -1272,6 +1274,7 @@ impl HistoryView {
                         loaded,
                         labels: graph.labels[window_rows].into(),
                         selected_lane,
+                        selected_lane_absolute,
                         _presentation: shown,
                         _blocks: task_key
                             .blocks

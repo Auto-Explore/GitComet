@@ -154,6 +154,10 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
 /// A history of mostly plain rows among merges, roots, branch heads and
 /// stashes, whose second parents the graph hides.
 fn mixed_history(count: usize, width: usize, seed: u64) -> HistoryIndexHandle {
+    mixed_history_in(LogScope::AllBranches, count, width, seed)
+}
+
+fn mixed_history_in(scope: LogScope, count: usize, width: usize, seed: u64) -> HistoryIndexHandle {
     let mut random = seed.wrapping_mul(0x9e37_79b9_7f4a_7c15);
     let mut below = |limit: usize| {
         random ^= random << 13;
@@ -161,9 +165,7 @@ fn mixed_history(count: usize, width: usize, seed: u64) -> HistoryIndexHandle {
         random ^= random << 17;
         (random >> 11) as usize % limit
     };
-    let mut builder =
-        HistoryIndexBuilder::new(HistorySnapshot("mixed".into()), LogScope::AllBranches, 20)
-            .unwrap();
+    let mut builder = HistoryIndexBuilder::new(HistorySnapshot("mixed".into()), scope, 20).unwrap();
     for row in 0..count {
         let stash = row % 97 == 5 && row + 3 < count;
         let mut parents: Vec<usize> = Vec::new();
@@ -291,5 +293,52 @@ fn plain_rows_build_the_graph_the_general_path_builds() {
             })
             .count();
         assert!(taken > 250, "seed={seed} width={width}: {taken}");
+    }
+}
+
+/// A chip outside the log takes the node colour the log paints on its branch
+/// tip, wherever the log's viewport is, in a scope with branch heads and in
+/// one without.
+#[test]
+fn chip_colors_are_the_painted_node_of_every_branch_tip() {
+    let cancel = CancellationToken::new();
+    let id = |row: usize| CommitId(gitcomet_core::hex::encode(&raw(row)).into());
+    let tips = [0, 40, 1_500, 4_321];
+    let branches: Vec<Branch> = tips
+        .iter()
+        .enumerate()
+        .map(|(ix, &row)| Branch {
+            name: format!("branch-{ix}"),
+            target: id(row),
+            upstream: None,
+            divergence: None,
+        })
+        .collect();
+    let remotes = [RemoteBranch {
+        remote: "origin".into(),
+        name: "topic".into(),
+        target: id(2_222),
+    }];
+    for scope in [LogScope::AllBranches, LogScope::CurrentBranch] {
+        let graph = IndexedGraph::build(
+            mixed_history_in(scope, 5_000, 12, 3),
+            &branches,
+            &remotes,
+            &[],
+            Some("branch-0"),
+            Some(id(0).as_ref()),
+            &cancel,
+        )
+        .unwrap();
+        for tip in tips.into_iter().chain([2_222]) {
+            let Some((row, color)) = graph.chip_color(&id(tip)) else {
+                // A tip the scope's history leaves out has no chip in the log.
+                assert_eq!(graph.projection.position(id(tip).as_ref()), None);
+                continue;
+            };
+            let painted = graph.window(row..row + 1, &cancel).unwrap().rows[0].node_color_ix;
+            assert_eq!(color, painted, "{scope:?} tip {tip}");
+        }
+        assert_eq!(graph.chip_color(&id(7)), None, "row 7 carries no branch");
     }
 }

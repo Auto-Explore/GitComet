@@ -84,6 +84,11 @@ pub(in crate::view) struct IndexedGraph {
     pub projection: HistoryProjection,
     checkpoints: Vec<Checkpoint>,
     branch_heads: FxHashSet<usize>,
+    /// Rows that carry a branch chip, in any scope.
+    chip_rows: FxHashSet<usize>,
+    /// Each chip row's node colour, fixed when the graph is built, so a chip
+    /// outside the history colours its branch wherever the log scrolls.
+    chip_colors: FxHashMap<usize, history_graph::LaneColorIx>,
     main: Option<usize>,
     geometry_cache: Arc<std::sync::Mutex<Option<GeometryWindow>>>,
     direct_labels: FxHashMap<usize, u16>,
@@ -197,6 +202,12 @@ impl IndexedGraph {
         let branch_heads = graph_branch_heads(projection.index.mode, branches, remotes)
             .filter_map(|id| projection.position(id))
             .collect();
+        let chip_rows: FxHashSet<usize> = branches
+            .iter()
+            .map(|branch| branch.target.as_ref())
+            .chain(remotes.iter().map(|remote| remote.target.as_ref()))
+            .filter_map(|id| projection.position(id))
+            .collect();
         let (mut refs, head_refs) =
             build_history_branch_ref_items_by_target(branches, remotes, head_branch, head_id);
         if let (Some(head), Some(items)) = (head_id, head_refs) {
@@ -257,7 +268,8 @@ impl IndexedGraph {
         // when they all match the previous checkpoints already carry the labels
         // and the row replay can be skipped outright.
         let labels_reusable = reusable.filter(|old| {
-            old.direct_labels == direct_labels
+            old.chip_rows == chip_rows
+                && old.direct_labels == direct_labels
                 && old.branch_names == names
                 && old.containment.len() == containment.len()
                 && old
@@ -274,6 +286,8 @@ impl IndexedGraph {
             projection,
             checkpoints: Vec::new(),
             branch_heads,
+            chip_rows,
+            chip_colors: FxHashMap::default(),
             main,
             geometry_cache: reusable
                 .map(|old| old.geometry_cache.clone())
@@ -300,6 +314,7 @@ impl IndexedGraph {
         }
         if let Some(old) = labels_reusable {
             graph.checkpoints = old.checkpoints.clone();
+            graph.chip_colors = old.chip_colors.clone();
             cancellation.check_cancelled()?;
             return Ok(graph);
         }
@@ -328,6 +343,11 @@ impl IndexedGraph {
                 continue;
             }
             let (transition, _) = graph.step(row, &mut state, false);
+            if graph.chip_rows.contains(&row) {
+                graph
+                    .chip_colors
+                    .insert(row, transition.paint.node_color_ix);
+            }
             if reusable.is_some() {
                 continue;
             }
@@ -409,7 +429,9 @@ impl IndexedGraph {
     /// [`history_graph::GraphWalk::plain_step`] takes: `Some` with the row's
     /// label. The row's lane keeps its span and its label.
     fn plain_step(&self, row: usize, state: &mut WalkState) -> Option<Option<u16>> {
-        if self.branch_heads.contains(&row) {
+        // A chip row takes the full step for its node colour; the walk's plain
+        // path lays it out the same way.
+        if self.branch_heads.contains(&row) || self.chip_rows.contains(&row) {
             return None;
         }
         let (raw, parents, _) = self.parents(row);
@@ -469,6 +491,12 @@ impl IndexedGraph {
         }
         state.labels.truncate(next_len);
         resolved.map(|(label, _)| label)
+    }
+
+    /// The row of branch tip `commit` and its node colour.
+    pub fn chip_color(&self, commit: &CommitId) -> Option<(usize, history_graph::LaneColorIx)> {
+        let row = self.projection.position(commit.as_ref())?;
+        Some((row, *self.chip_colors.get(&row)?))
     }
 
     pub fn selected_lane(

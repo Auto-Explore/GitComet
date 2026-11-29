@@ -1167,6 +1167,16 @@ impl GitCometView {
                 .update(cx, |host, cx| host.error_notices_changed(errors, cx));
         });
 
+        let history_view = main_pane.read(cx).history_view.clone();
+        let mut chip_inputs = history_view.read(cx).branch_chip_inputs();
+        let branch_chip_subscription = cx.observe(&history_view, move |this, history, cx| {
+            let inputs = history.read(cx).branch_chip_inputs();
+            if inputs != chip_inputs {
+                chip_inputs = inputs;
+                this.sidebar_pane.update(cx, |_, cx| cx.notify());
+            }
+        });
+
         let closing_view = cx.weak_entity();
         let probe_window = window.window_handle().window_id();
         let large_file_tools_window_closed = cx.on_window_closed(move |cx, closed| {
@@ -1196,6 +1206,7 @@ impl GitCometView {
             _home_subscription: home_subscription,
             _auth_prompt_secret_input_subscription: auth_prompt_secret_input_subscription,
             _toast_errors_subscription: toast_errors_subscription,
+            _branch_chip_subscription: branch_chip_subscription,
             view_mode,
             workspace_id,
             persisted_workspace_repo_paths,

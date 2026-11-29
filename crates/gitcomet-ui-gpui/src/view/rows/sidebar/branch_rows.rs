@@ -49,6 +49,9 @@ pub(in crate::view) struct SidebarRowContext {
     is_collapsed_popover: bool,
     header_activation: controls::ControlActivation,
     filter_query: std::rc::Rc<crate::view::sidebar_search::SidebarSearch>,
+    /// Source of the log's chip colours, so a sidebar chip matches its branch's
+    /// chip in the history.
+    history_view: Option<gpui::Entity<crate::view::panes::history::HistoryView>>,
     pin_count: usize,
     row_keys: std::rc::Rc<[SharedString]>,
     worktree_badges: crate::view::sidebar_presentation::WorktreeBadgeIndex,
@@ -91,6 +94,26 @@ struct SidebarRowSlot {
 }
 
 impl SidebarRowContext {
+    /// The log's colours for a branch chip on `commit`, when the history has
+    /// that commit loaded.
+    pub(super) fn log_chip_colors(
+        &self,
+        commit: Option<&CommitId>,
+        background: gpui::Rgba,
+        branch_selected: bool,
+        menu_open: bool,
+        cx: &mut App,
+    ) -> Option<WorktreeBadgeColors> {
+        let commit = commit?;
+        let theme = self.theme;
+        self.history_view
+            .as_ref()?
+            .update(cx, |history, _| {
+                history.branch_chip_colors(commit, background, branch_selected, menu_open, theme)
+            })
+            .map(WorktreeBadgeColors::from)
+    }
+
     fn new(
         this: &mut SidebarPaneView,
         repo_id: RepoId,
@@ -117,6 +140,10 @@ impl SidebarRowContext {
                 controls::ControlActivation::Action
             },
             filter_query: presentation.search,
+            history_view: this
+                .root_view
+                .upgrade()
+                .map(|root| root.read(cx).main_pane.read(cx).history_view.clone()),
             pin_count: presentation.pins.len(),
             row_keys: presentation.row_keys,
             worktree_badges: presentation.worktree_badges,

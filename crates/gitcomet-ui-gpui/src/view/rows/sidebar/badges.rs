@@ -239,3 +239,31 @@ pub(in crate::view) fn worktree_badge_interaction(theme: AppTheme) -> controls::
         )
         .resting_background(palette.bg)
 }
+
+impl From<crate::view::rows::RefChipColors> for WorktreeBadgeColors {
+    fn from(colors: crate::view::rows::RefChipColors) -> Self {
+        Self {
+            bg: colors.bg,
+            border: colors.border,
+            hover_border: colors.text,
+            icon: colors.text,
+            text: colors.text,
+        }
+    }
+}
+
+/// Hover for a chip in the log's colours: the lane fill stays and the border
+/// firms up, as nothing else on the chip changes.
+pub(super) fn log_chip_interaction(
+    theme: AppTheme,
+    colors: WorktreeBadgeColors,
+) -> controls::InteractionStyle {
+    let hover = gpui::StyleRefinement::default()
+        .bg(colors.bg)
+        .border_color(colors.hover_border)
+        .text_color(colors.text);
+    controls::InteractionStyle::accent(theme)
+        .hover(hover.clone())
+        .pressed(hover)
+        .resting_background(colors.bg)
+}

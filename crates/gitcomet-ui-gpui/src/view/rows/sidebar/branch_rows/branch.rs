@@ -259,6 +259,16 @@ impl SidebarPaneView {
             let Some(worktree_badge_path) = worktree_badge_path.clone() else {
                 unreachable!("workspace badge requires a worktree path");
             };
+            let tip = this
+                .active_repo()
+                .and_then(|repo| branch_commit_id(repo, &target));
+            let log_colors = ctx.log_chip_colors(
+                tip.as_ref(),
+                row_surface,
+                branch_selected,
+                worktree_menu_active,
+                cx,
+            );
             let worktree_badge = Self::sidebar_branch_worktree_badge(
                 ctx,
                 ix,
@@ -267,6 +277,7 @@ impl SidebarPaneView {
                 worktree_row_menu_invoker,
                 has_active_worktree,
                 worktree_menu_active,
+                log_colors.map(|colors| (colors, is_head)),
                 cx,
             );
             end_accessories = end_accessories.child(worktree_badge);
@@ -393,6 +404,7 @@ impl SidebarPaneView {
         worktree_row_menu_invoker: Option<SharedString>,
         has_active_worktree: bool,
         worktree_menu_active: bool,
+        log_colors: Option<(WorktreeBadgeColors, bool)>,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = ctx.theme;
@@ -406,11 +418,25 @@ impl SidebarPaneView {
         let worktree_badge_tooltip: SharedString = worktree_badge_path.display().to_string().into();
         let branch_name_for_click = name.to_string();
         let branch_name_for_right_click = branch_name_for_click.clone();
-        let badge_colors = worktree_badge_colors(
-            ctx.worktree_badge_palette,
-            has_active_worktree,
-            worktree_menu_active,
-        );
+        let (log_colors, is_head) = log_colors.unzip();
+        let bold = is_head == Some(true);
+        let badge_colors = log_colors.unwrap_or_else(|| {
+            worktree_badge_colors(
+                ctx.worktree_badge_palette,
+                has_active_worktree,
+                worktree_menu_active,
+            )
+        });
+        let interaction = if log_colors.is_some() {
+            log_chip_interaction(theme, badge_colors)
+        } else {
+            worktree_badge_interaction(theme)
+        };
+        let selected_bg = if log_colors.is_some() {
+            badge_colors.bg
+        } else {
+            ctx.worktree_badge_palette.active_bg
+        };
         div()
             .id(("branch_worktree_badge", ix))
             .debug_selector(move || format!("branch_worktree_badge_{ix}"))
@@ -422,10 +448,13 @@ impl SidebarPaneView {
                 ui_scale::UiScale::from_percent(ctx.ui_scale_percent)
                     .with_appearance(theme.metrics),
             ))
-            // Squared off on the control radius the buttons and
-            // tabs use, matching the upstream status chip rather
-            // than the fully-round decorative pills.
-            .rounded(px(theme.radii.control))
+            // The log's pill when it shares the log's colours; else
+            // squared off on the control radius, like the upstream chip.
+            .rounded(px(if log_colors.is_some() {
+                theme.radii.pill
+            } else {
+                theme.radii.control
+            }))
             .border_1()
             .border_color(badge_colors.border)
             .bg(badge_colors.bg)
@@ -444,6 +473,11 @@ impl SidebarPaneView {
                 div().min_w(px(0.0)).overflow_hidden().child(
                     components::TruncatedText::new(worktree_badge_label, theme.ui_text(11.0))
                         .id(("branch_worktree_badge_text", ix))
+                        .font_weight(if bold {
+                            gpui::FontWeight::BOLD
+                        } else {
+                            gpui::FontWeight::NORMAL
+                        })
                         // Explicit color: TruncatedText resolves an
                         // unset one from the ambient text style in a
                         // deferred measure closure that never sees the
@@ -453,9 +487,9 @@ impl SidebarPaneView {
                 ),
             )
             .control_interaction(
-                worktree_badge_interaction(theme),
+                interaction,
                 controls::InteractionState::default()
-                    .selected(has_active_worktree, ctx.worktree_badge_palette.active_bg)
+                    .selected(has_active_worktree, selected_bg)
                     .open(worktree_menu_active),
             )
             .on_activate(

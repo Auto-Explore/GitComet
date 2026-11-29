@@ -192,6 +192,17 @@ enum PendingHistoryMembers {
     },
 }
 
+/// The history state a branch chip's colours come from.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub(in crate::view) struct BranchChipInputs {
+    graph: Option<usize>,
+    lane: Option<crate::view::rows::history_graph_paint::SelectedLane>,
+    highlight: bool,
+    selected: Option<CommitId>,
+    worktree: Option<PathBuf>,
+    multi_selection: bool,
+}
+
 impl PendingHistoryMembers {
     fn anchor(&self) -> Option<&CommitId> {
         match self {
@@ -1893,6 +1904,84 @@ impl HistoryView {
     /// Memoised because resolving it is a scan of the page — the colour is one
     /// lookup, but pinning it to a row span walks the lane's whole run — and this
     /// is asked once per render rather than once per row.
+    /// What [`Self::branch_chip_colors`] reads, so a reader of those colours
+    /// repaints only when this changes. Scrolling changes none of it.
+    pub(in crate::view) fn branch_chip_inputs(&self) -> BranchChipInputs {
+        let (graph, lane) = match &self.indexed.presentation {
+            Some(shown) => (
+                Some(Arc::as_ptr(shown).cast::<()>() as usize),
+                self.indexed
+                    .window
+                    .as_ref()
+                    .and_then(|window| window.selected_lane_absolute),
+            ),
+            None => (
+                self.history_cache
+                    .as_ref()
+                    .map(|cache| Arc::as_ptr(&cache.base.graph_rows).cast::<()>() as usize),
+                None,
+            ),
+        };
+        let repo = self.active_repo();
+        BranchChipInputs {
+            graph,
+            lane,
+            highlight: self.history_highlight_commit_chain,
+            selected: repo.and_then(|repo| repo.history_state.selected_commit.clone()),
+            worktree: repo.and_then(|repo| repo.history_state.worktree_selection.clone()),
+            multi_selection: repo.is_some_and(|repo| repo.history_state.multi_selection.is_multi()),
+        }
+    }
+
+    /// The colours this history gives a branch chip on `commit`, over
+    /// `background`. Colours come from the whole graph, not the rows loaded
+    /// for the viewport, so scrolling never changes them; `None` only when the
+    /// commit has no branch-head node in the graph.
+    pub(in crate::view) fn branch_chip_colors(
+        &mut self,
+        commit: &CommitId,
+        background: gpui::Rgba,
+        branch_selected: bool,
+        menu_open: bool,
+        theme: AppTheme,
+    ) -> Option<crate::view::rows::RefChipColors> {
+        let (row_ix, node_color_ix, selected_lane) = match &self.indexed.presentation {
+            Some(shown) => {
+                let (row, color) = shown.graph.chip_color(commit)?;
+                let lane = self
+                    .history_highlight_commit_chain
+                    .then(|| self.indexed.window.as_ref()?.selected_lane_absolute)
+                    .flatten();
+                (row, color, lane)
+            }
+            None => {
+                let show_summary_row = self
+                    .ensure_history_list_plan()
+                    .show_working_tree_summary_row();
+                let lane = self.history_selected_lane(show_summary_row);
+                let repo_id = self.active_repo()?.id;
+                let cache = self
+                    .history_cache
+                    .as_ref()
+                    .filter(|cache| cache.base.request.repo_id == repo_id)?;
+                let row = *cache.base.visible_ix_by_commit.get(commit)?;
+                (row, cache.base.graph_rows.get(row)?.node_color_ix, lane)
+            }
+        };
+        let row_selected =
+            self.active_repo()?.history_state.selected_commit.as_ref() == Some(commit);
+        Some(crate::view::rows::ref_chip_colors(
+            theme,
+            node_color_ix,
+            row_ix,
+            selected_lane,
+            row_selected,
+            background,
+            branch_selected,
+            menu_open,
+        ))
+    }
+
     pub(in super::super) fn history_selected_lane(
         &mut self,
         show_worktree_summary_row: bool,

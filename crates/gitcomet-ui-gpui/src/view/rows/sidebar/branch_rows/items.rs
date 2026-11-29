@@ -252,7 +252,12 @@ impl SidebarPaneView {
         is_active: bool,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let SidebarRowSlot { ix, row_style, .. } = slot;
+        let SidebarRowSlot {
+            ix,
+            row_style,
+            row_surface,
+            ..
+        } = slot;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
         let branch = branch.clone();
@@ -267,11 +272,13 @@ impl SidebarPaneView {
                 path.clone(),
             ))
             .cloned();
-        // Like a branch row, selected while the history's selected commit is
-        // this worktree's head.
-        let selected = listed
-            .and_then(|worktree| worktree.head.as_ref())
-            .is_some_and(|head| ctx.selected_commit.as_ref() == Some(head));
+        let selected = this.active_repo().is_some_and(|repo| {
+            worktree_row_selected(
+                repo,
+                &path,
+                listed.and_then(|worktree| worktree.head.as_ref()),
+            )
+        });
         let activity: SharedString = listed
             .and_then(|worktree| worktree.last_activity)
             .map(|at| {
@@ -295,11 +302,30 @@ impl SidebarPaneView {
             format!("worktree_branch_menu_{}_{}", repo_id.0, path.display()).into();
         let branch_menu_active =
             this.active_context_menu_invoker.as_ref() == Some(&branch_menu_invoker);
-        let branch_badge_colors = worktree_badge_colors(
-            ctx.worktree_badge_palette,
-            worktree_tab_open,
+        let badge_branch_selected = badge_branch.as_ref().is_some_and(|branch| {
+            this.selected_branch().is_some_and(|selected| {
+                selected.repo_id == repo_id
+                    && selected.target == BranchMenuTarget::local(branch.as_ref())
+            })
+        });
+        let log_colors = ctx.log_chip_colors(
+            listed.and_then(|worktree| worktree.head.as_ref()),
+            row_surface,
+            badge_branch_selected,
             context_menu_active || branch_menu_active,
+            cx,
         );
+        // The log bolds the HEAD branch's chip.
+        let badge_bold = log_colors.is_some()
+            && ctx.repo_workdir.as_deref() == Some(path.as_path())
+            && badge_branch.is_some();
+        let branch_badge_colors = log_colors.unwrap_or_else(|| {
+            worktree_badge_colors(
+                ctx.worktree_badge_palette,
+                worktree_tab_open,
+                context_menu_active || branch_menu_active,
+            )
+        });
         let context_menu_invoker_for_right_click = context_menu_invoker.clone();
         let row_group: SharedString = format!("worktree_row_{}_{}", repo_id.0, ix).into();
         let row_debug_selector = row_group.as_ref().to_owned();
@@ -364,10 +390,13 @@ impl SidebarPaneView {
                             ui_scale::UiScale::from_percent(ctx.ui_scale_percent)
                                 .with_appearance(theme.metrics),
                         ))
-                        // Same control radius as the branch
-                        // rows' worktree badge; the two are
-                        // the same chip in two lists.
-                        .rounded(px(theme.radii.control))
+                        // Same radius as the branch rows' worktree
+                        // badge; the two are the same chip in two lists.
+                        .rounded(px(if log_colors.is_some() {
+                            theme.radii.pill
+                        } else {
+                            theme.radii.control
+                        }))
                         .border_1()
                         .border_color(branch_badge_colors.border)
                         .bg(branch_badge_colors.bg)
@@ -390,6 +419,11 @@ impl SidebarPaneView {
                                         theme.ui_text(11.0),
                                     )
                                     .id(("worktree_branch_badge_text", ix))
+                                    .font_weight(if badge_bold {
+                                        gpui::FontWeight::BOLD
+                                    } else {
+                                        gpui::FontWeight::NORMAL
+                                    })
                                     .highlights(search_label_highlights(
                                         &ctx.filter_query,
                                         &badge_label,
@@ -785,3 +819,35 @@ impl SidebarPaneView {
             .into_any_element()
     }
 }
+
+/// Whether the history's selection is this worktree: its uncommitted-changes
+/// row while it has changes, otherwise the commit it has checked out.
+fn worktree_row_selected(
+    repo: &RepoState,
+    path: &std::path::Path,
+    head: Option<&CommitId>,
+) -> bool {
+    let history = &repo.history_state;
+    let dirty = if repo.spec.workdir == path {
+        repo.worktree_status_entries()
+            .is_some_and(|entries| !entries.is_empty())
+            || repo
+                .staged_status_entries()
+                .is_some_and(|entries| !entries.is_empty())
+    } else {
+        matches!(&repo.worktree_dirty, Loadable::Ready(dirty)
+            if dirty.iter().any(|summary| summary.path == path && summary.is_dirty()))
+    };
+    if !dirty {
+        return head.is_some_and(|head| history.selected_commit.as_ref() == Some(head));
+    }
+    if repo.spec.workdir == path {
+        // The main worktree's changes row is the history's default selection.
+        history.worktree_selection.is_none() && history.selected_commit.is_none()
+    } else {
+        history.worktree_selection.as_deref() == Some(path)
+    }
+}
+
+#[cfg(test)]
+mod worktree_selection_tests;
