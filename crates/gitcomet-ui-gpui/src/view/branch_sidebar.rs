@@ -282,6 +282,8 @@ pub(super) enum BranchSidebarRow {
         group: Option<usize>,
         row: usize,
         label: SharedString,
+        /// The label and the row's other text, which search matches.
+        search_text: SharedString,
         key: SharedString,
         two_line: bool,
     },

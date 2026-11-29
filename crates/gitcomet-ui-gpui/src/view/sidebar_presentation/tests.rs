@@ -1251,6 +1251,37 @@ mod contributed {
     }
 
     #[test]
+    fn search_finds_a_contributed_row_by_its_second_line() {
+        let (state, _) = review_cache_fixture();
+        let mut sections = [section(
+            "agents",
+            SidebarPlacement::End,
+            &["Fix login", "Docs"],
+        )];
+        sections[0].rows[0] = sections[0].rows[0].clone().with_detail(
+            SidebarLine::new().with(SidebarSpan::text("codex · repo-canvas", Default::default())),
+        );
+        let p = build(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::new(),
+            "codex",
+            None,
+            1,
+            &sections,
+        );
+        let items: Vec<_> = p
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                BranchSidebarRow::ContributionItem { label, .. } => Some(label.to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(items, ["Fix login"]);
+    }
+
+    #[test]
     fn a_collapsed_section_keeps_its_header_and_hides_its_rows() {
         let (state, _) = review_cache_fixture();
         let sections = [section("deploys", SidebarPlacement::End, &["one", "two"])];

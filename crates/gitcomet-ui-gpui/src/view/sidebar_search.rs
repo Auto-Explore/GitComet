@@ -84,7 +84,9 @@ impl SidebarSearch {
                     .matcher
                     .is_match(&format!("stash@{{{index}}}: {message}")),
                 BranchSidebarRow::TagItem { name, .. } => self.matcher.is_match(name),
-                BranchSidebarRow::ContributionItem { label, .. } => self.matches_ref(label),
+                BranchSidebarRow::ContributionItem { search_text, .. } => {
+                    self.matches_ref(search_text)
+                }
                 BranchSidebarRow::AnnexRepositoryItem { name, .. } => self.matcher.is_match(name),
                 BranchSidebarRow::Placeholder { message, .. }
                 | BranchSidebarRow::WorktreePlaceholder { message }

@@ -593,6 +593,7 @@ fn splice_contributed(
                 group,
                 row,
                 label: item.line.label.clone(),
+                search_text: contributed_search_text(item),
                 key: format!("{prefix}/{}", item.line.id).into(),
                 two_line: item.detail.is_some(),
             })
@@ -756,6 +757,24 @@ fn drop_emptied_groups(rows: &[BranchSidebarRow], keep: &mut [bool]) {
             keep[ix] = false;
         }
     }
+}
+
+/// What search matches on a contributed row: its label and the text of its
+/// trailing spans and second line, e.g. a session's agent and place.
+fn contributed_search_text(row: &SidebarRow) -> SharedString {
+    let spans = row
+        .line
+        .trailing
+        .iter()
+        .chain(row.detail.iter().flat_map(|detail| &detail.spans));
+    let mut text = row.line.label.to_string();
+    for span in spans {
+        if let gitcomet_extension_api::SidebarSpan::Text { text: part, .. } = span {
+            text.push(' ');
+            text.push_str(part);
+        }
+    }
+    text.into()
 }
 
 fn builtin_section(row: &BranchSidebarRow) -> Option<BuiltinSection> {
