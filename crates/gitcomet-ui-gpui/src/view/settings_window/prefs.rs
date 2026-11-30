@@ -1066,6 +1066,19 @@ impl SettingsWindowView {
         cx.notify();
     }
 
+    pub(super) fn set_history_show_message_body(
+        &mut self,
+        enabled: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.history_show_message_body == enabled {
+            return;
+        }
+        self.history_show_message_body = enabled;
+        self.save_and_broadcast(PreferenceChange::HistoryShowMessageBody(enabled), cx);
+        cx.notify();
+    }
+
     pub(super) fn set_files_follow_selected_commit(
         &mut self,
         enabled: bool,
