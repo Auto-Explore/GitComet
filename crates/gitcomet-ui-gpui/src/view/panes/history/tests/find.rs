@@ -1416,6 +1416,7 @@ impl GitRepository for IndexedFindRepo {
             .ok_or_else(|| Error::new(ErrorKind::Backend("range out of bounds".into())))?
             .to_vec();
         Ok(HistoryRange {
+            body_previews: None,
             snapshot: index.snapshot.clone(),
             start: range.start,
             commits,

@@ -362,11 +362,25 @@ range method for other backends. The gix backend decodes a matching block once;
 indexed delivery retains that `Arc<HistoryRange>` through the state reducer.
 Optional decoded retention is limited to 32 MiB process-wide and 8,192 rows per
 common repository across all its worktrees and queries. Byte accounting charges
-array capacity, strings and Arc headers conservatively. Caller-pinned blocks
+array capacity, strings (message previews included) and Arc headers
+conservatively. Caller-pinned blocks
 remain reusable through weak registrations after optional retention is evicted.
 The opt-in `scenario_history_memory` diagnostic reports optional retained bytes,
 caller-pinned bytes and retained rows separately; the two byte counts overlap
 when both callers and the cache own a block and must not be added together.
+
+The shared blocks also carry each commit's message preview: the text after its
+first line without the final trailer block, cut to 300 characters, which
+History rows paint after the summary. The plain `read_history_range`, which
+find uses to scan whole histories, leaves previews out. Building previews adds
+about 1 µs per commit to a block decode. These are paired optimized
+test-profile reads of the same blocks:
+
+| Repository | Commits | Warm 256-row read p50 ms, before → after | Charged bytes per retained row |
+| --- | ---: | ---: | ---: |
+| GitComet | 3,287 | 1.23 → 1.61 | +40% |
+| bun | 72,926 | 1.41 → 1.76 | +6% |
+| zed | 56,430 | 1.29 → 1.63 | +18% |
 
 Rotating range readers remain separate from persistent stores. Common-repository
 maintenance cancels old builds, invalidates registrations and refreshes the

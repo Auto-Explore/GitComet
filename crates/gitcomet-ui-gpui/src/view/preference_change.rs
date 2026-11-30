@@ -45,6 +45,7 @@ pub(in crate::view) enum PreferenceChange {
     },
     HistoryHighlightCommitChain(bool),
     HistoryShowGraphGradient(bool),
+    HistoryShowMessageBody(bool),
     FilesFollowSelectedCommit(bool),
     HistoryRelativeDates(bool),
     HistoryTags {

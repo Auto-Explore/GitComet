@@ -711,3 +711,41 @@ fn a_reused_repository_reloads_packed_refs_rewritten_without_a_newer_mtime() {
         "the new packed tip must reach the next history read"
     );
 }
+
+#[test]
+fn only_the_shared_range_read_carries_message_previews() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    run_git(path, &["init", "-q", "-b", "main"]);
+    run_git(path, &["config", "user.name", "You"]);
+    run_git(path, &["config", "user.email", "you@example.com"]);
+    commit_file_at(path, "a.txt", "a", "subject only", 1);
+    commit_file_at(
+        path,
+        "b.txt",
+        "b",
+        "subject\n\nWhy it changed.\n\nSigned-off-by: A <a@example.com>",
+        2,
+    );
+    let repo = GixBackend.open(path).unwrap();
+    let index = index(repo.as_ref(), HistoryMode::FullReachable, None);
+    let cancel = CancellationToken::new();
+
+    let shared = repo
+        .read_history_range_shared(&index, 0..index.len(), &cancel)
+        .unwrap();
+    let previews: Vec<Option<&str>> = shared
+        .body_previews
+        .as_deref()
+        .expect("the view's read decodes previews")
+        .iter()
+        .map(Option::as_deref)
+        .collect();
+    assert_eq!(previews, [Some("Why it changed."), None]);
+
+    let plain = repo
+        .read_history_range(&index, 0..index.len(), &cancel)
+        .unwrap();
+    assert_eq!(plain.commits, shared.commits);
+    assert_eq!(plain.body_previews, None, "find's read skips the messages");
+}
