@@ -426,7 +426,7 @@ impl SidebarPaneView {
             rows.extend(files.paths.iter().zip(files.rows()).map(|(path, row)| {
                 FileBrowserVisibleRow::FileSetFile {
                     path: Arc::new(path.clone()),
-                    open: row.action,
+                    open: row.line.action,
                 }
             }));
         }

@@ -10,6 +10,7 @@ use gix::bstr::ByteSlice as _;
 use rustc_hash::FxHashSet;
 use std::str;
 use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn parse_ls_remote_tag_names(output: &str) -> FxHashSet<String> {
     output
@@ -49,6 +50,32 @@ fn local_tags_to_prune(local_tags_output: &str, remote_tags: &FxHashSet<String>)
         .collect()
 }
 
+/// One more object read per tag: an annotated tag's own object for its
+/// tagger, or a lightweight tag's commit for its committer.
+fn tag_created(
+    repo: &gix::Repository,
+    raw: Option<&gix::oid>,
+    peeled: gix::ObjectId,
+) -> Option<SystemTime> {
+    let seconds = match raw.filter(|raw| *raw != peeled) {
+        Some(tag) => {
+            repo.find_object(tag)
+                .ok()?
+                .try_into_tag()
+                .ok()?
+                .tagger()
+                .ok()??
+                .time()
+                .ok()?
+                .seconds
+        }
+        None => repo.find_commit(peeled).ok()?.time().ok()?.seconds,
+    };
+    u64::try_from(seconds)
+        .ok()
+        .map(|secs| UNIX_EPOCH + Duration::from_secs(secs))
+}
+
 fn delete_local_tag(repo: &gix::Repository, name: &str) -> Result<()> {
     let ref_name = format!("refs/tags/{name}");
     if !crate::refs::delete_named(repo, &ref_name)? {
@@ -83,8 +110,14 @@ impl GixRepo {
                 Error::new(ErrorKind::Backend(format!("gix ref iter: {e}"))).with_source(e)
             })?;
             let name = reference.name().shorten().to_str_lossy().into_owned();
-            let target = CommitId(oid_to_arc_str(&reference.id()));
-            tags.push(Tag { name, target });
+            let peeled = reference.id().detach();
+            let created = tag_created(&repo, reference.target().try_id(), peeled);
+            let target = CommitId(oid_to_arc_str(&peeled));
+            tags.push(Tag {
+                name,
+                target,
+                created,
+            });
         }
 
         cancellation.check_cancelled()?;
@@ -326,6 +359,48 @@ mod tests {
     fn open_repo(workdir: &Path) -> GixRepo {
         init_test_repo(workdir);
         crate::test_support::open_repo(workdir)
+    }
+
+    fn git_dated(workdir: &Path, unix_secs: u64, args: &[&str]) {
+        let output = crate::test_support::git_command()
+            .arg("-C")
+            .arg(workdir)
+            .env("GIT_COMMITTER_DATE", format!("{unix_secs} +0000"))
+            .args(args)
+            .output()
+            .expect("spawn git");
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    #[test]
+    fn tags_carry_the_tagger_time_or_else_the_commit_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = open_repo(dir.path());
+        git_dated(
+            dir.path(),
+            1_000_000_000,
+            &["commit", "--allow-empty", "-m", "base"],
+        );
+        // A lightweight tag has no time of its own: it takes its commit's.
+        git_dated(dir.path(), 2_000_000_000, &["tag", "light"]);
+        // An annotated tag made later than its commit keeps its own time.
+        git_dated(
+            dir.path(),
+            1_500_000_000,
+            &["tag", "-a", "-m", "release", "annotated"],
+        );
+        let tags = repo
+            .list_tags_cancellable_impl(&CancellationToken::new())
+            .unwrap();
+        let created = |name: &str| {
+            tags.iter()
+                .find(|tag| tag.name == name)
+                .unwrap_or_else(|| panic!("no tag {name} in {tags:?}"))
+                .created
+        };
+        let at = |secs| Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs));
+        assert_eq!(created("light"), at(1_000_000_000));
+        assert_eq!(created("annotated"), at(1_500_000_000));
     }
 
     #[test]

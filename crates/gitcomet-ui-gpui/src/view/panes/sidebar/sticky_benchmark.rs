@@ -172,18 +172,6 @@ impl SidebarStickyFrameFixture {
             .unwrap()
     }
 
-    /// Arithmetic only: no view update, row construction, or heap allocation.
-    pub fn geometry_step(scroll: f32) -> f32 {
-        let headers = [0, 1, 25, 1_200, 1_201, 3_000, 9_000, 18_000];
-        headers
-            .into_iter()
-            .enumerate()
-            .map(|(rank, row)| {
-                crate::view::sidebar_sticky::row_y(row, rank, headers.len(), scroll, 640.0, 24.0)
-            })
-            .sum()
-    }
-
     fn draw(&mut self) {
         self.cx
             .update_window(self.window.into(), |_, window, app| {
@@ -191,6 +179,29 @@ impl SidebarStickyFrameFixture {
                 window.draw(app).clear(app);
             })
             .unwrap();
+    }
+}
+
+/// The stuck-row placement of an 18k-row list, its row tops built once.
+pub struct SidebarStickyGeometry(crate::view::sidebar_sticky::RowTops);
+
+impl Default for SidebarStickyGeometry {
+    fn default() -> Self {
+        Self(crate::view::sidebar_sticky::RowTops::uniform(20_000, 24.0))
+    }
+}
+
+impl SidebarStickyGeometry {
+    /// Arithmetic only: no view update, row construction, or heap allocation.
+    pub fn step(&self, scroll: f32) -> f32 {
+        let headers = [0, 1, 25, 1_200, 1_201, 3_000, 9_000, 18_000];
+        headers
+            .into_iter()
+            .enumerate()
+            .map(|(rank, row)| {
+                crate::view::sidebar_sticky::row_y(&self.0, row, rank, headers.len(), scroll, 640.0)
+            })
+            .sum()
     }
 }
 

@@ -18,6 +18,7 @@ fn worktree(path: &str, branch: Option<&str>) -> Worktree {
         ))),
         branch: branch.map(str::to_string),
         detached: branch.is_none(),
+        last_activity: None,
     }
 }
 

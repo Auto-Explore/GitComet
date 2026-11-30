@@ -48,12 +48,15 @@ impl SidebarSearch {
         for (ix, row) in rows.iter().enumerate() {
             let (level, header) = match row {
                 BranchSidebarRow::SectionHeader { .. }
+                | BranchSidebarRow::ContributionHeader { .. }
                 | BranchSidebarRow::WorktreesHeader { .. }
                 | BranchSidebarRow::SubmodulesHeader { .. }
                 | BranchSidebarRow::AnnexHeader { .. }
                 | BranchSidebarRow::StashHeader { .. }
                 | BranchSidebarRow::TagsHeader { .. } => (0, true),
-                BranchSidebarRow::RemoteHeader { .. } => (1, true),
+                BranchSidebarRow::RemoteHeader { .. }
+                | BranchSidebarRow::ContributionGroup { .. } => (1, true),
+                BranchSidebarRow::ContributionItem { group: Some(_), .. } => (2, false),
                 BranchSidebarRow::GroupHeader { depth, .. } => (usize::from(*depth) + 2, true),
                 BranchSidebarRow::Branch { depth, .. } => (usize::from(*depth) + 2, false),
                 BranchSidebarRow::SectionSpacer => continue,
@@ -81,6 +84,9 @@ impl SidebarSearch {
                     .matcher
                     .is_match(&format!("stash@{{{index}}}: {message}")),
                 BranchSidebarRow::TagItem { name, .. } => self.matcher.is_match(name),
+                BranchSidebarRow::ContributionItem { search_text, .. } => {
+                    self.matches_ref(search_text)
+                }
                 BranchSidebarRow::AnnexRepositoryItem { name, .. } => self.matcher.is_match(name),
                 BranchSidebarRow::Placeholder { message, .. }
                 | BranchSidebarRow::WorktreePlaceholder { message }
@@ -224,6 +230,7 @@ mod tests {
         let tag = |name: &str| BranchSidebarRow::TagItem {
             name: name.to_string().into(),
             target: gitcomet_core::domain::CommitId("t".into()),
+            created: None,
         };
         let rows = [tag("v1.2.0"), tag("nightly")];
         assert!(matches!(

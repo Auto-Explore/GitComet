@@ -715,6 +715,9 @@ pub struct RefMetadata {
 pub struct Tag {
     pub name: String,
     pub target: CommitId,
+    /// The tagger's time for an annotated tag, the commit's for a
+    /// lightweight one; `None` when neither can be read.
+    pub created: Option<std::time::SystemTime>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -797,6 +800,9 @@ pub struct Worktree {
     pub head: Option<CommitId>,
     pub branch: Option<String>,
     pub detached: bool,
+    /// The later of the index write and the newest HEAD reflog entry; `None`
+    /// when neither can be read.
+    pub last_activity: Option<SystemTime>,
 }
 
 /// Uncommitted-change counts for one linked worktree, gathered by opening a

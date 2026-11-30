@@ -32,8 +32,62 @@ fn oracle(repo: &GixRepo) -> Vec<Worktree> {
 fn assert_listing(repo: &GixRepo, commands: usize) {
     let (actual, trace) =
         crate::command_trace::capture(|| repo.list_worktrees(&CancellationToken::new()));
-    assert_eq!(actual.unwrap(), oracle(repo));
+    assert_eq!(without_activity(actual.unwrap()), oracle(repo));
     assert_eq!(trace.len(), commands, "{trace:?}");
+}
+
+/// Git's own listing has no activity time; `last_activity` has its own tests.
+pub(super) fn without_activity(worktrees: Vec<Worktree>) -> Vec<Worktree> {
+    worktrees
+        .into_iter()
+        .map(|worktree| Worktree {
+            last_activity: None,
+            ..worktree
+        })
+        .collect()
+}
+
+fn commit_dated(workdir: &Path, unix_secs: u64) {
+    let output = crate::test_support::git_command()
+        .arg("-C")
+        .arg(workdir)
+        .env("GIT_COMMITTER_DATE", format!("{unix_secs} +0000"))
+        .args(["commit", "--allow-empty", "-m", "dated"])
+        .output()
+        .expect("spawn git");
+    assert!(output.status.success(), "{output:?}");
+}
+
+#[test]
+fn last_activity_is_the_later_of_index_write_and_head_move() {
+    let (root, repo) = committed_primary();
+    let linked = root.path().join("linked checkout");
+    git_success(
+        &repo.spec.workdir,
+        &["worktree", "add", "-b", "side", linked.to_str().unwrap()],
+    );
+    // The main worktree's HEAD moved long ago, so its index write is newer;
+    // the linked one's HEAD moves in the future, past its index write.
+    commit_dated(&repo.spec.workdir, 1_000_000_000);
+    commit_dated(&linked, 4_000_000_000);
+    let main_index = std::fs::metadata(repo.spec.workdir.join(".git/index"))
+        .and_then(|metadata| metadata.modified())
+        .unwrap();
+
+    let listed = repo.list_worktrees(&CancellationToken::new()).unwrap();
+    let activity = |path: &Path| {
+        let path = canonicalize_or_original(path.to_path_buf());
+        listed
+            .iter()
+            .find(|worktree| worktree.path == path)
+            .unwrap_or_else(|| panic!("{path:?} not in {listed:?}"))
+            .last_activity
+    };
+    assert_eq!(activity(&repo.spec.workdir), Some(main_index));
+    assert_eq!(
+        activity(&linked),
+        Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(4_000_000_000))
+    );
 }
 
 #[test]
@@ -200,7 +254,7 @@ fn native_single_worktree_defers_uncertain_layouts_and_symbolic_chains() {
     assert!(sole_primary_worktree(&repo.reopen_repo().unwrap()).is_none());
     let (actual, trace) =
         crate::command_trace::capture(|| repo.list_worktrees(&CancellationToken::new()));
-    assert_eq!(actual.unwrap(), oracle(&repo));
+    assert_eq!(without_activity(actual.unwrap()), oracle(&repo));
     assert_eq!(
         trace
             .iter()

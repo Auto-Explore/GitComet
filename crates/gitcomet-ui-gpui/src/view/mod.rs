@@ -58,6 +58,8 @@ pub(in crate::view) struct PopoverRequest {
     focus_return: Option<FocusHandle>,
     new_source: bool,
     markdown_image_approval: Option<markdown_interaction::MarkdownInteraction>,
+    /// An extension's entries after the menu's own.
+    extension_items: Vec<gitcomet_extension_api::HostedMenuItem>,
 }
 
 impl From<PopoverKind> for PopoverRequest {
@@ -68,6 +70,7 @@ impl From<PopoverKind> for PopoverRequest {
             focus_return: None,
             new_source: false,
             markdown_image_approval: None,
+            extension_items: Vec::new(),
         }
     }
 }
@@ -75,6 +78,16 @@ impl From<PopoverKind> for PopoverRequest {
 impl PopoverRequest {
     pub(in crate::view) fn returning_focus_to(mut self, focus: FocusHandle) -> Self {
         self.focus_return = Some(focus);
+        self
+    }
+
+    /// Adds an extension's entries after the menu's own, e.g. a sidebar
+    /// decorator's for the row the menu is on.
+    pub(in crate::view) fn with_extension_items(
+        mut self,
+        items: Vec<gitcomet_extension_api::HostedMenuItem>,
+    ) -> Self {
+        self.extension_items = items;
         self
     }
 }
@@ -87,6 +100,7 @@ impl PopoverKind {
             focus_return: None,
             new_source: true,
             markdown_image_approval: None,
+            extension_items: Vec::new(),
         }
     }
 }

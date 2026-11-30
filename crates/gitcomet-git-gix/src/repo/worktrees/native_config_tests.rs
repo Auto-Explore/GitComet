@@ -48,7 +48,11 @@ fn assert_git_fallback(repo: &GixRepo) {
     let expected = parse_git_worktree_list_porcelain_z(&expected.stdout).unwrap();
     let (actual, trace) =
         crate::command_trace::capture(|| repo.list_worktrees(&CancellationToken::new()));
-    assert_eq!(actual.unwrap(), expected, "full ordered CLI rows");
+    assert_eq!(
+        super::tests::without_activity(actual.unwrap()),
+        expected,
+        "full ordered CLI rows"
+    );
     assert_eq!(
         trace
             .iter()
@@ -61,7 +65,7 @@ fn assert_git_fallback(repo: &GixRepo) {
     );
     let (unchanged, trace) =
         crate::command_trace::capture(|| repo.list_worktrees(&CancellationToken::new()));
-    assert_eq!(unchanged.unwrap(), expected);
+    assert_eq!(super::tests::without_activity(unchanged.unwrap()), expected);
     assert_eq!(
         trace
             .iter()

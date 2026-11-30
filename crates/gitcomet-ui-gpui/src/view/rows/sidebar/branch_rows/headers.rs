@@ -52,7 +52,7 @@ impl SidebarPaneView {
             .pr(ctx.trailing_pad())
             .flex()
             .items_center()
-            .gap(ctx.px(BRANCH_TREE_GAP_PX))
+            .gap(ctx.gap())
             .interactive_row(row_style, row_state)
             .when(is_collapsed_popover, |row| {
                 row.child(
@@ -61,7 +61,7 @@ impl SidebarPaneView {
                 )
             })
             .child(
-                ctx.tree_icon_slot(icon_path, ctx.icon_primary, 14.0)
+                ctx.tree_icon_slot(icon_path, ctx.icon_primary, BRANCH_TREE_ICON_PX)
                     .debug_selector(move || format!("sidebar_header_icon_{ix}")),
             )
             .child(
@@ -145,12 +145,12 @@ impl SidebarPaneView {
             .pr(ctx.trailing_pad())
             .flex()
             .items_center()
-            .gap(ctx.px(BRANCH_TREE_GAP_PX))
+            .gap(ctx.gap())
             .interactive_row(row_style, row_state)
             .when(is_collapsed_popover, |row| {
                 row.child(ctx.tree_toggle_slot(Some(collapsed)))
             })
-            .child(ctx.tree_icon_slot(STASH_ICON_PATH, ctx.icon_primary, 14.0))
+            .child(ctx.tree_icon_slot(STASH_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX))
             .child(
                 div()
                     .flex_1()
@@ -235,12 +235,12 @@ impl SidebarPaneView {
             .pr(ctx.trailing_pad())
             .flex()
             .items_center()
-            .gap(ctx.px(BRANCH_TREE_GAP_PX))
+            .gap(ctx.gap())
             .interactive_row(row_style, row_state)
             .when(is_collapsed_popover, |row| {
                 row.child(ctx.tree_toggle_slot(Some(collapsed)))
             })
-            .child(ctx.tree_icon_slot("icons/tag.svg", ctx.icon_primary, 14.0))
+            .child(ctx.tree_icon_slot("icons/tag.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX))
             .child(
                 div()
                     .flex_1()
@@ -318,12 +318,12 @@ impl SidebarPaneView {
             .pr(ctx.trailing_pad())
             .flex()
             .items_center()
-            .gap(ctx.px(BRANCH_TREE_GAP_PX))
+            .gap(ctx.gap())
             .interactive_row(row_style, row_state)
             .when(is_collapsed_popover, |row| {
                 row.child(ctx.tree_toggle_slot(Some(collapsed)))
             })
-            .child(ctx.tree_icon_slot(WORKTREE_ICON_PATH, ctx.icon_primary, 14.0))
+            .child(ctx.tree_icon_slot(WORKTREE_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX))
             .child(
                 div()
                     .flex_1()
@@ -416,12 +416,12 @@ impl SidebarPaneView {
             .pr(ctx.trailing_pad())
             .flex()
             .items_center()
-            .gap(ctx.px(BRANCH_TREE_GAP_PX))
+            .gap(ctx.gap())
             .interactive_row(row_style, row_state)
             .when(is_collapsed_popover, |row| {
                 row.child(ctx.tree_toggle_slot(Some(collapsed)))
             })
-            .child(ctx.tree_icon_slot("icons/box.svg", ctx.icon_primary, 14.0))
+            .child(ctx.tree_icon_slot("icons/box.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX))
             .child(
                 div()
                     .flex_1()
@@ -566,7 +566,7 @@ impl SidebarPaneView {
             .group(row_group.clone())
             .flex()
             .items_center()
-            .gap(ctx.px(BRANCH_TREE_GAP_PX))
+            .gap(ctx.gap())
             .interactive_row(row_style, row_state)
             .text_size(theme.ui_text(14.0))
             .font_weight(FontWeight::MEDIUM)
@@ -596,7 +596,7 @@ impl SidebarPaneView {
             .child(ctx.tree_icon_slot(
                 crate::view::file_icons::folder_icon(!collapsed),
                 remote_color,
-                14.0,
+                BRANCH_TREE_ICON_PX,
             ))
             .child(
                 components::FadingText::new(
@@ -804,7 +804,7 @@ impl SidebarPaneView {
             .group(row_group.clone())
             .flex()
             .items_center()
-            .gap(ctx.px(BRANCH_TREE_GAP_PX))
+            .gap(ctx.gap())
             .interactive_row(row_style, row_state)
             .text_size(theme.ui_text(12.0))
             .font_weight(FontWeight::NORMAL)

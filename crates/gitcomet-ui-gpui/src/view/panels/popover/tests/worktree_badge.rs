@@ -15,6 +15,7 @@ fn worktree(path: &str, branch: Option<&str>, head: Option<&str>) -> Worktree {
         head: head.map(|h| CommitId(std::sync::Arc::from(h))),
         branch: branch.map(str::to_string),
         detached: branch.is_none(),
+        last_activity: None,
     }
 }
 

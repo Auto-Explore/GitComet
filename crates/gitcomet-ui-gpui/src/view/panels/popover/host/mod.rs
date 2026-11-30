@@ -868,6 +868,7 @@ impl PopoverHost {
             menu_invoker_focus: None,
             focus_return: None,
             markdown_image_approval: None,
+            extension_menu_items: Vec::new(),
             active_invoker: None,
             popover_opened_from_diff_panel: false,
             tab_scope,
@@ -1205,6 +1206,25 @@ impl PopoverHost {
         self.popover.clone()
     }
 
+    /// The open menu's entry labels, extension entries included.
+    #[cfg(test)]
+    pub(in crate::view) fn open_menu_labels_for_test(
+        &self,
+        cx: &gpui::Context<Self>,
+    ) -> Vec<String> {
+        self.popover
+            .as_ref()
+            .and_then(|kind| self.context_menu_model(kind, cx))
+            .map(|model| {
+                model
+                    .entry_labels()
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     #[cfg(test)]
     pub(in crate::view) fn popover_opened_from_diff_panel_for_tests(&self) -> bool {
         self.popover_opened_from_diff_panel
@@ -1408,6 +1428,7 @@ impl PopoverHost {
         self.menu_invoker_focus = None;
         self.focus_return = None;
         self.markdown_image_approval = None;
+        self.extension_menu_items.clear();
         self.notify_fingerprint.clear();
         self.sync_titlebar_app_menu_state(cx);
         self.clear_active_context_menu_invoker(cx);
@@ -1718,6 +1739,7 @@ impl PopoverHost {
             focus_return,
             new_source,
             markdown_image_approval,
+            extension_items,
         } = kind.into();
         if let Some(repo_id) = kind.working_tree_repository(self.active_repo_id())
             && self
@@ -1732,6 +1754,7 @@ impl PopoverHost {
         }
         self.focus_return = focus_return;
         self.markdown_image_approval = markdown_image_approval;
+        self.extension_menu_items = extension_items;
         // Branch-collision prompts are also held in shared state. Replacing one
         // without resolving it leaves that state occupied, so the same
         // collision cannot emit a fresh prompt later.

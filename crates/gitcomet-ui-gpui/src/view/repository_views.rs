@@ -13,11 +13,9 @@
 
 use super::extension_panels::{RepoKey, repo_key};
 use super::*;
-use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use gitcomet_extension_api::{
     ContributionId, DetailsTabDescriptor, PanelArea, PanelContentPolicy, PanelTabDescriptor,
-    RepositoryViewContext, RepositoryViewDescriptor, SidebarSectionDescriptor,
-    SidebarTabDescriptor, ViewBuilder, ViewTarget,
+    RepositoryViewContext, RepositoryViewDescriptor, SidebarTabDescriptor, ViewBuilder, ViewTarget,
 };
 use std::rc::Rc;
 
@@ -69,7 +67,6 @@ macro_rules! routed_contribution {
 
 routed_contribution!(RepositoryViewDescriptor, |view| (!view.icon.is_empty())
     .then(|| view.icon.clone()));
-routed_contribution!(SidebarSectionDescriptor, |_section| None);
 
 macro_rules! view_scoped_contribution {
     ($descriptor:ty, |$this:ident| $icon:expr) => {
@@ -191,10 +188,6 @@ impl<D: RoutedContribution + Clone> ViewRouter<D> {
         self.views.len()
     }
 
-    fn titles(&self) -> Vec<SharedString> {
-        self.views.iter().map(|(_, view)| view.title()).collect()
-    }
-
     /// The selected view for `repo`: `None` is the built-in content.
     pub(in crate::view) fn selected(&self, repo: &RepoState) -> Option<usize> {
         self.selected.get(&repo.spec.workdir).copied()
@@ -235,12 +228,6 @@ impl<D: RoutedContribution + Clone> ViewRouter<D> {
         self.built.retain(|(key, _), _| open(key));
         self.action_bars.retain(|(key, _), _| open(key));
     }
-}
-
-/// Sidebar sections and which of them are collapsed in this window.
-pub(in crate::view) struct SidebarSections {
-    router: ViewRouter<SidebarSectionDescriptor>,
-    collapsed: FxHashSet<usize>,
 }
 
 /// Which router a selection belongs to.
@@ -459,13 +446,6 @@ impl GitCometView {
         ViewRouter::new(super::extension_host::registry(cx)?.sidebar_tabs())
     }
 
-    pub(in crate::view) fn sidebar_section_router(cx: &App) -> Option<SidebarSections> {
-        Some(SidebarSections {
-            router: ViewRouter::new(super::extension_host::registry(cx)?.sidebar_sections())?,
-            collapsed: FxHashSet::default(),
-        })
-    }
-
     pub(in crate::view) fn retain_open_repository_views(&mut self) {
         if let Some(router) = self.repository_views.as_mut() {
             router.retain_open(&self.state);
@@ -475,9 +455,6 @@ impl GitCometView {
         }
         if let Some(router) = self.sidebar_tabs.as_mut() {
             router.retain_open(&self.state);
-        }
-        if let Some(sections) = self.sidebar_sections.as_mut() {
-            sections.router.retain_open(&self.state);
         }
     }
 
@@ -1037,86 +1014,5 @@ impl GitCometView {
                 })
                 .flatten()
         })
-    }
-
-    /// Extension sections for the active repository below the sidebar's
-    /// own, built on first render for each repository; `None` when no
-    /// extension registers one.
-    pub(in crate::view) fn sidebar_section_content(
-        &mut self,
-        window: &mut Window,
-        cx: &mut gpui::Context<Self>,
-    ) -> Option<AnyElement> {
-        let sections = self.sidebar_sections.as_ref()?;
-        let repo = self.active_repo()?.clone();
-        let missing: Vec<(usize, ViewBuilder<RepositoryViewContext>)> = sections
-            .router
-            .views
-            .iter()
-            .enumerate()
-            .filter(|(index, _)| sections.router.built(&repo, *index).is_none())
-            .map(|(index, (_, view))| (index, view.builder()))
-            .collect();
-        for (index, build) in missing {
-            if let Some(view) = self.build_routed(build, &repo, window, cx)
-                && let Some(sections) = self.sidebar_sections.as_mut()
-            {
-                sections.router.built.insert((repo_key(&repo), index), view);
-            }
-        }
-        let sections = self.sidebar_sections.as_ref()?;
-        let theme = self.theme;
-        let ui_scale = ui_scale::UiScale::current(cx);
-        let titles = sections.router.titles();
-        let mut column = div()
-            .id("sidebar_extension_sections")
-            .debug_selector(|| "sidebar_extension_sections".to_string())
-            .flex_none()
-            .flex()
-            .flex_col()
-            .max_h(gpui::relative(0.5))
-            .border_t_1()
-            .border_color(theme.colors.stroke.subtle);
-        for (index, title) in titles.into_iter().enumerate() {
-            let collapsed = sections.collapsed.contains(&index);
-            let header = div()
-                .id(("sidebar_extension_section", index))
-                .debug_selector(move || format!("sidebar_extension_section_{index}"))
-                .flex()
-                .items_center()
-                .gap(ui_scale.px(4.0))
-                .px(ui_scale.px(10.0))
-                .py(ui_scale.px(4.0))
-                .cursor_pointer()
-                .text_size(theme.ui_text(11.0))
-                .text_color(theme.colors.foreground.secondary)
-                .child(svg_icon(
-                    if collapsed {
-                        "icons/chevron_right.svg"
-                    } else {
-                        "icons/chevron_down.svg"
-                    },
-                    theme.colors.foreground.secondary,
-                    ui_scale.px(12.0),
-                ))
-                .child(title)
-                .on_activate(
-                    false,
-                    controls::ControlActivation::Action,
-                    cx.listener(move |this, _: &gpui::ClickEvent, _, cx| {
-                        if let Some(sections) = this.sidebar_sections.as_mut()
-                            && !sections.collapsed.remove(&index)
-                        {
-                            sections.collapsed.insert(index);
-                        }
-                        cx.notify();
-                    }),
-                );
-            column = column.child(header);
-            if !collapsed && let Some(view) = sections.router.built(&repo, index) {
-                column = column.child(div().flex_none().child(view));
-            }
-        }
-        Some(column.into_any_element())
     }
 }

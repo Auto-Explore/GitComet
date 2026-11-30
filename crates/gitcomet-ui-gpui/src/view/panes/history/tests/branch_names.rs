@@ -336,6 +336,7 @@ fn history_branch_names_repositions_headers_and_separates_hover_regions(
             .map(|ix| gitcomet_core::domain::Tag {
                 name: format!("release-{ix}"),
                 target: CommitId("tip".into()),
+                created: None,
             })
             .collect(),
     ));

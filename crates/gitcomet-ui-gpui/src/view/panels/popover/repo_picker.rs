@@ -232,7 +232,7 @@ fn repo_picker_item(workdir: &std::path::Path) -> components::PickerPromptItem {
             .flexible(false)])
         }
         _ => components::PickerPromptItem::single(
-            workdir.display().to_string(),
+            crate::view::path_display::home_relative_display(workdir).to_string(),
             components::TextTruncationProfile::Path,
         ),
     }

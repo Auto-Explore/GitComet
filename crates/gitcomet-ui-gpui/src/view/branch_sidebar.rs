@@ -41,9 +41,16 @@ pub(super) enum EmptySection {
     Stashes,
 }
 
-/// Rows an empty-section card spans; the list is uniform, so the card is
-/// drawn as one slice per row.
-pub(super) const EMPTY_CARD_ROWS: u8 = 3;
+/// How tall the sidebar list draws a row; the list turns it into pixels.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum RowHeight {
+    /// One line. Only these rows may stick: the sticky layout stacks lines.
+    Line,
+    /// A line plus a smaller detail line under it.
+    TwoLine,
+    /// An empty section's card: a title, a pitch and an action.
+    Card,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum BranchSection {
@@ -271,9 +278,27 @@ pub(super) enum BranchSidebarRow {
     },
     ContributionItem {
         section: usize,
+        /// The section's group the row is in, if any.
+        group: Option<usize>,
         row: usize,
         label: SharedString,
+        /// The label and the row's other text, which search matches.
+        search_text: SharedString,
         key: SharedString,
+        two_line: bool,
+    },
+    /// A contributed section's collapsible line over some of its rows.
+    ContributionGroup {
+        section: usize,
+        group: usize,
+        label: SharedString,
+        collapsed: bool,
+        collapse_key: SharedString,
+    },
+    /// What an empty contributed section says instead of rows.
+    ContributionCaption {
+        section: usize,
+        text: SharedString,
     },
     SectionHeader {
         section: BranchSection,
@@ -282,10 +307,9 @@ pub(super) enum BranchSidebarRow {
         collapse_key: SharedString,
     },
     SectionSpacer,
-    /// One row-high slice of an empty section's card.
+    /// An empty section's card, [`RowHeight::Card`] tall.
     EmptyCard {
         section: EmptySection,
-        part: u8,
     },
     Placeholder {
         section: BranchSection,
@@ -401,7 +425,20 @@ pub(super) enum BranchSidebarRow {
     TagItem {
         name: SharedString,
         target: CommitId,
+        created: Option<std::time::SystemTime>,
     },
+}
+
+impl BranchSidebarRow {
+    pub(super) fn height(&self) -> RowHeight {
+        match self {
+            Self::EmptyCard { .. } => RowHeight::Card,
+            Self::WorktreeItem { .. } | Self::ContributionItem { two_line: true, .. } => {
+                RowHeight::TwoLine
+            }
+            _ => RowHeight::Line,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
@@ -989,6 +1026,7 @@ impl SortedTagRows {
                     .map(|ix| BranchSidebarRow::TagItem {
                         name: tags[ix].name.clone().into(),
                         target: tags[ix].target.clone(),
+                        created: tags[ix].created,
                     })
                     .collect();
                 self.0.insert((Arc::clone(tags), rows))
@@ -2533,5 +2571,5 @@ fn push_branch_sidebar_branch_row(
 mod tests;
 
 fn push_empty_card(rows: &mut Vec<BranchSidebarRow>, section: EmptySection) {
-    rows.extend((0..EMPTY_CARD_ROWS).map(|part| BranchSidebarRow::EmptyCard { section, part }));
+    rows.push(BranchSidebarRow::EmptyCard { section });
 }

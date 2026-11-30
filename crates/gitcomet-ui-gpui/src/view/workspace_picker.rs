@@ -22,7 +22,7 @@ pub(crate) fn workspace_picker_item(workspace: &session::Workspace) -> PickerPro
     let repositories = workspace
         .repositories
         .iter()
-        .map(|path| path.display().to_string())
+        .map(|path| crate::view::path_display::home_relative_display(path).to_string())
         .collect::<Vec<_>>()
         .join(" · ");
     PickerPromptItem::from_parts([

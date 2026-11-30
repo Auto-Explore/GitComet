@@ -980,10 +980,12 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
         gitcomet_core::domain::Tag {
             name: "release".to_string(),
             target: commit_id.clone(),
+            created: None,
         },
         gitcomet_core::domain::Tag {
             name: "old-release".to_string(),
             target: base_commit_id.clone(),
+            created: None,
         },
     ]));
     repo.tags_rev = 1;

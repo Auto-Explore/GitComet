@@ -311,6 +311,7 @@ fn listed_worktree_badge_double_click_opens_closed_repo_tab(cx: &mut gpui::TestA
             head: None,
             branch: Some("feature/workspace".to_string()),
             detached: false,
+            last_activity: None,
         }],
     );
 

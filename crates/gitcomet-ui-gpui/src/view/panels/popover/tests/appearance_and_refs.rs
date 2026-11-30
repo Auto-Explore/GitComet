@@ -37,6 +37,7 @@ fn ref_repo() -> RepoState {
     repo.tags = Loadable::Ready(Arc::new(vec![Tag {
         name: "release".into(),
         target: commit.clone(),
+        created: None,
     }]));
     repo.remote_tags = Loadable::Ready(Arc::new(vec![]));
     repo.remotes = Loadable::Ready(Arc::new(vec![Remote {

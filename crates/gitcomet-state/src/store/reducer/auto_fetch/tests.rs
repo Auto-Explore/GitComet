@@ -196,6 +196,7 @@ fn automatic_refresh_failures_are_quiet_and_retain_cached_references_and_history
     repo.set_tags(Loadable::Ready(vec![Tag {
         name: "v1".into(),
         target: CommitId("before".into()),
+        created: None,
     }]));
     repo.set_upstream_divergence(Loadable::Ready(Some(UpstreamDivergence {
         ahead: 1,
@@ -308,6 +309,7 @@ fn a_failed_background_read_keeps_the_tab_due_for_a_reload_after_the_next_fetch(
     repo.set_tags(Loadable::Ready(vec![Tag {
         name: "v1".into(),
         target: gitcomet_core::domain::CommitId("before".into()),
+        created: None,
     }]));
     let lifetime = repo.lifetime_id();
     let inputs = super::super::test_inputs::clock();

@@ -309,14 +309,17 @@ fn history_tag_names_cache_dedups_once_per_target() {
         Tag {
             name: "v2.0.0".to_string(),
             target: commit_a.clone(),
+            created: None,
         },
         Tag {
             name: "v1.0.0".to_string(),
             target: commit_a.clone(),
+            created: None,
         },
         Tag {
             name: "v1.0.0".to_string(),
             target: commit_a.clone(),
+            created: None,
         },
     ];
 
@@ -367,10 +370,12 @@ fn history_ref_items_preserve_display_order_and_ref_types_for_attached_head() {
         Tag {
             name: "v2.0.0".to_string(),
             target: commit.clone(),
+            created: None,
         },
         Tag {
             name: "v1.0.0".to_string(),
             target: commit.clone(),
+            created: None,
         },
     ];
 

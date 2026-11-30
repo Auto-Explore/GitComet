@@ -80,6 +80,7 @@ impl SidebarPaneView {
             badge_worktree_path.as_deref(),
             active_worktree_path.as_deref(),
         );
+        let patch = ctx.branch_patch(&target).cloned();
         let branch_selected = branch_row_is_selected(
             selected_branch.as_ref(),
             repo_id,
@@ -165,7 +166,7 @@ impl SidebarPaneView {
             .group(row_group.clone())
             .flex()
             .items_center()
-            .gap(ctx.px(BRANCH_TREE_GAP_PX))
+            .gap(ctx.gap())
             .pl(ctx.indent_px(if full_label { 0 } else { usize::from(depth) }))
             .pr(ctx.trailing_pad())
             .bg(row_surface)
@@ -183,8 +184,12 @@ impl SidebarPaneView {
                 },
             ))
             .child(
-                ctx.tree_icon_slot("icons/git_branch.svg", branch_icon_color, 14.0)
-                    .debug_selector(move || format!("sidebar_branch_icon_{surface:?}_{ix}")),
+                ctx.tree_icon_slot(
+                    "icons/git_branch.svg",
+                    branch_icon_color,
+                    BRANCH_TREE_ICON_PX,
+                )
+                .debug_selector(move || format!("sidebar_branch_icon_{surface:?}_{ix}")),
             )
             .child(
                 // Long branch names run into the trailing badges;
@@ -269,9 +274,25 @@ impl SidebarPaneView {
             end_accessories = end_accessories.child(worktree_badge);
         }
 
+        // An extension's spans follow the name; the name truncates first.
+        if let Some(patch) = &patch {
+            row = row.children(
+                ctx.trailing_spans(&patch.trailing, format!("branch_extension_spans_{ix}")),
+            );
+        }
         if show_branch_badges {
             row = row.child(end_accessories);
         }
+        let tooltip = crate::view::branch_sidebar::branch_sidebar_branch_tooltip(
+            full_name_for_tooltip.as_ref(),
+            is_upstream,
+        );
+        let tooltip = ctx
+            .with_extension_tooltip(
+                Some(tooltip),
+                patch.as_ref().and_then(|patch| patch.tooltip.as_ref()),
+            )
+            .unwrap_or_default();
 
         row = row
             .on_activate(
@@ -360,13 +381,7 @@ impl SidebarPaneView {
                     );
                 }),
             )
-            .gitcomet_tooltip(
-                theme,
-                crate::view::branch_sidebar::branch_sidebar_branch_tooltip(
-                    full_name_for_tooltip.as_ref(),
-                    is_upstream,
-                ),
-            );
+            .gitcomet_tooltip(theme, tooltip);
 
         row.into_any_element()
     }
