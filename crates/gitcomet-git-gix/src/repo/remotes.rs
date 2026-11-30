@@ -7,7 +7,9 @@ use crate::util::{
 use gitcomet_core::domain::{CommitId, Remote, RemoteBranch, Upstream};
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use gitcomet_core::remote_url::{RemoteUrlPolicy, validate_remote_url_with_policy};
-use gitcomet_core::services::{CancellationToken, CommandOutput, RemoteUrlKind, Result};
+use gitcomet_core::services::{
+    CancellationToken, CommandOutput, MergeFastForward, RemoteUrlKind, Result,
+};
 use gitcomet_core::text_utils::redact_url_userinfo;
 use gix::bstr::ByteSlice as _;
 use rustc_hash::FxHashSet;
@@ -1393,16 +1395,21 @@ impl GixRepo {
         self.fetch_remotes_with_output_impl(&remotes, prune)
     }
 
-    pub(super) fn merge_ref_with_output_impl(&self, reference: &str) -> Result<CommandOutput> {
+    pub(super) fn merge_ref_with_output_impl(
+        &self,
+        reference: &str,
+        fast_forward: MergeFastForward,
+    ) -> Result<CommandOutput> {
         validate_ref_like_arg(reference, "reference")?;
         let reference_arg = crate::refs::local_branch_rev_arg(&self.repo(), reference)?;
 
-        let command_str = format!("git merge --ff --no-edit {reference}");
+        let ff_flag = fast_forward.git_flag();
+        let command_str = format!("git merge {ff_flag} --no-edit {reference}");
         let mut cmd = self.git_workdir_cmd();
         cmd.args(NO_COLOR_CONFIG)
             .arg("--no-pager")
             .arg("merge")
-            .arg("--ff")
+            .arg(ff_flag)
             .arg("--no-edit")
             .arg("--")
             .arg(reference_arg);

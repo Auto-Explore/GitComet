@@ -15,7 +15,7 @@ use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::GitRepository;
 use gitcomet_core::services::{
     CheckoutRemoteBranchMode, CommandOutput, CommitOperationOutcome, ConflictSide, ForcePushLease,
-    GitHooks, InteractiveRebaseEntry, PullMode, RemoteUrlKind, ResetMode,
+    GitHooks, InteractiveRebaseEntry, MergeFastForward, PullMode, RemoteUrlKind, ResetMode,
     SafePushAfterCommitContext, SafePushAfterCommitDecision, SafePushAfterCommitTarget,
     SequencerState, SubmoduleTrustDecision, SubmoduleTrustTarget, WorktreeCheckout,
 };
@@ -1059,6 +1059,7 @@ pub enum Msg {
     MergeRef {
         repo_id: RepoId,
         reference: String,
+        fast_forward: MergeFastForward,
     },
     SquashRef {
         repo_id: RepoId,

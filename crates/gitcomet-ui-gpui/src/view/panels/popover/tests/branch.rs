@@ -526,6 +526,15 @@ impl GitRepository for TrackingRepo {
         Ok(CommandOutput::empty_success("git annex"))
     }
 
+    fn merge_ref_with_output(
+        &self,
+        reference: &str,
+        fast_forward: MergeFastForward,
+    ) -> Result<CommandOutput> {
+        self.record(format!("merge:{reference}:{}", fast_forward.git_flag()));
+        Ok(CommandOutput::empty_success("git merge"))
+    }
+
     fn remove_remote_with_output(&self, name: &str) -> Result<CommandOutput> {
         self.record(format!("remove-remote:{name}"));
         Ok(CommandOutput::empty_success("git remote remove"))

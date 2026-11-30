@@ -1910,7 +1910,11 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
-    fn merge_ref_with_output(&self, _reference: &str) -> Result<CommandOutput> {
+    fn merge_ref_with_output(
+        &self,
+        _reference: &str,
+        _fast_forward: MergeFastForward,
+    ) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "merging a specific ref is not implemented for this backend",
         )))
@@ -2266,6 +2270,22 @@ pub enum PullMode {
     FastForwardIfPossible,
     FastForwardOnly,
     Rebase,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum MergeFastForward {
+    #[default]
+    Allow,
+    Never,
+}
+
+impl MergeFastForward {
+    pub const fn git_flag(self) -> &'static str {
+        match self {
+            Self::Allow => "--ff",
+            Self::Never => "--no-ff",
+        }
+    }
 }
 
 /// Filesystem kind supplied to a worktree ignore matcher.

@@ -20,12 +20,13 @@ fn merge_ref_emits_effect() {
         Msg::MergeRef {
             repo_id: RepoId(1),
             reference: "feature".to_string(),
+            fast_forward: MergeFastForward::Never,
         },
     );
 
     assert!(matches!(
         effects.as_slice(),
-        [Effect::RepoCommand(RepoCommandEffect::MergeRef { repo_id: RepoId(1), reference })] if reference == "feature"
+        [Effect::RepoCommand(RepoCommandEffect::MergeRef { repo_id: RepoId(1), reference, fast_forward: MergeFastForward::Never })] if reference == "feature"
     ));
 }
 
@@ -416,9 +417,11 @@ fn sequencer_commands_release_their_in_flight_count() {
             Msg::MergeRef {
                 repo_id,
                 reference: "topic".into(),
+                fast_forward: MergeFastForward::Allow,
             },
             RepoCommandKind::MergeRef {
                 reference: "topic".into(),
+                fast_forward: MergeFastForward::Allow,
             },
         ),
     ];

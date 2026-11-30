@@ -138,6 +138,7 @@ struct UnsupportedRepo {
     spec: RepoSpec,
     delete_branch_calls: Option<Arc<Mutex<Vec<String>>>>,
     cancel_delete_branch: Option<String>,
+    merge_ref_calls: Option<Arc<Mutex<Vec<(String, MergeFastForward)>>>>,
 }
 
 impl GitRepository for UnsupportedRepo {
@@ -218,6 +219,19 @@ impl GitRepository for UnsupportedRepo {
     }
 
     fn create_branch(&self, _name: &str, _target: &CommitId) -> Result<()> {
+        unsupported_repo_result()
+    }
+    fn merge_ref_with_output(
+        &self,
+        reference: &str,
+        fast_forward: MergeFastForward,
+    ) -> Result<CommandOutput> {
+        if let Some(calls) = self.merge_ref_calls.as_ref() {
+            calls
+                .lock()
+                .expect("merge ref recording mutex")
+                .push((reference.to_string(), fast_forward));
+        }
         unsupported_repo_result()
     }
     fn delete_branch(&self, name: &str) -> Result<()> {
