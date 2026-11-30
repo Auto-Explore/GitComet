@@ -326,10 +326,10 @@ fn only_the_selected_lane_keeps_its_colour() {
     );
     assert_eq!(
         washed,
-        history_canvas::selection_related_lane_color(
+        crate::view::lane_colors::toned(
             theme,
             history_graph::lane_color(theme, other),
-            Some(false)
+            crate::view::lane_colors::LaneTone::Washed
         ),
         "reusing the row dimming's mix keeps the two reading alike"
     );

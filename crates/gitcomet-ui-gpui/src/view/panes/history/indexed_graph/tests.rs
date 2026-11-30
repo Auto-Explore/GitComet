@@ -334,15 +334,22 @@ fn plain_rows_build_the_graph_the_general_path_builds() {
                 })
                 .collect();
             // Labels alone, over rows a first window already painted: a
-            // rebuild with a branch renamed keeps the lanes' geometry.
-            let renamed = [
+            // rebuild whose branches keep their names, and so their lane
+            // colours, keeps the lanes' geometry. A rename recolours.
+            let retracked = [
                 branch("main", 0),
                 branch("feature", 40),
-                branch("renamed", 1_500),
+                Branch {
+                    upstream: Some(gitcomet_core::domain::Upstream {
+                        remote: "origin".into(),
+                        branch: "topic".into(),
+                    }),
+                    ..branch("topic", 1_500)
+                },
             ];
             let reused = IndexedGraph::build_reusing(
                 index.clone(),
-                &renamed,
+                &retracked,
                 &[],
                 &[],
                 Some("main"),

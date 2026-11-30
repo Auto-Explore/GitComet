@@ -142,9 +142,18 @@ fn build_history_page_graph_styled<'a>(
     let dotted = line_refs
         .map(|tips| HistoryRemoteRefs::dotted_page(tips, commits, &visible_indices))
         .unwrap_or_default();
+    let tip_colors =
+        crate::view::lane_colors::BranchLaneColors::new(branches, remote_branches, head_branch)
+            .tip_colors(branches, remote_branches, head_branch);
     let rows = if stash_helper_ids.is_empty() {
-        history_graph::compute_graph_lanes_styled(commits, branch_heads, head_target, &dotted)
-            .into()
+        history_graph::compute_graph_lanes_styled(
+            commits,
+            branch_heads,
+            head_target,
+            &dotted,
+            &tip_colors,
+        )
+        .into()
     } else {
         let visible_commit_refs = visible_indices
             .iter()
@@ -155,6 +164,7 @@ fn build_history_page_graph_styled<'a>(
             branch_heads,
             head_target,
             &dotted,
+            &tip_colors,
         )
         .into()
     };

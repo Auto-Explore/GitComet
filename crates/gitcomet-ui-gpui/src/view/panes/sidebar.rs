@@ -333,6 +333,15 @@ impl SidebarExtensionTabs {
 /// A visible-row list and the indices of its rows the file search matches.
 type FileSearchMatchRows = (Rc<[FileBrowserVisibleRow]>, Rc<[usize]>);
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct BranchLaneColorsKey {
+    repo_id: RepoId,
+    lifetime: u64,
+    branches_rev: u64,
+    remote_branches_rev: u64,
+    head_branch_rev: u64,
+}
+
 pub(in super::super) struct SidebarPaneView {
     /// Tabs contributed after Branches and Files; `None` without any.
     extension_tabs: Option<SidebarExtensionTabs>,
@@ -403,6 +412,12 @@ pub(in super::super) struct SidebarPaneView {
     file_match_count_cache: std::cell::RefCell<Option<FileSearchMatchRows>>,
     section_locator_cache: std::cell::RefCell<Option<search::SectionLocatorCache>>,
     sidebar_presentation_cache: SidebarPresentationCache,
+    /// The active repository's branch colours, rebuilt when its branch lists
+    /// or current branch change.
+    branch_lane_colors: Option<(
+        BranchLaneColorsKey,
+        Arc<crate::view::lane_colors::BranchLaneColors>,
+    )>,
     path_display_cache: std::cell::RefCell<path_display::PathDisplayCache>,
     sidebar_collapsed_items_by_repo: BTreeMap<std::path::PathBuf, BTreeSet<String>>,
     sidebar_pinned_branches_by_repo: BTreeMap<std::path::PathBuf, BTreeSet<String>>,
@@ -523,8 +538,8 @@ impl SidebarPaneView {
         let state = Arc::clone(&ui_model.read(cx).state);
         let documents = ui_model.read(cx).documents.clone();
         let documents_subscription = cx.observe(documents.changes(), |_, _, cx| cx.notify());
-        // Badges take the log's lane colours, which settle after the graph paints.
-        cx.observe_global::<crate::view::caches::HistoryBranchLanes>(|_, cx| cx.notify())
+        // Badges fade and light up with the lane the log highlights.
+        cx.observe_global::<crate::view::lane_colors::SelectedLaneColor>(|_, cx| cx.notify())
             .detach();
         let mut sidebar_presentation_cache = SidebarPresentationCache::default();
         let initial_fingerprint = SidebarNotifyFingerprint::from_state_with_cache(
@@ -713,6 +728,7 @@ impl SidebarPaneView {
             file_match_count_cache: Default::default(),
             section_locator_cache: Default::default(),
             sidebar_presentation_cache,
+            branch_lane_colors: None,
             path_display_cache: std::cell::RefCell::new(path_display::PathDisplayCache::default()),
             sidebar_collapsed_items_by_repo,
             sidebar_pinned_branches_by_repo,
@@ -855,6 +871,39 @@ impl SidebarPaneView {
     ) -> Option<&SelectedBranch> {
         self.selected_branch()
             .filter(|_| self.selected_branch_pin_key.as_ref() == pin_key)
+    }
+
+    /// The colour each of the active repository's branches owns in the log,
+    /// known from the branch lists before any commit has loaded.
+    pub(in crate::view) fn branch_lane_colors(
+        &mut self,
+    ) -> Arc<crate::view::lane_colors::BranchLaneColors> {
+        let Some(repo) = self.active_repo() else {
+            return Arc::default();
+        };
+        let key = BranchLaneColorsKey {
+            repo_id: repo.id,
+            lifetime: repo.lifetime(),
+            branches_rev: repo.branches_rev,
+            remote_branches_rev: repo.remote_branches_rev,
+            head_branch_rev: repo.head_branch_rev,
+        };
+        if let Some((cached, colors)) = &self.branch_lane_colors
+            && *cached == key
+        {
+            return colors.clone();
+        }
+        let colors = Arc::new(crate::view::lane_colors::BranchLaneColors::new(
+            repo.branches
+                .ready()
+                .map_or(&[][..], |rows| rows.as_slice()),
+            repo.remote_branches
+                .ready()
+                .map_or(&[][..], |rows| rows.as_slice()),
+            repo.head_branch.ready().map(String::as_str),
+        ));
+        self.branch_lane_colors = Some((key, colors.clone()));
+        colors
     }
 
     pub(in super::super) fn active_repo_id(&self) -> Option<RepoId> {

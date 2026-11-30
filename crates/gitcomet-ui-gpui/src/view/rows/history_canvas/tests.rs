@@ -885,19 +885,20 @@ fn rows_unrelated_to_the_selection_recede_behind_it() {
 
 #[test]
 fn the_uncommitted_changes_row_follows_the_history_it_connects_to() {
+    use crate::view::lane_colors::{LaneTone, toned};
     for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
         let lane = history_graph::lane_color(theme, 0);
 
         // Nothing selected: the connector keeps its lane colour and the
         // label its body text, exactly as before the feature existed.
-        assert_eq!(selection_related_lane_color(theme, lane, None), lane);
+        assert_eq!(toned(theme, lane, LaneTone::Full), lane);
         assert_eq!(
             selection_related_summary_color(theme, None),
             theme.colors.foreground.primary
         );
 
         // On the selected chain: full contrast, matching the commit rows.
-        assert_eq!(selection_related_lane_color(theme, lane, Some(true)), lane);
+        assert_eq!(toned(theme, lane, LaneTone::Full), lane);
         assert_eq!(
             selection_related_summary_color(theme, Some(true)),
             full_contrast_text(theme)
@@ -905,7 +906,7 @@ fn the_uncommitted_changes_row_follows_the_history_it_connects_to() {
 
         // Off it: both recede, so the lane does not break at the top of a
         // dimmed run.
-        assert_ne!(selection_related_lane_color(theme, lane, Some(false)), lane);
+        assert_ne!(toned(theme, lane, LaneTone::Washed), lane);
         assert_eq!(
             selection_related_summary_color(theme, Some(false)),
             theme.colors.foreground.secondary

@@ -128,11 +128,12 @@ pub(super) fn lane_badge_colors(
     let Some(lane) = lane else {
         return neutral;
     };
+    let chip = crate::view::lane_colors::LaneChipColors::new(lane);
     WorktreeBadgeColors {
         bg: chip_surface(theme),
-        border: with_alpha(lane, 0.65),
-        hover_border: lane,
-        icon: lane,
+        border: chip.border,
+        hover_border: chip.strong_border,
+        icon: chip.icon,
         text: neutral.text,
     }
 }
@@ -241,10 +242,11 @@ pub(in crate::view) fn worktree_origin_chip_with_lane(
     let mut palette = worktree_badge_palette(theme);
     let mut text_size = theme.ui_text(12.0);
     if let Some(style) = lane {
+        let chip = crate::view::lane_colors::LaneChipColors::new(style.lane);
         palette.bg = chip_surface(theme);
-        palette.border = with_alpha(style.lane, 0.65);
-        palette.hover_border = style.lane;
-        palette.icon = style.lane;
+        palette.border = chip.border;
+        palette.hover_border = chip.strong_border;
+        palette.icon = chip.icon;
         palette.text = style.label;
         palette.hover_text = style.label;
         text_size = style.text_size;

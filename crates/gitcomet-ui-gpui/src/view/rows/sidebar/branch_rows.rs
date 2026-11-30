@@ -53,7 +53,9 @@ struct SidebarRowContext {
     worktree_badges: crate::view::sidebar_presentation::WorktreeBadgeIndex,
     repo_workdir: Option<std::path::PathBuf>,
     worktree_badge_palette: WorktreeBadgePalette,
-    branch_lanes: crate::view::caches::HistoryBranchLanes,
+    lane_colors: Arc<crate::view::lane_colors::BranchLaneColors>,
+    /// The lane the log highlights; other lanes' badges fade beside it.
+    selected_lane: Option<crate::view::history_graph::LaneColorIx>,
     icon_primary: gpui::Rgba,
     icon_current: gpui::Rgba,
     icon_muted: gpui::Rgba,
@@ -64,6 +66,13 @@ struct SidebarRowContext {
     /// never in the collapsed rail's popover, which has no room for it.
     focus_eyes: bool,
     content_inset: f32,
+}
+
+/// Which branch a badge belongs to, as its sidebar row names it.
+#[derive(Clone, Copy)]
+enum LaneBranch<'a> {
+    Local(&'a str),
+    Remote(&'a str),
 }
 
 /// What a row's eye shows.
@@ -117,10 +126,10 @@ impl SidebarRowContext {
             worktree_badges: presentation.worktree_badges,
             repo_workdir: this.active_repo().map(|r| r.spec.workdir.clone()),
             worktree_badge_palette: worktree_badge_palette(theme),
-            branch_lanes: cx
-                .try_global::<crate::view::caches::HistoryBranchLanes>()
-                .cloned()
-                .unwrap_or_default(),
+            lane_colors: this.branch_lane_colors(),
+            selected_lane: cx
+                .try_global::<crate::view::lane_colors::SelectedLaneColor>()
+                .and_then(|selected| selected.for_repo(repo_id)),
             icon_primary: theme.colors.foreground.secondary,
             icon_current: theme.colors.accent.foreground,
             icon_muted: with_alpha(
@@ -346,17 +355,32 @@ impl SidebarRowContext {
         )
     }
 
-    /// The log's lane colour for a branch, by display name.
-    fn branch_lane(&self, name: &str) -> Option<gpui::Rgba> {
-        self.branch_lanes
-            .lane(self.repo_id, name)
-            .map(|lane| crate::view::history_graph::lane_color(self.theme, lane))
-    }
-
-    /// A badge's colours in the worktree chip style: a faint lane wash, lane
-    /// border and icon, high-contrast text. Neutral when the log has no lane.
-    fn lane_badge_colors(&self, name: &str, neutral: WorktreeBadgeColors) -> WorktreeBadgeColors {
-        lane_badge_colors(self.theme, neutral, self.branch_lane(name))
+    /// A branch badge's colours: the lane colour the branch owns in the log,
+    /// faded beside another highlighted lane as the log's lanes are. A
+    /// `highlighted` badge, on the selected row, keeps its full colour.
+    fn lane_badge_colors(
+        &self,
+        branch: LaneBranch<'_>,
+        highlighted: bool,
+        neutral: WorktreeBadgeColors,
+    ) -> WorktreeBadgeColors {
+        use crate::view::lane_colors::{LaneTone, lane_rgba};
+        let color = match branch {
+            LaneBranch::Local(name) => self.lane_colors.local(name),
+            // A remote row is named `remote/branch`.
+            LaneBranch::Remote(name) => name
+                .split_once('/')
+                .and_then(|(_, branch)| self.lane_colors.remote(branch)),
+        };
+        let lane = color.map(|color| {
+            let tone = if highlighted {
+                LaneTone::Full
+            } else {
+                LaneTone::beside(color, self.selected_lane)
+            };
+            lane_rgba(self.theme, color, tone)
+        });
+        lane_badge_colors(self.theme, neutral, lane)
     }
 
     fn badge_chip(&self, colors: WorktreeBadgeColors) -> gpui::Div {
@@ -401,13 +425,21 @@ impl SidebarRowContext {
         badge
     }
 
-    fn upstream_badge(&self, name: &str, debug_selector: Option<String>) -> gpui::Div {
+    fn upstream_badge(
+        &self,
+        name: &str,
+        highlighted: bool,
+        debug_selector: Option<String>,
+    ) -> gpui::Div {
         // The active upstream is a ref relationship, but it
         // uses the same compact control-shaped chip as the
         // worktree badge so the sidebar's status badges read as
         // one family.
-        let colors =
-            self.lane_badge_colors(name, upstream_badge_colors(self.worktree_badge_palette));
+        let colors = self.lane_badge_colors(
+            LaneBranch::Remote(name),
+            highlighted,
+            upstream_badge_colors(self.worktree_badge_palette),
+        );
         let mut badge = self
             .badge_chip(colors)
             .child(self.svg_icon("icons/cloud.svg", colors.icon, 9.0))

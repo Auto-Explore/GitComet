@@ -97,9 +97,7 @@ impl HistoryView {
         .filter(|cache| cache.base.request.repo_id == repo.id);
         let worktree_node_color_ix =
             history_worktree_node_color_ix(cache.map(|cache| cache.base.graph_rows.as_ref()));
-        if let Some(cache) = cache {
-            publish_history_branch_lanes(repo, &cache.base, graph_start, cx);
-        }
+        publish_selected_lane_color(repo.id, selected_lane, cx);
 
         let worktree_dirty = if indexed {
             Some(this.indexed.worktrees.clone())
@@ -493,40 +491,19 @@ fn history_lane_chip_style(
     }
 }
 
-/// Shares each branch tip's lane colour with the sidebar. Deferred: a global
-/// set mid-render would not reach the sidebar's observer.
-fn publish_history_branch_lanes(
-    repo: &RepoState,
-    base: &crate::view::caches::HistoryBaseCache,
-    graph_start: usize,
+/// Tells the sidebar which lane the log highlights. Deferred: a global set
+/// mid-render would not reach the sidebar's observer.
+fn publish_selected_lane_color(
+    repo_id: RepoId,
+    selected_lane: Option<super::history_graph_paint::SelectedLane>,
     cx: &mut gpui::Context<HistoryView>,
 ) {
-    let lane_of = |target: &CommitId| {
-        let visible_ix = *base.visible_ix_by_commit.get(target)?;
-        let row = base.graph_rows.get(visible_ix.checked_sub(graph_start)?)?;
-        Some(row.node_color_ix)
-    };
-    let mut lanes = rustc_hash::FxHashMap::default();
-    if let Loadable::Ready(branches) = &repo.branches {
-        for branch in branches.iter() {
-            if let Some(lane) = lane_of(&branch.target) {
-                lanes.insert(branch.name.clone(), lane);
-            }
-        }
-    }
-    if let Loadable::Ready(remotes) = &repo.remote_branches {
-        for remote in remotes.iter() {
-            if let Some(lane) = lane_of(&remote.target) {
-                lanes.insert(format!("{}/{}", remote.remote, remote.name), lane);
-            }
-        }
-    }
-    let next = crate::view::caches::HistoryBranchLanes {
-        repo_id: Some(repo.id),
-        lanes: Arc::new(lanes),
+    let next = crate::view::lane_colors::SelectedLaneColor {
+        repo_id: Some(repo_id),
+        color: selected_lane.map(|lane| lane.color_ix),
     };
     let unchanged = cx
-        .try_global::<crate::view::caches::HistoryBranchLanes>()
+        .try_global::<crate::view::lane_colors::SelectedLaneColor>()
         .is_some_and(|current| *current == next);
     if !unchanged {
         cx.defer(move |cx| cx.set_global(next));

@@ -713,14 +713,12 @@ pub(super) fn lane_wash_color(
     row_ix: usize,
     selected: Option<SelectedLane>,
 ) -> gpui::Rgba {
-    let full = history_graph::lane_color(theme, color_ix);
-    match selected {
-        // The same mix the unrelated-row dimming uses, so the two read alike.
-        Some(selected) if !selected.covers(theme, row_ix, color_ix) => {
-            history_canvas::selection_related_lane_color(theme, full, Some(false))
-        }
-        _ => full,
-    }
+    use crate::view::lane_colors::{LaneTone, lane_rgba};
+    let tone = match selected {
+        Some(selected) if !selected.covers(theme, row_ix, color_ix) => LaneTone::Washed,
+        _ => LaneTone::Full,
+    };
+    lane_rgba(theme, color_ix, tone)
 }
 
 /// How a band's node is painted: the column it sits on, its resolved colour, and

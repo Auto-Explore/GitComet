@@ -1904,27 +1904,3 @@ mod author_initials_tests;
 mod history_list_plan_tests;
 #[cfg(test)]
 mod tests;
-
-/// Each branch's lane colour in the git log, by display name (`main`,
-/// `origin/main`), so the sidebar can colour its badges like the log's chips.
-/// The log publishes it whenever the lanes it paints change.
-#[derive(Clone, Debug, Default, PartialEq)]
-pub(in crate::view) struct HistoryBranchLanes {
-    pub(in crate::view) repo_id: Option<RepoId>,
-    pub(in crate::view) lanes: Arc<FxHashMap<String, history_graph::LaneColorIx>>,
-}
-
-impl gpui::Global for HistoryBranchLanes {}
-
-impl HistoryBranchLanes {
-    pub(in crate::view) fn lane(
-        &self,
-        repo_id: RepoId,
-        name: &str,
-    ) -> Option<history_graph::LaneColorIx> {
-        if self.repo_id != Some(repo_id) {
-            return None;
-        }
-        self.lanes.get(name).copied()
-    }
-}

@@ -233,7 +233,8 @@ impl SidebarPaneView {
         let branch_badge_label =
             worktree_branch_badge_label(branch.as_ref(), detached, open_worktree_repo);
         let branch_badge_colors = ctx.lane_badge_colors(
-            branch.as_ref().map_or("", |name| name.as_ref()),
+            LaneBranch::Local(branch.as_ref().map_or("", |name| name.as_ref())),
+            is_active,
             worktree_badge_colors(
                 ctx.worktree_badge_palette,
                 worktree_tab_open,

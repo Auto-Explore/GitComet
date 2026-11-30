@@ -303,7 +303,13 @@ where
     C: GraphCommitLike,
     I: IntoIterator<Item = &'a str>,
 {
-    compute_graph_lanes_styled(commits, branch_heads, active_head_target, &[])
+    compute_graph_lanes_styled(
+        commits,
+        branch_heads,
+        active_head_target,
+        &[],
+        &FxHashMap::default(),
+    )
 }
 
 pub(in crate::view) fn compute_graph_lanes_styled<'a, C, I>(
@@ -311,6 +317,8 @@ pub(in crate::view) fn compute_graph_lanes_styled<'a, C, I>(
     branch_heads: I,
     active_head_target: Option<&str>,
     dotted_rows: &[bool],
+    // The colour each branch tip's lane takes, by commit id.
+    tip_colors: &FxHashMap<&str, LaneColorIx>,
 ) -> Vec<GraphRow>
 where
     C: GraphCommitLike,
@@ -410,6 +418,7 @@ where
                 branch_head_mask.get(commit_ix).copied().unwrap_or(false),
                 true,
                 dotted_rows.get(commit_ix).copied().unwrap_or(false),
+                tip_colors.get(commit.id_str()).copied(),
             )
             .paint,
         );

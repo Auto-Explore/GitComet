@@ -244,8 +244,11 @@ impl SidebarPaneView {
         }
 
         if is_upstream && section == BranchSection::Remote {
-            end_accessories = end_accessories
-                .child(ctx.upstream_badge(&name, Some(format!("branch_upstream_badge_{ix}"))));
+            end_accessories = end_accessories.child(ctx.upstream_badge(
+                &name,
+                branch_selected,
+                Some(format!("branch_upstream_badge_{ix}")),
+            ));
         }
 
         if show_worktree_badge {
@@ -260,6 +263,7 @@ impl SidebarPaneView {
                 worktree_row_menu_invoker,
                 has_active_worktree,
                 worktree_menu_active,
+                branch_selected,
                 cx,
             );
             end_accessories = end_accessories.child(worktree_badge);
@@ -376,6 +380,7 @@ impl SidebarPaneView {
         worktree_row_menu_invoker: Option<SharedString>,
         has_active_worktree: bool,
         worktree_menu_active: bool,
+        row_selected: bool,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = ctx.theme;
@@ -390,7 +395,8 @@ impl SidebarPaneView {
         let branch_name_for_click = name.to_string();
         let branch_name_for_right_click = branch_name_for_click.clone();
         let badge_colors = ctx.lane_badge_colors(
-            name,
+            LaneBranch::Local(name),
+            row_selected,
             worktree_badge_colors(
                 ctx.worktree_badge_palette,
                 has_active_worktree,

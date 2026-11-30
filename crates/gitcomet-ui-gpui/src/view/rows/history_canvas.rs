@@ -603,17 +603,18 @@ fn history_chip_visual(
     let bg = crate::view::rows::sidebar::chip_surface(theme);
     // The label fades with the commit message beside it.
     let text = history_summary_color(theme, selected, row.related_to_selection);
+    let lane_chip = crate::view::lane_colors::LaneChipColors::new(row.lane);
     HistoryChipVisual {
         border: if context_menu_open {
             crate::theme::mix_colors(text, row.lane, 0.35)
         } else if selected {
-            row.lane
+            lane_chip.strong_border
         } else {
-            crate::theme::composite_over(row.background, with_alpha(row.lane, 0.65))
+            crate::theme::composite_over(row.background, lane_chip.border)
         },
         bg,
         text,
-        icon: row.lane,
+        icon: lane_chip.icon,
         ahead: theme.colors.status.success.foreground,
         behind: theme.colors.status.warning.foreground,
     }
@@ -768,11 +769,6 @@ fn history_row_is_selected_branch_tip(
         .any(|item| history_ref_is_selected_branch(&item.kind, selected_branch))
 }
 
-/// How far an unrelated row's lane colour is pushed toward muted, so the message
-/// border and the graph-column fade recede with the text instead of staying
-/// fully saturated on rows that have nothing to do with the selection.
-const UNRELATED_LANE_COLOR_MIX: f32 = 0.75;
-
 /// The commit summary carries the history's own selection.
 ///
 /// `related_to_selection` is `None` when no single commit is selected, and only
@@ -814,24 +810,6 @@ pub(super) fn selection_related_summary_color(
     related_to_selection: Option<bool>,
 ) -> gpui::Rgba {
     history_summary_color(theme, false, related_to_selection)
-}
-
-/// Lane colour muted to match an unrelated row, shared with the working-tree
-/// summary row so its connector recedes with the history it joins.
-pub(super) fn selection_related_lane_color(
-    theme: AppTheme,
-    lane_color: gpui::Rgba,
-    related_to_selection: Option<bool>,
-) -> gpui::Rgba {
-    if related_to_selection == Some(false) {
-        crate::theme::mix_colors(
-            lane_color,
-            theme.colors.foreground.secondary,
-            UNRELATED_LANE_COLOR_MIX,
-        )
-    } else {
-        lane_color
-    }
 }
 
 /// The theme's highest-contrast text against the list background.

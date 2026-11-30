@@ -266,7 +266,7 @@ impl GraphWalk {
         head: bool,
         materialize: bool,
     ) -> GraphTransition {
-        self.styled_transition(row, parents, merge, head, materialize, false)
+        self.styled_transition(row, parents, merge, head, materialize, false, None)
     }
 
     pub fn styled_transition(
@@ -277,6 +277,10 @@ impl GraphWalk {
         head: bool,
         materialize: bool,
         dotted: bool,
+        // The colour the branch at this tip owns; its new lane takes it even
+        // while another lane shows the same colour, so the log matches the
+        // branch's badges everywhere.
+        tip_color: Option<LaneColorIx>,
     ) -> GraphTransition {
         if materialize {
             gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintRow);
@@ -290,7 +294,7 @@ impl GraphWalk {
         let had_hits = !hits.is_empty();
         let mut now = SmallVec::new();
         if hits.is_empty() {
-            let color = self.color(&[]);
+            let color = tip_color.unwrap_or_else(|| self.color(&[]));
             let col = self.alloc(0);
             self.birth(col, row, row, color, false);
             hits.push(col);
@@ -307,7 +311,7 @@ impl GraphWalk {
             .copied()
             .find(|&col| self.main == self.lanes[col].map(|lane| lane.id))
             .unwrap_or(hits[0]);
-        let fork_color = force.then(|| self.color(&[]));
+        let fork_color = force.then(|| tip_color.unwrap_or_else(|| self.color(&[])));
         let fork = fork_color.and_then(|color| {
             self.lanes
                 .get(node + 1)
