@@ -100,12 +100,33 @@ impl SettingsWindowView {
                 self.expanded_section == Some(SettingsSection::WindowControls),
                 theme,
             )
-            .border_color(gpui::rgba(0x00000000))
             .on_activate(
                 false,
                 controls::ControlActivation::Action,
                 cx.listener(|this, _e: &ClickEvent, _window, cx| {
                     this.toggle_section(SettingsSection::WindowControls, cx);
+                }),
+            );
+
+        let repo_tab_close_button_row = self
+            .toggle_row(
+                "settings_window_show_repo_tab_close_button",
+                "Show close button on tabs",
+                self.show_repo_tab_close_button,
+                theme,
+            )
+            .border_color(gpui::rgba(0x00000000))
+            .gitcomet_tooltip(
+                theme,
+                "Hovered repository tabs show a close button.\nMiddle-click a tab or use its \
+                 context menu to close it either way."
+                    .into(),
+            )
+            .on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(|this, _e: &ClickEvent, _window, cx| {
+                    this.set_show_repo_tab_close_button(!this.show_repo_tab_close_button, cx);
                 }),
             );
 
@@ -180,7 +201,7 @@ impl SettingsWindowView {
             }
             card = card.child(detail);
         }
-        card
+        card.child(repo_tab_close_button_row)
     }
 
     fn appearance_typography_rows(
