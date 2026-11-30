@@ -11,14 +11,16 @@ mod image_cache;
 mod patch_diff;
 mod shared_file;
 mod word_highlight;
-pub(in crate::view) use shared_file::SharedFileDiffCache;
+pub(in crate::view) use shared_file::{PrefetchedFileDiff, SharedFileDiffCache};
 
 pub(in crate::view) use self::file_diff::FileDiffCacheError;
 #[cfg(any(test, feature = "benchmarks"))]
 #[allow(unused_imports)]
 pub(in crate::view) use self::file_diff::build_file_diff_cache_rebuild;
 pub(in crate::view) use self::file_diff::{PagedFileDiffInlineRows, PagedFileDiffRows};
-use self::file_diff::{file_diff_source_identity, file_diff_text_signature, line_starts_describe};
+use self::file_diff::{
+    file_diff_source_identity, file_diff_source_len, file_diff_text_signature, line_starts_describe,
+};
 pub(in crate::view) use self::image_cache::render_raster_conflict_preview;
 pub(in crate::view) use self::image_cache::{
     render_raster_image_diff_preview, render_svg_image_diff_preview,
@@ -274,6 +276,7 @@ impl DiffRenderer {
 
 impl DiffRenderer {
     pub(in crate::view) fn advance_file_diff_syntax_generation(&mut self) {
+        self.viewport_syntax.file = Default::default();
         self.file_diff_syntax_generation = self.file_diff_syntax_generation.wrapping_add(1);
         self.file_diff_pair_syntax_text.clear();
         self.file_diff_click_syntax_inflight.clear();
@@ -497,27 +500,14 @@ impl DiffRenderer {
         self.file_diff_cache_inflight_signature = content_signature;
         let whitespace_mode = self.diff_whitespace_mode;
         let shared_file = self.hosted_decor.as_mut().map(|decor| {
-            if !decor.file_cache.as_ref().is_some_and(|cache| {
-                cache.matches_engine(
-                    &file,
-                    patch_diff.as_ref(),
-                    &workdir,
-                    engine,
-                    whitespace_mode,
-                )
-            }) {
-                if let Some(cache) = decor.file_cache.take() {
-                    cache.cancel();
-                }
-                decor.file_cache = Some(Arc::new(SharedFileDiffCache::with_engine(
-                    file.clone(),
-                    patch_diff.as_ref(),
-                    workdir.clone(),
-                    engine,
-                    whitespace_mode,
-                )));
-            }
-            decor.file_cache.as_ref().unwrap().clone()
+            SharedFileDiffCache::get_or_replace(
+                &mut decor.file_cache,
+                &file,
+                patch_diff.as_ref(),
+                &workdir,
+                engine,
+                whitespace_mode,
+            )
         });
 
         cx.spawn(
@@ -532,14 +522,20 @@ impl DiffRenderer {
                         patch_diff.as_deref(),
                         whitespace_mode,
                         engine,
-                        &cancellation,
+                        gitcomet_difftastic::Request::Visible(&cancellation),
                     )
                 };
-                let rebuild_result = if crate::ui_runtime::current().uses_background_compute() {
-                    smol::unblock(rebuild_cache).await
+                let priority = if keep_rows_while_rebuilding {
+                    gpui::Priority::default()
                 } else {
-                    rebuild_cache()
+                    gpui::Priority::High
                 };
+                let rebuild_result = crate::ui_runtime::background_compute_with_priority(
+                    cx.background_executor(),
+                    priority,
+                    rebuild_cache,
+                )
+                .await;
 
                 let _ = view.update(cx, |this, cx| {
                     if this.file_diff_cache_inflight != Some(seq) {
@@ -746,9 +742,8 @@ impl DiffRenderer {
         let old_legacy_text = file.old.clone();
         let new_legacy_text = file.new.clone();
 
-        let combined_len =
-            file_diff_markdown_source_len(old_source.as_ref(), old_legacy_text.as_ref())
-                + file_diff_markdown_source_len(new_source.as_ref(), new_legacy_text.as_ref());
+        let combined_len = file_diff_source_len(old_source.as_ref(), old_legacy_text.as_ref())
+            + file_diff_source_len(new_source.as_ref(), new_legacy_text.as_ref());
         if combined_len > markdown_preview::MAX_DIFF_PREVIEW_SOURCE_BYTES {
             self.diff_markdown.preview = Loadable::Error(
                 markdown_preview::diff_preview_unavailable_reason(combined_len).to_string(),

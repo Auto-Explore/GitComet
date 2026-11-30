@@ -12,7 +12,7 @@ workspace = true
 
 [features]
 benchmarks = ["gitcomet-core/benchmarks"]
-test-support = []
+test-support = ["gitcomet-core/test-support"]
 
 [[example]]
 name = "status-refresh-bench"
@@ -47,6 +47,7 @@ fnv = { workspace = true }
 gitcomet-core = { workspace = true }
 filetime = { workspace = true }
 gix = { workspace = true }
+gix-fs = { workspace = true }
 itertools = { workspace = true }
 lru = { workspace = true }
 memchr = { workspace = true }

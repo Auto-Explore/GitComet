@@ -1275,6 +1275,17 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// Read an upcoming committed file with automatic decoding. Skip the file
+    /// if either Git blob exceeds the bound or represents managed large-file content.
+    fn prefetch_file_text(
+        &self,
+        _target: &DiffTarget,
+        _max_blob_bytes: u64,
+        _cancellation: &CancellationToken,
+    ) -> Result<Option<FileDiffText>> {
+        Ok(None)
+    }
+
     /// `.gitattributes` and git config deciding how `path`'s content reads.
     fn text_attributes(&self, _path: &Path) -> Result<TextAttributes> {
         Ok(TextAttributes::default())
@@ -2108,6 +2119,13 @@ pub trait GitRepository: Send + Sync {
     fn list_worktree_files(&self) -> Result<Vec<FileEntry>> {
         Err(Error::new(ErrorKind::Unsupported(
             "worktree file listing is not implemented for this backend",
+        )))
+    }
+
+    /// A bounded sample of tracked files for speculative work after opening a repository.
+    fn sample_tracked_file_paths(&self, _limit: std::num::NonZeroUsize) -> Result<Vec<PathBuf>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "tracked file sampling is not implemented for this backend",
         )))
     }
 

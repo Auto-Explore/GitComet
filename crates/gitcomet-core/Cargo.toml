@@ -11,11 +11,12 @@ rust-version.workspace = true
 workspace = true
 
 [features]
-test-support = []
+test-support = ["gitcomet-base/test-support"]
 # The Levenshtein comparison benchmarks also measure strsim.
 benchmarks = ["gitcomet-base/benchmarks", "dep:strsim"]
 
 [dependencies]
+uuid = { workspace = true }
 gitcomet-base = { workspace = true }
 chardetng = { workspace = true }
 encoding_rs = { workspace = true }

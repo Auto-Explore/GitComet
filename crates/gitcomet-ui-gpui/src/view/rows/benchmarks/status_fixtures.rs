@@ -583,7 +583,8 @@ pub struct StatusTruncationRenderMetrics {
     pub end_profile_shapes: u64,
     pub focus_shapes: u64,
     pub truncated_shapes: u64,
-    pub path_alignment_notifications: u64,
+    /// Rows shaped a second time, at their group's anchor.
+    pub path_aligned_shapes: u64,
     pub candidate_measurements: u64,
     pub path_display_cache_hits: u64,
     pub path_display_cache_misses: u64,
@@ -705,6 +706,9 @@ impl StatusTruncationRenderFixture {
                             .get(section_ix)
                             .map(|(_, group)| group);
 
+                        // As a frame does: every row is measured on its own,
+                        // then each paints at the anchor they settled on.
+                        let mut reported = Vec::new();
                         for (row_ix, entry) in section.entries.iter().enumerate() {
                             row_ix.hash(&mut hasher);
                             status_row_kind_key(entry.kind).hash(&mut hasher);
@@ -717,7 +721,7 @@ impl StatusTruncationRenderFixture {
                                 max_width,
                                 path_alignment_group,
                             };
-                            shape_status_truncation_label(
+                            if let Some(natural_ellipsis_x) = shape_status_truncation_label(
                                 window,
                                 app,
                                 &style,
@@ -725,7 +729,24 @@ impl StatusTruncationRenderFixture {
                                 &shape_context,
                                 &mut metrics,
                                 &mut hasher,
-                            );
+                            ) {
+                                reported.push((path_display, natural_ellipsis_x));
+                            }
+                        }
+                        if let Some(group) = path_alignment_group {
+                            for (path_display, natural_ellipsis_x) in &reported {
+                                shape_status_truncation_aligned_label(
+                                    window,
+                                    app,
+                                    &style,
+                                    path_display,
+                                    max_width,
+                                    group,
+                                    *natural_ellipsis_x,
+                                    &mut metrics,
+                                    &mut hasher,
+                                );
+                            }
                         }
                     }
                 }
@@ -759,17 +780,11 @@ fn shape_status_truncation_label(
     shape_context: &StatusTruncationShapeContext<'_>,
     metrics: &mut StatusTruncationRenderMetrics,
     hasher: &mut FxHasher,
-) {
+) -> Option<Pixels> {
     let profile = shape_context.scenario.profile();
     let focus_range = (shape_context.scenario == StatusTruncationScenario::Focus)
         .then(|| focus_range_for_status_path(path_display.as_ref()))
         .flatten();
-    let style_key = (profile == TextTruncationProfile::Path)
-        .then(|| path_alignment_style_key(base_style, window.rem_size()));
-    let path_ellipsis_anchor = shape_context.path_alignment_group.and_then(|group| {
-        style_key.and_then(|key| group.path_anchor_for_layout(Some(shape_context.max_width), key))
-    });
-
     let line = shape_truncated_line_cached_with_path_anchor(
         window,
         app,
@@ -779,19 +794,20 @@ fn shape_status_truncation_label(
         profile,
         &[],
         focus_range.clone(),
-        path_ellipsis_anchor,
+        None,
     );
 
-    if profile == TextTruncationProfile::Path
-        && path_ellipsis_anchor.is_none()
-        && let Some(group) = shape_context.path_alignment_group
-        && let Some(style_key) = style_key
-        && let Some(ellipsis_x) = truncated_line_ellipsis_x(&line)
-        && group.report_natural_ellipsis(Some(shape_context.max_width), style_key, ellipsis_x)
-    {
-        metrics.path_alignment_notifications =
-            metrics.path_alignment_notifications.saturating_add(1);
-    }
+    let reported_ellipsis_x = match shape_context.path_alignment_group {
+        Some(group) if profile == TextTruncationProfile::Path => truncated_line_ellipsis_x(&line)
+            .inspect(|ellipsis_x| {
+                group.report_natural_ellipsis(
+                    Some(shape_context.max_width),
+                    path_alignment_style_key(base_style, window.rem_size()),
+                    *ellipsis_x,
+                );
+            }),
+        _ => None,
+    };
 
     metrics.rows_shaped = metrics.rows_shaped.saturating_add(1);
     match profile {
@@ -824,6 +840,46 @@ fn shape_status_truncation_label(
         .hash(hasher);
     line.projection
         .source_to_display_offset(path_display.len())
+        .hash(hasher);
+    reported_ellipsis_x
+}
+
+/// The paint half of an aligned row: shaped again only where the group's
+/// anchor sits left of the row's own ellipsis.
+#[allow(clippy::too_many_arguments)]
+fn shape_status_truncation_aligned_label(
+    window: &mut Window,
+    app: &mut App,
+    base_style: &TextStyle,
+    path_display: &SharedString,
+    max_width: Pixels,
+    group: &PathTruncationAlignmentGroup,
+    natural_ellipsis_x: Pixels,
+    metrics: &mut StatusTruncationRenderMetrics,
+    hasher: &mut FxHasher,
+) {
+    let style_key = path_alignment_style_key(base_style, window.rem_size());
+    let Some(anchor) = group
+        .anchor_for_paint(Some(max_width), style_key)
+        .filter(|anchor| *anchor < natural_ellipsis_x)
+    else {
+        return;
+    };
+    let line = shape_truncated_line_cached_with_path_anchor(
+        window,
+        app,
+        base_style,
+        path_display,
+        Some(max_width),
+        TextTruncationProfile::Path,
+        &[],
+        None,
+        Some(anchor),
+    );
+    metrics.path_aligned_shapes = metrics.path_aligned_shapes.saturating_add(1);
+    truncated_line_ellipsis_x(&line)
+        .map(|x| f32::from(x).to_bits())
+        .unwrap_or_default()
         .hash(hasher);
 }
 

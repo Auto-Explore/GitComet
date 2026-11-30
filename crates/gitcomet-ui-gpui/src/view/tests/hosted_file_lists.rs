@@ -249,6 +249,42 @@ fn shown(cx: &mut gpui::VisualTestContext, list: &HostedFileList) -> Vec<String>
     })
 }
 
+/// A flat list lines its paths' ellipses up as the status lists do, through
+/// one alignment group its visible rows report to; a tree's leaf names do not.
+#[gpui::test]
+fn flat_rows_align_their_path_ellipses(cx: &mut gpui::TestAppContext) {
+    let long = |leaf: &str| {
+        format!(
+            "crates/a-directory-name-long-enough/to-overflow/any-sidebar-width/{}/{leaf}",
+            "nested/".repeat(60)
+        )
+    };
+    let flat = crate::view::FileListDefaults {
+        layout: crate::view::FileListLayout::Flat,
+        sort: crate::view::rows::CommitFileSort::default(),
+    };
+    let changes = ["a.rs", "much_longer_name.rs"]
+        .map(|leaf| CommitFileChange::new(PathBuf::from(long(leaf)), FileStatusKind::Modified))
+        .to_vec();
+    let (_list, entity, _shell, cx) = mount_changes(cx, changes, Some(flat));
+    draw(cx);
+    let (aligned, painted) = cx.update(|_, app| {
+        let list = entity.read(app);
+        (
+            list.path_alignment_for_test(),
+            list.painted_path_ellipses_for_test(),
+        )
+    });
+    assert!(aligned.visible_signature.is_some(), "{aligned:?}");
+    let anchor = aligned.anchor.expect("both rows are truncated");
+    // A frame carries nothing over, so its rows align among themselves.
+    assert_eq!(painted.len(), 2, "{painted:?}");
+    assert!(
+        painted.iter().all(|x| *x <= anchor) && painted[0] == painted[1],
+        "anchor {anchor:?}, painted {painted:?}"
+    );
+}
+
 /// A list's first marks show at whatever revision they carry, zero too: a
 /// revision tells a publication from the one before it, and the first has
 /// none.

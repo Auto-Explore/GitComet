@@ -5,8 +5,8 @@ use super::{
 use gitcomet_core::diff_engine::{DiffEngine, DiffEngineFallback, DiffEngineStatus};
 use gitcomet_core::diff_engine::{StructuralDiff, StructuralDiffOutcome};
 use gitcomet_core::domain::DiffLineKind;
+use gitcomet_core::file_diff::LineToRowMap;
 use gitcomet_core::file_diff::{FileDiffPlan, FileDiffRowKind};
-use gitcomet_core::services::CancellationToken;
 use std::collections::BTreeMap;
 use std::ops::Range;
 use std::sync::Arc;
@@ -26,7 +26,7 @@ pub(super) fn compare(
     old: &mut IndexedFileDiffSource,
     new: &mut IndexedFileDiffSource,
     engine: DiffEngine,
-    cancellation: &CancellationToken,
+    request: gitcomet_difftastic::Request<'_>,
 ) -> Result<Comparison, FileDiffCacheError> {
     let mut result = Comparison {
         plan: None,
@@ -42,13 +42,13 @@ pub(super) fn compare(
     }
     let old_text = file_diff_source_plan_text(old)?;
     let new_text = file_diff_source_plan_text(new)?;
-    let outcome = gitcomet_difftastic::compare(
+    let outcome = gitcomet_difftastic::compare_requested(
         gitcomet_difftastic::Input {
             path: &file.path,
             old: &old_text,
             new: &new_text,
         },
-        cancellation,
+        request,
     )
     .map_err(|gitcomet_difftastic::Cancelled| FileDiffCacheError::Cancelled)?;
     match outcome {
@@ -130,8 +130,8 @@ impl StreamedFileDiffSource {
     pub(super) fn apply_structural(
         &mut self,
         diff: StructuralDiff,
-        old_inline: &[Option<usize>],
-        new_inline: &[Option<usize>],
+        old_inline: &LineToRowMap,
+        new_inline: &LineToRowMap,
     ) {
         for row in 0..self.split_len() {
             let source = self.split_row(row).expect("planned split row");
@@ -154,8 +154,8 @@ impl StreamedFileDiffSource {
             (&diff.new_changes, new_inline, DiffLineKind::Add),
         ] {
             for line in changes.keys() {
-                if let Some(Some(row)) = rows.get(*line) {
-                    self.inline_visual_kinds[*row] = kind;
+                if let Some(row) = rows.get(*line) {
+                    self.inline_visual_kinds[row] = kind;
                 }
             }
         }

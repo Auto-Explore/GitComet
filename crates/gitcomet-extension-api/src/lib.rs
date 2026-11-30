@@ -29,6 +29,7 @@ pub use files::*;
 pub mod sidebar;
 pub use sidebar::*;
 pub mod host;
+pub use gitcomet_core::startup_exit::{StartupExitReason, StartupExitReport};
 pub mod id;
 pub mod lifecycle;
 pub mod markdown;
@@ -47,7 +48,7 @@ pub use contributions::{
     BottomPanelDescriptor, CanvasOverlayDescriptor, CanvasOverlayObserver, CanvasOverlayVisibility,
     ChromeDescriptor, CloseDecision, CloseGuard, CloseRequest, CloseScope, CommandContext,
     CommandDescriptor, CommandHandler, CommitBoxItemDescriptor, CrashReportAction,
-    DetailsTabDescriptor, EntryOrigin, GateDecision, MenuLocation, Navigate,
+    CrashReportDismiss, DetailsTabDescriptor, EntryOrigin, GateDecision, MenuLocation, Navigate,
     NavigationAvailability, PanelArea, PanelContentPolicy, PanelTabDescriptor, RefMenuContext,
     RefMenuHandler, RefMenuItemDescriptor, RefMenuTarget, RepositoryEntryGate,
     RepositoryEntryRequest, RepositoryViewContext, RepositoryViewDescriptor, SettingsPageContext,
@@ -66,11 +67,11 @@ pub use id::{ContributionId, ExtensionId, IdError};
 pub use lifecycle::{HostNotifier, ShellEvent, Slot, SlotSignal, WindowExtension};
 pub use panes::{
     DiffAlign, DiffAnnotation, DiffAnnotations, DiffBar, DiffBarItem, DiffBarItemStyle, DiffBarRun,
-    DiffFileNavigation, DiffFilePosition, DiffGlyph, DiffGutterAction, DiffHostedView, DiffInset,
-    DiffLayout, DiffLegendItem, DiffLineRange, DiffLineSide, DiffPane, DiffPaneEvent,
-    DiffPaneEventHandler, DiffPaneOptions, DiffPanePolicy, DiffPlacement, DiffRowDecor,
-    DiffRowDecorProvider, DiffRowStyle, DiffScrollAnchor, DiffSelectionAction, DiffSelectionRun,
-    DiffSnapshot, FileList, FileListHeaderItem, FileListMode, FileSelected,
+    DiffChangeStops, DiffFileNavigation, DiffFilePosition, DiffGlyph, DiffGutterAction,
+    DiffHostedView, DiffInset, DiffLayout, DiffLegendItem, DiffLineRange, DiffLineSide, DiffPane,
+    DiffPaneEvent, DiffPaneEventHandler, DiffPaneOptions, DiffPanePolicy, DiffPlacement,
+    DiffRowDecor, DiffRowDecorProvider, DiffRowStyle, DiffScrollAnchor, DiffSelectionAction,
+    DiffSelectionRun, DiffSnapshot, FileList, FileListHeaderItem, FileListMode, FileSelected,
 };
 pub use registry::{
     KeyBindingDeclaration, MenuItemDeclaration, Registrar, RegistrationError, Registry,

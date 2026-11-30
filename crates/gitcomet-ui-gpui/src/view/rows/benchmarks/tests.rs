@@ -110,7 +110,10 @@ fn status_truncation_fixture_reports_path_aligned_metrics() {
     assert_eq!(metrics.path_display_cache_misses, 12);
     assert_eq!(metrics.path_display_cache_hits, 12);
     assert_eq!(metrics.max_path_depth, 13);
-    assert!(metrics.path_alignment_notifications > 0);
+    assert_eq!(
+        metrics.path_aligned_shapes, 0,
+        "the fixture's paths share their leading folders, so each row's own ellipsis is the anchor"
+    );
     assert!(metrics.candidate_measurements >= metrics.rows_shaped);
 }
 

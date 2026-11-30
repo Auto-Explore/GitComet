@@ -1,9 +1,61 @@
 use super::operation_progress::{
     MAINTENANCE_RECOMMENDATION_TEXT, MaintenanceRecommendation, OperationProgress,
+    OperationProgressDetail,
 };
 use super::*;
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use gitcomet_state::model::SubmoduleAddProgressState;
+
+const PROGRESS_PERCENT_SAMPLE: &str = "100%";
+const PROGRESS_ESTIMATED_PERCENT_SAMPLE: &str = "~100%";
+const PROGRESS_BYTES_SAMPLE: &str = "1023.99 MiB";
+const PROGRESS_SPEED_SAMPLE: &str = "1023.99 MiB/s";
+/// Stands in for a metric git has not reported yet.
+const PROGRESS_PLACEHOLDER: &str = "–";
+
+fn monospace_sample_width(
+    window: &mut Window,
+    theme: AppTheme,
+    text_px: f32,
+    weight: FontWeight,
+    sample: &str,
+) -> Pixels {
+    let font_size = theme.ui_text(text_px).to_pixels(window.rem_size());
+    let style = gpui::TextStyle {
+        font_family: UI_MONOSPACE_FONT_FAMILY.into(),
+        font_features: gpui::FontFeatures::disable_ligatures(),
+        font_weight: weight,
+        font_size: font_size.into(),
+        ..Default::default()
+    };
+    window
+        .text_system()
+        .shape_line(
+            sample.to_owned().into(),
+            font_size,
+            &[style.to_run(sample.len())],
+        )
+        .width
+        .ceil()
+}
+
+fn render_steady_percent(
+    width: Pixels,
+    label: String,
+    selector: impl Fn() -> String + 'static,
+) -> gpui::Div {
+    div()
+        .debug_selector(selector)
+        .w(width)
+        .flex_none()
+        .flex()
+        .justify_end()
+        .font_family(UI_MONOSPACE_FONT_FAMILY)
+        .font_features(gpui::FontFeatures::disable_ligatures())
+        .font_weight(FontWeight::SEMIBOLD)
+        .whitespace_nowrap()
+        .child(label)
+}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 struct HookProgressToast {
@@ -872,12 +924,20 @@ impl ToastHost {
     fn render_clone_progress_toast(
         &self,
         op: CloneOpState,
+        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let theme = AppTheme::current(cx);
         let ui_scale = crate::ui_scale::UiScale::current(cx).with_appearance(theme.metrics);
         let spinner_color = crate::view::clone_progress::clone_progress_color(theme, &op);
         let percent = op.progress.percent.min(100);
+        let percent_width = monospace_sample_width(
+            window,
+            theme,
+            14.0,
+            FontWeight::SEMIBOLD,
+            PROGRESS_PERCENT_SAMPLE,
+        );
         let bar_fill_color = crate::view::clone_progress::clone_progress_bar_fill_color(theme, &op);
         let aborting = matches!(op.status, CloneOpStatus::Cancelling);
         let dest = op.dest.as_ref().clone();
@@ -925,6 +985,7 @@ impl ToastHost {
                         div()
                             .flex_1()
                             .min_w(px(0.0))
+                            .flex()
                             .flex_col()
                             .gap_0p5()
                             .child(
@@ -954,11 +1015,11 @@ impl ToastHost {
                             .text_color(spinner_color)
                             .child(crate::view::clone_progress::clone_progress_phase_label(&op)),
                     )
-                    .child(
-                        div()
-                            .font_weight(FontWeight::SEMIBOLD)
-                            .child(format!("{percent}%")),
-                    ),
+                    .child(render_steady_percent(
+                        percent_width,
+                        format!("{percent}%"),
+                        || "clone_progress_percent".to_string(),
+                    )),
             )
             .child(components::progress_bar(
                 theme,
@@ -995,6 +1056,7 @@ impl ToastHost {
                     div()
                         .flex_1()
                         .min_w(px(0.0))
+                        .flex()
                         .flex_col()
                         .gap_0p5()
                         .child(
@@ -1065,6 +1127,7 @@ impl ToastHost {
             .gap_2()
             .child(
                 div()
+                    .flex()
                     .flex_col()
                     .gap_0p5()
                     .child(
@@ -1098,19 +1161,223 @@ impl ToastHost {
         self.render_progress_shell(theme, ui_scale, content)
     }
 
-    fn render_operation_progress_toast(
-        &self,
+    /// One line: spinner, title, subtitle, elapsed time and the card's actions.
+    fn render_operation_progress_header(
+        theme: AppTheme,
+        ui_scale: crate::ui_scale::UiScale,
         progress: &OperationProgress,
         now: std::time::SystemTime,
+        accent: gpui::Rgba,
+        actions: gpui::Div,
+    ) -> gpui::Div {
+        let operation_id = progress.operation_id;
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_2()
+            .child(svg_spinner(
+                ("operation_progress_spinner", operation_id.0),
+                accent,
+                ui_scale.px(16.0),
+            ))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .items_baseline()
+                    .gap_1p5()
+                    .whitespace_nowrap()
+                    .child(
+                        div()
+                            .min_w(px(0.0))
+                            .font_weight(FontWeight::BOLD)
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(progress.title()),
+                    )
+                    .child(
+                        div()
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .text_size(theme.ui_text(14.0))
+                            .text_color(theme.colors.foreground.secondary)
+                            .overflow_hidden()
+                            .text_ellipsis()
+                            .child(progress.subtitle.clone()),
+                    ),
+            )
+            .child(
+                div()
+                    .debug_selector(move || {
+                        format!("operation_progress_elapsed_{}", operation_id.0)
+                    })
+                    .flex_none()
+                    .font_family(UI_MONOSPACE_FONT_FAMILY)
+                    .font_features(gpui::FontFeatures::disable_ligatures())
+                    .text_size(theme.ui_text(12.0))
+                    .text_color(theme.colors.foreground.secondary)
+                    .whitespace_nowrap()
+                    .child(progress.elapsed(now)),
+            )
+            .child(actions)
+    }
+
+    fn render_operation_progress_phase_row(
+        window: &mut Window,
+        theme: AppTheme,
+        progress: &OperationProgress,
+        accent: gpui::Rgba,
+        inline_count: Option<u64>,
+    ) -> gpui::Div {
+        let operation_id = progress.operation_id;
+        let percent_sample = if progress.is_estimated() {
+            PROGRESS_ESTIMATED_PERCENT_SAMPLE
+        } else {
+            PROGRESS_PERCENT_SAMPLE
+        };
+        let percent_width =
+            monospace_sample_width(window, theme, 14.0, FontWeight::SEMIBOLD, percent_sample);
+        let right_slot = match (progress.percent_label(), inline_count) {
+            (Some(percent_label), _) => {
+                render_steady_percent(percent_width, percent_label, move || {
+                    format!("operation_progress_percent_{}", operation_id.0)
+                })
+            }
+            (None, Some(count)) => div()
+                .debug_selector(move || format!("operation_progress_count_{}", operation_id.0))
+                .flex_none()
+                .font_family(UI_MONOSPACE_FONT_FAMILY)
+                .font_features(gpui::FontFeatures::disable_ligatures())
+                .font_weight(FontWeight::SEMIBOLD)
+                .whitespace_nowrap()
+                .child(count.to_string()),
+            (None, None) => {
+                render_steady_percent(percent_width, PROGRESS_PLACEHOLDER.to_string(), move || {
+                    format!("operation_progress_percent_{}", operation_id.0)
+                })
+            }
+        };
+        div()
+            .w_full()
+            .flex()
+            .items_center()
+            .justify_between()
+            .gap_2()
+            .text_size(theme.ui_text(14.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_color(accent)
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .whitespace_nowrap()
+                    .child(progress.phase().to_string()),
+            )
+            .child(right_slot)
+    }
+
+    /// One steady line under the bar. Metrics a phase lacks show a placeholder,
+    /// so the card keeps its size from the first frame to the last.
+    fn render_operation_progress_detail_row(
+        window: &mut Window,
+        theme: AppTheme,
+        operation_id: GitOperationId,
+        detail: Option<OperationProgressDetail<'_>>,
+    ) -> gpui::Div {
+        let base = div()
+            .debug_selector(move || format!("operation_progress_output_{}", operation_id.0))
+            .w_full()
+            .font_family(UI_MONOSPACE_FONT_FAMILY)
+            .font_features(gpui::FontFeatures::disable_ligatures())
+            .text_size(theme.ui_text(12.0))
+            .text_color(theme.colors.foreground.secondary);
+
+        let (count, transferred, throughput) = match detail {
+            Some(OperationProgressDetail::Raw(line)) => {
+                return base
+                    .whitespace_nowrap()
+                    .overflow_hidden()
+                    .text_ellipsis()
+                    .child(line.to_string());
+            }
+            Some(OperationProgressDetail::Transfer {
+                count,
+                total,
+                transferred,
+                throughput,
+            }) => (Some((count, total)), transferred, throughput),
+            Some(OperationProgressDetail::Count(_)) | None => (None, None, None),
+        };
+        let metric_width = |sample: &str, window: &mut Window| {
+            monospace_sample_width(window, theme, 12.0, FontWeight::NORMAL, sample)
+        };
+        let bytes_width = metric_width(PROGRESS_BYTES_SAMPLE, window);
+        let speed_width = metric_width(PROGRESS_SPEED_SAMPLE, window);
+
+        let count_cell = div()
+            .debug_selector(move || format!("operation_progress_count_{}", operation_id.0))
+            .flex_none()
+            .flex()
+            .items_center()
+            .whitespace_nowrap();
+        let count_cell = match count {
+            Some((count, total)) => {
+                let count_str = count.to_string();
+                let total_str = total.to_string();
+                let done_width =
+                    metric_width(&"8".repeat(total_str.len().max(count_str.len())), window);
+                count_cell
+                    .child(div().w(done_width).flex().justify_end().child(count_str))
+                    .child(
+                        div()
+                            .debug_selector(move || {
+                                format!("operation_progress_total_{}", operation_id.0)
+                            })
+                            .child(format!("/{total_str}")),
+                    )
+            }
+            None => count_cell.child(PROGRESS_PLACEHOLDER),
+        };
+        let metric = |selector: &'static str, width: Pixels, value: Option<&str>| {
+            div()
+                .debug_selector(move || format!("operation_progress_{selector}_{}", operation_id.0))
+                .min_w(width)
+                .flex()
+                .justify_end()
+                .child(value.unwrap_or(PROGRESS_PLACEHOLDER).to_string())
+        };
+
+        base.flex()
+            .flex_wrap()
+            .items_center()
+            .justify_between()
+            .gap_x_2()
+            .gap_y_1()
+            .overflow_hidden()
+            .child(count_cell)
+            .child(
+                div()
+                    .flex_none()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    .whitespace_nowrap()
+                    .child(metric("bytes", bytes_width, transferred))
+                    .child(metric("speed", speed_width, throughput)),
+            )
+    }
+
+    fn render_operation_progress_actions(
+        &self,
+        theme: AppTheme,
+        progress: &OperationProgress,
         cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
-        let theme = AppTheme::current(cx);
-        let ui_scale = crate::ui_scale::UiScale::current(cx).with_appearance(theme.metrics);
+    ) -> gpui::Div {
         let operation_id = progress.operation_id;
         let repo_id = progress.repo_id;
-        let accent = theme.colors.accent.foreground;
-        let percent = progress.progress.as_ref().and_then(|meter| meter.percent);
-
         let details_button = components::Button::new(
             format!("operation_progress_details_{}", operation_id.0),
             "Details",
@@ -1159,100 +1426,76 @@ impl ToastHost {
         })
         .debug_selector(move || format!("operation_progress_stop_{}", operation_id.0));
 
-        let status = match progress.percent_label() {
-            Some(percent) => format!("{percent} · {}", progress.elapsed(now)),
-            None => progress.elapsed(now),
+        div()
+            .flex_none()
+            .flex()
+            .gap_1()
+            .when(progress.label == "Pull", |actions| {
+                actions.child(details_button)
+            })
+            .child(stop_button)
+    }
+
+    fn render_operation_progress_toast(
+        &self,
+        progress: &OperationProgress,
+        now: std::time::SystemTime,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let theme = AppTheme::current(cx);
+        let ui_scale = crate::ui_scale::UiScale::current(cx).with_appearance(theme.metrics);
+        let operation_id = progress.operation_id;
+        let accent = theme.colors.accent.foreground;
+        let percent = progress.progress.as_ref().and_then(|meter| meter.percent);
+        let detail = progress.detail();
+        let inline_count = match (&percent, &detail) {
+            (None, Some(OperationProgressDetail::Count(count))) => Some(*count),
+            _ => None,
         };
+        let detail = if inline_count.is_some() { None } else { detail };
+        let fill_ratio =
+            crate::view::clone_progress::clone_progress_fill_ratio(percent.unwrap_or(0));
+
         let content = div()
             .debug_selector(move || format!("operation_progress_toast_{}", operation_id.0))
             .w_full()
             .flex()
             .flex_col()
-            .gap_2()
-            .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .child(svg_spinner(
-                        ("operation_progress_spinner", operation_id.0),
-                        accent,
-                        ui_scale.px(16.0),
-                    ))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .flex_col()
-                            .gap_0p5()
-                            .child(div().font_weight(FontWeight::BOLD).child(progress.title()))
-                            .child(
-                                div()
-                                    .text_size(theme.ui_text(14.0))
-                                    .text_color(theme.colors.foreground.secondary)
-                                    .line_clamp(1)
-                                    .overflow_hidden()
-                                    .child(progress.subtitle.clone()),
-                            ),
-                    ),
-            )
+            .gap_1p5()
+            .child(Self::render_operation_progress_header(
+                theme,
+                ui_scale,
+                progress,
+                now,
+                accent,
+                self.render_operation_progress_actions(theme, progress, cx),
+            ))
             .when_some(progress.explanation(), |this, explanation| {
                 this.child(div().text_size(theme.ui_text(14.0)).child(explanation))
             })
+            .child(Self::render_operation_progress_phase_row(
+                window,
+                theme,
+                progress,
+                accent,
+                inline_count,
+            ))
             .child(
-                div()
-                    .w_full()
-                    .flex()
-                    .items_center()
-                    .justify_between()
-                    .gap_2()
-                    .text_size(theme.ui_text(14.0))
-                    .child(
-                        div()
-                            .flex_1()
-                            .min_w(px(0.0))
-                            .text_color(accent)
-                            .line_clamp(1)
-                            .overflow_hidden()
-                            .child(progress.phase().to_string()),
-                    )
-                    .child(div().font_weight(FontWeight::SEMIBOLD).child(status)),
+                components::progress_bar(
+                    theme,
+                    ui_scale,
+                    fill_ratio,
+                    with_alpha(accent, if theme.is_dark { 0.88 } else { 0.80 }),
+                )
+                .debug_selector(move || format!("operation_progress_bar_{}", operation_id.0)),
             )
-            .when_some(percent, |this, percent| {
-                this.child(
-                    components::progress_bar(
-                        theme,
-                        ui_scale,
-                        crate::view::clone_progress::clone_progress_fill_ratio(percent),
-                        with_alpha(accent, if theme.is_dark { 0.88 } else { 0.80 }),
-                    )
-                    .debug_selector(move || format!("operation_progress_bar_{}", operation_id.0)),
-                )
-            })
-            .when(!progress.latest_line.is_empty(), |this| {
-                this.child(
-                    div()
-                        .debug_selector(move || {
-                            format!("operation_progress_output_{}", operation_id.0)
-                        })
-                        .text_size(theme.ui_text(12.0))
-                        .text_color(theme.colors.foreground.secondary)
-                        .line_clamp(2)
-                        .overflow_hidden()
-                        .child(progress.latest_line.clone()),
-                )
-            })
-            .child(
-                div()
-                    .pt_1()
-                    .flex()
-                    .gap_2()
-                    .when(progress.label == "Pull", |actions| {
-                        actions.child(details_button)
-                    })
-                    .child(stop_button),
-            );
+            .child(Self::render_operation_progress_detail_row(
+                window,
+                theme,
+                operation_id,
+                detail,
+            ));
 
         self.render_progress_shell(theme, ui_scale, content)
     }
@@ -1496,7 +1739,7 @@ impl ToastHost {
 }
 
 impl Render for ToastHost {
-    fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+    fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         #[cfg(any(test, feature = "benchmarks"))]
         {
             self.render_count += 1;
@@ -1529,7 +1772,7 @@ impl Render for ToastHost {
 
         let mut progress_toasts = Vec::new();
         if let Some(progress) = self.clone_progress.clone() {
-            progress_toasts.push(self.render_clone_progress_toast(progress, cx));
+            progress_toasts.push(self.render_clone_progress_toast(progress, window, cx));
         }
         progress_toasts.extend(self.submodule_add_progress.iter().enumerate().map(
             |(ix, progress)| self.render_submodule_add_progress_toast(ix as u64, progress, cx),
@@ -1551,7 +1794,7 @@ impl Render for ToastHost {
             .cloned()
             .collect::<Vec<_>>()
         {
-            progress_toasts.push(self.render_operation_progress_toast(&progress, now, cx));
+            progress_toasts.push(self.render_operation_progress_toast(&progress, now, window, cx));
         }
         let has_progress = !progress_toasts.is_empty();
         let max_other = if has_progress { 2 } else { 3 };
@@ -1730,598 +1973,4 @@ impl Render for ToastHost {
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn errors_stay_until_closed_and_other_toasts_expire() {
-        assert_eq!(toast_ttl(components::ToastKind::Error), None);
-        assert!(toast_ttl(components::ToastKind::Warning).is_some());
-        assert!(toast_ttl(components::ToastKind::Success).is_some());
-    }
-
-    #[gpui::test]
-    fn expiring_toasts_fade_out_then_leave(cx: &mut gpui::TestAppContext) {
-        let host = cx.update(|app| {
-            app.new(|cx| {
-                let mut host = ToastHost::new(gpui::WeakEntity::new_invalid());
-                // Only the live runtime gives toasts a TTL.
-                crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
-                    host.push_toast(components::ToastKind::Success, "Saved".into(), cx)
-                });
-                host
-            })
-        });
-        let leaving = |cx: &mut gpui::TestAppContext| {
-            cx.update(|app| {
-                host.read(app)
-                    .toasts
-                    .iter()
-                    .map(|toast| toast.leaving)
-                    .collect::<Vec<_>>()
-            })
-        };
-        let shown = toast_fade_in_duration()
-            + toast_ttl(components::ToastKind::Success).expect("success toasts expire");
-
-        cx.executor()
-            .advance_clock(shown - Duration::from_millis(1));
-        cx.run_until_parked();
-        assert_eq!(leaving(cx), [false], "shown through its fade-in and TTL");
-        cx.executor().advance_clock(Duration::from_millis(1));
-        cx.run_until_parked();
-        assert_eq!(leaving(cx), [true], "then fades out");
-        cx.executor().advance_clock(toast_fade_out_duration());
-        cx.run_until_parked();
-        assert!(leaving(cx).is_empty(), "and is removed");
-    }
-    use crate::theme::with_alpha;
-    use gitcomet_state::model::{CloneProgressMeter, CloneProgressStage};
-    use palette::IntoColor;
-    use std::collections::VecDeque;
-    use std::path::PathBuf;
-    use std::sync::Arc;
-
-    fn clone_op(
-        dest: Arc<PathBuf>,
-        status: CloneOpStatus,
-        stage: CloneProgressStage,
-        percent: u8,
-        seq: u64,
-    ) -> CloneOpState {
-        CloneOpState {
-            url: Arc::<str>::from("file:///tmp/repo.git"),
-            dest,
-            status,
-            progress: CloneProgressMeter { stage, percent },
-            seq,
-            output_tail: VecDeque::new(),
-        }
-    }
-
-    fn submodule_add_progress(url: &str, path: &str) -> SubmoduleAddProgressState {
-        SubmoduleAddProgressState {
-            url: url.to_string(),
-            path: PathBuf::from(path),
-        }
-    }
-
-    #[test]
-    fn apply_clone_progress_sync_tracks_running_progress_and_deduplicates_same_seq() {
-        let dest = Arc::new(PathBuf::from("/tmp/repo"));
-        let op = clone_op(
-            Arc::clone(&dest),
-            CloneOpStatus::Running,
-            CloneProgressStage::Loading,
-            32,
-            7,
-        );
-        let mut progress = None;
-        let mut last_seq = 0;
-        let mut tracked_dest = None;
-
-        let first =
-            apply_clone_progress_sync(&mut progress, &mut last_seq, &mut tracked_dest, Some(&op));
-        assert_eq!(
-            first,
-            CloneProgressSyncAction {
-                progress_changed: true,
-                notice: None,
-            }
-        );
-        assert_eq!(progress.as_ref(), Some(&op));
-        assert_eq!(last_seq, 7);
-        assert_eq!(tracked_dest.as_ref(), Some(&dest));
-
-        let second =
-            apply_clone_progress_sync(&mut progress, &mut last_seq, &mut tracked_dest, Some(&op));
-        assert_eq!(
-            second,
-            CloneProgressSyncAction {
-                progress_changed: false,
-                notice: None,
-            }
-        );
-        assert_eq!(progress.as_ref(), Some(&op));
-        assert_eq!(last_seq, 7);
-    }
-
-    #[test]
-    fn apply_clone_progress_sync_resets_for_restarted_clone_even_at_same_path() {
-        let first_dest = Arc::new(PathBuf::from("/tmp/repo"));
-        let second_dest = Arc::new(PathBuf::from("/tmp/repo"));
-        let first = clone_op(
-            Arc::clone(&first_dest),
-            CloneOpStatus::Running,
-            CloneProgressStage::RemoteObjects,
-            91,
-            9,
-        );
-        let restarted = clone_op(
-            Arc::clone(&second_dest),
-            CloneOpStatus::Running,
-            CloneProgressStage::Loading,
-            4,
-            1,
-        );
-        let mut progress = Some(first.clone());
-        let mut last_seq = first.seq;
-        let mut tracked_dest = Some(first_dest);
-
-        let action = apply_clone_progress_sync(
-            &mut progress,
-            &mut last_seq,
-            &mut tracked_dest,
-            Some(&restarted),
-        );
-
-        assert_eq!(
-            action,
-            CloneProgressSyncAction {
-                progress_changed: true,
-                notice: None,
-            }
-        );
-        assert_eq!(progress.as_ref(), Some(&restarted));
-        assert_eq!(last_seq, 1);
-        assert_eq!(tracked_dest.as_ref(), Some(&second_dest));
-    }
-
-    #[test]
-    fn apply_clone_progress_sync_emits_success_notice_once_and_clears_progress() {
-        let dest = Arc::new(PathBuf::from("/tmp/repo"));
-        let finished = clone_op(
-            Arc::clone(&dest),
-            CloneOpStatus::FinishedOk,
-            CloneProgressStage::RemoteObjects,
-            100,
-            8,
-        );
-        let mut progress = Some(clone_op(
-            Arc::clone(&dest),
-            CloneOpStatus::Running,
-            CloneProgressStage::RemoteObjects,
-            84,
-            7,
-        ));
-        let mut last_seq = 7;
-        let mut tracked_dest = Some(dest);
-
-        let first = apply_clone_progress_sync(
-            &mut progress,
-            &mut last_seq,
-            &mut tracked_dest,
-            Some(&finished),
-        );
-        assert_eq!(
-            first,
-            CloneProgressSyncAction {
-                progress_changed: true,
-                notice: Some((
-                    components::ToastKind::Success,
-                    "Clone finished: /tmp/repo".to_string(),
-                )),
-            }
-        );
-        assert!(progress.is_none());
-        assert_eq!(last_seq, 8);
-        assert!(tracked_dest.is_none());
-
-        let second = apply_clone_progress_sync(
-            &mut progress,
-            &mut last_seq,
-            &mut tracked_dest,
-            Some(&finished),
-        );
-        assert_eq!(
-            second,
-            CloneProgressSyncAction {
-                progress_changed: false,
-                notice: None,
-            }
-        );
-    }
-
-    #[test]
-    fn clone_authentication_wait_clears_progress_without_a_notice_and_allows_fast_retry() {
-        let dest = Arc::new(PathBuf::from("/tmp/repo"));
-        let waiting = clone_op(
-            Arc::clone(&dest),
-            CloneOpStatus::WaitingForAuthentication,
-            CloneProgressStage::Loading,
-            0,
-            1,
-        );
-        let mut progress = Some(clone_op(
-            Arc::clone(&dest),
-            CloneOpStatus::Running,
-            CloneProgressStage::Loading,
-            0,
-            0,
-        ));
-        let mut last_seq = 0;
-        let mut tracked_dest = Some(dest);
-
-        let action = apply_clone_progress_sync(
-            &mut progress,
-            &mut last_seq,
-            &mut tracked_dest,
-            Some(&waiting),
-        );
-        assert!(action.progress_changed);
-        assert!(action.notice.is_none());
-        assert!(progress.is_none());
-        assert!(tracked_dest.is_none());
-        assert_eq!(last_seq, 0);
-
-        // The retry completes before the UI observes its Running snapshot,
-        // and reuses the challenge's sequence number.
-        let finished = clone_op(
-            Arc::new(PathBuf::from("/tmp/repo")),
-            CloneOpStatus::FinishedOk,
-            CloneProgressStage::RemoteObjects,
-            100,
-            waiting.seq,
-        );
-        let action = apply_clone_progress_sync(
-            &mut progress,
-            &mut last_seq,
-            &mut tracked_dest,
-            Some(&finished),
-        );
-        assert_eq!(
-            action.notice,
-            Some((
-                components::ToastKind::Success,
-                "Clone finished: /tmp/repo".to_string(),
-            ))
-        );
-        let repeated = apply_clone_progress_sync(
-            &mut progress,
-            &mut last_seq,
-            &mut tracked_dest,
-            Some(&finished),
-        );
-        assert!(repeated.notice.is_none());
-    }
-
-    #[test]
-    fn clone_retry_completion_is_reported_when_waiting_and_running_snapshots_are_skipped() {
-        for status in [
-            CloneOpStatus::FinishedOk,
-            CloneOpStatus::FinishedErr("Clone failed: network disconnected".into()),
-        ] {
-            let dest = Arc::new(PathBuf::from("/tmp/repo"));
-            let mut progress = Some(clone_op(
-                Arc::clone(&dest),
-                CloneOpStatus::Running,
-                CloneProgressStage::Loading,
-                0,
-                1,
-            ));
-            let mut last_seq = 1;
-            let mut tracked_dest = Some(dest);
-            let expected_kind = if matches!(&status, CloneOpStatus::FinishedOk) {
-                components::ToastKind::Success
-            } else {
-                components::ToastKind::Error
-            };
-            let finished = clone_op(
-                Arc::new(PathBuf::from("/tmp/repo")),
-                status,
-                CloneProgressStage::Loading,
-                0,
-                1,
-            );
-
-            let action = apply_clone_progress_sync(
-                &mut progress,
-                &mut last_seq,
-                &mut tracked_dest,
-                Some(&finished),
-            );
-            assert!(action.progress_changed);
-            assert_eq!(action.notice.map(|(kind, _)| kind), Some(expected_kind));
-            assert!(progress.is_none());
-            let repeated = apply_clone_progress_sync(
-                &mut progress,
-                &mut last_seq,
-                &mut tracked_dest,
-                Some(&finished),
-            );
-            assert!(repeated.notice.is_none());
-        }
-    }
-
-    #[test]
-    fn cancelling_clone_authentication_is_quiet_but_terminal_retry_failure_is_reported() {
-        let waiting = clone_op(
-            Arc::new(PathBuf::from("/tmp/repo")),
-            CloneOpStatus::WaitingForAuthentication,
-            CloneProgressStage::Loading,
-            0,
-            1,
-        );
-        let mut progress = None;
-        let mut last_seq = 0;
-        let mut tracked_dest = None;
-
-        for next in [Some(&waiting), Some(&waiting), None] {
-            let action =
-                apply_clone_progress_sync(&mut progress, &mut last_seq, &mut tracked_dest, next);
-            assert!(action.notice.is_none());
-            assert!(progress.is_none());
-        }
-
-        let failed = clone_op(
-            Arc::new(PathBuf::from("/tmp/repo")),
-            CloneOpStatus::FinishedErr("Clone failed: network disconnected".into()),
-            CloneProgressStage::Loading,
-            0,
-            1,
-        );
-        let action = apply_clone_progress_sync(
-            &mut progress,
-            &mut last_seq,
-            &mut tracked_dest,
-            Some(&failed),
-        );
-        assert_eq!(
-            action.notice,
-            Some((
-                components::ToastKind::Error,
-                "Clone failed: network disconnected".into(),
-            ))
-        );
-    }
-
-    #[test]
-    fn apply_clone_progress_sync_emits_cancel_notice_and_clears_progress() {
-        let dest = Arc::new(PathBuf::from("/tmp/repo"));
-        let finished = clone_op(
-            Arc::clone(&dest),
-            CloneOpStatus::Cancelled,
-            CloneProgressStage::Loading,
-            12,
-            5,
-        );
-        let mut progress = Some(clone_op(
-            Arc::clone(&dest),
-            CloneOpStatus::Cancelling,
-            CloneProgressStage::Loading,
-            12,
-            4,
-        ));
-        let mut last_seq = 4;
-        let mut tracked_dest = Some(dest);
-
-        let action = apply_clone_progress_sync(
-            &mut progress,
-            &mut last_seq,
-            &mut tracked_dest,
-            Some(&finished),
-        );
-
-        assert_eq!(
-            action,
-            CloneProgressSyncAction {
-                progress_changed: true,
-                notice: Some((
-                    components::ToastKind::Warning,
-                    "Clone aborted: /tmp/repo".to_string(),
-                )),
-            }
-        );
-        assert!(progress.is_none());
-        assert_eq!(last_seq, 5);
-        assert!(tracked_dest.is_none());
-    }
-
-    #[test]
-    fn apply_clone_progress_sync_emits_error_notice_and_clears_progress() {
-        let dest = Arc::new(PathBuf::from("/tmp/repo"));
-        let finished = clone_op(
-            Arc::clone(&dest),
-            CloneOpStatus::FinishedErr("Clone failed: permission denied".to_string()),
-            CloneProgressStage::RemoteObjects,
-            57,
-            11,
-        );
-        let mut progress = Some(clone_op(
-            Arc::clone(&dest),
-            CloneOpStatus::Running,
-            CloneProgressStage::RemoteObjects,
-            57,
-            10,
-        ));
-        let mut last_seq = 10;
-        let mut tracked_dest = Some(dest);
-
-        let action = apply_clone_progress_sync(
-            &mut progress,
-            &mut last_seq,
-            &mut tracked_dest,
-            Some(&finished),
-        );
-
-        assert_eq!(
-            action,
-            CloneProgressSyncAction {
-                progress_changed: true,
-                notice: Some((
-                    components::ToastKind::Error,
-                    "Clone failed: permission denied".to_string(),
-                )),
-            }
-        );
-        assert!(progress.is_none());
-        assert_eq!(last_seq, 11);
-        assert!(tracked_dest.is_none());
-    }
-
-    #[test]
-    fn apply_clone_progress_sync_clears_progress_when_clone_disappears() {
-        let dest = Arc::new(PathBuf::from("/tmp/repo"));
-        let mut progress = Some(clone_op(
-            Arc::clone(&dest),
-            CloneOpStatus::Running,
-            CloneProgressStage::Loading,
-            43,
-            3,
-        ));
-        let mut last_seq = 3;
-        let mut tracked_dest = Some(dest);
-
-        let action =
-            apply_clone_progress_sync(&mut progress, &mut last_seq, &mut tracked_dest, None);
-
-        assert_eq!(
-            action,
-            CloneProgressSyncAction {
-                progress_changed: true,
-                notice: None,
-            }
-        );
-        assert!(progress.is_none());
-        assert_eq!(last_seq, 0);
-        assert!(tracked_dest.is_none());
-    }
-
-    #[test]
-    fn apply_submodule_add_progress_sync_deduplicates_equal_snapshots() {
-        let mut progress = vec![submodule_add_progress(
-            "https://example.com/sub.git",
-            "mods/sub",
-        )];
-
-        assert!(!apply_submodule_add_progress_sync(
-            &mut progress,
-            &[submodule_add_progress(
-                "https://example.com/sub.git",
-                "mods/sub",
-            )],
-        ));
-        assert_eq!(
-            progress,
-            vec![submodule_add_progress(
-                "https://example.com/sub.git",
-                "mods/sub"
-            )]
-        );
-    }
-
-    #[test]
-    fn apply_submodule_add_progress_sync_replaces_and_clears_entries() {
-        let mut progress = vec![submodule_add_progress(
-            "https://example.com/one.git",
-            "mods/one",
-        )];
-
-        assert!(apply_submodule_add_progress_sync(
-            &mut progress,
-            &[
-                submodule_add_progress("https://example.com/two.git", "mods/two"),
-                submodule_add_progress("https://example.com/three.git", "mods/three"),
-            ],
-        ));
-        assert_eq!(
-            progress,
-            vec![
-                submodule_add_progress("https://example.com/two.git", "mods/two"),
-                submodule_add_progress("https://example.com/three.git", "mods/three"),
-            ]
-        );
-
-        assert!(apply_submodule_add_progress_sync(&mut progress, &[]));
-        assert!(progress.is_empty());
-    }
-
-    #[test]
-    fn submodule_progress_masks_url_credentials() {
-        let label =
-            submodule_add_progress_url_label("https://alice:secret@example.com/org/repo.git");
-        assert_eq!(label, "https://alice:***@example.com/org/repo.git");
-        assert!(!label.contains("secret"));
-    }
-
-    #[gpui::test]
-    fn toast_inputs_follow_their_window_theme(cx: &mut gpui::TestAppContext) {
-        let light = AppTheme::gitcomet_light();
-        let dark = AppTheme::gitcomet_dark();
-
-        let (host, cx) = cx.add_window_view(|_, cx| {
-            let mut host = ToastHost::new(gpui::WeakEntity::new_invalid());
-            host.push_survey_toast(
-                "survey-id",
-                "Survey",
-                "Help shape GitComet by taking a short user survey.",
-                "https://example.com",
-                "Open Survey",
-                "Later",
-                60,
-                cx,
-            );
-            host
-        });
-        let window_id = cx.update(|window, _| window.window_handle().window_id());
-        let toast_input = cx.update(|_, app| {
-            let host = host.read(app);
-            assert_eq!(host.toasts.len(), 1);
-            let ToastBody::Text { input, .. } = &host.toasts[0].body else {
-                panic!("a survey toast is text");
-            };
-            input.clone()
-        });
-
-        for theme in [light, dark] {
-            cx.update(|_, app| crate::theme::set_window_theme(app, window_id, theme));
-            crate::test_support::refresh_and_draw(cx);
-            cx.update(|_, app| {
-                assert_eq!(
-                    toast_input.read(app).debug_text_color(),
-                    theme.colors.foreground.primary.into_color()
-                );
-            });
-        }
-    }
-
-    #[test]
-    fn clone_progress_shell_uses_a_subtle_accent_border() {
-        let dark = AppTheme::gitcomet_dark();
-        let light = AppTheme::gitcomet_light();
-
-        assert_eq!(
-            clone_progress_shell_border_color(dark),
-            with_alpha(dark.colors.accent.foreground, 0.36)
-        );
-        assert_eq!(
-            clone_progress_shell_border_color(light),
-            with_alpha(light.colors.accent.foreground, 0.28)
-        );
-    }
-
-    #[test]
-    fn toast_stack_anchor_is_bottom_left() {
-        assert_eq!(toast_viewport_corner(), ToastViewportCorner::BottomLeft);
-    }
-}
+mod tests;
