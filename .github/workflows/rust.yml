@@ -145,7 +145,7 @@ jobs:
           cold-cache: ${{ inputs.cold-cache }}
           nextest: "false"
       - name: Lint public libraries and host
-        run: cargo clippy --locked -p gitcomet-ui-kit -p gitcomet-extension-api -p gitcomet-extension-example -p gitcomet-ui-gpui -p gitcomet-app -- -D warnings
+        run: cargo clippy --locked -p gitcomet-http -p gitcomet-ui-kit -p gitcomet-extension-api -p gitcomet-extension-example -p gitcomet-ui-gpui -p gitcomet-app -- -D warnings
       - name: Build public documentation
         env:
           RUSTDOCFLAGS: "-D warnings"
