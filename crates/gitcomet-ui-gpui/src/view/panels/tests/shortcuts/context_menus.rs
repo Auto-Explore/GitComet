@@ -780,6 +780,7 @@ fn repo_operation_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::T
         }),
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
         remote: "origin".to_string(),

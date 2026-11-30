@@ -1764,6 +1764,7 @@ mod cache_regressions {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         }]);
         let graph = Arc::new(
             IndexedGraph::build(

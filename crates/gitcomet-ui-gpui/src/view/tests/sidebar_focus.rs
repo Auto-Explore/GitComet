@@ -16,6 +16,7 @@ fn render_branches_with_focus(
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     };
     let mut state = view_state_with_active_ready_repo(RepoId(1));
     state.repos[0].branches = Loadable::Ready(Arc::new(vec![

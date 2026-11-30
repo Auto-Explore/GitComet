@@ -387,6 +387,7 @@ fn branch(name: &str, target: &str) -> Branch {
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }
 }
 

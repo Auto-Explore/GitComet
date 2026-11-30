@@ -20,6 +20,7 @@ fn branch_named(name: &str) -> gitcomet_core::domain::Branch {
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }
 }
 

@@ -693,7 +693,7 @@ pub(in crate::view) enum HistoryBranchSync {
 }
 
 impl HistoryBranchSync {
-    fn of(branch: &Branch) -> Self {
+    pub(in crate::view) fn of(branch: &Branch) -> Self {
         if branch.upstream.is_some() {
             return match branch.divergence {
                 Some(divergence) if divergence.ahead > 0 || divergence.behind > 0 => {
@@ -1303,8 +1303,9 @@ fn commits_phrase(count: usize) -> String {
     }
 }
 
-/// The pill's sync state in words, for the refs hover.
-fn history_branch_sync_status(branch: &Branch) -> Option<SharedString> {
+/// The pill's sync state in words, for the refs hover and the sidebar's
+/// branch tooltip.
+pub(in crate::view) fn history_branch_sync_status(branch: &Branch) -> Option<SharedString> {
     let upstream = || {
         branch
             .upstream

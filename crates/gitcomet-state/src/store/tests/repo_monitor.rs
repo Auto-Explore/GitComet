@@ -175,6 +175,7 @@ impl GitRepository for RepoActivationRecordingRepo {
                 branch: Some("main".into()),
                 detached: false,
                 last_activity: None,
+                missing: false,
             }])
         };
         let result = result?;
@@ -566,6 +567,7 @@ fn checked_activation_skips_only_the_settled_single_checkout_listing() {
             branch: Some("main".into()),
             detached: false,
             last_activity: None,
+            missing: false,
         };
         repo.set_worktrees(Loadable::Ready(vec![own.clone()]));
         repo.set_worktree_dirty(Loadable::Ready(Vec::new()));
@@ -579,6 +581,7 @@ fn checked_activation_skips_only_the_settled_single_checkout_listing() {
                     branch: Some("linked".into()),
                     detached: false,
                     last_activity: None,
+                    missing: false,
                 },
             ])),
             "unknown list" => repo.set_worktrees(Loadable::NotLoaded),

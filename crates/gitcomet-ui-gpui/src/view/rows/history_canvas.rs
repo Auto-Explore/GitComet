@@ -505,6 +505,8 @@ struct HistoryChipVisual {
     ahead: gpui::Rgba,
     /// Pull arrows and counts, orange like the sidebar's.
     behind: gpui::Rgba,
+    /// Arrows and counts with no upstream behind them, grey.
+    unpushed: gpui::Rgba,
 }
 
 fn relative_luminance(color: gpui::Rgba) -> f32 {
@@ -617,6 +619,7 @@ fn history_chip_visual(
         icon: lane_chip.icon,
         ahead: theme.colors.status.success.foreground,
         behind: theme.colors.status.warning.foreground,
+        unpushed: theme.colors.foreground.secondary,
     }
 }
 
@@ -852,6 +855,9 @@ enum HistoryBranchChipIcon {
     Ahead(usize),
     /// Commits to pull, drawn as an arrow and its count.
     Behind(usize),
+    /// Commits on no remote, for a branch with no upstream to push to: a grey
+    /// arrow and count.
+    Unpushed(usize),
     UpstreamGone,
 }
 
@@ -869,7 +875,7 @@ impl HistoryBranchChipIcon {
             Self::Remote => "icons/cloud.svg",
             Self::LocalRemote => "icons/computer-cloud-background.svg",
             Self::Tag => "icons/tag.svg",
-            Self::Ahead(_) => "icons/arrow_up.svg",
+            Self::Ahead(_) | Self::Unpushed(_) => "icons/arrow_up.svg",
             Self::Behind(_) => "icons/arrow_down.svg",
             Self::UpstreamGone => "icons/cloud_off.svg",
         }
@@ -883,6 +889,7 @@ impl HistoryBranchChipIcon {
             | Self::Tag
             | Self::Ahead(_)
             | Self::Behind(_)
+            | Self::Unpushed(_)
             | Self::UpstreamGone => None,
         }
     }
@@ -894,6 +901,7 @@ impl HistoryBranchChipIcon {
             | Self::Tag
             | Self::Ahead(_)
             | Self::Behind(_)
+            | Self::Unpushed(_)
             | Self::UpstreamGone => icon_size,
             Self::LocalRemote => combined_icon_size,
         }
@@ -901,20 +909,26 @@ impl HistoryBranchChipIcon {
 
     /// The text drawn after an arrow.
     fn count_label(self) -> Option<SharedString> {
-        let (Self::Ahead(count) | Self::Behind(count)) = self else {
+        let (Self::Ahead(count) | Self::Behind(count) | Self::Unpushed(count)) = self else {
             return None;
         };
-        Some(if count > HISTORY_BRANCH_CHIP_COUNT_MAX {
-            format!("{HISTORY_BRANCH_CHIP_COUNT_MAX}+").into()
-        } else {
-            count.to_string().into()
-        })
+        // Built once: chips lay out on every paint, so no label allocates.
+        static LABELS: std::sync::LazyLock<Vec<SharedString>> = std::sync::LazyLock::new(|| {
+            (0..=HISTORY_BRANCH_CHIP_COUNT_MAX)
+                .map(|count| SharedString::from(count.to_string()))
+                .chain([SharedString::from(format!(
+                    "{HISTORY_BRANCH_CHIP_COUNT_MAX}+"
+                ))])
+                .collect()
+        });
+        Some(LABELS[count.min(HISTORY_BRANCH_CHIP_COUNT_MAX + 1)].clone())
     }
 
     fn color(self, visual: &HistoryChipVisual) -> gpui::Rgba {
         match self {
             Self::Ahead(_) => visual.ahead,
             Self::Behind(_) => visual.behind,
+            Self::Unpushed(_) => visual.unpushed,
             Self::UpstreamGone => with_alpha(visual.icon, HISTORY_BRANCH_CHIP_MUTED_ALPHA),
             Self::Local | Self::Remote | Self::LocalRemote | Self::Tag => visual.icon,
         }
@@ -945,7 +959,7 @@ fn history_branch_chip_icons(chip: &HistoryBranchChipVm) -> HistoryBranchChipIco
             return icons;
         }
         HistoryBranchSync::Unpushed { commits } => {
-            icons.push(HistoryBranchChipIcon::Ahead(commits));
+            icons.push(HistoryBranchChipIcon::Unpushed(commits));
             return icons;
         }
         HistoryBranchSync::UpstreamGone => {
@@ -1245,9 +1259,9 @@ fn paint_history_chip(
         window,
     );
 
-    // Center the line box on the chip even when it is taller than the chip
-    // (clamping the offset to zero pushed the glyphs visibly below center).
-    let text_y = chip_bounds.top() + (chip_bounds.size.height - line_height) * 0.5;
+    // Labels and counts centre their capitals on the chip, as the icons centre
+    // on it; centring the line box left the glyphs low.
+    let text_y = cap_centered_line_top(shaped, line_height, chip_bounds.center().y, window);
     let _ = shaped.paint(
         point(chip_bounds.left() + pad_x, text_y),
         line_height,
@@ -1284,7 +1298,10 @@ fn paint_history_chip(
         {
             icon_x += painted_icon_size + count_gap;
             let _ = count.paint(
-                point(icon_x, text_y),
+                point(
+                    icon_x,
+                    cap_centered_line_top(count, line_height, chip_bounds.center().y, window),
+                ),
                 line_height,
                 gpui::TextAlign::Left,
                 None,
@@ -1306,6 +1323,28 @@ fn paint_history_chip(
         }
         icon_x += painted_icon_size;
     }
+}
+
+/// The top to paint `shaped` at, in a `line_height` box, so its cap height is
+/// centred on `center_y`: a capital or digit then sits exactly as high above
+/// the centre as below it, where centring the line box would leave it low.
+fn cap_centered_line_top(
+    shaped: &gpui::ShapedLine,
+    line_height: Pixels,
+    center_y: Pixels,
+    window: &mut Window,
+) -> Pixels {
+    let Some(fragment) = shaped.paint_fragments.first() else {
+        return center_y - line_height * 0.5;
+    };
+    let cap_height = window
+        .text_system()
+        .cap_height(fragment.font_id, fragment.font_size);
+    // `ShapedLine::paint` puts the baseline this far below the top it is given.
+    let baseline_offset = (line_height - shaped.ascent - shaped.descent) * 0.5 + shaped.ascent;
+    let scale = window.scale_factor();
+    let baseline = px((f32::from(center_y + cap_height * 0.5) * scale).round() / scale);
+    baseline - baseline_offset
 }
 
 fn fx_hash_str(text: &str) -> u64 {
@@ -1445,7 +1484,18 @@ fn layout_history_ref_chips(
     // pill radius (999) must be capped to half the height.
     let chip_radius = px(theme.radii.control).min(chip_height * 0.5);
     let chip_border_w = scaled_px(1.0);
-    let branch_icon_size = scaled_px(HISTORY_BRANCH_CHIP_ICON_PX);
+    // An icon whose height differs from the chip's by an odd number of device
+    // pixels centres on a half pixel and rasterizes a pixel off; match parity.
+    let branch_icon_size = {
+        let scale = window.scale_factor();
+        let chip = (f32::from(chip_height) * scale).round();
+        let mut icon = (f32::from(scaled_px(HISTORY_BRANCH_CHIP_ICON_PX)) * scale).round();
+        // Grow rather than shrink: a thinner raster dims the stroke.
+        if (chip - icon) % 2.0 != 0.0 {
+            icon += 1.0;
+        }
+        px(icon / scale)
+    };
     let branch_combined_icon_size = scaled_px(HISTORY_BRANCH_CHIP_COMBINED_ICON_PX);
     let branch_text_icon_gap = scaled_px(HISTORY_BRANCH_CHIP_TEXT_ICON_GAP_PX);
     let branch_icon_gap = scaled_px(HISTORY_BRANCH_CHIP_ICON_GAP_PX);

@@ -1742,6 +1742,7 @@ fn remote_branch_menu_preserves_exact_identity_and_uses_its_loaded_tip(
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             }]));
             // Both exact refs intentionally render as `team/alice/main`.
             repo.remote_branches = Loadable::Ready(Arc::new(vec![
@@ -1938,6 +1939,7 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
                 }),
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             }]));
             repo.remote_branches = Loadable::Ready(Arc::new(vec![
                 gitcomet_core::domain::RemoteBranch {
@@ -2091,6 +2093,7 @@ fn remote_branch_menu_offers_set_tracking_upstream_only_without_current_upstream
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             }]));
             repo.remote_branches =
                 Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
@@ -2183,6 +2186,7 @@ fn remote_branch_menu_offers_set_tracking_upstream_only_without_current_upstream
                 }),
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             }]));
             let state = Arc::new(AppState {
                 repos: vec![repo],
@@ -2252,6 +2256,7 @@ fn pull_and_push_picker_headers_include_tracking_branch_name(cx: &mut gpui::Test
                 }),
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             }]));
 
             let state = Arc::new(AppState {
@@ -2325,6 +2330,7 @@ fn pull_menu_disables_every_pull_mode_without_an_upstream(cx: &mut gpui::TestApp
                     upstream,
                     divergence: None,
                     publication: Default::default(),
+                    committed_at: None,
                 }]));
                 repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
                     name: "origin".to_string(),

@@ -11,7 +11,6 @@ use gitcomet_core::diff_engine::{DiffEngine, DiffEngineStatus};
 use gitcomet_core::domain::RepoStatus;
 use gitcomet_core::domain::{
     Branch, Commit, CommitId, DiffArea, DiffTarget, FileStatus, FileStatusKind, Tag,
-    UpstreamDivergence,
 };
 use gitcomet_core::file_diff::FileDiffRow;
 use gitcomet_core::git_operation::GitOperationId;

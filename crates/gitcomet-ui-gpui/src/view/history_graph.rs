@@ -410,15 +410,19 @@ where
                 parent_ixs.push(parent_ix);
             }
         }
+        let is_branch_head = branch_head_mask.get(commit_ix).copied().unwrap_or(false);
         rows.push(
             walk.styled_transition(
                 commit_ix,
                 &parent_ixs,
                 is_merge,
-                branch_head_mask.get(commit_ix).copied().unwrap_or(false),
+                is_branch_head,
                 true,
                 dotted_rows.get(commit_ix).copied().unwrap_or(false),
-                tip_colors.get(commit.id_str()).copied(),
+                // Only a branch head starts a lane a branch owns.
+                is_branch_head
+                    .then(|| tip_colors.get(commit.id_str()).copied())
+                    .flatten(),
             )
             .paint,
         );

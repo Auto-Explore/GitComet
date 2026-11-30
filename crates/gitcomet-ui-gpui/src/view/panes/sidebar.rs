@@ -477,6 +477,10 @@ struct SidebarNotifyFingerprint {
     history_focus_hash: u64,
     status_revs: (u64, u64),
     selected_commit: Option<CommitId>,
+    /// A selected worktree changes row selects that worktree's rows.
+    worktree_selection_rev: u64,
+    /// Worktree rows show their uncommitted change counts.
+    worktree_dirty_rev: u64,
 }
 
 impl SidebarNotifyFingerprint {
@@ -526,6 +530,9 @@ impl SidebarNotifyFingerprint {
             history_focus_hash,
             status_revs,
             selected_commit: repo.and_then(|repo| repo.history_state.selected_commit.clone()),
+            worktree_selection_rev: repo
+                .map_or(0, |repo| repo.history_state.worktree_selection_rev),
+            worktree_dirty_rev: repo.map_or(0, |repo| repo.worktree_dirty_rev),
         }
     }
 }
@@ -544,7 +551,7 @@ impl SidebarPaneView {
         let documents = ui_model.read(cx).documents.clone();
         let documents_subscription = cx.observe(documents.changes(), |_, _, cx| cx.notify());
         // Badges fade and light up with the lane the log highlights.
-        cx.observe_global::<crate::view::lane_colors::SelectedLaneColor>(|_, cx| cx.notify())
+        cx.observe_global::<crate::view::lane_colors::SelectedLaneColors>(|_, cx| cx.notify())
             .detach();
         let mut sidebar_presentation_cache = SidebarPresentationCache::default();
         let initial_fingerprint = SidebarNotifyFingerprint::from_state_with_cache(
@@ -881,6 +888,19 @@ impl SidebarPaneView {
 
     /// The colour each of the active repository's branches owns in the log,
     /// known from the branch lists before any commit has loaded.
+    /// Remote branch tooltips date each tip from the ref metadata, which reads
+    /// every ref's tip and so stays on demand: a remote row asks for it when
+    /// the pointer enters, as a picker does when it opens.
+    pub(in crate::view) fn request_ref_metadata(&self) {
+        let Some(repo) = self.active_repo() else {
+            return;
+        };
+        if matches!(repo.ref_metadata, Loadable::NotLoaded) {
+            self.store
+                .dispatch(Msg::LoadRefMetadata { repo_id: repo.id });
+        }
+    }
+
     pub(in crate::view) fn branch_lane_colors(
         &mut self,
     ) -> Arc<crate::view::lane_colors::BranchLaneColors> {

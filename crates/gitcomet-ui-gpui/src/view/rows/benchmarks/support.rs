@@ -135,6 +135,7 @@ pub(crate) fn build_synthetic_repo_state_with_tags(
             behind: 2,
         }),
         publication: Default::default(),
+        committed_at: None,
     });
     for ix in 0..local_branches.saturating_sub(1) {
         branches.push(Branch {
@@ -143,6 +144,7 @@ pub(crate) fn build_synthetic_repo_state_with_tags(
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         });
     }
     repo.branches = Loadable::Ready(Arc::new(branches));
@@ -190,6 +192,7 @@ pub(crate) fn build_synthetic_repo_state_with_tags(
             branch: Some(format!("feature/worktree/{ix}")),
             detached: ix % 7 == 0,
             last_activity: None,
+            missing: false,
         });
     }
     repo.worktrees = Loadable::Ready(Arc::new(worktrees_vec));
@@ -673,6 +676,7 @@ pub(crate) fn build_branches_targeting_commits(
             behind: 2,
         }),
         publication: Default::default(),
+        committed_at: None,
     });
     let commit_len = commits.len().max(1);
     for ix in 0..local_count.saturating_sub(1) {
@@ -687,6 +691,7 @@ pub(crate) fn build_branches_targeting_commits(
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         });
     }
 

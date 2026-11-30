@@ -1623,6 +1623,7 @@ mod tests {
             upstream,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         }
     }
 

@@ -172,6 +172,7 @@ fn remote_upstream_branch_is_marked() {
         }),
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -225,6 +226,7 @@ fn branch_sidebar_keeps_leaf_before_children_when_branch_is_also_group() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "feature/topic".to_string(),
@@ -232,6 +234,7 @@ fn branch_sidebar_keeps_leaf_before_children_when_branch_is_also_group() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
     ]));
 
@@ -287,6 +290,7 @@ fn branch_sidebar_sorts_unsorted_local_branches() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "zeta".to_string(),
@@ -294,6 +298,7 @@ fn branch_sidebar_sorts_unsorted_local_branches() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "feature".to_string(),
@@ -301,6 +306,7 @@ fn branch_sidebar_sorts_unsorted_local_branches() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "alpha".to_string(),
@@ -308,6 +314,7 @@ fn branch_sidebar_sorts_unsorted_local_branches() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
     ]));
 
@@ -342,6 +349,7 @@ fn remote_section_excludes_upstream_without_remote_tracking_ref() {
         }),
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }]));
     repo.remotes = Loadable::Ready(Arc::new(vec![Remote {
         name: "origin".to_string(),
@@ -381,6 +389,7 @@ fn branch_sidebar_defaults_secondary_sections_to_collapsed() {
         branch: Some("main".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     repo.submodules = Loadable::Ready(Arc::new(vec![Submodule {
         path: PathBuf::from("vendor/lib"),
@@ -462,6 +471,7 @@ fn branch_sidebar_sorts_groups_before_branches_case_insensitively() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "topic/zeta".to_string(),
@@ -469,6 +479,7 @@ fn branch_sidebar_sorts_groups_before_branches_case_insensitively() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "Alpha".to_string(),
@@ -476,6 +487,7 @@ fn branch_sidebar_sorts_groups_before_branches_case_insensitively() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "topic/beta".to_string(),
@@ -483,6 +495,7 @@ fn branch_sidebar_sorts_groups_before_branches_case_insensitively() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "topic/Alpha".to_string(),
@@ -490,6 +503,7 @@ fn branch_sidebar_sorts_groups_before_branches_case_insensitively() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
     ]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![
@@ -574,6 +588,7 @@ fn branch_sidebar_collapses_branch_sections_without_hiding_other_sections() {
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -587,6 +602,7 @@ fn branch_sidebar_collapses_branch_sections_without_hiding_other_sections() {
         branch: Some("main".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     repo.submodules = Loadable::Ready(Arc::new(vec![Submodule {
         path: PathBuf::from("vendor/lib"),
@@ -711,6 +727,7 @@ fn branch_sidebar_collapses_local_branch_groups() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "feature/one".to_string(),
@@ -718,6 +735,7 @@ fn branch_sidebar_collapses_local_branch_groups() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "feature/two".to_string(),
@@ -725,6 +743,7 @@ fn branch_sidebar_collapses_local_branch_groups() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "main".to_string(),
@@ -732,6 +751,7 @@ fn branch_sidebar_collapses_local_branch_groups() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
     ]));
 
@@ -782,6 +802,7 @@ fn branch_sidebar_collapses_local_section_without_hiding_remote_rows() {
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -916,6 +937,7 @@ fn branch_sidebar_exposes_stable_collapse_keys_for_persistence() {
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -1280,6 +1302,7 @@ fn collapsed_branch_popover_search_keeps_its_section_scope(cx: &mut gpui::TestAp
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }]));
     state.repos[0].remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -1757,6 +1780,7 @@ fn active_branch_locate_button_expands_scrolls_and_selects_like_its_row(
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     };
     let mut branches = (0..80)
         .map(|ix| {
@@ -2018,6 +2042,7 @@ fn worktree_rows_are_two_lines_and_stack_by_their_heights(cx: &mut gpui::TestApp
         branch: Some("feature".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     };
     state.repos[0].worktrees = Loadable::Ready(Arc::new(vec![
         worktree("/tmp/first-worktree"),
@@ -2074,6 +2099,7 @@ fn flat_section_rows_start_in_their_header_icon_column(cx: &mut gpui::TestAppCon
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }]));
     state.repos[0].branches_rev = 1;
     state.repos[0].worktrees = Loadable::Ready(Arc::new(vec![Worktree {
@@ -2083,6 +2109,7 @@ fn flat_section_rows_start_in_their_header_icon_column(cx: &mut gpui::TestAppCon
         branch: Some("feature".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     state.repos[0].worktrees_rev = 1;
     store.replace_snapshot_for_test(Arc::new(state));
@@ -2142,6 +2169,7 @@ fn the_file_explorer_and_the_branch_tree_share_one_row_height(cx: &mut gpui::Tes
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         }]));
         state.repos[0].file_browser.entries = Loadable::Ready(Arc::new(vec![FileEntry {
             name: "a.rs".to_string(),
@@ -2469,6 +2497,7 @@ fn sidebar_worktree_badges_share_one_right_edge_near_the_pane_edge(cx: &mut gpui
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     };
     let worktree = |path: &str, branch: &str| gitcomet_core::domain::Worktree {
         bare: false,
@@ -2477,6 +2506,7 @@ fn sidebar_worktree_badges_share_one_right_edge_near_the_pane_edge(cx: &mut gpui
         branch: Some(branch.to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     };
     // Names and badge labels of deliberately different widths: the badges are
     // pushed against the trailing edge, so none of that may reach their right
@@ -2551,6 +2581,7 @@ fn right_clicking_a_branch_group_row_opens_the_group_context_menu(cx: &mut gpui:
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     };
     state.repos[0].head_branch = Loadable::Ready("main".to_string());
     state.repos[0].branches = Loadable::Ready(Arc::new(vec![
@@ -3376,6 +3407,7 @@ fn state_with_linked_worktree(selected: &str) -> AppState {
         branch: Some("feature".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
     repo.history_state.selected_commit = Some(CommitId(selected.into()));

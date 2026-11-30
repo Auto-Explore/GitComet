@@ -84,6 +84,7 @@ mod tests {
             branch: Some(branch.into()),
             detached: false,
             last_activity: None,
+            missing: false,
         }])
     }
 

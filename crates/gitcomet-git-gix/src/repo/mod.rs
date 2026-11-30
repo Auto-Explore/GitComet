@@ -219,11 +219,14 @@ type DivergenceCache = std::sync::Mutex<
 >;
 const DIVERGENCE_CACHE_LIMIT: usize = 512;
 
-/// Commits on no remote branch, for branches without an upstream, keyed by the
-/// branch tip, a hash of every remote branch tip and the shallow boundary.
-/// Shares [`DIVERGENCE_CACHE_LIMIT`].
-type UnpushedCache =
-    std::sync::Mutex<rustc_hash::FxHashMap<(gix::ObjectId, u64, ShallowSnapshot), usize>>;
+/// Commits on no remote branch for the tips the last branch listing asked
+/// about, valid for the remote tips and shallow boundary they were counted
+/// against. Replaced on every listing, so it never outgrows the branch list.
+type UnpushedCache = std::sync::Mutex<Option<git_ops::UnpushedCounts>>;
+
+/// Each branch tip's committer date. A commit never changes, so an entry stays
+/// right; replaced on every listing with the tips it asked about.
+type TipTimeCache = std::sync::Mutex<rustc_hash::FxHashMap<gix::ObjectId, i64>>;
 
 type RefMetadataCache =
     std::sync::Mutex<Option<(u64, Arc<rustc_hash::FxHashMap<String, RefMetadata>>)>>;
@@ -444,6 +447,7 @@ pub(crate) struct GixRepo {
     history_cache: log::cache::HistoryCache,
     divergence_cache: DivergenceCache,
     unpushed_cache: UnpushedCache,
+    tip_time_cache: TipTimeCache,
     /// `list_ref_metadata` output keyed by the ref namespace fingerprint; the
     /// `git for-each-ref` spawn and parse only rerun when a ref moved.
     ref_metadata_cache: RefMetadataCache,
@@ -509,6 +513,7 @@ impl GixRepo {
             history_cache: Default::default(),
             divergence_cache: DivergenceCache::default(),
             unpushed_cache: UnpushedCache::default(),
+            tip_time_cache: TipTimeCache::default(),
             ref_metadata_cache: std::sync::Mutex::new(None),
             preview_blob_verified: std::sync::Mutex::default(),
             worktree_source_memo: std::sync::Mutex::default(),

@@ -1955,6 +1955,7 @@ fn tracked_rewordable_repo(
         }),
         divergence: Some(gitcomet_core::domain::UpstreamDivergence { ahead, behind: 2 }),
         publication: Default::default(),
+        committed_at: None,
     }]));
     repo.prepare_commit_reword_position_for_test();
     repo
@@ -2446,6 +2447,7 @@ fn commit_card_branch_badges_open_the_sidebar_branch_menu(cx: &mut gpui::TestApp
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             }]));
             repo.remote_branches =
                 Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
@@ -2522,6 +2524,7 @@ fn commit_card_long_branch_badges_truncate_inside_the_card(cx: &mut gpui::TestAp
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             }]));
             repo.remote_branches =
                 Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
@@ -2590,6 +2593,7 @@ fn show_card_branches(
                         upstream: None,
                         divergence: None,
                         publication: Default::default(),
+                        committed_at: None,
                     })
                     .collect(),
             ));

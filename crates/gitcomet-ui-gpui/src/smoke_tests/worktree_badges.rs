@@ -29,6 +29,7 @@ fn branch_worktree_badge_aligns_to_edge_and_branch_menu_opens_on_right_click(
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             }]),
         },
     ));
@@ -42,6 +43,7 @@ fn branch_worktree_badge_aligns_to_edge_and_branch_menu_opens_on_right_click(
             branch: Some("feature/workspace".to_string()),
             detached: false,
             last_activity: None,
+            missing: false,
         }],
     );
 
@@ -140,6 +142,7 @@ fn worktree_branch_badge_shows_full_tooltip_when_truncated(cx: &mut gpui::TestAp
             branch: Some(branch.clone()),
             detached: false,
             last_activity: None,
+            missing: false,
         }],
     );
 
@@ -204,6 +207,7 @@ fn worktree_row_puts_name_and_branch_over_path_and_activity(cx: &mut gpui::TestA
             branch: Some(branch.clone()),
             detached: false,
             last_activity: Some(std::time::SystemTime::now()),
+            missing: false,
         }],
     );
 
@@ -285,10 +289,20 @@ fn worktree_row_puts_name_and_branch_over_path_and_activity(cx: &mut gpui::TestA
 
     cx.simulate_mouse_move(branch_label_bounds.center(), None, Modifiers::default());
     view::test_support::wait_for_native_tooltip(cx);
-    assert_eq!(
-        view::test_support::tooltip_text(cx, &view).map(|text| text.to_string()),
-        None,
+    // A truncated badge would show its full label alone; the row's own
+    // tooltip (name, path, branch) is what hovering an untruncated one shows.
+    let tooltip = view::test_support::tooltip_text(cx, &view).map(|text| text.to_string());
+    assert_ne!(
+        tooltip.as_deref(),
+        Some("feature/badge-expands"),
         "expected branch badge label to fit without truncation when the row has room"
+    );
+    assert!(
+        tooltip
+            .as_deref()
+            .is_some_and(|text| text.starts_with("agent4\n")
+                && text.lines().any(|line| line == "feature/badge-expands")),
+        "expected the worktree row's tooltip, got {tooltip:?}"
     );
 }
 
@@ -319,6 +333,7 @@ fn worktree_badge_appears_when_worktree_added_for_branch(cx: &mut gpui::TestAppC
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             }]),
         },
     ));
@@ -332,6 +347,7 @@ fn worktree_badge_appears_when_worktree_added_for_branch(cx: &mut gpui::TestAppC
             branch: Some("feature/workspace".to_string()),
             detached: false,
             last_activity: None,
+            missing: false,
         }],
     );
 
@@ -370,6 +386,7 @@ fn worktree_badge_disappears_when_worktree_removed(cx: &mut gpui::TestAppContext
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             }]),
         },
     ));
@@ -383,6 +400,7 @@ fn worktree_badge_disappears_when_worktree_removed(cx: &mut gpui::TestAppContext
             branch: Some("feature/workspace".to_string()),
             detached: false,
             last_activity: None,
+            missing: false,
         }],
     );
 
@@ -443,6 +461,7 @@ fn worktree_badge_disappears_when_worktree_detaches(cx: &mut gpui::TestAppContex
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             }]),
         },
     ));
@@ -456,6 +475,7 @@ fn worktree_badge_disappears_when_worktree_detaches(cx: &mut gpui::TestAppContex
             branch: Some("feature/workspace".to_string()),
             detached: false,
             last_activity: None,
+            missing: false,
         }],
     );
 
@@ -476,6 +496,7 @@ fn worktree_badge_disappears_when_worktree_detaches(cx: &mut gpui::TestAppContex
             branch: None,
             detached: true,
             last_activity: None,
+            missing: false,
         }],
     );
 
@@ -528,6 +549,7 @@ fn worktree_badge_moves_when_worktree_branch_renames(cx: &mut gpui::TestAppConte
                     upstream: None,
                     divergence: None,
                     publication: Default::default(),
+                    committed_at: None,
                 },
                 Branch {
                     name: "feature/new".to_string(),
@@ -535,6 +557,7 @@ fn worktree_badge_moves_when_worktree_branch_renames(cx: &mut gpui::TestAppConte
                     upstream: None,
                     divergence: None,
                     publication: Default::default(),
+                    committed_at: None,
                 },
             ]),
         },
@@ -549,6 +572,7 @@ fn worktree_badge_moves_when_worktree_branch_renames(cx: &mut gpui::TestAppConte
             branch: Some("feature/old".to_string()),
             detached: false,
             last_activity: None,
+            missing: false,
         }],
     );
 
@@ -569,6 +593,7 @@ fn worktree_badge_moves_when_worktree_branch_renames(cx: &mut gpui::TestAppConte
             branch: Some("feature/new".to_string()),
             detached: false,
             last_activity: None,
+            missing: false,
         }],
     );
 
@@ -621,6 +646,7 @@ fn worktree_branch_badge_hidden_for_detached_worktree_item(cx: &mut gpui::TestAp
             branch: None,
             detached: true,
             last_activity: None,
+            missing: false,
         }],
     );
 
@@ -667,6 +693,7 @@ fn worktree_badge_survives_reload_repo_and_manual_worktree_resupply(cx: &mut gpu
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             }]),
         },
     ));
@@ -680,6 +707,7 @@ fn worktree_badge_survives_reload_repo_and_manual_worktree_resupply(cx: &mut gpu
             branch: Some("feature/workspace".to_string()),
             detached: false,
             last_activity: None,
+            missing: false,
         }],
     );
 
@@ -715,6 +743,7 @@ fn worktree_badge_survives_reload_repo_and_manual_worktree_resupply(cx: &mut gpu
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             }]),
         },
     ));
@@ -728,6 +757,7 @@ fn worktree_badge_survives_reload_repo_and_manual_worktree_resupply(cx: &mut gpu
             branch: Some("feature/workspace".to_string()),
             detached: false,
             last_activity: None,
+            missing: false,
         }],
     );
 
@@ -766,6 +796,7 @@ fn worktree_badge_reappears_after_sidebar_data_request_cycle(cx: &mut gpui::Test
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             }]),
         },
     ));
@@ -779,6 +810,7 @@ fn worktree_badge_reappears_after_sidebar_data_request_cycle(cx: &mut gpui::Test
             branch: Some("feature/workspace".to_string()),
             detached: false,
             last_activity: None,
+            missing: false,
         }],
     );
 

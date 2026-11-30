@@ -460,14 +460,15 @@ impl IndexedGraph {
         materialize: bool,
     ) -> (history_graph::GraphTransition, Option<u16>) {
         let (raw, parents, merge) = self.parents(row);
+        let tip_color = self.branch_heads.get(&row).copied();
         let transition = state.walk.styled_transition(
             row,
             &parents,
             merge,
-            self.branch_heads.contains_key(&row),
+            tip_color.is_some(),
             materialize,
             self.dotted_rows[raw],
-            self.branch_heads.get(&row).copied(),
+            tip_color,
         );
         let paint = &transition.paint;
         let label = self.label(
@@ -812,6 +813,7 @@ mod geometry_reuse_regressions {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         }];
         let first = IndexedGraph::build(
             index.clone(),
@@ -853,6 +855,7 @@ mod geometry_reuse_regressions {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         });
         let changed = IndexedGraph::build_reusing(
             index,

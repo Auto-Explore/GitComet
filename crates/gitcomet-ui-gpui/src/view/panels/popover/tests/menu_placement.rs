@@ -30,6 +30,7 @@ fn repo_with_branches(branches: usize) -> RepoState {
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             })
             .collect(),
     ));

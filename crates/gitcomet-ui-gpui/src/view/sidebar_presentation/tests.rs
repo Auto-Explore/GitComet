@@ -10,6 +10,7 @@ fn review_cache_fixture() -> (AppState, BTreeMap<PathBuf, BTreeSet<String>>) {
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             })
             .to_vec(),
     ));
@@ -217,6 +218,7 @@ fn scoped_flyout_keeps_nested_folder_state_and_shares_section_rows() {
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             })
             .to_vec(),
     ));
@@ -301,6 +303,7 @@ fn combined_pins_keep_distinct_identity_and_share_filtered_group_context() {
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             })
             .to_vec(),
     ));
@@ -399,6 +402,7 @@ fn filtered_rows_and_worktree_badges_reuse_data_until_their_sources_change() {
         branch: Some("feature/old".into()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     let mut open = repo_state(RepoId(2), "/tmp/feature");
     open.head_branch = Loadable::Ready("feature/old".into());
@@ -545,6 +549,7 @@ fn build_sidebar_presentation_reloads_worktree_row_branch_after_worktree_refresh
         branch: Some("feature/old".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
     repo.branch_sidebar_rev = 1;
@@ -578,6 +583,7 @@ fn build_sidebar_presentation_reloads_worktree_row_branch_after_worktree_refresh
         branch: Some("feature/new".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     state.repos[0].worktrees_rev = state.repos[0].worktrees_rev.wrapping_add(1);
     state.repos[0].branch_sidebar_rev = state.repos[0].branch_sidebar_rev.wrapping_add(1);
@@ -603,6 +609,7 @@ fn worktree_badge_cache_follows_a_repositorys_workdir_moving() {
             branch: Some("main".to_string()),
             detached: false,
             last_activity: None,
+            missing: false,
         },
         gitcomet_core::domain::Worktree {
             bare: false,
@@ -611,6 +618,7 @@ fn worktree_badge_cache_follows_a_repositorys_workdir_moving() {
             branch: Some("feature".to_string()),
             detached: false,
             last_activity: None,
+            missing: false,
         },
     ]);
     let mut repo = repo_state(RepoId(1), "/tmp/repo");
@@ -678,6 +686,7 @@ fn worktree_badge_index_returns_none_for_unknown_branch() {
         branch: Some("feature".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
 
@@ -697,6 +706,7 @@ fn worktree_badge_index_returns_path_for_listed_worktree() {
         branch: Some("feature".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
 
@@ -718,6 +728,7 @@ fn worktree_badge_index_active_path_returns_none_when_no_open_repo_matches() {
         branch: Some("feature".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
 
@@ -736,6 +747,7 @@ fn worktree_badge_index_active_path_returns_when_open_repo_matches_workdir() {
         branch: Some("feature/listed".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
 
@@ -763,6 +775,7 @@ fn bare_mode_changes_invalidate_cached_active_checkout_badges() {
         branch: Some("main".into()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     let mut cache = None;
     assert!(
@@ -821,6 +834,7 @@ fn build_sidebar_presentation_includes_worktree_badges_when_worktrees_loaded() {
         branch: Some("feature".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
     repo.branch_sidebar_rev = 1;
@@ -851,6 +865,7 @@ fn build_sidebar_presentation_clears_worktree_badges_when_worktrees_become_error
         branch: Some("feature".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
     repo.branch_sidebar_rev = 1;
@@ -887,6 +902,7 @@ fn build_sidebar_presentation_updates_worktree_badges_after_worktree_change() {
         branch: Some("feature/old".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
     repo.branch_sidebar_rev = 1;
@@ -912,6 +928,7 @@ fn build_sidebar_presentation_updates_worktree_badges_after_worktree_change() {
         branch: Some("feature/new".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     state.repos[0].worktrees_rev = state.repos[0].worktrees_rev.wrapping_add(1);
     state.repos[0].branch_sidebar_rev = state.repos[0].branch_sidebar_rev.wrapping_add(1);
@@ -942,6 +959,7 @@ fn build_sidebar_presentation_removes_badge_when_worktree_becomes_detached() {
         branch: Some("feature".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
     repo.branch_sidebar_rev = 1;
@@ -964,6 +982,7 @@ fn build_sidebar_presentation_removes_badge_when_worktree_becomes_detached() {
         branch: None,
         detached: true,
         last_activity: None,
+        missing: false,
     }]));
     state.repos[0].worktrees_rev = state.repos[0].worktrees_rev.wrapping_add(1);
     state.repos[0].branch_sidebar_rev = state.repos[0].branch_sidebar_rev.wrapping_add(1);
@@ -1022,6 +1041,7 @@ fn a_rebuild_with_the_same_tag_list_reuses_its_sorted_rows() {
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }]));
     state.repos[0].branches_rev += 1;
     let second = build(&mut cache, &state);

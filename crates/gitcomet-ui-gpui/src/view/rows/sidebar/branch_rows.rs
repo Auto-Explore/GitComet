@@ -62,6 +62,10 @@ pub(in crate::view) struct SidebarRowContext {
     icon_muted: gpui::Rgba,
     selected_branch_commit_id: Option<CommitId>,
     selected_commit: Option<CommitId>,
+    /// The worktree whose changes row the history has selected, and the branch
+    /// it has checked out; both of their rows read as selected.
+    selected_worktree: Option<std::path::PathBuf>,
+    selected_worktree_branch: Option<String>,
     history_focus: gitcomet_core::domain::HistoryFocusSet,
     /// Whether rows carry the eye column: while the history is focused, and
     /// never in the collapsed rail's popover, which has no room for it.
@@ -72,6 +76,19 @@ pub(in crate::view) struct SidebarRowContext {
     timezone: date_time::Timezone,
     /// Extensions' changes to built-in rows, looked up for visible rows only.
     overrides: Option<std::rc::Rc<gitcomet_extension_api::SidebarOverrides>>,
+}
+
+/// `tooltip`, with an extension's text for the row as a muted last line.
+pub(super) fn with_extension_tooltip_line(
+    tooltip: gitcomet_ui_kit::tooltip::RichTooltip,
+    extension: Option<&SharedString>,
+) -> gitcomet_ui_kit::tooltip::RichTooltip {
+    match extension {
+        Some(text) => tooltip
+            .line()
+            .text(text.clone(), gitcomet_ui_kit::tooltip::TooltipTone::Muted),
+        None => tooltip,
+    }
 }
 
 /// Which branch a badge belongs to, as its sidebar row names it.
@@ -134,7 +151,7 @@ impl SidebarRowContext {
             worktree_badge_palette: worktree_badge_palette(theme),
             lane_colors: this.branch_lane_colors(),
             selected_lane: cx
-                .try_global::<crate::view::lane_colors::SelectedLaneColor>()
+                .try_global::<crate::view::lane_colors::SelectedLaneColors>()
                 .and_then(|selected| selected.for_repo(repo_id)),
             icon_primary: theme.colors.foreground.secondary,
             icon_current: theme.colors.accent.foreground,
@@ -146,6 +163,15 @@ impl SidebarRowContext {
             selected_commit: this
                 .active_repo()
                 .and_then(|repo| repo.history_state.selected_commit.clone()),
+            selected_worktree: this
+                .active_repo()
+                .and_then(|repo| repo.history_state.worktree_selection.clone()),
+            selected_worktree_branch: this.active_repo().and_then(|repo| {
+                let path = repo.history_state.worktree_selection.as_ref()?;
+                let worktrees = repo.worktrees.ready()?;
+                let worktree = worktrees.iter().find(|worktree| &worktree.path == path)?;
+                worktree.branch.clone().filter(|_| !worktree.detached)
+            }),
             focus_eyes: !history_focus.is_empty() && !is_collapsed_popover,
             history_focus,
             content_inset: if is_collapsed_popover {
@@ -455,6 +481,21 @@ impl SidebarRowContext {
         }
     }
 
+    /// A branch's lane colour at full strength, for its tooltip icon.
+    fn full_lane(&self, branch: LaneBranch<'_>) -> Option<gpui::Rgba> {
+        let color = match branch {
+            LaneBranch::Local(name) => self.lane_colors.local(name),
+            LaneBranch::Remote(name) => name
+                .split_once('/')
+                .and_then(|(_, branch)| self.lane_colors.remote(branch)),
+        }?;
+        Some(crate::view::lane_colors::lane_rgba(
+            self.theme,
+            color,
+            crate::view::lane_colors::LaneTone::Full,
+        ))
+    }
+
     /// The decoration an extension adds to the built-in row with `key`.
     pub(in crate::view) fn patch_for(
         &self,
@@ -679,7 +720,7 @@ impl SidebarRowContext {
             } else {
                 LaneTone::beside(color, self.selected_lane)
             };
-            lane_rgba(self.theme, color, tone)
+            (lane_rgba(self.theme, color, tone), tone)
         });
         lane_badge_colors(self.theme, neutral, lane)
     }
@@ -701,6 +742,87 @@ impl SidebarRowContext {
             .bg(colors.bg)
             .border_1()
             .border_color(colors.border)
+    }
+
+    /// A branch's push and pull marks: ↓ and ↑ against a tracked upstream in
+    /// colour, a grey ↑ for commits on no remote when there is no upstream to
+    /// compare with, in its place a disconnected cloud when there are none,
+    /// and a crossed-out cloud once the upstream is deleted.
+    /// `id` names the row kind and index for selectors.
+    fn sync_marks(
+        &self,
+        id: &str,
+        ix: usize,
+        ahead: Option<NonZeroU32>,
+        behind: Option<NonZeroU32>,
+        upstream: crate::view::branch_sidebar::SidebarUpstream,
+    ) -> smallvec::SmallVec<[AnyElement; 3]> {
+        use crate::view::branch_sidebar::SidebarUpstream;
+        let theme = self.theme;
+        let mut marks = smallvec::SmallVec::new();
+        if let Some(behind) = behind {
+            marks.push(
+                self.divergence_badge(
+                    "icons/arrow_down.svg",
+                    theme.colors.status.warning.foreground,
+                    behind,
+                    Some(format!("{id}_pull_badge_{ix}")),
+                )
+                .flex_none()
+                .into_any_element(),
+            );
+        }
+        if let Some(ahead) = ahead {
+            let color = match upstream {
+                SidebarUpstream::Tracked => theme.colors.status.success.foreground,
+                SidebarUpstream::Untracked | SidebarUpstream::Unlinked | SidebarUpstream::Gone => {
+                    theme.colors.foreground.secondary
+                }
+            };
+            marks.push(
+                self.divergence_badge(
+                    "icons/arrow_up.svg",
+                    color,
+                    ahead,
+                    Some(format!("{id}_push_badge_{ix}")),
+                )
+                .flex_none()
+                .into_any_element(),
+            );
+        }
+        if upstream == SidebarUpstream::Unlinked {
+            let debug_selector = format!("{id}_unlinked_{ix}");
+            marks.push(
+                div()
+                    .id(SharedString::from(debug_selector.clone()))
+                    .debug_selector(move || debug_selector.clone())
+                    .flex_none()
+                    .child(self.svg_icon(
+                        gitcomet_ui_kit::icons::NO_UPSTREAM_ICON_PATH,
+                        theme.colors.foreground.secondary,
+                        11.0,
+                    ))
+                    .gitcomet_tooltip(theme, "No upstream; every commit is on a remote".into())
+                    .into_any_element(),
+            );
+        }
+        if upstream == SidebarUpstream::Gone {
+            let debug_selector = format!("{id}_upstream_gone_{ix}");
+            marks.push(
+                div()
+                    .id(SharedString::from(debug_selector.clone()))
+                    .debug_selector(move || debug_selector.clone())
+                    .flex_none()
+                    .child(self.svg_icon(
+                        "icons/cloud_off.svg",
+                        with_alpha(theme.colors.foreground.secondary, 0.7),
+                        11.0,
+                    ))
+                    .gitcomet_tooltip(theme, "Its remote branch was deleted".into())
+                    .into_any_element(),
+            );
+        }
+        marks
     }
 
     /// Push and pull counts are plain coloured text, no chip.
@@ -1061,6 +1183,7 @@ impl SidebarPaneView {
                 muted,
                 divergence_ahead,
                 divergence_behind,
+                upstream,
                 is_head,
                 is_upstream,
             } => Self::sidebar_branch_row(
@@ -1074,6 +1197,7 @@ impl SidebarPaneView {
                 muted,
                 divergence_ahead,
                 divergence_behind,
+                upstream,
                 is_head,
                 is_upstream,
                 cx,

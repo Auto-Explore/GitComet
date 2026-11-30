@@ -13,6 +13,7 @@ fn toolbar_repo() -> RepoState {
         }),
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }]));
     repo.status = Loadable::Ready(
         gitcomet_core::domain::RepoStatus {

@@ -29,6 +29,7 @@ fn active_local_branch_target_requires_matching_ready_branch_data() {
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }]));
 
     assert_eq!(
@@ -162,6 +163,7 @@ fn sidebar_notify_fingerprint_tracks_live_worktree_badge_branch_changes() {
         branch: Some("feature/old".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
 
     let mut worktree_repo = repo_state(RepoId(2), "/tmp/repo-feature");
@@ -190,6 +192,7 @@ fn sidebar_notify_fingerprint_tracks_worktree_badge_removal_when_tab_closes() {
         branch: Some("feature".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
 
     let mut worktree_repo = repo_state(RepoId(2), "/tmp/repo-feature");
@@ -217,6 +220,7 @@ fn sidebar_notify_fingerprint_tracks_worktree_badge_removal_when_worktree_detach
         branch: Some("feature".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
 
     let mut worktree_repo = repo_state(RepoId(2), "/tmp/repo-feature");
@@ -334,6 +338,7 @@ fn sidebar_notify_fingerprint_ignores_unrelated_open_repo_branch_changes() {
         branch: Some("feature".to_string()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     let related = repo_state(RepoId(2), "/tmp/active-feature");
     let unrelated = repo_state(RepoId(3), "/tmp/unrelated");
@@ -418,6 +423,7 @@ fn repo_with_local_and_remote_branches() -> RepoState {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
         gitcomet_core::domain::Branch {
             name: "main".to_string(),
@@ -425,6 +431,7 @@ fn repo_with_local_and_remote_branches() -> RepoState {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
     ]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![

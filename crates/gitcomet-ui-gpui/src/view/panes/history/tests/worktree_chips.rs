@@ -10,6 +10,7 @@ fn worktree(path: impl Into<PathBuf>, head: Option<&str>, branch: Option<&str>) 
         branch: branch.map(str::to_owned),
         detached: false,
         last_activity: None,
+        missing: false,
     }
 }
 

@@ -213,6 +213,7 @@ fn cherry_pick_colours(
                         upstream: None,
                         divergence: None,
                         publication: Default::default(),
+                        committed_at: None,
                     })
                     .collect(),
             ));
@@ -307,7 +308,7 @@ fn multi_cherry_pick_colours_match_a_head_only_graph(cx: &mut gpui::TestAppConte
 #[gpui::test]
 fn multi_cherry_pick_colours_skip_stash_helper_commits(cx: &mut gpui::TestAppContext) {
     // The list leaves the stash's index commit out of the graph; counting its
-    // lane would shift the colour of every lane that starts below it.
+    // lane must not move the picked commits off their branches' colours.
     let colours = cherry_pick_colours(
         cx,
         gitcomet_core::domain::LogScope::AllBranches,
@@ -324,5 +325,28 @@ fn multi_cherry_pick_colours_skip_stash_helper_commits(cx: &mut gpui::TestAppCon
         Some("s"),
         ["t", "u"],
     );
-    assert_eq!(colours, [("u".to_string(), 3), ("t".to_string(), 2)]);
+    let branch = |name: &str, target: &str| gitcomet_core::domain::Branch {
+        name: name.into(),
+        target: CommitId(target.into()),
+        upstream: None,
+        divergence: None,
+        publication: Default::default(),
+        committed_at: None,
+    };
+    let lanes = crate::view::lane_colors::BranchLaneColors::new(
+        &[
+            branch("main", "m"),
+            branch("topic", "t"),
+            branch("other", "u"),
+        ],
+        &[],
+        Some("main"),
+    );
+    assert_eq!(
+        colours,
+        [
+            ("u".to_string(), lanes.local("other").unwrap()),
+            ("t".to_string(), lanes.local("topic").unwrap())
+        ]
+    );
 }

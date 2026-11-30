@@ -7,6 +7,10 @@ pub const GIT_MERGE_ICON_PATH: &str = "icons/git_merge.svg";
 /// its own weight for the sidebar and action bar.
 pub const GIT_STASH_NODE_ICON_PATH: &str = "icons/git_stash.svg";
 
+/// A branch with no upstream: a cloud struck through at 45°, bottom-left to
+/// top-right. Mirrors the deleted upstream's cloud-off slash to stay distinct.
+pub const NO_UPSTREAM_ICON_PATH: &str = "icons/cloud_unlinked.svg";
+
 pub fn svg_icon(path: impl Into<gpui::SharedString>, color: gpui::Rgba, size: Pixels) -> gpui::Svg {
     gpui::svg()
         .path(path)

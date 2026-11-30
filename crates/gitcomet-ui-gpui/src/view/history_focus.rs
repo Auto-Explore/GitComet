@@ -154,6 +154,7 @@ mod tests {
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             },
         ]));
         repo.tags = gitcomet_state::model::Loadable::Ready(std::sync::Arc::new(

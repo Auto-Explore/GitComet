@@ -341,3 +341,53 @@ fn repository_without_remote_measures_nothing() {
         ]
     );
 }
+
+fn commit_at(repo: &Path, name: &str, unix_seconds: i64) {
+    fs::write(repo.join(name), format!("{name}\n")).unwrap();
+    run_git(repo, &["add", name]);
+    let date = format!("{unix_seconds} +0000");
+    let status = std::process::Command::new("git")
+        .current_dir(repo)
+        .env("GIT_COMMITTER_DATE", &date)
+        .env("GIT_AUTHOR_DATE", &date)
+        .args(["-c", "commit.gpgsign=false", "commit", "-q", "-m", name])
+        .status()
+        .expect("run git commit");
+    assert!(status.success(), "git commit {name}");
+}
+
+/// Every listing path carries each branch tip's committer date: the loose-ref
+/// path with no tracking config, and the tracking path once a branch has an
+/// upstream.
+#[test]
+fn branches_carry_their_tip_commit_dates() {
+    let dir = tempfile::tempdir().unwrap();
+    let work_repo = dir.path().join("work");
+    init_work_repo(&work_repo);
+    commit_at(&work_repo, "base.txt", 1_700_000_000);
+    run_git(&work_repo, &["switch", "-c", "topic"]);
+    commit_at(&work_repo, "topic.txt", 1_700_086_400);
+
+    let dates = |repo: &Path| {
+        let mut dates: Vec<_> = GixBackend
+            .open(repo)
+            .expect("open repository")
+            .list_branches(&gitcomet_core::services::CancellationToken::new())
+            .expect("list branches")
+            .into_iter()
+            .map(|branch| (branch.name, branch.committed_at))
+            .collect();
+        dates.sort();
+        dates
+    };
+    let expected = [
+        ("main".to_owned(), Some(1_700_000_000)),
+        ("topic".to_owned(), Some(1_700_086_400)),
+    ];
+    assert_eq!(dates(&work_repo), expected);
+
+    // With a tracked branch, listing goes through `git for-each-ref` instead.
+    add_origin(dir.path(), &work_repo);
+    run_git(&work_repo, &["push", "-u", "origin", "main"]);
+    assert_eq!(dates(&work_repo), expected);
+}

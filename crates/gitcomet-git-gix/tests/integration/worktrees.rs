@@ -430,3 +430,52 @@ fn list_remotes_survives_a_remote_whose_head_cannot_be_read() {
         Some("main")
     );
 }
+
+/// A worktree whose directory was deleted outside Git is still listed, marked
+/// missing so the UI can offer to remove it.
+#[test]
+fn a_worktree_whose_directory_was_deleted_is_listed_as_missing() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let repo = dir.path().join("repo");
+    fs::create_dir_all(&repo).expect("create repo directory");
+    run_git(&repo, &["init"]);
+    run_git(&repo, &["config", "user.email", "you@example.com"]);
+    run_git(&repo, &["config", "user.name", "You"]);
+    fs::write(repo.join("seed.txt"), "seed\n").expect("write seed file");
+    run_git(&repo, &["add", "seed.txt"]);
+    run_git(
+        &repo,
+        &["-c", "commit.gpgsign=false", "commit", "-m", "seed"],
+    );
+    let kept = dir.path().join("kept");
+    let gone = dir.path().join("gone");
+    for (path, branch) in [(&kept, "kept"), (&gone, "gone")] {
+        run_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                branch,
+                path.to_str().expect("utf-8 path"),
+            ],
+        );
+    }
+    fs::remove_dir_all(&gone).expect("delete worktree directory");
+
+    let listed = GixBackend
+        .open(&repo)
+        .expect("open repository")
+        .list_worktrees(&gitcomet_core::services::CancellationToken::new())
+        .expect("list worktrees");
+    let missing = |path: &Path| {
+        listed
+            .iter()
+            .find(|worktree| same_path(&worktree.path, path))
+            .unwrap_or_else(|| panic!("{} is listed", path.display()))
+            .missing
+    };
+    assert!(!missing(&repo));
+    assert!(!missing(&kept));
+    assert!(missing(&gone));
+}

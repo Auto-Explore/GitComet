@@ -241,6 +241,109 @@ impl SidebarPaneView {
             .into_any_element()
     }
 
+    /// The ↓/↑ counts and deleted-upstream mark of a worktree's branch.
+    fn worktree_sync_marks(
+        &self,
+        ctx: &SidebarRowContext,
+        ix: usize,
+        branch: Option<&str>,
+        detached: bool,
+    ) -> smallvec::SmallVec<[AnyElement; 3]> {
+        let Some(branch) = branch.filter(|_| !detached).and_then(|name| {
+            self.active_repo()?
+                .branches
+                .ready()?
+                .iter()
+                .find(|branch| branch.name == name)
+        }) else {
+            return smallvec::SmallVec::new();
+        };
+        let (ahead, behind, upstream) =
+            crate::view::branch_sidebar::branch_sidebar_sync_marks(branch);
+        ctx.sync_marks("worktree", ix, ahead, behind, upstream)
+    }
+
+    /// A worktree's uncommitted changes as (added, modified, deleted): the
+    /// repository's own status for the worktree this tab is in, the per-worktree
+    /// scan for a linked one. `None` while they are unknown.
+    pub(in crate::view) fn worktree_change_counts(
+        &self,
+        path: &std::path::Path,
+    ) -> Option<(usize, usize, usize)> {
+        let repo = self.active_repo()?;
+        if path == repo.spec.workdir {
+            let count = |entries: Option<&[gitcomet_core::domain::FileStatus]>| {
+                entries.map_or((0, 0, 0), gitcomet_core::domain::count_file_statuses)
+            };
+            if repo.worktree_status_entries().is_none() && repo.staged_status_entries().is_none() {
+                return None;
+            }
+            let (unstaged, staged) = (
+                count(repo.worktree_status_entries()),
+                count(repo.staged_status_entries()),
+            );
+            return Some((
+                unstaged.0 + staged.0,
+                unstaged.1 + staged.1,
+                unstaged.2 + staged.2,
+            ));
+        }
+        repo.worktree_dirty
+            .ready()?
+            .iter()
+            .find(|summary| summary.path == path)
+            .map(|summary| (summary.added, summary.modified, summary.deleted))
+    }
+
+    fn worktree_dirty_counts(
+        &self,
+        ctx: &SidebarRowContext,
+        ix: usize,
+        path: &std::path::Path,
+    ) -> Option<AnyElement> {
+        let (added, modified, deleted) = self.worktree_change_counts(path)?;
+        let theme = ctx.theme;
+        let counts = [
+            (
+                "icons/pencil.svg",
+                theme.colors.status.warning.foreground,
+                modified,
+            ),
+            (
+                "icons/plus.svg",
+                theme.colors.status.success.foreground,
+                added,
+            ),
+            (
+                "icons/minus.svg",
+                theme.colors.status.danger.foreground,
+                deleted,
+            ),
+        ];
+        if counts.iter().all(|(_, _, count)| *count == 0) {
+            return None;
+        }
+        Some(
+            div()
+                .debug_selector(move || format!("worktree_dirty_counts_{ix}"))
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(ctx.px(6.0))
+                .children(counts.into_iter().filter(|(_, _, count)| *count > 0).map(
+                    |(icon, color, count)| {
+                        div()
+                            .flex()
+                            .items_center()
+                            .gap(ctx.px(2.0))
+                            .child(ctx.svg_icon(icon, color, 11.0))
+                            .child(count.to_string())
+                    },
+                ))
+                .into_any_element(),
+        )
+    }
+
     /// One linked worktree with its branch pill; double-click opens it.
     pub(super) fn sidebar_worktree_item_row(
         this: &Self,
@@ -261,6 +364,7 @@ impl SidebarPaneView {
         let branch_for_menu = branch.as_ref().map(|name| name.to_string());
         let (name, path_label) = worktree_name_and_location(&path);
         let listed = this.listed_worktree(&path);
+        let missing = listed.is_some_and(|worktree| worktree.missing);
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Worktree(path.clone());
         let patch = ctx
             .patch_for(gitcomet_extension_api::BuiltinRowKey::Worktree(
@@ -268,10 +372,11 @@ impl SidebarPaneView {
             ))
             .cloned();
         // Like a branch row, selected while the history's selected commit is
-        // this worktree's head.
-        let selected = listed
-            .and_then(|worktree| worktree.head.as_ref())
-            .is_some_and(|head| ctx.selected_commit.as_ref() == Some(head));
+        // this worktree's head, or its changes row is selected.
+        let selected = ctx.selected_worktree.as_ref() == Some(&path)
+            || listed
+                .and_then(|worktree| worktree.head.as_ref())
+                .is_some_and(|head| ctx.selected_commit.as_ref() == Some(head));
         let activity: SharedString = listed
             .and_then(|worktree| worktree.last_activity)
             .map(|at| {
@@ -297,7 +402,7 @@ impl SidebarPaneView {
             this.active_context_menu_invoker.as_ref() == Some(&branch_menu_invoker);
         let branch_badge_colors = ctx.lane_badge_colors(
             LaneBranch::Local(branch.as_ref().map_or("", |name| name.as_ref())),
-            is_active || selected,
+            selected,
             worktree_badge_colors(
                 ctx.worktree_badge_palette,
                 worktree_tab_open,
@@ -307,20 +412,14 @@ impl SidebarPaneView {
         let context_menu_invoker_for_right_click = context_menu_invoker.clone();
         let row_group: SharedString = format!("worktree_row_{}_{}", repo_id.0, ix).into();
         let row_debug_selector = row_group.as_ref().to_owned();
-        let active_background = with_alpha(
-            theme.colors.accent.foreground,
-            if theme.is_dark { 0.18 } else { 0.12 },
-        );
+        // The current worktree is marked by its checked icon, not a background.
         let row_state = components::InteractiveRowState::default()
-            .selected(
-                is_active || selected,
-                if selected {
-                    selected_branch_row_bg(theme)
-                } else {
-                    active_background
-                },
-            )
+            .selected(selected, selected_branch_row_bg(theme))
             .open(context_menu_active);
+        // The checked-out branch's push and pull state, as on its branch row.
+        let worktree_sync_marks = this.worktree_sync_marks(ctx, ix, branch.as_deref(), detached);
+        // Uncommitted changes, counted as the log's worktree changes row counts them.
+        let dirty_counts = this.worktree_dirty_counts(ctx, ix, &path);
         let name_color = if selected {
             selected_branch_label_color(theme)
         } else {
@@ -357,6 +456,8 @@ impl SidebarPaneView {
                             .render(cx),
                     ),
             )
+            // Push and pull marks sit before the badge, as on a branch row.
+            .children(worktree_sync_marks)
             .when_some(branch_badge_label.clone(), |row, badge_label| {
                 row.child(
                     div()
@@ -437,13 +538,10 @@ impl SidebarPaneView {
         };
         // The row's extra height is this line's; the default line height overflows it.
         let detail_height = sidebar_detail_line_height(ctx.ui_scale_percent);
-        let full_path = crate::view::path_display::home_relative_display(&path);
         let detail_line =
             div()
                 .id(("worktree_detail", ix))
                 .debug_selector(move || format!("worktree_detail_{ix}"))
-                // The whole path, since this line leaves out the folder's own name.
-                .gitcomet_tooltip(theme, full_path)
                 .h(detail_height)
                 .line_height(detail_height)
                 .min_w(px(0.0))
@@ -466,12 +564,13 @@ impl SidebarPaneView {
                             .render(cx),
                     ),
                 )
+                .children(dirty_counts)
                 .child(
                     div()
                         .debug_selector(move || format!("worktree_activity_{ix}"))
                         .flex_none()
                         .whitespace_nowrap()
-                        .child(activity),
+                        .child(activity.clone()),
                 )
                 // An extension's detail follows the host's time, e.g. a merge state.
                 .when_some(
@@ -506,17 +605,65 @@ impl SidebarPaneView {
             .when(selected, |row| {
                 row.row_accent(theme.colors.accent.foreground)
             })
-            .when_some(
-                ctx.with_extension_tooltip(
-                    None,
-                    patch.as_ref().and_then(|patch| patch.tooltip.as_ref()),
-                ),
-                |row, tooltip| row.gitcomet_tooltip(theme, tooltip),
-            )
-            // One icon centred on both lines.
+            .gitcomet_rich_tooltip(theme, {
+                // Built when the tooltip opens, so the list pays only for the
+                // hovered row, from the state at that moment.
+                let sidebar = cx.weak_entity();
+                let name = name.clone();
+                let path = path.clone();
+                let branch = branch.clone();
+                let activity = activity.clone();
+                let extension = patch.as_ref().and_then(|patch| patch.tooltip.clone());
+                move |cx: &mut App| {
+                    let Some(sidebar) = sidebar.upgrade() else {
+                        return gitcomet_ui_kit::tooltip::RichTooltip::default();
+                    };
+                    let this = sidebar.read(cx);
+                    let local = branch.as_deref().and_then(|name| {
+                        this.active_repo()?
+                            .branches
+                            .ready()?
+                            .iter()
+                            .find(|branch| branch.name == name)
+                    });
+                    with_extension_tooltip_line(
+                        worktree_row_tooltip(
+                            theme,
+                            &name,
+                            &path,
+                            branch.as_deref(),
+                            local,
+                            this.listed_worktree(&path)
+                                .and_then(|worktree| worktree.head.as_ref()),
+                            &activity,
+                            is_active,
+                            detached,
+                            missing,
+                            this.worktree_change_counts(&path),
+                        ),
+                        extension.as_ref(),
+                    )
+                }
+            })
+            // One icon centred on both lines: a warning when the directory is
+            // gone, a checked folder for the worktree this tab is in.
             .child(
-                ctx.tree_icon_slot(WORKTREE_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX)
-                    .debug_selector(move || format!("worktree_icon_{ix}")),
+                if missing {
+                    ctx.tree_icon_slot(
+                        "icons/warning.svg",
+                        theme.colors.status.warning.foreground,
+                        BRANCH_TREE_ICON_PX,
+                    )
+                } else if is_active {
+                    ctx.tree_icon_slot(
+                        CURRENT_WORKTREE_ICON_PATH,
+                        ctx.icon_current,
+                        BRANCH_TREE_ICON_PX,
+                    )
+                } else {
+                    ctx.tree_icon_slot(WORKTREE_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX)
+                }
+                .debug_selector(move || format!("worktree_icon_{ix}")),
             )
             .child(
                 div()
@@ -787,5 +934,157 @@ impl SidebarPaneView {
             );
         ctx.decorate_item_row(row, patch, format!("submodule_detail_{ix}"))
             .into_any_element()
+    }
+}
+
+/// The worktree this tab is in: a folder with a check, in place of the plain
+/// worktree icon and the background it used to be marked with.
+const CURRENT_WORKTREE_ICON_PATH: &str = "icons/folder_check.svg";
+
+/// A worktree row's tooltip, styled like the log's branch hover: its name in
+/// bold, its full path, when it was last used, a warning when its directory is
+/// gone, its branch with that branch's upstream and push and pull state, and
+/// its uncommitted changes in status colours.
+#[allow(clippy::too_many_arguments)]
+fn worktree_row_tooltip(
+    theme: AppTheme,
+    name: &str,
+    path: &std::path::Path,
+    branch: Option<&str>,
+    // The checked-out branch's record, for its upstream and push/pull state.
+    local: Option<&gitcomet_core::domain::Branch>,
+    head: Option<&gitcomet_core::domain::CommitId>,
+    activity: &str,
+    is_current: bool,
+    detached: bool,
+    missing: bool,
+    changes: Option<(usize, usize, usize)>,
+) -> gitcomet_ui_kit::tooltip::RichTooltip {
+    use crate::view::branch_sidebar::{
+        branch_sync_tooltip_lines, changes_tooltip_line, commit_age_tooltip_line,
+        missing_worktree_tooltip_lines,
+    };
+    use gitcomet_ui_kit::tooltip::{RichTooltip, TooltipTone};
+    let muted = theme.colors.foreground.secondary;
+    let mut tooltip = RichTooltip::default()
+        .icon(
+            if missing {
+                "icons/warning.svg"
+            } else if is_current {
+                CURRENT_WORKTREE_ICON_PATH
+            } else {
+                WORKTREE_ICON_PATH
+            },
+            if missing {
+                theme.colors.status.warning.foreground
+            } else if is_current {
+                theme.colors.accent.foreground
+            } else {
+                muted
+            },
+        )
+        .text(name.to_owned(), TooltipTone::Title);
+    if is_current {
+        tooltip = tooltip.text(" · current worktree", TooltipTone::Muted);
+    }
+    tooltip = tooltip
+        .line()
+        .text(path.display().to_string(), TooltipTone::Muted);
+    // When the worktree was last used, close under its name.
+    tooltip = commit_age_tooltip_line(
+        theme,
+        tooltip,
+        (!activity.is_empty()).then(|| activity.to_owned()),
+        head.map(|head| head.as_ref()),
+    );
+    if missing {
+        tooltip = missing_worktree_tooltip_lines(theme, tooltip);
+    }
+    match branch.filter(|_| !detached) {
+        Some(branch) => {
+            tooltip = tooltip
+                .line()
+                .icon("icons/git_branch.svg", muted)
+                .text(branch.to_owned(), TooltipTone::Normal);
+            if let Some(local) = local {
+                tooltip = branch_sync_tooltip_lines(theme, tooltip, local);
+            }
+        }
+        None if detached => {
+            tooltip = tooltip
+                .line()
+                .icon("icons/git_branch.svg", muted)
+                .text("Detached HEAD", TooltipTone::Muted);
+        }
+        None => {}
+    }
+    match changes {
+        Some(changes) => changes_tooltip_line(theme, tooltip, changes),
+        None => tooltip,
+    }
+}
+
+#[cfg(test)]
+mod worktree_tooltip_tests {
+    use super::worktree_row_tooltip;
+    use crate::theme::AppTheme;
+    use std::path::Path;
+
+    #[test]
+    fn the_tooltip_names_the_worktree_path_branch_and_changes() {
+        let tooltip = worktree_row_tooltip(
+            AppTheme::gitcomet_dark(),
+            "wt-feat",
+            Path::new("/work/wt-feat"),
+            Some("feat"),
+            Some(&gitcomet_core::domain::Branch {
+                name: "feat".into(),
+                target: gitcomet_core::domain::CommitId("a".into()),
+                upstream: Some(gitcomet_core::domain::Upstream {
+                    remote: "origin".into(),
+                    branch: "feat".into(),
+                }),
+                divergence: Some(gitcomet_core::domain::UpstreamDivergence {
+                    ahead: 1,
+                    behind: 2,
+                }),
+                publication: Default::default(),
+                committed_at: None,
+            }),
+            Some(&gitcomet_core::domain::CommitId("0123456789abcdef".into())),
+            "2 hours ago",
+            true,
+            false,
+            false,
+            Some((0, 2, 1)),
+        );
+        // The date sits right under the name and path.
+        assert_eq!(
+            tooltip.plain_text().as_ref(),
+            "wt-feat · current worktree\n/work/wt-feat\n2 hours ago · 0123456\nfeat\n\
+             Tracks origin/feat\n1 commit to push\n2 commits to pull\n2 modified  1 deleted"
+        );
+    }
+
+    #[test]
+    fn a_missing_directory_is_called_out_and_clean_worktrees_list_no_changes() {
+        let tooltip = worktree_row_tooltip(
+            AppTheme::gitcomet_dark(),
+            "gone",
+            Path::new("/work/gone"),
+            None,
+            None,
+            None,
+            "",
+            false,
+            true,
+            true,
+            Some((0, 0, 0)),
+        );
+        assert_eq!(
+            tooltip.plain_text().as_ref(),
+            "gone\n/work/gone\nThis directory does not exist on disk.\n\
+             Remove the worktree to clear it from Git.\nDetached HEAD"
+        );
     }
 }

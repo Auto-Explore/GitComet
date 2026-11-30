@@ -211,6 +211,7 @@ fn collect_loose_local_branches_fast(
             upstream: None,
             divergence: None,
             publication: BranchPublication::NotMeasured,
+            committed_at: None,
         });
     }
     Ok(true)

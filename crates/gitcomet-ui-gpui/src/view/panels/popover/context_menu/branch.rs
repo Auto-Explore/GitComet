@@ -501,6 +501,7 @@ mod tests {
             }),
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         }
     }
 
@@ -512,6 +513,7 @@ mod tests {
             branch: Some(branch.to_string()),
             detached: false,
             last_activity: None,
+            missing: false,
         }
     }
 

@@ -8,6 +8,7 @@ fn branch(name: &str, target: &str) -> Branch {
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }
 }
 
@@ -141,4 +142,32 @@ fn the_graph_draws_each_branch_tip_in_its_assigned_colour() {
     assert_eq!(rows[0].node_color_ix, HEAD_LANE_COLOR);
     assert_eq!(rows[1].node_color_ix, colors.local("topic").unwrap());
     assert_eq!(rows[2].node_color_ix, colors.local("other").unwrap());
+}
+
+/// Each repository keeps its own highlighted lane: another tab's log clearing
+/// its selection leaves the active repository's badges faded.
+#[test]
+fn each_repository_keeps_its_own_selected_lane() {
+    use gitcomet_state::model::RepoId;
+    let mut selected = SelectedLaneColors::default();
+    assert!(selected.set(RepoId(1), Some(5)));
+    assert!(!selected.set(RepoId(1), Some(5)));
+    assert!(
+        !selected.set(RepoId(2), None),
+        "nothing to clear for repo 2"
+    );
+    assert_eq!(selected.for_repo(RepoId(1)), Some(5));
+    assert!(selected.set(RepoId(1), None));
+    assert_eq!(selected.for_repo(RepoId(1)), None);
+}
+
+#[test]
+fn a_washed_lanes_label_greys_out() {
+    let theme = AppTheme::gitcomet_dark();
+    let full = theme.colors.foreground.emphasis;
+    assert_eq!(label_rgba(theme, full, LaneTone::Full), full);
+    assert_eq!(
+        label_rgba(theme, full, LaneTone::Washed),
+        theme.colors.foreground.secondary
+    );
 }

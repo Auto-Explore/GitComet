@@ -69,6 +69,7 @@ fn tooltip_is_retracted_after_row_removal(
                 branch: Some("main".into()),
                 detached: false,
                 last_activity: None,
+                missing: false,
             },
             Worktree {
                 path: repo.spec.workdir.join(".worktrees").join("cool-feature"),
@@ -77,6 +78,7 @@ fn tooltip_is_retracted_after_row_removal(
                 branch: Some("cool-feature".into()),
                 detached: false,
                 last_activity: None,
+                missing: false,
             },
         ]));
         repo.worktrees_rev = 1;

@@ -1109,13 +1109,7 @@ pub(super) fn paint_lane_vertical(
     window: &mut Window,
 ) {
     if dotted {
-        super::history_shapes::paint_dashed_polyline(
-            &[point(x, from), point(x, to)],
-            false,
-            width,
-            color,
-            window,
-        );
+        super::history_shapes::paint_dashed_vertical(x, from, to, width, color, window);
     } else {
         paint_vertical_segment(x, from, to, width, color, window);
     }
@@ -1134,13 +1128,14 @@ struct Elbow {
 impl Elbow {
     fn paint(&self, width: Pixels, color: gpui::Rgba, dotted: bool, window: &mut Window) {
         if dotted {
-            // Dashed paths alias at this size; round dots match the straight runs.
+            // Dashes follow the curve; their straight runs stay crisp quads.
             const STEPS: usize = 12;
-            let mut points = Vec::with_capacity(STEPS + 3);
+            let mut points: smallvec::SmallVec<[Point<Pixels>; STEPS + 3]> =
+                smallvec::SmallVec::new();
             points.extend([self.start, self.turn_start]);
             points.extend((1..=STEPS).map(|step| self.turn_point(step as f32 / STEPS as f32)));
             points.push(self.end);
-            super::history_shapes::paint_dashed_polyline(&points, false, width, color, window);
+            super::history_shapes::paint_dashed_polyline(&points, width, color, window);
             return;
         }
         let mut path = gpui::PathBuilder::stroke(width);

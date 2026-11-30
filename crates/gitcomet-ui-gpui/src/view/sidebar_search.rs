@@ -125,6 +125,7 @@ mod tests {
             muted: false,
             divergence_ahead: None,
             divergence_behind: None,
+            upstream: crate::view::branch_sidebar::SidebarUpstream::Untracked,
             is_head: false,
             is_upstream: false,
         }

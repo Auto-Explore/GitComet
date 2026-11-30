@@ -223,6 +223,7 @@ fn push_request_on_an_annex_adjusted_branch_never_offers_set_upstream() {
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }]));
     let mut support = gitcomet_core::large_files::LargeFileSupport::default();
     support.annex.uuid = Some("u".into());

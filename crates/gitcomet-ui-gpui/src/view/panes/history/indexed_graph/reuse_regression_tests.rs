@@ -9,6 +9,7 @@ fn branch(name: &str, target: CommitId) -> Branch {
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }
 }
 

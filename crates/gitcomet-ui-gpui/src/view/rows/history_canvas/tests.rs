@@ -1229,7 +1229,7 @@ fn local_chip(name: &str, is_head: bool, sync: HistoryBranchSync) -> HistoryBran
 /// the current branch keeps its check mark in front of them.
 #[test]
 fn branch_pill_marks_follow_the_sync_state() {
-    use HistoryBranchChipIcon::{Ahead, Behind, Local, UpstreamGone};
+    use HistoryBranchChipIcon::{Ahead, Behind, Local, Unpushed, UpstreamGone};
     let cases = [
         (HistoryBranchSync::Settled, false, vec![Local]),
         (
@@ -1259,13 +1259,13 @@ fn branch_pill_marks_follow_the_sync_state() {
         (
             HistoryBranchSync::Unpushed { commits: 4 },
             false,
-            vec![Ahead(4)],
+            vec![Unpushed(4)],
         ),
         (HistoryBranchSync::UpstreamGone, false, vec![UpstreamGone]),
         (
             HistoryBranchSync::Unpushed { commits: 2 },
             true,
-            vec![Ahead(2)],
+            vec![Unpushed(2)],
         ),
         (HistoryBranchSync::Settled, true, vec![Local]),
     ];
@@ -1397,7 +1397,7 @@ fn assert_sync_chips_reserve_their_counts(window: &mut Window, cx: &mut App) {
     );
     assert_eq!(
         head.chips[0].icons.as_slice(),
-        [HistoryBranchChipIcon::Ahead(2)]
+        [HistoryBranchChipIcon::Unpushed(2)]
     );
     assert_eq!(head.chips[0].counts.len(), 1);
     assert!(head.bounds.right() <= budget.right());
@@ -1421,6 +1421,11 @@ fn branch_pill_counts_use_the_sidebar_push_and_pull_colours() {
             assert_eq!(
                 HistoryBranchChipIcon::Behind(1).color(&visual),
                 theme.colors.status.warning.foreground
+            );
+            // No upstream to push to: grey.
+            assert_eq!(
+                HistoryBranchChipIcon::Unpushed(1).color(&visual),
+                theme.colors.foreground.secondary
             );
             assert_eq!(HistoryBranchChipIcon::Local.color(&visual), visual.icon);
         }

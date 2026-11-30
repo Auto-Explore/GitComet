@@ -491,22 +491,30 @@ fn history_lane_chip_style(
     }
 }
 
-/// Tells the sidebar which lane the log highlights. Deferred: a global set
-/// mid-render would not reach the sidebar's observer.
+/// Tells the sidebar which lane this repository's log highlights. Deferred: a
+/// global set mid-render would not reach the sidebar's observer.
 fn publish_selected_lane_color(
     repo_id: RepoId,
     selected_lane: Option<super::history_graph_paint::SelectedLane>,
     cx: &mut gpui::Context<HistoryView>,
 ) {
-    let next = crate::view::lane_colors::SelectedLaneColor {
-        repo_id: Some(repo_id),
-        color: selected_lane.map(|lane| lane.color_ix),
-    };
+    use crate::view::lane_colors::SelectedLaneColors;
+    let color = selected_lane.map(|lane| lane.color_ix);
     let unchanged = cx
-        .try_global::<crate::view::lane_colors::SelectedLaneColor>()
-        .is_some_and(|current| *current == next);
+        .try_global::<SelectedLaneColors>()
+        .map_or(color.is_none(), |current| {
+            current.for_repo(repo_id) == color
+        });
     if !unchanged {
-        cx.defer(move |cx| cx.set_global(next));
+        cx.defer(move |cx| {
+            let mut colors = cx
+                .try_global::<SelectedLaneColors>()
+                .cloned()
+                .unwrap_or_default();
+            if colors.set(repo_id, color) {
+                cx.set_global(colors);
+            }
+        });
     }
 }
 /// Widest a worktree row's badge may grow before its branch label truncates.

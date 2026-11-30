@@ -182,6 +182,7 @@ fn automatic_refresh_failures_are_quiet_and_retain_cached_references_and_history
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }]));
     repo.set_remote_branches(Loadable::Ready(vec![RemoteBranch {
         remote: "origin".into(),

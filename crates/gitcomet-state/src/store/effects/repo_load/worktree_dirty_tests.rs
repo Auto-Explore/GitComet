@@ -17,6 +17,7 @@ fn worktree() -> Worktree {
         branch: Some("side".into()),
         detached: false,
         last_activity: None,
+        missing: false,
     }
 }
 

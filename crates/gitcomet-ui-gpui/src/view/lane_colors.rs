@@ -155,6 +155,15 @@ pub(in crate::view) fn toned(theme: AppTheme, lane: Rgba, tone: LaneTone) -> Rgb
     }
 }
 
+/// A chip label beside a lane at `tone`: washed lanes' labels grey out with
+/// them, as the log's unrelated rows do.
+pub(in crate::view) fn label_rgba(theme: AppTheme, full: Rgba, tone: LaneTone) -> Rgba {
+    match tone {
+        LaneTone::Full => full,
+        LaneTone::Washed => theme.colors.foreground.secondary,
+    }
+}
+
 /// The colours of a chip or badge that belongs to a lane, in the log and the
 /// sidebar alike: one solid surface, the lane on its border and icon.
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -176,23 +185,36 @@ impl LaneChipColors {
     }
 }
 
-/// The lane the log currently highlights, so the sidebar fades its badges the
-/// way the log fades its lanes. The log publishes it; `color` is `None` while
-/// nothing is selected.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(in crate::view) struct SelectedLaneColor {
-    pub(in crate::view) repo_id: Option<gitcomet_state::model::RepoId>,
-    pub(in crate::view) color: Option<LaneColorIx>,
+/// The lane each repository's log highlights, so the sidebar fades its badges
+/// the way the log fades its lanes. Every log view publishes its own
+/// repository's entry; one shared value let a background tab's log, redrawn
+/// when the pointer left the window, clear the active repository's selection.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(in crate::view) struct SelectedLaneColors {
+    by_repo: FxHashMap<gitcomet_state::model::RepoId, LaneColorIx>,
 }
 
-impl gpui::Global for SelectedLaneColor {}
+impl gpui::Global for SelectedLaneColors {}
 
-impl SelectedLaneColor {
+impl SelectedLaneColors {
     pub(in crate::view) fn for_repo(
-        self,
+        &self,
         repo_id: gitcomet_state::model::RepoId,
     ) -> Option<LaneColorIx> {
-        self.color.filter(|_| self.repo_id == Some(repo_id))
+        self.by_repo.get(&repo_id).copied()
+    }
+
+    /// Records `repo_id`'s highlighted lane; `true` when that changed it.
+    pub(in crate::view) fn set(
+        &mut self,
+        repo_id: gitcomet_state::model::RepoId,
+        color: Option<LaneColorIx>,
+    ) -> bool {
+        let previous = match color {
+            Some(color) => self.by_repo.insert(repo_id, color),
+            None => self.by_repo.remove(&repo_id),
+        };
+        previous != color
     }
 }
 

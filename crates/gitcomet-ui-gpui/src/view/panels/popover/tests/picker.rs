@@ -2458,6 +2458,7 @@ fn rebase_onto_picker_excludes_current_branch_and_opens_confirm(cx: &mut gpui::T
                     upstream: None,
                     divergence: None,
                     publication: Default::default(),
+                    committed_at: None,
                 },
                 Branch {
                     name: "feature".to_string(),
@@ -2465,6 +2466,7 @@ fn rebase_onto_picker_excludes_current_branch_and_opens_confirm(cx: &mut gpui::T
                     upstream: None,
                     divergence: None,
                     publication: Default::default(),
+                    committed_at: None,
                 },
             ]),
         },

@@ -196,6 +196,8 @@ fn sole_primary_worktree(repo: &gix::Repository) -> Option<Worktree> {
         branch,
         detached,
         last_activity: None,
+        // The primary worktree is the directory this repository was opened in.
+        missing: false,
     };
     canonicalize_worktree_path(&mut worktree);
     Some(worktree)
@@ -264,6 +266,7 @@ pub(super) fn parse_git_worktree_list_porcelain_z(output: &[u8]) -> Result<Vec<W
                 branch: None,
                 detached: false,
                 last_activity: None,
+                missing: false,
             });
             continue;
         }
@@ -285,6 +288,9 @@ pub(super) fn parse_git_worktree_list_porcelain_z(output: &[u8]) -> Result<Vec<W
             }
         } else if field == b"bare" {
             wt.bare = true;
+        } else if field == b"prunable" || field.starts_with(b"prunable ") {
+            // Git marks a registration whose directory no longer exists.
+            wt.missing = true;
         } else if field == b"detached" {
             wt.detached = true;
             wt.branch = None;

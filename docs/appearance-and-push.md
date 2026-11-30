@@ -45,21 +45,30 @@ adjust or disable it with [`graph_fade_opacity`](themes.md#graph-gradient).
 
 ### Push and pull counts on branch pills
 
-A local branch pill shows an arrow and a count when the branch has commits to
-push or pull. Hover the pill to read the same state in words. Counts above 99
-show as 99+.
+A local branch shows an arrow and a count when it has commits to push or pull,
+on its pill in the log and on its sidebar row. Hover either to read the same
+state in words. Counts above 99 show as 99+.
 
-| Branch state | Pill shows |
+| Branch state | Shows |
 | --- | --- |
-| Ahead of its upstream | ↑ and the commits to push |
-| Behind its upstream | ↓ and the commits to pull |
+| Ahead of its upstream | Green ↑ and the commits to push |
+| Behind its upstream | Orange ↓ and the commits to pull |
 | Diverged from its upstream | Both arrows and counts |
-| No upstream, with commits on no remote branch | ↑ and those commits |
+| No upstream, with commits on no remote branch | Grey ↑ and those commits |
 | Upstream branch deleted on the remote | A faint crossed-out cloud |
 | In sync, or nothing to push | The computer or cloud icon |
 
 A repository with no remote shows no counts. A local branch on the same commit
-as a remote branch of the same name shows as in sync.
+as a remote branch of the same name shows as in sync. A worktree row in the
+sidebar shows its branch's arrows too.
+
+In the sidebar, a branch with no upstream whose commits are all on a remote
+shows a struck-through cloud where the ↑ would be.
+
+Lanes from commits that are on no remote branch are dashed. Each branch keeps
+one lane colour, picked from its name, so its log lane and its sidebar badges
+match before the log has loaded. A remote branch shares its local branch's
+colour.
 
 ## History context menu
 

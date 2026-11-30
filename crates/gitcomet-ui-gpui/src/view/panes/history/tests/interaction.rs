@@ -636,7 +636,8 @@ fn a_new_branch_recolours_the_selected_lane(cx: &mut gpui::TestAppContext) {
     ensure_history_cache_for_tests(
         cx,
         &view,
-        state_with_branches(vec![branch("main", "tip"), branch("behind", "behind")], 2),
+        // A branch on the selected commit gives its lane that branch's colour.
+        state_with_branches(vec![branch("main", "tip"), branch("side", "other")], 2),
     );
     wait_until(cx, "history cache for the branched graph", |cx| {
         cx.update(|_window, app| {

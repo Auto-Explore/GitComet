@@ -268,6 +268,7 @@ fn repo_with_push_state(
         upstream,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }]));
     repo.remotes = remotes;
     repo

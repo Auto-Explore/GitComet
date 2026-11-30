@@ -123,9 +123,9 @@ pub(in crate::view) fn chip_surface(theme: AppTheme) -> gpui::Rgba {
 pub(super) fn lane_badge_colors(
     theme: AppTheme,
     neutral: WorktreeBadgeColors,
-    lane: Option<gpui::Rgba>,
+    lane: Option<(gpui::Rgba, crate::view::lane_colors::LaneTone)>,
 ) -> WorktreeBadgeColors {
-    let Some(lane) = lane else {
+    let Some((lane, tone)) = lane else {
         return neutral;
     };
     let chip = crate::view::lane_colors::LaneChipColors::new(lane);
@@ -134,7 +134,7 @@ pub(super) fn lane_badge_colors(
         border: chip.border,
         hover_border: chip.strong_border,
         icon: chip.icon,
-        text: neutral.text,
+        text: crate::view::lane_colors::label_rgba(theme, neutral.text, tone),
     }
 }
 

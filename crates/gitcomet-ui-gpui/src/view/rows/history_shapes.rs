@@ -41,8 +41,31 @@ pub(super) fn paint_rounded_rect(
     );
 }
 
+/// Dash and gap lengths along a dashed line, in stroke widths.
+/// Lanes: long dashes with wide gaps, so a lane on no remote reads at a glance.
+const LANE_DASH: (f32, f32) = (4.0, 3.0);
+/// Rings: shorter, so a small circle keeps enough dashes to read round.
+const RING_DASH: (f32, f32) = (2.0, 1.5);
+/// Straight segments approximating each dash of a ring's arc.
+const RING_DASH_ARC_STEPS: usize = 3;
+
+/// How `pattern` spreads over `length` for a stroke `width`: the dash count, a
+/// whole multiple of `multiple`, the pitch that spaces them evenly, and each
+/// dash's length.
+fn dash_layout(
+    length: f32,
+    width: Pixels,
+    (dash, gap): (f32, f32),
+    multiple: usize,
+) -> (usize, f32, f32) {
+    let pitches = length / f32::from(width * (dash + gap));
+    let count = (pitches / multiple as f32).round().max(1.0) as usize * multiple;
+    let spacing = length / count as f32;
+    (count, spacing, spacing * dash / (dash + gap))
+}
+
 /// A filled circle with a dashed ring on its stroke's centre line. Dashes come
-/// in fours from the top, so the ring stays symmetric.
+/// in fours, one centred on the top, so the ring stays symmetric; one path.
 pub(super) fn paint_dashed_circle(
     bounds: Bounds<Pixels>,
     fill: Rgba,
@@ -59,136 +82,148 @@ pub(super) fn paint_dashed_circle(
         window,
     );
     let center = bounds.center();
-    let radius = (bounds.size.width.min(bounds.size.height) - width) * 0.5;
-    if radius <= px(0.0) {
+    let radius = f32::from(bounds.size.width.min(bounds.size.height) - width) * 0.5;
+    if radius <= 0.0 || width <= px(0.0) {
         return;
     }
-    const STEPS: usize = 48;
-    let ring: Vec<_> = (0..STEPS)
-        .map(|step| {
-            let angle = std::f32::consts::TAU * step as f32 / STEPS as f32;
-            point(
-                center.x + radius * angle.sin(),
-                center.y - radius * angle.cos(),
-            )
-        })
-        .collect();
-    paint_dashed_polyline(&ring, true, width, color, window);
+    let (count, spacing, dash) = dash_layout(std::f32::consts::TAU * radius, width, RING_DASH, 4);
+    let (pitch_angle, half_dash_angle) = (spacing / radius, dash * 0.5 / radius);
+    let mut path = gpui::PathBuilder::stroke(width);
+    for index in 0..count {
+        gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintSegmentQuad);
+        let start = index as f32 * pitch_angle - half_dash_angle;
+        for step in 0..=RING_DASH_ARC_STEPS {
+            let angle = start + 2.0 * half_dash_angle * step as f32 / RING_DASH_ARC_STEPS as f32;
+            let at = point(
+                center.x + px(radius * angle.sin()),
+                center.y - px(radius * angle.cos()),
+            );
+            if step == 0 {
+                path.move_to(at);
+            } else {
+                path.line_to(at);
+            }
+        }
+    }
+    if let Ok(path) = path.build() {
+        gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintPath);
+        window.paint_path(path, color);
+    }
 }
 
-/// Dash and gap lengths along a dashed line, in stroke widths.
-const DASH_LENGTH: f32 = 2.0;
-const DASH_GAP: f32 = 1.5;
-
-/// Dashes spread evenly along a polyline, so straight runs, curves and
-/// outlines share one pattern. A closed line takes a multiple of four dashes
-/// centred from its seam, so a symmetric outline gets a symmetric pattern.
-/// Axis-aligned dashes are pixel-snapped quads; the rest share one stroke path.
-pub(super) fn paint_dashed_polyline(
-    points: &[Point<Pixels>],
-    closed: bool,
+/// A dashed vertical lane run, the common case: pixel-snapped quads, with no
+/// path and no allocation.
+pub(super) fn paint_dashed_vertical(
+    x: Pixels,
+    from: Pixels,
+    to: Pixels,
     width: Pixels,
     color: Rgba,
     window: &mut Window,
 ) {
-    let seam = closed
-        .then(|| points.last().copied().zip(points.first().copied()))
-        .flatten();
-    let segments: Vec<_> = points
-        .windows(2)
-        .map(|pair| (pair[0], pair[1]))
-        .chain(seam)
-        .filter(|(a, b)| a != b)
-        .collect();
-    let length: f32 = segments.iter().map(|(a, b)| segment_length(*a, *b)).sum();
+    let length = f32::from(to - from);
     if length <= 0.0 || width <= px(0.0) {
         return;
     }
-    let pitches = length / f32::from(width * (DASH_LENGTH + DASH_GAP));
-    let count = if closed {
-        ((pitches / 4.0).round().max(1.0) * 4.0) as usize
-    } else {
-        pitches.round().max(1.0) as usize
-    };
-    let spacing = length / count as f32;
-    let dash = spacing * DASH_LENGTH / (DASH_LENGTH + DASH_GAP);
-    let point_at = |distance: f32| {
-        let mut walked = 0.0;
-        for &(a, b) in &segments {
-            let segment = segment_length(a, b);
-            if distance <= walked + segment {
-                let t = ((distance - walked) / segment).clamp(0.0, 1.0);
-                return point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t);
-            }
-            walked += segment;
-        }
-        segments.last().map_or(points[0], |(_, b)| *b)
-    };
-    // The polyline's own vertices inside `from..to`, so a dash bends with it.
-    let dash_points = |from: f32, to: f32| {
-        let mut out = vec![point_at(from)];
-        let mut walked = 0.0;
-        for &(a, b) in &segments {
-            walked += segment_length(a, b);
-            if walked > from && walked < to {
-                out.push(b);
-            }
-        }
-        out.push(point_at(to));
-        out
-    };
-
-    let mut curved = gpui::PathBuilder::stroke(width);
-    let mut has_curved = false;
+    let (count, spacing, dash) = dash_layout(length, width, LANE_DASH, 1);
+    let half_width = width * 0.5;
     for index in 0..count {
-        // Closed lines centre a dash on the seam; open ones centre each dash in its pitch.
-        let center = if closed {
-            index as f32 * spacing
-        } else {
-            (index as f32 + 0.5) * spacing
-        };
-        let (from, to) = (center - dash * 0.5, center + dash * 0.5);
-        let pieces: Vec<(f32, f32)> = if from < 0.0 {
-            vec![(length + from, length), (0.0, to)]
-        } else {
-            vec![(from, to.min(length))]
-        };
-        for (from, to) in pieces {
-            let run = dash_points(from, to);
-            let (first, last) = (run[0], run[run.len() - 1]);
-            let vertical = run.iter().all(|p| (p.x - first.x).abs() < px(0.01));
-            let horizontal = run.iter().all(|p| (p.y - first.y).abs() < px(0.01));
-            gitcomet_core::history_perf::record(
-                gitcomet_core::history_perf::Work::PaintSegmentQuad,
-            );
-            if vertical || horizontal {
-                let half = width * 0.5;
-                let (top_left, bottom_right) = if vertical {
-                    (
-                        point(first.x - half, first.y.min(last.y)),
-                        point(first.x + half, first.y.max(last.y)),
-                    )
-                } else {
-                    (
-                        point(first.x.min(last.x), first.y - half),
-                        point(first.x.max(last.x), first.y + half),
-                    )
-                };
-                let bounds = Bounds::from_corners(
-                    window.pixel_snap_point(top_left),
-                    window.pixel_snap_point(bottom_right),
-                );
-                window.paint_quad(gpui::PaintQuad::new(bounds).background(color));
-            } else {
-                curved.move_to(first);
-                for p in &run[1..] {
-                    curved.line_to(*p);
+        gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintSegmentQuad);
+        let center = from + px((index as f32 + 0.5) * spacing);
+        let bounds = Bounds::from_corners(
+            window.pixel_snap_point(point(x - half_width, center - px(dash * 0.5))),
+            window.pixel_snap_point(point(x + half_width, center + px(dash * 0.5))),
+        );
+        window.paint_quad(gpui::PaintQuad::new(bounds).background(color));
+    }
+}
+
+/// A polyline segment's ends and length.
+type DashSegment = (Point<Pixels>, Point<Pixels>, f32);
+
+/// Dashes spread evenly along an open polyline, such as a lane's elbow, each
+/// centred in its pitch and bending with the line. Axis-aligned dashes are
+/// pixel-snapped quads; the rest share one stroke path. Points stay on the
+/// stack for the short polylines lanes draw.
+pub(super) fn paint_dashed_polyline(
+    points: &[Point<Pixels>],
+    width: Pixels,
+    color: Rgba,
+    window: &mut Window,
+) {
+    let segments: smallvec::SmallVec<[DashSegment; 16]> = points
+        .windows(2)
+        .filter(|pair| pair[0] != pair[1])
+        .map(|pair| (pair[0], pair[1], segment_length(pair[0], pair[1])))
+        .collect();
+    let length: f32 = segments.iter().map(|(_, _, len)| len).sum();
+    if length <= 0.0 || width <= px(0.0) {
+        return;
+    }
+    let (count, spacing, dash) = dash_layout(length, width, LANE_DASH, 1);
+    let lerp = |a: Point<Pixels>, b: Point<Pixels>, t: f32| {
+        let t = t.clamp(0.0, 1.0);
+        point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
+    };
+    let half_width = width * 0.5;
+    let mut curved: Option<gpui::PathBuilder> = None;
+    for index in 0..count {
+        let center = (index as f32 + 0.5) * spacing;
+        let (from, to) = (center - dash * 0.5, (center + dash * 0.5).min(length));
+        // The dash's ends and the polyline's own vertices between them.
+        let mut run: smallvec::SmallVec<[Point<Pixels>; 16]> = smallvec::SmallVec::new();
+        let mut walked = 0.0;
+        for &(a, b, len) in &segments {
+            let end = walked + len;
+            if end > from && walked < to {
+                if run.is_empty() {
+                    run.push(lerp(a, b, (from - walked) / len));
                 }
-                has_curved = true;
+                run.push(if end < to {
+                    b
+                } else {
+                    lerp(a, b, (to - walked) / len)
+                });
+            }
+            walked = end;
+            if walked >= to {
+                break;
+            }
+        }
+        let (Some(&first), Some(&last)) = (run.first(), run.last()) else {
+            continue;
+        };
+        gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintSegmentQuad);
+        let vertical = run.iter().all(|p| (p.x - first.x).abs() < px(0.01));
+        let horizontal = run.iter().all(|p| (p.y - first.y).abs() < px(0.01));
+        if vertical || horizontal {
+            let (top_left, bottom_right) = if vertical {
+                (
+                    point(first.x - half_width, first.y.min(last.y)),
+                    point(first.x + half_width, first.y.max(last.y)),
+                )
+            } else {
+                (
+                    point(first.x.min(last.x), first.y - half_width),
+                    point(first.x.max(last.x), first.y + half_width),
+                )
+            };
+            let bounds = Bounds::from_corners(
+                window.pixel_snap_point(top_left),
+                window.pixel_snap_point(bottom_right),
+            );
+            window.paint_quad(gpui::PaintQuad::new(bounds).background(color));
+        } else {
+            let path = curved.get_or_insert_with(|| gpui::PathBuilder::stroke(width));
+            path.move_to(first);
+            for &p in &run[1..] {
+                path.line_to(p);
             }
         }
     }
-    if has_curved && let Ok(path) = curved.build() {
+    if let Some(path) = curved
+        && let Ok(path) = path.build()
+    {
         gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintPath);
         window.paint_path(path, color);
     }
@@ -327,5 +362,53 @@ mod tests {
                 assert!((quad.corner_radii.top_left.0 * 2.0 - expected).abs() < 1e-3);
             }
         }
+    }
+
+    /// A dashed lane run, painted on every scrolled row, is evenly spaced
+    /// pixel-snapped quads and no path.
+    #[gpui::test]
+    fn dashed_vertical_lane_is_quads_without_a_path(cx: &mut gpui::TestAppContext) {
+        use gitcomet_core::history_perf::{self, Work};
+        let (view, cx) = cx.add_window_view(|_, _| PaintView(Rc::new(|_| {})));
+        let _capture = history_perf::capture();
+        let quads = painted(cx, &view, 1.0, |window| {
+            paint_dashed_vertical(
+                px(20.0),
+                px(0.0),
+                px(70.0),
+                px(2.0),
+                gpui::rgba(0xabcdefff),
+                window,
+            );
+        });
+        // 70px at a 14px pitch (4 + 3 stroke widths) is five 8px dashes.
+        assert_eq!(quads.len(), 5);
+        for (ix, quad) in quads.iter().enumerate() {
+            let bounds = quad.bounds;
+            assert_eq!((bounds.size.width.0, bounds.size.height.0), (2.0, 8.0));
+            assert_eq!(bounds.top().0, 3.0 + 14.0 * ix as f32);
+        }
+        assert_eq!(history_perf::count(Work::PaintPath), 0);
+    }
+
+    /// A dashed ring is its fill quad and one path of dashes.
+    #[gpui::test]
+    fn dashed_circle_is_one_path_over_its_fill(cx: &mut gpui::TestAppContext) {
+        use gitcomet_core::history_perf::{self, Work};
+        let (view, cx) = cx.add_window_view(|_, _| PaintView(Rc::new(|_| {})));
+        let _capture = history_perf::capture();
+        let quads = painted(cx, &view, 1.0, |window| {
+            paint_dashed_circle(
+                Bounds::new(point(px(40.0), px(20.0)), size(px(22.0), px(22.0))),
+                gpui::rgba(0x202020ff),
+                px(2.0),
+                gpui::rgba(0xabcdefff),
+                window,
+            );
+        });
+        assert_eq!(quads.len(), 1, "only the fill is a quad");
+        assert_eq!(history_perf::count(Work::PaintPath), 1);
+        // A whole number of fours: 2π·10 at a 7px pitch rounds to 8 dashes.
+        assert_eq!(history_perf::count(Work::PaintSegmentQuad), 8);
     }
 }

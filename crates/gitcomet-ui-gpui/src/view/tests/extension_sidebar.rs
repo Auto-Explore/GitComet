@@ -233,6 +233,7 @@ fn open_decorated(
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             })
             .to_vec(),
     ));
@@ -243,6 +244,7 @@ fn open_decorated(
         branch: Some("feature".into()),
         detached: false,
         last_activity: None,
+        missing: false,
     }]));
     repo.tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
         name: "v1".into(),

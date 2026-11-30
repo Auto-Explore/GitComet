@@ -683,6 +683,9 @@ pub struct Branch {
     pub upstream: Option<Upstream>,
     pub divergence: Option<UpstreamDivergence>,
     pub publication: BranchPublication,
+    /// The tip commit's committer date, Unix seconds; `None` when it could not
+    /// be read. The backend reads it once per tip commit and caches it.
+    pub committed_at: Option<i64>,
 }
 
 /// What a branch without a live upstream holds that no remote does.
@@ -700,9 +703,9 @@ pub enum BranchPublication {
 }
 
 /// Decorative tip-commit details for a ref, keyed by short refname (`main`,
-/// `origin/main`). Deliberately kept out of [`Branch`]: branch listing has a
-/// loose-ref fast path that never reads commit objects, and this data is only
-/// needed when a picker that displays it is opened.
+/// `origin/main`). Kept out of [`Branch`], which carries only its tip's date:
+/// the author and subject, and every remote ref's details, are only needed
+/// when a picker that displays them is opened.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RefMetadata {
     pub author: String,
@@ -803,6 +806,9 @@ pub struct Worktree {
     /// The later of the index write and the newest HEAD reflog entry; `None`
     /// when neither can be read.
     pub last_activity: Option<SystemTime>,
+    /// Git still lists the worktree but its directory is gone from disk, so
+    /// `git worktree prune` or a remove would clear it.
+    pub missing: bool,
 }
 
 /// Uncommitted-change counts for one linked worktree, gathered by opening a

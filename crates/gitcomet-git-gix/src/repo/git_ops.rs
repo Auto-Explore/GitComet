@@ -4,7 +4,8 @@ use super::remotes::{
 };
 use super::{
     BranchTrackingConfigCacheEntry, DIVERGENCE_CACHE_LIMIT, DivergenceCache, GixRepo,
-    UnpushedCache, object_id_from_commit_id, repo_file_stamp, with_object_cache,
+    ShallowSnapshot, TipTimeCache, UnpushedCache, object_id_from_commit_id, repo_file_stamp,
+    with_object_cache,
 };
 use crate::refs::files::{cached_commit_id, try_collect_loose_local_branches_fast};
 use crate::util::GitOutput;
@@ -168,7 +169,9 @@ impl GixRepo {
 
     pub(super) fn list_branches_impl(&self) -> Result<Vec<Branch>> {
         let mut branches = self.list_branches_unmeasured()?;
-        measure_unpushed_best_effort(&self.repo(), &self.unpushed_cache, &mut branches);
+        let repo = self.repo();
+        fill_tip_times_best_effort(&repo, &self.tip_time_cache, &mut branches);
+        measure_unpushed_best_effort(&repo, &self.unpushed_cache, &mut branches);
         Ok(branches)
     }
 
@@ -445,6 +448,7 @@ fn collect_local_branches(
             } else {
                 BranchPublication::NotMeasured
             },
+            committed_at: None,
         });
     }
     Ok(branches)
@@ -547,6 +551,7 @@ fn parse_local_branches_for_each_ref(output: &str) -> Result<Vec<Branch>> {
             } else {
                 BranchPublication::NotMeasured
             },
+            committed_at: None,
         });
     }
 
@@ -705,6 +710,47 @@ fn divergence_between(
     Ok(divergence)
 }
 
+/// Each branch's tip commit date, read once per tip commit. Decoration only:
+/// a tip whose commit cannot be read keeps `None`.
+fn fill_tip_times_best_effort(
+    repo: &gix::Repository,
+    cache: &TipTimeCache,
+    branches: &mut [Branch],
+) {
+    // Taken out so the reads run unlocked; a listing racing this one reads
+    // its tips again, which is harmless.
+    let known = std::mem::take(
+        &mut *cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    );
+    let mut current = FxHashMap::with_capacity_and_hasher(branches.len(), Default::default());
+    for branch in branches.iter_mut() {
+        let Some(tip) = object_id_from_commit_id(&branch.target, repo.object_hash()) else {
+            continue;
+        };
+        let seconds = known
+            .get(&tip)
+            .copied()
+            .or_else(|| Some(repo.find_commit(tip).ok()?.time().ok()?.seconds));
+        if let Some(seconds) = seconds {
+            current.insert(tip, seconds);
+            branch.committed_at = Some(seconds);
+        }
+    }
+    *cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = current;
+}
+
+/// Commits on no remote branch for some branch tips, and what they were
+/// counted against: counts stay right only while both are unchanged.
+pub(super) struct UnpushedCounts {
+    remote_fingerprint: u64,
+    shallow: ShallowSnapshot,
+    by_tip: FxHashMap<gix::ObjectId, usize>,
+}
+
 /// Counts the commits on no remote branch for each branch with no upstream.
 /// Decoration only: a branch whose walk fails, and every branch when the
 /// remote refs cannot be read, stays [`BranchPublication::NotMeasured`].
@@ -734,33 +780,51 @@ fn measure_unpushed_best_effort(
         remote_tips.hash(&mut hasher);
         hasher.finish()
     };
-    let key = |tip| (tip, remote_fingerprint, shallow.clone());
     let tip_of = |branch: &Branch| object_id_from_commit_id(&branch.target, repo.object_hash());
-
-    let mut cache = cache
-        .lock()
-        .unwrap_or_else(|poisoned| poisoned.into_inner());
-    let mut uncached: Vec<_> = branches
+    let mut tips: Vec<_> = branches
         .iter()
         .filter(|branch| unmeasured(branch))
         .filter_map(tip_of)
-        .filter(|tip| !cache.contains_key(&key(*tip)))
         .collect();
-    uncached.sort_unstable();
-    uncached.dedup();
-    if !uncached.is_empty()
-        && let Ok(counts) = count_unpushed(&with_object_cache(repo), &uncached, &remote_tips)
+    tips.sort_unstable();
+    tips.dedup();
+
+    // Counts made against these remote tips, taken out so the walk runs
+    // unlocked; a listing racing this one counts again, which is harmless.
+    let previous = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    let mut by_tip: FxHashMap<gix::ObjectId, usize> = previous
+        .filter(|old| old.remote_fingerprint == remote_fingerprint && old.shallow == shallow)
+        .map(|old| {
+            tips.iter()
+                .filter_map(|tip| Some((*tip, *old.by_tip.get(tip)?)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let missing: Vec<_> = tips
+        .iter()
+        .filter(|tip| !by_tip.contains_key(*tip))
+        .copied()
+        .collect();
+    if !missing.is_empty()
+        && let Ok(counts) = count_unpushed(&with_object_cache(repo), &missing, &remote_tips)
     {
-        if cache.len() + counts.len() > DIVERGENCE_CACHE_LIMIT {
-            cache.clear();
-        }
-        cache.extend(counts.into_iter().map(|(tip, commits)| (key(tip), commits)));
+        by_tip.extend(counts);
     }
     for branch in branches.iter_mut().filter(|branch| unmeasured(branch)) {
-        if let Some(&commits) = tip_of(branch).and_then(|tip| cache.get(&key(tip))) {
+        if let Some(&commits) = tip_of(branch).and_then(|tip| by_tip.get(&tip)) {
             branch.publication = BranchPublication::Unpushed { commits };
         }
     }
+    *cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(UnpushedCounts {
+        remote_fingerprint,
+        shallow,
+        by_tip,
+    });
 }
 
 /// Commits on no remote branch for each of `tips`. One walk collects every

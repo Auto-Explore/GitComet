@@ -44,6 +44,7 @@ fn branch_line_style_uses_remote_branch_presence_and_survives_checkpoints() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "feature".into(),
@@ -51,6 +52,7 @@ fn branch_line_style_uses_remote_branch_presence_and_survives_checkpoints() {
             upstream: Some(upstream("feature")),
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
     ];
     let remotes = [
@@ -142,6 +144,7 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             },
             Branch {
                 name: "feature".into(),
@@ -149,6 +152,7 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             },
         ];
         let graph = IndexedGraph::build(
@@ -303,6 +307,7 @@ fn plain_rows_build_the_graph_the_general_path_builds() {
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     };
     for (seed, width) in [(1, 1), (2, 3), (3, 12), (4, 60)] {
         let count = 5_000;

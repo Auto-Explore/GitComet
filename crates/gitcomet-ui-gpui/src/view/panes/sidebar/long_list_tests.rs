@@ -25,6 +25,7 @@ pub(super) fn fixture(count: usize, section: CollapsedSidebarSection) -> Arc<App
                 branch: None,
                 detached: true,
                 last_activity: None,
+                missing: false,
             })
             .collect()
     } else {
@@ -190,6 +191,7 @@ pub(super) fn branch_fixture(count: usize) -> Arc<AppState> {
                 upstream: None,
                 divergence: None,
                 publication: Default::default(),
+                committed_at: None,
             })
             .collect(),
     ));

@@ -28,6 +28,7 @@ fn history_branch_text_cache_precomputes_head_and_remote_labels() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "feature".to_string(),
@@ -35,6 +36,7 @@ fn history_branch_text_cache_precomputes_head_and_remote_labels() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
     ];
     let remote_branches = vec![
@@ -85,6 +87,7 @@ fn history_branch_text_dedups_and_orders_duplicate_names() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "apple".to_string(),
@@ -92,6 +95,7 @@ fn history_branch_text_dedups_and_orders_duplicate_names() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "topic".to_string(),
@@ -99,6 +103,7 @@ fn history_branch_text_dedups_and_orders_duplicate_names() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
     ];
     let remote_branches = vec![
@@ -147,6 +152,7 @@ fn history_branch_chips_merge_same_named_local_and_remote_refs_on_one_commit() {
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }];
     let remote_branches = vec![
         RemoteBranch {
@@ -213,6 +219,7 @@ fn history_branch_chips_do_not_merge_same_name_across_commits() {
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }];
     let remote_branches = vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -247,6 +254,7 @@ fn history_branch_chips_keep_slash_named_local_ref_distinct_from_remote_ref() {
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }];
     let remote_branches = vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -275,6 +283,7 @@ fn history_branch_chips_keep_detached_head_in_its_own_chip() {
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }];
     let remote_branches = vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -345,6 +354,7 @@ fn history_ref_items_preserve_display_order_and_ref_types_for_attached_head() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "feature".to_string(),
@@ -352,6 +362,7 @@ fn history_ref_items_preserve_display_order_and_ref_types_for_attached_head() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "feature".to_string(),
@@ -359,6 +370,7 @@ fn history_ref_items_preserve_display_order_and_ref_types_for_attached_head() {
             upstream: None,
             divergence: None,
             publication: Default::default(),
+            committed_at: None,
         },
     ];
     let remote_branches = vec![RemoteBranch {
@@ -440,6 +452,7 @@ fn history_ref_items_preserve_detached_head_as_informational() {
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }];
     let remote_branches = vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -483,6 +496,7 @@ fn history_ref_items_keep_local_and_remote_refs_with_same_display_text() {
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }];
     let remote_branches = vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -608,6 +622,7 @@ fn detached_head_history_branch_text_adds_head_label_once() {
         upstream: None,
         divergence: None,
         publication: Default::default(),
+        committed_at: None,
     }];
     let remote_branches = vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -841,6 +856,7 @@ fn sync_branch(
         }),
         divergence: divergence.map(|(ahead, behind)| UpstreamDivergence { ahead, behind }),
         publication,
+        committed_at: None,
     }
 }
 
