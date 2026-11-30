@@ -984,14 +984,17 @@ fn hidden_remotes_leave_the_hidden_set_only_when_removed() {
     let loaded = |names: &[&str]| {
         Msg::Internal(crate::msg::InternalMsg::RemotesLoaded {
             repo_id: RepoId(1),
-            result: Ok(names
-                .iter()
-                .map(|name| gitcomet_core::domain::Remote {
-                    name: name.to_string(),
-                    url: None,
-                    default_branch: None,
-                })
-                .collect()),
+            result: Ok(crate::msg::LoadedRemotes {
+                remotes: names
+                    .iter()
+                    .map(|name| gitcomet_core::domain::Remote {
+                        name: name.to_string(),
+                        url: None,
+                        default_branch: None,
+                    })
+                    .collect(),
+                ssh_config: Default::default(),
+            }),
         })
     };
     let shown_again = |effects: &[Effect]| {

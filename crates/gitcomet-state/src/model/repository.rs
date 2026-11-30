@@ -11,6 +11,7 @@ use crate::session;
 use gitcomet_core::domain::*;
 use gitcomet_core::git_operation::GitOperationId;
 use gitcomet_core::services::SequencerState;
+use gitcomet_core::ssh_config::SshConfig;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -135,6 +136,10 @@ pub struct RepoState {
     pub remote_tags: Loadable<Arc<Vec<RemoteTag>>>,
     pub remote_tags_rev: u64,
     pub remotes: Loadable<Arc<Vec<Remote>>>,
+    /// The SSH config read with the last remotes that loaded; web links of
+    /// SSH remotes resolve their host aliases through it. A change to it
+    /// counts as a change to the remotes.
+    pub ssh_config: Arc<SshConfig>,
     pub remotes_rev: u64,
     pub remote_branches: Loadable<Arc<Vec<RemoteBranch>>>,
     pub remote_branches_rev: u64,
@@ -423,6 +428,7 @@ impl RepoState {
             remote_tags: Loadable::NotLoaded,
             remote_tags_rev: 0,
             remotes: Loadable::NotLoaded,
+            ssh_config: Arc::default(),
             remotes_rev: 0,
             remote_branches: Loadable::NotLoaded,
             remote_branches_rev: 0,
@@ -627,6 +633,14 @@ impl RepoState {
         self.remotes = remotes;
         self.remotes_rev = self.remotes_rev.wrapping_add(1);
         self.bump_branch_sidebar_rev();
+    }
+
+    pub(crate) fn set_ssh_config(&mut self, ssh_config: Arc<SshConfig>) {
+        if *self.ssh_config == *ssh_config {
+            return;
+        }
+        self.ssh_config = ssh_config;
+        self.remotes_rev = self.remotes_rev.wrapping_add(1);
     }
 
     pub(crate) fn set_remote_branches(&mut self, remote_branches: Loadable<Vec<RemoteBranch>>) {
