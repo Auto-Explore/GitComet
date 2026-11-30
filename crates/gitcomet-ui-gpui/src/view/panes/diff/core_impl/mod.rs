@@ -561,6 +561,24 @@ impl DiffRenderer {
         components::Scrollbar::gutter(components::ScrollbarAxis::Vertical)
     }
 
+    pub(in crate::view) fn diff_horizontal_scrollbar_gutter(
+        &self,
+        handles: &[&UniformListScrollHandle],
+    ) -> Pixels {
+        if self.diff_word_wrap {
+            return px(0.0);
+        }
+        handles
+            .iter()
+            .map(|handle| {
+                components::Scrollbar::visible_gutter(
+                    (*handle).clone(),
+                    components::ScrollbarAxis::Horizontal,
+                )
+            })
+            .fold(px(0.0), Pixels::max)
+    }
+
     #[cfg(test)]
     pub(in crate::view) fn diff_horizontal_scroll_max_offset_for_viewport(
         &self,
