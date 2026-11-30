@@ -462,19 +462,20 @@ where
     mark_clean_shutdown(cx);
 }
 
-/// Keep the last main workspace restorable off macOS, including when an
-/// auxiliary Settings window remains open during shutdown.
+/// Closing the last main window keeps its workspace for the next launch, as
+/// quitting does, including when an auxiliary Settings window stays open.
+/// The window is unmapped (parked) because macOS keeps the app running and a
+/// Dock click reopens the workspace from there.
 pub(crate) fn mark_window_closing(cx: &mut App, window_id: gpui::WindowId) {
     let last_window = cx.windows().len() == 1;
     let normal_windows = live_normal_windows(cx);
     let last_main_window =
         normal_windows.len() == 1 && normal_windows[0].handle.window_id() == window_id;
-    let preserve_workspace = (last_window || last_main_window) && !cfg!(target_os = "macos");
-    if !preserve_workspace {
-        crate::workspaces::mark_window_closed(cx, window_id);
-    }
     if last_window || last_main_window {
+        crate::workspaces::park_window_workspace(cx, window_id);
         mark_clean_shutdown(cx);
+    } else {
+        crate::workspaces::mark_window_closed(cx, window_id);
     }
 }
 
