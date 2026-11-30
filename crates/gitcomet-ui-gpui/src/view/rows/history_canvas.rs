@@ -606,7 +606,7 @@ fn history_chip_visual(
         border: if context_menu_open {
             crate::theme::mix_colors(text, row.lane, 0.35)
         } else if selected {
-            readable_chip_foreground(theme, bg, row.lane)
+            row.lane
         } else {
             crate::theme::composite_over(row.background, with_alpha(row.lane, 0.65))
         },
@@ -627,20 +627,18 @@ pub(super) fn paint_history_author_node(
     row: HistoryRowVisual,
     author: &HistoryAuthorVm,
     initials_reveal: f32,
-    dotted: bool,
     window: &mut Window,
 ) {
     let scale = ui_scale::UiScale::from_window(window).with_appearance(theme.metrics);
     let disc = crate::theme::composite_over(row.background, with_alpha(row.lane, 0.12));
     let background = crate::theme::mix_colors(row.lane, disc, initials_reveal);
     let foreground = readable_chip_foreground(theme, background, theme.colors.foreground.primary);
-    super::history_shapes::paint_history_outline(
+    super::history_shapes::paint_rounded_rect(
         bounds,
         bounds.size.width * 0.5,
         background,
         super::history_node::ring_width(scale, window.scale_factor()) * initials_reveal,
         row.lane,
-        dotted,
         window,
     );
     let text_opacity = ((initials_reveal - 0.5) * 2.0).clamp(0.0, 1.0);
@@ -871,7 +869,6 @@ enum HistoryBranchChipIcon {
     Remote,
     LocalRemote,
     Tag,
-    Check,
     /// Commits to push, drawn as an arrow and its count.
     Ahead(usize),
     /// Commits to pull, drawn as an arrow and its count.
@@ -893,7 +890,6 @@ impl HistoryBranchChipIcon {
             Self::Remote => "icons/cloud.svg",
             Self::LocalRemote => "icons/computer-cloud-background.svg",
             Self::Tag => "icons/tag.svg",
-            Self::Check => "icons/check.svg",
             Self::Ahead(_) => "icons/arrow_up.svg",
             Self::Behind(_) => "icons/arrow_down.svg",
             Self::UpstreamGone => "icons/cloud_off.svg",
@@ -906,7 +902,6 @@ impl HistoryBranchChipIcon {
             Self::Local
             | Self::Remote
             | Self::Tag
-            | Self::Check
             | Self::Ahead(_)
             | Self::Behind(_)
             | Self::UpstreamGone => None,
@@ -918,7 +913,6 @@ impl HistoryBranchChipIcon {
             Self::Local
             | Self::Remote
             | Self::Tag
-            | Self::Check
             | Self::Ahead(_)
             | Self::Behind(_)
             | Self::UpstreamGone => icon_size,
@@ -943,19 +937,15 @@ impl HistoryBranchChipIcon {
             Self::Ahead(_) => visual.ahead,
             Self::Behind(_) => visual.behind,
             Self::UpstreamGone => with_alpha(visual.icon, HISTORY_BRANCH_CHIP_MUTED_ALPHA),
-            Self::Local | Self::Remote | Self::LocalRemote | Self::Tag | Self::Check => visual.icon,
+            Self::Local | Self::Remote | Self::LocalRemote | Self::Tag => visual.icon,
         }
     }
 }
 
 fn history_branch_chip_icons(chip: &HistoryBranchChipVm) -> HistoryBranchChipIcons {
-    let HistoryBranchChipKind::Branch {
-        targets,
-        is_head,
-        sync,
-    } = &chip.kind
-    else {
-        return smallvec::smallvec![HistoryBranchChipIcon::Check];
+    // The current branch is marked by its row and lane, not its chip.
+    let HistoryBranchChipKind::Branch { targets, sync, .. } = &chip.kind else {
+        return SmallVec::new();
     };
     let has_local = targets
         .iter()
@@ -964,9 +954,6 @@ fn history_branch_chip_icons(chip: &HistoryBranchChipVm) -> HistoryBranchChipIco
         .iter()
         .any(|target| target.section() == BranchSection::Remote);
     let mut icons = SmallVec::new();
-    if *is_head {
-        icons.push(HistoryBranchChipIcon::Check);
-    }
     match *sync {
         HistoryBranchSync::Settled => {}
         HistoryBranchSync::Tracking { ahead, behind } => {
@@ -1509,7 +1496,6 @@ fn layout_history_ref_chips(
     };
 
     let mut chips = SmallVec::new();
-    let mut head_style = None;
     let mut count_style = None;
     let mut x = content_bounds.left();
     let mut shown = 0usize;
@@ -1625,15 +1611,7 @@ fn layout_history_ref_chips(
             ),
             ChipEntry::Branch(chip) => shape_chip_label_cached(
                 window,
-                if matches!(style_kind, HistoryChipStyleKind::Head { .. }) {
-                    head_style.get_or_insert_with(|| {
-                        let mut style = base_style.clone();
-                        style.font_weight = gpui::FontWeight::BOLD;
-                        style
-                    })
-                } else {
-                    base_style
-                },
+                base_style,
                 xxs_font,
                 chip.text.shared(),
                 chip.text.text_hash(),

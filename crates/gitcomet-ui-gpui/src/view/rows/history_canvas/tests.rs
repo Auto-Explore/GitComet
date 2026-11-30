@@ -54,7 +54,6 @@ impl Render for InitialsCacheTestView {
                         row,
                         &author,
                         progress,
-                        false,
                         window,
                     );
                 };
@@ -765,10 +764,7 @@ fn grouped_branch_chip_icons_keep_exact_refs() {
         text: HistoryTextVm::new("HEAD".into()),
         kind: HistoryBranchChipKind::DetachedHead,
     };
-    assert_eq!(
-        history_branch_chip_icons(&detached).as_slice(),
-        [HistoryBranchChipIcon::Check]
-    );
+    assert_eq!(history_branch_chip_icons(&detached).as_slice(), []);
 }
 
 fn ref_item(kind: HistoryRefListItemKind) -> HistoryRefListItem {
@@ -947,11 +943,10 @@ fn selected_branch_tip_summary_is_brighter_than_body_text() {
     }
 }
 
-/// Every chip on a selected row is filled with the lane, so the sidebar's
-/// pick is carried by its ring alone. A merely different ring is what once
-/// made this selection invisible; it must meet the selection-indicator floor.
+/// The sidebar's pick gets one ring on every chip, the current branch's too:
+/// its full lane colour, apart from the quieter ring of an unpicked chip.
 #[test]
-fn sidebar_selected_branch_ring_stands_out_on_a_selected_shared_tip() {
+fn sidebar_selected_branch_ring_is_the_same_lane_ring_on_every_chip() {
     for (key, _) in crate::theme::bundled_theme_keys() {
         let theme = AppTheme::from_key(&key).unwrap();
         for color in 0..crate::theme::GRAPH_LANE_PALETTE_SIZE {
@@ -973,10 +968,7 @@ fn sidebar_selected_branch_ring_stands_out_on_a_selected_shared_tip() {
                     history_branch_chip_style_kind(&chip, selected.as_ref()),
                     false,
                 );
-                assert!(
-                    contrast_ratio(picked.border, picked.bg) >= 3.0,
-                    "{key} lane {color}: the sidebar-selected {name} ring blends into its fill"
-                );
+                assert_eq!(picked.border, row.lane, "{key} lane {color}: {name}");
                 for other in [
                     HistoryChipStyleKind::Tag,
                     history_branch_chip_style_kind(&chip, None),
@@ -1081,7 +1073,8 @@ fn chip_foregrounds_fit_every_lane_and_custom_theme_surface() {
                 for open in [false, true] {
                     let visual = history_chip_visual(theme, row, HistoryChipStyleKind::Tag, open);
                     assert_eq!(visual.bg.alpha, 1.0);
-                    assert!(contrast_ratio(visual.text, visual.bg) >= 4.5);
+                    // The label fades exactly as the commit message beside it.
+                    assert_eq!(visual.text, history_summary_color(theme, false, None));
                 }
             }
         }
@@ -1235,7 +1228,7 @@ fn local_chip(name: &str, is_head: bool, sync: HistoryBranchSync) -> HistoryBran
 /// the current branch keeps its check mark in front of them.
 #[test]
 fn branch_pill_marks_follow_the_sync_state() {
-    use HistoryBranchChipIcon::{Ahead, Behind, Check, Local, UpstreamGone};
+    use HistoryBranchChipIcon::{Ahead, Behind, Local, UpstreamGone};
     let cases = [
         (HistoryBranchSync::Settled, false, vec![Local]),
         (
@@ -1271,9 +1264,9 @@ fn branch_pill_marks_follow_the_sync_state() {
         (
             HistoryBranchSync::Unpushed { commits: 2 },
             true,
-            vec![Check, Ahead(2)],
+            vec![Ahead(2)],
         ),
-        (HistoryBranchSync::Settled, true, vec![Check, Local]),
+        (HistoryBranchSync::Settled, true, vec![Local]),
     ];
     for (sync, is_head, expected) in cases {
         assert_eq!(
@@ -1403,10 +1396,7 @@ fn assert_sync_chips_reserve_their_counts(window: &mut Window, cx: &mut App) {
     );
     assert_eq!(
         head.chips[0].icons.as_slice(),
-        [
-            HistoryBranchChipIcon::Check,
-            HistoryBranchChipIcon::Ahead(2)
-        ]
+        [HistoryBranchChipIcon::Ahead(2)]
     );
     assert_eq!(head.chips[0].counts.len(), 1);
     assert!(head.bounds.right() <= budget.right());

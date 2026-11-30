@@ -41,66 +41,39 @@ pub(super) fn paint_rounded_rect(
     );
 }
 
-pub(super) fn paint_history_outline(
+/// A filled circle with a dashed ring on its stroke's centre line. Dashes come
+/// in fours from the top, so the ring stays symmetric.
+pub(super) fn paint_dashed_circle(
     bounds: Bounds<Pixels>,
-    radius: Pixels,
-    background: Rgba,
+    fill: Rgba,
     width: Pixels,
     color: Rgba,
-    dotted: bool,
     window: &mut Window,
 ) {
-    if !dotted || width <= px(0.0) {
-        paint_rounded_rect(bounds, radius, background, width, color, window);
-        return;
-    }
-
-    paint_rounded_rect(bounds, radius, background, px(0.0), color, window);
-    // Trace the snapped shape the fill quad paints, so the dots stay on its edge.
-    let fully_round = radius * 2.0 >= bounds.size.width.min(bounds.size.height);
-    let bounds = Bounds::from_corners(
-        window.pixel_snap_point(bounds.origin),
-        window.pixel_snap_point(bounds.bottom_right()),
+    paint_rounded_rect(
+        bounds,
+        bounds.size.width * 0.5,
+        fill,
+        px(0.0),
+        color,
+        window,
     );
-    let radius = if fully_round {
-        bounds.size.width.min(bounds.size.height) * 0.5
-    } else {
-        radius
-    };
-    // Dots sit on the stroke's centre line, where a solid border would be.
-    let inset = width * 0.5;
-    let left = bounds.left() + inset;
-    let right = bounds.right() - inset;
-    let top = bounds.top() + inset;
-    let bottom = bounds.bottom() - inset;
-    let r = (radius - inset)
-        .max(px(0.0))
-        .min((right - left) * 0.5)
-        .min((bottom - top) * 0.5);
-    if right <= left || bottom <= top {
+    let center = bounds.center();
+    let radius = (bounds.size.width.min(bounds.size.height) - width) * 0.5;
+    if radius <= px(0.0) {
         return;
     }
-
-    const ARC_STEPS: usize = 8;
-    let corners = [
-        (point(right - r, top + r), -0.5),
-        (point(right - r, bottom - r), 0.0),
-        (point(left + r, bottom - r), 0.5),
-        (point(left + r, top + r), 1.0),
-    ];
-    // Start at top centre so the dots mirror across both axes.
-    let mut outline = Vec::with_capacity(corners.len() * (ARC_STEPS + 1) + 1);
-    outline.push(point((left + right) * 0.5, top));
-    for (center, start_turns) in corners {
-        for step in 0..=ARC_STEPS {
-            let angle = std::f32::consts::PI * (start_turns + 0.5 * step as f32 / ARC_STEPS as f32);
-            outline.push(point(
-                center.x + r * angle.cos(),
-                center.y + r * angle.sin(),
-            ));
-        }
-    }
-    paint_dashed_polyline(&outline, true, width, color, window);
+    const STEPS: usize = 48;
+    let ring: Vec<_> = (0..STEPS)
+        .map(|step| {
+            let angle = std::f32::consts::TAU * step as f32 / STEPS as f32;
+            point(
+                center.x + radius * angle.sin(),
+                center.y - radius * angle.cos(),
+            )
+        })
+        .collect();
+    paint_dashed_polyline(&ring, true, width, color, window);
 }
 
 /// Dash and gap lengths along a dashed line, in stroke widths.
@@ -354,28 +327,5 @@ mod tests {
                 assert!((quad.corner_radii.top_left.0 * 2.0 - expected).abs() < 1e-3);
             }
         }
-    }
-
-    /// A dashed circle is one stroke path of dashes over its fill quad, not a
-    /// row of pixel-snapped dots.
-    #[gpui::test]
-    fn dashed_outline_is_one_path_over_the_fill(cx: &mut gpui::TestAppContext) {
-        use gitcomet_core::history_perf::{self, Work};
-        let (view, cx) = cx.add_window_view(|_, _| PaintView(Rc::new(|_| {})));
-        let _capture = history_perf::capture();
-        let quads = painted(cx, &view, 1.0, |window| {
-            paint_history_outline(
-                Bounds::new(point(px(40.0), px(20.0)), size(px(22.0), px(22.0))),
-                px(11.0),
-                gpui::rgba(0x202020ff),
-                px(2.0),
-                gpui::rgba(0xabcdefff),
-                true,
-                window,
-            );
-        });
-        assert_eq!(quads.len(), 1, "only the fill is a quad");
-        assert_eq!(quads[0].border_widths.top.0, 0.0);
-        assert_eq!(history_perf::count(Work::PaintPath), 1);
     }
 }

@@ -455,7 +455,6 @@ pub(super) fn paint_history_graph(
                 icons::GIT_STASH_NODE_ICON_PATH,
                 row_background,
                 node_color,
-                row.node_dotted,
                 window,
                 cx,
             );
@@ -466,7 +465,6 @@ pub(super) fn paint_history_graph(
                 icons::GIT_MERGE_ICON_PATH,
                 row_background,
                 node_color,
-                row.node_dotted,
                 window,
                 cx,
             );
@@ -477,7 +475,6 @@ pub(super) fn paint_history_graph(
                 row_visual,
                 author,
                 initials_reveal,
-                row.node_dotted,
                 window,
             );
         }
@@ -1362,17 +1359,15 @@ fn paint_node_disc(
     disc: Bounds<Pixels>,
     row_background: gpui::Rgba,
     lane_color: gpui::Rgba,
-    dotted: bool,
     window: &mut Window,
 ) {
     let background = crate::theme::composite_over(row_background, with_alpha(lane_color, 0.12));
-    super::history_shapes::paint_history_outline(
+    super::history_shapes::paint_rounded_rect(
         disc,
         disc.size.width * 0.5,
         background,
         super::history_node::ring_width(scale, window.scale_factor()),
         lane_color,
-        dotted,
         window,
     );
 }
@@ -1385,11 +1380,10 @@ pub(super) fn paint_icon_node(
     icon_path: &'static str,
     row_background: gpui::Rgba,
     lane_color: gpui::Rgba,
-    dotted: bool,
     window: &mut Window,
     cx: &mut App,
 ) {
-    paint_node_disc(scale, disc, row_background, lane_color, dotted, window);
+    paint_node_disc(scale, disc, row_background, lane_color, window);
 
     // gpui orders primitives within a layer by kind, and the sprite `paint_svg`
     // emits sorts after quads, so the glyph lands on top of the disc without
@@ -1398,7 +1392,7 @@ pub(super) fn paint_icon_node(
     super::diff_canvas::paint_centered_svg_icon(icon_path, disc, glyph, lane_color, window, cx);
 }
 
-/// The uncommitted-changes node is the shared dotted disc, left empty, with its
+/// The uncommitted-changes node is the shared disc, left empty, with its
 /// selection halo. `background` must be what the row is painted over, tints included.
 /// A nested layer keeps both above the lane strokes; quads otherwise draw under
 /// every path in the layer regardless of call order.
@@ -1429,7 +1423,14 @@ pub(super) fn paint_uncommitted_node(
             selection,
             window,
         );
-        paint_node_disc(scale, disc, background, ring_color, true, window);
+        // Uncommitted work is on no commit yet, so its ring is dashed.
+        super::history_shapes::paint_dashed_circle(
+            disc,
+            crate::theme::composite_over(background, with_alpha(ring_color, 0.12)),
+            super::history_node::ring_width(scale, window.scale_factor()),
+            ring_color,
+            window,
+        );
     });
 }
 
