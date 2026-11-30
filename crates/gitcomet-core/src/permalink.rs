@@ -4,8 +4,12 @@
 //! a specific commit or file on the hosting forge (GitHub, GitLab, Bitbucket,
 //! Azure DevOps, Gitea/Codeberg, AWS CodeCommit, or any GitHub-style forge
 //! such as a self-hosted Gitea instance), or into the repository page itself.
+//! An SSH host alias goes through the user's `ssh_config` to the host it
+//! names.
 
 use crate::domain::{Remote, RemoteBranch};
+use crate::ssh_config::SshConfig;
+use std::borrow::Cow;
 
 /// The forge URL shapes GitComet knows how to generate.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -47,8 +51,8 @@ pub fn origin_remote(remotes: &[Remote]) -> Option<&Remote> {
 
 /// Web permalink for a commit, e.g.
 /// `https://github.com/Auto-Explore/GitComet/commit/<sha>`.
-pub fn commit_permalink(remotes: &[Remote], sha: &str) -> Option<String> {
-    let base = web_base(remotes)?;
+pub fn commit_permalink(remotes: &[Remote], ssh: &SshConfig, sha: &str) -> Option<String> {
+    let base = web_base(remotes, ssh)?;
     let sha = sha.trim();
     if sha.is_empty() {
         return None;
@@ -88,8 +92,13 @@ pub fn branch_exists_on_permalink_remote(
 /// `https://dev.azure.com/…/_git/repo?path=/src/main.rs&version=GB<ref>`.
 /// The path must be repository-relative; backslashes and URL-unsafe characters
 /// are normalized/percent-encoded.
-pub fn file_permalink(remotes: &[Remote], reference: &str, path: &str) -> Option<String> {
-    let base = web_base(remotes)?;
+pub fn file_permalink(
+    remotes: &[Remote],
+    ssh: &SshConfig,
+    reference: &str,
+    path: &str,
+) -> Option<String> {
+    let base = web_base(remotes, ssh)?;
     let reference = reference.trim();
     let path = path.trim();
     if reference.is_empty() || path.is_empty() {
@@ -144,9 +153,9 @@ pub fn file_permalink(remotes: &[Remote], reference: &str, path: &str) -> Option
     })
 }
 
-fn web_base(remotes: &[Remote]) -> Option<ForgeWebBase> {
+fn web_base(remotes: &[Remote], ssh: &SshConfig) -> Option<ForgeWebBase> {
     let url = origin_remote(remotes)?.url.as_deref()?;
-    parse_remote_url(url)
+    parse_remote_url(url, ssh)
 }
 
 /// A remote whose URL points at a repository page on a forge.
@@ -167,21 +176,25 @@ impl RemoteWebPage {
 
 /// The repository page a remote URL points at, e.g.
 /// `https://github.com/Auto-Explore/GitComet`.
-pub fn remote_web_url(url: &str) -> Option<String> {
-    parse_remote_url(url).map(|base| base.web_root)
+pub fn remote_web_url(url: &str, ssh: &SshConfig) -> Option<String> {
+    parse_remote_url(url, ssh).map(|base| base.web_root)
 }
 
 /// Every remote with a web page, `origin` first and the rest in the given
 /// order. A page two remotes share (ssh and https of one repo) is listed once,
 /// under the first.
-pub fn remote_web_pages(remotes: &[Remote]) -> Vec<RemoteWebPage> {
+pub fn remote_web_pages(remotes: &[Remote], ssh: &SshConfig) -> Vec<RemoteWebPage> {
     let origin_first = remotes
         .iter()
         .filter(|remote| remote.name == "origin")
         .chain(remotes.iter().filter(|remote| remote.name != "origin"));
     let mut pages: Vec<RemoteWebPage> = Vec::new();
     for remote in origin_first {
-        let Some(url) = remote.url.as_deref().and_then(remote_web_url) else {
+        let Some(url) = remote
+            .url
+            .as_deref()
+            .and_then(|url| remote_web_url(url, ssh))
+        else {
             continue;
         };
         if pages.iter().all(|page| page.url != url) {
@@ -194,7 +207,7 @@ pub fn remote_web_pages(remotes: &[Remote]) -> Vec<RemoteWebPage> {
     pages
 }
 
-fn parse_remote_url(url: &str) -> Option<ForgeWebBase> {
+fn parse_remote_url(url: &str, ssh: &SshConfig) -> Option<ForgeWebBase> {
     // A query or fragment never names the repository, and a link built from
     // a URL with control characters or backslashes would reach the browser
     // as something other than what the remote says.
@@ -219,7 +232,7 @@ fn parse_remote_url(url: &str) -> Option<ForgeWebBase> {
         let host = host_port
             .split_once(':')
             .map_or(host_port, |(host, _)| host);
-        return build_base(host, None, path, "https");
+        return build_base(&ssh_web_host(host, ssh), None, path, "https");
     }
 
     // Scheme URLs: https://, http://, git://, ssh:// and git's two aliases for
@@ -238,7 +251,58 @@ fn parse_remote_url(url: &str) -> Option<ForgeWebBase> {
     let (host, port) = host_port
         .split_once(':')
         .map_or((host_port, None), |(host, port)| (host, Some(port)));
-    build_base(host, web_port(&scheme, port), path, &scheme)
+    let host = match scheme.as_str() {
+        "ssh" | "git+ssh" | "ssh+git" => ssh_web_host(host, ssh),
+        _ => Cow::Borrowed(host),
+    };
+    build_base(&host, web_port(&scheme, port), path, &scheme)
+}
+
+/// The host an SSH remote's web links go to. An SSH host can be an alias
+/// that `~/.ssh/config` maps to the real host, as with one `Host` per
+/// account (`git@github-work:org/repo.git`). A name without a dot can only
+/// be such an alias, so it takes the configured host. A name with a dot may
+/// be a real web host whose SSH service is configured elsewhere, so it is
+/// replaced only by a known forge's host, and never by an IP address.
+fn ssh_web_host<'a>(host: &'a str, ssh: &SshConfig) -> Cow<'a, str> {
+    let alias = host.trim().to_ascii_lowercase();
+    if is_known_forge_host(&alias) {
+        return Cow::Borrowed(host);
+    }
+    let Some(configured) = ssh.host_name(&alias).filter(|name| is_web_host_name(name)) else {
+        return Cow::Borrowed(host);
+    };
+    let alias_is_bare = alias != "localhost" && !alias.contains('.');
+    if alias_is_bare || is_known_forge_host(&configured) {
+        Cow::Owned(configured)
+    } else {
+        Cow::Borrowed(host)
+    }
+}
+
+/// A DNS host name, not an IP address or a value with tokens left in it.
+/// A browser reads a name whose last label is a number (`10.0.5`, `0x7f.1`)
+/// as an IPv4 address, as the URL standard's "ends in a number" rule says,
+/// and no top-level domain is one.
+fn is_web_host_name(name: &str) -> bool {
+    let ends_in_number = name.rsplit('.').next().is_some_and(|last| {
+        let hex = last.strip_prefix("0x").or_else(|| last.strip_prefix("0X"));
+        match hex {
+            Some(digits) => digits.bytes().all(|byte| byte.is_ascii_hexdigit()),
+            None => !last.is_empty() && last.bytes().all(|byte| byte.is_ascii_digit()),
+        }
+    });
+    name.len() <= 253
+        && !ends_in_number
+        && name.split('.').all(|label| {
+            !label.is_empty()
+                && label.len() <= 63
+                && !label.starts_with('-')
+                && !label.ends_with('-')
+                && label
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || byte == b'-')
+        })
 }
 
 /// The port to keep in the web root: an http(s) remote's port is the web
@@ -280,25 +344,14 @@ fn build_base(host: &str, port: Option<&str>, path: &str, scheme: &str) -> Optio
     if is_azure_devops_host(&host) {
         return azure_devops_base(&host, path);
     }
-    if host.starts_with("git-codecommit.") {
+    if is_code_commit_host(&host) {
         return code_commit_base(&host, path);
     }
     let owner_repo = repo_path(path);
     if owner_repo.is_empty() || !owner_repo.contains('/') {
         return None;
     }
-    // GitHub, GitLab and Bitbucket each take SSH on a host that serves no
-    // pages: one for port 443, and Bitbucket Cloud all of it on
-    // `ssh.bitbucket.org`. Their links go to the forge's web host.
-    let (kind, host) = match host.as_str() {
-        "github.com" | "ssh.github.com" => (ForgeKind::GitHub, "github.com"),
-        "gitlab.com" | "altssh.gitlab.com" => (ForgeKind::GitLab, "gitlab.com"),
-        "bitbucket.org" | "ssh.bitbucket.org" | "altssh.bitbucket.org" => {
-            (ForgeKind::Bitbucket, "bitbucket.org")
-        }
-        host @ ("codeberg.org" | "gitea.com" | "code.forgejo.org") => (ForgeKind::Gitea, host),
-        host => (ForgeKind::Generic, host),
-    };
+    let (kind, host) = public_forge(&host).unwrap_or((ForgeKind::Generic, &host));
     // Keep the remote's own scheme: an http-only self-hosted forge stays
     // reachable over http rather than getting an https URL that may not exist.
     let scheme = if matches!(scheme, "http" | "https") {
@@ -311,6 +364,30 @@ fn build_base(host: &str, port: Option<&str>, path: &str, scheme: &str) -> Optio
         kind,
         web_root: format!("{scheme}://{host}{port}/{owner_repo}"),
     })
+}
+
+/// The forges with one public host, and the host their pages are on.
+/// GitHub, GitLab and Bitbucket each take SSH on a host that serves no
+/// pages: one for port 443, and Bitbucket Cloud all of it on
+/// `ssh.bitbucket.org`. Their links go to the forge's web host.
+fn public_forge(host: &str) -> Option<(ForgeKind, &str)> {
+    match host {
+        "github.com" | "ssh.github.com" => Some((ForgeKind::GitHub, "github.com")),
+        "gitlab.com" | "altssh.gitlab.com" => Some((ForgeKind::GitLab, "gitlab.com")),
+        "bitbucket.org" | "ssh.bitbucket.org" | "altssh.bitbucket.org" => {
+            Some((ForgeKind::Bitbucket, "bitbucket.org"))
+        }
+        "codeberg.org" | "gitea.com" | "code.forgejo.org" => Some((ForgeKind::Gitea, host)),
+        _ => None,
+    }
+}
+
+fn is_known_forge_host(host: &str) -> bool {
+    public_forge(host).is_some() || is_azure_devops_host(host) || is_code_commit_host(host)
+}
+
+fn is_code_commit_host(host: &str) -> bool {
+    host.starts_with("git-codecommit.")
 }
 
 /// A path segment that the browser resolves as `.` or `..`, percent-encoded

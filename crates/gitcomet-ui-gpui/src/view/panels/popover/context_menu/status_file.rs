@@ -345,7 +345,12 @@ pub(super) fn model(
                         _ => true,
                     };
                     branch_is_pushed.then(|| {
-                        permalink::file_permalink(remotes, head, &path.display().to_string())
+                        permalink::file_permalink(
+                            remotes,
+                            &repo.ssh_config,
+                            head,
+                            &path.display().to_string(),
+                        )
                     })?
                 }
                 _ => None,

@@ -28,6 +28,14 @@ use super::repo_command_kind::RepoCommandKind;
 use super::repo_external_change::RepoExternalChange;
 use super::{RepoPath, RepoPathList};
 
+/// A repository's remotes, read with the SSH config that resolves their host
+/// aliases to the hosts their web pages are on.
+#[derive(Clone, Debug)]
+pub struct LoadedRemotes {
+    pub remotes: Vec<Remote>,
+    pub ssh_config: Arc<gitcomet_core::ssh_config::SshConfig>,
+}
+
 /// Orders worktree lists read by the explicit loader and the dirty scanner.
 /// Construct immediately before reading, inside the worker, so queue delays
 /// do not give an older snapshot precedence over a newer one.
@@ -1485,7 +1493,7 @@ pub enum InternalMsg {
     },
     RemotesLoaded {
         repo_id: RepoId,
-        result: Result<Vec<Remote>, Error>,
+        result: Result<LoadedRemotes, Error>,
     },
     RemoteBranchesLoaded {
         repo_id: RepoId,

@@ -2038,17 +2038,23 @@ pub(super) fn remotes_loaded(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
-    result: std::result::Result<Vec<Remote>, Error>,
+    result: std::result::Result<crate::msg::LoadedRemotes, Error>,
 ) -> Vec<Effect> {
     let mut effects = Vec::new();
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         let background = repo_state.loads_in_flight.is_background(LoadKind::Remotes);
         if !super::auto_fetch::has_quiet_failure(inputs, repo_state, background, &result) {
-            if let Ok(remotes) = &result {
-                effects.extend(forget_hidden_remotes_that_were_removed(repo_state, remotes));
+            if let Ok(loaded) = &result {
+                effects.extend(forget_hidden_remotes_that_were_removed(
+                    repo_state,
+                    &loaded.remotes,
+                ));
             }
             let remotes = match result {
-                Ok(v) => Loadable::Ready(v),
+                Ok(loaded) => {
+                    repo_state.set_ssh_config(loaded.ssh_config);
+                    Loadable::Ready(loaded.remotes)
+                }
                 Err(e) => error_loadable(inputs, repo_state, &e),
             };
             repo_state.set_remotes(remotes);
