@@ -85,6 +85,7 @@ fn assert_graph_gradient_changes_only_the_fade(cx: &mut gpui::TestAppContext, in
         history.ranges.insert(
             0,
             Arc::new(gitcomet_core::history_index::HistoryRange {
+                body_previews: None,
                 snapshot: index.snapshot.clone(),
                 start: 0,
                 commits,

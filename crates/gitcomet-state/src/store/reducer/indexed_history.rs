@@ -217,6 +217,10 @@ pub(super) fn reduce(state: &mut AppState, event: Event) -> Vec<Effect> {
                 Ok(range)
                     if range.snapshot == snapshot
                         && range.start == start
+                        && range
+                            .body_previews
+                            .as_ref()
+                            .is_none_or(|previews| previews.len() == range.commits.len())
                         && history.range_index.as_ref().is_some_and(|index| {
                             range.commits.len()
                                 == HISTORY_BLOCK_SIZE.min(index.len().saturating_sub(start))
