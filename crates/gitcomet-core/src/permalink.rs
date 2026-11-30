@@ -195,8 +195,15 @@ pub fn remote_web_pages(remotes: &[Remote]) -> Vec<RemoteWebPage> {
 }
 
 fn parse_remote_url(url: &str) -> Option<ForgeWebBase> {
-    let url = url.trim();
-    if url.is_empty() {
+    // A query or fragment never names the repository, and a link built from
+    // a URL with control characters or backslashes would reach the browser
+    // as something other than what the remote says.
+    let url = url.trim().split(['?', '#']).next().unwrap_or_default();
+    if url.is_empty()
+        || url
+            .bytes()
+            .any(|byte| byte.is_ascii_control() || byte == b'\\')
+    {
         return None;
     }
 
@@ -262,6 +269,11 @@ fn build_base(host: &str, port: Option<&str>, path: &str, scheme: &str) -> Optio
     if host.is_empty() || (host != "localhost" && !host.contains('.')) {
         return None;
     }
+    // A `.` or `..` segment would make the browser open another page than
+    // the repository's.
+    if repo_path(path).split('/').any(is_dot_segment) {
+        return None;
+    }
     // Azure DevOps and AWS CodeCommit remotes use a different web-root shape
     // than the GitHub-style `/{owner}/{repo}` layout, so they are handled
     // exclusively here and never fall through to the generic path.
@@ -301,11 +313,26 @@ fn build_base(host: &str, port: Option<&str>, path: &str, scheme: &str) -> Optio
     })
 }
 
+/// A path segment that the browser resolves as `.` or `..`, percent-encoded
+/// or not.
+fn is_dot_segment(segment: &str) -> bool {
+    matches!(
+        crate::url_encoding::decode_utf8(segment).as_ref(),
+        "." | ".."
+    )
+}
+
 /// A remote's repository path without its slashes or `.git` suffix, so
 /// `/org/repo.git/` and `org/repo` name the same repository.
 fn repo_path(path: &str) -> &str {
     let path = path.trim_matches('/');
-    path.strip_suffix(".git").unwrap_or(path)
+    let Some(stem_len) = path.len().checked_sub(".git".len()) else {
+        return path;
+    };
+    match path.get(stem_len..) {
+        Some(suffix) if suffix.eq_ignore_ascii_case(".git") => &path[..stem_len],
+        _ => path,
+    }
 }
 
 /// The hosts that host Azure DevOps git repositories: the current
