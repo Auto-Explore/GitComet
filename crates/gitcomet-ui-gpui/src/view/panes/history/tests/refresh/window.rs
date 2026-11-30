@@ -32,6 +32,7 @@ fn indexed_window_shares_only_displayed_geometry_when_text_arrives_late(
         indexed.ranges.insert(
             start,
             Arc::new(HistoryRange {
+                body_previews: None,
                 snapshot: index.snapshot.clone(),
                 start,
                 commits: commits[start..start + BLOCK].to_vec(),

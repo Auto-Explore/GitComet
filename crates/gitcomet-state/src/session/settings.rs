@@ -171,6 +171,7 @@ pub(super) fn apply_ui_settings(
     apply_setting!(history_branch_names);
     apply_setting!(history_show_graph);
     apply_setting!(history_show_graph_gradient);
+    apply_setting!(history_show_message_body);
     apply_setting!(history_show_author);
     apply_setting!(history_show_date);
     apply_setting!(history_show_sha);
