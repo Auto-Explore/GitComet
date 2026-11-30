@@ -385,6 +385,79 @@ pub(crate) struct PreparedSyntaxChunkWorker {
     pub(super) sender: mpsc::Sender<ChunkCommand>,
     pub(crate) receiver: Mutex<mpsc::Receiver<PreparedSyntaxChunkBuildResult>>,
     pub(crate) deferred_results: Mutex<VecDeque<PreparedSyntaxChunkBuildResult>>,
+    pub(crate) completion_wakes: Arc<CompletionWakes>,
+}
+
+type ChunkCompletionWake = Arc<dyn Fn() + Send + Sync>;
+
+/// Who to tell when a chunk becomes ready to drain, by the thread that asked
+/// for it.
+#[derive(Default)]
+pub(crate) struct CompletionWakes {
+    subscribers: Mutex<Vec<(u64, std::thread::ThreadId, ChunkCompletionWake)>>,
+}
+
+impl CompletionWakes {
+    fn subscribers(
+        &self,
+    ) -> std::sync::MutexGuard<'_, Vec<(u64, std::thread::ThreadId, ChunkCompletionWake)>> {
+        self.subscribers
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner())
+    }
+
+    fn subscribe(&self, id: u64, wake: ChunkCompletionWake) {
+        self.subscribers()
+            .push((id, std::thread::current().id(), wake));
+    }
+
+    fn unsubscribe(&self, id: u64) {
+        self.subscribers()
+            .retain(|(subscriber, _, _)| *subscriber != id);
+    }
+
+    /// Tells `thread` that a result it asked for is ready to drain. Each wake
+    /// runs outside the lock, so it may subscribe or drain without
+    /// deadlocking.
+    pub(crate) fn wake(&self, thread: std::thread::ThreadId) {
+        let wakes: Vec<ChunkCompletionWake> = self
+            .subscribers()
+            .iter()
+            .filter(|(_, subscriber, _)| *subscriber == thread)
+            .map(|(_, _, wake)| Arc::clone(wake))
+            .collect();
+        for wake in wakes {
+            wake();
+        }
+    }
+}
+
+/// While held, the calling thread's `wake` runs each time a chunk it asked
+/// for is ready to drain: when the worker sends it, and when another
+/// thread's drain moves it to the deferred queue. Dropping it stops them.
+#[must_use = "dropping the subscription stops the wakes"]
+pub struct PreparedSyntaxChunkCompletions {
+    id: u64,
+}
+
+impl Drop for PreparedSyntaxChunkCompletions {
+    fn drop(&mut self) {
+        if let Some(worker) = syntax_chunk_worker() {
+            worker.completion_wakes.unsubscribe(self.id);
+        }
+    }
+}
+
+/// Subscribes the calling thread to its chunk completions, so a drain can
+/// wait for one instead of polling. `None` when no chunk worker runs.
+pub fn subscribe_to_prepared_syntax_chunk_completions(
+    wake: impl Fn() + Send + Sync + 'static,
+) -> Option<PreparedSyntaxChunkCompletions> {
+    static NEXT_ID: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
+    let worker = syntax_chunk_worker()?;
+    let id = NEXT_ID.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
+    worker.completion_wakes.subscribe(id, Arc::new(wake));
+    Some(PreparedSyntaxChunkCompletions { id })
 }
 
 pub(crate) fn syntax_chunk_worker() -> Option<&'static PreparedSyntaxChunkWorker> {
@@ -393,6 +466,8 @@ pub(crate) fn syntax_chunk_worker() -> Option<&'static PreparedSyntaxChunkWorker
         .get_or_init(|| {
             let (request_tx, request_rx) = mpsc::channel::<ChunkCommand>();
             let (result_tx, result_rx) = mpsc::channel::<PreparedSyntaxChunkBuildResult>();
+            let completion_wakes = Arc::new(CompletionWakes::default());
+            let worker_wakes = Arc::clone(&completion_wakes);
             let builder = std::thread::Builder::new().name("gitcomet-syntax-chunks".to_string());
             let _handle = builder
                 .spawn(move || {
@@ -425,6 +500,7 @@ pub(crate) fn syntax_chunk_worker() -> Option<&'static PreparedSyntaxChunkWorker
                             built,
                             thread_id: request.thread_id,
                         });
+                        worker_wakes.wake(request.thread_id);
                     }
                 })
                 .ok()?;
@@ -432,6 +508,7 @@ pub(crate) fn syntax_chunk_worker() -> Option<&'static PreparedSyntaxChunkWorker
                 sender: request_tx,
                 receiver: Mutex::new(result_rx),
                 deferred_results: Mutex::new(VecDeque::new()),
+                completion_wakes,
             })
         })
         .as_ref()

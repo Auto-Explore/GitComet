@@ -614,3 +614,88 @@ fn oversized_shared_text_prepare_falls_back_without_prepared_tree_sitter() {
         "background prepared syntax should also skip oversized full-document inputs"
     );
 }
+
+/// A chunk build's completion wakes a subscriber on the thread that asked for
+/// it, so a drain can wait for results instead of polling on a timer.
+#[test]
+fn a_completed_chunk_wakes_the_thread_that_asked_for_it() {
+    let document = prepare_test_document(DiffSyntaxLanguage::Rust, "fn completion_wake() {}");
+    let (woken, wakes) = std::sync::mpsc::channel();
+    let _completions = subscribe_to_prepared_syntax_chunk_completions(move || {
+        let _ = woken.send(());
+    })
+    .expect("a chunk worker");
+    assert_eq!(
+        request_syntax_tokens_for_prepared_document_line(document, 0),
+        Some(PreparedSyntaxLineTokensRequest::Pending)
+    );
+    wakes
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the worker wakes the requesting thread");
+    assert_eq!(
+        wait_for_all_background_chunk_builds_for_document(document, Duration::from_secs(5)),
+        1
+    );
+}
+
+/// Another thread's drain can take this thread's result off the worker's
+/// channel after this thread looked for it, so parking it wakes this thread
+/// again.
+#[test]
+fn a_drain_that_parks_another_threads_result_wakes_that_thread() {
+    let (drain, drained) = std::sync::mpsc::channel::<()>();
+    let owner = std::thread::spawn(move || {
+        let document = prepare_test_document(DiffSyntaxLanguage::Rust, "fn parked_wake() {}");
+        let (woken, wakes) = std::sync::mpsc::channel();
+        let _completions = subscribe_to_prepared_syntax_chunk_completions(move || {
+            let _ = woken.send(());
+        })
+        .expect("a chunk worker");
+        assert_eq!(
+            request_syntax_tokens_for_prepared_document_line(document, 0),
+            Some(PreparedSyntaxLineTokensRequest::Pending)
+        );
+        wakes
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the worker's wake");
+        drain.send(()).unwrap();
+        wakes
+            .recv_timeout(Duration::from_secs(5))
+            .expect("the wake of the drain that parked the result");
+        drain_completed_prepared_syntax_chunk_builds_for_document(document)
+    });
+    drained
+        .recv_timeout(Duration::from_secs(5))
+        .expect("the owner's result is ready");
+    assert_eq!(
+        drain_completed_prepared_syntax_chunk_builds(),
+        0,
+        "a result another thread asked for is parked, not applied here"
+    );
+    assert_eq!(owner.join().unwrap(), 1, "the owner applies its result");
+}
+
+#[test]
+fn a_dropped_subscription_wakes_nothing() {
+    let document = prepare_test_document(DiffSyntaxLanguage::Rust, "fn dropped_wake() {}");
+    let (woken, wakes) = std::sync::mpsc::channel();
+    drop(
+        subscribe_to_prepared_syntax_chunk_completions(move || {
+            let _ = woken.send(());
+        })
+        .expect("a chunk worker"),
+    );
+    assert_eq!(
+        request_syntax_tokens_for_prepared_document_line(document, 0),
+        Some(PreparedSyntaxLineTokensRequest::Pending)
+    );
+    assert_eq!(
+        wait_for_all_background_chunk_builds_for_document(document, Duration::from_secs(5)),
+        1
+    );
+    assert_eq!(
+        wakes.try_recv(),
+        Err(std::sync::mpsc::TryRecvError::Disconnected),
+        "the wake was released with its subscription"
+    );
+}
