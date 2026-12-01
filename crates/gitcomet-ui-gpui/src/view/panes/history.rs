@@ -88,6 +88,9 @@ struct PendingHistoryReveal {
     /// commit itself. The commit is still what gets located — the row sits
     /// directly above it — but the selection and the scroll land on the row.
     worktree_path: Option<PathBuf>,
+    /// The tag the reveal is for. The log leaves tags out, so a tag on no
+    /// branch is in no scope; the reveal then says so rather than nothing.
+    missing_tag: Option<SharedString>,
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -95,6 +98,8 @@ struct PendingHistoryRevealDecision {
     /// The focus hides the commit: clear it before widening the scope.
     clear_focus: bool,
     set_scope: Option<LogScope>,
+    /// Every scope was searched and none shows the commit.
+    not_found: bool,
     select_commit: Option<CommitId>,
     scroll_to_list_ix: Option<usize>,
     load_more: bool,
@@ -532,6 +537,7 @@ fn decide_pending_history_reveal(
         return decision;
     }
 
+    decision.not_found = true;
     decision.clear_pending = true;
     decision
 }
@@ -1251,7 +1257,26 @@ impl HistoryView {
         fallback_scope: Option<LogScope>,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.request_reveal_commit_inner(repo_id, commit_id, fallback_scope, None, cx);
+        self.request_reveal_commit_inner(repo_id, commit_id, fallback_scope, None, None, cx);
+    }
+
+    /// Reveal tag `name`'s commit in any branch's history, and say so when no
+    /// branch reaches it.
+    pub(in crate::view) fn request_reveal_tag(
+        &mut self,
+        repo_id: RepoId,
+        commit_id: CommitId,
+        name: SharedString,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.request_reveal_commit_inner(
+            repo_id,
+            commit_id,
+            Some(LogScope::AllBranches),
+            None,
+            Some(name),
+            cx,
+        );
     }
 
     /// Focus whatever best represents a worktree in the log.
@@ -1344,6 +1369,7 @@ impl HistoryView {
             commit_id,
             fallback_scope,
             Some(worktree_path),
+            None,
             cx,
         );
     }
@@ -1354,6 +1380,7 @@ impl HistoryView {
         commit_id: CommitId,
         fallback_scope: Option<LogScope>,
         worktree_path: Option<PathBuf>,
+        missing_tag: Option<SharedString>,
         cx: &mut gpui::Context<Self>,
     ) {
         let next = PendingHistoryReveal {
@@ -1361,6 +1388,7 @@ impl HistoryView {
             commit_id,
             fallback_scope,
             worktree_path,
+            missing_tag,
         };
         if self.pending_history_reveal.as_ref() != Some(&next) {
             self.pending_history_reveal = Some(next);
@@ -1710,6 +1738,24 @@ impl HistoryView {
         });
     }
 
+    /// Say why a tag's reveal found no row: the log shows branches, and no
+    /// branch reaches this tag's commit.
+    fn note_tag_not_in_log(&self, tag: &str, cx: &mut gpui::Context<Self>) {
+        let note = format!(
+            "Tag {tag} is on no branch, so the log cannot show it. \
+             Focus the tag to see its history."
+        );
+        // Deferred: this runs while the root may be updating this pane.
+        let root = self.root_view.clone();
+        cx.defer(move |cx| {
+            let _ = root.request(
+                RootRequest::Toast(components::ToastKind::Warning, note),
+                None,
+                cx,
+            );
+        });
+    }
+
     pub(in crate::view) fn drive_pending_history_reveal(&mut self, cx: &mut gpui::Context<Self>) {
         if self.reveal_indexed(cx) {
             return;
@@ -1824,6 +1870,11 @@ impl HistoryView {
                 scope,
             });
             return;
+        }
+        if decision.not_found
+            && let Some(tag) = &pending.missing_tag
+        {
+            self.note_tag_not_in_log(tag, cx);
         }
 
         match (&pending.worktree_path, decision.select_commit) {

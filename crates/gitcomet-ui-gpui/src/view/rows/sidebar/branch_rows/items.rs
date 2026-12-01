@@ -28,6 +28,7 @@ impl SidebarPaneView {
         let row_group: SharedString = format!("tag_row_{}_{}", repo_id.0, name).into();
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
         let target_for_click = target.clone();
+        let name_for_click = name.clone();
         let tooltip_name = name.clone();
         let in_history_focus = ctx.history_focus.covers_tag(&name);
         let label_color = if in_history_focus {
@@ -101,7 +102,12 @@ impl SidebarPaneView {
                     if !e.standard_click() || e.click_count() != 1 {
                         return;
                     }
-                    this.reveal_ref_commit(repo_id, target_for_click.clone(), cx);
+                    this.reveal_tag_commit(
+                        repo_id,
+                        name_for_click.clone(),
+                        target_for_click.clone(),
+                        cx,
+                    );
                 }),
             )
             .on_pointer_click(

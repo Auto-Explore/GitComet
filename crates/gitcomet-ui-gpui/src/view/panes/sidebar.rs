@@ -2353,7 +2353,25 @@ impl SidebarPaneView {
         });
     }
 
-    /// Select a tag's or stash's commit in the history.
+    /// Select a tag's commit in the history, or say that no branch reaches it.
+    pub(in super::super) fn reveal_tag_commit(
+        &mut self,
+        repo_id: RepoId,
+        name: SharedString,
+        target: CommitId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let root_view = self.root_view.clone();
+        cx.defer(move |cx| {
+            let _ = root_view.update(cx, |root, cx| {
+                root.main_pane.update(cx, |pane, cx| {
+                    pane.reveal_history_tag(repo_id, target, name, cx);
+                });
+            });
+        });
+    }
+
+    /// Select a stash's commit in the history.
     pub(in super::super) fn reveal_ref_commit(
         &mut self,
         repo_id: RepoId,

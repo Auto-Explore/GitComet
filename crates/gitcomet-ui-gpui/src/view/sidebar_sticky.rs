@@ -39,6 +39,7 @@ impl RowMetrics {
             RowHeight::Line => self.line,
             RowHeight::TwoLine => self.line + self.detail,
             RowHeight::Card => self.line * Self::CARD_LINES,
+            RowHeight::ShortCard => self.line * (Self::CARD_LINES - 1.0),
         }
     }
 }
@@ -559,7 +560,7 @@ mod tests {
             worktree(),
             worktree(),
             BranchSidebarRow::EmptyCard {
-                section: branch_sidebar::EmptySection::Stashes,
+                section: branch_sidebar::EmptySection::Worktrees,
             },
             BranchSidebarRow::SectionSpacer,
         ];

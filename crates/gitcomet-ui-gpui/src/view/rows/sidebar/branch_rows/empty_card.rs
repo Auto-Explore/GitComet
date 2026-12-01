@@ -1,6 +1,6 @@
 //! The dashed card an empty Worktrees / Submodules / Stashes section shows,
-//! with a short pitch and a quick action: one row, three lines tall, under a
-//! single outline.
+//! with a short pitch and, but for Stashes, a quick action: one row, three
+//! lines tall (two without the action), under a single outline.
 
 use super::*;
 use crate::view::branch_sidebar::EmptySection;
@@ -48,7 +48,7 @@ impl SidebarPaneView {
                 STASH_ICON_PATH,
                 "Set changes aside",
                 "Come back to them later.",
-                "New stash",
+                "",
             ),
         };
         let row_height = ctx.row_height();
@@ -68,10 +68,15 @@ impl SidebarPaneView {
                     .text_color(theme.colors.foreground.primary)
                     .child(title),
             );
-        let detail_line = line()
-            .h(row_height)
-            .child(div().line_clamp(1).whitespace_nowrap().child(detail));
         // The outline's bottom edge sits inside the last slot.
+        let has_action = section.has_action();
+        let detail_line = line()
+            .h(if has_action {
+                row_height
+            } else {
+                row_height - px(1.0)
+            })
+            .child(div().line_clamp(1).whitespace_nowrap().child(detail));
         let action_line = line().h(row_height - px(1.0)).child(
             components::Button::new(format!("empty_card_action_{}", ix), action)
                 .start_slot(ctx.svg_icon("icons/plus.svg", theme.colors.foreground.primary, 12.0))
@@ -121,7 +126,7 @@ impl SidebarPaneView {
                     .text_color(theme.colors.foreground.secondary)
                     .child(title_line)
                     .child(detail_line)
-                    .child(action_line),
+                    .when(has_action, |card| card.child(action_line)),
             )
             .into_any_element()
     }

@@ -1668,6 +1668,10 @@ impl HistoryView {
         } else if self.active_repo().is_some_and(|repo| {
             repo.history_state.log_snapshot.as_ref() == Some(&shown.graph.projection.index.snapshot)
         }) {
+            // The whole log is indexed and the commit is not in it.
+            if let Some(tag) = &pending.missing_tag {
+                self.note_tag_not_in_log(tag, cx);
+            }
             self.cancel_history_scroll_reveal();
         }
         true

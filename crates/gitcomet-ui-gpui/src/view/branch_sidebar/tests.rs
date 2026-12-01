@@ -875,7 +875,7 @@ fn branch_tooltips_say_the_rows_marks_in_words() {
     let theme = AppTheme::gitcomet_dark();
     let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
     let text = |name: &str, kind: TooltipBranch<'_>| {
-        branch_sidebar_branch_tooltip(theme, name, None, kind, now)
+        branch_sidebar_branch_tooltip(theme, name, kind, now)
             .plain_text()
             .to_string()
     };

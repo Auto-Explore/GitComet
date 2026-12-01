@@ -31,7 +31,7 @@ const REMOTE_HEADER_GROUP_PREFIX: &str = "group:remote-header:";
 const LOCAL_GROUP_PREFIX: &str = "group:local:";
 const REMOTE_GROUP_PREFIX: &str = "group:remote:";
 
-/// A section that has nothing to list yet and offers a quick action instead.
+/// A section that has nothing to list yet, and what its card says instead.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum EmptySection {
     Branches,
@@ -39,6 +39,14 @@ pub(super) enum EmptySection {
     Worktrees,
     Submodules,
     Stashes,
+}
+
+impl EmptySection {
+    /// Whether the card ends in a quick action. Stashing is offered from the
+    /// header's menu and the toolbar, so its card only explains.
+    pub(super) fn has_action(self) -> bool {
+        !matches!(self, Self::Stashes)
+    }
 }
 
 /// How tall the sidebar list draws a row; the list turns it into pixels.
@@ -50,6 +58,8 @@ pub(super) enum RowHeight {
     TwoLine,
     /// An empty section's card: a title, a pitch and an action.
     Card,
+    /// An empty section's card without an action: a title and a pitch.
+    ShortCard,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -307,7 +317,8 @@ pub(super) enum BranchSidebarRow {
         collapse_key: SharedString,
     },
     SectionSpacer,
-    /// An empty section's card, [`RowHeight::Card`] tall.
+    /// An empty section's card, [`RowHeight::Card`] tall, or
+    /// [`RowHeight::ShortCard`] when it has no action.
     EmptyCard {
         section: EmptySection,
     },
@@ -440,7 +451,8 @@ pub(super) enum BranchSidebarRow {
 impl BranchSidebarRow {
     pub(super) fn height(&self) -> RowHeight {
         match self {
-            Self::EmptyCard { .. } => RowHeight::Card,
+            Self::EmptyCard { section } if section.has_action() => RowHeight::Card,
+            Self::EmptyCard { .. } => RowHeight::ShortCard,
             Self::WorktreeItem { .. }
             | Self::StashItem { .. }
             | Self::SubmoduleItem { .. }
@@ -532,7 +544,7 @@ pub(in crate::view) enum TooltipBranch<'a> {
 }
 
 /// A branch row's tooltip, styled like the log's branch hover: the full name
-/// in bold beside a branch icon in its lane colour, then when its tip was
+/// in bold beside a branch icon in the same colour, then when its tip was
 /// committed and the commit. A local branch adds whether it is current, its
 /// upstream, push and pull state, and the worktree it is checked out in with
 /// that worktree's changes; a remote one its remote and whether it is the
@@ -540,7 +552,6 @@ pub(in crate::view) enum TooltipBranch<'a> {
 pub(in crate::view) fn branch_sidebar_branch_tooltip(
     theme: AppTheme,
     full_name: &str,
-    lane: Option<gpui::Rgba>,
     kind: TooltipBranch<'_>,
     now: std::time::SystemTime,
 ) -> gitcomet_ui_kit::tooltip::RichTooltip {
@@ -549,11 +560,9 @@ pub(in crate::view) fn branch_sidebar_branch_tooltip(
     let age = |committed_at: Option<i64>| {
         committed_at.map(|secs| date_time::format_relative_time(secs, now))
     };
+    // The icon takes the name's colour, as it does on the row.
     let mut tooltip = RichTooltip::default()
-        .icon(
-            "icons/git_branch.svg",
-            lane.unwrap_or(theme.colors.accent.foreground),
-        )
+        .icon("icons/git_branch.svg", theme.colors.foreground.emphasis)
         .text(full_name.to_owned(), TooltipTone::Title);
     match kind {
         TooltipBranch::Local {

@@ -1118,6 +1118,7 @@ fn indexed_history_real_wheel_and_thumb_keep_position_during_refresh(
                 commit_id: index.commit_id(0).unwrap(),
                 fallback_scope: None,
                 worktree_path: None,
+                missing_tag: None,
             })
         });
     });

@@ -284,10 +284,6 @@ impl SidebarPaneView {
         let tooltip = {
             let sidebar = cx.weak_entity();
             let name = full_name_for_tooltip.clone();
-            let lane = ctx.full_lane(match section {
-                BranchSection::Local => LaneBranch::Local(full_name_for_tooltip.as_ref()),
-                BranchSection::Remote => LaneBranch::Remote(full_name_for_tooltip.as_ref()),
-            });
             let worktree = worktree_badge_path.clone();
             let extension = patch.as_ref().and_then(|patch| patch.tooltip.clone());
             let is_upstream = is_upstream && section == BranchSection::Remote;
@@ -336,7 +332,6 @@ impl SidebarPaneView {
                     crate::view::branch_sidebar::branch_sidebar_branch_tooltip(
                         theme,
                         name.as_ref(),
-                        lane,
                         kind,
                         std::time::SystemTime::now(),
                     ),

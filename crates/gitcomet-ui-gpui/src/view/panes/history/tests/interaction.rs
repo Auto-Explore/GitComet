@@ -289,6 +289,7 @@ fn a_worktree_reveal_caches_the_commits_row_not_the_worktree_row(cx: &mut gpui::
                 repo_id,
                 commit_id: CommitId("tip".into()),
                 fallback_scope: None,
+                missing_tag: None,
             });
             history.drive_pending_history_reveal(cx);
 

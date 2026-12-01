@@ -483,21 +483,6 @@ impl SidebarRowContext {
         }
     }
 
-    /// A branch's lane colour at full strength, for its tooltip icon.
-    fn full_lane(&self, branch: LaneBranch<'_>) -> Option<gpui::Rgba> {
-        let color = match branch {
-            LaneBranch::Local(name) => self.lane_colors.local(name),
-            LaneBranch::Remote(name) => name
-                .split_once('/')
-                .and_then(|(_, branch)| self.lane_colors.remote(branch)),
-        }?;
-        Some(crate::view::lane_colors::lane_rgba(
-            self.theme,
-            color,
-            crate::view::lane_colors::LaneTone::Full,
-        ))
-    }
-
     /// The decoration an extension adds to the built-in row with `key`.
     pub(in crate::view) fn patch_for(
         &self,

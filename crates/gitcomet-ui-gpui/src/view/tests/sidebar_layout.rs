@@ -2028,6 +2028,38 @@ fn rail_popover_lays_a_leading_card_out_at_its_own_height(cx: &mut gpui::TestApp
     assert_eq!(card.size.height, row_height * 3.0);
 }
 
+/// The empty Stashes card has no action, so it is two lines tall, not three.
+#[gpui::test]
+fn the_empty_stashes_card_has_no_action_line(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+
+    let mut state = view_state_with_active_ready_repo(RepoId(1));
+    state.repos[0].stashes = Loadable::Ready(Arc::new(Vec::new()));
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_snapshot(cx, &view);
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.set_sidebar_collapsed(true, cx);
+            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Stashes, cx);
+        });
+    });
+    finish_pane_transitions(cx, &view);
+
+    let row_height = cx.update(|_window, app| {
+        crate::view::rows::sidebar::sidebar_list_row_height(
+            AppTheme::current(app),
+            crate::ui_scale::current(app).percent,
+        )
+    });
+    let card = cx
+        .debug_bounds("empty_section_card_0")
+        .expect("expected the empty Stashes card");
+    assert_eq!(card.size.height, row_height * 2.0);
+}
+
 /// A worktree row is a line plus a detail line, and the row after it starts
 /// at its bottom: the list places rows by their own heights.
 #[gpui::test]
