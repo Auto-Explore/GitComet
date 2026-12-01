@@ -41,6 +41,7 @@ impl SettingsWindowView {
             date_time_format: Some(self.date_time_format.key().to_string()),
             timezone: Some(self.timezone.key()),
             show_timezone: Some(self.show_timezone),
+            show_repo_tab_close_button: Some(self.show_repo_tab_close_button),
             change_tracking_view: Some(self.change_tracking_view.key().to_string()),
             file_list_layout: Some(self.file_list_layout.key().to_string()),
             file_list_sort: Some(self.file_list_sort.key().to_string()),
@@ -94,6 +95,9 @@ impl SettingsWindowView {
             default_history_mode: Some(self.default_history_mode),
             default_tag_type: Some(self.default_tag_type),
             fetch_prune_deleted_remote_branches: Some(self.prune_deleted_remote_branches_on_fetch),
+            pull_fetch_all_branches: Some(
+                self.pull_fetch_scope == gitcomet_core::services::PullFetchScope::AllBranches,
+            ),
             auto_fetch_enabled: Some(self.auto_fetch.enabled),
             auto_fetch_interval_minutes: Some(self.auto_fetch.interval),
             annex_hide_bookkeeping_refs: Some(self.large_file_settings.hide_annex_refs),
@@ -700,6 +704,21 @@ impl SettingsWindowView {
         cx.notify();
     }
 
+    pub(super) fn set_show_repo_tab_close_button(
+        &mut self,
+        enabled: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.show_repo_tab_close_button == enabled {
+            return;
+        }
+
+        self.show_repo_tab_close_button = enabled;
+        self.persist_preferences(cx);
+        self.broadcast_preference(PreferenceChange::ShowRepoTabCloseButton(enabled), cx);
+        cx.notify();
+    }
+
     pub(super) fn set_change_tracking_view(
         &mut self,
         next: ChangeTrackingView,
@@ -1218,6 +1237,21 @@ impl SettingsWindowView {
         self.prune_deleted_remote_branches_on_fetch = enabled;
         self.persist_preferences(cx);
         self.broadcast_preference(PreferenceChange::RemotePrune(enabled), cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_pull_fetch_scope(
+        &mut self,
+        scope: gitcomet_core::services::PullFetchScope,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.pull_fetch_scope == scope {
+            return;
+        }
+
+        self.pull_fetch_scope = scope;
+        self.persist_preferences(cx);
+        self.broadcast_preference(PreferenceChange::PullFetchScope(scope), cx);
         cx.notify();
     }
 

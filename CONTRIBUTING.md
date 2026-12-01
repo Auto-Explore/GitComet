@@ -50,6 +50,7 @@ repository lifetimes, and document ownership.
 - `crates/gitcomet-git-gix`: `gix`/gitoxide backend implementation.
 - `crates/gitcomet-state`: MVU state store, reducers, effects, conflict session management.
 - `crates/gitcomet-fs-watch`: native macOS filesystem watcher support used by the state store, plus Windows test support.
+- `crates/gitcomet-http`: the HTTP client behind GPUI's `HttpClient`: reqwest on its own tokio runtime, with no GitComet dependency so downstream products share it.
 - `crates/gitcomet-diagrams`: offline Mermaid recognition and rendering, independent of GPUI.
 - `crates/gitcomet-fonts`: bundled font assets shared by diagram rendering and the UI kit.
 - `crates/gitcomet-tree-sitter-alloc`: installs the allocator hooks used by tree-sitter.
@@ -168,7 +169,7 @@ Formatting, Clippy, dependency boundaries, grammar symbols and the licence list 
 cargo fmt --all --check
 cargo clippy --locked -p gitcomet-core -p gitcomet-diagrams -p gitcomet-state -p gitcomet-git-gix -p gitcomet-tree-sitter-alloc -p difftastic -- -D warnings
 cargo clippy --locked -p gitcomet -p gitcomet-app --no-default-features --features gix -- -D warnings
-cargo clippy --locked -p gitcomet-ui-kit -p gitcomet-extension-api -p gitcomet-extension-example -p gitcomet-ui-gpui -p gitcomet-app -- -D warnings
+cargo clippy --locked -p gitcomet-http -p gitcomet-ui-kit -p gitcomet-extension-api -p gitcomet-extension-example -p gitcomet-ui-gpui -p gitcomet-app -- -D warnings
 python3 scripts/ci/boundaries.py
 python3 scripts/ci/grammar_symbols.py
 bash scripts/generate-open-source-licenses.sh --check

@@ -493,7 +493,7 @@ impl SettingsCategory {
                 "appearance theme themes color colour scheme dark light automatic custom \
                  interface default ui scale zoom density compact comfortable spacious window controls \
                  title bar minimize maximize tiling typography ui font editor font ligatures \
-                 font size markdown preview"
+                 font size markdown preview repository tabs close button"
             }
             Self::Workspaces => {
                 "workspaces workspace window group rename name title bar color colour theme \
@@ -523,7 +523,7 @@ impl SettingsCategory {
             }
             Self::Remotes => {
                 "remotes remote fetch pull prune deleted branches automatically automatic fetch auto fetch background interval minutes ghost \
-                 automatically fetch tags remote tags"
+                 automatically fetch tags remote tags every branch all branches"
             }
             Self::LargeFiles => {
                 "large files git lfs git-annex annex synced branches adjusted branch pull push \
@@ -656,6 +656,7 @@ pub(crate) struct SettingsWindowView {
     date_time_format: DateTimeFormat,
     timezone: Timezone,
     show_timezone: bool,
+    show_repo_tab_close_button: bool,
     change_tracking_view: ChangeTrackingView,
     file_list_layout: FileListLayout,
     file_list_sort: crate::view::rows::CommitFileSort,
@@ -692,6 +693,7 @@ pub(crate) struct SettingsWindowView {
     default_history_mode: HistoryMode,
     default_tag_type: DefaultTagType,
     prune_deleted_remote_branches_on_fetch: bool,
+    pull_fetch_scope: gitcomet_core::services::PullFetchScope,
     auto_fetch: AutoFetchSettings,
     auto_fetch_interval_input: Entity<components::TextInput>,
     auto_fetch_interval_error: Option<&'static str>,
@@ -1103,6 +1105,7 @@ impl SettingsWindowView {
         let date_time_format = ui_preferences.appearance.date_time_format;
         let timezone = ui_preferences.appearance.timezone;
         let show_timezone = ui_preferences.appearance.show_timezone;
+        let show_repo_tab_close_button = ui_preferences.appearance.show_repo_tab_close_button;
         let change_tracking_view = ui_preferences.change_tracking.view;
         let file_list_layout = ui_preferences.file_lists.layout;
         let file_list_sort = ui_preferences.file_lists.sort;
@@ -1516,6 +1519,7 @@ impl SettingsWindowView {
             date_time_format,
             timezone,
             show_timezone,
+            show_repo_tab_close_button,
             change_tracking_view,
             file_list_layout,
             file_list_sort,
@@ -1552,6 +1556,7 @@ impl SettingsWindowView {
             default_history_mode,
             default_tag_type,
             prune_deleted_remote_branches_on_fetch,
+            pull_fetch_scope: ui_preferences.remotes.pull_fetch_scope,
             auto_fetch,
             auto_fetch_interval_input,
             auto_fetch_interval_error: None,

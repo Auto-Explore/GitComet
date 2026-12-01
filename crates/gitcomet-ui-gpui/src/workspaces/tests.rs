@@ -260,6 +260,56 @@ fn close_hides_a_workspace_from_launch_but_keeps_it_recoverable(cx: &mut gpui::T
 }
 
 #[gpui::test]
+fn parked_workspace_stays_restorable_until_another_one_opens(cx: &mut gpui::TestAppContext) {
+    let closed = cx.add_window(|_, _| gpui::Empty);
+    cx.update(|cx| initialize_for_test(cx, Vec::new()));
+    let parked = cx.update(|cx| {
+        let id = sync_window(cx, closed.window_id(), None, vec![path("/repos/a")], None)
+            .expect("durable workspace");
+        mark_window_active(cx, closed.window_id());
+        park_window_workspace(cx, closed.window_id());
+        id
+    });
+
+    cx.update(|cx| {
+        assert!(workspace(cx, parked).unwrap().restore_on_launch);
+        assert!(
+            !is_open_in_a_window(cx, parked),
+            "the closed window is unmapped"
+        );
+        assert_eq!(active_workspace_id(cx), None);
+        assert_eq!(restorable_closed_workspace_ids(cx), vec![parked]);
+    });
+
+    // Reopening the parked workspace (a Dock click) keeps it restorable.
+    let reopened = cx.add_window(|_, _| gpui::Empty);
+    cx.update(|cx| {
+        sync_window(
+            cx,
+            reopened.window_id(),
+            Some(parked),
+            vec![path("/repos/a")],
+            None,
+        );
+        assert!(workspace(cx, parked).unwrap().restore_on_launch);
+        assert!(restorable_closed_workspace_ids(cx).is_empty());
+        park_window_workspace(cx, reopened.window_id());
+    });
+
+    // Opening something else instead means the parked one was closed for good.
+    let other = cx.add_window(|_, _| gpui::Empty);
+    let other_id = cx.update(|cx| {
+        sync_window(cx, other.window_id(), None, vec![path("/repos/b")], None)
+            .expect("durable workspace")
+    });
+    cx.update(|cx| {
+        assert!(!workspace(cx, parked).unwrap().restore_on_launch);
+        assert!(workspace(cx, other_id).unwrap().restore_on_launch);
+        assert!(restorable_closed_workspace_ids(cx).is_empty());
+    });
+}
+
+#[gpui::test]
 fn workspace_color_can_be_set_and_restored_to_the_theme_default(cx: &mut gpui::TestAppContext) {
     let mut saved = Workspace::new(vec![path("/repos/a")]);
     saved.id = WorkspaceId::from_u128(1);

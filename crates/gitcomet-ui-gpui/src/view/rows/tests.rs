@@ -180,22 +180,21 @@ fn added_deleted_and_renamed_rows_go_untinted_and_color_icon_background() {
 /// colour and the row would stop answering the mouse.
 #[test]
 fn every_tint_is_translucent_and_leaves_hover_visible() {
+    let kind = FileStatusKind::Conflicted;
     for theme in bundled_themes() {
-        for kind in [FileStatusKind::Conflicted] {
-            let tint = file_kind_row_tint(kind, &theme).expect("tinted kind");
-            assert!(tint.alpha < 1.0, "{kind:?} tint must stay translucent");
+        let tint = file_kind_row_tint(kind, &theme).expect("tinted kind");
+        assert!(tint.alpha < 1.0, "{kind:?} tint must stay translucent");
 
-            let resting = tinted_row_bg(theme.colors.surface.canvas, Some(tint));
-            let hovered = tinted_row_bg(theme.colors.interaction.hover_background, Some(tint));
-            let pressed = tinted_row_bg(theme.colors.interaction.pressed_background, Some(tint));
+        let resting = tinted_row_bg(theme.colors.surface.canvas, Some(tint));
+        let hovered = tinted_row_bg(theme.colors.interaction.hover_background, Some(tint));
+        let pressed = tinted_row_bg(theme.colors.interaction.pressed_background, Some(tint));
 
-            assert_ne!(resting, hovered, "{kind:?} row must still answer hover");
-            assert_ne!(hovered, pressed, "{kind:?} row must still answer press");
-            assert_ne!(
-                resting, theme.colors.surface.canvas,
-                "{kind:?} tint must actually shift the surface",
-            );
-        }
+        assert_ne!(resting, hovered, "{kind:?} row must still answer hover");
+        assert_ne!(hovered, pressed, "{kind:?} row must still answer press");
+        assert_ne!(
+            resting, theme.colors.surface.canvas,
+            "{kind:?} tint must actually shift the surface",
+        );
     }
 }
 

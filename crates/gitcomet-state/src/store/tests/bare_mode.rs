@@ -947,8 +947,12 @@ fn filesystem_repository_lease_lives_through_the_actual_write() {
         fn fetch_all(&self, prune: bool) -> Result<CommandOutput> {
             self.inner.fetch_all(prune)
         }
-        fn pull(&self, mode: PullMode) -> Result<CommandOutput> {
-            self.inner.pull(mode)
+        fn pull(
+            &self,
+            mode: PullMode,
+            scope: gitcomet_core::services::PullFetchScope,
+        ) -> Result<CommandOutput> {
+            self.inner.pull(mode, scope)
         }
         fn push_with_output(&self) -> Result<CommandOutput> {
             self.inner.push_with_output()

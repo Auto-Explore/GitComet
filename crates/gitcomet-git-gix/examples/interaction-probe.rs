@@ -109,11 +109,19 @@ fn main() {
                     json!("fetched")
                 }
                 "pull" | "pull-merge" => {
-                    repo.pull(PullMode::Merge).unwrap();
+                    repo.pull(
+                        PullMode::Merge,
+                        gitcomet_core::services::PullFetchScope::UpstreamBranch,
+                    )
+                    .unwrap();
                     json!("pulled")
                 }
                 "pull-rebase" => {
-                    repo.pull(PullMode::Rebase).unwrap();
+                    repo.pull(
+                        PullMode::Rebase,
+                        gitcomet_core::services::PullFetchScope::UpstreamBranch,
+                    )
+                    .unwrap();
                     json!("pulled")
                 }
                 "lfs-fetch" => {

@@ -205,6 +205,8 @@ impl GitCometView {
                             date_time_format: Some(this.date_time_format.key().to_string()),
                             timezone: Some(this.timezone.key()),
                             show_timezone: Some(this.show_timezone),
+                            // Owned by the settings window, not this snapshot.
+                            show_repo_tab_close_button: None,
                             change_tracking_view: Some(this.change_tracking_view.key().to_string()),
                             file_list_layout: Some(this.file_list_layout.key().to_string()),
                             file_list_sort: Some(this.file_list_sort.key().to_string()),
@@ -283,6 +285,7 @@ impl GitCometView {
                             default_history_mode: None,
                             default_tag_type: None,
                             fetch_prune_deleted_remote_branches: None,
+                            pull_fetch_all_branches: None,
                             auto_fetch_enabled: None,
                             auto_fetch_interval_minutes: None,
                             recommend_repo_maintenance: None,

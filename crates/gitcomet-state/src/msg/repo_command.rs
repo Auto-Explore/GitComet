@@ -4,9 +4,9 @@ use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::domain::*;
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
-    ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry, PullMode, RemoteUrlKind,
-    ResetMode, SafePushAfterCommitContext, SafePushAfterCommitTarget, SubmoduleTrustTarget,
-    WorktreeCheckout,
+    ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry, PullFetchScope, PullMode,
+    RemoteUrlKind, ResetMode, SafePushAfterCommitContext, SafePushAfterCommitTarget,
+    SubmoduleTrustTarget, WorktreeCheckout,
 };
 use std::path::PathBuf;
 
@@ -193,6 +193,7 @@ pub enum RepoCommandEffect {
     Pull {
         repo_id: RepoId,
         mode: PullMode,
+        scope: PullFetchScope,
         auth: Option<StagedGitAuth>,
     },
     PullBranch {

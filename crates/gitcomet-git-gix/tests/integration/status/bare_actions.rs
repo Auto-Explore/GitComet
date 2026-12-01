@@ -98,7 +98,10 @@ fn direct_worktree_mutations_and_reads_refuse_bare_without_changing_git_data() {
         reject!(repo.commit_amend_with_hooks("blocked", None, hooks));
     }
     reject!(repo.discard_worktree_changes(&[Path::new("config")]));
-    reject!(repo.pull(PullMode::Default));
+    reject!(repo.pull(
+        PullMode::Default,
+        gitcomet_core::services::PullFetchScope::UpstreamBranch
+    ));
     reject!(repo.pull_branch_with_output("origin", "main"));
     reject!(repo.merge_ref_with_output("HEAD"));
     reject!(repo.squash_ref_with_output("HEAD"));

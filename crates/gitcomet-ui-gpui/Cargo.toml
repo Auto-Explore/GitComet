@@ -37,6 +37,7 @@ gitcomet-core = { workspace = true }
 gitcomet-difftastic = { workspace = true }
 gitcomet-diagrams = { workspace = true }
 gitcomet-extension-api = { workspace = true }
+gitcomet-http = { workspace = true }
 gitcomet-markdown = { workspace = true }
 gitcomet-git-gix = { workspace = true, optional = true }
 gitcomet-perf = { workspace = true, optional = true }
@@ -70,7 +71,6 @@ stats_alloc = { workspace = true }
 sysinfo = { workspace = true }
 tempfile = { workspace = true }
 url = { workspace = true }
-ureq = { workspace = true }
 anyhow = { workspace = true }
 
 [target.'cfg(unix)'.dependencies]

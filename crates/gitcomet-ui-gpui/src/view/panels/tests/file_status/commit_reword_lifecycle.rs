@@ -247,8 +247,12 @@ impl GitRepository for ControlledRewordRepo {
     fn fetch_all(&self, prune: bool) -> Result<CommandOutput> {
         self.fallback.fetch_all(prune)
     }
-    fn pull(&self, mode: PullMode) -> Result<CommandOutput> {
-        self.fallback.pull(mode)
+    fn pull(
+        &self,
+        mode: PullMode,
+        scope: gitcomet_core::services::PullFetchScope,
+    ) -> Result<CommandOutput> {
+        self.fallback.pull(mode, scope)
     }
     fn push_with_output(&self) -> Result<CommandOutput> {
         self.fallback.push_with_output()

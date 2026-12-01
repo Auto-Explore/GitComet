@@ -135,8 +135,8 @@ pub(in crate::view) fn head_branch_has_live_upstream(repo: &RepoState) -> bool {
 }
 
 /// Why Pull cannot run, or `None` when it can. Pull fetches the checked-out
-/// branch's upstream, so that branch must exist on its remote; otherwise Git
-/// fails with "couldn't find remote ref". git-annex pulls instead on adjusted
+/// branch's upstream, so that branch must exist on its remote; otherwise Git's
+/// fetch of it fails. git-annex pulls instead on adjusted
 /// branches and in bare annex repositories.
 pub(in crate::view) fn pull_unavailable_reason(
     repo: &RepoState,

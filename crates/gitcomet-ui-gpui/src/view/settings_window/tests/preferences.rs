@@ -350,6 +350,104 @@ fn show_timezone_toggle_defers_main_window_update(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
+fn repo_tab_close_button_toggle_hides_the_hovered_tab_close_button(cx: &mut gpui::TestAppContext) {
+    use gitcomet_state::model::{AppState, Loadable, RepoId, RepoState};
+
+    let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
+    let (main_view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let repos = [1, 2].map(|id| {
+        let mut repo = RepoState::new_opening(
+            RepoId(id),
+            gitcomet_core::domain::RepoSpec {
+                workdir: format!("/tmp/close-button-repo-{id}").into(),
+            },
+        );
+        repo.open = Loadable::Ready(());
+        repo
+    });
+    let state = AppState {
+        active_repo: Some(RepoId(1)),
+        repos: repos.into(),
+        ..AppState::test_default()
+    };
+    cx.update(|_window, app| {
+        main_view.update(app, |view, cx| {
+            crate::view::test_support::push_test_state(view, std::sync::Arc::new(state), cx)
+        });
+    });
+    cx.run_until_parked();
+    crate::view::test_support::redraw(cx);
+
+    let hover_inactive_tab = |cx: &mut gpui::VisualTestContext| {
+        let tab = cx.debug_bounds("repo_tab_2").expect("inactive tab renders");
+        cx.simulate_mouse_move(tab.center(), None, Modifiers::default());
+        crate::view::test_support::redraw(cx);
+        cx.debug_bounds("repo_tab_close_2").is_some()
+    };
+    assert!(
+        hover_inactive_tab(cx),
+        "a hovered tab shows its close button by default"
+    );
+
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        open_settings_window(app);
+    });
+    cx.run_until_parked();
+    let settings_window = cx.update(|_window, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .expect("settings window should be open")
+    });
+    cx.update(|_window, app| {
+        let _ = settings_window.update(app, |settings, _window, cx| {
+            assert!(settings.show_repo_tab_close_button);
+            settings.set_show_repo_tab_close_button(false, cx);
+            assert_eq!(
+                settings.preference_settings().show_repo_tab_close_button,
+                Some(false)
+            );
+        });
+    });
+    cx.run_until_parked();
+
+    cx.update(|_window, app| {
+        assert!(
+            !main_view
+                .read(app)
+                .ui_model
+                .read(app)
+                .preferences
+                .appearance
+                .show_repo_tab_close_button
+        );
+    });
+    cx.simulate_mouse_move(gpui::point(px(1.0), px(400.0)), None, Modifiers::default());
+    assert!(
+        !hover_inactive_tab(cx),
+        "the close button stays hidden once the setting is off"
+    );
+    assert!(
+        cx.debug_bounds("repo_tab_label_2").is_some(),
+        "hiding the close button keeps the tab itself"
+    );
+
+    cx.update(|_window, app| {
+        let _ = settings_window.update(app, |settings, _window, cx| {
+            settings.set_show_repo_tab_close_button(true, cx);
+        });
+    });
+    cx.run_until_parked();
+    cx.simulate_mouse_move(gpui::point(px(1.0), px(400.0)), None, Modifiers::default());
+    assert!(
+        hover_inactive_tab(cx),
+        "turning the setting back on restores the close button"
+    );
+}
+
+#[gpui::test]
 fn change_tracking_setting_defers_main_window_update(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let (main_view, cx) =
@@ -816,6 +914,69 @@ fn remote_prune_toggle_reaches_the_global_store_setting(cx: &mut gpui::TestAppCo
         &store,
         "the Remotes setting to reach the store",
         |state| !state.remote_settings.prune_deleted_remote_branches_on_fetch,
+    );
+}
+
+#[gpui::test]
+fn pull_fetch_scope_toggle_reaches_the_store_and_survives_the_prune_toggle(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::services::PullFetchScope;
+
+    let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
+    let (_main_view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        open_settings_window(app);
+    });
+    cx.run_until_parked();
+    let settings_window = cx.update(|_window, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .expect("settings window should be open")
+    });
+    assert_eq!(
+        store.snapshot().remote_settings.pull_fetch_scope,
+        PullFetchScope::UpstreamBranch,
+        "Pull fetches only the upstream branch by default"
+    );
+
+    cx.update(|_window, app| {
+        let _ = settings_window.update(app, |settings, _window, cx| {
+            settings.set_pull_fetch_scope(PullFetchScope::AllBranches, cx);
+        });
+    });
+    wait_for_store(
+        cx,
+        &store,
+        "the pull fetch scope to reach the store",
+        |state| state.remote_settings.pull_fetch_scope == PullFetchScope::AllBranches,
+    );
+    assert_eq!(
+        cx.update(|_window, app| settings_window
+            .read_with(app, |settings, _cx| settings.preference_settings())
+            .expect("settings window")
+            .pull_fetch_all_branches),
+        Some(true)
+    );
+
+    cx.update(|_window, app| {
+        let _ = settings_window.update(app, |settings, _window, cx| {
+            settings.set_prune_deleted_remote_branches_on_fetch(false, cx);
+        });
+    });
+    wait_for_store(
+        cx,
+        &store,
+        "the prune setting to reach the store",
+        |state| !state.remote_settings.prune_deleted_remote_branches_on_fetch,
+    );
+    assert_eq!(
+        store.snapshot().remote_settings.pull_fetch_scope,
+        PullFetchScope::AllBranches,
+        "changing pruning must keep the pull fetch scope"
     );
 }
 
