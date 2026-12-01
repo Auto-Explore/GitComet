@@ -1144,3 +1144,48 @@ fn only_ssh_remotes_consult_the_ssh_config() {
         assert_eq!(remote_web_url(url, &ssh).as_deref(), page, "{url}");
     }
 }
+
+#[test]
+fn remote_web_url_drops_a_query_and_a_fragment() {
+    for url in [
+        "https://github.com/org/repo.git?ref=main",
+        "git+ssh://git@github.com/org/repo.GiT?query#fragment",
+        "git@github.com:org/repo.GIT#fragment",
+    ] {
+        assert_eq!(
+            remote_web_url(url).as_deref(),
+            Some("https://github.com/org/repo"),
+            "{url}"
+        );
+    }
+    assert_eq!(
+        commit_permalink(
+            &[remote("origin", "https://github.com/org/repo#x")],
+            "abc123"
+        )
+        .as_deref(),
+        Some("https://github.com/org/repo/commit/abc123")
+    );
+}
+
+#[test]
+fn remote_web_url_rejects_paths_a_browser_would_resolve_elsewhere() {
+    for url in [
+        "https://github.com/org/../repo",
+        "https://github.com/org/./repo",
+        "https://github.com/org/%2E%2e",
+        "git@github.com:org/..",
+        "https://github.com/org/repo\\other",
+        "https://github.com/org/re\u{7}po",
+        "https://github.com/org/repo\u{0}",
+        "https://dev.azure.com/org/../_git/repo",
+        "https://git-codecommit.us-east-1.amazonaws.com/v1/repos/..",
+    ] {
+        assert_eq!(remote_web_url(url), None, "{url:?}");
+    }
+    assert_eq!(
+        remote_web_url("https://github.com/org/..repo").as_deref(),
+        Some("https://github.com/org/..repo"),
+        "a name that only starts with dots is a name"
+    );
+}
