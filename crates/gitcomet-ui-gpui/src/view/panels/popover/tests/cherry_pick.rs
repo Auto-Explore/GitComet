@@ -151,8 +151,8 @@ fn start_cherry_pick_asks_whether_to_commit(cx: &mut gpui::TestAppContext) {
     repo.open = Loadable::Ready(());
     repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
     repo.interactive_cherry_pick_setup = Some(InteractiveCherryPickSetup {
-        entries: entries.clone(),
-        source_colors: vec![],
+        entries: Arc::new(entries.clone()),
+        source_colors: Arc::default(),
         full_messages: Loadable::Ready(()),
     });
     cx.update(|_window, app| {

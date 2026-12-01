@@ -478,7 +478,7 @@ pub(super) fn interactive_rebase_setup_loaded(
             .is_some_and(|s| s.base == base)
         {
             let entries = match result {
-                Ok(v) => Loadable::Ready(v),
+                Ok(v) => Loadable::Ready(Arc::new(v)),
                 Err(e) => error_loadable(inputs, repo_state, &e),
             };
             repo_state.interactive_rebase_setup = Some(InteractiveRebaseSetup { base, entries });
@@ -526,8 +526,7 @@ pub(super) fn interactive_cherry_pick_messages_loaded(
                     );
                     return vec![];
                 }
-                let mut entries_by_id = setup
-                    .entries
+                let mut entries_by_id = Arc::make_mut(&mut setup.entries)
                     .drain(..)
                     .map(|entry| (entry.commit_id.clone(), entry))
                     .collect::<FxHashMap<_, _>>();
@@ -551,7 +550,7 @@ pub(super) fn interactive_cherry_pick_messages_loaded(
                     ));
                     return vec![];
                 }
-                setup.entries = ordered_entries;
+                setup.entries = Arc::new(ordered_entries);
                 setup.full_messages = Loadable::Ready(());
             }
             Err(error) => setup.full_messages = Loadable::Error(error.to_string()),
