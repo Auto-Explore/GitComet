@@ -414,7 +414,6 @@ fn first_installed_non_bundled_font_family(options: &[String]) -> Option<String>
         .cloned()
 }
 
-#[cfg(any(target_os = "linux", target_os = "freebsd"))]
 fn is_special_font_family(font_family: &str) -> bool {
     font_family == UI_SYSTEM_FONT_FAMILY
 }
