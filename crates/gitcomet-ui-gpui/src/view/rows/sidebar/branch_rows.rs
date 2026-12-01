@@ -61,7 +61,7 @@ pub(in crate::view) struct SidebarRowContext {
     worktree_badge_palette: WorktreeBadgePalette,
     lane_colors: Arc<crate::view::lane_colors::BranchLaneColors>,
     /// The lane the log highlights; other lanes' badges fade beside it.
-    selected_lane: Option<crate::view::history_graph::LaneColorIx>,
+    selected_lane: crate::view::lane_colors::LaneFocus,
     icon_primary: gpui::Rgba,
     icon_current: gpui::Rgba,
     icon_muted: gpui::Rgba,
@@ -174,7 +174,9 @@ impl SidebarRowContext {
             lane_colors: this.branch_lane_colors(),
             selected_lane: cx
                 .try_global::<crate::view::lane_colors::SelectedLaneColors>()
-                .and_then(|selected| selected.for_repo(repo_id)),
+                .map_or(crate::view::lane_colors::LaneFocus::Nothing, |selected| {
+                    selected.for_repo(repo_id)
+                }),
             icon_primary: theme.colors.foreground.secondary,
             icon_current: theme.colors.accent.foreground,
             icon_muted: with_alpha(

@@ -120,6 +120,24 @@ impl BranchLaneColors {
     }
 }
 
+/// Which lane a repository's log highlights, as the sidebar fades by it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum LaneFocus {
+    /// No lane: every lane keeps its full colour.
+    Nothing,
+    /// This lane keeps its colour and the rest wash out.
+    Lane(LaneColorIx),
+    /// The log has not said yet. Every lane washes until it does, so the lane
+    /// it picks brightens instead of all the others dimming.
+    Unknown,
+}
+
+impl From<Option<LaneColorIx>> for LaneFocus {
+    fn from(lane: Option<LaneColorIx>) -> Self {
+        lane.map_or(Self::Nothing, Self::Lane)
+    }
+}
+
 /// How strongly a lane's colour shows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) enum LaneTone {
@@ -130,11 +148,12 @@ pub(in crate::view) enum LaneTone {
 }
 
 impl LaneTone {
-    /// The tone of a lane coloured `color` while the log highlights `selected`.
-    pub(in crate::view) fn beside(color: LaneColorIx, selected: Option<LaneColorIx>) -> Self {
-        match selected {
-            Some(selected) if selected != color => Self::Washed,
-            _ => Self::Full,
+    /// The tone of a lane coloured `color` beside the log's `focus`.
+    pub(in crate::view) fn beside(color: LaneColorIx, focus: LaneFocus) -> Self {
+        match focus {
+            LaneFocus::Nothing => Self::Full,
+            LaneFocus::Lane(selected) if selected == color => Self::Full,
+            LaneFocus::Lane(_) | LaneFocus::Unknown => Self::Washed,
         }
     }
 }
@@ -189,32 +208,47 @@ impl LaneChipColors {
 /// the way the log fades its lanes. Every log view publishes its own
 /// repository's entry; one shared value let a background tab's log, redrawn
 /// when the pointer left the window, clear the active repository's selection.
+/// A repository with no entry has no log that highlights lanes, and fades
+/// nothing.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) struct SelectedLaneColors {
-    by_repo: FxHashMap<gitcomet_state::model::RepoId, LaneColorIx>,
+    by_repo: FxHashMap<gitcomet_state::model::RepoId, LaneFocus>,
 }
 
 impl gpui::Global for SelectedLaneColors {}
 
 impl SelectedLaneColors {
-    pub(in crate::view) fn for_repo(
-        &self,
-        repo_id: gitcomet_state::model::RepoId,
-    ) -> Option<LaneColorIx> {
-        self.by_repo.get(&repo_id).copied()
+    pub(in crate::view) fn for_repo(&self, repo_id: gitcomet_state::model::RepoId) -> LaneFocus {
+        self.by_repo
+            .get(&repo_id)
+            .copied()
+            .unwrap_or(LaneFocus::Nothing)
     }
 
-    /// Records `repo_id`'s highlighted lane; `true` when that changed it.
+    /// Whether `focus` is what is recorded for `repo_id`.
+    pub(in crate::view) fn holds(
+        &self,
+        repo_id: gitcomet_state::model::RepoId,
+        focus: LaneFocus,
+    ) -> bool {
+        self.by_repo.get(&repo_id) == Some(&focus)
+    }
+
+    /// Whether a lane, or no lane, is recorded for `repo_id`: by its log, or by
+    /// a guess the log will confirm.
+    pub(in crate::view) fn is_settled(&self, repo_id: gitcomet_state::model::RepoId) -> bool {
+        self.by_repo
+            .get(&repo_id)
+            .is_some_and(|focus| *focus != LaneFocus::Unknown)
+    }
+
+    /// Records `repo_id`'s focus; `true` when that changed it.
     pub(in crate::view) fn set(
         &mut self,
         repo_id: gitcomet_state::model::RepoId,
-        color: Option<LaneColorIx>,
+        focus: LaneFocus,
     ) -> bool {
-        let previous = match color {
-            Some(color) => self.by_repo.insert(repo_id, color),
-            None => self.by_repo.remove(&repo_id),
-        };
-        previous != color
+        self.by_repo.insert(repo_id, focus) != Some(focus)
     }
 }
 

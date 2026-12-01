@@ -58,7 +58,7 @@ impl HistoryView {
         let worktree_cache = this.ensure_history_worktree_chips_cache();
         // One lane keeps full colour; the rest wash out. Resolved once here rather
         // than per row -- it is a scan of the page behind a memo.
-        let selected_lane = this.history_selected_lane();
+        let selected_lane = this.history_lane_highlight().lane();
         let find_query = this.history_find_query().cloned();
 
         let Some(repo) = this.active_repo() else {
@@ -97,7 +97,6 @@ impl HistoryView {
         .filter(|cache| cache.base.request.repo_id == repo.id);
         let worktree_node_color_ix =
             history_worktree_node_color_ix(cache.map(|cache| cache.base.graph_rows.as_ref()));
-        publish_selected_lane_color(repo.id, selected_lane, cx);
 
         let worktree_dirty = if indexed {
             Some(this.indexed.worktrees.clone())
@@ -491,32 +490,6 @@ fn history_lane_chip_style(
     }
 }
 
-/// Tells the sidebar which lane this repository's log highlights. Deferred: a
-/// global set mid-render would not reach the sidebar's observer.
-fn publish_selected_lane_color(
-    repo_id: RepoId,
-    selected_lane: Option<super::history_graph_paint::SelectedLane>,
-    cx: &mut gpui::Context<HistoryView>,
-) {
-    use crate::view::lane_colors::SelectedLaneColors;
-    let color = selected_lane.map(|lane| lane.color_ix);
-    let unchanged = cx
-        .try_global::<SelectedLaneColors>()
-        .map_or(color.is_none(), |current| {
-            current.for_repo(repo_id) == color
-        });
-    if !unchanged {
-        cx.defer(move |cx| {
-            let mut colors = cx
-                .try_global::<SelectedLaneColors>()
-                .cloned()
-                .unwrap_or_default();
-            if colors.set(repo_id, color) {
-                cx.set_global(colors);
-            }
-        });
-    }
-}
 /// Widest a worktree row's badge may grow before its branch label truncates.
 /// Matches the sidebar's branch-row worktree pill.
 const HISTORY_WORKTREE_BADGE_MAX_W_PX: f32 = 200.0;

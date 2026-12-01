@@ -20,6 +20,7 @@ impl Render for HistoryView {
         self.last_window_size = window.viewport_size();
         let headers = self.sync_history_annotations(window, cx);
         let content = self.history_view_inner(window, cx);
+        self.publish_lane_focus(cx);
         if headers.is_empty() {
             return content.into_any_element();
         }
