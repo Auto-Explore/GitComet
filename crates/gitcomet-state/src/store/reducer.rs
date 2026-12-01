@@ -449,6 +449,11 @@ pub(super) fn reduce_prepared(
             request_id,
             ..
         }
+        | Msg::ToggleHistoryWorkingTree {
+            repo_id,
+            request_id,
+            ..
+        }
         | Msg::SelectWorktreeUncommitted {
             repo_id,
             request_id,
@@ -942,6 +947,9 @@ fn reduce_inner(
             clicked_index,
             visible_order,
         ),
+        Msg::ToggleHistoryWorkingTree { repo_id, tree, .. } => {
+            effects::toggle_history_working_tree(state, repo_id, tree)
+        }
         Msg::ClearCommitSelection { repo_id, .. } => {
             effects::clear_commit_selection(state, repo_id)
         }

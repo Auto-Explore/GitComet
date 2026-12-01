@@ -87,12 +87,18 @@ fn history_default_selection_uses_dirty_changes_then_head() {
     repo.head_branch = Loadable::Ready("feature".to_string());
     repo.branches = Loadable::Ready(Arc::new(vec![branch("feature", "feature-tip")]));
 
+    repo.worktree_status = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::FileStatus {
+        path: "a.txt".into(),
+        kind: gitcomet_core::domain::FileStatusKind::Modified,
+        conflict: None,
+    }]));
     assert_eq!(
-        history_primary_selection(&repo, true),
+        history_primary_selection(&repo),
         Some(HistoryPrimarySelection::WorkingTree),
         "a dirty workspace should select its uncommitted row"
     );
-    let clean_selection = history_primary_selection(&repo, false);
+    repo.worktree_status = Loadable::Ready(Arc::new(Vec::new()));
+    let clean_selection = history_primary_selection(&repo);
     assert_eq!(
         clean_selection,
         Some(HistoryPrimarySelection::Commit(CommitId(
@@ -100,11 +106,10 @@ fn history_default_selection_uses_dirty_changes_then_head() {
         ))),
         "a clean workspace should select its active HEAD"
     );
-    let HistoryPrimarySelection::Commit(clean_head) =
-        clean_selection.expect("clean workspace selection")
-    else {
-        panic!("clean workspace should focus a commit");
-    };
+    assert!(matches!(
+        clean_selection,
+        Some(HistoryPrimarySelection::Commit(_))
+    ));
     assert_eq!(
         peek_history_selected_list_index(
             None,
@@ -113,10 +118,7 @@ fn history_default_selection_uses_dirty_changes_then_head() {
             1,
             LogScope::AllBranches,
             &HistoryListPlan::new(false, Vec::new()),
-            HistorySelectionRef {
-                commit: Some(&clean_head),
-                worktree_selected: false,
-            },
+            clean_selection.as_ref(),
             &HistoryVisibleIndices::all(2),
             &[
                 commit("feature-tip", &["base"], "feature tip"),
@@ -129,14 +131,14 @@ fn history_default_selection_uses_dirty_changes_then_head() {
 
     repo.history_state.selected_commit = Some(CommitId("older".into()));
     assert_eq!(
-        history_primary_selection(&repo, false),
+        history_primary_selection(&repo),
         Some(HistoryPrimarySelection::Commit(CommitId("older".into()))),
         "an explicit selection made in the active tab should win"
     );
 
     repo.history_state.worktree_selection = Some(PathBuf::from("/tmp/linked"));
     assert_eq!(
-        history_primary_selection(&repo, false),
+        history_primary_selection(&repo),
         Some(HistoryPrimarySelection::Worktree(PathBuf::from(
             "/tmp/linked"
         ))),
@@ -160,10 +162,7 @@ fn a_selected_worktree_row_does_not_claim_the_working_tree_row() {
         1,
         LogScope::AllBranches,
         &plan,
-        HistorySelectionRef {
-            commit: None,
-            worktree_selected: false,
-        },
+        Some(&HistoryPrimarySelection::WorkingTree),
         &visible,
         &commits,
     );
@@ -180,10 +179,9 @@ fn a_selected_worktree_row_does_not_claim_the_working_tree_row() {
         1,
         LogScope::AllBranches,
         &plan,
-        HistorySelectionRef {
-            commit: None,
-            worktree_selected: true,
-        },
+        Some(&HistoryPrimarySelection::Worktree(PathBuf::from(
+            "/tmp/linked",
+        ))),
         &visible,
         &commits,
     );
@@ -210,10 +208,7 @@ fn resolve_history_selected_list_index_populates_cache_for_commit_selection() {
         13,
         LogScope::AllBranches,
         &HistoryListPlan::new(true, Vec::new()),
-        HistorySelectionRef {
-            commit: Some(&selected),
-            worktree_selected: false,
-        },
+        Some(&HistoryPrimarySelection::Commit(selected.clone())),
         &HistoryVisibleIndices::Filtered(vec![0, 2].into()),
         &commits,
     );
@@ -255,10 +250,7 @@ fn resolve_history_selected_list_index_reuses_matching_cache() {
         34,
         LogScope::CurrentBranch,
         &HistoryListPlan::new(false, Vec::new()),
-        HistorySelectionRef {
-            commit: Some(&selected),
-            worktree_selected: false,
-        },
+        Some(&HistoryPrimarySelection::Commit(selected.clone())),
         &HistoryVisibleIndices::all(0),
         &[],
     );

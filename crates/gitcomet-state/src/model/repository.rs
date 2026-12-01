@@ -2,9 +2,10 @@
 
 use super::LargeFileSettings;
 use super::{
-    CommandLogEntry, ConflictState, DiffState, FileBrowserState, GitHookOperation, HistoryState,
-    InteractiveCherryPickSetup, InteractiveRebaseSetup, LoadKind, Loadable, RepoLoadsInFlight,
-    RepoNavigationState, RepoPendingState, Shared, SubmoduleAddProgressState, TagPushPreviewState,
+    CommandLogEntry, ConflictState, DefaultRowState, DiffState, FileBrowserState, GitHookOperation,
+    HistoryState, InteractiveCherryPickSetup, InteractiveRebaseSetup, LoadKind, Loadable,
+    RepoLoadsInFlight, RepoNavigationState, RepoPendingState, SelectedWorkingTree, Shared,
+    SubmoduleAddProgressState, TagPushPreviewState,
 };
 use crate::session;
 use gitcomet_core::domain::*;
@@ -1150,6 +1151,25 @@ impl RepoState {
             return Some(branch.target.clone());
         }
         self.detached_head_commit.clone()
+    }
+
+    pub fn shows_uncommitted_changes_row(&self) -> bool {
+        !self.is_bare()
+            && (self
+                .worktree_status_entries()
+                .is_some_and(|entries| !entries.is_empty())
+                || self
+                    .staged_status_entries()
+                    .is_some_and(|entries| !entries.is_empty()))
+    }
+
+    pub fn shown_working_tree_selection(&self) -> Option<SelectedWorkingTree> {
+        let history = &self.history_state;
+        history.multi_selection.shown_working_tree(DefaultRowState {
+            other_row_selected: history.selected_commit.is_some()
+                || history.worktree_selection.is_some(),
+            uncommitted_row_listed: self.shows_uncommitted_changes_row(),
+        })
     }
 
     pub(crate) fn set_hover_commit_message(

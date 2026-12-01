@@ -494,6 +494,11 @@ pub enum Msg {
         clicked_index: Option<usize>,
         visible_order: Option<Vec<CommitId>>,
     },
+    ToggleHistoryWorkingTree {
+        request_id: Option<u64>,
+        repo_id: RepoId,
+        tree: crate::model::SelectedWorkingTree,
+    },
     ClearCommitSelection {
         request_id: Option<u64>,
         repo_id: RepoId,

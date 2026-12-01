@@ -745,3 +745,62 @@ fn progress_moves_the_status_revision_and_leaves_rows_alone() {
     assert_eq!(indexed.status_rev, status_rev.wrapping_add(1));
     assert_eq!(indexed.rev, rev);
 }
+
+#[test]
+fn indexed_selections_pair_with_the_uncommitted_changes() {
+    let (mut state, index) = fixture();
+    reduce(
+        &mut state,
+        Event::Publish {
+            repo_id: RepoId(1),
+            index: index.clone(),
+        },
+    );
+    state.repos[0].detached_head_commit = index.commit_id(0);
+    state.repos[0].set_worktree_status(crate::model::Loadable::Ready(vec![
+        gitcomet_core::domain::FileStatus {
+            path: "a.txt".into(),
+            kind: gitcomet_core::domain::FileStatusKind::Modified,
+            conflict: None,
+        },
+    ]));
+    let projection = HistoryProjection::new(index.clone(), vec![]);
+    let toggle = |state: &mut AppState, row: usize| {
+        reduce(
+            state,
+            Event::Select {
+                request_id: None,
+                repo_id: RepoId(1),
+                projection: projection.clone(),
+                commit_id: index.commit_id(row).unwrap(),
+                mode: CommitSelectMode::Toggle,
+            },
+        );
+    };
+
+    toggle(&mut state, 0);
+    let range = state.repos[0]
+        .history_state
+        .range_selection
+        .clone()
+        .expect("HEAD and the working tree are a chain");
+    assert_eq!(
+        range.source,
+        crate::model::ComparisonSource::MergedSelection
+    );
+    assert_eq!(range.from, index.commit_id(1).unwrap());
+    assert_eq!(range.to, None);
+
+    toggle(&mut state, 2);
+    assert_eq!(state.repos[0].history_state.range_selection, None);
+
+    toggle(&mut state, 0);
+    let pair = state.repos[0]
+        .history_state
+        .range_selection
+        .clone()
+        .expect("one commit and the working tree compare directly");
+    assert_eq!(pair.source, crate::model::ComparisonSource::SelectedPair);
+    assert_eq!(pair.from, index.commit_id(2).unwrap());
+    assert_eq!(pair.to, None);
+}

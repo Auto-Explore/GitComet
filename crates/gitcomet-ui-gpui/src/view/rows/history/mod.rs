@@ -13,6 +13,7 @@ use crate::view::markdown_preview::{
     MarkdownPreviewRow, MarkdownPreviewRowKind, MarkdownTextAlign,
 };
 use crate::view::panes::diff::diff_search::DiffSearchMatcher;
+use gitcomet_state::model::SelectedWorkingTree;
 use gitcomet_state::msg::CommitSelectMode;
 use rustc_hash::FxHasher;
 use smallvec::SmallVec;
@@ -57,14 +58,13 @@ impl HistoryView {
         let worktree_chips = this.ensure_history_worktree_chips_cache();
         // One lane keeps full colour; the rest wash out. Resolved once here rather
         // than per row -- it is a scan of the page behind a memo.
-        let selected_lane = this.history_selected_lane(plan.show_working_tree_summary_row());
+        let selected_lane = this.history_selected_lane();
         let find_query = this.history_find_query().cloned();
 
         let Some(repo) = this.active_repo() else {
             return Vec::new();
         };
-        let primary_selection =
-            super::history_primary_selection(repo, plan.show_working_tree_summary_row());
+        let primary_selection = super::history_primary_selection(repo);
         let show_graph_color_marker =
             history_scope_shows_graph_color_marker(repo.history_state.history_scope);
 
@@ -169,10 +169,10 @@ impl HistoryView {
                     }
 
                     if matches!(row, HistoryListRow::WorkingTreeSummary) {
-                        let selected = matches!(
-                            &primary_selection,
-                            Some(super::HistoryPrimarySelection::WorkingTree)
-                        );
+                        let selected = match repo.shown_working_tree_selection() {
+                            Some(SelectedWorkingTree::Own) => true,
+                            None => false,
+                        };
                         return Some(working_tree_summary_history_row(
                             theme,
                             ui_scale,
@@ -229,7 +229,7 @@ impl HistoryView {
                         &primary_selection,
                         Some(super::HistoryPrimarySelection::Commit(commit_id))
                             if commit_id == &commit.id
-                    ) || repo.history_state.multi_selection.is_multi()
+                    ) || repo.history_state.multi_selection.row_count() > 1
                         && repo.history_state.selection_contains(&commit.id);
                     let selected_branch = this.selected_branch_for_history_row(repo.id, selected);
                     let is_stash_node = base_row_vm.is_stash
@@ -668,7 +668,7 @@ fn history_table_row(
                 let modifiers = e.modifiers();
                 let mode = if modifiers.shift {
                     CommitSelectMode::Range
-                } else if modifiers.secondary() || modifiers.control || modifiers.platform {
+                } else if toggles_history_selection(modifiers) {
                     CommitSelectMode::Toggle
                 } else {
                     CommitSelectMode::Single
@@ -1249,6 +1249,7 @@ fn working_tree_summary_history_row(
     // the flexible summary is the only cell allowed to absorb width pressure.
     let row = div()
         .id(("history_worktree_summary", repo_id.0))
+        .debug_selector(|| "history_working_tree_summary_row".to_string())
         .when(find_dimmed, |row| row.opacity(HISTORY_FIND_DIMMED_OPACITY))
         .h(history_row_height(ui_scale))
         .flex()
@@ -1335,12 +1336,20 @@ fn working_tree_summary_history_row(
         .on_activate(
             false,
             controls::ControlActivation::Composite,
-            cx.listener(move |this, _e: &ClickEvent, _w, cx| {
-                this.select_working_tree_summary_row(repo_id, cx);
+            cx.listener(move |this, e: &ClickEvent, _w, cx| {
+                if toggles_history_selection(e.modifiers()) {
+                    this.toggle_history_working_tree(repo_id, SelectedWorkingTree::Own, cx);
+                } else {
+                    this.select_working_tree_summary_row(repo_id, cx);
+                }
             }),
         );
 
     place_history_row(row, row_top).into_any_element()
+}
+
+fn toggles_history_selection(modifiers: gpui::Modifiers) -> bool {
+    modifiers.secondary() || modifiers.control || modifiers.platform
 }
 
 mod markdown_preview_rows;

@@ -5,8 +5,8 @@ use super::util::{
 use crate::model::{
     AppNotificationKind, AppState, CommitMultiSelection, ComparisonSource, ConflictFileLoadMode,
     DiagnosticKind, FileBrowserSettings, ForeignDiffOrigin, LoadKind, Loadable,
-    PendingFileBrowserReopen, RangeSelection, RepoId, RepoState, SidebarDataRequest, SidebarMode,
-    WorktreeDirtyScope,
+    PendingFileBrowserReopen, RangeSelection, RepoId, RepoState, SelectedWorkingTree,
+    SidebarDataRequest, SidebarMode, WorktreeDirtyScope,
 };
 use crate::msg::{CommitSelectMode, Effect, WorktreeListRead};
 use crate::msg::{ReferenceEffect, RepoCommandEffect, StatusEffect};
@@ -390,13 +390,54 @@ pub(super) fn select_commit_multi(
         return Vec::new();
     };
 
-    let (sel, focus) = repo_state.history_state.multi_selection.select(
+    let current = repo_state.history_state.multi_selection.clone();
+    let current = match mode {
+        CommitSelectMode::Toggle => current.seeded(repo_state.shown_working_tree_selection()),
+        CommitSelectMode::Single
+        | CommitSelectMode::Range
+        | CommitSelectMode::PreserveIfSelected => current,
+    };
+    let (sel, focus) = current.select(
         commit_id,
         mode,
         clicked_index,
         visible_order,
         repo_state.history_state.log_rev,
     );
+    apply_history_selection(state, repo_id, sel, focus)
+}
+
+pub(super) fn toggle_history_working_tree(
+    state: &mut AppState,
+    repo_id: RepoId,
+    tree: SelectedWorkingTree,
+) -> Vec<Effect> {
+    let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) else {
+        return Vec::new();
+    };
+    let history = &repo_state.history_state;
+    let sel = history
+        .multi_selection
+        .clone()
+        .seeded(repo_state.shown_working_tree_selection())
+        .toggle_working_tree(tree);
+    let focus = history
+        .selected_commit
+        .clone()
+        .filter(|id| sel.contains(id))
+        .or_else(|| sel.commits.last().cloned());
+    apply_history_selection(state, repo_id, sel, focus)
+}
+
+fn apply_history_selection(
+    state: &mut AppState,
+    repo_id: RepoId,
+    sel: CommitMultiSelection,
+    focus: Option<CommitId>,
+) -> Vec<Effect> {
+    let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) else {
+        return Vec::new();
+    };
     let Some(focus) = focus else {
         repo_state.set_selected_commit(None);
         repo_state.set_commit_details(Loadable::NotLoaded);
@@ -407,12 +448,8 @@ pub(super) fn select_commit_multi(
 
     // Two or more commits enter "compare" mode (see `selection_comparison`);
     // any other selection falls back to the single/multi-list behavior below.
-    let comparison = {
-        let selected = &repo_state.history_state.multi_selection.commits;
-        (selected.len() >= 2)
-            .then(|| selection_comparison(repo_state, None, selected))
-            .flatten()
-    };
+    let comparison =
+        selection_comparison(repo_state, None, &repo_state.history_state.multi_selection);
 
     let mut effects = match comparison {
         Some(comparison) => {
@@ -458,14 +495,13 @@ fn enter_selection_comparison(
     repo_id: RepoId,
     SelectionComparison { from, to, source }: SelectionComparison,
 ) -> Vec<Effect> {
+    let to_label = match &to {
+        Some(to) => range_endpoint_label(to),
+        None => UNCOMMITTED_CHANGES_LABEL.to_string(),
+    };
     let next = RangeSelection {
         source,
-        ..RangeSelection::new(
-            from.clone(),
-            Some(to.clone()),
-            range_endpoint_label(&from),
-            range_endpoint_label(&to),
-        )
+        ..RangeSelection::new(from.clone(), to, range_endpoint_label(&from), to_label)
     };
     let open = state
         .repos
@@ -517,6 +553,9 @@ pub(super) fn prune_multi_selection(
     if dropped {
         Arc::make_mut(&mut selection.commits).retain(|id| survives(id));
     }
+    if selection.commits.is_empty() {
+        selection.working_tree = None;
+    }
     if selection.anchor.as_ref().is_some_and(|id| !survives(id)) {
         selection.anchor = None;
     }
@@ -553,7 +592,6 @@ pub(super) fn apply_pruned_selection(
     let refocus = focus_gone
         .then(|| selection.commits.last().cloned())
         .flatten();
-    let selected = Arc::clone(&selection.commits);
     repo.set_commit_multi_selection(selection);
     let from_selection = match repo
         .history_state
@@ -566,9 +604,8 @@ pub(super) fn apply_pruned_selection(
     };
     let mut left_comparison = false;
     if dropped && from_selection {
-        if let Some(comparison) = (selected.len() >= 2)
-            .then(|| selection_comparison(repo, index, &selected))
-            .flatten()
+        if let Some(comparison) =
+            selection_comparison(repo, index, &repo.history_state.multi_selection)
         {
             if let Some(commit_id) = refocus {
                 repo.set_selected_commit(Some(commit_id));
@@ -615,32 +652,53 @@ pub(super) fn reconcile_selected_commit_details(
 
 struct SelectionComparison {
     from: CommitId,
-    to: CommitId,
+    to: Option<CommitId>,
     source: ComparisonSource,
 }
 
+const UNCOMMITTED_CHANGES_LABEL: &str = "Uncommitted changes";
+
 /// A first-parent chain gets its merged diff: the oldest's parent (or the empty
-/// tree for a root) to the newest; with a gap `from..to` would add the commits
-/// in between. Any other two commits compare directly, older to newer, like
-/// `git diff a b`. `None` otherwise, or when a commit is not in the loaded log.
+/// tree for a root) to the newest end, which is the working tree when it is
+/// selected and the chain ends at HEAD; with a gap `from..to` would add the
+/// commits in between. Any other two rows compare directly, older to newer,
+/// like `git diff a b`. `None` otherwise, or when a commit is not in the
+/// loaded log.
 fn selection_comparison(
     repo_state: &RepoState,
     index: Option<&gitcomet_core::history_index::HistoryIndexHandle>,
-    selected: &[CommitId],
+    selection: &CommitMultiSelection,
 ) -> Option<SelectionComparison> {
-    let shape = selection_shape(repo_state, index, selected)?;
-    if shape.chain {
+    if selection.row_count() < 2 {
+        return None;
+    }
+    let SelectionShape {
+        newest,
+        oldest,
+        oldest_parent,
+        count,
+        chain,
+    } = selection_shape(repo_state, index, &selection.commits)?;
+    let reaches_tip = match &selection.working_tree {
+        None => chain,
+        Some(SelectedWorkingTree::Own) => {
+            chain && repo_state.head_commit_id().as_ref() == Some(&newest)
+        }
+    };
+    let tip = match &selection.working_tree {
+        None => Some(newest),
+        Some(SelectedWorkingTree::Own) => None,
+    };
+    if reaches_tip {
         return Some(SelectionComparison {
-            from: shape
-                .oldest_parent
-                .or_else(|| empty_tree_id_like(&shape.oldest))?,
-            to: shape.newest,
+            from: oldest_parent.or_else(|| empty_tree_id_like(&oldest))?,
+            to: tip,
             source: ComparisonSource::MergedSelection,
         });
     }
-    (shape.count == 2).then_some(SelectionComparison {
-        from: shape.oldest,
-        to: shape.newest,
+    (count + usize::from(selection.working_tree.is_some()) == 2).then_some(SelectionComparison {
+        from: oldest,
+        to: tip,
         source: ComparisonSource::SelectedPair,
     })
 }

@@ -19,7 +19,7 @@ fn authored(id: &str, summary: &str, author: &str) -> Commit {
 /// Top to bottom as the list shows them. "fix" matches rows 0, 2 and 4 (in
 /// three different cases); "bob" matches rows 1 and 5 by author only; the
 /// SHA prefix "dddd3" matches row 3 and no summary or author.
-fn find_fixture_commits() -> Vec<Commit> {
+pub(super) fn find_fixture_commits() -> Vec<Commit> {
     vec![
         authored("aaaa0000", "Fix login bug", "Alice"),
         authored("bbbb1111", "Add feature", "Bob"),
@@ -30,7 +30,7 @@ fn find_fixture_commits() -> Vec<Commit> {
     ]
 }
 
-fn find_fixture_repo(commits: Vec<Commit>) -> RepoState {
+pub(super) fn find_fixture_repo(commits: Vec<Commit>) -> RepoState {
     let page = Arc::new(log_page(commits, None));
     let workdir = PathBuf::from(format!(
         "/tmp/history-find-{}-{}",
@@ -66,7 +66,7 @@ fn find_fixture_repo(commits: Vec<Commit>) -> RepoState {
 /// store, and the reducer mutates exactly this state), installs the app and
 /// text-input key bindings in production order, and focuses the history list
 /// when it is showing.
-fn mount_find_fixture(
+pub(super) fn mount_find_fixture(
     cx: &mut gpui::TestAppContext,
     repo: RepoState,
 ) -> (
@@ -124,7 +124,10 @@ fn mount_find_fixture(
     (view, store_for_assert, cx)
 }
 
-fn history_view(view: &gpui::Entity<GitCometView>, app: &gpui::App) -> gpui::Entity<HistoryView> {
+pub(super) fn history_view(
+    view: &gpui::Entity<GitCometView>,
+    app: &gpui::App,
+) -> gpui::Entity<HistoryView> {
     view.read(app).main_pane.read(app).history_view.clone()
 }
 
@@ -2950,7 +2953,7 @@ fn history_find_toggle_deselect_uses_the_remaining_focus(cx: &mut gpui::TestAppC
     cx.update(|_window, app| {
         history_view(&view, app).update(app, |history, _cx| {
             assert_eq!(
-                history.history_navigation_selection(history.active_repo().unwrap(), true),
+                history.history_navigation_selection(history.active_repo().unwrap()),
                 Some(HistoryPrimarySelection::Commit(CommitId("bbbb1111".into())))
             );
         });
@@ -3121,7 +3124,7 @@ fn indexed_history_find_range_then_toggle_predicts_the_store_focus(cx: &mut gpui
                 None,
             );
             assert_eq!(
-                history.history_navigation_selection(history.active_repo().unwrap(), true),
+                history.history_navigation_selection(history.active_repo().unwrap()),
                 Some(HistoryPrimarySelection::Commit(CommitId(
                     indexed_find_id(4).into()
                 )))

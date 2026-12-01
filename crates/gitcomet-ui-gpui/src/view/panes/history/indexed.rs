@@ -942,9 +942,9 @@ impl HistoryView {
         let context = start.saturating_sub(HISTORY_AUTHOR_RUN_MAX_LINK_ROWS)
             ..(end + HISTORY_AUTHOR_RUN_MAX_LINK_ROWS).min(shown.graph.projection.len());
         let selection = if self.history_highlight_commit_chain
-            && !repo.history_state.multi_selection.is_multi()
+            && repo.history_state.multi_selection.row_count() <= 1
         {
-            match self.history_navigation_selection(repo, plan.show_working_tree_summary_row()) {
+            match self.history_navigation_selection(repo) {
                 Some(HistoryPrimarySelection::Commit(id)) => shown
                     .graph
                     .projection
@@ -1527,28 +1527,27 @@ impl HistoryView {
             return false;
         };
         let plan = &self.indexed.plan;
-        let current =
-            match self.history_navigation_selection(repo, plan.show_working_tree_summary_row()) {
-                Some(HistoryPrimarySelection::Commit(id)) => shown
-                    .graph
-                    .projection
-                    .position(id.as_ref())
-                    .map(|row| plan.list_ix_for_visible(row)),
-                Some(HistoryPrimarySelection::WorkingTree) => Some(0),
-                Some(HistoryPrimarySelection::Worktree(path)) => {
-                    let Some(row) = self
-                        .indexed
-                        .worktrees
-                        .iter()
-                        .position(|summary| summary.path == path)
-                        .and_then(|ix| plan.list_ix_for_worktree(ix))
-                    else {
-                        return false;
-                    };
-                    Some(row)
-                }
-                None => None,
-            };
+        let current = match self.history_navigation_selection(repo) {
+            Some(HistoryPrimarySelection::Commit(id)) => shown
+                .graph
+                .projection
+                .position(id.as_ref())
+                .map(|row| plan.list_ix_for_visible(row)),
+            Some(HistoryPrimarySelection::WorkingTree) => Some(0),
+            Some(HistoryPrimarySelection::Worktree(path)) => {
+                let Some(row) = self
+                    .indexed
+                    .worktrees
+                    .iter()
+                    .position(|summary| summary.path == path)
+                    .and_then(|ix| plan.list_ix_for_worktree(ix))
+                else {
+                    return false;
+                };
+                Some(row)
+            }
+            None => None,
+        };
         let total = plan.list_len(shown.graph.projection.len());
         if total == 0 {
             return false;
