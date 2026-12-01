@@ -2,7 +2,9 @@ use super::path::truncate_path_like;
 use super::projection::{
     ProjectionSegment, TruncationProjection, ellipsis_x_for_projection_and_line,
 };
-use super::{TRUNCATION_ELLIPSIS, TextTruncationProfile, char_boundaries, compute_highlight_runs};
+use super::{
+    TRUNCATION_ELLIPSIS, TextTruncationProfile, compute_highlight_runs, grapheme_boundaries,
+};
 use gpui::{App, HighlightStyle, Pixels, SharedString, TextStyle, Window, px};
 use smallvec::SmallVec;
 use std::cmp::Ordering;
@@ -341,7 +343,7 @@ pub(super) fn truncate_from_end(
     font_size: Pixels,
     max_width: Pixels,
 ) -> CandidateLayout {
-    let boundaries = char_boundaries(text.as_ref());
+    let boundaries = grapheme_boundaries(text.as_ref());
     if boundaries.len() <= 2 {
         return ellipsis_only_candidate(text.len());
     }
@@ -377,7 +379,7 @@ pub(super) fn truncate_from_start(
     font_size: Pixels,
     max_width: Pixels,
 ) -> CandidateLayout {
-    let boundaries = char_boundaries(text.as_ref());
+    let boundaries = grapheme_boundaries(text.as_ref());
     if boundaries.len() <= 2 {
         return ellipsis_only_candidate(text.len());
     }
@@ -422,7 +424,7 @@ pub(super) fn truncate_ref_leaf(
             window, cx, base_style, text, highlights, font_size, max_width,
         );
     }
-    let boundaries = char_boundaries(text.as_ref());
+    let boundaries = grapheme_boundaries(text.as_ref());
     // `/` is one byte, so the leaf starts on a boundary.
     let Ok(leaf_ix) = boundaries.binary_search(&leaf_start) else {
         return truncate_from_end(
@@ -490,7 +492,7 @@ pub(super) fn truncate_from_middle(
     font_size: Pixels,
     max_width: Pixels,
 ) -> CandidateLayout {
-    let boundaries = char_boundaries(text.as_ref());
+    let boundaries = grapheme_boundaries(text.as_ref());
     if boundaries.len() <= 2 {
         return ellipsis_only_candidate(text.len());
     }
@@ -545,7 +547,7 @@ pub(super) fn truncate_around_focus(
     max_width: Pixels,
     focus: Range<usize>,
 ) -> CandidateLayout {
-    let boundaries = char_boundaries(text.as_ref());
+    let boundaries = grapheme_boundaries(text.as_ref());
     let best = candidate_with_focus_window(text, highlights, focus.start, focus.end);
 
     if candidate_width(window, cx, base_style, font_size, &best) > max_width {

@@ -400,12 +400,12 @@ pub(in crate::view) fn history_text_hash(text: &str) -> u64 {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) struct HistoryAuthorVm {
     name: HistoryTextVm,
-    pub(in crate::view) initials: HistoryTextVm,
+    pub(in crate::view) initials: SharedString,
 }
 
 impl HistoryAuthorVm {
     pub(in crate::view) fn new(name: SharedString) -> Self {
-        let initials = HistoryTextVm::new(components::author_initials(name.as_ref()).into());
+        let initials = components::author_initials(name.as_ref()).into();
         Self {
             name: HistoryTextVm::new(name),
             initials,

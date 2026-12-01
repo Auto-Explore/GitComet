@@ -3,7 +3,6 @@ use crate::kit::interaction_paint::InteractionPaint;
 use crate::view::panes::HistoryRowHoverArea;
 use gitcomet_extension_api::{MarkEdge, MarkTarget, RowGlyph, RowMark};
 use gitcomet_state::msg::CommitSelectMode;
-use gitcomet_ui_kit::text_layout::TextLayoutExt as _;
 use gpui::{
     Bounds, ContentMask, CursorStyle, DispatchPhase, MouseButton, PaintQuad, TruncateFrom, point,
     px, size,
@@ -340,64 +339,26 @@ fn shape_truncated_line_cached_from_with_affix(
         style.font_family = family.into();
     }
     let runs = crate::text_runs::text_runs_for_highlights(text, &style, highlights);
-    let text_system = Arc::clone(window.text_system());
-    let shaped = if highlights.is_empty() || cut != LineCut::End {
-        let max_width = max_width.max(px(0.0));
-        let (truncated, runs) = match cut {
-            LineCut::Start | LineCut::End => gpui::TextLayout::truncate_line(
-                text.clone(),
-                font_size,
-                max_width,
-                truncation_affix,
-                &runs,
-                if cut == LineCut::Start {
-                    TruncateFrom::Start
-                } else {
-                    TruncateFrom::End
-                },
-                window,
-            ),
-            LineCut::RefLeaf => {
-                truncate_ref_leaf(text, font_size, max_width, truncation_affix, &runs, window)
-            }
-        };
-        text_system.shape_line(truncated, font_size, runs.as_ref())
-    } else {
-        // The wrapper cuts by base-font widths, so bold matches would
-        // overflow and be clipped mid-glyph; cut the shaped line instead.
-        let full = text_system.shape_line(text.clone(), font_size, &runs);
-        let affix = || {
-            text_system
-                .shape_line(
-                    truncation_affix.into(),
-                    font_size,
-                    &[style.to_run(truncation_affix.len())],
-                )
-                .width
-        };
-        match highlighted_cut(full.width, max_width, affix, |x| full.index_for_x(x)) {
-            None => full,
-            Some(cut) => {
-                // Like the wrapper, drop trailing blanks and punctuation.
-                let prefix = text[..cut]
-                    .trim_end_matches(|c: char| c.is_whitespace() || c.is_ascii_punctuation());
-                let kept: Vec<_> = highlights
-                    .iter()
-                    .filter_map(|(range, highlight)| {
-                        let end = range.end.min(prefix.len());
-                        (range.start < end).then_some((range.start..end, *highlight))
-                    })
-                    .collect();
-                let mut runs = crate::text_runs::text_runs_for_highlights(prefix, &style, &kept);
-                runs.push(style.to_run(truncation_affix.len()));
-                text_system.shape_line(
-                    format!("{prefix}{truncation_affix}").into(),
-                    font_size,
-                    &runs,
-                )
-            }
+    let max_width = max_width.max(px(0.0));
+    let (truncated, runs) = match cut {
+        LineCut::Start | LineCut::End => gpui::TextLayout::truncate_line(
+            text.clone(),
+            font_size,
+            max_width,
+            truncation_affix,
+            &runs,
+            if cut == LineCut::Start {
+                TruncateFrom::Start
+            } else {
+                TruncateFrom::End
+            },
+            window,
+        ),
+        LineCut::RefLeaf => {
+            truncate_ref_leaf(text, font_size, max_width, truncation_affix, &runs, window)
         }
     };
+    let shaped = window.text_system().shape_line(truncated, font_size, &runs);
 
     HISTORY_TEXT_LAYOUT_CACHE.with(|cache| {
         cache.borrow_mut().put(key, shaped.clone());
@@ -466,22 +427,6 @@ fn truncate_ref_leaf<'runs>(
         window,
     );
     (leaf, std::borrow::Cow::Owned(leaf_runs.into_owned()))
-}
-
-/// Where to cut a highlighted line so its shaped width, with the affix,
-/// fits `max_width`; `None` when the whole line fits. `index_for_x` is the
-/// shaped line's: the glyph under `x`, whose start is at or before it.
-fn highlighted_cut(
-    width: Pixels,
-    max_width: Pixels,
-    affix_width: impl FnOnce() -> Pixels,
-    index_for_x: impl FnOnce(Pixels) -> Option<usize>,
-) -> Option<usize> {
-    if width <= max_width {
-        return None;
-    }
-    let room = (max_width - affix_width()).max(px(0.0));
-    Some(index_for_x(room).unwrap_or(0))
 }
 
 /// Ref identity is independent of lane/row selection and the menu-open state.
@@ -617,9 +562,6 @@ fn history_chip_visual(
     }
 }
 
-/// Paint an opaque disc above the lane strokes, with cached, cap-height centred
-/// initials. Case expansion can produce more than two glyphs (e.g. SSE); fit
-/// those glyphs instead of replacing the author's identity with an ellipsis.
 pub(super) fn paint_history_author_node(
     theme: AppTheme,
     bounds: Bounds<Pixels>,
@@ -658,73 +600,20 @@ pub(super) fn paint_history_author_node(
 fn paint_author_initials(
     bounds: Bounds<Pixels>,
     author: &HistoryAuthorVm,
-    mut font: Pixels,
+    font: Pixels,
     available: Pixels,
     foreground: gpui::Rgba,
     opacity: f32,
     window: &mut Window,
 ) {
-    let mut style = window.text_style();
-    style.font_weight = gpui::FontWeight::SEMIBOLD;
-    // Shape at full opacity: animation must not add a cache entry per frame.
-    let mut shaped = shape_truncated_line_cached(
-        window,
-        &style,
+    components::paint_author_initials(
+        &author.initials,
+        bounds,
         font,
-        author.initials.shared(),
-        author.initials.text_hash(),
-        font * 16.0,
-        gpui::rgba(0xffffffff),
-        None,
+        available,
+        with_alpha(foreground, opacity).into_color(),
+        window,
     );
-    // Keep glyph metrics stable while the dot expands beneath the text.
-    if shaped.width > available && shaped.width > px(0.0) {
-        font *= available / shaped.width;
-        shaped = shape_truncated_line_cached(
-            window,
-            &style,
-            font,
-            author.initials.shared(),
-            author.initials.text_hash(),
-            font * 16.0,
-            gpui::rgba(0xffffffff),
-            None,
-        );
-    }
-    let cap_height = shaped
-        .paint_fragments
-        .first()
-        .map(|run| window.text_system().cap_height(run.font_id, font))
-        .unwrap_or(font * 0.7);
-    // Glyph positions stay cached; color and opacity are paint-only state.
-    // These single-line initials have no decorations or inline elements.
-    let origin = point(
-        bounds.left() + (bounds.size.width - shaped.width).max(px(0.0)) * 0.5,
-        bounds.center().y + cap_height * 0.5,
-    );
-    let color = with_alpha(foreground, opacity).into_color();
-    for fragment in &shaped.paint_fragments {
-        for glyph in &*fragment.glyphs {
-            let position = origin + glyph.position;
-            let _ = if glyph.is_emoji {
-                window.paint_emoji_with_color(
-                    position,
-                    fragment.font_id,
-                    glyph.id,
-                    fragment.font_size,
-                    color,
-                )
-            } else {
-                window.paint_glyph(
-                    position,
-                    fragment.font_id,
-                    glyph.id,
-                    fragment.font_size,
-                    color,
-                )
-            };
-        }
-    }
 }
 
 /// Whether one rendered ref is the branch selected in the sidebar. Comparison
