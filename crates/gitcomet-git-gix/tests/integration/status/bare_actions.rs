@@ -5,8 +5,8 @@ use gitcomet_core::large_files::{AnnexAdjustMode, LargeFileCommand};
 use gitcomet_core::patch_action::{PatchOperation, SourceLineSelection};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
-    ComparisonOptions, GitHooks, GitRepository, PullMode, RebaseRange, ResetMode, Result,
-    WorktreeCheckout,
+    ComparisonOptions, GitHooks, GitRepository, MergeFastForward, PullMode, RebaseRange, ResetMode,
+    Result, WorktreeCheckout,
 };
 use std::collections::{BTreeMap, BTreeSet};
 use std::sync::Arc;
@@ -103,7 +103,7 @@ fn direct_worktree_mutations_and_reads_refuse_bare_without_changing_git_data() {
         gitcomet_core::services::PullFetchScope::UpstreamBranch
     ));
     reject!(repo.pull_branch_with_output("origin", "main"));
-    reject!(repo.merge_ref_with_output("HEAD"));
+    reject!(repo.merge_ref_with_output("HEAD", MergeFastForward::Allow));
     reject!(repo.squash_ref_with_output("HEAD"));
     reject!(repo.merge_abort_with_output());
     reject!(repo.rebase_with_output("HEAD"));

@@ -82,6 +82,7 @@ fn a_failed_rename_lookup_still_shows_the_changes_under_the_given_name() {
         },
         delete_branch_calls: None,
         cancel_delete_branch: None,
+        merge_ref_calls: None,
     });
 
     let message = show_file_changes_at_commit(repo, commit.clone());

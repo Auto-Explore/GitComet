@@ -684,6 +684,24 @@ mod tests {
     }
 
     #[test]
+    fn history_click_gestures_render_as_keycaps_on_both_platforms() {
+        for (is_macos, toggle) in [(true, "Cmd+Click"), (false, "Ctrl+Click")] {
+            let entries = catalog(is_macos, &[]);
+            let keys = |action: &str| {
+                entries
+                    .iter()
+                    .find(|entry| entry.category == "Commit history" && entry.action == action)
+                    .map(|entry| entry.keys.clone())
+            };
+            assert_eq!(keys("Add or remove a row"), Some(vec![toggle.to_owned()]));
+            assert_eq!(
+                keys("Select a range of commits"),
+                Some(vec!["Shift+Click".to_owned()])
+            );
+        }
+    }
+
+    #[test]
     fn reference_search_matches_actions_modifiers_and_contexts() {
         let entries = catalog(true, &[]);
         assert!(entries.iter().any(|entry| entry.matches("branch cmd")));

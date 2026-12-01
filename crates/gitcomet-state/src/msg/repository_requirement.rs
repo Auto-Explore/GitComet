@@ -72,6 +72,7 @@ impl Msg {
             | Self::StagePath { repo_id, .. }
             | Self::StagePaths { repo_id, .. }
             | Self::Stash { repo_id, .. }
+            | Self::ToggleHistoryWorkingTree { repo_id, .. }
             | Self::UnstageHunk { repo_id, .. }
             | Self::UnstagePath { repo_id, .. }
             | Self::UnstagePaths { repo_id, .. }

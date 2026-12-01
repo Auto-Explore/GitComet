@@ -11,6 +11,7 @@ use crate::view::caches::{
 };
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use gitcomet_state::history_filter::HistoryFilterMsg;
+use gitcomet_state::model::SelectedWorkingTree;
 use rustc_hash::FxHasher;
 use smallvec::SmallVec;
 use std::hash::{Hash, Hasher};
@@ -164,15 +165,6 @@ fn set_history_selected_list_index_cache(
     });
 }
 
-/// What the history selection currently rests on, for the list-index
-/// bookkeeping. The three states are mutually exclusive: a commit, a worktree
-/// row, or -- when neither -- the working-tree row.
-#[derive(Clone, Copy)]
-struct HistorySelectionRef<'a> {
-    commit: Option<&'a CommitId>,
-    worktree_selected: bool,
-}
-
 /// The row that should read as selected in the active workspace's history.
 ///
 /// An explicit selection wins while the user remains in the tab. With no
@@ -228,6 +220,7 @@ impl PendingHistoryMembers {
                         .filter_map(|row| projection.commit_id(row))
                         .collect(),
                 ),
+                working_tree: None,
                 anchor: anchor.clone(),
                 anchor_index: Some(*anchor_index),
                 anchor_log_rev: Some(*log_rev),
@@ -238,7 +231,6 @@ impl PendingHistoryMembers {
 
 pub(in crate::view) fn history_primary_selection(
     repo: &RepoState,
-    show_working_tree_summary_row: bool,
 ) -> Option<HistoryPrimarySelection> {
     if let Some(path) = &repo.history_state.worktree_selection {
         return Some(HistoryPrimarySelection::Worktree(path.clone()));
@@ -246,10 +238,10 @@ pub(in crate::view) fn history_primary_selection(
     if let Some(commit_id) = &repo.history_state.selected_commit {
         return Some(HistoryPrimarySelection::Commit(commit_id.clone()));
     }
-    if show_working_tree_summary_row {
-        return Some(HistoryPrimarySelection::WorkingTree);
+    match repo.shown_working_tree_selection() {
+        Some(SelectedWorkingTree::Own) => Some(HistoryPrimarySelection::WorkingTree),
+        None => repo.head_commit_id().map(HistoryPrimarySelection::Commit),
     }
-    repo.head_commit_id().map(HistoryPrimarySelection::Commit)
 }
 
 fn peek_history_selected_list_index(
@@ -259,21 +251,17 @@ fn peek_history_selected_list_index(
     stashes_rev: u64,
     history_scope: LogScope,
     plan: &HistoryListPlan,
-    selection: HistorySelectionRef<'_>,
+    selection: Option<&HistoryPrimarySelection>,
     visible_indices: &HistoryVisibleIndices,
     commits: &[Commit],
 ) -> Option<usize> {
-    // A selected worktree row also leaves the commit selection empty, but it is
-    // not the working-tree row -- claiming index 0 here would leave two rows
-    // looking selected and send the scroll bookkeeping to the wrong one. The
-    // worktree row's own index comes from `worktree_row_list_ix`.
-    if selection.worktree_selected {
-        return None;
-    }
-    let selected_commit = selection.commit;
-    if plan.show_working_tree_summary_row() && selected_commit.is_none() {
-        return Some(0);
-    }
+    let selected_commit = match selection? {
+        HistoryPrimarySelection::WorkingTree => {
+            return plan.show_working_tree_summary_row().then_some(0);
+        }
+        HistoryPrimarySelection::Worktree(_) => return None,
+        HistoryPrimarySelection::Commit(commit_id) => commit_id,
+    };
 
     if let Some(list_ix) = cache
         .filter(|entry| {
@@ -284,7 +272,7 @@ fn peek_history_selected_list_index(
                 stashes_rev,
                 history_scope,
                 plan,
-                selected_commit,
+                Some(selected_commit),
             )
         })
         .map(|entry| entry.list_ix)
@@ -292,7 +280,6 @@ fn peek_history_selected_list_index(
         return Some(list_ix);
     }
 
-    let selected_commit = selected_commit?;
     match visible_commit_match_for_reference(selected_commit, visible_indices, commits, plan) {
         HistoryCommitReferenceMatch::Unique { list_ix, .. } => Some(list_ix),
         HistoryCommitReferenceMatch::Ambiguous | HistoryCommitReferenceMatch::Missing => None,
@@ -408,7 +395,7 @@ fn resolve_history_selected_list_index(
     stashes_rev: u64,
     history_scope: LogScope,
     plan: &HistoryListPlan,
-    selection: HistorySelectionRef<'_>,
+    selection: Option<&HistoryPrimarySelection>,
     visible_indices: &HistoryVisibleIndices,
     commits: &[Commit],
 ) -> Option<usize> {
@@ -430,7 +417,11 @@ fn resolve_history_selected_list_index(
         stashes_rev,
         history_scope,
         plan,
-        selection.commit.cloned(),
+        match selection {
+            Some(HistoryPrimarySelection::Commit(commit_id)) => Some(commit_id.clone()),
+            Some(HistoryPrimarySelection::WorkingTree | HistoryPrimarySelection::Worktree(_))
+            | None => None,
+        },
         list_ix,
     );
     Some(list_ix)
@@ -1983,7 +1974,6 @@ impl HistoryView {
     /// is asked once per render rather than once per row.
     pub(in super::super) fn history_selected_lane(
         &mut self,
-        show_worktree_summary_row: bool,
     ) -> Option<crate::view::rows::history_graph_paint::SelectedLane> {
         if !self.history_highlight_commit_chain {
             return None;
@@ -1998,10 +1988,10 @@ impl HistoryView {
 
         let (repo_id, anchor) = {
             let repo = self.active_repo()?;
-            if repo.history_state.multi_selection.is_multi() {
+            if repo.history_state.multi_selection.row_count() > 1 {
                 return None;
             }
-            let anchor = match history_primary_selection(repo, show_worktree_summary_row)? {
+            let anchor = match history_primary_selection(repo)? {
                 // A selected worktree row highlights that worktree's branch,
                 // not the commit underneath it -- the two differ whenever the
                 // branch is behind and has been given a lane of its own.
@@ -2207,8 +2197,7 @@ impl HistoryView {
 
             let unstaged_counts = worktree.map_or((0, 0, 0), count_for);
             let staged_counts = staged.map_or((0, 0, 0), count_for);
-            let show_row = worktree.is_some_and(|entries| !entries.is_empty())
-                || staged.is_some_and(|entries| !entries.is_empty());
+            let show_row = repo.shows_uncommitted_changes_row();
             let counts = (
                 unstaged_counts.0 + staged_counts.0,
                 unstaged_counts.1 + staged_counts.1,

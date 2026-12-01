@@ -166,6 +166,67 @@ fn force_push_confirm_overwrites_only_the_remote_tip_it_showed(cx: &mut gpui::Te
 }
 
 #[gpui::test]
+fn merge_commit_confirm_runs_the_merge_mode_it_was_opened_for(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{CommitId, RepoSpec};
+    use gitcomet_state::model::{AppState, Loadable, RepoState};
+
+    for (fast_forward, flag) in [
+        (MergeFastForward::Allow, "--ff"),
+        (MergeFastForward::Never, "--no-ff"),
+    ] {
+        let repo_id = RepoId(1);
+        let temp = tempfile::tempdir().expect("test workdir");
+        let workdir = temp.path().to_path_buf();
+        let tracking = Arc::new(super::branch::TrackingRepo::new(workdir.clone()));
+        let commit_id = CommitId(Arc::from("4".repeat(40)));
+        let mut repo = RepoState::new_opening(repo_id, RepoSpec { workdir });
+        repo.open = Loadable::Ready(());
+        repo.head_branch = Loadable::Ready("main".to_string());
+        let state = Arc::new(AppState {
+            repos: vec![repo],
+            active_repo: Some(repo_id),
+            ..AppState::test_default()
+        });
+        let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+        let (view, cx) =
+            cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+        cx.update(|window, app| {
+            crate::app::bind_text_input_keys_for_test(app);
+            view.update(app, |this, cx| {
+                this.store.replace_snapshot_for_test(Arc::clone(&state));
+                crate::view::test_support::push_test_state(this, state, cx);
+            });
+            view.read(app)
+                .store
+                .insert_repo_for_test(repo_id, tracking.clone());
+            let _ = window.draw(app);
+        });
+        open_popover_and_draw(
+            &view,
+            PopoverKind::MergeCommitConfirm {
+                repo_id,
+                commit_id: commit_id.clone(),
+                fast_forward,
+            },
+            cx,
+        );
+        let center = cx
+            .debug_bounds("merge_commit_confirm")
+            .expect("expected the Merge button")
+            .center();
+        cx.simulate_mouse_move(center, None, gpui::Modifiers::default());
+        cx.simulate_mouse_down(center, gpui::MouseButton::Left, gpui::Modifiers::default());
+        cx.simulate_mouse_up(center, gpui::MouseButton::Left, gpui::Modifiers::default());
+        cx.run_until_parked();
+        super::branch::wait_until("the merge to run", || !tracking.actions().is_empty());
+        assert_eq!(
+            tracking.actions(),
+            [format!("merge:{}:{flag}", commit_id.as_ref())]
+        );
+    }
+}
+
+#[gpui::test]
 fn special_remote_banner_confirms_or_removes_a_remote_someone_else_configured(
     cx: &mut gpui::TestAppContext,
 ) {

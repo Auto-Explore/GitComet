@@ -266,7 +266,7 @@ fn provided_trait_methods_use_unsupported_fallback_behavior() {
     assert_unsupported(repo.unset_upstream_branch_with_output("main"));
     assert_unsupported(repo.delete_remote_branch_with_output("origin", "main"));
     assert_unsupported(repo.pull_branch_with_output("origin", "main"));
-    assert_unsupported(repo.merge_ref_with_output("origin/main"));
+    assert_unsupported(repo.merge_ref_with_output("origin/main", super::MergeFastForward::Allow));
     assert_unsupported(repo.squash_ref_with_output("origin/main"));
     assert_unsupported(repo.reset_with_output("HEAD~1", ResetMode::Mixed));
     assert_unsupported(repo.blame_file(path, None));

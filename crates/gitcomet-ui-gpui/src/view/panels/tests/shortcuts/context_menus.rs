@@ -1056,7 +1056,10 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
             },
         )
     });
-    assert_declared_shortcuts(&commit_model, &["C", "T", "D", "P", "R", "B", "I", "M"]);
+    assert_declared_shortcuts(
+        &commit_model,
+        &["C", "T", "D", "P", "R", "B", "I", "M", "N"],
+    );
     assert_shortcut_action!(
         commit_model,
         "Enter",
@@ -1114,16 +1117,22 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
         ContextMenuAction::LoadInteractiveRebaseSetup { repo_id: rid, base }
             if *rid == repo_id && base == commit_id.as_ref()
     );
-    assert_shortcut_action!(
-        commit_model,
-        "M",
-        ContextMenuAction::OpenPopover {
-            kind: PopoverKind::MergeCommitConfirm {
-                repo_id: rid,
-                commit_id: cid
-            }
-        } if *rid == repo_id && cid == &commit_id
-    );
+    for (shortcut, mode) in [
+        ("M", MergeFastForward::Allow),
+        ("N", MergeFastForward::Never),
+    ] {
+        assert_shortcut_action!(
+            commit_model,
+            shortcut,
+            ContextMenuAction::OpenPopover {
+                kind: PopoverKind::MergeCommitConfirm {
+                    repo_id: rid,
+                    commit_id: cid,
+                    fast_forward,
+                }
+            } if *rid == repo_id && cid == &commit_id && *fast_forward == mode
+        );
+    }
 
     let commit_file_model = cx.update(|_window, app| {
         context_menu_model_for(

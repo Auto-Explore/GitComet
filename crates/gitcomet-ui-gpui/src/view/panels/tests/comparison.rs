@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::test_support::{click_with, ctrl, shift};
 use gitcomet_core::domain::{Commit, CommitFileChange, CommitId, CommitParentIds, FileStatusKind};
 use gitcomet_state::model::{
     CommitMultiSelection, ComparisonSource, Loadable, RangeSelection, RepoId,
@@ -1164,23 +1165,6 @@ fn comparison_file_menu_offers_apply_change_only_between_commits(cx: &mut gpui::
     assert!(to_worktree.iter().any(|label| label == "Open file"));
 }
 
-fn click_with(
-    cx: &mut gpui::VisualTestContext,
-    selector: &'static str,
-    modifiers: gpui::Modifiers,
-) {
-    let center = cx
-        .debug_bounds(selector)
-        .unwrap_or_else(|| panic!("{selector} should render"))
-        .center();
-    cx.simulate_mouse_move(center, None, modifiers);
-    cx.simulate_mouse_down(center, gpui::MouseButton::Left, modifiers);
-    cx.simulate_mouse_up(center, gpui::MouseButton::Left, modifiers);
-    cx.update(|window, app| {
-        let _ = window.draw(app);
-    });
-}
-
 fn range_selection(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
@@ -1209,20 +1193,6 @@ fn previewed_diff(
             .active_repo()
             .and_then(|repo| repo.diff_state.diff_target.clone())
     })
-}
-
-fn ctrl() -> gpui::Modifiers {
-    gpui::Modifiers {
-        control: true,
-        ..Default::default()
-    }
-}
-
-fn shift() -> gpui::Modifiers {
-    gpui::Modifiers {
-        shift: true,
-        ..Default::default()
-    }
 }
 
 /// Ctrl/Cmd-click toggles rows into the selection and Shift-click spans

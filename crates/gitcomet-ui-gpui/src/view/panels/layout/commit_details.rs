@@ -40,7 +40,7 @@ impl DetailsPaneView {
                 (
                     repo.id,
                     repo.history_state.range_selection.is_some(),
-                    repo.history_state.multi_selection.commits.len(),
+                    repo.history_state.multi_selection.row_count(),
                 )
             });
         if let Some((repo_id, range, count)) = comparison {

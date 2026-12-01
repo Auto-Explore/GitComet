@@ -1,5 +1,6 @@
 use super::super::super::*;
 use crate::kit::interaction as controls;
+use gitcomet_state::model::{DefaultRowState, SelectedWorkingTree};
 use std::cell::RefCell;
 use std::rc::Rc;
 
@@ -453,7 +454,7 @@ impl HistoryView {
                     };
                     let page = Arc::clone(&cache.page);
                     (
-                        self.history_navigation_selection(repo, show_working_tree_summary_row),
+                        self.history_navigation_selection(repo),
                         page,
                         cache.base.request.log_source as u64,
                         cache.base.request.stashes_rev,
@@ -478,14 +479,6 @@ impl HistoryView {
 
         let list_len = plan.list_len(total_commits);
 
-        let selected_commit = match &primary_selection {
-            Some(super::HistoryPrimarySelection::Commit(commit_id)) => Some(commit_id),
-            Some(
-                super::HistoryPrimarySelection::WorkingTree
-                | super::HistoryPrimarySelection::Worktree(_),
-            )
-            | None => None,
-        };
         let selected_worktree = match &primary_selection {
             Some(super::HistoryPrimarySelection::Worktree(path)) => Some(path.clone()),
             Some(
@@ -502,10 +495,7 @@ impl HistoryView {
             stashes_rev,
             history_scope,
             &plan,
-            super::HistorySelectionRef {
-                commit: selected_commit,
-                worktree_selected: selected_worktree.is_some(),
-            },
+            primary_selection.as_ref(),
             &cache.base.visible_indices,
             &page.commits,
         );
@@ -739,13 +729,14 @@ impl HistoryView {
                 Some(commit_id.clone()),
             )
         } else {
-            let previous = if mode == CommitSelectMode::Single {
-                Default::default()
-            } else {
-                pending.map_or_else(
-                    || repo.history_state.multi_selection.clone(),
-                    |pending| pending.multi_selection.materialize(),
-                )
+            let previous = match mode {
+                CommitSelectMode::Single => Default::default(),
+                CommitSelectMode::Toggle => self.seeded_history_members(repo),
+                CommitSelectMode::Range | CommitSelectMode::PreserveIfSelected => pending
+                    .map_or_else(
+                        || repo.history_state.multi_selection.clone(),
+                        |pending| pending.multi_selection.materialize(),
+                    ),
             };
             let (multi, focus) = previous.select(
                 commit_id.clone(),
@@ -788,19 +779,84 @@ impl HistoryView {
         }
     }
 
+    pub(in crate::view) fn toggle_history_working_tree(
+        &mut self,
+        repo_id: RepoId,
+        tree: SelectedWorkingTree,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(repo) = self.active_repo().filter(|repo| repo.id == repo_id) else {
+            return;
+        };
+        let members = self
+            .seeded_history_members(repo)
+            .toggle_working_tree(tree.clone());
+        let focus = match self.pending_history_selections.back() {
+            Some(pending) => match &pending.selection {
+                super::HistoryPrimarySelection::Commit(commit_id) => Some(commit_id.clone()),
+                super::HistoryPrimarySelection::WorkingTree
+                | super::HistoryPrimarySelection::Worktree(_) => None,
+            },
+            None => repo.history_state.selected_commit.clone(),
+        }
+        .filter(|commit_id| members.contains(commit_id))
+        .or_else(|| members.commits.last().cloned());
+        let selection = focus
+            .map(super::HistoryPrimarySelection::Commit)
+            .unwrap_or(super::HistoryPrimarySelection::WorkingTree);
+        self.cancel_history_find_navigation();
+        let request_id = self.note_history_selection_with_members(
+            repo_id,
+            selection,
+            super::PendingHistoryMembers::Commits(members),
+        );
+        self.store.dispatch(Msg::ToggleHistoryWorkingTree {
+            request_id: Some(request_id),
+            repo_id,
+            tree,
+        });
+        cx.notify();
+    }
+
+    fn seeded_history_members(
+        &self,
+        repo: &RepoState,
+    ) -> gitcomet_state::model::CommitMultiSelection {
+        match self.pending_history_selections.back() {
+            Some(pending) => {
+                let members = pending.multi_selection.materialize();
+                let shown = members.shown_working_tree(DefaultRowState {
+                    other_row_selected: !matches!(
+                        pending.selection,
+                        super::HistoryPrimarySelection::WorkingTree
+                    ),
+                    uncommitted_row_listed: repo.shows_uncommitted_changes_row(),
+                });
+                members.seeded(shown)
+            }
+            None => repo
+                .history_state
+                .multi_selection
+                .clone()
+                .seeded(repo.shown_working_tree_selection()),
+        }
+    }
+
     pub(super) fn history_navigation_selection(
         &self,
         repo: &RepoState,
-        show_working_tree: bool,
     ) -> Option<super::HistoryPrimarySelection> {
         match self.pending_history_selections.back() {
             Some(pending) => match &pending.selection {
-                super::HistoryPrimarySelection::WorkingTree if !show_working_tree => repo
-                    .head_commit_id()
-                    .map(super::HistoryPrimarySelection::Commit),
+                super::HistoryPrimarySelection::WorkingTree
+                    if !repo.shows_uncommitted_changes_row() =>
+                {
+                    repo.head_commit_id()
+                        .map(super::HistoryPrimarySelection::Commit)
+                }
                 selection => Some(selection.clone()),
             },
-            None => super::history_primary_selection(repo, show_working_tree),
+            None => super::history_primary_selection(repo),
         }
     }
 

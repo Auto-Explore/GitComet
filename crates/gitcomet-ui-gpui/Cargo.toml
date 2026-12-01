@@ -87,6 +87,7 @@ metal = { workspace = true }
 [target.'cfg(target_os = "windows")'.dependencies]
 gpui_platform = { workspace = true, features = ["windows-wgpu"] }
 gpui_wgpu = { workspace = true }
+gpui_windows = { workspace = true }
 
 [dev-dependencies]
 gitcomet-diagrams = { workspace = true, features = ["test-support"] }
