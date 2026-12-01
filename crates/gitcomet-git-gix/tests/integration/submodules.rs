@@ -205,6 +205,38 @@ fn list_submodules_reports_missing_gitmodules_mapping() {
     assert!(summary.checkout_available);
 }
 
+/// A loaded submodule names the branch it has checked out, and loses it when
+/// detached; its `.gitmodules` URL is listed either way.
+#[test]
+fn list_submodules_names_the_checked_out_branch_and_url() {
+    let _guard = setup_submodule_test();
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let root = dir.path();
+    let sub_repo = root.join("sub");
+    let parent_repo = root.join("parent");
+    fs::create_dir_all(&sub_repo).expect("create sub repository directory");
+    fs::create_dir_all(&parent_repo).expect("create parent repository directory");
+    init_repo_with_seed(&sub_repo, "file.txt", "hello\n", "seed submodule");
+    init_repo_with_seed(&parent_repo, "seed.txt", "seed\n", "seed parent");
+    add_submodule_raw(&parent_repo, &sub_repo, Path::new("sm"), None);
+
+    let opened = GixBackend.open(&parent_repo).expect("open parent");
+    let list = || {
+        opened
+            .list_submodules(&gitcomet_core::services::CancellationToken::new())
+            .expect("list submodules")
+    };
+    let submodules = list();
+    assert_eq!(submodules.len(), 1);
+    assert_eq!(submodules[0].branch.as_deref(), Some("master"));
+    assert_eq!(submodules[0].url.as_deref(), sub_repo.to_str());
+
+    run_git(&parent_repo.join("sm"), &["checkout", "--detach"]);
+    let submodules = list();
+    assert_eq!(submodules[0].branch, None);
+    assert_eq!(submodules[0].url.as_deref(), sub_repo.to_str());
+}
+
 #[test]
 fn list_submodules_reports_not_initialized_and_head_mismatch() {
     let _guard = setup_submodule_test();

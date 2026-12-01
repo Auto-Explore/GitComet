@@ -140,7 +140,7 @@ impl MainPaneView {
                 Some(setup) => {
                     1u8.hash(&mut hasher);
                     setup.entries.len().hash(&mut hasher);
-                    for entry in &setup.entries {
+                    for entry in setup.entries.iter() {
                         entry.commit_id.hash(&mut hasher);
                         entry.summary.hash(&mut hasher);
                     }
@@ -244,15 +244,15 @@ impl MainPaneView {
                     .interactive_rebase_states
                     .get(&repo.id)
                     .is_none_or(|st| {
-                        st.mode != ICommitEditorMode::Rebase || st.original_entries != *entries
+                        st.mode != ICommitEditorMode::Rebase || st.original_entries != **entries
                     });
                 if replace {
                     self.interactive_rebase_states.insert(
                         repo.id,
                         IRebaseViewState {
                             mode: ICommitEditorMode::Rebase,
-                            entries: entries.clone(),
-                            original_entries: entries.clone(),
+                            entries: entries.to_vec(),
+                            original_entries: entries.to_vec(),
                             ..Default::default()
                         },
                     );
@@ -306,8 +306,8 @@ impl MainPaneView {
                         repo.id,
                         IRebaseViewState {
                             mode: ICommitEditorMode::CherryPick,
-                            entries: setup.entries.clone(),
-                            original_entries: setup.entries.clone(),
+                            entries: setup.entries.to_vec(),
+                            original_entries: setup.entries.to_vec(),
                             source_colors,
                             ..Default::default()
                         },
@@ -322,6 +322,29 @@ impl MainPaneView {
         repo_id: RepoId,
         commit_id: CommitId,
         fallback_scope: Option<LogScope>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.reveal_history_commit_inner(repo_id, commit_id, fallback_scope, None, cx);
+    }
+
+    /// Reveal a tag's commit; when no branch reaches it, say so.
+    pub(in crate::view) fn reveal_history_tag(
+        &mut self,
+        repo_id: RepoId,
+        commit_id: CommitId,
+        name: SharedString,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.reveal_history_commit_inner(repo_id, commit_id, None, Some(name), cx);
+    }
+
+    fn reveal_history_commit_inner(
+        &mut self,
+        repo_id: RepoId,
+        commit_id: CommitId,
+        fallback_scope: Option<LogScope>,
+        // The tag being revealed, which replaces `fallback_scope`.
+        tag: Option<SharedString>,
         cx: &mut gpui::Context<Self>,
     ) {
         if self.view_mode == GitCometViewMode::FocusedMergetool {
@@ -341,8 +364,9 @@ impl MainPaneView {
             repo_id,
             reference: commit_id.clone(),
         });
-        self.history_view.update(cx, |view, cx| {
-            view.request_reveal_commit(repo_id, commit_id, fallback_scope, cx);
+        self.history_view.update(cx, |view, cx| match tag {
+            Some(name) => view.request_reveal_tag(repo_id, commit_id, name, cx),
+            None => view.request_reveal_commit(repo_id, commit_id, fallback_scope, cx),
         });
         cx.notify();
     }

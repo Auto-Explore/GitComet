@@ -11,6 +11,7 @@ impl PopoverKind {
             | Self::CommitPrompt { repo_id }
             | Self::StashDropConfirm { repo_id, .. }
             | Self::StashPickerPrompt { repo_id, .. }
+            | Self::StashBranchPrompt { repo_id, .. }
             | Self::CherryPickCommitConfirm { repo_id, .. }
             | Self::InteractiveCherryPickConfirm { repo_id, .. }
             | Self::RevertCommitConfirm { repo_id, .. }
@@ -87,6 +88,8 @@ impl PopoverKind {
             | Self::RenameBranchPrompt { .. }
             | Self::FileHistoryFilePicker { .. }
             | Self::StashMenu { .. }
+            | Self::StashSectionMenu { .. }
+            | Self::TagSectionMenu { .. }
             | Self::CloneRepo
             | Self::SquashPrompt { .. }
             | Self::CreateTagPrompt { .. }
@@ -202,6 +205,7 @@ impl PopoverHost {
             | ContextMenuAction::CheckoutCommit { repo_id, .. }
             | ContextMenuAction::CherryPickCommit { repo_id, .. }
             | ContextMenuAction::RevertCommit { repo_id, .. }
+            | ContextMenuAction::EditCommitMessage { repo_id, .. }
             | ContextMenuAction::StageStatusFolder { repo_id, .. }
             | ContextMenuAction::ApplyFileChange { repo_id, .. }
             | ContextMenuAction::CheckoutBranch { repo_id, .. }
@@ -369,6 +373,8 @@ impl PopoverHost {
             | ContextMenuAction::FetchRemote { .. }
             | ContextMenuAction::PruneMergedBranches { .. }
             | ContextMenuAction::PruneLocalTags { .. }
+            | ContextMenuAction::FetchTags { .. }
+            | ContextMenuAction::LoadStashes { .. }
             | ContextMenuAction::LoadWorktrees { .. }
             | ContextMenuAction::PushWithTags { .. }
             | ContextMenuAction::Push { .. }

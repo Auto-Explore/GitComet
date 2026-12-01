@@ -57,9 +57,124 @@ pub fn dismiss_tooltips(cx: &mut App) {
     cx.set_global(TooltipDismissEpoch(next));
 }
 
+/// How a piece of tooltip text reads.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub enum TooltipTone {
+    /// The bubble's own text colour.
+    Normal,
+    /// Bold, for the thing the tooltip is about.
+    Title,
+    /// Quieter, for detail such as a path.
+    Muted,
+    /// A colour of its own, to make one fact stand out.
+    Color(gpui::Rgba),
+}
+
+/// One piece of a tooltip line.
+#[derive(Clone, Debug, PartialEq)]
+pub enum TooltipPiece {
+    Icon {
+        path: SharedString,
+        color: gpui::Rgba,
+    },
+    Text {
+        text: SharedString,
+        tone: TooltipTone,
+    },
+}
+
+/// A tooltip of several lines, each made of icons and styled text, such as a
+/// row's name in bold over its details in muted or status colours.
+#[derive(Clone, Debug, Default, PartialEq)]
+pub struct RichTooltip {
+    lines: Vec<Vec<TooltipPiece>>,
+}
+
+impl RichTooltip {
+    /// Starts a new line.
+    pub fn line(mut self) -> Self {
+        self.lines.push(Vec::new());
+        self
+    }
+
+    /// Adds an icon to the current line.
+    pub fn icon(self, path: impl Into<SharedString>, color: gpui::Rgba) -> Self {
+        self.piece(TooltipPiece::Icon {
+            path: path.into(),
+            color,
+        })
+    }
+
+    /// Adds text to the current line.
+    pub fn text(self, text: impl Into<SharedString>, tone: TooltipTone) -> Self {
+        self.piece(TooltipPiece::Text {
+            text: text.into(),
+            tone,
+        })
+    }
+
+    fn piece(mut self, piece: TooltipPiece) -> Self {
+        match self.lines.last_mut() {
+            Some(line) => line.push(piece),
+            None => self.lines.push(vec![piece]),
+        }
+        self
+    }
+
+    /// The text alone, a line per line, for tests and screen readers.
+    pub fn plain_text(&self) -> SharedString {
+        self.lines
+            .iter()
+            .map(|line| {
+                line.iter()
+                    .filter_map(|piece| match piece {
+                        TooltipPiece::Text { text, .. } => Some(text.as_ref()),
+                        TooltipPiece::Icon { .. } => None,
+                    })
+                    .collect::<String>()
+            })
+            .collect::<Vec<_>>()
+            .join("\n")
+            .into()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.lines.iter().all(Vec::is_empty)
+    }
+}
+
 pub trait GitCometTooltipExt: gpui::StatefulInteractiveElement + Sized {
     fn gitcomet_tooltip(self, theme: AppTheme, text: SharedString) -> Self {
         self.gitcomet_tooltip_keyed(theme, text, Vec::new())
+    }
+
+    /// A tooltip of styled lines; see [`RichTooltip`]. `build` runs only when
+    /// the tooltip opens, so a list of rows pays for the one being hovered,
+    /// and reads the state current at that moment. An empty result shows
+    /// nothing.
+    fn gitcomet_rich_tooltip(
+        self,
+        theme: AppTheme,
+        build: impl Fn(&mut App) -> RichTooltip + 'static,
+    ) -> Self {
+        self.tooltip(move |_window, cx| {
+            let tooltip = std::rc::Rc::new(build(cx));
+            let epoch = current_tooltip_dismiss_epoch(cx);
+            AnyView::from(cx.new(|cx| {
+                let epoch_observer = cx.observe_global::<TooltipDismissEpoch>(|_, cx| cx.notify());
+                let overlay_observer =
+                    cx.observe_global::<TooltipOverlaySuppression>(|_, cx| cx.notify());
+                TooltipBubbleView {
+                    theme,
+                    text: tooltip.plain_text(),
+                    rich: Some(tooltip.clone()),
+                    shortcuts: Vec::new().into(),
+                    epoch,
+                    _epoch_observer: epoch_observer,
+                    _overlay_observer: overlay_observer,
+                }
+            }))
+        })
     }
 
     /// A tooltip naming the control and its keyboard shortcuts, each drawn
@@ -81,6 +196,7 @@ pub trait GitCometTooltipExt: gpui::StatefulInteractiveElement + Sized {
                 TooltipBubbleView {
                     theme,
                     text: text.clone(),
+                    rich: None,
                     shortcuts: shortcuts.clone(),
                     epoch,
                     _epoch_observer: epoch_observer,
@@ -96,6 +212,8 @@ impl<T: gpui::StatefulInteractiveElement> GitCometTooltipExt for T {}
 struct TooltipBubbleView {
     theme: AppTheme,
     text: SharedString,
+    /// Drawn instead of `text` when set; `text` is then its plain form.
+    rich: Option<std::rc::Rc<RichTooltip>>,
     shortcuts: std::rc::Rc<[SharedString]>,
     /// Dismiss epoch at build time; a later epoch means a click happened
     /// while this bubble was up, so it must disappear.
@@ -130,6 +248,66 @@ impl Render for TooltipBubbleView {
         let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
         let max_width =
             (window.viewport_size().width - scaled_px(TOOLTIP_CURSOR_OFFSET_X_PX)).max(px(0.0));
+        let theme = self.theme;
+        if let Some(rich) = &self.rich {
+            if rich.is_empty() {
+                return div();
+            }
+            let icon_size = scaled_px(12.0);
+            let lines = rich.lines.iter().enumerate().map(|(ix, line)| {
+                div()
+                    .flex()
+                    .items_center()
+                    .gap(scaled_px(5.0))
+                    .min_w_0()
+                    // The title line stands a little apart from its details.
+                    .when(ix == 1, |line| line.mt(scaled_px(2.0)))
+                    .children(line.iter().map(|piece| {
+                        match piece {
+                            TooltipPiece::Icon { path, color } => {
+                                crate::icons::svg_icon(path.clone(), *color, icon_size)
+                                    .flex_none()
+                                    .into_any_element()
+                            }
+                            TooltipPiece::Text { text, tone } => {
+                                let base = div().min_w_0().child(text.clone());
+                                match tone {
+                                    TooltipTone::Normal => base,
+                                    TooltipTone::Title => base
+                                        .font_weight(gpui::FontWeight::SEMIBOLD)
+                                        .text_color(theme.colors.foreground.emphasis),
+                                    TooltipTone::Muted => {
+                                        base.text_color(theme.colors.foreground.secondary)
+                                    }
+                                    TooltipTone::Color(color) => base.text_color(*color),
+                                }
+                                .into_any_element()
+                            }
+                        }
+                    }))
+            });
+            return div()
+                .max_w(window.viewport_size().width)
+                .pl(scaled_px(TOOLTIP_CURSOR_OFFSET_X_PX))
+                .pt(scaled_px(TOOLTIP_CURSOR_OFFSET_Y_PX))
+                .child(
+                    div()
+                        .debug_selector(|| "tooltip_bubble".to_owned())
+                        .max_w(max_width)
+                        .px_2()
+                        .py(scaled_px(6.0))
+                        .bg(theme.colors.surface.raised)
+                        .border_1()
+                        .border_color(theme.colors.stroke.default)
+                        .rounded(px(theme.radii.popover))
+                        .text_size(theme.ui_text(12.0))
+                        .text_color(theme.colors.foreground.primary)
+                        .flex()
+                        .flex_col()
+                        .gap(scaled_px(3.0))
+                        .children(lines),
+                );
+        }
         div()
             .max_w(window.viewport_size().width)
             .pl(scaled_px(TOOLTIP_CURSOR_OFFSET_X_PX))

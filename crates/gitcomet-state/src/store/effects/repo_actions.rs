@@ -1116,6 +1116,32 @@ pub(super) fn schedule_drop_stash(
     );
 }
 
+pub(super) fn schedule_stash_branch(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    name: String,
+    index: usize,
+) {
+    let context = single_line_context(format!("{name} from stash@{{{index}}}"));
+    schedule_repo_action_with_hook(
+        executor,
+        repos,
+        msg_tx,
+        repo_id,
+        RepoActionKind::StashBranch,
+        context,
+        move |repo| repo.stash_branch(&name, index),
+        // Success drops the stash; a conflicted apply after the branch was
+        // made keeps it, so the list reloads either way.
+        |msg_tx, repo_id, _result| {
+            send_or_log(msg_tx, Msg::LoadStashes { repo_id });
+        },
+        repo_action_finished(RepoActionKind::StashBranch),
+    );
+}
+
 #[cfg(test)]
 mod delete_branches_tests {
     use super::delete_branches_failure_message;

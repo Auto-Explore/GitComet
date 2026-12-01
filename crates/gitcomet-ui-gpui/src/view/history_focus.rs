@@ -153,6 +153,8 @@ mod tests {
                 target: CommitId("a".repeat(40).into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             },
         ]));
         repo.tags = gitcomet_state::model::Loadable::Ready(std::sync::Arc::new(
@@ -160,6 +162,7 @@ mod tests {
                 .map(|name| gitcomet_core::domain::Tag {
                     name: name.to_string(),
                     target: CommitId("a".repeat(40).into()),
+                    created: None,
                 })
                 .to_vec(),
         ));

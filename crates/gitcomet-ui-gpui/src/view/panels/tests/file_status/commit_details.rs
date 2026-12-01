@@ -1304,10 +1304,11 @@ fn commit_card_sha_click_copies_the_full_sha_and_says_so(cx: &mut gpui::TestAppC
 fn commit_card_chevrons_open_the_commit_menu_for_their_sha(cx: &mut gpui::TestAppContext) {
     let (view, cx) =
         commit_card_fixture_with_parents(cx, &[CHIP_PARENT_SHA, CHIP_SECOND_PARENT_SHA]);
-    for (menu, sha) in [
-        ("commit_card_sha_menu", CHIP_COMMIT_SHA),
-        ("commit_card_parent_menu", CHIP_PARENT_SHA),
-        ("commit_card_parent_menu_2", CHIP_SECOND_PARENT_SHA),
+    // Only the shown commit's own menu offers editing its message.
+    for (menu, sha, edit_message) in [
+        ("commit_card_sha_menu", CHIP_COMMIT_SHA, true),
+        ("commit_card_parent_menu", CHIP_PARENT_SHA, false),
+        ("commit_card_parent_menu_2", CHIP_SECOND_PARENT_SHA, false),
     ] {
         let bounds = cx.debug_bounds(menu).expect(menu);
         simulate_counted_click(cx, bounds.center(), 1);
@@ -1319,6 +1320,7 @@ fn commit_card_chevrons_open_the_commit_menu_for_their_sha(cx: &mut gpui::TestAp
             Some(PopoverKind::CommitShaLinkMenu {
                 repo_id: gitcomet_state::model::RepoId(41),
                 commit_id: gitcomet_core::domain::CommitId(sha.into()),
+                edit_message,
             }),
             "{menu}"
         );
@@ -1887,6 +1889,13 @@ fn show_rewordable_commit(
     cx.run_until_parked();
 }
 
+/// Opens the message editor the way a user does: the commit card's menu,
+/// then "Edit commit message".
+fn open_commit_reword_from_menu(cx: &mut gpui::VisualTestContext) {
+    click_selector(cx, "commit_card_sha_menu");
+    click_selector(cx, "context_menu_edit_commit_message");
+}
+
 fn click_selector(cx: &mut gpui::VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
@@ -2061,6 +2070,8 @@ fn tracked_rewordable_repo(
             branch: "main".into(),
         }),
         divergence: Some(gitcomet_core::domain::UpstreamDivergence { ahead, behind: 2 }),
+        publication: Default::default(),
+        committed_at: None,
     }]));
     repo.prepare_commit_reword_position_for_test();
     repo
@@ -2120,7 +2131,7 @@ fn editing_a_commit_message_prefills_it_and_cancel_restores_the_view(
     );
     assert!(cx.debug_bounds("commit_reword_editor").is_none());
 
-    click_selector(cx, "commit_details_edit_message");
+    open_commit_reword_from_menu(cx);
     assert_eq!(reword_draft_text(cx, &view).as_deref(), Some(message));
     assert!(cx.debug_bounds("commit_reword_editor").is_some());
     assert!(cx.debug_bounds("commit_reword_update").is_some());
@@ -2154,7 +2165,7 @@ fn editing_a_commit_message_prefills_it_and_cancel_restores_the_view(
     );
 
     // Escape in the editor cancels too, and editing again starts over.
-    click_selector(cx, "commit_details_edit_message");
+    open_commit_reword_from_menu(cx);
     assert_eq!(reword_draft_text(cx, &view).as_deref(), Some(message));
     cx.simulate_keystrokes("escape");
     cx.update(|window, app| {
@@ -2163,7 +2174,7 @@ fn editing_a_commit_message_prefills_it_and_cancel_restores_the_view(
     assert_eq!(reword_draft_text(cx, &view), None);
 
     // Selecting another commit discards the draft.
-    click_selector(cx, "commit_details_edit_message");
+    open_commit_reword_from_menu(cx);
     assert!(reword_draft_text(cx, &view).is_some());
     show_rewordable_commit(
         cx,
@@ -2195,7 +2206,7 @@ fn updating_a_commit_message_dispatches_the_reword(cx: &mut gpui::TestAppContext
         app.clear_key_bindings();
         crate::app::bind_text_input_keys_for_test(app);
     });
-    click_selector(cx, "commit_details_edit_message");
+    open_commit_reword_from_menu(cx);
     assert!(
         cx.debug_bounds("commit_reword_published_warning").is_none(),
         "a commit without an upstream is not published"
@@ -2315,7 +2326,7 @@ fn updating_a_published_commit_asks_to_confirm_and_submits_once(cx: &mut gpui::T
         app.clear_key_bindings();
         crate::app::bind_text_input_keys_for_test(app);
     });
-    click_selector(cx, "commit_details_edit_message");
+    open_commit_reword_from_menu(cx);
     assert!(
         cx.debug_bounds("commit_reword_published_warning").is_some(),
         "editing a pushed commit warns about the force push"
@@ -2419,7 +2430,7 @@ fn a_submitted_message_edit_waits_for_its_retry_and_not_for_a_paused_rebase(
         &view,
         rewordable_repo(repo_id, REWORD_OLDER_SHA, "Older subject", false),
     );
-    click_selector(cx, "commit_details_edit_message");
+    open_commit_reword_from_menu(cx);
     let request_id = gitcomet_state::model::RewordRequestId::new();
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -2551,6 +2562,8 @@ fn commit_card_branch_badges_open_the_sidebar_branch_menu(cx: &mut gpui::TestApp
                 target: target.clone(),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             }]));
             repo.remote_branches =
                 Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
@@ -2561,6 +2574,7 @@ fn commit_card_branch_badges_open_the_sidebar_branch_menu(cx: &mut gpui::TestApp
             repo.tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
                 name: "v1.0".into(),
                 target: target.clone(),
+                created: None,
             }]));
             push_test_state(this, Arc::new(state), cx);
         });
@@ -2625,6 +2639,8 @@ fn commit_card_long_branch_badges_truncate_inside_the_card(cx: &mut gpui::TestAp
                 target: target.clone(),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             }]));
             repo.remote_branches =
                 Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
@@ -2692,6 +2708,8 @@ fn show_card_branches(
                         target: target.clone(),
                         upstream: None,
                         divergence: None,
+                        publication: Default::default(),
+                        committed_at: None,
                     })
                     .collect(),
             ));
@@ -2799,4 +2817,105 @@ fn commit_card_branch_badge_shows_its_whole_name_when_the_line_has_room(
         None,
         "the whole name is on screen, so there is nothing to tooltip"
     );
+}
+
+/// Lists the chip fixture's commit in the stash list at `index`, after
+/// `index` other stashes.
+fn list_chip_commit_as_stash(
+    view: &gpui::Entity<crate::view::GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    index: usize,
+) {
+    let repo_id = gitcomet_state::model::RepoId(41);
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            let mut state = (*this.state).clone();
+            let repo = state
+                .repos
+                .iter_mut()
+                .find(|repo| repo.id == repo_id)
+                .expect("fixture repo");
+            let mut stashes: Vec<_> = (0..index)
+                .map(|ix| gitcomet_core::domain::StashEntry {
+                    index: ix,
+                    id: gitcomet_core::domain::CommitId(format!("{ix:0>40}").into()),
+                    message: "On main: newer".into(),
+                    created_at: None,
+                })
+                .collect();
+            stashes.push(gitcomet_core::domain::StashEntry {
+                index,
+                id: gitcomet_core::domain::CommitId(CHIP_COMMIT_SHA.into()),
+                message: "On main: saved".into(),
+                created_at: None,
+            });
+            repo.stashes = Loadable::Ready(Arc::new(stashes));
+            repo.stashes_rev = repo.stashes_rev.wrapping_add(1);
+            push_test_state(this, Arc::new(state), cx);
+        });
+    });
+    draw_and_drain_test_window(cx);
+}
+
+fn close_details_tooltip(
+    view: &gpui::Entity<crate::view::GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+) -> Option<SharedString> {
+    let close = cx
+        .debug_bounds("commit_details_close")
+        .expect("expected the close button")
+        .center();
+    cx.simulate_mouse_move(close, None, gpui::Modifiers::default());
+    crate::view::test_support::wait_for_native_tooltip(cx);
+    let text = crate::view::test_support::tooltip_text(cx, view);
+    cx.simulate_mouse_move(
+        gpui::point(px(1.0), px(1.0)),
+        None,
+        gpui::Modifiers::default(),
+    );
+    text
+}
+
+/// A selected stash is titled as one and carries a Stash pill whose menu
+/// follows the stash as the list renumbers. A plain commit gets neither.
+#[gpui::test]
+fn a_selected_stash_reads_stash_details_with_its_pill(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = commit_card_chip_fixture(cx);
+    let repo_id = gitcomet_state::model::RepoId(41);
+    assert_eq!(
+        close_details_tooltip(&view, cx),
+        Some("Close commit details".into())
+    );
+    assert!(cx.debug_bounds("commit_card_ref_badge_Stash").is_none());
+    assert!(cx.debug_bounds("commit_card_stash_menu_0").is_none());
+
+    list_chip_commit_as_stash(&view, cx, 1);
+    assert_eq!(
+        close_details_tooltip(&view, cx),
+        Some("Close stash details".into())
+    );
+    assert!(cx.debug_bounds("commit_card_ref_badge_Stash").is_some());
+
+    let chevron = cx
+        .debug_bounds("commit_card_stash_menu_1")
+        .expect("expected the stash pill's chevron");
+    simulate_counted_click(cx, chevron.center(), 1);
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        cx.update(|_window, app| crate::view::test_support::popover_kind(view.read(app), app)),
+        Some(PopoverKind::StashMenu {
+            repo_id,
+            index: 1,
+            message: "On main: saved".into(),
+        })
+    );
+    cx.update(|_window, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| host.close_popover(cx));
+    });
+
+    // Popping the newer stash renumbers this one.
+    list_chip_commit_as_stash(&view, cx, 0);
+    assert!(cx.debug_bounds("commit_card_stash_menu_0").is_some());
+    assert!(cx.debug_bounds("commit_card_stash_menu_1").is_none());
 }

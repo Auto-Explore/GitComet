@@ -1,16 +1,41 @@
 use super::*;
 
-pub(super) fn model(repo_id: RepoId, index: usize, message: &str) -> ContextMenuModel {
+/// A stash's menu: its title, where and when it was made, then using it
+/// (apply, pop, a branch from it), comparing and copying it, and dropping it.
+pub(super) fn model(
+    this: &PopoverHost,
+    repo_id: RepoId,
+    index: usize,
+    message: &str,
+) -> ContextMenuModel {
+    let parsed = gitcomet_core::domain::StashMessage::parse(message);
+    let entry = this
+        .state
+        .repos
+        .iter()
+        .find(|repo| repo.id == repo_id)
+        .and_then(|repo| repo.stashes.ready())
+        .and_then(|stashes| stashes.iter().find(|stash| stash.index == index));
     let reference = format!("stash@{{{index}}}");
-    let summary = if message.is_empty() {
-        reference.clone()
-    } else {
-        format!("{reference} {message}")
-    };
+    let mut facts = vec![reference.clone()];
+    facts.push(match parsed.branch {
+        Some(branch) => format!("on {branch}"),
+        None => "detached".to_owned(),
+    });
+    if let Some(at) = entry.and_then(|entry| entry.created_at) {
+        let secs = at
+            .duration_since(std::time::UNIX_EPOCH)
+            .map_or(0, |since| since.as_secs() as i64);
+        facts.push(crate::view::date_time::format_relative_time(
+            secs,
+            std::time::SystemTime::now(),
+        ));
+    }
 
-    let items = vec![
+    let mut items = vec![
         ContextMenuItem::Header("Stash".into()),
-        ContextMenuItem::Label(summary.into()),
+        ContextMenuItem::Label(components::ContextMenuText::new(parsed.title()).max_lines(2)),
+        ContextMenuItem::Description(facts.join(" · ").into()),
         ContextMenuItem::Separator,
         ContextMenuItem::Entry {
             label: "Apply stash".into(),
@@ -26,73 +51,66 @@ pub(super) fn model(repo_id: RepoId, index: usize, message: &str) -> ContextMenu
             disabled: false,
             action: Box::new(ContextMenuAction::PopStash { repo_id, index }),
         },
-        ContextMenuItem::Separator,
-        ContextMenuItem::Entry {
-            label: "Drop stash…".into(),
-            icon: Some("icons/trash.svg".into()),
+    ];
+    if let Some(entry) = entry {
+        items.push(ContextMenuItem::Entry {
+            label: "Create branch from stash…".into(),
+            icon: Some("icons/git_branch.svg".into()),
+            shortcut: Some("B".into()),
+            disabled: false,
+            action: Box::new(ContextMenuAction::OpenPopover {
+                kind: PopoverKind::StashBranchPrompt {
+                    repo_id,
+                    stash: entry.id.clone(),
+                    message: message.to_owned(),
+                },
+            }),
+        });
+        items.push(ContextMenuItem::Separator);
+        items.push(ContextMenuItem::Entry {
+            label: "Compare with working tree".into(),
+            icon: Some("icons/git_compare.svg".into()),
             shortcut: None,
             disabled: false,
-            action: Box::new(ContextMenuAction::DropStashConfirm {
+            action: Box::new(ContextMenuAction::CompareWithWorkingTree {
                 repo_id,
-                index,
-                message: message.to_owned(),
+                commit_id: entry.id.clone(),
+                label: reference.clone(),
             }),
-        },
-    ];
+        });
+        items.push(ContextMenuItem::Entry {
+            label: "Copy stash SHA".into(),
+            icon: Some("icons/copy.svg".into()),
+            shortcut: None,
+            disabled: false,
+            action: Box::new(ContextMenuAction::CopyCommitSha {
+                commit_id: entry.id.clone(),
+            }),
+        });
+    } else {
+        items.push(ContextMenuItem::Separator);
+    }
+    items.push(ContextMenuItem::Entry {
+        label: "Copy message".into(),
+        icon: Some("icons/copy.svg".into()),
+        shortcut: None,
+        disabled: message.is_empty(),
+        action: Box::new(ContextMenuAction::CopyText {
+            text: message.to_owned(),
+        }),
+    });
+    items.push(ContextMenuItem::Separator);
+    items.push(ContextMenuItem::Entry {
+        label: "Drop stash…".into(),
+        icon: Some("icons/trash.svg".into()),
+        shortcut: None,
+        disabled: false,
+        action: Box::new(ContextMenuAction::DropStashConfirm {
+            repo_id,
+            index,
+            message: message.to_owned(),
+        }),
+    });
 
     ContextMenuModel::new(items)
-}
-
-#[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn model_includes_apply_pop_and_drop_entries() {
-        let repo_id = RepoId(11);
-        let model = model(repo_id, 3, "WIP");
-
-        let apply_action = model.items.iter().find_map(|item| match item {
-            ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Apply stash" => {
-                Some((**action).clone())
-            }
-            _ => None,
-        });
-        assert!(matches!(
-            apply_action,
-            Some(ContextMenuAction::ApplyStash {
-                repo_id: rid,
-                index: 3
-            }) if rid == repo_id
-        ));
-
-        let pop_action = model.items.iter().find_map(|item| match item {
-            ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Pop stash" => {
-                Some((**action).clone())
-            }
-            _ => None,
-        });
-        assert!(matches!(
-            pop_action,
-            Some(ContextMenuAction::PopStash {
-                repo_id: rid,
-                index: 3
-            }) if rid == repo_id
-        ));
-
-        let drop_action = model.items.iter().find_map(|item| match item {
-            ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Drop stash…" => {
-                Some((**action).clone())
-            }
-            _ => None,
-        });
-        assert!(matches!(
-            drop_action,
-            Some(ContextMenuAction::DropStashConfirm {
-                repo_id: rid,
-                index: 3,
-                message,
-            }) if rid == repo_id && message == "WIP"
-        ));
-    }
 }

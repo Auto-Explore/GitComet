@@ -1,9 +1,13 @@
 use crate::theme::{AppTheme, hsla_from_hue_fraction, with_alpha};
 use crate::ui_scale::UiScale;
 use gpui::prelude::*;
-use gpui::{Div, FontWeight, Pixels, Rgba, TextRun, div, px};
+use gpui::{
+    Bounds, Div, FontWeight, GlyphId, Hsla, Pixels, Rgba, ShapedLine, SharedString, Size,
+    TextStyle, Window, div, point, size,
+};
 use palette::IntoColor;
 use rustc_hash::FxHasher;
+use unicode_segmentation::UnicodeSegmentation as _;
 
 /// Deterministic identity color for an author name. Uses the same hue recipe
 /// as the history graph lanes (hash-driven hue, fixed saturation,
@@ -17,37 +21,43 @@ pub fn author_color(theme: AppTheme, name: &str) -> Rgba {
     hsla_from_hue_fraction(hue, 0.60, light, 1.0).into_color()
 }
 
-/// Up to two uppercase initials for an author display name: first letters of
-/// the first and last word, or the first two letters of a single word.
 pub fn author_initials(name: &str) -> String {
-    let word_initials: Vec<char> = name
-        .split_whitespace()
-        .filter_map(|word| word.chars().find(|c| c.is_alphanumeric()))
-        .collect();
-
-    match word_initials.as_slice() {
-        [] => "?".to_string(),
-        [_] => {
-            // A single usable word: take its first two letters.
-            let word = name
-                .split_whitespace()
-                .find(|word| word.chars().any(|c| c.is_alphanumeric()))
-                .unwrap_or("");
-            word.chars()
-                .filter(|c| c.is_alphanumeric())
-                .take(2)
-                .flat_map(char::to_uppercase)
-                .collect()
-        }
-        [first, .., last] => [*first, *last]
-            .into_iter()
-            .flat_map(char::to_uppercase)
-            .collect(),
+    let mut words = name.split_whitespace().filter_map(|word| {
+        let mut letters = word
+            .graphemes(true)
+            .filter(|grapheme| grapheme.chars().any(char::is_alphanumeric));
+        Some((letters.next()?, letters))
+    });
+    let Some((first, mut first_word)) = words.next() else {
+        return "?".to_owned();
+    };
+    let mut initials = first.to_uppercase();
+    if let Some(second) = words
+        .next_back()
+        .map(|(initial, _)| initial)
+        .or_else(|| first_word.next())
+    {
+        initials.push_str(&second.to_uppercase());
     }
+    initials
+}
+
+pub fn blame_word_initials(name: &str) -> String {
+    let mut initials = String::new();
+    for word in name.split_whitespace().take(2) {
+        if let Some(grapheme) = word.graphemes(true).next() {
+            initials.push_str(&grapheme.to_uppercase());
+        }
+    }
+    if initials.is_empty() {
+        initials.push('?');
+    }
+    initials
 }
 
 pub const AVATAR_DIAMETER_PX: f32 = 16.0;
 pub const AVATAR_FONT_PX: f32 = 7.5;
+const INITIALS_FONT_SIZE_STEPS_PER_PIXEL: f32 = 16.0;
 
 /// Y origin to hand `ShapedLine::paint` so capital-letter initials sit
 /// visually centered in a circle. gpui places the baseline at
@@ -66,10 +76,6 @@ pub fn initials_paint_origin_y(
     circle_top + diameter * 0.5 + cap_height * 0.5 - baseline_in_line
 }
 
-/// Tinted circle + initials, for retained-mode UIs (commit details, popovers).
-/// The initials are painted by hand with cap-height centering so they sit
-/// visually centered in the circle; the history table paints the same design
-/// directly on its row canvas.
 pub fn author_avatar(theme: AppTheme, scale: impl Into<UiScale>, name: &str) -> Div {
     author_avatar_sized(theme, scale.into().px(AVATAR_DIAMETER_PX), name)
 }
@@ -78,7 +84,7 @@ pub fn author_avatar(theme: AppTheme, scale: impl Into<UiScale>, name: &str) -> 
 pub fn author_avatar_sized(theme: AppTheme, diameter: Pixels, name: &str) -> Div {
     let color = author_color(theme, name);
     let font_size = diameter * (AVATAR_FONT_PX / AVATAR_DIAMETER_PX);
-    let initials: gpui::SharedString = author_initials(name).into();
+    let initials: SharedString = author_initials(name).into();
     div()
         .flex_none()
         .w(diameter)
@@ -88,51 +94,112 @@ pub fn author_avatar_sized(theme: AppTheme, diameter: Pixels, name: &str) -> Div
         .child(
             gpui::canvas(
                 |_bounds, _window, _cx| {},
-                move |bounds, (), window, cx| {
-                    let mut font = window.text_style().font();
-                    font.weight = FontWeight::SEMIBOLD;
-                    let run = TextRun {
-                        len: initials.len(),
-                        font,
-                        color: color.into_color(),
-                        background_color: None,
-                        underline: None,
-                        strikethrough: None,
-                        letter_spacing: None,
-                    };
-                    let shaped =
-                        window
-                            .text_system()
-                            .shape_line(initials.clone(), font_size, &[run]);
-                    let cap_height = shaped
-                        .paint_fragments
-                        .first()
-                        .map(|run| window.text_system().cap_height(run.font_id, font_size))
-                        .unwrap_or(font_size * 0.7);
-                    let line_height = bounds.size.height;
-                    let origin = gpui::point(
-                        bounds.left() + (bounds.size.width - shaped.width).max(px(0.0)) * 0.5,
-                        initials_paint_origin_y(
-                            bounds.top(),
-                            bounds.size.height,
-                            line_height,
-                            shaped.ascent,
-                            shaped.descent,
-                            cap_height,
-                        ),
+                move |bounds, (), window, _cx| {
+                    paint_author_initials(
+                        &initials,
+                        bounds,
+                        font_size,
+                        diameter,
+                        color.into_color(),
+                        window,
                     );
-                    let _ =
-                        shaped.paint(origin, line_height, gpui::TextAlign::Left, None, window, cx);
                 },
             )
             .size_full(),
         )
 }
 
+pub fn paint_author_initials(
+    initials: &SharedString,
+    bounds: Bounds<Pixels>,
+    font_size: Pixels,
+    diameter: Pixels,
+    color: Hsla,
+    window: &mut Window,
+) {
+    let mut style = window.text_style();
+    style.font_weight = FontWeight::SEMIBOLD;
+    let extent = diameter * std::f32::consts::FRAC_1_SQRT_2;
+    let shaped = fit_author_initials(initials, font_size, size(extent, extent), &style, window);
+    let baseline_offset = if shaped.text.is_ascii() {
+        shaped
+            .paint_fragments
+            .first()
+            .map_or(font_size * 0.7, |fragment| {
+                window
+                    .text_system()
+                    .cap_height(fragment.font_id, fragment.font_size)
+            })
+            * 0.5
+    } else {
+        (shaped.ascent - shaped.descent) * 0.5
+    };
+    let origin = point(
+        bounds.center().x - shaped.width * 0.5,
+        bounds.center().y + baseline_offset,
+    );
+    for fragment in &shaped.paint_fragments {
+        for glyph in &*fragment.glyphs {
+            let position = origin + glyph.position;
+            let _ = if glyph.is_emoji {
+                window.paint_emoji_with_color(
+                    position,
+                    fragment.font_id,
+                    glyph.id,
+                    fragment.font_size,
+                    color,
+                )
+            } else {
+                window.paint_glyph(
+                    position,
+                    fragment.font_id,
+                    glyph.id,
+                    fragment.font_size,
+                    color,
+                )
+            };
+        }
+    }
+}
+
+pub fn fit_author_initials(
+    initials: &SharedString,
+    font_size: Pixels,
+    limit: Size<Pixels>,
+    style: &TextStyle,
+    window: &Window,
+) -> ShapedLine {
+    let shape = |text: SharedString, size, style: &TextStyle| {
+        let run = style.to_run(text.len());
+        window.text_system().shape_line(text, size, &[run])
+    };
+    let mut style = style.clone();
+    let mut shaped = shape(initials.clone(), font_size, &style);
+    if shaped.paint_fragments.is_empty()
+        || shaped
+            .paint_fragments
+            .iter()
+            .flat_map(|run| run.glyphs.iter())
+            .any(|glyph| glyph.id == GlyphId(0))
+    {
+        style.font_family = crate::font_preferences::DEFAULT_UI_FONT_FAMILY.into();
+        shaped = shape("?".into(), font_size, &style);
+    }
+
+    let scale = (limit.width / shaped.width).min(limit.height / (shaped.ascent + shaped.descent));
+    if scale < 1.0 {
+        let steps = f32::from(font_size * scale) * INITIALS_FONT_SIZE_STEPS_PER_PIXEL;
+        let size = gpui::px(steps.floor() / INITIALS_FONT_SIZE_STEPS_PER_PIXEL);
+        shaped = shape(shaped.text, size, &style);
+    }
+    shaped
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use crate::theme::AppTheme;
+    use gpui::px;
     use palette::{Hsla, IntoColor};
 
     /// Distinct authors must land on distinct hues, not four shades of one.
@@ -178,6 +245,54 @@ mod tests {
     fn initials_from_single_word_take_two_chars() {
         assert_eq!(author_initials("dependabot[bot]"), "DE");
         assert_eq!(author_initials("x"), "X");
+    }
+
+    #[test]
+    fn initials_keep_combining_marks_and_uncased_scripts() {
+        assert_eq!(author_initials("E\u{301}lodie Martin"), "E\u{301}M");
+        assert_eq!(author_initials("مُحَمَّد بن يوسف"), "مُي");
+        assert_eq!(author_initials("山田太郎"), "山田");
+        assert_eq!(author_initials("张伟"), "张伟");
+        assert_eq!(author_initials("𝑷𝒉𝒊𝒍𝒐𝒄𝒂𝒍𝒚𝒔𝒕"), "𝑷𝒉");
+        assert_eq!(blame_word_initials("E\u{301}lodie de Martin"), "E\u{301}D");
+    }
+
+    #[gpui::test]
+    fn avatar_initials_fit_the_circle_and_use_a_readable_missing_font_marker(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        crate::test_support::use_real_text_backend_with_startup_font(cx);
+        cx.update(|app| crate::bundled_fonts::register_after_first_frame(app).unwrap());
+        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        cx.update(|window, app| {
+            let font = crate::font_preferences::current_ui_font(app);
+            let style = gpui::TextStyle {
+                font_family: font.family,
+                font_fallbacks: font.fallbacks,
+                font_weight: FontWeight::SEMIBOLD,
+                ..Default::default()
+            };
+            let name = "𝑷𝒉".into();
+            let limit = size(px(11.4), px(11.4));
+            let fitted = fit_author_initials(&name, px(18.0), limit, &style, window);
+            assert_eq!(fitted.text, name);
+            assert!(
+                fitted.width <= limit.width,
+                "{:?} exceeds {:?}",
+                fitted.width,
+                limit.width
+            );
+            assert!(
+                fitted.ascent + fitted.descent <= limit.height,
+                "{:?} exceeds {:?}",
+                fitted.ascent + fitted.descent,
+                limit.height
+            );
+            let missing =
+                fit_author_initials(&"\u{0378}\u{0379}".into(), px(7.5), limit, &style, window);
+            assert_eq!(missing.text.as_ref(), "?");
+            assert_ne!(missing.paint_fragments[0].glyphs[0].id, GlyphId(0));
+        });
     }
 
     #[test]

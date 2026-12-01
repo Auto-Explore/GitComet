@@ -92,6 +92,7 @@ pub enum RepoActionKind {
     ApplyStash,
     PopStash,
     DropStash,
+    StashBranch,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -139,7 +140,8 @@ impl RepoActionKind {
             | Self::Stash
             | Self::ApplyStash
             | Self::PopStash
-            | Self::DropStash => RepositoryRequirement::WorkingTree,
+            | Self::DropStash
+            | Self::StashBranch => RepositoryRequirement::WorkingTree,
         }
     }
 
@@ -164,7 +166,8 @@ impl RepoActionKind {
             | Self::DiscardWorktreeChangesPaths
             | Self::Stash
             | Self::ApplyStash
-            | Self::PopStash => true,
+            | Self::PopStash
+            | Self::StashBranch => true,
             Self::CreateBranch
             | Self::RenameBranch
             | Self::DeleteBranch
@@ -195,6 +198,7 @@ impl RepoActionKind {
             Self::ApplyStash => "Apply stash",
             Self::PopStash => "Pop stash",
             Self::DropStash => "Drop stash",
+            Self::StashBranch => "Create branch from stash",
         }
     }
 }
@@ -1387,6 +1391,13 @@ pub enum Msg {
     },
     DropStash {
         repo_id: RepoId,
+        index: usize,
+    },
+    /// `git stash branch`: branch `name` from where stash `index` was made,
+    /// with the stash applied there and dropped.
+    StashBranch {
+        repo_id: RepoId,
+        name: String,
         index: usize,
     },
     Internal(InternalMsg),

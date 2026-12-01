@@ -134,11 +134,13 @@ fn unsupported_repo_result<T>() -> Result<T> {
     )))
 }
 
+type MergeRefCalls = Arc<Mutex<Vec<(String, MergeFastForward)>>>;
+
 struct UnsupportedRepo {
     spec: RepoSpec,
     delete_branch_calls: Option<Arc<Mutex<Vec<String>>>>,
     cancel_delete_branch: Option<String>,
-    merge_ref_calls: Option<Arc<Mutex<Vec<(String, MergeFastForward)>>>>,
+    merge_ref_calls: Option<MergeRefCalls>,
 }
 
 impl GitRepository for UnsupportedRepo {

@@ -584,8 +584,8 @@ pub(super) fn open_interactive_cherry_pick_setup(
             .map(|entry| entry.commit_id.clone())
             .collect();
         repo_state.interactive_cherry_pick_setup = Some(InteractiveCherryPickSetup {
-            entries,
-            source_colors,
+            entries: Arc::new(entries),
+            source_colors: Arc::new(source_colors),
             full_messages: Loadable::Loading,
         });
         return vec![Effect::LoadInteractiveCherryPickMessages { repo_id, ids }];
@@ -1314,8 +1314,10 @@ pub(super) fn repo_command_finished(
     }
     // The loaded list stays until the reload lands. The sidebar lists these
     // tags, and a reset empties that section and loses its scroll position.
-    let reload_tags = refresh_tags
-        || (refresh_synced_tag_metadata && !matches!(repo_state.tags, Loadable::NotLoaded));
+    // A fetch that fails part-way, such as one rejecting a tag that differs
+    // locally, still stores the tags it could, so failure reloads them too.
+    let reload_tags =
+        refresh_tags || (fetch_like_command && !matches!(repo_state.tags, Loadable::NotLoaded));
     if reload_tags && repo_state.loads_in_flight.request(LoadKind::Tags) {
         extra_effects.push(Effect::References(ReferenceEffect::LoadTags { repo_id }));
     }

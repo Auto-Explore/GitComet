@@ -57,6 +57,8 @@ fn publish(
                 recorded_head: CommitId("a".into()),
                 checked_out_head: summary.checked_out_head.clone(),
                 status: SubmoduleStatus::HeadMismatch,
+                branch: None,
+                url: None,
             }]));
             repo.diff_state.diff_target = Some(DiffTarget::working_tree(
                 summary.path.clone(),

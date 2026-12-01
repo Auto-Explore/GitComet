@@ -18,6 +18,8 @@ fn worktree(path: &str, branch: Option<&str>) -> Worktree {
         ))),
         branch: branch.map(str::to_string),
         detached: branch.is_none(),
+        last_activity: None,
+        missing: false,
     }
 }
 
@@ -175,12 +177,16 @@ fn repo_with_default_branch(repo_id: RepoId) -> RepoState {
                 branch: "main".to_string(),
             }),
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
         gitcomet_core::domain::Branch {
             name: "feat/free".to_string(),
             target,
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
     ]));
     repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {

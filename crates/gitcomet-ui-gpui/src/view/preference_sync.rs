@@ -334,6 +334,8 @@ impl GitCometView {
                 pane.set_date_settings(format, timezone, show_timezone, cx)
             });
         }
+        self.sidebar_pane
+            .update(cx, |pane, cx| pane.set_timezone(timezone, cx));
         self.popover_host.update(cx, |host, cx| {
             host.set_date_time_format(format, cx);
             host.set_timezone(timezone, cx);

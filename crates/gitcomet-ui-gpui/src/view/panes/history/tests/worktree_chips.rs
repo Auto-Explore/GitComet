@@ -9,6 +9,8 @@ fn worktree(path: impl Into<PathBuf>, head: Option<&str>, branch: Option<&str>) 
         head: head.map(|head| CommitId(head.into())),
         branch: branch.map(str::to_owned),
         detached: false,
+        last_activity: None,
+        missing: false,
     }
 }
 

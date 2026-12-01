@@ -28,6 +28,8 @@ fn branch_worktree_badge_aligns_to_edge_and_branch_menu_opens_on_right_click(
                 target: CommitId("deadbeef".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             }]),
         },
     ));
@@ -40,6 +42,8 @@ fn branch_worktree_badge_aligns_to_edge_and_branch_menu_opens_on_right_click(
             head: None,
             branch: Some("feature/workspace".to_string()),
             detached: false,
+            last_activity: None,
+            missing: false,
         }],
     );
 
@@ -137,6 +141,8 @@ fn worktree_branch_badge_shows_full_tooltip_when_truncated(cx: &mut gpui::TestAp
             head: None,
             branch: Some(branch.clone()),
             detached: false,
+            last_activity: None,
+            missing: false,
         }],
     );
 
@@ -161,7 +167,7 @@ fn worktree_branch_badge_shows_full_tooltip_when_truncated(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
-fn worktree_branch_and_path_stay_within_one_sidebar_row(cx: &mut gpui::TestAppContext) {
+fn worktree_row_puts_name_and_branch_over_path_and_activity(cx: &mut gpui::TestAppContext) {
     // Measures Compact layout; a fresh session now defaults to Comfortable.
     cx.update(crate::appearance::pin_compact_for_test);
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
@@ -200,6 +206,8 @@ fn worktree_branch_and_path_stay_within_one_sidebar_row(cx: &mut gpui::TestAppCo
             head: None,
             branch: Some(branch.clone()),
             detached: false,
+            last_activity: Some(std::time::SystemTime::now()),
+            missing: false,
         }],
     );
 
@@ -230,19 +238,44 @@ fn worktree_branch_and_path_stay_within_one_sidebar_row(cx: &mut gpui::TestAppCo
         .debug_bounds(path_selector)
         .expect("expected worktree path label bounds");
 
+    // The name and its branch share the first line, above the detail line.
+    let detail_bounds = cx
+        .debug_bounds(debug_selector("worktree_detail", row_ix))
+        .expect("expected worktree detail line bounds");
     assert_eq!(
         path_bounds.center().y,
-        row_bounds.center().y,
-        "expected path label {path_bounds:?} to be centered in row {row_bounds:?}",
-    );
-    assert_eq!(
         branch_bounds.center().y,
-        row_bounds.center().y,
-        "expected branch badge {branch_bounds:?} to be centered in row {row_bounds:?}",
+        "expected path label {path_bounds:?} and branch badge {branch_bounds:?} on one line",
+    );
+    assert!(
+        row_bounds.top() <= branch_bounds.top()
+            && branch_bounds.bottom() <= detail_bounds.top()
+            && detail_bounds.bottom() <= row_bounds.bottom(),
+        "expected the name line above the detail line inside {row_bounds:?}: \
+         badge {branch_bounds:?}, detail {detail_bounds:?}",
     );
     assert!(
         path_bounds.right() <= branch_bounds.left(),
         "expected path label {path_bounds:?} to stay to the left of branch badge {branch_bounds:?}",
+    );
+    // The activity time ends the detail line; the icon centres on both lines.
+    let activity_bounds = cx
+        .debug_bounds(debug_selector("worktree_activity", row_ix))
+        .expect("expected worktree activity bounds");
+    let icon_bounds = cx
+        .debug_bounds(debug_selector("worktree_icon", row_ix))
+        .expect("expected worktree icon bounds");
+    assert!(
+        activity_bounds.size.width > px(0.0)
+            && activity_bounds.right() == detail_bounds.right()
+            && detail_bounds.top() <= activity_bounds.top()
+            && activity_bounds.bottom() <= detail_bounds.bottom(),
+        "expected activity {activity_bounds:?} at the end of detail line {detail_bounds:?}",
+    );
+    assert_eq!(
+        icon_bounds.center().y,
+        row_bounds.center().y,
+        "expected icon {icon_bounds:?} centred in row {row_bounds:?}",
     );
     assert!(
         branch_bounds.right() - branch_bounds.left() > px(104.0),
@@ -256,10 +289,20 @@ fn worktree_branch_and_path_stay_within_one_sidebar_row(cx: &mut gpui::TestAppCo
 
     cx.simulate_mouse_move(branch_label_bounds.center(), None, Modifiers::default());
     view::test_support::wait_for_native_tooltip(cx);
-    assert_eq!(
-        view::test_support::tooltip_text(cx, &view).map(|text| text.to_string()),
-        None,
+    // A truncated badge would show its full label alone; the row's own
+    // tooltip (name, path, branch) is what hovering an untruncated one shows.
+    let tooltip = view::test_support::tooltip_text(cx, &view).map(|text| text.to_string());
+    assert_ne!(
+        tooltip.as_deref(),
+        Some("feature/badge-expands"),
         "expected branch badge label to fit without truncation when the row has room"
+    );
+    assert!(
+        tooltip
+            .as_deref()
+            .is_some_and(|text| text.starts_with("agent4\n")
+                && text.lines().any(|line| line == "feature/badge-expands")),
+        "expected the worktree row's tooltip, got {tooltip:?}"
     );
 }
 
@@ -289,6 +332,8 @@ fn worktree_badge_appears_when_worktree_added_for_branch(cx: &mut gpui::TestAppC
                 target: CommitId("deadbeef".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             }]),
         },
     ));
@@ -301,6 +346,8 @@ fn worktree_badge_appears_when_worktree_added_for_branch(cx: &mut gpui::TestAppC
             head: None,
             branch: Some("feature/workspace".to_string()),
             detached: false,
+            last_activity: None,
+            missing: false,
         }],
     );
 
@@ -338,6 +385,8 @@ fn worktree_badge_disappears_when_worktree_removed(cx: &mut gpui::TestAppContext
                 target: CommitId("deadbeef".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             }]),
         },
     ));
@@ -350,6 +399,8 @@ fn worktree_badge_disappears_when_worktree_removed(cx: &mut gpui::TestAppContext
             head: None,
             branch: Some("feature/workspace".to_string()),
             detached: false,
+            last_activity: None,
+            missing: false,
         }],
     );
 
@@ -409,6 +460,8 @@ fn worktree_badge_disappears_when_worktree_detaches(cx: &mut gpui::TestAppContex
                 target: CommitId("deadbeef".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             }]),
         },
     ));
@@ -421,6 +474,8 @@ fn worktree_badge_disappears_when_worktree_detaches(cx: &mut gpui::TestAppContex
             head: None,
             branch: Some("feature/workspace".to_string()),
             detached: false,
+            last_activity: None,
+            missing: false,
         }],
     );
 
@@ -440,6 +495,8 @@ fn worktree_badge_disappears_when_worktree_detaches(cx: &mut gpui::TestAppContex
             head: None,
             branch: None,
             detached: true,
+            last_activity: None,
+            missing: false,
         }],
     );
 
@@ -491,12 +548,16 @@ fn worktree_badge_moves_when_worktree_branch_renames(cx: &mut gpui::TestAppConte
                     target: CommitId("deadbeef".into()),
                     upstream: None,
                     divergence: None,
+                    publication: Default::default(),
+                    committed_at: None,
                 },
                 Branch {
                     name: "feature/new".to_string(),
                     target: CommitId("deadbeef".into()),
                     upstream: None,
                     divergence: None,
+                    publication: Default::default(),
+                    committed_at: None,
                 },
             ]),
         },
@@ -510,6 +571,8 @@ fn worktree_badge_moves_when_worktree_branch_renames(cx: &mut gpui::TestAppConte
             head: None,
             branch: Some("feature/old".to_string()),
             detached: false,
+            last_activity: None,
+            missing: false,
         }],
     );
 
@@ -529,6 +592,8 @@ fn worktree_badge_moves_when_worktree_branch_renames(cx: &mut gpui::TestAppConte
             head: None,
             branch: Some("feature/new".to_string()),
             detached: false,
+            last_activity: None,
+            missing: false,
         }],
     );
 
@@ -580,6 +645,8 @@ fn worktree_branch_badge_hidden_for_detached_worktree_item(cx: &mut gpui::TestAp
             head: None,
             branch: None,
             detached: true,
+            last_activity: None,
+            missing: false,
         }],
     );
 
@@ -625,6 +692,8 @@ fn worktree_badge_survives_reload_repo_and_manual_worktree_resupply(cx: &mut gpu
                 target: CommitId("deadbeef".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             }]),
         },
     ));
@@ -637,6 +706,8 @@ fn worktree_badge_survives_reload_repo_and_manual_worktree_resupply(cx: &mut gpu
             head: None,
             branch: Some("feature/workspace".to_string()),
             detached: false,
+            last_activity: None,
+            missing: false,
         }],
     );
 
@@ -671,6 +742,8 @@ fn worktree_badge_survives_reload_repo_and_manual_worktree_resupply(cx: &mut gpu
                 target: CommitId("deadbeef".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             }]),
         },
     ));
@@ -683,6 +756,8 @@ fn worktree_badge_survives_reload_repo_and_manual_worktree_resupply(cx: &mut gpu
             head: None,
             branch: Some("feature/workspace".to_string()),
             detached: false,
+            last_activity: None,
+            missing: false,
         }],
     );
 
@@ -720,6 +795,8 @@ fn worktree_badge_reappears_after_sidebar_data_request_cycle(cx: &mut gpui::Test
                 target: CommitId("deadbeef".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             }]),
         },
     ));
@@ -732,6 +809,8 @@ fn worktree_badge_reappears_after_sidebar_data_request_cycle(cx: &mut gpui::Test
             head: None,
             branch: Some("feature/workspace".to_string()),
             detached: false,
+            last_activity: None,
+            missing: false,
         }],
     );
 

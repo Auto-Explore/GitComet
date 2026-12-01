@@ -488,18 +488,23 @@ impl Render for HistoryRefsHoverHost {
             let pinned = self.pinned_item_ix == Some(ix);
             let icon = Self::item_icon(item);
             let icon_color = Self::item_icon_color(theme, &item.kind);
+            let row_height = ui_scale.row_height(
+                HISTORY_REFS_HOVER_ROW_HEIGHT_PX,
+                HISTORY_REFS_HOVER_ROW_COMFORTABLE_HEIGHT_PX,
+            );
+            let status = item.status.clone();
             div()
                 .id(("history_refs_hover_item", ix))
                 .debug_selector(|| Self::item_debug_selector(item))
-                .h(ui_scale.row_height(
-                    HISTORY_REFS_HOVER_ROW_HEIGHT_PX,
-                    HISTORY_REFS_HOVER_ROW_COMFORTABLE_HEIGHT_PX,
-                ))
+                .when(status.is_none(), |row| row.h(row_height).items_center())
+                // The status wraps under the name, so the row grows to fit it.
+                .when(status.is_some(), |row| {
+                    row.min_h(row_height).py_1().items_start()
+                })
                 .w_full()
                 .min_w(px(0.0))
                 .px_2()
                 .flex()
-                .items_center()
                 .gap_1()
                 .text_size(theme.ui_text(12.0))
                 .line_height(ui_scale.px(16.0))
@@ -510,14 +515,32 @@ impl Render for HistoryRefsHoverHost {
                     controls::InteractionState::default()
                         .selected(pinned, theme.colors.interaction.selected_background),
                 )
-                .child(svg_icon(icon, icon_color, ui_scale.px(12.0)))
+                // One line tall, so the icon sits on the name, not between two lines.
+                .child(
+                    div()
+                        .h(ui_scale.px(16.0))
+                        .flex()
+                        .items_center()
+                        .child(svg_icon(icon, icon_color, ui_scale.px(12.0))),
+                )
                 .child(
                     div()
                         .flex_1()
                         .min_w(px(0.0))
-                        .overflow_hidden()
-                        .whitespace_nowrap()
-                        .child(label),
+                        .flex()
+                        .flex_col()
+                        .child(
+                            div()
+                                .min_w(px(0.0))
+                                .overflow_hidden()
+                                .whitespace_nowrap()
+                                .child(label),
+                        )
+                        .children(status.map(|status| {
+                            div()
+                                .text_color(theme.colors.foreground.secondary)
+                                .child(status)
+                        })),
                 )
                 .gitcomet_tooltip(theme, tooltip)
                 // `on_click`/`on_aux_click` rather than raw mouse-up: the panel

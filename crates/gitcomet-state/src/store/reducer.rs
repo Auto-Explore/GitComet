@@ -2243,6 +2243,23 @@ fn reduce_inner(
             begin_local_action(state, repo_id);
             vec![Effect::DropStash { repo_id, index }]
         }
+        Msg::StashBranch {
+            repo_id,
+            name,
+            index,
+        } => {
+            // The branch is checked out before the stash is applied, so HEAD
+            // moves even when the apply then fails.
+            if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
+                repo_state.set_detached_head_commit(None);
+            }
+            begin_head_changing_local_action(state, repo_id);
+            vec![Effect::StashBranch {
+                repo_id,
+                name,
+                index,
+            }]
+        }
         Msg::IndexedHistory(event) => indexed_history::reduce(state, event),
         Msg::DiffSession(event) => diff_session::reduce(inputs, repos, state, event),
         Msg::HistoryAuthors(event) => history_authors::reduce(state, event),

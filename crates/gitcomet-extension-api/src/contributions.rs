@@ -355,27 +355,6 @@ pub type DetailsTabDescriptor = PanelTabDescriptor;
 /// A panel tab placed in the sidebar.
 pub type SidebarTabDescriptor = PanelTabDescriptor;
 
-/// A section below the sidebar's own, for the active repository. Built once
-/// per repository in a window and kept while it stays open there.
-#[derive(Clone)]
-#[non_exhaustive]
-pub struct SidebarSectionDescriptor {
-    pub title: SharedString,
-    pub build: ViewBuilder<RepositoryViewContext>,
-}
-
-impl SidebarSectionDescriptor {
-    pub fn new(
-        title: impl Into<SharedString>,
-        build: impl Fn(RepositoryViewContext, &mut Window, &mut App) -> AnyView + 'static,
-    ) -> Self {
-        Self {
-            title: title.into(),
-            build: Rc::new(build),
-        }
-    }
-}
-
 /// An item in the window's chrome, built once per window. Defaults to the
 /// status bar; [`Self::with_location`] can place it in the action bar.
 #[derive(Clone)]

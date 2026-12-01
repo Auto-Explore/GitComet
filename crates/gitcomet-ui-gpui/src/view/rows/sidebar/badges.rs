@@ -113,6 +113,31 @@ pub(super) fn worktree_badge_colors(
     }
 }
 
+/// The solid surface every branch chip and badge sits on, log and sidebar alike.
+pub(in crate::view) fn chip_surface(theme: AppTheme) -> gpui::Rgba {
+    worktree_badge_palette(theme).active_bg
+}
+
+/// Worktree chip colours in a branch's lane, as the log draws them; `neutral`
+/// when the log has no lane for it.
+pub(super) fn lane_badge_colors(
+    theme: AppTheme,
+    neutral: WorktreeBadgeColors,
+    lane: Option<(gpui::Rgba, crate::view::lane_colors::LaneTone)>,
+) -> WorktreeBadgeColors {
+    let Some((lane, tone)) = lane else {
+        return neutral;
+    };
+    let chip = crate::view::lane_colors::LaneChipColors::new(lane);
+    WorktreeBadgeColors {
+        bg: chip_surface(theme),
+        border: chip.border,
+        hover_border: chip.strong_border,
+        icon: chip.icon,
+        text: crate::view::lane_colors::label_rgba(theme, neutral.text, tone),
+    }
+}
+
 /// A configured upstream is the active remote relationship, so its status chip
 /// uses the same colors as a worktree badge whose workspace is open.
 pub(super) fn upstream_badge_colors(palette: WorktreeBadgePalette) -> WorktreeBadgeColors {
@@ -191,11 +216,45 @@ pub(in crate::view) fn worktree_origin_chip(
     max_width: Pixels,
     pad_x: Pixels,
 ) -> gpui::Stateful<gpui::Div> {
-    let palette = worktree_badge_palette(theme);
+    worktree_origin_chip_with_lane(id, theme, label, icon_size, height, max_width, pad_x, None)
+}
+
+/// A worktree chip drawn like the log's branch chips: the solid chip surface,
+/// lane border and icon, and the label in the row's commit-message colour.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::view) struct LaneChipStyle {
+    pub(in crate::view) lane: gpui::Rgba,
+    pub(in crate::view) label: gpui::Rgba,
+    pub(in crate::view) text_size: gpui::Rems,
+}
+
+#[allow(clippy::too_many_arguments)]
+pub(in crate::view) fn worktree_origin_chip_with_lane(
+    id: impl Into<gpui::ElementId>,
+    theme: AppTheme,
+    label: SharedString,
+    icon_size: Pixels,
+    height: Pixels,
+    max_width: Pixels,
+    pad_x: Pixels,
+    lane: Option<LaneChipStyle>,
+) -> gpui::Stateful<gpui::Div> {
+    let mut palette = worktree_badge_palette(theme);
+    let mut text_size = theme.ui_text(12.0);
+    if let Some(style) = lane {
+        let chip = crate::view::lane_colors::LaneChipColors::new(style.lane);
+        palette.bg = chip_surface(theme);
+        palette.border = chip.border;
+        palette.hover_border = chip.strong_border;
+        palette.icon = chip.icon;
+        palette.text = style.label;
+        palette.hover_text = style.label;
+        text_size = style.text_size;
+    }
     div()
         .id(id)
         .control_interaction(
-            worktree_badge_interaction(theme),
+            worktree_badge_interaction_for_palette(theme, palette),
             controls::InteractionState::default(),
         )
         .flex()
@@ -213,7 +272,7 @@ pub(in crate::view) fn worktree_origin_chip(
         .child(
             div()
                 .min_w(px(0.0))
-                .text_size(theme.ui_text(12.0))
+                .text_size(text_size)
                 .text_color(palette.text)
                 .line_clamp(1)
                 .whitespace_nowrap()
@@ -223,7 +282,13 @@ pub(in crate::view) fn worktree_origin_chip(
 }
 
 pub(in crate::view) fn worktree_badge_interaction(theme: AppTheme) -> controls::InteractionStyle {
-    let palette = worktree_badge_palette(theme);
+    worktree_badge_interaction_for_palette(theme, worktree_badge_palette(theme))
+}
+
+fn worktree_badge_interaction_for_palette(
+    theme: AppTheme,
+    palette: WorktreeBadgePalette,
+) -> controls::InteractionStyle {
     controls::InteractionStyle::accent(theme)
         .hover(
             gpui::StyleRefinement::default()

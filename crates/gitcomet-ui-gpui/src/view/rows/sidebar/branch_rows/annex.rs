@@ -32,14 +32,16 @@ impl SidebarPaneView {
             .relative()
             .h(ctx.row_height())
             .w_full()
-            .pl(ctx.indent_px(0))
+            .pl(ctx.header_indent_px())
             .pr(ctx.trailing_pad())
             .flex()
             .items_center()
-            .gap(ctx.px(BRANCH_TREE_GAP_PX))
+            .gap(ctx.gap())
             .interactive_row(row_style, row_state)
-            .child(ctx.tree_toggle_slot(is_collapsed_popover.then_some(collapsed)))
-            .child(ctx.tree_icon_slot("icons/disk.svg", ctx.icon_primary, 14.0))
+            .when(is_collapsed_popover, |row| {
+                row.child(ctx.tree_toggle_slot(Some(collapsed)))
+            })
+            .child(ctx.tree_icon_slot("icons/disk.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX))
             .child(
                 div()
                     .flex_1()
@@ -182,20 +184,23 @@ impl SidebarPaneView {
             ctx.icon_primary
         };
         let uuid_for_menu = uuid.to_string();
-        div()
+        let menu_key = gitcomet_extension_api::BuiltinRowKey::Annex(uuid.to_string());
+        let patch = ctx.patch_for(gitcomet_extension_api::BuiltinRowKey::Annex(
+            uuid.to_string(),
+        ));
+        let row = div()
             .id(("annex_repository", ix))
             .debug_selector(move || format!("annex_repository_{ix}"))
             .relative()
-            .h(ctx.row_height())
+            .h(ctx.item_height(patch))
             .w_full()
             .flex()
             .items_center()
-            .gap(ctx.px(BRANCH_TREE_GAP_PX))
-            .pl(ctx.indent_px(0))
+            .gap(ctx.gap())
+            .pl(ctx.leaf_indent_px())
             .pr(ctx.trailing_pad())
             .interactive_row(row_style, row_state)
-            .child(ctx.tree_toggle_slot(None))
-            .child(ctx.tree_icon_slot(icon, icon_color, 14.0))
+            .child(ctx.tree_icon_slot(icon, icon_color, BRANCH_TREE_ICON_PX))
             .child(
                 div()
                     .flex_1()
@@ -232,13 +237,19 @@ impl SidebarPaneView {
                                 uuid: uuid_for_menu.clone(),
                             },
                         )
-                        .invoked_by(context_menu_invoker.clone()),
+                        .invoked_by(context_menu_invoker.clone())
+                        .with_extension_items(this.extension_row_menu(menu_key.clone(), cx)),
                         e.position,
                         window,
                         cx,
                     );
                 }),
-            )
+            );
+        let row = row.when_some(
+            ctx.with_extension_tooltip(None, patch.and_then(|patch| patch.tooltip.as_ref())),
+            |row, tooltip| row.gitcomet_tooltip(theme, tooltip),
+        );
+        ctx.decorate_item_row(row, patch, format!("annex_detail_{ix}"))
             .into_any_element()
     }
 }

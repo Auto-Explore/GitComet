@@ -31,7 +31,7 @@ const REMOTE_HEADER_GROUP_PREFIX: &str = "group:remote-header:";
 const LOCAL_GROUP_PREFIX: &str = "group:local:";
 const REMOTE_GROUP_PREFIX: &str = "group:remote:";
 
-/// A section that has nothing to list yet and offers a quick action instead.
+/// A section that has nothing to list yet, and what its card says instead.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum EmptySection {
     Branches,
@@ -41,9 +41,26 @@ pub(super) enum EmptySection {
     Stashes,
 }
 
-/// Rows an empty-section card spans; the list is uniform, so the card is
-/// drawn as one slice per row.
-pub(super) const EMPTY_CARD_ROWS: u8 = 3;
+impl EmptySection {
+    /// Whether the card ends in a quick action. Stashing is offered from the
+    /// header's menu and the toolbar, so its card only explains.
+    pub(super) fn has_action(self) -> bool {
+        !matches!(self, Self::Stashes)
+    }
+}
+
+/// How tall the sidebar list draws a row; the list turns it into pixels.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum RowHeight {
+    /// One line. Only these rows may stick: the sticky layout stacks lines.
+    Line,
+    /// A line plus a smaller detail line under it.
+    TwoLine,
+    /// An empty section's card: a title, a pitch and an action.
+    Card,
+    /// An empty section's card without an action: a title and a pitch.
+    ShortCard,
+}
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum BranchSection {
@@ -271,9 +288,27 @@ pub(super) enum BranchSidebarRow {
     },
     ContributionItem {
         section: usize,
+        /// The section's group the row is in, if any.
+        group: Option<usize>,
         row: usize,
         label: SharedString,
+        /// The label and the row's other text, which search matches.
+        search_text: SharedString,
         key: SharedString,
+        two_line: bool,
+    },
+    /// A contributed section's collapsible line over some of its rows.
+    ContributionGroup {
+        section: usize,
+        group: usize,
+        label: SharedString,
+        collapsed: bool,
+        collapse_key: SharedString,
+    },
+    /// What an empty contributed section says instead of rows.
+    ContributionCaption {
+        section: usize,
+        text: SharedString,
     },
     SectionHeader {
         section: BranchSection,
@@ -282,10 +317,10 @@ pub(super) enum BranchSidebarRow {
         collapse_key: SharedString,
     },
     SectionSpacer,
-    /// One row-high slice of an empty section's card.
+    /// An empty section's card, [`RowHeight::Card`] tall, or
+    /// [`RowHeight::ShortCard`] when it has no action.
     EmptyCard {
         section: EmptySection,
-        part: u8,
     },
     Placeholder {
         section: BranchSection,
@@ -321,6 +356,8 @@ pub(super) enum BranchSidebarRow {
         muted: bool,
         divergence_ahead: Option<NonZeroU32>,
         divergence_behind: Option<NonZeroU32>,
+        /// Whether the branch tracks an upstream, and whether that is gone.
+        upstream: SidebarUpstream,
         is_head: bool,
         is_upstream: bool,
     },
@@ -352,6 +389,8 @@ pub(super) enum BranchSidebarRow {
         status: SubmoduleStatus,
         recorded_head: CommitId,
         checked_out_head: Option<CommitId>,
+        /// The branch it has checked out; `None` when detached or not loaded.
+        branch: Option<SharedString>,
     },
     /// git-annex: the repositories and special remotes content can live in.
     AnnexHeader {
@@ -386,8 +425,12 @@ pub(super) enum BranchSidebarRow {
     StashItem {
         id: CommitId,
         index: usize,
+        /// The stash's whole message, for its menu and search.
         message: SharedString,
-        tooltip: SharedString,
+        /// The message's one-line name, without git's "On main:" prefix.
+        title: SharedString,
+        /// The branch the stash was made on; `None` on a detached HEAD.
+        branch: Option<SharedString>,
         created_at: Option<std::time::SystemTime>,
     },
     TagsHeader {
@@ -401,12 +444,27 @@ pub(super) enum BranchSidebarRow {
     TagItem {
         name: SharedString,
         target: CommitId,
+        created: Option<std::time::SystemTime>,
     },
+}
+
+impl BranchSidebarRow {
+    pub(super) fn height(&self) -> RowHeight {
+        match self {
+            Self::EmptyCard { section } if section.has_action() => RowHeight::Card,
+            Self::EmptyCard { .. } => RowHeight::ShortCard,
+            Self::WorktreeItem { .. }
+            | Self::StashItem { .. }
+            | Self::SubmoduleItem { .. }
+            | Self::ContributionItem { two_line: true, .. } => RowHeight::TwoLine,
+            _ => RowHeight::Line,
+        }
+    }
 }
 
 #[derive(Clone, Copy, Default)]
 struct SlashTreeLeafMeta {
-    divergence: Option<UpstreamDivergence>,
+    marks: SidebarSyncMarks,
     is_head: bool,
 }
 
@@ -459,19 +517,281 @@ struct RemoteBranchGroup<'a> {
     branches: Vec<&'a str>,
 }
 
-pub(in crate::view) fn branch_sidebar_branch_tooltip(
-    full_name: &str,
-    is_upstream: bool,
-) -> SharedString {
-    const PREFIX: &str = "Branch: ";
-    const UPSTREAM_NOTE: &str = " (upstream for current branch)";
+/// What a worktree's tooltip lines need to know about it.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::view) struct TooltipWorktree<'a> {
+    pub(in crate::view) path: &'a std::path::Path,
+    /// Its directory is gone from disk.
+    pub(in crate::view) missing: bool,
+    /// Uncommitted changes as (added, modified, deleted).
+    pub(in crate::view) changes: Option<(usize, usize, usize)>,
+}
 
-    let upstream_note = if is_upstream { UPSTREAM_NOTE } else { "" };
-    let mut tooltip = String::with_capacity(PREFIX.len() + full_name.len() + upstream_note.len());
-    tooltip.push_str(PREFIX);
-    tooltip.push_str(full_name);
-    tooltip.push_str(upstream_note);
-    tooltip.into()
+/// The branch a sidebar branch tooltip describes.
+#[derive(Clone, Copy, Debug)]
+pub(in crate::view) enum TooltipBranch<'a> {
+    Local {
+        branch: Option<&'a Branch>,
+        is_head: bool,
+        worktree: Option<TooltipWorktree<'a>>,
+    },
+    Remote {
+        remote: Option<&'a gitcomet_core::domain::RemoteBranch>,
+        /// The tip's committer date, Unix seconds, once ref metadata loaded.
+        committed_at: Option<i64>,
+        is_upstream: bool,
+    },
+}
+
+/// A branch row's tooltip, styled like the log's branch hover: the full name
+/// in bold beside a branch icon in the same colour, then when its tip was
+/// committed and the commit. A local branch adds whether it is current, its
+/// upstream, push and pull state, and the worktree it is checked out in with
+/// that worktree's changes; a remote one its remote and whether it is the
+/// current branch's upstream.
+pub(in crate::view) fn branch_sidebar_branch_tooltip(
+    theme: AppTheme,
+    full_name: &str,
+    kind: TooltipBranch<'_>,
+    now: std::time::SystemTime,
+) -> gitcomet_ui_kit::tooltip::RichTooltip {
+    use gitcomet_ui_kit::tooltip::{RichTooltip, TooltipTone};
+    let muted = theme.colors.foreground.secondary;
+    let age = |committed_at: Option<i64>| {
+        committed_at.map(|secs| date_time::format_relative_time(secs, now))
+    };
+    // The icon takes the name's colour, as it does on the row.
+    let mut tooltip = RichTooltip::default()
+        .icon("icons/git_branch.svg", theme.colors.foreground.emphasis)
+        .text(full_name.to_owned(), TooltipTone::Title);
+    match kind {
+        TooltipBranch::Local {
+            branch,
+            is_head,
+            worktree,
+        } => {
+            if is_head {
+                tooltip = tooltip.text(" · current branch", TooltipTone::Muted);
+            }
+            if let Some(branch) = branch {
+                // When the branch last moved, right under its name.
+                tooltip = commit_age_tooltip_line(
+                    theme,
+                    tooltip,
+                    age(branch.committed_at),
+                    Some(branch.target.as_ref()),
+                );
+                tooltip = branch_sync_tooltip_lines(theme, tooltip, branch);
+            }
+            if let Some(worktree) = worktree {
+                tooltip = tooltip
+                    .line()
+                    .icon("icons/git_worktree.svg", muted)
+                    .text("Checked out in ", TooltipTone::Muted)
+                    .text(worktree.path.display().to_string(), TooltipTone::Normal);
+                if worktree.missing {
+                    tooltip = missing_worktree_tooltip_lines(theme, tooltip);
+                }
+                if let Some(changes) = worktree.changes {
+                    tooltip = changes_tooltip_line(theme, tooltip, changes);
+                }
+            }
+        }
+        TooltipBranch::Remote {
+            remote,
+            committed_at,
+            is_upstream,
+        } => {
+            tooltip = commit_age_tooltip_line(
+                theme,
+                tooltip,
+                age(committed_at),
+                remote.map(|remote| remote.target.as_ref()),
+            );
+            if let Some(remote) = remote {
+                tooltip = tooltip
+                    .line()
+                    .icon("icons/cloud.svg", muted)
+                    .text("Remote ", TooltipTone::Muted)
+                    .text(remote.remote.clone(), TooltipTone::Normal);
+            }
+            if is_upstream {
+                tooltip = tooltip
+                    .line()
+                    .icon("icons/cloud.svg", muted)
+                    .text("Upstream of the current branch", TooltipTone::Muted);
+            }
+        }
+    }
+    tooltip
+}
+
+/// The warning a worktree whose directory is gone carries in its tooltips.
+pub(in crate::view) fn missing_worktree_tooltip_lines(
+    theme: AppTheme,
+    tooltip: gitcomet_ui_kit::tooltip::RichTooltip,
+) -> gitcomet_ui_kit::tooltip::RichTooltip {
+    use gitcomet_ui_kit::tooltip::TooltipTone;
+    let warning = theme.colors.status.warning.foreground;
+    tooltip
+        .line()
+        .icon("icons/warning.svg", warning)
+        .text(
+            "This directory does not exist on disk.",
+            TooltipTone::Color(warning),
+        )
+        .line()
+        .text(
+            "Remove the worktree to clear it from Git.",
+            TooltipTone::Muted,
+        )
+}
+
+/// A worktree's uncommitted changes as one tooltip line of modified, added and
+/// deleted counts in their status colours; nothing when it is clean.
+pub(in crate::view) fn changes_tooltip_line(
+    theme: AppTheme,
+    mut tooltip: gitcomet_ui_kit::tooltip::RichTooltip,
+    (added, modified, deleted): (usize, usize, usize),
+) -> gitcomet_ui_kit::tooltip::RichTooltip {
+    use gitcomet_ui_kit::tooltip::TooltipTone;
+    let counts = [
+        (
+            "icons/pencil.svg",
+            theme.colors.status.warning.foreground,
+            modified,
+            "modified",
+        ),
+        (
+            "icons/plus.svg",
+            theme.colors.status.success.foreground,
+            added,
+            "added",
+        ),
+        (
+            "icons/minus.svg",
+            theme.colors.status.danger.foreground,
+            deleted,
+            "deleted",
+        ),
+    ];
+    let mut first = true;
+    for (icon, color, count, what) in counts {
+        if count == 0 {
+            continue;
+        }
+        tooltip = if first {
+            tooltip.line()
+        } else {
+            tooltip.text("  ", TooltipTone::Muted)
+        };
+        first = false;
+        tooltip = tooltip
+            .icon(icon, color)
+            .text(format!("{count} {what}"), TooltipTone::Color(color));
+    }
+    tooltip
+}
+
+/// Abbreviated commit ids in tooltips, as the log shows them.
+pub(in crate::view) const TOOLTIP_SHORT_SHA_LEN: usize = 7;
+
+/// A tooltip line saying how long ago something last changed, in plain text
+/// beside a clock so it reads at a glance, with its commit's short id muted.
+/// Shared by the branch and worktree rows' tooltips.
+pub(in crate::view) fn commit_age_tooltip_line(
+    theme: AppTheme,
+    tooltip: gitcomet_ui_kit::tooltip::RichTooltip,
+    age: Option<String>,
+    commit: Option<&str>,
+) -> gitcomet_ui_kit::tooltip::RichTooltip {
+    use gitcomet_ui_kit::tooltip::TooltipTone;
+    let short = commit.map(|id| id.chars().take(TOOLTIP_SHORT_SHA_LEN).collect::<String>());
+    match (age, short) {
+        (Some(age), short) => {
+            let tooltip = tooltip
+                .line()
+                .icon("icons/clock.svg", theme.colors.foreground.primary)
+                .text(age, TooltipTone::Normal);
+            match short {
+                Some(short) => tooltip.text(format!(" · {short}"), TooltipTone::Muted),
+                None => tooltip,
+            }
+        }
+        (None, Some(short)) => tooltip
+            .line()
+            .icon("icons/git_commit.svg", theme.colors.foreground.secondary)
+            .text(short, TooltipTone::Muted),
+        (None, None) => tooltip,
+    }
+}
+
+/// A local branch's upstream and push and pull state as tooltip lines, shared
+/// by the branch and worktree rows' tooltips.
+pub(in crate::view) fn branch_sync_tooltip_lines(
+    theme: AppTheme,
+    mut tooltip: gitcomet_ui_kit::tooltip::RichTooltip,
+    branch: &Branch,
+) -> gitcomet_ui_kit::tooltip::RichTooltip {
+    use crate::view::caches::HistoryBranchSync;
+    use gitcomet_ui_kit::tooltip::TooltipTone;
+    let muted = theme.colors.foreground.secondary;
+    let sync = HistoryBranchSync::of(branch);
+    let upstream_name = branch
+        .upstream
+        .as_ref()
+        .map(|upstream| format!("{}/{}", upstream.remote, upstream.branch));
+    tooltip = match (&upstream_name, sync) {
+        (_, HistoryBranchSync::UpstreamGone) => tooltip
+            .line()
+            .icon("icons/cloud_off.svg", muted)
+            .text("Its remote branch was deleted", TooltipTone::Muted),
+        (Some(upstream), _) => tooltip
+            .line()
+            .icon("icons/cloud.svg", muted)
+            .text("Tracks ", TooltipTone::Muted)
+            .text(upstream.clone(), TooltipTone::Normal),
+        (None, _) => tooltip
+            .line()
+            .icon(gitcomet_ui_kit::icons::NO_UPSTREAM_ICON_PATH, muted)
+            .text("No upstream", TooltipTone::Muted),
+    };
+    let commits = |count: usize| {
+        if count == 1 {
+            "1 commit".to_owned()
+        } else {
+            format!("{count} commits")
+        }
+    };
+    let ahead_color = theme.colors.status.success.foreground;
+    let behind_color = theme.colors.status.warning.foreground;
+    match sync {
+        HistoryBranchSync::Tracking { ahead, behind } => {
+            if ahead > 0 {
+                tooltip = tooltip
+                    .line()
+                    .icon("icons/arrow_up.svg", ahead_color)
+                    .text(commits(ahead), TooltipTone::Color(ahead_color))
+                    .text(" to push", TooltipTone::Muted);
+            }
+            if behind > 0 {
+                tooltip = tooltip
+                    .line()
+                    .icon("icons/arrow_down.svg", behind_color)
+                    .text(commits(behind), TooltipTone::Color(behind_color))
+                    .text(" to pull", TooltipTone::Muted);
+            }
+        }
+        HistoryBranchSync::Unpushed { commits: count } => {
+            tooltip = tooltip
+                .line()
+                .icon("icons/arrow_up.svg", muted)
+                .text(commits(count), TooltipTone::Normal)
+                .text(" only on this computer", TooltipTone::Muted);
+        }
+        HistoryBranchSync::Settled | HistoryBranchSync::UpstreamGone => {}
+    }
+    tooltip
 }
 
 pub(in crate::view) fn branch_sidebar_branch_label(full_name: &str) -> &str {
@@ -758,6 +1078,9 @@ fn hash_branch_sidebar_local_source<H: Hasher>(repo: &RepoState, hasher: &mut H)
                 }
                 None => false.hash(hasher),
             }
+            // The row's push/pull marks also read these.
+            branch.upstream.is_some().hash(hasher);
+            branch.publication.hash(hasher);
         }
     }
 }
@@ -873,6 +1196,7 @@ fn hash_branch_sidebar_submodule_source<H: Hasher>(repo: &RepoState, hasher: &mu
             submodule.path.hash(hasher);
             submodule.recorded_head.hash(hasher);
             submodule.checked_out_head.hash(hasher);
+            submodule.branch.hash(hasher);
             match submodule.status {
                 SubmoduleStatus::UpToDate => 0u8.hash(hasher),
                 SubmoduleStatus::NotInitialized => 1u8.hash(hasher),
@@ -989,6 +1313,7 @@ impl SortedTagRows {
                     .map(|ix| BranchSidebarRow::TagItem {
                         name: tags[ix].name.clone().into(),
                         target: tags[ix].target.clone(),
+                        created: tags[ix].created,
                     })
                     .collect();
                 self.0.insert((Arc::clone(tags), rows))
@@ -1023,6 +1348,59 @@ fn cmp_case_insensitive_then_case_sensitive(left: &str, right: &str) -> Ordering
 
 fn branch_sidebar_depth(depth: usize) -> BranchSidebarDepth {
     u16::try_from(depth).unwrap_or(u16::MAX)
+}
+
+/// A local branch's relation to a remote branch, which decides how its push
+/// and pull marks read.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(in crate::view) enum SidebarUpstream {
+    /// It tracks a live upstream: counts are against it, in colour.
+    Tracked,
+    /// No upstream: an ahead count is commits on no remote, in grey. Also a
+    /// branch nothing was measured for, as in a repository with no remote.
+    #[default]
+    Untracked,
+    /// No upstream, and every commit is on some remote: a disconnected cloud
+    /// takes the ahead count's place.
+    Unlinked,
+    /// Its upstream's remote branch was deleted.
+    Gone,
+}
+
+/// A local branch's ahead and behind counts, and how they read.
+pub(in crate::view) type SidebarSyncMarks =
+    (Option<NonZeroU32>, Option<NonZeroU32>, SidebarUpstream);
+
+/// A local branch's push and pull marks, as the log's branch chips show them:
+/// a branch never pushed counts the commits on no remote.
+pub(in crate::view) fn branch_sidebar_sync_marks(branch: &Branch) -> SidebarSyncMarks {
+    use crate::view::caches::HistoryBranchSync;
+    match HistoryBranchSync::of(branch) {
+        HistoryBranchSync::Tracking { ahead, behind } => (
+            branch_sidebar_divergence_count(ahead),
+            branch_sidebar_divergence_count(behind),
+            SidebarUpstream::Tracked,
+        ),
+        HistoryBranchSync::Unpushed { commits } => (
+            branch_sidebar_divergence_count(commits),
+            None,
+            SidebarUpstream::Untracked,
+        ),
+        HistoryBranchSync::UpstreamGone => (None, None, SidebarUpstream::Gone),
+        HistoryBranchSync::Settled if branch.upstream.is_some() => {
+            (None, None, SidebarUpstream::Tracked)
+        }
+        // Measured, and nothing is on no remote.
+        HistoryBranchSync::Settled
+            if matches!(
+                branch.publication,
+                gitcomet_core::domain::BranchPublication::Unpushed { .. }
+            ) =>
+        {
+            (None, None, SidebarUpstream::Unlinked)
+        }
+        HistoryBranchSync::Settled => (None, None, SidebarUpstream::Untracked),
+    }
 }
 
 fn branch_sidebar_divergence_count(count: usize) -> Option<NonZeroU32> {
@@ -1257,9 +1635,49 @@ fn sidebar_rows(
         }
     }
 
+    // Worktrees come first: they are where the work happens.
+    rows.push(BranchSidebarRow::WorktreesHeader {
+        top_border: false,
+        collapsed: worktrees_collapsed,
+        collapse_key: worktrees_section_storage_key().into(),
+    });
+
+    if !worktrees_collapsed {
+        match &repo.worktrees {
+            Loadable::Ready(worktrees) => {
+                let mut any = false;
+                for worktree in worktrees.iter() {
+                    any = true;
+                    rows.push(BranchSidebarRow::WorktreeItem {
+                        path: worktree.path.clone(),
+                        branch: worktree
+                            .branch
+                            .as_ref()
+                            .map(|branch| SharedString::new(branch.as_str())),
+                        detached: worktree.detached,
+                        is_active: worktree.path == repo.spec.workdir,
+                    });
+                }
+                if !any {
+                    push_empty_card(&mut rows, EmptySection::Worktrees);
+                }
+            }
+            Loadable::Loading | Loadable::NotLoaded => {
+                rows.push(BranchSidebarRow::WorktreePlaceholder {
+                    message: "Loading".into(),
+                })
+            }
+            Loadable::Error(error) => rows.push(BranchSidebarRow::WorktreePlaceholder {
+                message: error.clone().into(),
+            }),
+        }
+    }
+
+    rows.push(BranchSidebarRow::SectionSpacer);
+
     rows.push(BranchSidebarRow::SectionHeader {
         section: BranchSection::Local,
-        top_border: false,
+        top_border: true,
         collapsed: local_collapsed,
         collapse_key: local_section_storage_key().into(),
     });
@@ -1287,7 +1705,7 @@ fn sidebar_rows(
                         continue;
                     }
                     local_leaf_meta.push(SlashTreeLeafMeta {
-                        divergence: branch.divergence,
+                        marks: branch_sidebar_sync_marks(branch),
                         is_head: head.is_some_and(|current| current == branch.name.as_str()),
                     });
                     let leaf_meta_index = NonZeroU32::new(
@@ -1431,45 +1849,6 @@ fn sidebar_rows(
 
     rows.push(BranchSidebarRow::SectionSpacer);
 
-    rows.push(BranchSidebarRow::WorktreesHeader {
-        top_border: true,
-        collapsed: worktrees_collapsed,
-        collapse_key: worktrees_section_storage_key().into(),
-    });
-
-    if !worktrees_collapsed {
-        match &repo.worktrees {
-            Loadable::Ready(worktrees) => {
-                let mut any = false;
-                for worktree in worktrees.iter() {
-                    any = true;
-                    rows.push(BranchSidebarRow::WorktreeItem {
-                        path: worktree.path.clone(),
-                        branch: worktree
-                            .branch
-                            .as_ref()
-                            .map(|branch| SharedString::new(branch.as_str())),
-                        detached: worktree.detached,
-                        is_active: worktree.path == repo.spec.workdir,
-                    });
-                }
-                if !any {
-                    push_empty_card(&mut rows, EmptySection::Worktrees);
-                }
-            }
-            Loadable::Loading | Loadable::NotLoaded => {
-                rows.push(BranchSidebarRow::WorktreePlaceholder {
-                    message: "Loading".into(),
-                })
-            }
-            Loadable::Error(error) => rows.push(BranchSidebarRow::WorktreePlaceholder {
-                message: error.clone().into(),
-            }),
-        }
-    }
-
-    rows.push(BranchSidebarRow::SectionSpacer);
-
     rows.push(BranchSidebarRow::SubmodulesHeader {
         top_border: true,
         collapsed: submodules_collapsed,
@@ -1488,6 +1867,7 @@ fn sidebar_rows(
                         status: submodule.status,
                         recorded_head: submodule.recorded_head.clone(),
                         checked_out_head: submodule.checked_out_head.clone(),
+                        branch: submodule.branch.as_deref().map(SharedString::new),
                     });
                 }
             }
@@ -1523,17 +1903,13 @@ fn sidebar_rows(
             }
             Loadable::Ready(stashes) => {
                 for stash in stashes.iter() {
-                    let message: SharedString = stash.message.clone().into();
-                    let tooltip: SharedString = if stash.message.is_empty() {
-                        "Stash".into()
-                    } else {
-                        message.clone()
-                    };
+                    let parsed = gitcomet_core::domain::StashMessage::parse(&stash.message);
                     rows.push(BranchSidebarRow::StashItem {
                         id: stash.id.clone(),
                         index: stash.index,
-                        message,
-                        tooltip,
+                        message: stash.message.clone().into(),
+                        title: parsed.title().into(),
+                        branch: parsed.branch.map(|branch| branch.to_owned().into()),
                         created_at: stash.created_at,
                     });
                 }
@@ -2330,7 +2706,7 @@ fn build_pinned_branch_rows(
                 continue;
             }
             local_meta.push(SlashTreeLeafMeta {
-                divergence: branch.divergence,
+                marks: branch_sidebar_sync_marks(branch),
                 is_head: head == Some(branch.name.as_str()),
             });
             local_tree.insert_local(
@@ -2434,18 +2810,17 @@ fn build_pinned_branch_rows(
                 let Some(branch) = local_index.get(name) else {
                     continue;
                 };
+                let (divergence_ahead, divergence_behind, upstream) =
+                    branch_sidebar_sync_marks(branch);
                 local_rows.push(BranchSidebarRow::Branch {
                     name: SharedString::new(name),
                     target: BranchMenuTarget::local(name),
                     section: BranchSection::Local,
                     depth: 0,
                     muted: false,
-                    divergence_ahead: branch
-                        .divergence
-                        .and_then(|d| branch_sidebar_divergence_count(d.ahead)),
-                    divergence_behind: branch
-                        .divergence
-                        .and_then(|d| branch_sidebar_divergence_count(d.behind)),
+                    divergence_ahead,
+                    divergence_behind,
+                    upstream,
                     is_head: head == Some(name),
                     is_upstream: false,
                 });
@@ -2465,6 +2840,7 @@ fn build_pinned_branch_rows(
                     muted: false,
                     divergence_ahead: None,
                     divergence_behind: None,
+                    upstream: SidebarUpstream::Untracked,
                     is_head: false,
                     is_upstream: head_upstream_full.as_deref() == Some(name),
                 });
@@ -2510,12 +2886,7 @@ fn push_branch_sidebar_branch_row(
     };
     let name = SharedString::new(full_name);
     name_prefix.truncate(name_prefix.len() - label.len());
-    let divergence_ahead = leaf_meta
-        .divergence
-        .and_then(|d| branch_sidebar_divergence_count(d.ahead));
-    let divergence_behind = leaf_meta
-        .divergence
-        .and_then(|d| branch_sidebar_divergence_count(d.behind));
+    let (divergence_ahead, divergence_behind, upstream) = leaf_meta.marks;
     out.push(BranchSidebarRow::Branch {
         name,
         target,
@@ -2524,6 +2895,7 @@ fn push_branch_sidebar_branch_row(
         muted,
         divergence_ahead,
         divergence_behind,
+        upstream,
         is_head: leaf_meta.is_head,
         is_upstream,
     });
@@ -2533,5 +2905,5 @@ fn push_branch_sidebar_branch_row(
 mod tests;
 
 fn push_empty_card(rows: &mut Vec<BranchSidebarRow>, section: EmptySection) {
-    rows.extend((0..EMPTY_CARD_ROWS).map(|part| BranchSidebarRow::EmptyCard { section, part }));
+    rows.push(BranchSidebarRow::EmptyCard { section });
 }

@@ -849,7 +849,7 @@ impl BarItemOwner for ActionBarView {
                 &crate::view::path_display::repo_path_name(&repo.spec.workdir),
                 badge_label_max_chars,
             );
-            let workdir = repo.spec.workdir.display().to_string();
+            let workdir = crate::view::path_display::home_relative_display(&repo.spec.workdir);
             let invoker: SharedString = "worktree_badge".into();
             let is_active = active_invoker
                 .as_ref()
@@ -1622,6 +1622,8 @@ mod tests {
             target: CommitId("deadbeef".into()),
             upstream,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         }
     }
 

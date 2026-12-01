@@ -54,6 +54,7 @@ pub mod tooltip_host;
 pub mod ui_probe;
 pub mod ui_runtime;
 pub mod ui_scale;
+pub mod variable_height_list;
 pub mod window_chrome;
 pub mod window_focus;
 pub mod zoom_wheel;

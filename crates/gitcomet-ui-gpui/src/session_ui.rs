@@ -49,6 +49,7 @@ pub(crate) fn font_preferences<C: BorrowAppContext>(
         StoredFontPreferences {
             ui_font_family: session.ui_font_family.as_deref(),
             editor_font_family: session.editor_font_family.as_deref(),
+            fallback_families: &session.font_fallback_families,
             use_font_ligatures: session.use_font_ligatures,
         },
         cx,

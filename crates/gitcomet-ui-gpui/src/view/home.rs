@@ -597,7 +597,9 @@ impl HomeView {
                 let name = repo_name(&path);
                 let parent = path
                     .parent()
-                    .map(|parent| parent.display().to_string())
+                    .map(|parent| {
+                        crate::view::path_display::home_relative_display(parent).to_string()
+                    })
                     .unwrap_or_default();
                 let detail = if this.pinned_repos.contains(&path) {
                     format!("Pinned · {parent}")

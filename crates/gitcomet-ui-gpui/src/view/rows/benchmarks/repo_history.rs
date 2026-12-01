@@ -467,10 +467,27 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
                 collapsed.hash(&mut h);
                 collapse_key.hash(&mut h);
             }
-            BranchSidebarRow::ContributionItem { label, key, .. } => {
+            BranchSidebarRow::ContributionItem {
+                label,
+                key,
+                two_line,
+                ..
+            } => {
                 label.hash(&mut h);
                 key.hash(&mut h);
+                two_line.hash(&mut h);
             }
+            BranchSidebarRow::ContributionGroup {
+                label,
+                collapsed,
+                collapse_key,
+                ..
+            } => {
+                label.hash(&mut h);
+                collapsed.hash(&mut h);
+                collapse_key.hash(&mut h);
+            }
+            BranchSidebarRow::ContributionCaption { text, .. } => text.hash(&mut h),
             BranchSidebarRow::SectionHeader {
                 section,
                 top_border,
@@ -563,6 +580,7 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
                 status,
                 recorded_head,
                 checked_out_head,
+                branch,
             } => {
                 let path_len = path
                     .to_str()
@@ -574,20 +592,30 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
                 status.hash(&mut h);
                 recorded_head.hash(&mut h);
                 checked_out_head.hash(&mut h);
+                branch.hash(&mut h);
             }
             BranchSidebarRow::StashItem {
                 index,
                 message,
-                tooltip,
+                title,
+                branch,
+                created_at,
                 ..
             } => {
                 index.hash(&mut h);
                 message.len().hash(&mut h);
-                tooltip.len().hash(&mut h);
+                title.hash(&mut h);
+                branch.hash(&mut h);
+                created_at.hash(&mut h);
             }
-            BranchSidebarRow::TagItem { name, target } => {
+            BranchSidebarRow::TagItem {
+                name,
+                target,
+                created,
+            } => {
                 name.hash(&mut h);
                 target.hash(&mut h);
+                created.hash(&mut h);
             }
             BranchSidebarRow::SectionSpacer
             | BranchSidebarRow::EmptyCard { .. }

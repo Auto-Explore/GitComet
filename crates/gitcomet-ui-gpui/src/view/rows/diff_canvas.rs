@@ -139,7 +139,7 @@ pub(in crate::view) struct RowBlamePaint {
 pub(in crate::view) struct BlameColumnLayout {
     pub(in crate::view) border: Bounds<Pixels>,
     pub(in crate::view) when_x: Pixels,
-    pub(in crate::view) initials_x: Pixels,
+    pub(in crate::view) initials: Bounds<Pixels>,
     pub(in crate::view) message: Bounds<Pixels>,
     pub(in crate::view) prior_icon: Bounds<Pixels>,
     pub(in crate::view) browse_icon: Bounds<Pixels>,

@@ -90,7 +90,7 @@ pub(in crate::view) fn blame_column_layout(
     BlameColumnLayout {
         border: cell(column_left, border_w),
         when_x,
-        initials_x,
+        initials: cell(initials_x, initials_w),
         message: cell(message_x, message_w),
         prior_icon: cell(prior_x, icon_w),
         browse_icon: cell(browse_x, icon_w),
@@ -224,16 +224,25 @@ fn paint_blame_annotation(
         window,
         cx,
     );
-    paint_gutter_text(
-        &blame.initials,
-        layout.initials_x,
-        y,
-        text_color,
-        metrics,
-        style,
-        window,
-        cx,
-    );
+    if !blame.initials.is_empty() {
+        let mut style = style.clone();
+        style.color = text_color.into_color();
+        let initials = components::fit_author_initials(
+            &blame.initials,
+            metrics.font_size,
+            size(layout.initials.size.width, metrics.line_height),
+            &style,
+            window,
+        );
+        let _ = initials.paint(
+            point(layout.initials.left(), y),
+            metrics.line_height,
+            gpui::TextAlign::Left,
+            None,
+            window,
+            cx,
+        );
+    }
     window.paint_layer(layout.message, |window| {
         let message_color = if hovered == Some(AnnotArea::Message) {
             theme.colors.accent.foreground

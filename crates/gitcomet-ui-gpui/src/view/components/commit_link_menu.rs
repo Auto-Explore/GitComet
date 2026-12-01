@@ -105,6 +105,7 @@ impl CommitLinkMenu {
             LinkTarget::Commit { commit_id } => PopoverKind::CommitShaLinkMenu {
                 repo_id: self.repo_id,
                 commit_id: commit_id.clone(),
+                edit_message: false,
             },
             LinkTarget::Url(url) => PopoverKind::WebLinkMenu {
                 url: url.clone(),

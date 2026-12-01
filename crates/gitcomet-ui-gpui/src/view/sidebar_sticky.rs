@@ -1,7 +1,7 @@
-//! Geometry and identity for the expanded sidebar. All coordinates here are
-//! uniform-list slots, never the visual height of a section spacer.
-use super::branch_sidebar::{self, BranchMenuTarget, BranchSection, BranchSidebarRow};
-use gpui::SharedString;
+//! Geometry and identity for the expanded sidebar. Rows sit at the tops a
+//! [`RowTops`] gives them; stuck rows are one line each and stack in lines.
+use super::branch_sidebar::{self, BranchMenuTarget, BranchSection, BranchSidebarRow, RowHeight};
+use gpui::{Pixels, SharedString, px};
 use rustc_hash::FxHashMap;
 use std::{ops::Range, rc::Rc};
 
@@ -23,6 +23,86 @@ impl StickySlot {
     }
 }
 
+/// The device-snapped heights rows are drawn with.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct RowMetrics {
+    pub(super) line: f32,
+    /// Added to a line for a [`RowHeight::TwoLine`] row.
+    pub(super) detail: f32,
+}
+
+impl RowMetrics {
+    const CARD_LINES: f32 = 3.0;
+
+    fn height(&self, height: RowHeight) -> f32 {
+        match height {
+            RowHeight::Line => self.line,
+            RowHeight::TwoLine => self.line + self.detail,
+            RowHeight::Card => self.line * Self::CARD_LINES,
+            RowHeight::ShortCard => self.line * (Self::CARD_LINES - 1.0),
+        }
+    }
+}
+
+/// Where each row starts: `top(ix)` is row `ix`'s top and `top(len)` the
+/// list's content height. Built once per row list and metrics.
+#[derive(Clone)]
+pub(in crate::view) struct RowTops {
+    tops: Rc<[Pixels]>,
+    line: f32,
+}
+
+impl RowTops {
+    pub(super) fn new(heights: &[RowHeight], metrics: RowMetrics) -> Self {
+        let mut tops = Vec::with_capacity(heights.len() + 1);
+        // Summed in f64 so a long list does not drift from its rows.
+        let mut top = 0.0_f64;
+        tops.push(px(0.0));
+        for height in heights {
+            top += f64::from(metrics.height(*height));
+            tops.push(px(top as f32));
+        }
+        Self {
+            tops: tops.into(),
+            line: metrics.line,
+        }
+    }
+
+    #[cfg(any(test, feature = "benchmarks"))]
+    pub(in crate::view) fn uniform(count: usize, line: f32) -> Self {
+        Self {
+            tops: (0..=count).map(|ix| px(ix as f32 * line)).collect(),
+            line,
+        }
+    }
+
+    /// The height of one line, which every stuck row has.
+    pub(super) fn line(&self) -> f32 {
+        self.line
+    }
+
+    pub(super) fn top(&self, row: usize) -> f32 {
+        f32::from(self.tops[row.min(self.tops.len() - 1)])
+    }
+
+    pub(super) fn bottom(&self, row: usize) -> f32 {
+        self.top(row + 1)
+    }
+
+    pub(super) fn total(&self) -> f32 {
+        self.top(self.tops.len() - 1)
+    }
+
+    /// The first row whose top is at or below `y`.
+    pub(super) fn first_at(&self, y: f32) -> usize {
+        self.tops[..self.tops.len() - 1].partition_point(|top| f32::from(*top) < y)
+    }
+
+    pub(super) fn offsets(&self) -> Rc<[Pixels]> {
+        Rc::clone(&self.tops)
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct StickyLayout {
     pub(super) rows: Rc<[usize]>,
@@ -37,29 +117,29 @@ pub(super) fn fit_pins(
     selected: Option<usize>,
     scroll: f32,
     height: f32,
-    row_height: f32,
+    tops: &RowTops,
 ) -> StickyLayout {
+    let row_height = tops.line();
     if row_height <= 0.0 {
         return StickyLayout::default();
     }
     let base_top = base
         .iter()
         .enumerate()
-        .take_while(|(rank, row)| **row as f32 * row_height - scroll <= *rank as f32 * row_height)
+        .take_while(|(rank, row)| tops.top(**row) - scroll <= *rank as f32 * row_height)
         .count();
     let base_bottom = base
         .iter()
         .enumerate()
         .rev()
         .take_while(|(rank, row)| {
-            **row as f32 * row_height - scroll >= height - (base.len() - *rank) as f32 * row_height
+            tops.top(**row) - scroll >= height - (base.len() - *rank) as f32 * row_height
         })
         .count();
-    let top = pins
-        .partition_point(|row| *row as f32 * row_height < scroll + base_top as f32 * row_height);
+    let top = pins.partition_point(|row| tops.top(*row) < scroll + base_top as f32 * row_height);
     let bottom = pins
         .partition_point(|row| {
-            (*row + 1) as f32 * row_height <= scroll + height - base_bottom as f32 * row_height
+            tops.bottom(*row) <= scroll + height - base_bottom as f32 * row_height
         })
         .max(top);
     let budget = ((height / row_height / 3.0).floor() as usize)
@@ -87,8 +167,8 @@ pub(super) fn fit_pins(
         while chosen.len() < available && (above > 0 || below < pins.len()) {
             let choose_top = above > 0
                 && (below == pins.len()
-                    || scroll - pins[above - 1] as f32 * row_height
-                        <= pins[below] as f32 * row_height - scroll - height);
+                    || scroll - tops.top(pins[above - 1])
+                        <= tops.top(pins[below]) - scroll - height);
             let row = if choose_top {
                 above -= 1;
                 pins[above]
@@ -178,7 +258,8 @@ pub(super) fn header_key(row: &BranchSidebarRow) -> Option<&SharedString> {
         | BranchSidebarRow::StashHeader { collapse_key, .. }
         | BranchSidebarRow::TagsHeader { collapse_key, .. }
         | BranchSidebarRow::RemoteHeader { collapse_key, .. }
-        | BranchSidebarRow::GroupHeader { collapse_key, .. } => Some(collapse_key),
+        | BranchSidebarRow::GroupHeader { collapse_key, .. }
+        | BranchSidebarRow::ContributionGroup { collapse_key, .. } => Some(collapse_key),
         _ => None,
     }
 }
@@ -186,6 +267,9 @@ pub(super) fn header_key(row: &BranchSidebarRow) -> Option<&SharedString> {
 pub(super) fn row_key(row: &BranchSidebarRow) -> SharedString {
     match row {
         BranchSidebarRow::ContributionItem { key, .. } => key.clone(),
+        BranchSidebarRow::ContributionCaption { section, .. } => {
+            format!("caption:{section}").into()
+        }
         BranchSidebarRow::Branch { target, .. } => format!("branch:{target:?}").into(),
         BranchSidebarRow::WorktreeItem { path, .. } => {
             format!("worktree:{}", path.display()).into()
@@ -315,37 +399,37 @@ pub(super) fn fitted_rows<'a>(
     }
 }
 
+/// Where stuck row `row`, `rank` of `count` stacked lines, is drawn.
 pub(super) fn row_y(
+    tops: &RowTops,
     row: usize,
     rank: usize,
     count: usize,
     scroll: f32,
     height: f32,
-    row_height: f32,
 ) -> f32 {
-    (row as f32 * row_height - scroll).clamp(
-        rank as f32 * row_height,
-        height - (count - rank) as f32 * row_height,
-    )
+    let line = tops.line();
+    (tops.top(row) - scroll).clamp(rank as f32 * line, height - (count - rank) as f32 * line)
 }
 
 pub(super) fn navigation_offset(
     row: usize,
     headers: &[usize],
     height: f32,
-    row_height: f32,
-    total: usize,
+    tops: &RowTops,
     center: bool,
 ) -> f32 {
+    let line = tops.line();
     let before = headers.partition_point(|ix| *ix < row);
-    let top = before as f32 * row_height;
+    let top = before as f32 * line;
     let target_y = if center {
-        let after = headers.iter().filter(|ix| **ix > row).count() as f32 * row_height;
-        top + (height - top - after - row_height).max(0.0) / 2.0
+        let after = headers.iter().filter(|ix| **ix > row).count() as f32 * line;
+        let own = tops.bottom(row) - tops.top(row);
+        top + (height - top - after - own).max(0.0) / 2.0
     } else {
         top
     };
-    (row as f32 * row_height - target_y).clamp(0.0, (total as f32 * row_height - height).max(0.0))
+    (tops.top(row) - target_y).clamp(0.0, (tops.total() - height).max(0.0))
 }
 
 pub(super) fn same_row(a: &BranchSidebarRow, b: &BranchSidebarRow) -> bool {
@@ -403,7 +487,8 @@ mod tests {
             .collect();
         let structure = SidebarStructure::with_pins(&rows, rows.len());
         assert_eq!(structure.pin_roots.len(), 20);
-        let layout = fit_pins(&[], &structure.pin_roots, None, 600.0, 480.0, 24.0);
+        let tops = RowTops::uniform(rows.len(), 24.0);
+        let layout = fit_pins(&[], &structure.pin_roots, None, 600.0, 480.0, &tops);
         assert!(
             layout.slots.iter().any(
                 |slot| matches!(slot, StickySlot::Overflow { roots, .. } if roots.len() == 20)
@@ -414,16 +499,17 @@ mod tests {
     #[test]
     fn many_pins_fit_both_edges_without_covering_the_body() {
         let pins: Vec<_> = (0..100_000).collect();
+        let tops = RowTops::uniform(100_200, 24.0);
         for height in [24.0, 72.0, 180.0, 480.0, 1200.0] {
             for scroll in [0.0, 240.0, 5000.0, 2_400_000.0] {
                 let sections = [100_000, 100_100];
                 let base = fitted_rows(&sections, &sections, &sections, height, 24.0);
-                let layout = fit_pins(base, &pins, Some(0), scroll, height, 24.0);
+                let layout = fit_pins(base, &pins, Some(0), scroll, height, &tops);
                 assert!(layout.slots.len() < (height / 24.0) as usize);
                 assert!(layout.slots.len() - base.len() <= (height / 72.0) as usize);
                 let mut previous = -24.0;
                 for (rank, slot) in layout.slots.iter().enumerate() {
-                    let y = row_y(slot.row(), rank, layout.slots.len(), scroll, height, 24.0);
+                    let y = row_y(&tops, slot.row(), rank, layout.slots.len(), scroll, height);
                     assert!(y >= previous + 24.0);
                     previous = y;
                 }
@@ -441,23 +527,65 @@ mod tests {
     fn dual_edge_headers_stay_ordered_and_clicks_reveal_content() {
         let headers = [0, 2, 80, 122, 180, 199, 260];
         for row_height in [24.0, 32.0, 37.0, 46.25] {
+            let tops = RowTops::uniform(400, row_height);
             for height in [12.0 * row_height, 31.0 * row_height] {
                 for step in 0..1200 {
                     let scroll = step as f32 * 0.25 * row_height;
                     let mut previous = -row_height;
                     for (rank, row) in headers.into_iter().enumerate() {
-                        let y = row_y(row, rank, headers.len(), scroll, height, row_height);
+                        let y = row_y(&tops, row, rank, headers.len(), scroll, height);
                         assert!(y >= previous + row_height - 0.001);
                         assert!(y >= 0.0 && y + row_height <= height + 0.001);
                         previous = y;
                     }
                 }
                 for (rank, row) in headers.into_iter().enumerate() {
-                    let scroll = navigation_offset(row, &headers, height, row_height, 400, false);
+                    let scroll = navigation_offset(row, &headers, height, &tops, false);
                     assert_eq!(row as f32 * row_height - scroll, rank as f32 * row_height);
                 }
             }
         }
+    }
+
+    #[test]
+    fn rows_taller_than_a_line_move_everything_below_them() {
+        let worktree = || BranchSidebarRow::WorktreeItem {
+            path: "/tmp/w".into(),
+            branch: None,
+            detached: false,
+            is_active: false,
+        };
+        let rows = [
+            BranchSidebarRow::SectionSpacer,
+            worktree(),
+            worktree(),
+            BranchSidebarRow::EmptyCard {
+                section: branch_sidebar::EmptySection::Worktrees,
+            },
+            BranchSidebarRow::SectionSpacer,
+        ];
+        let heights: Vec<_> = rows.iter().map(BranchSidebarRow::height).collect();
+        let tops = RowTops::new(
+            &heights,
+            RowMetrics {
+                line: 24.0,
+                detail: 16.0,
+            },
+        );
+        assert_eq!(
+            (0..=rows.len()).map(|ix| tops.top(ix)).collect::<Vec<_>>(),
+            [0.0, 24.0, 64.0, 104.0, 176.0, 200.0]
+        );
+        assert_eq!(tops.total(), 200.0);
+        assert_eq!(tops.first_at(24.0), 1);
+        assert_eq!(tops.first_at(25.0), 2);
+        assert_eq!(tops.first_at(500.0), rows.len());
+        // Below the viewport the row sticks to its bottom line; in view it
+        // sits at its own top.
+        assert_eq!(row_y(&tops, 4, 0, 1, 50.0, 100.0), 76.0);
+        assert_eq!(row_y(&tops, 4, 0, 1, 120.0, 100.0), 56.0);
+        // Navigating to the card puts its top under one stuck header.
+        assert_eq!(navigation_offset(3, &[0], 100.0, &tops, false), 80.0);
     }
 
     #[test]

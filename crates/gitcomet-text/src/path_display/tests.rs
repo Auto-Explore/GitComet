@@ -315,3 +315,52 @@ fn bench_counters_are_isolated_per_thread() {
 
     handle.join().expect("join path_display test thread");
 }
+
+#[test]
+fn a_path_under_the_home_directory_starts_with_a_tilde() {
+    let unix = |path: &str| super::home_relative(path, Some("/home/user"), '/', false);
+    assert_eq!(unix("/home/user/git/GitComet"), "~/git/GitComet");
+    assert_eq!(unix("/home/user"), "~");
+    // A sibling that only shares the prefix's characters is not under it.
+    assert_eq!(unix("/home/username/git"), "/home/username/git");
+    assert_eq!(unix("/tmp/repo"), "/tmp/repo");
+    assert_eq!(
+        super::home_relative("/tmp/repo", None, '/', false),
+        "/tmp/repo"
+    );
+    assert_eq!(
+        super::home_relative("/etc", Some("/"), '/', false),
+        "/etc",
+        "a home at the root shortens nothing"
+    );
+    // macOS keeps homes under /Users and matches case exactly.
+    assert_eq!(
+        super::home_relative("/Users/me/Code/app", Some("/Users/me"), '/', false),
+        "~/Code/app"
+    );
+    // Windows keeps its separator and ignores case.
+    let windows = |path: &str| super::home_relative(path, Some(r"C:\Users\Me"), '\\', true);
+    assert_eq!(windows(r"C:\Users\Me\source\repo"), r"~\source\repo");
+    assert_eq!(windows(r"c:\users\me\source"), r"~\source");
+    assert_eq!(windows(r"D:\work\repo"), r"D:\work\repo");
+    assert_eq!(
+        super::home_relative(r"C:\x", Some("C:\\"), '\\', true),
+        r"C:\x",
+        "a drive root shortens nothing"
+    );
+}
+
+#[cfg(not(windows))]
+#[test]
+fn a_symlinked_home_shortens_its_resolved_paths_too() {
+    let homes = ["/home/me".to_string(), "/var/home/me".to_string()];
+    assert_eq!(
+        super::home_relative_any("/var/home/me/git/app", &homes),
+        "~/git/app"
+    );
+    assert_eq!(
+        super::home_relative_any("/home/me/git/app", &homes),
+        "~/git/app"
+    );
+    assert_eq!(super::home_relative_any("/srv/app", &homes), "/srv/app");
+}

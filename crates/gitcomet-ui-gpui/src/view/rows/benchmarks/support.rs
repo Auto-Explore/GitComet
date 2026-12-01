@@ -134,6 +134,8 @@ pub(crate) fn build_synthetic_repo_state_with_tags(
             ahead: 1,
             behind: 2,
         }),
+        publication: Default::default(),
+        committed_at: None,
     });
     for ix in 0..local_branches.saturating_sub(1) {
         branches.push(Branch {
@@ -141,6 +143,8 @@ pub(crate) fn build_synthetic_repo_state_with_tags(
             target: target.clone(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         });
     }
     repo.branches = Loadable::Ready(Arc::new(branches));
@@ -187,6 +191,8 @@ pub(crate) fn build_synthetic_repo_state_with_tags(
             head: Some(target.clone()),
             branch: Some(format!("feature/worktree/{ix}")),
             detached: ix % 7 == 0,
+            last_activity: None,
+            missing: false,
         });
     }
     repo.worktrees = Loadable::Ready(Arc::new(worktrees_vec));
@@ -210,6 +216,8 @@ pub(crate) fn build_synthetic_repo_state_with_tags(
             } else {
                 SubmoduleStatus::UpToDate
             },
+            branch: None,
+            url: None,
         });
     }
     repo.submodules = Loadable::Ready(Arc::new(submodules_vec));
@@ -669,6 +677,8 @@ pub(crate) fn build_branches_targeting_commits(
             ahead: 1,
             behind: 2,
         }),
+        publication: Default::default(),
+        committed_at: None,
     });
     let commit_len = commits.len().max(1);
     for ix in 0..local_count.saturating_sub(1) {
@@ -682,6 +692,8 @@ pub(crate) fn build_branches_targeting_commits(
             target,
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         });
     }
 
@@ -720,6 +732,7 @@ pub(crate) fn build_tags_targeting_commits(commits: &[Commit], count: usize) -> 
         tags.push(Tag {
             name: format!("v{}.{}.{}", ix / 100, (ix / 10) % 10, ix % 10),
             target,
+            created: None,
         });
     }
     tags

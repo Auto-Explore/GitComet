@@ -424,3 +424,31 @@ impl GitCometView {
         }
     }
 }
+
+/// Opens an extension's `items` as a menu at `anchor` once the caller's
+/// update ends, the control `invoker` names showing its menu open.
+pub(in crate::view) fn open_hosted_menu_deferred(
+    root_view: WeakEntity<GitCometView>,
+    items: Vec<gitcomet_extension_api::HostedMenuItem>,
+    invoker: SharedString,
+    anchor: Point<Pixels>,
+    window: &Window,
+    cx: &mut gpui::App,
+) {
+    let id = super::extension_host::next_dialog_id();
+    let window_handle = window.window_handle();
+    cx.defer(move |cx| {
+        let _ = window_handle.update(cx, |_, window, cx| {
+            let _ = root_view.request(
+                RootRequest::OpenHostedMenu {
+                    id,
+                    items,
+                    invoker,
+                    anchor,
+                },
+                Some(window),
+                cx,
+            );
+        });
+    });
+}

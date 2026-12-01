@@ -1,5 +1,21 @@
 use super::*;
 
+/// Runs `drain` until it reports nothing pending, waiting between runs for a
+/// chunk completion instead of polling on a timer. It subscribes before the
+/// first run, so a chunk that completes between a run and the wait still
+/// wakes it.
+async fn drain_prepared_syntax_chunks_until_settled(mut drain: impl FnMut() -> bool) {
+    let (woken, wakes) = smol::channel::bounded::<()>(1);
+    let _completions = gitcomet_syntax::subscribe_to_prepared_syntax_chunk_completions(move || {
+        let _ = woken.try_send(());
+    });
+    while drain() {
+        if wakes.recv().await.is_err() {
+            break;
+        }
+    }
+}
+
 impl DiffRenderer {
     pub(in crate::view) fn next_live_syntax_job_id() -> u64 {
         static NEXT: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
@@ -150,16 +166,12 @@ impl DiffRenderer {
         }
 
         let task = cx.spawn(
-            async move |view: WeakEntity<DiffRenderer>, cx: &mut gpui::AsyncApp| loop {
-                let should_continue = view
-                    .update(cx, |this, cx| this.apply_prepared_syntax_chunk_updates(cx))
-                    .unwrap_or(false);
-
-                if !should_continue {
-                    break;
-                }
-
-                smol::Timer::after(std::time::Duration::from_millis(16)).await;
+            async move |view: WeakEntity<DiffRenderer>, cx: &mut gpui::AsyncApp| {
+                drain_prepared_syntax_chunks_until_settled(|| {
+                    view.update(cx, |this, cx| this.apply_prepared_syntax_chunk_updates(cx))
+                        .unwrap_or(false)
+                })
+                .await;
             },
         );
         self.viewport_syntax.poll = Some(task);
@@ -739,3 +751,6 @@ impl DiffRenderer {
         .detach();
     }
 }
+
+#[cfg(test)]
+mod tests;

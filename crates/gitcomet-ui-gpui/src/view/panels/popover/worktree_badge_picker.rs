@@ -134,7 +134,7 @@ pub(super) fn rows(repo: &RepoState, query: &str) -> WorktreeBadgeRows {
             secondary.push(components::PickerPromptItemPart::separator("  •  "));
         }
         secondary.push(components::PickerPromptItemPart::path(
-            worktree.path.display().to_string(),
+            crate::view::path_display::home_relative_display(&worktree.path).to_string(),
         ));
 
         if worktree.path == repo.spec.workdir {

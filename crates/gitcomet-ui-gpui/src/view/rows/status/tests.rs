@@ -234,12 +234,16 @@ fn submodule_status_lookup_maps_ready_submodules_by_path() {
             recorded_head: commit_id("1111111"),
             checked_out_head: Some(commit_id("2222222")),
             status: SubmoduleStatus::HeadMismatch,
+            branch: None,
+            url: None,
         },
         gitcomet_core::domain::Submodule {
             path: pb("vendor/missing"),
             recorded_head: commit_id("3333333"),
             checked_out_head: None,
             status: SubmoduleStatus::NotInitialized,
+            branch: None,
+            url: None,
         },
     ]));
 

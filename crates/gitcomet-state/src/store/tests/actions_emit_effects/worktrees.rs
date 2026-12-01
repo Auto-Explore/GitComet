@@ -87,6 +87,8 @@ fn worktree_commands_keep_sidebar_rows_until_refresh_finishes() {
             head: Some(CommitId("a".into())),
             branch: Some("main".into()),
             detached: false,
+            last_activity: None,
+            missing: false,
         },
         gitcomet_core::domain::Worktree {
             bare: false,
@@ -94,6 +96,8 @@ fn worktree_commands_keep_sidebar_rows_until_refresh_finishes() {
             head: Some(CommitId("b".into())),
             branch: Some("feature".into()),
             detached: false,
+            last_activity: None,
+            missing: false,
         },
     ];
     for command in [

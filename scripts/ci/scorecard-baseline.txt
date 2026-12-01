@@ -237,7 +237,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/rows/sidebar/file_rows.rs::render_rang
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/status.rs::render_status_rows_for_section 246 -
 fn-lines crates/gitcomet-ui-gpui/src/view/rows/status.rs::status_row 313 -
 fn-lines crates/gitcomet-ui-gpui/src/view/scenario_driver.rs::step 495 -
-fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/appearance.rs::appearance_typography_rows 157 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::change_tracking_card 198 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::diff_card 310 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::general_integration_rows 195 -

@@ -200,7 +200,7 @@ outlined only while its list has focus. In a focused diff, the current change
 block is outlined instead. Moving focus away hides the outline but keeps the
 review position. Selecting a file previews it without moving keyboard focus.
 
-Closing Commit details moves focus to the first nonempty working-copy file list
+Closing Commit details (Stash details for a stash) moves focus to the first nonempty working-copy file list
 (Untracked/Unstaged before Staged). With no visible file rows, focus returns to
 the main canvas. An open diff preview stays open.
 

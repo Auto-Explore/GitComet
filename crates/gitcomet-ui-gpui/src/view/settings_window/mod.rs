@@ -319,6 +319,7 @@ enum SettingsSection {
     BrowserOpenTarget,
     UiFont,
     EditorFont,
+    FallbackFonts,
     ExternalCodeEditor,
     DateFormat,
     Timezone,
@@ -349,9 +350,11 @@ impl SettingsSection {
         match self {
             #[cfg(target_os = "windows")]
             Self::GraphicsRenderer => SettingsCategory::General,
-            Self::UiScale | Self::WindowControls | Self::UiFont | Self::EditorFont => {
-                SettingsCategory::Appearance
-            }
+            Self::UiScale
+            | Self::WindowControls
+            | Self::UiFont
+            | Self::EditorFont
+            | Self::FallbackFonts => SettingsCategory::Appearance,
             Self::BrowserOpenTarget
             | Self::ExternalCodeEditor
             | Self::DateFormat
@@ -497,7 +500,7 @@ impl SettingsCategory {
             Self::Appearance => {
                 "appearance theme themes color colour scheme dark light automatic custom \
                  interface default ui scale zoom density compact comfortable spacious window controls \
-                 title bar minimize maximize tiling typography ui font editor font ligatures \
+                 title bar minimize maximize tiling typography ui font editor font fallback fonts ligatures \
                  font size markdown preview repository tabs close button"
             }
             Self::Workspaces => {
@@ -643,8 +646,7 @@ pub(crate) struct SettingsWindowView {
     ui_font_family: String,
     editor_font_family: String,
     use_font_ligatures: bool,
-    ui_font_options: Arc<[String]>,
-    editor_font_options: Arc<[String]>,
+    font_pickers: fallback_fonts::FontPickers,
     external_editor_options: Arc<[crate::external_editor::ExternalEditorOption]>,
     external_editor_options_state: ExternalEditorOptionsState,
     settings_window_scroll: ScrollHandle,
@@ -1508,8 +1510,7 @@ impl SettingsWindowView {
             ui_font_family: font_preferences.ui_font_family,
             editor_font_family: font_preferences.editor_font_family,
             use_font_ligatures: font_preferences.use_font_ligatures,
-            ui_font_options: crate::font_preferences::ui_font_options(window),
-            editor_font_options: crate::font_preferences::editor_font_options(window),
+            font_pickers: fallback_fonts::FontPickers::new(window, cx),
             external_editor_options,
             external_editor_options_state: ExternalEditorOptionsState::NotLoaded,
             settings_window_scroll: ScrollHandle::default(),
@@ -1731,6 +1732,7 @@ mod cards;
 pub(crate) mod close_guards;
 mod extension_host;
 mod extension_pages;
+mod fallback_fonts;
 #[cfg(target_os = "windows")]
 mod graphics_renderer;
 mod prefs;

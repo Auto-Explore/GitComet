@@ -123,7 +123,7 @@ fn best_middle_candidate_exhaustive(
     font_size: Pixels,
     max_width: Pixels,
 ) -> Option<CandidateLayout> {
-    let boundaries = char_boundaries(text.as_ref());
+    let boundaries = grapheme_boundaries(text.as_ref());
     let mut best: Option<MeasuredCandidate> = None;
 
     for &prefix_end in &boundaries[1..boundaries.len().saturating_sub(1)] {
@@ -174,7 +174,7 @@ fn best_focus_candidate_exhaustive(
     focus: Range<usize>,
     mode: FocusSearchMode,
 ) -> Option<CandidateLayout> {
-    let boundaries = char_boundaries(text.as_ref());
+    let boundaries = grapheme_boundaries(text.as_ref());
     let mut best: Option<MeasuredCandidate> = None;
 
     for &start in &boundaries {
@@ -718,7 +718,7 @@ fn truncate_around_focus_returns_ellipsis_only_when_center_seed_cannot_fit(
 }
 
 #[gpui::test]
-fn truncate_around_focus_handles_multibyte_focus_ranges_on_char_boundaries(
+fn truncate_around_focus_handles_multibyte_focus_ranges_on_grapheme_boundaries(
     cx: &mut gpui::TestAppContext,
 ) {
     let text: SharedString = "prefix-éééé-suffix".into();

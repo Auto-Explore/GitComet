@@ -19,12 +19,16 @@ fn ref_repo() -> RepoState {
             target: commit.clone(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "release".into(),
             target: commit.clone(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
     ]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
@@ -35,6 +39,7 @@ fn ref_repo() -> RepoState {
     repo.tags = Loadable::Ready(Arc::new(vec![Tag {
         name: "release".into(),
         target: commit.clone(),
+        created: None,
     }]));
     repo.remote_tags = Loadable::Ready(Arc::new(vec![]));
     repo.remotes = Loadable::Ready(Arc::new(vec![Remote {
@@ -514,6 +519,8 @@ fn lfs_push_menu_preserves_the_structured_upstream_remote(cx: &mut gpui::TestApp
                 branch: branch.into(),
             }),
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         }]));
         repo.remotes = Loadable::Ready(Arc::new(
             ["origin", "team", "team/alice"]
@@ -620,6 +627,8 @@ fn tag_push_on_adjusted_branch_can_set_upstream_when_annex_takeover_is_disabled(
         target: CommitId("deadbeef".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     let mut support = gitcomet_core::large_files::LargeFileSupport::default();
     support.annex.uuid = Some("u".into());
@@ -651,6 +660,8 @@ fn pull_controls_on_adjusted_branches_follow_annex_support_and_settings(
         target: CommitId("deadbeef".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     let mut annex = gitcomet_core::large_files::LargeFileSupport::default();
     annex.annex.uuid = Some("u".into());

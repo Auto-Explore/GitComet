@@ -1118,6 +1118,7 @@ fn indexed_history_real_wheel_and_thumb_keep_position_during_refresh(
                 commit_id: index.commit_id(0).unwrap(),
                 fallback_scope: None,
                 worktree_path: None,
+                missing_tag: None,
             })
         });
     });
@@ -1227,6 +1228,8 @@ fn indexed_history_real_wheel_and_thumb_keep_position_during_refresh(
         target: head.clone(),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     state.repos[0].branches_rev += 1;
     store.replace_snapshot_for_test(Arc::new(state.clone()));

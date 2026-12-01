@@ -755,7 +755,8 @@ impl SettingsWindowView {
         let theme = this.theme;
         range
             .filter_map(|ix| {
-                this.ui_font_options
+                this.font_pickers
+                    .ui_options
                     .get(ix)
                     .cloned()
                     .map(|family| (ix, family))
@@ -789,7 +790,8 @@ impl SettingsWindowView {
         let theme = this.theme;
         range
             .filter_map(|ix| {
-                this.editor_font_options
+                this.font_pickers
+                    .editor_options
                     .get(ix)
                     .cloned()
                     .map(|family| (ix, family))

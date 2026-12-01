@@ -10,6 +10,7 @@ use gix::bstr::ByteSlice as _;
 use rustc_hash::FxHashSet;
 use std::str;
 use std::thread;
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 fn parse_ls_remote_tag_names(output: &str) -> FxHashSet<String> {
     output
@@ -49,6 +50,32 @@ fn local_tags_to_prune(local_tags_output: &str, remote_tags: &FxHashSet<String>)
         .collect()
 }
 
+/// One more object read per tag: an annotated tag's own object for its
+/// tagger, or a lightweight tag's commit for its committer.
+fn tag_created(
+    repo: &gix::Repository,
+    raw: Option<&gix::oid>,
+    peeled: gix::ObjectId,
+) -> Option<SystemTime> {
+    let seconds = match raw.filter(|raw| *raw != peeled) {
+        Some(tag) => {
+            repo.find_object(tag)
+                .ok()?
+                .try_into_tag()
+                .ok()?
+                .tagger()
+                .ok()??
+                .time()
+                .ok()?
+                .seconds
+        }
+        None => repo.find_commit(peeled).ok()?.time().ok()?.seconds,
+    };
+    u64::try_from(seconds)
+        .ok()
+        .map(|secs| UNIX_EPOCH + Duration::from_secs(secs))
+}
+
 fn delete_local_tag(repo: &gix::Repository, name: &str) -> Result<()> {
     let ref_name = format!("refs/tags/{name}");
     if !crate::refs::delete_named(repo, &ref_name)? {
@@ -76,6 +103,16 @@ impl GixRepo {
             .map_err(|e| Error::new(ErrorKind::Backend(format!("gix tags: {e}"))).with_source(e))?
             .peeled();
 
+        // Taken out so the reads run unlocked; a listing racing this one
+        // reads its tags' objects again, which is harmless.
+        let known = std::mem::take(
+            &mut *self
+                .tag_time_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        );
+        let mut times =
+            rustc_hash::FxHashMap::with_capacity_and_hasher(iter.size_hint().0, Default::default());
         let mut tags = Vec::with_capacity(iter.size_hint().0);
         for reference in iter {
             cancellation.check_cancelled()?;
@@ -83,9 +120,28 @@ impl GixRepo {
                 Error::new(ErrorKind::Backend(format!("gix ref iter: {e}"))).with_source(e)
             })?;
             let name = reference.name().shorten().to_str_lossy().into_owned();
-            let target = CommitId(oid_to_arc_str(&reference.id()));
-            tags.push(Tag { name, target });
+            let peeled = reference.id().detach();
+            let raw = reference.target().try_id().map(ToOwned::to_owned);
+            // The object the time is read from, one read per tag when new.
+            let dated = raw.unwrap_or(peeled);
+            let created = known
+                .get(&dated)
+                .copied()
+                .or_else(|| tag_created(&repo, raw.as_deref(), peeled));
+            if let Some(created) = created {
+                times.insert(dated, created);
+            }
+            let target = CommitId(oid_to_arc_str(&peeled));
+            tags.push(Tag {
+                name,
+                target,
+                created,
+            });
         }
+        *self
+            .tag_time_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = times;
 
         cancellation.check_cancelled()?;
         tags.sort_unstable_by(|a, b| a.name.cmp(&b.name));
@@ -326,6 +382,79 @@ mod tests {
     fn open_repo(workdir: &Path) -> GixRepo {
         init_test_repo(workdir);
         crate::test_support::open_repo(workdir)
+    }
+
+    fn git_dated(workdir: &Path, unix_secs: u64, args: &[&str]) {
+        let output = crate::test_support::git_command()
+            .arg("-C")
+            .arg(workdir)
+            .env("GIT_COMMITTER_DATE", format!("{unix_secs} +0000"))
+            .args(args)
+            .output()
+            .expect("spawn git");
+        assert!(output.status.success(), "{output:?}");
+    }
+
+    #[test]
+    fn tags_carry_the_tagger_time_or_else_the_commit_time() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = open_repo(dir.path());
+        git_dated(
+            dir.path(),
+            1_000_000_000,
+            &["commit", "--allow-empty", "-m", "base"],
+        );
+        // A lightweight tag has no time of its own: it takes its commit's.
+        git_dated(dir.path(), 2_000_000_000, &["tag", "light"]);
+        // An annotated tag made later than its commit keeps its own time.
+        git_dated(
+            dir.path(),
+            1_500_000_000,
+            &["tag", "-a", "-m", "release", "annotated"],
+        );
+        let tags = repo
+            .list_tags_cancellable_impl(&CancellationToken::new())
+            .unwrap();
+        let created = |name: &str| {
+            tags.iter()
+                .find(|tag| tag.name == name)
+                .unwrap_or_else(|| panic!("no tag {name} in {tags:?}"))
+                .created
+        };
+        let at = |secs| Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs));
+        assert_eq!(created("light"), at(1_000_000_000));
+        assert_eq!(created("annotated"), at(1_500_000_000));
+    }
+
+    /// Tag times are read once per tag: a listing keeps them by the object
+    /// they came from, and forgets a deleted tag's.
+    #[test]
+    fn a_listing_keeps_only_its_tags_times() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = open_repo(dir.path());
+        git_dated(
+            dir.path(),
+            1_000_000_000,
+            &["commit", "--allow-empty", "-m", "base"],
+        );
+        git_dated(dir.path(), 1_000_000_000, &["tag", "light"]);
+        git_dated(
+            dir.path(),
+            1_500_000_000,
+            &["tag", "-a", "-m", "release", "annotated"],
+        );
+        let list = || {
+            repo.list_tags_cancellable_impl(&CancellationToken::new())
+                .unwrap()
+        };
+        let kept = || repo.tag_time_cache.lock().unwrap().len();
+        let first = list();
+        // One entry per dated object: the commit and the tag object.
+        assert_eq!(kept(), 2);
+        assert_eq!(list(), first, "a kept time reads the same");
+        git_dated(dir.path(), 1_500_000_000, &["tag", "-d", "annotated"]);
+        assert_eq!(list().len(), 1);
+        assert_eq!(kept(), 1);
     }
 
     #[test]

@@ -1045,8 +1045,6 @@ pub struct GitCometView {
     /// Present only when an extension registers a sidebar tab.
     pub(super) sidebar_tabs:
         Option<super::repository_views::ViewRouter<gitcomet_extension_api::SidebarTabDescriptor>>,
-    /// Present only when an extension registers a sidebar section.
-    pub(super) sidebar_sections: Option<super::repository_views::SidebarSections>,
     pub(super) tooltip_host: Entity<TooltipHost>,
     pub(super) toast_host: Entity<ToastHost>,
     pub(super) history_refs_hover_host: Entity<HistoryRefsHoverHost>,

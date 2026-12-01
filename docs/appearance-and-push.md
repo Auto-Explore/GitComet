@@ -33,6 +33,36 @@ macOS the traffic lights are centred on that same fixed bar. The window frame's
 resize border is not part of this and still follows the UI scale.
 
 
+## Font fallbacks
+
+GitComet can display several scripts in the same name, commit message, or line
+of code. It tries the selected UI or editor font first, then your fallback fonts
+in order, then the bundled Plex Sans Arabic, Plex Math, and Noto Sans CJK
+faces, followed by the operating system's fallback fonts.
+
+Open **Settings → Appearance → Typography → Fallback fonts** to search and add
+fonts, move a font up or down, or remove it. Changes apply in open windows and
+are saved across restarts. An unavailable font stays in the list and is used
+again when you install it.
+
+Chinese, Japanese, and Korean names work offline. For characters shared
+across languages, GitComet picks the bundled regional face for the first
+Chinese, Japanese, or Korean language in your system preferences. It uses
+Simplified Chinese when none is set. To choose another form, move the
+**Noto Sans CJK** family with your preferred regional suffix to the top of
+your fallback list. Choose **JP** for Japan, **KR** for Korea, **SC** for
+Simplified Chinese, **TC** for Taiwan, or **HK** for Hong Kong.
+
+Use **Install fonts** to find additional Noto families. Restart GitComet after
+installing a font. [Noto font downloads](https://fonts.google.com/noto)
+
+- **Linux** can install fonts with its font manager or package manager.
+- **Windows** can install downloaded fonts or supplemental language fonts in
+  **Settings → Personalization → Fonts**.
+  [Microsoft font installation guide](https://support.microsoft.com/en-us/windows/experience/personalization/manage-fonts-in-windows)
+- **macOS** can install or download fonts with **Font Book**.
+  [Apple font installation guide](https://support.apple.com/guide/font-book/fntbk1000/mac)
+
 ## Git log graph
 
 **Settings → Git Log → Show graph gradient** controls the lane-colored fade beside
@@ -43,6 +73,34 @@ borders, branch colors, and history mode intact.
 When on, the gradient follows each window's effective theme. Theme authors can
 adjust or disable it with [`graph_fade_opacity`](themes.md#graph-gradient).
 
+### Push and pull counts on branch pills
+
+A local branch shows an arrow and a count when it has commits to push or pull,
+on its pill in the log and on its sidebar row. Hover either to read the same
+state in words. Counts above 99 show as 99+.
+
+| Branch state | Shows |
+| --- | --- |
+| Ahead of its upstream | Green ↑ and the commits to push |
+| Behind its upstream | Orange ↓ and the commits to pull |
+| Diverged from its upstream | Both arrows and counts |
+| No upstream, with commits on no remote branch | Grey ↑ and those commits |
+| Upstream branch deleted on the remote | A faint crossed-out cloud |
+| In sync, or nothing to push | The computer or cloud icon |
+
+A repository with no remote shows no counts. A local branch on the same commit
+as a remote branch of the same name shows as in sync. A worktree row in the
+sidebar shows its branch's arrows too.
+
+In the sidebar, a branch with no upstream whose commits are all on a remote
+shows a struck-through cloud where the ↑ would be.
+
+Lanes from commits that are on no remote branch are dashed, and their commit
+dots are hollow rings; a commit a remote has keeps a solid dot. Each branch
+keeps one lane colour, picked from its name, so its log lane and its sidebar
+badges match before the log has loaded. A remote branch shares its local
+branch's colour.
+
 ## History context menu
 
 Right-click anywhere on a history row, including its branch and tag badges, to
@@ -52,6 +110,27 @@ only one group opens at a time. Sidebar ref menus remain specific to their ref.
 
 Use Up/Down to navigate, Right to expand, Left to collapse, Enter/Space to
 activate and Escape to close and return focus.
+
+## Stashes, submodules and tags in the sidebar
+
+Stash and submodule rows have a second line, as worktree rows do. A stash shows
+the branch it was made on and its age. A submodule shows its
+folder, the short SHA of its checked-out commit, in the warning colour when it
+differs from the recorded one, and its branch. Hover a row for the rest, such
+as a stash's base commit or a submodule's recorded commit and URL.
+
+Right-click the **Stashes** header to stash changes, apply, pop or drop a
+stash, or reload the list. Right-click a stash to apply, pop, branch from,
+compare, copy or drop it. **Create branch from stash…** runs `git stash
+branch`: the branch starts at the commit the stash was made on and is checked
+out with the stash applied, and the stash is dropped once it applies cleanly.
+
+Right-click the **Tags** header to tag HEAD, fetch tags from a remote or prune
+local tags. Fetching tags never moves a local tag that differs from the
+remote's.
+
+Selecting a stash shows **Stash details**, with a **Stash** pill whose menu
+holds the stash's actions.
 
 ## Push with tags
 

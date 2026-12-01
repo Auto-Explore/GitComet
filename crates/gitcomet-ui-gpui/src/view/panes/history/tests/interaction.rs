@@ -289,6 +289,7 @@ fn a_worktree_reveal_caches_the_commits_row_not_the_worktree_row(cx: &mut gpui::
                 repo_id,
                 commit_id: CommitId("tip".into()),
                 fallback_scope: None,
+                missing_tag: None,
             });
             history.drive_pending_history_reveal(cx);
 
@@ -636,7 +637,8 @@ fn a_new_branch_recolours_the_selected_lane(cx: &mut gpui::TestAppContext) {
     ensure_history_cache_for_tests(
         cx,
         &view,
-        state_with_branches(vec![branch("main", "tip"), branch("behind", "behind")], 2),
+        // A branch on the selected commit gives its lane that branch's colour.
+        state_with_branches(vec![branch("main", "tip"), branch("side", "other")], 2),
     );
     wait_until(cx, "history cache for the branched graph", |cx| {
         cx.update(|_window, app| {
@@ -980,10 +982,12 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
         gitcomet_core::domain::Tag {
             name: "release".to_string(),
             target: commit_id.clone(),
+            created: None,
         },
         gitcomet_core::domain::Tag {
             name: "old-release".to_string(),
             target: base_commit_id.clone(),
+            created: None,
         },
     ]));
     repo.tags_rev = 1;

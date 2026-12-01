@@ -1,19 +1,119 @@
 //! Revisioned rows and file sets for the repository sidebar.
-use crate::{HostedAction, RepositoryViewContext, RowMark, SlotSignal};
+use crate::{HostedAction, HostedMenuItem, RepositoryViewContext, RowMark, SlotSignal};
+use gitcomet_core::domain::CommitId;
 use gitcomet_ui_kit::gpui::{App, SharedString};
-use std::{path::PathBuf, rc::Rc, sync::Arc};
+use std::{collections::HashMap, path::PathBuf, rc::Rc, sync::Arc, time::SystemTime};
 
+/// A theme colour for contributed text and icons, so rows follow the theme.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SidebarTone {
+    #[default]
+    Primary,
+    Secondary,
+    Muted,
+    Accent,
+    Success,
+    Warning,
+    Danger,
+}
+
+/// One piece of a row line. The host lays spans out left to right.
 #[derive(Clone)]
 #[non_exhaustive]
-pub struct SidebarRow {
+pub enum SidebarSpan {
+    Text {
+        text: SharedString,
+        tone: SidebarTone,
+    },
+    Icon {
+        path: SharedString,
+        tone: SidebarTone,
+    },
+    Mark(RowMark),
+    /// Shown as a relative time ("5 mins ago"), formatted on every paint so
+    /// it never goes stale.
+    Time(SystemTime),
+    /// A small icon button; its click runs `action` instead of the row's.
+    Button {
+        icon: SharedString,
+        tooltip: SharedString,
+        action: HostedAction,
+    },
+}
+
+impl SidebarSpan {
+    pub fn text(text: impl Into<SharedString>, tone: SidebarTone) -> Self {
+        Self::Text {
+            text: text.into(),
+            tone,
+        }
+    }
+
+    pub fn icon(path: impl Into<SharedString>, tone: SidebarTone) -> Self {
+        Self::Icon {
+            path: path.into(),
+            tone,
+        }
+    }
+
+    pub fn time(at: SystemTime) -> Self {
+        Self::Time(at)
+    }
+
+    pub fn button(
+        icon: impl Into<SharedString>,
+        tooltip: impl Into<SharedString>,
+        action: HostedAction,
+    ) -> Self {
+        Self::Button {
+            icon: icon.into(),
+            tooltip: tooltip.into(),
+            action,
+        }
+    }
+}
+
+/// A right-click menu, asked for when the row is right-clicked.
+pub type SidebarRowMenu = Rc<dyn Fn(&App) -> Vec<HostedMenuItem>>;
+
+/// A second line under a row's label, made of spans.
+#[derive(Clone, Default)]
+#[non_exhaustive]
+pub struct SidebarLine {
+    pub spans: Vec<SidebarSpan>,
+}
+
+impl SidebarLine {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with(mut self, span: SidebarSpan) -> Self {
+        self.spans.push(span);
+        self
+    }
+}
+
+/// A one-line row: an icon, a label, trailing spans that the label
+/// truncates before, and what a click and a double click do.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct SidebarLineRow {
     pub id: SharedString,
     pub label: SharedString,
     pub icon: Option<SharedString>,
+    /// The icon's colour, e.g. a status.
+    pub icon_tone: SidebarTone,
     pub mark: Option<RowMark>,
+    pub trailing: Vec<SidebarSpan>,
+    pub tooltip: Option<SharedString>,
     pub action: HostedAction,
+    pub secondary_action: Option<HostedAction>,
+    pub menu: Option<SidebarRowMenu>,
 }
 
-impl SidebarRow {
+impl SidebarLineRow {
     pub fn new(
         id: impl Into<SharedString>,
         label: impl Into<SharedString>,
@@ -23,9 +123,24 @@ impl SidebarRow {
             id: id.into(),
             label: label.into(),
             icon: None,
+            icon_tone: SidebarTone::Primary,
             mark: None,
+            trailing: Vec::new(),
+            tooltip: None,
             action,
+            secondary_action: None,
+            menu: None,
         }
+    }
+
+    pub fn with_icon_tone(mut self, tone: SidebarTone) -> Self {
+        self.icon_tone = tone;
+        self
+    }
+
+    pub fn with_menu(mut self, menu: impl Fn(&App) -> Vec<HostedMenuItem> + 'static) -> Self {
+        self.menu = Some(Rc::new(menu));
+        self
     }
 
     pub fn with_icon(mut self, icon: impl Into<SharedString>) -> Self {
@@ -37,6 +152,142 @@ impl SidebarRow {
         self.mark = Some(mark);
         self
     }
+
+    pub fn with_trailing(mut self, span: SidebarSpan) -> Self {
+        self.trailing.push(span);
+        self
+    }
+
+    pub fn with_tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+
+    /// Runs on the second click of a double click; the first click of it
+    /// has already run `action`, as on the built-in rows.
+    pub fn with_secondary_action(mut self, action: HostedAction) -> Self {
+        self.secondary_action = Some(action);
+        self
+    }
+}
+
+/// A contributed row: one line, or two with a detail line under it.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct SidebarRow {
+    pub line: SidebarLineRow,
+    pub detail: Option<SidebarLine>,
+}
+
+impl SidebarRow {
+    pub fn new(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        action: HostedAction,
+    ) -> Self {
+        SidebarLineRow::new(id, label, action).into()
+    }
+
+    pub fn with_icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.line = self.line.with_icon(icon);
+        self
+    }
+
+    pub fn with_mark(mut self, mark: RowMark) -> Self {
+        self.line = self.line.with_mark(mark);
+        self
+    }
+
+    pub fn with_trailing(mut self, span: SidebarSpan) -> Self {
+        self.line = self.line.with_trailing(span);
+        self
+    }
+
+    pub fn with_tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
+        self.line = self.line.with_tooltip(tooltip);
+        self
+    }
+
+    pub fn with_secondary_action(mut self, action: HostedAction) -> Self {
+        self.line = self.line.with_secondary_action(action);
+        self
+    }
+
+    pub fn with_detail(mut self, detail: SidebarLine) -> Self {
+        self.detail = Some(detail);
+        self
+    }
+
+    pub fn with_icon_tone(mut self, tone: SidebarTone) -> Self {
+        self.line = self.line.with_icon_tone(tone);
+        self
+    }
+
+    pub fn with_menu(mut self, menu: impl Fn(&App) -> Vec<HostedMenuItem> + 'static) -> Self {
+        self.line = self.line.with_menu(menu);
+        self
+    }
+}
+
+/// Rows a section keeps behind one collapsible line, e.g. older items.
+/// The sidebar's search looks inside a collapsed group too.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct SidebarGroup {
+    pub id: SharedString,
+    pub label: SharedString,
+    pub rows: Vec<SidebarRow>,
+    pub collapsed_by_default: bool,
+}
+
+impl SidebarGroup {
+    pub fn new(
+        id: impl Into<SharedString>,
+        label: impl Into<SharedString>,
+        rows: Vec<SidebarRow>,
+    ) -> Self {
+        Self {
+            id: id.into(),
+            label: label.into(),
+            rows,
+            collapsed_by_default: false,
+        }
+    }
+
+    pub fn collapsed_by_default(mut self) -> Self {
+        self.collapsed_by_default = true;
+        self
+    }
+}
+
+impl From<SidebarLineRow> for SidebarRow {
+    fn from(line: SidebarLineRow) -> Self {
+        Self { line, detail: None }
+    }
+}
+
+/// The sidebar's own sections, for placing contributed sections among them.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum BuiltinSection {
+    LocalBranches,
+    RemoteBranches,
+    Worktrees,
+    Submodules,
+    Annex,
+    Stashes,
+    Tags,
+}
+
+/// Where a contributed section goes. A section placed by one the repository
+/// does not show goes to the end.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+#[non_exhaustive]
+pub enum SidebarPlacement {
+    Before(BuiltinSection),
+    After(BuiltinSection),
+    #[default]
+    End,
 }
 
 pub type SidebarFileOpen = Rc<dyn Fn(&PathBuf, &mut App)>;
@@ -57,6 +308,14 @@ pub struct SidebarSectionRows {
     pub title: SharedString,
     pub rows: Vec<SidebarRow>,
     pub files: Option<SidebarFileSet>,
+    pub placement: SidebarPlacement,
+    /// Drawn in the header's icon column, like the built-in sections' icons.
+    pub icon: Option<SharedString>,
+    /// After `rows`, each behind its own collapsible line.
+    pub groups: Vec<SidebarGroup>,
+    /// Shown, quietly, when the section has no rows or groups; without it an
+    /// empty section is not drawn.
+    pub empty_caption: Option<SharedString>,
 }
 
 impl SidebarSectionRows {
@@ -70,11 +329,35 @@ impl SidebarSectionRows {
             title: title.into(),
             rows,
             files: None,
+            placement: SidebarPlacement::End,
+            icon: None,
+            groups: Vec::new(),
+            empty_caption: None,
         }
+    }
+
+    pub fn with_icon(mut self, icon: impl Into<SharedString>) -> Self {
+        self.icon = Some(icon.into());
+        self
+    }
+
+    pub fn with_group(mut self, group: SidebarGroup) -> Self {
+        self.groups.push(group);
+        self
+    }
+
+    pub fn with_empty_caption(mut self, caption: impl Into<SharedString>) -> Self {
+        self.empty_caption = Some(caption.into());
+        self
     }
 
     pub fn with_files(mut self, files: SidebarFileSet) -> Self {
         self.files = Some(files);
+        self
+    }
+
+    pub fn with_placement(mut self, placement: SidebarPlacement) -> Self {
+        self.placement = placement;
         self
     }
 }
@@ -123,5 +406,193 @@ impl SidebarFileSet {
             )
             .with_icon("icons/file.svg")
         })
+    }
+}
+
+/// A built-in row other than a branch, by what it shows.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum BuiltinRowKey {
+    Worktree(PathBuf),
+    Stash(CommitId),
+    Tag(String),
+    Submodule(PathBuf),
+    /// A git-annex repository, by its UUID.
+    Annex(String),
+}
+
+/// A branch row, by the branch it shows.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+#[non_exhaustive]
+pub enum BranchRowKey {
+    Local(String),
+    Remote { remote: String, branch: String },
+}
+
+/// What an extension adds to a built-in row. Trailing spans follow the
+/// row's own content on its first line; a detail line goes under it (after
+/// the row's own second line on a worktree) and makes a one-line row two
+/// lines tall.
+#[derive(Clone, Default)]
+#[non_exhaustive]
+pub struct SidebarRowPatch {
+    pub trailing: Vec<SidebarSpan>,
+    pub detail: Option<SidebarLine>,
+    pub tooltip: Option<SharedString>,
+}
+
+impl SidebarRowPatch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_trailing(mut self, span: SidebarSpan) -> Self {
+        self.trailing.push(span);
+        self
+    }
+
+    pub fn with_detail(mut self, detail: SidebarLine) -> Self {
+        self.detail = Some(detail);
+        self
+    }
+
+    pub fn with_tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+}
+
+#[derive(Clone)]
+#[non_exhaustive]
+pub enum SidebarRowOverride {
+    Hide,
+    /// The row is drawn as this one, in the built-in row's place; its own
+    /// click, double click and menu are gone.
+    Replace(Box<SidebarRow>),
+    Decorate(SidebarRowPatch),
+}
+
+/// What an extension adds to a branch row: spans after the name, which
+/// truncates first, and a tooltip. Branch rows stay one line, since they
+/// stick to the top of the sidebar.
+#[derive(Clone, Default)]
+#[non_exhaustive]
+pub struct BranchRowPatch {
+    pub trailing: Vec<SidebarSpan>,
+    pub tooltip: Option<SharedString>,
+}
+
+impl BranchRowPatch {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_trailing(mut self, span: SidebarSpan) -> Self {
+        self.trailing.push(span);
+        self
+    }
+
+    pub fn with_tooltip(mut self, tooltip: impl Into<SharedString>) -> Self {
+        self.tooltip = Some(tooltip.into());
+        self
+    }
+}
+
+#[derive(Clone)]
+#[non_exhaustive]
+pub enum BranchRowOverride {
+    Hide,
+    /// One line in the branch's place: it keeps the branch's pins and sticky
+    /// position, but its checkout, drag, focus eye and branch menu are gone.
+    Replace(Box<SidebarLineRow>),
+    Decorate(BranchRowPatch),
+}
+
+#[derive(Clone)]
+#[non_exhaustive]
+pub enum SectionOverride {
+    Hide,
+    /// These rows in the built-in section's place; their placement is
+    /// ignored.
+    Replace(SidebarSectionRows),
+}
+
+/// One decorator's changes to the built-in sidebar for one repository.
+/// Where two decorators touch the same row, the later registration wins.
+#[derive(Clone, Default)]
+#[non_exhaustive]
+pub struct SidebarOverrides {
+    pub rows: HashMap<BuiltinRowKey, SidebarRowOverride>,
+    pub branches: HashMap<BranchRowKey, BranchRowOverride>,
+    pub sections: HashMap<BuiltinSection, SectionOverride>,
+}
+
+impl SidebarOverrides {
+    pub fn new() -> Self {
+        Self::default()
+    }
+
+    pub fn with_row(mut self, key: BuiltinRowKey, change: SidebarRowOverride) -> Self {
+        self.rows.insert(key, change);
+        self
+    }
+
+    pub fn with_branch(mut self, key: BranchRowKey, change: BranchRowOverride) -> Self {
+        self.branches.insert(key, change);
+        self
+    }
+
+    pub fn with_section(mut self, section: BuiltinSection, change: SectionOverride) -> Self {
+        self.sections.insert(section, change);
+        self
+    }
+
+    /// Adds `other`'s changes over this one's.
+    pub fn extend(&mut self, other: SidebarOverrides) {
+        self.rows.extend(other.rows);
+        self.branches.extend(other.branches);
+        self.sections.extend(other.sections);
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.rows.is_empty() && self.branches.is_empty() && self.sections.is_empty()
+    }
+}
+
+pub type SidebarOverridesProvider = Rc<dyn Fn(&RepositoryViewContext, &App) -> SidebarOverrides>;
+
+/// Hides, replaces or decorates built-in rows and sections. Invoked when its
+/// revision or the repository lifetime changes; the host keeps the result.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct SidebarDecorator {
+    pub signal: SlotSignal,
+    pub overrides: SidebarOverridesProvider,
+    pub row_menu: Option<SidebarRowMenuProvider>,
+}
+
+/// Entries for a built-in row's own menu, asked for when it is right-clicked;
+/// they follow the row's entries.
+pub type SidebarRowMenuProvider =
+    Rc<dyn Fn(&RepositoryViewContext, &BuiltinRowKey, &App) -> Vec<HostedMenuItem>>;
+
+impl SidebarDecorator {
+    pub fn new(
+        signal: SlotSignal,
+        overrides: impl Fn(&RepositoryViewContext, &App) -> SidebarOverrides + 'static,
+    ) -> Self {
+        Self {
+            signal,
+            overrides: Rc::new(overrides),
+            row_menu: None,
+        }
+    }
+
+    pub fn with_row_menu(
+        mut self,
+        menu: impl Fn(&RepositoryViewContext, &BuiltinRowKey, &App) -> Vec<HostedMenuItem> + 'static,
+    ) -> Self {
+        self.row_menu = Some(Rc::new(menu));
+        self
     }
 }

@@ -12,6 +12,7 @@ use super::super::sidebar_presentation::{
 };
 use super::super::*;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
+use crate::kit::variable_height_list::{VariableHeightListDecoration, variable_height_list};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use gitcomet_core::domain::{FileEntry, FileEntryKind, LogScope};
 use gitcomet_state::history_filter::HistoryFilterMsg;
@@ -34,7 +35,9 @@ pub(in crate::view) use explorer_operations::ExplorerAction;
 mod file_browser_status;
 use file_browser_status::FileBrowserStatusCache;
 // File rows borrow the branch tree's row height: one rhythm for both lists.
-use crate::view::rows::sidebar::{sidebar_list_row_height, sidebar_list_row_height_px};
+use crate::view::rows::sidebar::{
+    sidebar_detail_line_height, sidebar_list_row_height, sidebar_list_row_height_px,
+};
 
 type FileBrowserRowsCache = std::cell::RefCell<
     Option<(
@@ -187,9 +190,9 @@ pub(in crate::view) enum CollapsedSidebarSection {
 impl CollapsedSidebarSection {
     /// Rail order, top to bottom, matching the expanded sidebar.
     pub(in crate::view) const ALL: [Self; 8] = [
+        Self::Worktrees,
         Self::Local,
         Self::Remote,
-        Self::Worktrees,
         Self::Submodules,
         Self::Annex,
         Self::Stashes,
@@ -278,9 +281,12 @@ impl CollapsedSidebarSection {
             ),
             Self::Stashes => (
                 format!("stash_section_menu_{}", repo_id.0),
-                PopoverKind::StashPrompt,
+                PopoverKind::StashSectionMenu { repo_id },
             ),
-            Self::Tags => return None,
+            Self::Tags => (
+                format!("tags_section_menu_{}", repo_id.0),
+                PopoverKind::TagSectionMenu { repo_id },
+            ),
             Self::Files => (
                 format!("explorer_settings_menu_{}", repo_id.0),
                 PopoverKind::ExplorerSettingsMenu { repo_id },
@@ -332,6 +338,15 @@ impl SidebarExtensionTabs {
 
 /// A visible-row list and the indices of its rows the file search matches.
 type FileSearchMatchRows = (Rc<[FileBrowserVisibleRow]>, Rc<[usize]>);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct BranchLaneColorsKey {
+    repo_id: RepoId,
+    lifetime: u64,
+    branches_rev: u64,
+    remote_branches_rev: u64,
+    head_branch_rev: u64,
+}
 
 pub(in super::super) struct SidebarPaneView {
     /// Tabs contributed after Branches and Files; `None` without any.
@@ -403,6 +418,12 @@ pub(in super::super) struct SidebarPaneView {
     file_match_count_cache: std::cell::RefCell<Option<FileSearchMatchRows>>,
     section_locator_cache: std::cell::RefCell<Option<search::SectionLocatorCache>>,
     sidebar_presentation_cache: SidebarPresentationCache,
+    /// The active repository's branch colours, rebuilt when its branch lists
+    /// or current branch change.
+    branch_lane_colors: Option<(
+        BranchLaneColorsKey,
+        Arc<crate::view::lane_colors::BranchLaneColors>,
+    )>,
     path_display_cache: std::cell::RefCell<path_display::PathDisplayCache>,
     sidebar_collapsed_items_by_repo: BTreeMap<std::path::PathBuf, BTreeSet<String>>,
     sidebar_pinned_branches_by_repo: BTreeMap<std::path::PathBuf, BTreeSet<String>>,
@@ -412,6 +433,8 @@ pub(in super::super) struct SidebarPaneView {
     sidebar_request_fingerprint: SidebarRequestFingerprint,
     pub(in super::super) active_context_menu_invoker: Option<SharedString>,
     selected_branch: Option<SelectedBranch>,
+    /// The day a tag's age falls on is read in this timezone.
+    pub(in super::super) timezone: date_time::Timezone,
     // A branch can appear in several pinned groups and as an individual pin.
     // Keep the clicked copy's stable row key; None selects the tree copy.
     selected_branch_pin_key: Option<SharedString>,
@@ -457,6 +480,10 @@ struct SidebarNotifyFingerprint {
     history_focus_hash: u64,
     status_revs: (u64, u64),
     selected_commit: Option<CommitId>,
+    /// A selected worktree changes row selects that worktree's rows.
+    worktree_selection_rev: u64,
+    /// Worktree rows show their uncommitted change counts.
+    worktree_dirty_rev: u64,
 }
 
 impl SidebarNotifyFingerprint {
@@ -506,6 +533,9 @@ impl SidebarNotifyFingerprint {
             history_focus_hash,
             status_revs,
             selected_commit: repo.and_then(|repo| repo.history_state.selected_commit.clone()),
+            worktree_selection_rev: repo
+                .map_or(0, |repo| repo.history_state.worktree_selection_rev),
+            worktree_dirty_rev: repo.map_or(0, |repo| repo.worktree_dirty_rev),
         }
     }
 }
@@ -523,6 +553,9 @@ impl SidebarPaneView {
         let state = Arc::clone(&ui_model.read(cx).state);
         let documents = ui_model.read(cx).documents.clone();
         let documents_subscription = cx.observe(documents.changes(), |_, _, cx| cx.notify());
+        // Badges fade and light up with the lane the log highlights.
+        cx.observe_global::<crate::view::lane_colors::SelectedLaneColors>(|_, cx| cx.notify())
+            .detach();
         let mut sidebar_presentation_cache = SidebarPresentationCache::default();
         let initial_fingerprint = SidebarNotifyFingerprint::from_state_with_cache(
             &state,
@@ -710,6 +743,7 @@ impl SidebarPaneView {
             file_match_count_cache: Default::default(),
             section_locator_cache: Default::default(),
             sidebar_presentation_cache,
+            branch_lane_colors: None,
             path_display_cache: std::cell::RefCell::new(path_display::PathDisplayCache::default()),
             sidebar_collapsed_items_by_repo,
             sidebar_pinned_branches_by_repo,
@@ -722,6 +756,7 @@ impl SidebarPaneView {
             sidebar_request_fingerprint: SidebarRequestFingerprint::default(),
             active_context_menu_invoker: None,
             selected_branch: None,
+            timezone: date_time::Timezone::default(),
             selected_branch_pin_key: None,
             file_search_options: TextSearchOptions::default(),
             file_browser_rows_cache: std::cell::RefCell::new(None),
@@ -854,12 +889,82 @@ impl SidebarPaneView {
             .filter(|_| self.selected_branch_pin_key.as_ref() == pin_key)
     }
 
+    /// The colour each of the active repository's branches owns in the log,
+    /// known from the branch lists before any commit has loaded.
+    /// Remote branch tooltips date each tip from the ref metadata, which reads
+    /// every ref's tip and so stays on demand: a remote row asks for it when
+    /// the pointer enters, as a picker does when it opens.
+    pub(in crate::view) fn request_ref_metadata(&self) {
+        let Some(repo) = self.active_repo() else {
+            return;
+        };
+        if matches!(repo.ref_metadata, Loadable::NotLoaded) {
+            self.store
+                .dispatch(Msg::LoadRefMetadata { repo_id: repo.id });
+        }
+    }
+
+    pub(in crate::view) fn branch_lane_colors(
+        &mut self,
+    ) -> Arc<crate::view::lane_colors::BranchLaneColors> {
+        let Some(repo) = self.active_repo() else {
+            return Arc::default();
+        };
+        let key = BranchLaneColorsKey {
+            repo_id: repo.id,
+            lifetime: repo.lifetime(),
+            branches_rev: repo.branches_rev,
+            remote_branches_rev: repo.remote_branches_rev,
+            head_branch_rev: repo.head_branch_rev,
+        };
+        if let Some((cached, colors)) = &self.branch_lane_colors
+            && *cached == key
+        {
+            return colors.clone();
+        }
+        let colors = Arc::new(crate::view::lane_colors::BranchLaneColors::new(
+            repo.branches
+                .ready()
+                .map_or(&[][..], |rows| rows.as_slice()),
+            repo.remote_branches
+                .ready()
+                .map_or(&[][..], |rows| rows.as_slice()),
+            repo.head_branch.ready().map(String::as_str),
+        ));
+        self.branch_lane_colors = Some((key, colors.clone()));
+        colors
+    }
+
     pub(in super::super) fn active_repo_id(&self) -> Option<RepoId> {
         self.state.active_repo
     }
 
     pub(in super::super) fn active_repo(&self) -> Option<&RepoState> {
         self.active_repo_index.get(&self.state)
+    }
+
+    pub(in super::super) fn set_timezone(
+        &mut self,
+        timezone: date_time::Timezone,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.timezone != timezone {
+            self.timezone = timezone;
+            cx.notify();
+        }
+    }
+
+    /// Read at render, not carried in the rows, so an activity time or head
+    /// that moved alone repaints the row without rebuilding the list.
+    pub(in super::super) fn listed_worktree(
+        &self,
+        path: &std::path::Path,
+    ) -> Option<&gitcomet_core::domain::Worktree> {
+        self.active_repo()?
+            .worktrees
+            .ready()?
+            .iter()
+            .find(|worktree| worktree.path == path)
     }
 
     pub(in super::super) fn open_repo_for_workdir(
@@ -890,9 +995,13 @@ impl SidebarPaneView {
             .collect()
     }
 
-    /// Set the pane's mirror of the filter text directly. The real path writes
-    /// it from the filter input's subscription, which a headless test has no
-    /// way to drive.
+    /// The branch list's content height as last laid out.
+    #[cfg(test)]
+    pub(in crate::view) fn branch_list_content_height_for_test(&self) -> Option<Pixels> {
+        let handle = self.branches_scroll.0.borrow();
+        handle.last_item_size.map(|size| size.contents.height)
+    }
+
     #[cfg(test)]
     pub(in crate::view) fn list_scroll_for_test(&self) -> gpui::ScrollHandle {
         if self.collapsed_popover_section == Some(CollapsedSidebarSection::Files) {
@@ -902,6 +1011,9 @@ impl SidebarPaneView {
         }
     }
 
+    /// Set the pane's mirror of the filter text directly. The real path writes
+    /// it from the filter input's subscription, which a headless test has no
+    /// way to drive.
     #[cfg(test)]
     pub(in crate::view) fn set_branch_filter_query_for_test(&mut self, query: &str) {
         self.branch_filter_query = query.to_string();
@@ -1367,15 +1479,10 @@ impl SidebarPaneView {
             self.branch_search_options,
             self.collapsed_popover_section
                 .and_then(|section| section.storage_key()),
+            self.contributions
+                .as_ref()
+                .map(contributions::SidebarContributions::sections),
         )?;
-        let presentation = if self.collapsed_popover_section.is_none() {
-            match &mut self.contributions {
-                Some(contributions) => contributions.project(presentation),
-                None => presentation,
-            }
-        } else {
-            presentation
-        };
         self.update_sticky_context(&presentation);
         Some(presentation)
     }
@@ -1493,7 +1600,11 @@ impl SidebarPaneView {
         cx.notify();
     }
 
-    pub(in super::super) fn sidebar(&mut self, cx: &mut gpui::Context<Self>) -> gpui::Div {
+    pub(in super::super) fn sidebar(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
         self.sync_contributed_rows(cx);
         let theme = AppTheme::current(cx);
 
@@ -1521,7 +1632,7 @@ impl SidebarPaneView {
                 .debug_selector(|| "sidebar_extension_tab_content".to_string())
                 .child(view)
                 .into_any_element(),
-            (None, None, SidebarMode::Branches) => self.render_branches_content(theme, cx),
+            (None, None, SidebarMode::Branches) => self.render_branches_content(theme, window, cx),
             (None, None, SidebarMode::Files) => self.render_file_browser_content(theme, cx),
         };
 
@@ -1623,9 +1734,8 @@ impl SidebarPaneView {
         let content = if section == CollapsedSidebarSection::Files {
             self.render_file_browser_content(theme, cx)
         } else {
-            self.render_branches_content(theme, cx)
+            self.render_branches_content(theme, window, cx)
         };
-        let _ = window;
         div()
             .id("collapsed_sidebar_popover_content")
             .debug_selector(|| "collapsed_sidebar_popover_content".to_string())
@@ -1656,6 +1766,9 @@ impl SidebarPaneView {
             &self.branch_filter_query,
             self.branch_search_options,
             section.storage_key(),
+            self.contributions
+                .as_ref()
+                .map(contributions::SidebarContributions::sections),
         )
     }
 
@@ -2020,6 +2133,7 @@ impl SidebarPaneView {
     fn render_branches_content(
         &mut self,
         theme: AppTheme,
+        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         const SIDEBAR_TOP_INSET_PX: f32 = 2.0;
@@ -2045,21 +2159,25 @@ impl SidebarPaneView {
                 .into_any();
         };
 
-        let row_count = presentation.rows.len();
-        let list = uniform_list(
+        // Snapped like the list's own layout, so every row top is a device pixel.
+        let metrics = sidebar_sticky::RowMetrics {
+            line: f32::from(window.pixel_snap(sidebar_list_row_height(theme, ui_scale_percent))),
+            detail: f32::from(window.pixel_snap(sidebar_detail_line_height(ui_scale_percent))),
+        };
+        let tops = self.sidebar_row_tops(&presentation, metrics);
+        let list = variable_height_list(
             "branch_sidebar",
-            row_count,
+            tops.offsets(),
+            &self.branches_scroll,
             cx.processor(Self::render_branch_sidebar_rows),
         )
         .h_full()
         .min_h(px(0.0))
-        .track_scroll(&self.branches_scroll)
         .when(self.collapsed_popover_section.is_none(), |list| {
             list.with_decoration(sticky::StickyRows { view: cx.entity() })
         });
         let list = restrict_scroll_to_vertical_axis(list);
         let view = cx.entity();
-        let row_height = sidebar_list_row_height(theme, ui_scale_percent);
         let list = div()
             .relative()
             .h_full()
@@ -2067,11 +2185,9 @@ impl SidebarPaneView {
             .child(
                 gpui::canvas(
                     move |bounds, window, cx| {
-                        // Match the list's device-pixel rounding before it
-                        // measures and renders the first row of this frame.
-                        let row_height = window.pixel_snap(row_height);
+                        // Scroll before the list renders this frame's rows.
                         view.update(cx, |this, cx| {
-                            this.prepare_sidebar_scroll(bounds, row_height, window, cx)
+                            this.prepare_sidebar_scroll(bounds, window, cx)
                         });
                     },
                     |_, _, _, _| {},
@@ -2237,7 +2353,25 @@ impl SidebarPaneView {
         });
     }
 
-    /// Select a tag's or stash's commit in the history.
+    /// Select a tag's commit in the history, or say that no branch reaches it.
+    pub(in super::super) fn reveal_tag_commit(
+        &mut self,
+        repo_id: RepoId,
+        name: SharedString,
+        target: CommitId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let root_view = self.root_view.clone();
+        cx.defer(move |cx| {
+            let _ = root_view.update(cx, |root, cx| {
+                root.main_pane.update(cx, |pane, cx| {
+                    pane.reveal_history_tag(repo_id, target, name, cx);
+                });
+            });
+        });
+    }
+
+    /// Select a stash's commit in the history.
     pub(in super::super) fn reveal_ref_commit(
         &mut self,
         repo_id: RepoId,
@@ -2330,7 +2464,7 @@ impl Render for SidebarPaneView {
         }
         match self.collapsed_popover_section {
             Some(section) => self.render_collapsed_popover(section, window, cx),
-            None => self.sidebar(cx).into_any_element(),
+            None => self.sidebar(window, cx).into_any_element(),
         }
     }
 }
@@ -2569,7 +2703,7 @@ mod tag_row_tests;
 #[cfg(feature = "benchmarks")]
 mod sticky_benchmark;
 #[cfg(feature = "benchmarks")]
-pub use sticky_benchmark::SidebarStickyFrameFixture;
+pub use sticky_benchmark::{SidebarStickyFrameFixture, SidebarStickyGeometry};
 
 #[cfg(test)]
 mod explorer_drag_tests;

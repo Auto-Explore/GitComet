@@ -314,6 +314,7 @@ impl HistoryView {
             branches_rev: repo.branches_rev,
             remote_branches: HistoryRemoteBranchesKey::of(repo),
             stashes_rev: repo.stashes_rev,
+            line_tips: self.history_remote_refs(repo).tips.clone(),
         }
     }
 
@@ -494,10 +495,11 @@ impl HistoryView {
                             && old.branches == branches
                             && old.remotes == remotes
                             && old.stashes == stashes
+                            && old.key.line_tips == task_key.line_tips
                     });
                     let graph = match reusable {
                         Some(old) => old.graph.clone(),
-                        None => Arc::new(IndexedGraph::build_reusing(
+                        None => Arc::new(IndexedGraph::build_styled_reusing(
                             index,
                             &branches,
                             &remotes,
@@ -506,6 +508,7 @@ impl HistoryView {
                             head.as_deref(),
                             &cancellation,
                             previous.as_ref().map(|old| old.graph.as_ref()),
+                            &task_key.line_tips,
                         )?),
                     };
                     let presentation = Arc::new(Presentation {
@@ -1653,20 +1656,114 @@ impl HistoryView {
             self.scroll_indexed_to(row, true);
             self.cancel_history_scroll_reveal();
             cx.notify();
-        } else if let Some(scope) = pending
-            .fallback_scope
-            .filter(|scope| *scope != shown.key.history_scope)
-        {
-            self.store.dispatch(HistoryFilterMsg::SetScope {
-                repo_id: pending.repo_id,
-                scope,
-            });
-        } else if self.active_repo().is_some_and(|repo| {
-            repo.history_state.log_snapshot.as_ref() == Some(&shown.graph.projection.index.snapshot)
-        }) {
-            self.cancel_history_scroll_reveal();
+        } else {
+            let (repo_focused, snapshot_current) =
+                self.active_repo().map_or((false, false), |repo| {
+                    (
+                        !repo.history_state.history_focus.is_empty(),
+                        repo.history_state.log_snapshot.as_ref()
+                            == Some(&shown.graph.projection.index.snapshot),
+                    )
+                });
+            match indexed_reveal_miss(
+                pending.fallback_scope,
+                shown.key.history_scope,
+                !shown.key.history_focus.is_empty(),
+                repo_focused,
+                snapshot_current,
+            ) {
+                IndexedRevealMiss::ClearFocus => self.store.dispatch(HistoryFilterMsg::SetFocus {
+                    repo_id: pending.repo_id,
+                    focus: Default::default(),
+                }),
+                IndexedRevealMiss::WidenScope(scope) => {
+                    self.store.dispatch(HistoryFilterMsg::SetScope {
+                        repo_id: pending.repo_id,
+                        scope,
+                    })
+                }
+                IndexedRevealMiss::NotFound => {
+                    if let Some(tag) = &pending.missing_tag {
+                        self.note_tag_not_in_log(tag, cx);
+                    }
+                    self.cancel_history_scroll_reveal();
+                }
+                IndexedRevealMiss::Wait => {}
+            }
         }
         true
+    }
+}
+
+/// What an indexed reveal does when the shown log lacks its commit.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum IndexedRevealMiss {
+    /// A focus walks only its own refs in every scope: drop it first, as the
+    /// paged log does.
+    ClearFocus,
+    WidenScope(LogScope),
+    /// Every scope was searched, unfocused, and the whole log is indexed.
+    NotFound,
+    /// The log that could hold it is still being indexed.
+    Wait,
+}
+
+fn indexed_reveal_miss(
+    fallback_scope: Option<LogScope>,
+    shown_scope: LogScope,
+    shown_focused: bool,
+    repo_focused: bool,
+    snapshot_current: bool,
+) -> IndexedRevealMiss {
+    if fallback_scope.is_some() && shown_focused {
+        return if repo_focused {
+            IndexedRevealMiss::ClearFocus
+        } else {
+            IndexedRevealMiss::Wait
+        };
+    }
+    match fallback_scope.filter(|scope| *scope != shown_scope) {
+        Some(scope) => IndexedRevealMiss::WidenScope(scope),
+        None if snapshot_current => IndexedRevealMiss::NotFound,
+        None => IndexedRevealMiss::Wait,
+    }
+}
+
+#[cfg(test)]
+mod reveal_miss_tests {
+    use super::*;
+
+    /// A commit the focus hides is not "on no branch": the focus goes first,
+    /// then the scope widens, and only a whole unfocused log says not found.
+    #[test]
+    fn a_focus_is_cleared_before_a_reveal_gives_up() {
+        let all = Some(LogScope::AllBranches);
+        assert_eq!(
+            indexed_reveal_miss(all, LogScope::AllBranches, true, true, true),
+            IndexedRevealMiss::ClearFocus
+        );
+        assert_eq!(
+            indexed_reveal_miss(all, LogScope::AllBranches, true, false, true),
+            IndexedRevealMiss::Wait,
+            "the unfocused log is on its way"
+        );
+        assert_eq!(
+            indexed_reveal_miss(all, LogScope::CurrentBranch, false, false, true),
+            IndexedRevealMiss::WidenScope(LogScope::AllBranches)
+        );
+        assert_eq!(
+            indexed_reveal_miss(all, LogScope::AllBranches, false, false, true),
+            IndexedRevealMiss::NotFound
+        );
+        assert_eq!(
+            indexed_reveal_miss(all, LogScope::AllBranches, false, false, false),
+            IndexedRevealMiss::Wait
+        );
+        assert_eq!(
+            indexed_reveal_miss(None, LogScope::CurrentBranch, true, true, true),
+            IndexedRevealMiss::NotFound,
+            "a reveal with no fallback stays in the log it was asked in"
+        );
     }
 }
 
@@ -1759,6 +1856,8 @@ mod cache_regressions {
             target: head.clone(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         }]);
         let graph = Arc::new(
             IndexedGraph::build(
@@ -1787,6 +1886,7 @@ mod cache_regressions {
                 hidden: Default::default(),
             },
             stashes_rev: 1,
+            line_tips: Default::default(),
         };
         let presentation = Presentation {
             key,
@@ -1803,6 +1903,7 @@ mod cache_regressions {
             .map(|row| Tag {
                 name: format!("v{row}"),
                 target: presentation.graph.projection.commit_id(row % 100).unwrap(),
+                created: None,
             })
             .collect();
         let _capture = history_perf::capture();
