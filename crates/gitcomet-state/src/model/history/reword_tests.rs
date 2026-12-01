@@ -171,6 +171,8 @@ fn reword_position_invalidates_on_detached_and_attached_head_changes() {
         target: id(4),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     assert_eq!(
         repo.first_parent_position_from_head(&id(2)),

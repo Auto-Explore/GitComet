@@ -219,6 +219,20 @@ type DivergenceCache = std::sync::Mutex<
 >;
 const DIVERGENCE_CACHE_LIMIT: usize = 512;
 
+/// Commits on no remote branch for the tips the last branch listing asked
+/// about, valid for the remote tips and shallow boundary they were counted
+/// against. Replaced on every listing, so it never outgrows the branch list.
+type UnpushedCache = std::sync::Mutex<Option<git_ops::UnpushedCounts>>;
+
+/// Each branch tip's committer date. A commit never changes, so an entry stays
+/// right; replaced on every listing with the tips it asked about.
+type TipTimeCache = std::sync::Mutex<rustc_hash::FxHashMap<gix::ObjectId, i64>>;
+
+/// Each tag's creation time, by the object its ref names: the tag object, or
+/// a lightweight tag's commit. An object never changes, so an entry stays
+/// right; replaced on every listing with the tags it listed.
+type TagTimeCache = std::sync::Mutex<rustc_hash::FxHashMap<gix::ObjectId, std::time::SystemTime>>;
+
 type RefMetadataCache =
     std::sync::Mutex<Option<(u64, Arc<rustc_hash::FxHashMap<String, RefMetadata>>)>>;
 
@@ -437,6 +451,9 @@ pub(crate) struct GixRepo {
     tree_index_cache: std::sync::Mutex<Option<TreeIndexCacheEntry>>,
     history_cache: log::cache::HistoryCache,
     divergence_cache: DivergenceCache,
+    unpushed_cache: UnpushedCache,
+    tip_time_cache: TipTimeCache,
+    tag_time_cache: TagTimeCache,
     /// `list_ref_metadata` output keyed by the ref namespace fingerprint; the
     /// `git for-each-ref` spawn and parse only rerun when a ref moved.
     ref_metadata_cache: RefMetadataCache,
@@ -501,6 +518,9 @@ impl GixRepo {
             tree_index_cache: std::sync::Mutex::new(None),
             history_cache: Default::default(),
             divergence_cache: DivergenceCache::default(),
+            unpushed_cache: UnpushedCache::default(),
+            tip_time_cache: TipTimeCache::default(),
+            tag_time_cache: TagTimeCache::default(),
             ref_metadata_cache: std::sync::Mutex::new(None),
             preview_blob_verified: std::sync::Mutex::default(),
             worktree_source_memo: std::sync::Mutex::default(),
@@ -1474,6 +1494,12 @@ impl GitRepository for GixRepo {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
         self.stash_drop_impl(index)
+    }
+
+    fn stash_branch(&self, name: &str, index: usize) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.stash_branch_impl(name, index)
     }
 
     fn stage(&self, paths: &[&Path]) -> Result<()> {

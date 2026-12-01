@@ -417,7 +417,13 @@ impl DiffRenderer {
             return self.diff_raw_input.clone();
         };
         input.update(cx, |input, cx| {
-            input.set_text(value, cx);
+            // New text puts the cursor at its end, which scrolls a field too
+            // narrow for both hashes to the end of the second; start at the
+            // first instead. Only on a change, so a selection survives repaints.
+            if input.text() != value {
+                input.set_text(value, cx);
+                input.set_cursor_offset(0, cx);
+            }
             input.set_read_only(true, cx);
         });
         input
@@ -621,8 +627,11 @@ impl DiffRenderer {
             ),
             cx,
         );
+        // Full width, like the section's other rows: sized to its content it
+        // would end short of their borders and scroll the hash field.
         let mut section = div()
             .id(format!("submodule_range_{:?}", range.kind))
+            .w_full()
             .px_2()
             .py_2()
             .rounded_t(px(theme.radii.row))
@@ -694,7 +703,6 @@ impl DiffRenderer {
         if let Some(reason) = range.unavailable_reason.as_ref() {
             section = section.child(
                 div()
-                    .px_2()
                     .text_size(theme.ui_text(14.0))
                     .text_color(theme.colors.foreground.secondary)
                     .child(reason.clone()),
@@ -703,7 +711,6 @@ impl DiffRenderer {
         section
             .child(
                 div()
-                    .px_2()
                     .pt_1()
                     .text_size(theme.ui_text(12.0))
                     .text_color(theme.colors.foreground.secondary)
@@ -870,6 +877,7 @@ fn summary_range_surface(
 ) -> gpui::Div {
     let emphasized = summary_range_emphasized(kind, selected_area);
     div()
+        .w_full()
         .border_x_1()
         .border_color(if emphasized {
             theme.colors.interaction.pressed_background

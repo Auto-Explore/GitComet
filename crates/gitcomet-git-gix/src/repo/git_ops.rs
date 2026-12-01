@@ -4,12 +4,15 @@ use super::remotes::{
 };
 use super::{
     BranchTrackingConfigCacheEntry, DIVERGENCE_CACHE_LIMIT, DivergenceCache, GixRepo,
-    repo_file_stamp, with_object_cache,
+    ShallowSnapshot, TipTimeCache, UnpushedCache, object_id_from_commit_id, repo_file_stamp,
+    with_object_cache,
 };
 use crate::refs::files::{cached_commit_id, try_collect_loose_local_branches_fast};
 use crate::util::GitOutput;
 use crate::util::{bytes_to_text_preserving_utf8, run_git_capture, run_git_raw_output};
-use gitcomet_core::domain::{Branch, HeadTracking, RefMetadata, Upstream, UpstreamDivergence};
+use gitcomet_core::domain::{
+    Branch, BranchPublication, HeadTracking, RefMetadata, Upstream, UpstreamDivergence,
+};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::{CancellationToken, Result};
 use gix::bstr::ByteSlice as _;
@@ -165,6 +168,14 @@ impl GixRepo {
     }
 
     pub(super) fn list_branches_impl(&self) -> Result<Vec<Branch>> {
+        let mut branches = self.list_branches_unmeasured()?;
+        let repo = self.repo();
+        fill_tip_times_best_effort(&repo, &self.tip_time_cache, &mut branches);
+        measure_unpushed_best_effort(&repo, &self.unpushed_cache, &mut branches);
+        Ok(branches)
+    }
+
+    fn list_branches_unmeasured(&self) -> Result<Vec<Branch>> {
         let has_branch_tracking = self.branch_tracking_config_present()?;
         if has_branch_tracking {
             // Upstream tracking is config-driven (`branch.*`) and can change while the backend
@@ -272,6 +283,7 @@ impl GixRepo {
             if pending {
                 branch.upstream = configured;
                 branch.divergence = None;
+                branch.publication = BranchPublication::NotMeasured;
                 continue;
             }
 
@@ -288,6 +300,9 @@ impl GixRepo {
                     &branch_ref,
                     local_tip,
                 )?;
+                if upstream.is_some() {
+                    branch.publication = BranchPublication::NotMeasured;
+                }
                 branch.upstream = upstream;
                 branch.divergence = divergence;
             }
@@ -418,12 +433,22 @@ fn collect_local_branches(
         } else {
             (None, None)
         };
+        let upstream_gone = has_branch_tracking
+            && upstream.is_none()
+            && configured_upstream_of(&reference).is_some()
+            && !configured_upstream_is_pending(&reference);
 
         branches.push(Branch {
             name,
             target,
             upstream,
             divergence,
+            publication: if upstream_gone {
+                BranchPublication::UpstreamGone
+            } else {
+                BranchPublication::NotMeasured
+            },
+            committed_at: None,
         });
     }
     Ok(branches)
@@ -521,6 +546,12 @@ fn parse_local_branches_for_each_ref(output: &str) -> Result<Vec<Branch>> {
             target: cached_commit_id(&mut target_ids, &mut last_target, target_id),
             upstream,
             divergence,
+            publication: if upstream_gone && !upstream_short.trim().is_empty() {
+                BranchPublication::UpstreamGone
+            } else {
+                BranchPublication::NotMeasured
+            },
+            committed_at: None,
         });
     }
 
@@ -677,6 +708,189 @@ fn divergence_between(
     }
     cache.insert(key, divergence);
     Ok(divergence)
+}
+
+/// Each branch's tip commit date, read once per tip commit. Decoration only:
+/// a tip whose commit cannot be read keeps `None`.
+fn fill_tip_times_best_effort(
+    repo: &gix::Repository,
+    cache: &TipTimeCache,
+    branches: &mut [Branch],
+) {
+    // Taken out so the reads run unlocked; a listing racing this one reads
+    // its tips again, which is harmless.
+    let known = std::mem::take(
+        &mut *cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()),
+    );
+    let mut current = FxHashMap::with_capacity_and_hasher(branches.len(), Default::default());
+    for branch in branches.iter_mut() {
+        let Some(tip) = object_id_from_commit_id(&branch.target, repo.object_hash()) else {
+            continue;
+        };
+        let seconds = known
+            .get(&tip)
+            .copied()
+            .or_else(|| Some(repo.find_commit(tip).ok()?.time().ok()?.seconds));
+        if let Some(seconds) = seconds {
+            current.insert(tip, seconds);
+            branch.committed_at = Some(seconds);
+        }
+    }
+    *cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = current;
+}
+
+/// Commits on no remote branch for some branch tips, and what they were
+/// counted against: counts stay right only while both are unchanged.
+pub(super) struct UnpushedCounts {
+    remote_fingerprint: u64,
+    shallow: ShallowSnapshot,
+    by_tip: FxHashMap<gix::ObjectId, usize>,
+}
+
+/// Counts the commits on no remote branch for each branch with no upstream.
+/// Decoration only: a branch whose walk fails, and every branch when the
+/// remote refs cannot be read, stays [`BranchPublication::NotMeasured`].
+fn measure_unpushed_best_effort(
+    repo: &gix::Repository,
+    cache: &UnpushedCache,
+    branches: &mut [Branch],
+) {
+    let unmeasured = |branch: &Branch| {
+        branch.upstream.is_none() && branch.publication == BranchPublication::NotMeasured
+    };
+    if !branches.iter().any(unmeasured) {
+        return;
+    }
+    let Ok(remote_tips) = remote_branch_tips(repo) else {
+        return;
+    };
+    if remote_tips.is_empty() {
+        return;
+    }
+    let Ok(shallow) = super::log::shallow_snapshot(repo) else {
+        return;
+    };
+    let remote_fingerprint = {
+        use std::hash::{Hash as _, Hasher as _};
+        let mut hasher = rustc_hash::FxHasher::default();
+        remote_tips.hash(&mut hasher);
+        hasher.finish()
+    };
+    let tip_of = |branch: &Branch| object_id_from_commit_id(&branch.target, repo.object_hash());
+    let mut tips: Vec<_> = branches
+        .iter()
+        .filter(|branch| unmeasured(branch))
+        .filter_map(tip_of)
+        .collect();
+    tips.sort_unstable();
+    tips.dedup();
+
+    // Counts made against these remote tips, taken out so the walk runs
+    // unlocked; a listing racing this one counts again, which is harmless.
+    let previous = cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner())
+        .take();
+    let mut by_tip: FxHashMap<gix::ObjectId, usize> = previous
+        .filter(|old| old.remote_fingerprint == remote_fingerprint && old.shallow == shallow)
+        .map(|old| {
+            tips.iter()
+                .filter_map(|tip| Some((*tip, *old.by_tip.get(tip)?)))
+                .collect()
+        })
+        .unwrap_or_default();
+    let missing: Vec<_> = tips
+        .iter()
+        .filter(|tip| !by_tip.contains_key(*tip))
+        .copied()
+        .collect();
+    if !missing.is_empty()
+        && let Ok(counts) = count_unpushed(&with_object_cache(repo), &missing, &remote_tips)
+    {
+        by_tip.extend(counts);
+    }
+    for branch in branches.iter_mut().filter(|branch| unmeasured(branch)) {
+        if let Some(&commits) = tip_of(branch).and_then(|tip| by_tip.get(&tip)) {
+            branch.publication = BranchPublication::Unpushed { commits };
+        }
+    }
+    *cache
+        .lock()
+        .unwrap_or_else(|poisoned| poisoned.into_inner()) = Some(UnpushedCounts {
+        remote_fingerprint,
+        shallow,
+        by_tip,
+    });
+}
+
+/// Commits on no remote branch for each of `tips`. One walk collects every
+/// such commit, hidden behind all remote tips once, then each tip counts what
+/// it reaches among them in memory. Past [`DIVERGENCE_COUNT_CAP`] such commits
+/// the counts would be partial, so that is an error.
+fn count_unpushed(
+    repo: &gix::Repository,
+    tips: &[gix::ObjectId],
+    remote_tips: &[gix::ObjectId],
+) -> Result<FxHashMap<gix::ObjectId, usize>> {
+    let walk = repo
+        .rev_walk(tips.iter().copied())
+        .with_hidden(remote_tips.iter().copied())
+        .all()
+        .map_err(|e| Error::new(ErrorKind::Backend(format!("gix rev_walk: {e}"))))?;
+    let mut unpushed: FxHashMap<gix::ObjectId, gix::traverse::commit::ParentIds> =
+        FxHashMap::default();
+    for info in walk {
+        let info =
+            info.map_err(|e| Error::new(ErrorKind::Backend(format!("gix rev_walk item: {e}"))))?;
+        unpushed.insert(info.id, info.parent_ids);
+        if unpushed.len() >= DIVERGENCE_COUNT_CAP {
+            return Err(Error::new(ErrorKind::Backend(format!(
+                "more than {DIVERGENCE_COUNT_CAP} commits are on no remote branch"
+            ))));
+        }
+    }
+
+    let mut seen = rustc_hash::FxHashSet::default();
+    let mut pending = Vec::new();
+    Ok(tips
+        .iter()
+        .map(|&tip| {
+            seen.clear();
+            pending.clear();
+            pending.push(tip);
+            while let Some(id) = pending.pop() {
+                let Some(parents) = unpushed.get(&id) else {
+                    continue;
+                };
+                if seen.insert(id) {
+                    pending.extend(parents.iter().copied());
+                }
+            }
+            (tip, seen.len())
+        })
+        .collect())
+}
+
+/// Every remote branch's commit, sorted and deduplicated.
+fn remote_branch_tips(repo: &gix::Repository) -> Result<Vec<gix::ObjectId>> {
+    let refs = crate::refs::view(repo)?;
+    let iter = refs.remote_branches().map_err(|e| {
+        Error::new(ErrorKind::Backend(format!("gix remote_branches: {e}"))).with_source(e)
+    })?;
+    let mut tips = Vec::new();
+    for reference in iter {
+        let mut reference = reference.map_err(|e| {
+            Error::new(ErrorKind::Backend(format!("gix ref iter: {e}"))).with_source(e)
+        })?;
+        tips.push(branch_target_id(&mut reference)?);
+    }
+    tips.sort_unstable();
+    tips.dedup();
+    Ok(tips)
 }
 
 fn branch_upstream_and_divergence(

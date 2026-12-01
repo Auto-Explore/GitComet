@@ -267,6 +267,8 @@ fn repo_with_push_state(
         target: CommitId("deadbeef".into()),
         upstream,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     repo.remotes = remotes;
     repo
@@ -354,6 +356,7 @@ mod bar_placement;
 mod bare_mode;
 mod canvas_overlays;
 mod commit_box_items;
+mod extension_sidebar;
 mod extension_signals;
 mod extension_view_panels;
 mod extension_views;

@@ -15,6 +15,8 @@ fn worktree(path: &str, branch: Option<&str>, head: Option<&str>) -> Worktree {
         head: head.map(|h| CommitId(std::sync::Arc::from(h))),
         branch: branch.map(str::to_string),
         detached: branch.is_none(),
+        last_activity: None,
+        missing: false,
     }
 }
 
@@ -421,6 +423,8 @@ mod badges {
                 branch: "main".to_string(),
             }),
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         }]));
         repo.remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
             remote: "origin".to_string(),
@@ -438,6 +442,8 @@ mod badges {
             target: target.clone(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         }]));
         repo.remotes = Loadable::Ready(Arc::new(vec![Remote {
             name: "origin".to_string(),
@@ -592,6 +598,8 @@ mod badges {
                 branch,
             }),
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         }]));
         repo.upstream_divergence = Loadable::Ready(Some(UpstreamDivergence {
             ahead: 999,

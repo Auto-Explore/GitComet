@@ -99,6 +99,8 @@ pub(super) fn submodule_worktree_diff_summary(
                 recorded_head: gitlink.index_head_or_null(repo),
                 checked_out_head: None,
                 status: SubmoduleStatus::MissingMapping,
+                branch: None,
+                url: None,
             });
         }
     }

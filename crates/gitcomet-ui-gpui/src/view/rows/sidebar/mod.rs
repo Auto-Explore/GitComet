@@ -12,7 +12,7 @@ use std::num::NonZeroU32;
 
 mod badges;
 mod branch_lookup;
-mod branch_rows;
+pub(in crate::view) mod branch_rows;
 mod file_rows;
 mod search_labels;
 
@@ -64,6 +64,13 @@ pub(in crate::view) fn sidebar_list_row_height(
     ui_scale_percent: u32,
 ) -> gpui::Pixels {
     ui_scale::design_px_from_percent(sidebar_list_row_height_px(theme), ui_scale_percent)
+}
+
+/// What a two-line row adds to a line for its smaller detail line.
+const SIDEBAR_DETAIL_LINE_PX: f32 = 16.0;
+
+pub(in crate::view) fn sidebar_detail_line_height(ui_scale_percent: u32) -> gpui::Pixels {
+    ui_scale::design_px_from_percent(SIDEBAR_DETAIL_LINE_PX, ui_scale_percent)
 }
 
 #[cfg(test)]

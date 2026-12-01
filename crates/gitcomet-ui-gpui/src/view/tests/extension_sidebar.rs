@@ -1,0 +1,604 @@
+use super::*;
+use gitcomet_extension_api::*;
+use std::cell::Cell;
+use std::rc::Rc;
+
+struct Deploys {
+    clicks: Rc<Cell<usize>>,
+    double_clicks: Rc<Cell<usize>>,
+}
+
+impl Extension for Deploys {
+    fn id(&self) -> ExtensionId {
+        ExtensionId::new("com.example.deploys").unwrap()
+    }
+
+    fn register(&self, r: &mut Registrar) {
+        let clicks = self.clicks.clone();
+        let double_clicks = self.double_clicks.clone();
+        r.sidebar_provider(
+            "deploys",
+            SidebarProvider::new(SlotSignal::default(), move |_, _| {
+                let clicks = clicks.clone();
+                let double_clicks = double_clicks.clone();
+                let preview = SidebarRow::new(
+                    "preview",
+                    "preview",
+                    HostedAction::new("Open", move |_| clicks.set(clicks.get() + 1)),
+                )
+                .with_trailing(SidebarSpan::text("live", SidebarTone::Success))
+                .with_tooltip("Preview deploy")
+                .with_secondary_action(HostedAction::new("Redeploy", move |_| {
+                    double_clicks.set(double_clicks.get() + 1)
+                }))
+                .with_detail(
+                    SidebarLine::new()
+                        .with(SidebarSpan::text("main", SidebarTone::Secondary))
+                        .with(SidebarSpan::time(
+                            std::time::SystemTime::now() - std::time::Duration::from_secs(120),
+                        )),
+                );
+                let plain = SidebarRow::new("plain", "plain", HostedAction::new("Open", |_| {}));
+                vec![
+                    SidebarSectionRows::new("deploys", "Deploys", vec![preview, plain])
+                        .with_placement(SidebarPlacement::Before(BuiltinSection::LocalBranches)),
+                ]
+            }),
+        );
+    }
+}
+
+#[gpui::test]
+fn contributed_rows_draw_two_lines_and_run_their_click_actions(cx: &mut gpui::TestAppContext) {
+    let clicks = Rc::new(Cell::new(0));
+    let double_clicks = Rc::new(Cell::new(0));
+    cx.update(|cx| {
+        super::super::extension_host::install(
+            Registry::build(vec![Box::new(Deploys {
+                clicks: clicks.clone(),
+                double_clicks: double_clicks.clone(),
+            })])
+            .unwrap(),
+            cx,
+        )
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|w, cx| GitCometView::new(store, events, None, w, cx));
+    let mut repo = RepoState::new_opening(
+        RepoId(1),
+        RepoSpec {
+            workdir: "/tmp/extension-sidebar".into(),
+        },
+    );
+    repo.open = Loadable::Ready(());
+    repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
+    let state = Arc::new(AppState {
+        active_repo: Some(repo.id),
+        repos: vec![repo],
+        git_runtime: available_git_runtime_state(),
+        ..AppState::test_default()
+    });
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            test_support::push_test_state(view, state, cx)
+        });
+        extension_host::window_opened(&view, cx);
+    });
+    cx.run_until_parked();
+    test_support::redraw(cx);
+
+    let header = cx
+        .debug_bounds("sidebar_contribution_header_0")
+        .expect("the placed section's header");
+    let two_line = cx
+        .debug_bounds("sidebar_contribution_0_0")
+        .expect("the two-line row");
+    let detail = cx
+        .debug_bounds("sidebar_contribution_0_0_detail")
+        .expect("its detail line");
+    let one_line = cx
+        .debug_bounds("sidebar_contribution_0_1")
+        .expect("the one-line row");
+    let local_ix = cx.update(|_, app| {
+        let pane = view.read(app).sidebar_pane.clone();
+        pane.update(app, |pane, _| {
+            pane.branch_sidebar_presentation_cached()
+                .unwrap()
+                .rows
+                .iter()
+                .position(|row| {
+                    matches!(
+                        row,
+                        BranchSidebarRow::SectionHeader {
+                            section: crate::view::branch_sidebar::BranchSection::Local,
+                            ..
+                        }
+                    )
+                })
+                .expect("the local branches header")
+        })
+    });
+    let local = cx
+        .debug_bounds(format!("sidebar_header_icon_{local_ix}").leak())
+        .expect("the local header's icon");
+    assert!(header.bottom() <= two_line.top());
+    assert_eq!(one_line.top(), two_line.bottom());
+    assert_eq!(
+        two_line.size.height,
+        header.size.height + detail.size.height
+    );
+    assert!(two_line.top() < detail.top() && detail.bottom() <= two_line.bottom());
+    assert!(
+        one_line.bottom() <= local.top(),
+        "placed before the local branches"
+    );
+
+    // A double click is a click, then a second press with a click count of
+    // two: the first runs the action, the second the secondary one.
+    cx.simulate_click(two_line.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!((clicks.get(), double_clicks.get()), (1, 0));
+    let at = two_line.center();
+    cx.simulate_event(MouseDownEvent {
+        position: at,
+        button: MouseButton::Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        position: at,
+        button: MouseButton::Left,
+        click_count: 2,
+        ..Default::default()
+    });
+    cx.run_until_parked();
+    assert_eq!((clicks.get(), double_clicks.get()), (1, 1));
+}
+
+struct Decorations {
+    replaced_clicks: Rc<Cell<usize>>,
+}
+
+impl Extension for Decorations {
+    fn id(&self) -> ExtensionId {
+        ExtensionId::new("com.example.decorations").unwrap()
+    }
+
+    fn register(&self, r: &mut Registrar) {
+        let clicks = self.replaced_clicks.clone();
+        r.sidebar_decorator(
+            "review",
+            SidebarDecorator::new(SlotSignal::default(), move |_, _| {
+                let clicks = clicks.clone();
+                SidebarOverrides::new()
+                    .with_branch(
+                        BranchRowKey::Local("feature".into()),
+                        BranchRowOverride::Replace(Box::new(SidebarLineRow::new(
+                            "pr-42",
+                            "PR #42",
+                            HostedAction::new("Open", move |_| clicks.set(clicks.get() + 1)),
+                        ))),
+                    )
+                    .with_branch(
+                        BranchRowKey::Local("main".into()),
+                        BranchRowOverride::Decorate(
+                            BranchRowPatch::new()
+                                .with_trailing(SidebarSpan::text("merged", SidebarTone::Success)),
+                        ),
+                    )
+                    .with_row(
+                        BuiltinRowKey::Tag("v1".into()),
+                        SidebarRowOverride::Decorate(
+                            SidebarRowPatch::new()
+                                .with_trailing(SidebarSpan::text("beta", SidebarTone::Accent))
+                                .with_detail(
+                                    SidebarLine::new()
+                                        .with(SidebarSpan::text("shipped", SidebarTone::Secondary)),
+                                ),
+                        ),
+                    )
+            }),
+        );
+    }
+}
+
+/// A window on a repository with branches `main` and `feature`, tag `v1`
+/// and one linked worktree, its worktrees and tags open, running
+/// `extensions`.
+fn open_decorated(
+    cx: &mut gpui::TestAppContext,
+    extensions: Vec<Box<dyn Extension>>,
+) -> (
+    gpui::Entity<GitCometView>,
+    &mut gpui::VisualTestContext,
+    gpui::Entity<crate::view::panes::SidebarPaneView>,
+) {
+    cx.update(|cx| super::super::extension_host::install(Registry::build(extensions).unwrap(), cx));
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|w, cx| GitCometView::new(store, events, None, w, cx));
+    let mut repo = RepoState::new_opening(
+        RepoId(1),
+        RepoSpec {
+            workdir: "/tmp/extension-decorations".into(),
+        },
+    );
+    repo.open = Loadable::Ready(());
+    repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
+    repo.head_branch = Loadable::Ready("main".into());
+    repo.branches = Loadable::Ready(Arc::new(
+        ["main", "feature"]
+            .map(|name| gitcomet_core::domain::Branch {
+                name: name.into(),
+                target: CommitId("a".into()),
+                upstream: None,
+                divergence: None,
+                publication: Default::default(),
+                committed_at: None,
+            })
+            .to_vec(),
+    ));
+    repo.worktrees = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Worktree {
+        bare: false,
+        path: LINKED_WORKTREE.into(),
+        head: Some(CommitId("a".into())),
+        branch: Some("feature".into()),
+        detached: false,
+        last_activity: None,
+        missing: false,
+    }]));
+    repo.tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
+        name: "v1".into(),
+        target: CommitId("a".into()),
+        created: None,
+    }]));
+    let state = Arc::new(AppState {
+        active_repo: Some(repo.id),
+        repos: vec![repo],
+        git_runtime: available_git_runtime_state(),
+        ..AppState::test_default()
+    });
+    let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            test_support::push_test_state(view, state, cx)
+        });
+        extension_host::window_opened(&view, cx);
+        let open_tags = crate::view::branch_sidebar::expanded_default_section_storage_key(
+            crate::view::branch_sidebar::tags_section_storage_key(),
+        )
+        .unwrap();
+        pane.update(cx, |pane, _| {
+            pane.set_collapsed_keys_for_test(&[&open_tags])
+        });
+    });
+    cx.simulate_resize(gpui::size(px(1100.0), px(1100.0)));
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    (view, cx, pane)
+}
+
+const LINKED_WORKTREE: &str = "/tmp/extension-decorations-linked";
+
+#[gpui::test]
+fn decorators_replace_and_decorate_built_in_rows(cx: &mut gpui::TestAppContext) {
+    let replaced_clicks = Rc::new(Cell::new(0));
+    let (_view, cx, pane) = open_decorated(
+        cx,
+        vec![Box::new(Decorations {
+            replaced_clicks: replaced_clicks.clone(),
+        })],
+    );
+
+    let (rows, keys) = cx.update(|_, app| {
+        pane.update(app, |pane, _| {
+            let p = pane.branch_sidebar_presentation_cached().unwrap();
+            (p.rows, p.row_keys)
+        })
+    });
+    let branch_ix = |name: &str| {
+        rows.iter()
+            .position(|row| matches!(row, BranchSidebarRow::Branch { name: candidate, .. } if candidate.as_ref() == name))
+            .unwrap_or_else(|| panic!("no branch {name}"))
+    };
+    let feature = branch_ix("feature");
+    assert!(
+        keys[feature].contains("feature"),
+        "a replaced row keeps its key: {}",
+        keys[feature]
+    );
+    let replaced = cx
+        .debug_bounds(format!("sidebar_replaced_{feature}").leak())
+        .expect("the replacement in the branch's place");
+    let branch_spans = cx
+        .debug_bounds(format!("branch_extension_spans_{}", branch_ix("main")).leak())
+        .expect("the decorated branch's spans");
+
+    let tag = rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::TagItem { .. }))
+        .expect("the tag row");
+    let tag_row = cx
+        .debug_bounds(format!("tag_sidebar_row_{tag}").leak())
+        .unwrap();
+    let detail = cx
+        .debug_bounds(format!("tag_detail_{tag}").leak())
+        .expect("the extension's detail line");
+    assert!(tag_row.top() < detail.top() && detail.bottom() <= tag_row.bottom());
+    assert_eq!(
+        tag_row.size.height,
+        replaced.size.height + detail.size.height
+    );
+    let tag_spans = cx
+        .debug_bounds(format!("tag_detail_{tag}_spans").leak())
+        .expect("the tag's spans");
+    assert_eq!(
+        tag_spans.size.height, branch_spans.size.height,
+        "extension spans share one size on every row kind"
+    );
+
+    cx.simulate_click(replaced.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(replaced_clicks.get(), 1);
+    assert!(
+        cx.update(|_, app| pane.read(app).selected_branch().is_none()),
+        "the branch's own click does not run"
+    );
+}
+
+/// Changes the same branch, section and worktree as every other `Layer`.
+struct Layer {
+    id: &'static str,
+    clicks: Rc<Cell<usize>>,
+}
+
+impl Extension for Layer {
+    fn id(&self) -> ExtensionId {
+        ExtensionId::new(self.id).unwrap()
+    }
+
+    fn register(&self, r: &mut Registrar) {
+        let clicks = self.clicks.clone();
+        let label = self.id;
+        r.sidebar_decorator(
+            "layer",
+            SidebarDecorator::new(SlotSignal::default(), move |_, _| {
+                let clicks = clicks.clone();
+                let noop = || HostedAction::new("Open", |_| {});
+                SidebarOverrides::new()
+                    .with_branch(
+                        BranchRowKey::Local("feature".into()),
+                        BranchRowOverride::Replace(Box::new(SidebarLineRow::new(
+                            label,
+                            label,
+                            HostedAction::new("Open", move |_| clicks.set(clicks.get() + 1)),
+                        ))),
+                    )
+                    .with_section(
+                        BuiltinSection::Tags,
+                        SectionOverride::Replace(SidebarSectionRows::new(
+                            label,
+                            label,
+                            vec![SidebarRow::new("row", "row", noop())],
+                        )),
+                    )
+                    .with_row(
+                        BuiltinRowKey::Worktree(LINKED_WORKTREE.into()),
+                        SidebarRowOverride::Decorate(SidebarRowPatch::new().with_detail(
+                            SidebarLine::new().with(SidebarSpan::text(label, SidebarTone::Success)),
+                        )),
+                    )
+            }),
+        );
+    }
+}
+
+#[gpui::test]
+fn the_later_decorator_wins_a_row_and_a_section(cx: &mut gpui::TestAppContext) {
+    let first = Rc::new(Cell::new(0));
+    let second = Rc::new(Cell::new(0));
+    let (_view, cx, pane) = open_decorated(
+        cx,
+        vec![
+            Box::new(Layer {
+                id: "com.example.first",
+                clicks: first.clone(),
+            }),
+            Box::new(Layer {
+                id: "com.example.second",
+                clicks: second.clone(),
+            }),
+        ],
+    );
+    let rows = cx.update(|_, app| {
+        pane.update(app, |pane, _| {
+            pane.branch_sidebar_presentation_cached().unwrap().rows
+        })
+    });
+    let titles: Vec<_> = rows
+        .iter()
+        .filter_map(|row| match row {
+            BranchSidebarRow::ContributionHeader { title, .. } => Some(title.to_string()),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        titles,
+        ["com.example.second"],
+        "the first replacement is never drawn"
+    );
+
+    let feature = rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::Branch { name, .. } if name.as_ref() == "feature"))
+        .unwrap();
+    let replaced = cx
+        .debug_bounds(format!("sidebar_replaced_{feature}").leak())
+        .unwrap();
+    cx.simulate_click(replaced.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!((first.get(), second.get()), (0, 1));
+}
+
+#[gpui::test]
+fn a_worktree_decoration_follows_the_time_on_the_second_line(cx: &mut gpui::TestAppContext) {
+    let clicks = Rc::new(Cell::new(0));
+    let (_view, cx, pane) = open_decorated(
+        cx,
+        vec![Box::new(Layer {
+            id: "com.example.only",
+            clicks,
+        })],
+    );
+    let ix = cx.update(|_, app| {
+        pane.update(app, |pane, _| {
+            pane.branch_sidebar_presentation_cached()
+                .unwrap()
+                .rows
+                .iter()
+                .position(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }))
+                .unwrap()
+        })
+    });
+    let detail_line = cx
+        .debug_bounds(format!("worktree_detail_{ix}").leak())
+        .unwrap();
+    let time = cx
+        .debug_bounds(format!("worktree_activity_{ix}").leak())
+        .unwrap();
+    let extension = cx
+        .debug_bounds(format!("worktree_extension_detail_{ix}").leak())
+        .expect("the extension's detail on the second line");
+    assert!(extension.size.width > px(0.0));
+    assert!(time.right() <= extension.left());
+    assert!(detail_line.top() <= extension.top() && extension.bottom() <= detail_line.bottom());
+}
+
+/// A section with a button and a menu on its row, and a decorator adding to
+/// the worktree menu.
+struct Tools {
+    row_clicks: Rc<Cell<usize>>,
+    button_clicks: Rc<Cell<usize>>,
+}
+
+impl Extension for Tools {
+    fn id(&self) -> ExtensionId {
+        ExtensionId::new("com.example.tools").unwrap()
+    }
+
+    fn register(&self, r: &mut Registrar) {
+        let row_clicks = self.row_clicks.clone();
+        let button_clicks = self.button_clicks.clone();
+        r.sidebar_provider(
+            "tools",
+            SidebarProvider::new(SlotSignal::default(), move |_, _| {
+                let row_clicks = row_clicks.clone();
+                let button_clicks = button_clicks.clone();
+                vec![
+                    SidebarSectionRows::new(
+                        "tools",
+                        "Tools",
+                        vec![
+                            SidebarRow::new(
+                                "agent",
+                                "agent",
+                                HostedAction::new("Open", move |_| {
+                                    row_clicks.set(row_clicks.get() + 1)
+                                }),
+                            )
+                            .with_trailing(SidebarSpan::button(
+                                "icons/copy.svg",
+                                "Copy",
+                                HostedAction::new("Copy", move |_| {
+                                    button_clicks.set(button_clicks.get() + 1)
+                                }),
+                            ))
+                            .with_menu(|_| {
+                                vec![HostedMenuItem::action(HostedAction::new("Stop", |_| {}))]
+                            }),
+                        ],
+                    )
+                    .with_placement(SidebarPlacement::Before(BuiltinSection::LocalBranches)),
+                ]
+            }),
+        );
+        r.sidebar_decorator(
+            "worktree-menu",
+            SidebarDecorator::new(SlotSignal::default(), |_, _| SidebarOverrides::new())
+                .with_row_menu(|_, key, _| match key {
+                    BuiltinRowKey::Worktree(_) => vec![HostedMenuItem::action(HostedAction::new(
+                        "Review worktree",
+                        |_| {},
+                    ))],
+                    _ => Vec::new(),
+                }),
+        );
+    }
+}
+
+#[gpui::test]
+fn row_buttons_menus_and_decorator_menus_reach_their_rows(cx: &mut gpui::TestAppContext) {
+    let row_clicks = Rc::new(Cell::new(0));
+    let button_clicks = Rc::new(Cell::new(0));
+    let (view, cx, pane) = open_decorated(
+        cx,
+        vec![Box::new(Tools {
+            row_clicks: row_clicks.clone(),
+            button_clicks: button_clicks.clone(),
+        })],
+    );
+    let button = cx
+        .debug_bounds("sidebar_contribution_0_0_spans_button_0")
+        .expect("the row's button");
+    cx.simulate_click(button.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert_eq!(
+        (row_clicks.get(), button_clicks.get()),
+        (0, 1),
+        "the button's click is its own"
+    );
+
+    let right_click = |cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels>| {
+        cx.update(|_, app| {
+            let host = view.read(app).popover_host.clone();
+            host.update(app, |host, cx| host.close_popover(cx));
+        });
+        cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+        cx.simulate_mouse_down(at, MouseButton::Right, gpui::Modifiers::default());
+        cx.simulate_mouse_up(at, MouseButton::Right, gpui::Modifiers::default());
+        cx.run_until_parked();
+        test_support::redraw(cx);
+    };
+    let row = cx.debug_bounds("sidebar_contribution_0_0").unwrap();
+    right_click(cx, row.center());
+    assert!(
+        cx.update(|_, app| matches!(
+            test_support::popover_kind(view.read(app), app),
+            Some(PopoverKind::Hosted { menu: true, .. })
+        )),
+        "the row's own menu"
+    );
+
+    let worktree = cx.update(|_, app| {
+        pane.update(app, |pane, _| {
+            pane.branch_sidebar_presentation_cached()
+                .unwrap()
+                .rows
+                .iter()
+                .position(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }))
+                .unwrap()
+        })
+    });
+    let at = cx
+        .debug_bounds(format!("worktree_row_1_{worktree}").leak())
+        .unwrap()
+        .center();
+    right_click(cx, at);
+    let labels = cx.update(|_, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| host.open_menu_labels_for_test(cx))
+    });
+    assert!(
+        labels.len() > 1 && labels.last().map(String::as_str) == Some("Review worktree"),
+        "the worktree's own menu, then the decorator's entry: {labels:?}"
+    );
+}

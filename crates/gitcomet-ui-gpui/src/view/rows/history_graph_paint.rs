@@ -293,12 +293,13 @@ pub(super) fn paint_history_graph(
     );
     for (col, lane_paint) in incoming {
         let x = x_for_col(col);
-        paint_vertical_segment(
+        paint_lane_vertical(
             left + x,
             y_top,
             y_center,
             stroke_width,
             segment_color(x, lane_paint.color_ix),
+            lane_paint.dotted() || lane_paint.reserved() || !lane_paint.incoming(),
             window,
         );
     }
@@ -333,6 +334,7 @@ pub(super) fn paint_history_graph(
             elbow_radius,
             stroke_width,
             color,
+            row.lanes_now[from].dotted() || !row.lanes_now[from].incoming(),
             window,
         );
     }
@@ -372,15 +374,17 @@ pub(super) fn paint_history_graph(
                 elbow_radius,
                 stroke_width,
                 color,
+                lane_paint.dotted() || lane_paint.reserved(),
                 window,
             );
         } else {
-            paint_vertical_segment(
+            paint_lane_vertical(
                 left + x_out,
                 y_center,
                 y_bottom,
                 stroke_width,
                 color,
+                lane_paint.dotted() || lane_paint.reserved(),
                 window,
             );
         }
@@ -421,6 +425,7 @@ pub(super) fn paint_history_graph(
             elbow_radius,
             stroke_width,
             lane(edge.color_ix),
+            row.node_dotted,
             window,
         );
     }
@@ -470,6 +475,7 @@ pub(super) fn paint_history_graph(
                 row_visual,
                 author,
                 initials_reveal,
+                row.node_dotted,
                 window,
             );
         }
@@ -708,14 +714,12 @@ pub(super) fn lane_wash_color(
     row_ix: usize,
     selected: Option<SelectedLane>,
 ) -> gpui::Rgba {
-    let full = history_graph::lane_color(theme, color_ix);
-    match selected {
-        // The same mix the unrelated-row dimming uses, so the two read alike.
-        Some(selected) if !selected.covers(theme, row_ix, color_ix) => {
-            history_canvas::selection_related_lane_color(theme, full, Some(false))
-        }
-        _ => full,
-    }
+    use crate::view::lane_colors::{LaneTone, lane_rgba};
+    let tone = match selected {
+        Some(selected) if !selected.covers(theme, row_ix, color_ix) => LaneTone::Washed,
+        _ => LaneTone::Full,
+    };
+    lane_rgba(theme, color_ix, tone)
 }
 
 /// How a band's node is painted: the column it sits on, its resolved colour, and
@@ -869,7 +873,6 @@ pub(super) fn paint_history_graph_band(
     selection: f32,
     bounds: Bounds<Pixels>,
     window: &mut Window,
-    cx: &mut App,
 ) {
     if lanes.is_empty() {
         return;
@@ -945,7 +948,17 @@ pub(super) fn paint_history_graph_band(
             } else {
                 lane_wash_color(theme, lane.color_ix, row_ix, selected_lane)
             };
-            paint_vertical_segment(left + x, from_y, to_y, stroke_width, color, window);
+            paint_lane_vertical(
+                left + x,
+                from_y,
+                to_y,
+                stroke_width,
+                color,
+                lane.dotted()
+                    || lane.reserved()
+                    || !lane.incoming() && (col == node_col || connect_from_top_col == Some(col)),
+                window,
+            );
         }
     }
 
@@ -963,6 +976,7 @@ pub(super) fn paint_history_graph_band(
             elbow_radius,
             stroke_width,
             node.color,
+            true,
             window,
         );
     }
@@ -976,7 +990,6 @@ pub(super) fn paint_history_graph_band(
         bounds,
         selection,
         window,
-        cx,
     );
 }
 
@@ -1087,6 +1100,74 @@ pub(super) fn paint_vertical_segment(
     );
 }
 
+pub(super) fn paint_lane_vertical(
+    x: Pixels,
+    from: Pixels,
+    to: Pixels,
+    width: Pixels,
+    color: gpui::Rgba,
+    dotted: bool,
+    window: &mut Window,
+) {
+    if dotted {
+        super::history_shapes::paint_dashed_vertical(x, from, to, width, color, window);
+    } else {
+        paint_vertical_segment(x, from, to, width, color, window);
+    }
+}
+
+/// A lane's elbow as a straight run, a rounded quarter turn, then a straight run.
+struct Elbow {
+    start: Point<Pixels>,
+    turn_start: Point<Pixels>,
+    control_a: Point<Pixels>,
+    control_b: Point<Pixels>,
+    turn_end: Point<Pixels>,
+    end: Point<Pixels>,
+}
+
+impl Elbow {
+    fn paint(&self, width: Pixels, color: gpui::Rgba, dotted: bool, window: &mut Window) {
+        if dotted {
+            // Dashes follow the curve; their straight runs stay crisp quads.
+            const STEPS: usize = 12;
+            let mut points: smallvec::SmallVec<[Point<Pixels>; STEPS + 3]> =
+                smallvec::SmallVec::new();
+            points.extend([self.start, self.turn_start]);
+            points.extend((1..=STEPS).map(|step| self.turn_point(step as f32 / STEPS as f32)));
+            points.push(self.end);
+            super::history_shapes::paint_dashed_polyline(&points, width, color, window);
+            return;
+        }
+        let mut path = gpui::PathBuilder::stroke(width);
+        path.move_to(self.start);
+        if self.turn_start != self.start {
+            path.line_to(self.turn_start);
+        }
+        path.cubic_bezier_to(self.turn_end, self.control_a, self.control_b);
+        path.line_to(self.end);
+        if let Ok(path) = path.build() {
+            gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintPath);
+            window.paint_path(path, color);
+        }
+    }
+
+    fn turn_point(&self, t: f32) -> Point<Pixels> {
+        let u = 1.0 - t;
+        let [a, b, c, d] = [
+            self.turn_start,
+            self.control_a,
+            self.control_b,
+            self.turn_end,
+        ];
+        let weights = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
+        point(
+            a.x * weights[0] + b.x * weights[1] + c.x * weights[2] + d.x * weights[3],
+            a.y * weights[0] + b.y * weights[1] + c.y * weights[2] + d.y * weights[3],
+        )
+    }
+}
+
 /// Pixel-aligned straight connectors are rectangles. Avoid a path scratch
 /// texture and rasterization/compositing passes for these ordinary lane exits.
 /// Fractional edges, clipped strokes and nearly collinear connectors retain
@@ -1187,42 +1268,51 @@ fn paint_node_to_lane(
     preferred_radius: Pixels,
     stroke_width: Pixels,
     color: gpui::Rgba,
+    dotted: bool,
     window: &mut Window,
 ) {
-    use gpui::PathBuilder;
-
     if same_x(x_from, x_to) {
-        paint_straight_connector(
-            point(left + x_from, y_center),
-            point(left + x_to, y_bottom),
-            stroke_width,
-            color,
-            window,
-        );
+        if dotted {
+            paint_lane_vertical(
+                left + x_from,
+                y_center,
+                y_bottom,
+                stroke_width,
+                color,
+                true,
+                window,
+            );
+        } else {
+            paint_straight_connector(
+                point(left + x_from, y_center),
+                point(left + x_to, y_bottom),
+                stroke_width,
+                color,
+                window,
+            );
+        }
         return;
     }
-
-    let mut path = PathBuilder::stroke(stroke_width);
-    path.move_to(point(left + x_from, y_center));
 
     let dx = x_to - x_from;
     let dir = if dx > px(0.0) { 1.0 } else { -1.0 };
     let r = elbow_radius(preferred_radius, dx, y_bottom - y_center);
     let turn_x = x_to - r * dir;
-    if (turn_x - x_from).abs() > px(0.05) {
-        path.line_to(point(left + turn_x, y_center));
+    let start = point(left + x_from, y_center);
+    let turn_start = if (turn_x - x_from).abs() > px(0.05) {
+        point(left + turn_x, y_center)
+    } else {
+        start
+    };
+    Elbow {
+        start,
+        turn_start,
+        control_a: point(left + turn_x + r * (dir * ELBOW_K), y_center),
+        control_b: point(left + x_to, y_center + r * (1.0 - ELBOW_K)),
+        turn_end: point(left + x_to, y_center + r),
+        end: point(left + x_to, y_bottom),
     }
-    path.cubic_bezier_to(
-        point(left + x_to, y_center + r),
-        point(left + turn_x + r * (dir * ELBOW_K), y_center),
-        point(left + x_to, y_center + r * (1.0 - ELBOW_K)),
-    );
-    path.line_to(point(left + x_to, y_bottom));
-
-    if let Ok(p) = path.build() {
-        gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintPath);
-        window.paint_path(p, color);
-    }
+    .paint(stroke_width, color, dotted, window);
 }
 
 /// Runs straight down the lane's own column from the top of the row, turns
@@ -1237,44 +1327,34 @@ fn paint_lane_to_node(
     preferred_radius: Pixels,
     stroke_width: Pixels,
     color: gpui::Rgba,
+    dotted: bool,
     window: &mut Window,
 ) {
-    use gpui::PathBuilder;
-
     let dx = x_to - x_from;
     let dir = if dx > px(0.0) { 1.0 } else { -1.0 };
     let r = elbow_radius(preferred_radius, dx, y_center - y_top);
 
-    let mut path = PathBuilder::stroke(stroke_width);
-    path.move_to(point(left + x_from, y_top));
-    path.line_to(point(left + x_from, y_center - r));
-    path.cubic_bezier_to(
-        point(left + x_from + r * dir, y_center),
-        point(left + x_from, y_center - r * (1.0 - ELBOW_K)),
-        point(left + x_from + r * (dir * ELBOW_K), y_center),
-    );
-    path.line_to(point(left + x_to, y_center));
-
-    if let Ok(p) = path.build() {
-        gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintPath);
-        window.paint_path(p, color);
+    Elbow {
+        start: point(left + x_from, y_top),
+        turn_start: point(left + x_from, y_center - r),
+        control_a: point(left + x_from, y_center - r * (1.0 - ELBOW_K)),
+        control_b: point(left + x_from + r * (dir * ELBOW_K), y_center),
+        turn_end: point(left + x_from + r * dir, y_center),
+        end: point(left + x_to, y_center),
     }
+    .paint(stroke_width, color, dotted, window);
 }
 
-/// Merge, stash and uncommitted nodes share the author nodes' lane-coloured
-/// outline and faint fill, with the glyph also in the lane colour. Composite
-/// over the actual row background so the opaque middle hides lane strokes.
-pub(super) fn paint_icon_node(
+/// Icon and uncommitted nodes share the author nodes' lane-coloured outline and
+/// faint fill. Composite over the actual row background so the opaque middle
+/// hides lane strokes.
+fn paint_node_disc(
     scale: ui_scale::UiScale,
     disc: Bounds<Pixels>,
-    icon_path: &'static str,
     row_background: gpui::Rgba,
     lane_color: gpui::Rgba,
     window: &mut Window,
-    cx: &mut App,
 ) {
-    let glyph = scale.ui_text(10.5);
-
     let background = crate::theme::composite_over(row_background, with_alpha(lane_color, 0.12));
     super::history_shapes::paint_rounded_rect(
         disc,
@@ -1284,15 +1364,30 @@ pub(super) fn paint_icon_node(
         lane_color,
         window,
     );
+}
+
+/// Merge and stash nodes: the shared disc with a glyph in the lane colour.
+#[allow(clippy::too_many_arguments)]
+pub(super) fn paint_icon_node(
+    scale: ui_scale::UiScale,
+    disc: Bounds<Pixels>,
+    icon_path: &'static str,
+    row_background: gpui::Rgba,
+    lane_color: gpui::Rgba,
+    window: &mut Window,
+    cx: &mut App,
+) {
+    paint_node_disc(scale, disc, row_background, lane_color, window);
 
     // gpui orders primitives within a layer by kind, and the sprite `paint_svg`
     // emits sorts after quads, so the glyph lands on top of the disc without
     // needing a layer of its own.
+    let glyph = scale.ui_text(10.5);
     super::diff_canvas::paint_centered_svg_icon(icon_path, disc, glyph, lane_color, window, cx);
 }
 
-/// The uncommitted-changes node uses the shared outlined icon and its selection
-/// halo. `background` must be what the row is painted over, tints included.
+/// The uncommitted-changes node is the shared disc, left empty, with its
+/// selection halo. `background` must be what the row is painted over, tints included.
 /// A nested layer keeps both above the lane strokes; quads otherwise draw under
 /// every path in the layer regardless of call order.
 #[allow(clippy::too_many_arguments)]
@@ -1305,7 +1400,6 @@ pub(super) fn paint_uncommitted_node(
     cell_bounds: Bounds<Pixels>,
     selection: f32,
     window: &mut Window,
-    cx: &mut App,
 ) {
     let scale = ui_scale::UiScale::from_window(window).with_appearance(theme.metrics);
     let scaled_px = ui_scale::scaler(scale);
@@ -1323,14 +1417,13 @@ pub(super) fn paint_uncommitted_node(
             selection,
             window,
         );
-        paint_icon_node(
-            scale,
+        // Uncommitted work is on no commit yet, so its ring is dashed.
+        super::history_shapes::paint_dashed_circle(
             disc,
-            icons::UNCOMMITTED_NODE_ICON_PATH,
-            background,
+            crate::theme::composite_over(background, with_alpha(ring_color, 0.12)),
+            super::history_node::ring_width(scale, window.scale_factor()),
             ring_color,
             window,
-            cx,
         );
     });
 }

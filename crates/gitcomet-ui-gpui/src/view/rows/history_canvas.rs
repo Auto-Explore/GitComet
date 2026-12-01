@@ -1,5 +1,6 @@
 use super::*;
 use crate::kit::interaction_paint::InteractionPaint;
+use crate::view::caches::{HistoryBranchSync, HistoryNodeWorktree};
 use crate::view::panes::HistoryRowHoverArea;
 use gitcomet_extension_api::{MarkEdge, MarkTarget, RowGlyph, RowMark};
 use gitcomet_state::msg::CommitSelectMode;
@@ -24,6 +25,8 @@ const HISTORY_BRANCH_CHIP_ICON_PX: f32 = 11.0;
 const HISTORY_BRANCH_CHIP_COMBINED_ICON_PX: f32 = 16.0;
 const HISTORY_BRANCH_CHIP_TEXT_ICON_GAP_PX: f32 = 3.0;
 const HISTORY_BRANCH_CHIP_ICON_GAP_PX: f32 = 2.0;
+/// Between a sync arrow and its count.
+const HISTORY_BRANCH_CHIP_COUNT_GAP_PX: f32 = 1.0;
 const HISTORY_REF_CONNECTOR_DOT_PX: f32 = 1.5;
 const HISTORY_REF_CONNECTOR_PITCH_PX: f32 = 4.0;
 const COMPARISON_MARK_CHIP_TEXT: &str = "Compare base";
@@ -496,7 +499,14 @@ struct HistoryChipVisual {
     border: gpui::Rgba,
     bg: gpui::Rgba,
     text: gpui::Rgba,
-    selected: bool,
+    /// Location and check icons, in the lane colour like a worktree chip's.
+    icon: gpui::Rgba,
+    /// Push arrows and counts, green like the sidebar's.
+    ahead: gpui::Rgba,
+    /// Pull arrows and counts, orange like the sidebar's.
+    behind: gpui::Rgba,
+    /// Arrows and counts with no upstream behind them, grey.
+    unpushed: gpui::Rgba,
 }
 
 fn relative_luminance(color: gpui::Rgba) -> f32 {
@@ -554,7 +564,6 @@ fn readable_chip_foreground(
 pub(super) struct HistoryRowVisual {
     pub(super) lane: gpui::Rgba,
     pub(super) background: gpui::Rgba,
-    pub(super) selected: bool,
     related_to_selection: Option<bool>,
 }
 
@@ -564,7 +573,6 @@ impl HistoryRowVisual {
         row: &history_graph::GraphRow,
         row_ix: usize,
         selected_lane: Option<super::history_graph_paint::SelectedLane>,
-        selected: bool,
         background: gpui::Rgba,
     ) -> Self {
         Self {
@@ -575,14 +583,9 @@ impl HistoryRowVisual {
                 selected_lane,
             ),
             background,
-            selected,
             related_to_selection: selected_lane
                 .map(|lane| lane.covers(theme, row_ix, row.node_color_ix)),
         }
-    }
-
-    fn refs_active(self) -> bool {
-        self.selected || self.related_to_selection == Some(true)
     }
 }
 
@@ -597,23 +600,26 @@ fn history_chip_visual(
         HistoryChipStyleKind::Head { selected: true }
             | HistoryChipStyleKind::Branch { selected: true }
     );
-    let active = row.refs_active() || selected;
-    let bg = crate::theme::composite_over(
-        row.background,
-        with_alpha(row.lane, if active { 1.0 } else { 0.12 }),
-    );
-    let text = readable_chip_foreground(theme, bg, row.lane);
+    // The worktree chip's look on one solid theme surface, never lane-filled;
+    // selection and an open menu take a stronger lane border.
+    let bg = crate::view::rows::sidebar::chip_surface(theme);
+    // The label fades with the commit message beside it.
+    let text = history_summary_color(theme, selected, row.related_to_selection);
+    let lane_chip = crate::view::lane_colors::LaneChipColors::new(row.lane);
     HistoryChipVisual {
         border: if context_menu_open {
             crate::theme::mix_colors(text, row.lane, 0.35)
         } else if selected {
-            readable_chip_foreground(theme, bg, theme.colors.foreground.emphasis)
+            lane_chip.strong_border
         } else {
-            crate::theme::composite_over(row.background, with_alpha(row.lane, 0.65))
+            crate::theme::composite_over(row.background, lane_chip.border)
         },
         bg,
         text,
-        selected,
+        icon: lane_chip.icon,
+        ahead: theme.colors.status.success.foreground,
+        behind: theme.colors.status.warning.foreground,
+        unpushed: theme.colors.foreground.secondary,
     }
 }
 
@@ -626,17 +632,22 @@ pub(super) fn paint_history_author_node(
     row: HistoryRowVisual,
     author: &HistoryAuthorVm,
     initials_reveal: f32,
+    // On no remote branch: its dot is a ring, where a pushed commit's is solid.
+    local_only: bool,
     window: &mut Window,
 ) {
     let scale = ui_scale::UiScale::from_window(window).with_appearance(theme.metrics);
     let disc = crate::theme::composite_over(row.background, with_alpha(row.lane, 0.12));
-    let background = crate::theme::mix_colors(row.lane, disc, initials_reveal);
+    // The dot grows into the initials disc: a solid dot fades its fill and
+    // gains its ring as it grows; a ring keeps both throughout.
+    let outline = if local_only { 1.0 } else { initials_reveal };
+    let background = crate::theme::mix_colors(row.lane, disc, outline);
     let foreground = readable_chip_foreground(theme, background, theme.colors.foreground.primary);
     super::history_shapes::paint_rounded_rect(
         bounds,
         bounds.size.width * 0.5,
         background,
-        super::history_node::ring_width(scale, window.scale_factor()) * initials_reveal,
+        super::history_node::ring_width(scale, window.scale_factor()) * outline,
         row.lane,
         window,
     );
@@ -766,11 +777,6 @@ fn history_row_is_selected_branch_tip(
         .any(|item| history_ref_is_selected_branch(&item.kind, selected_branch))
 }
 
-/// How far an unrelated row's lane colour is pushed toward muted, so the message
-/// border and the graph-column fade recede with the text instead of staying
-/// fully saturated on rows that have nothing to do with the selection.
-const UNRELATED_LANE_COLOR_MIX: f32 = 0.75;
-
 /// The commit summary carries the history's own selection.
 ///
 /// `related_to_selection` is `None` when no single commit is selected, and only
@@ -814,24 +820,6 @@ pub(super) fn selection_related_summary_color(
     history_summary_color(theme, false, related_to_selection)
 }
 
-/// Lane colour muted to match an unrelated row, shared with the working-tree
-/// summary row so its connector recedes with the history it joins.
-pub(super) fn selection_related_lane_color(
-    theme: AppTheme,
-    lane_color: gpui::Rgba,
-    related_to_selection: Option<bool>,
-) -> gpui::Rgba {
-    if related_to_selection == Some(false) {
-        crate::theme::mix_colors(
-            lane_color,
-            theme.colors.foreground.secondary,
-            UNRELATED_LANE_COLOR_MIX,
-        )
-    } else {
-        lane_color
-    }
-}
-
 /// The theme's highest-contrast text against the list background.
 ///
 /// This is what `foreground.emphasis` already means, and the bundled themes set
@@ -848,7 +836,9 @@ fn history_branch_chip_style_kind(
 ) -> HistoryChipStyleKind {
     match &chip.kind {
         HistoryBranchChipKind::DetachedHead => HistoryChipStyleKind::Head { selected: false },
-        HistoryBranchChipKind::Branch { targets, is_head } => {
+        HistoryBranchChipKind::Branch {
+            targets, is_head, ..
+        } => {
             let selected = selected_branch
                 .is_some_and(|selected| targets.iter().any(|target| target == &selected.target));
             if *is_head {
@@ -866,8 +856,22 @@ enum HistoryBranchChipIcon {
     Remote,
     LocalRemote,
     Tag,
-    Check,
+    /// Commits to push, drawn as an arrow and its count.
+    Ahead(usize),
+    /// Commits to pull, drawn as an arrow and its count.
+    Behind(usize),
+    /// Commits on no remote, for a branch with no upstream to push to: a grey
+    /// arrow and count.
+    Unpushed(usize),
+    UpstreamGone,
 }
+
+/// Counts past this show as "99+", so a pill keeps a bounded width.
+const HISTORY_BRANCH_CHIP_COUNT_MAX: usize = 99;
+/// How faint the upstream-gone icon sits against the pill's text colour.
+const HISTORY_BRANCH_CHIP_MUTED_ALPHA: f32 = 0.55;
+
+type HistoryBranchChipIcons = SmallVec<[HistoryBranchChipIcon; 3]>;
 
 impl HistoryBranchChipIcon {
     fn path(self) -> &'static str {
@@ -876,28 +880,70 @@ impl HistoryBranchChipIcon {
             Self::Remote => "icons/cloud.svg",
             Self::LocalRemote => "icons/computer-cloud-background.svg",
             Self::Tag => "icons/tag.svg",
-            Self::Check => "icons/check.svg",
+            Self::Ahead(_) | Self::Unpushed(_) => "icons/arrow_up.svg",
+            Self::Behind(_) => "icons/arrow_down.svg",
+            Self::UpstreamGone => "icons/cloud_off.svg",
         }
     }
 
     fn foreground_path(self) -> Option<&'static str> {
         match self {
             Self::LocalRemote => Some("icons/computer-cloud-foreground.svg"),
-            Self::Local | Self::Remote | Self::Tag | Self::Check => None,
+            Self::Local
+            | Self::Remote
+            | Self::Tag
+            | Self::Ahead(_)
+            | Self::Behind(_)
+            | Self::Unpushed(_)
+            | Self::UpstreamGone => None,
         }
     }
 
     fn size(self, icon_size: Pixels, combined_icon_size: Pixels) -> Pixels {
         match self {
-            Self::Local | Self::Remote | Self::Tag | Self::Check => icon_size,
+            Self::Local
+            | Self::Remote
+            | Self::Tag
+            | Self::Ahead(_)
+            | Self::Behind(_)
+            | Self::Unpushed(_)
+            | Self::UpstreamGone => icon_size,
             Self::LocalRemote => combined_icon_size,
+        }
+    }
+
+    /// The text drawn after an arrow.
+    fn count_label(self) -> Option<SharedString> {
+        let (Self::Ahead(count) | Self::Behind(count) | Self::Unpushed(count)) = self else {
+            return None;
+        };
+        // Built once: chips lay out on every paint, so no label allocates.
+        static LABELS: std::sync::LazyLock<Vec<SharedString>> = std::sync::LazyLock::new(|| {
+            (0..=HISTORY_BRANCH_CHIP_COUNT_MAX)
+                .map(|count| SharedString::from(count.to_string()))
+                .chain([SharedString::from(format!(
+                    "{HISTORY_BRANCH_CHIP_COUNT_MAX}+"
+                ))])
+                .collect()
+        });
+        Some(LABELS[count.min(HISTORY_BRANCH_CHIP_COUNT_MAX + 1)].clone())
+    }
+
+    fn color(self, visual: &HistoryChipVisual) -> gpui::Rgba {
+        match self {
+            Self::Ahead(_) => visual.ahead,
+            Self::Behind(_) => visual.behind,
+            Self::Unpushed(_) => visual.unpushed,
+            Self::UpstreamGone => with_alpha(visual.icon, HISTORY_BRANCH_CHIP_MUTED_ALPHA),
+            Self::Local | Self::Remote | Self::LocalRemote | Self::Tag => visual.icon,
         }
     }
 }
 
-fn history_branch_chip_icons(chip: &HistoryBranchChipVm) -> SmallVec<[HistoryBranchChipIcon; 2]> {
-    let HistoryBranchChipKind::Branch { targets, is_head } = &chip.kind else {
-        return smallvec::smallvec![HistoryBranchChipIcon::Check];
+fn history_branch_chip_icons(chip: &HistoryBranchChipVm) -> HistoryBranchChipIcons {
+    // The current branch is marked by its row and lane, not its chip.
+    let HistoryBranchChipKind::Branch { targets, sync, .. } = &chip.kind else {
+        return SmallVec::new();
     };
     let has_local = targets
         .iter()
@@ -906,8 +952,25 @@ fn history_branch_chip_icons(chip: &HistoryBranchChipVm) -> SmallVec<[HistoryBra
         .iter()
         .any(|target| target.section() == BranchSection::Remote);
     let mut icons = SmallVec::new();
-    if *is_head {
-        icons.push(HistoryBranchChipIcon::Check);
+    match *sync {
+        HistoryBranchSync::Settled => {}
+        HistoryBranchSync::Tracking { ahead, behind } => {
+            if ahead > 0 {
+                icons.push(HistoryBranchChipIcon::Ahead(ahead));
+            }
+            if behind > 0 {
+                icons.push(HistoryBranchChipIcon::Behind(behind));
+            }
+            return icons;
+        }
+        HistoryBranchSync::Unpushed { commits } => {
+            icons.push(HistoryBranchChipIcon::Unpushed(commits));
+            return icons;
+        }
+        HistoryBranchSync::UpstreamGone => {
+            icons.push(HistoryBranchChipIcon::UpstreamGone);
+            return icons;
+        }
     }
     if has_local && has_remote {
         icons.push(HistoryBranchChipIcon::LocalRemote);
@@ -1185,16 +1248,13 @@ fn paint_history_chip(
     pad_x: Pixels,
     line_height: Pixels,
     icons: &[HistoryBranchChipIcon],
+    counts: &[gpui::ShapedLine],
     icon_size: Pixels,
     combined_icon_size: Pixels,
     text_icon_gap: Pixels,
     icon_gap: Pixels,
+    count_gap: Pixels,
 ) {
-    let border_w = if visual.selected {
-        border_w * 2.0
-    } else {
-        border_w
-    };
     super::history_shapes::paint_rounded_rect(
         chip_bounds,
         radius,
@@ -1204,9 +1264,9 @@ fn paint_history_chip(
         window,
     );
 
-    // Center the line box on the chip even when it is taller than the chip
-    // (clamping the offset to zero pushed the glyphs visibly below center).
-    let text_y = chip_bounds.top() + (chip_bounds.size.height - line_height) * 0.5;
+    // Labels and counts centre their capitals on the chip, as the icons centre
+    // on it; centring the line box left the glyphs low.
+    let text_y = cap_centered_line_top(shaped, line_height, chip_bounds.center().y, window);
     let _ = shaped.paint(
         point(chip_bounds.left() + pad_x, text_y),
         line_height,
@@ -1220,6 +1280,7 @@ fn paint_history_chip(
     if !icons.is_empty() {
         icon_x += text_icon_gap;
     }
+    let mut counts = counts.iter();
     for (ix, icon) in icons.iter().enumerate() {
         if ix > 0 {
             icon_x += icon_gap;
@@ -1233,22 +1294,62 @@ fn paint_history_chip(
             icon.path(),
             cell,
             painted_icon_size,
-            visual.text,
+            icon.color(visual),
             window,
             cx,
         );
+        if icon.count_label().is_some()
+            && let Some(count) = counts.next()
+        {
+            icon_x += painted_icon_size + count_gap;
+            let _ = count.paint(
+                point(
+                    icon_x,
+                    cap_centered_line_top(count, line_height, chip_bounds.center().y, window),
+                ),
+                line_height,
+                gpui::TextAlign::Left,
+                None,
+                window,
+                cx,
+            );
+            icon_x += count.width;
+            continue;
+        }
         if let Some(foreground_path) = icon.foreground_path() {
             super::diff_canvas::paint_centered_svg_icon(
                 foreground_path,
                 cell,
                 painted_icon_size,
-                visual.text,
+                visual.icon,
                 window,
                 cx,
             );
         }
         icon_x += painted_icon_size;
     }
+}
+
+/// The top to paint `shaped` at, in a `line_height` box, so its cap height is
+/// centred on `center_y`: a capital or digit then sits exactly as high above
+/// the centre as below it, where centring the line box would leave it low.
+fn cap_centered_line_top(
+    shaped: &gpui::ShapedLine,
+    line_height: Pixels,
+    center_y: Pixels,
+    window: &mut Window,
+) -> Pixels {
+    let Some(fragment) = shaped.paint_fragments.first() else {
+        return center_y - line_height * 0.5;
+    };
+    let cap_height = window
+        .text_system()
+        .cap_height(fragment.font_id, fragment.font_size);
+    // `ShapedLine::paint` puts the baseline this far below the top it is given.
+    let baseline_offset = (line_height - shaped.ascent - shaped.descent) * 0.5 + shaped.ascent;
+    let scale = window.scale_factor();
+    let baseline = px((f32::from(center_y + cap_height * 0.5) * scale).round() / scale);
+    baseline - baseline_offset
 }
 
 fn fx_hash_str(text: &str) -> u64 {
@@ -1290,7 +1391,9 @@ struct HistoryRefChipPaint {
     bounds: Bounds<Pixels>,
     visual: HistoryChipVisual,
     shaped: gpui::ShapedLine,
-    icons: SmallVec<[HistoryBranchChipIcon; 2]>,
+    icons: HistoryBranchChipIcons,
+    /// One count per arrow in `icons`, in order.
+    counts: SmallVec<[gpui::ShapedLine; 2]>,
 }
 
 #[derive(Default)]
@@ -1303,6 +1406,7 @@ struct HistoryChipMetrics {
     combined_icon_size: Pixels,
     text_icon_gap: Pixels,
     icon_gap: Pixels,
+    count_gap: Pixels,
 }
 
 struct HistoryRefsPaintLayout {
@@ -1383,12 +1487,24 @@ fn layout_history_ref_chips(
     let chip_gap = scaled_px(HISTORY_TAG_CHIP_GAP_PX);
     // paint_quad has no layout-level radius clamping, so a
     // pill radius (999) must be capped to half the height.
-    let chip_radius = px(theme.radii.pill).min(chip_height * 0.5);
+    let chip_radius = px(theme.radii.control).min(chip_height * 0.5);
     let chip_border_w = scaled_px(1.0);
-    let branch_icon_size = scaled_px(HISTORY_BRANCH_CHIP_ICON_PX);
+    // An icon whose height differs from the chip's by an odd number of device
+    // pixels centres on a half pixel and rasterizes a pixel off; match parity.
+    let branch_icon_size = {
+        let scale = window.scale_factor();
+        let chip = (f32::from(chip_height) * scale).round();
+        let mut icon = (f32::from(scaled_px(HISTORY_BRANCH_CHIP_ICON_PX)) * scale).round();
+        // Grow rather than shrink: a thinner raster dims the stroke.
+        if (chip - icon) % 2.0 != 0.0 {
+            icon += 1.0;
+        }
+        px(icon / scale)
+    };
     let branch_combined_icon_size = scaled_px(HISTORY_BRANCH_CHIP_COMBINED_ICON_PX);
     let branch_text_icon_gap = scaled_px(HISTORY_BRANCH_CHIP_TEXT_ICON_GAP_PX);
     let branch_icon_gap = scaled_px(HISTORY_BRANCH_CHIP_ICON_GAP_PX);
+    let branch_count_gap = scaled_px(HISTORY_BRANCH_CHIP_COUNT_GAP_PX);
     let chip_y =
         content_bounds.top() + (content_bounds.size.height - chip_height).max(px(0.0)) * 0.5;
     let min_text_w = scaled_px(12.0);
@@ -1414,7 +1530,7 @@ fn layout_history_ref_chips(
     };
 
     let mut chips = SmallVec::new();
-    let mut head_style = None;
+    let mut count_style = None;
     let mut x = content_bounds.left();
     let mut shown = 0usize;
 
@@ -1459,26 +1575,6 @@ fn layout_history_ref_chips(
             ChipEntry::Tag(_) => smallvec::smallvec![HistoryBranchChipIcon::Tag],
             ChipEntry::Branch(chip) => history_branch_chip_icons(chip),
         };
-        let icons_width = history_branch_chip_icon_width(
-            icons.as_slice(),
-            branch_icon_size,
-            branch_combined_icon_size,
-            branch_text_icon_gap,
-            branch_icon_gap,
-        );
-        let max_text_w = content_bounds.right() - x - reserve - chip_pad_x * 2.0 - icons_width;
-        // Later chips need enough room to be legible;
-        // otherwise fold the remainder into the "+N" chip
-        // instead of painting an "…x" stub.
-        let needed_text_w = if shown == 0 {
-            min_text_w
-        } else {
-            scaled_px(28.0)
-        };
-        if max_text_w < needed_text_w {
-            break;
-        }
-
         let style_kind = match &entry {
             ChipEntry::Tag(_) => HistoryChipStyleKind::Tag,
             ChipEntry::Branch(chip) => history_branch_chip_style_kind(chip, selected_branch),
@@ -1492,6 +1588,50 @@ fn layout_history_ref_chips(
             }
         });
         let visual = history_chip_visual(theme, row_visual, style_kind, context_menu_open);
+        // Counts take their room before the name truncates.
+        let counts: SmallVec<[gpui::ShapedLine; 2]> = icons
+            .iter()
+            .filter_map(|icon| Some((icon.count_label()?, icon.color(&visual))))
+            .map(|(label, color)| {
+                shape_chip_label_cached(
+                    window,
+                    count_style.get_or_insert_with(|| {
+                        let mut style = base_style.clone();
+                        style.font_weight = gpui::FontWeight::SEMIBOLD;
+                        style
+                    }),
+                    xxs_font,
+                    &label,
+                    fx_hash_str(label.as_ref()),
+                    content_bounds.size.width,
+                    color,
+                    None,
+                )
+            })
+            .collect();
+        let icons_width = history_branch_chip_icon_width(
+            icons.as_slice(),
+            branch_icon_size,
+            branch_combined_icon_size,
+            branch_text_icon_gap,
+            branch_icon_gap,
+        ) + counts
+            .iter()
+            .map(|count| count.width + branch_count_gap)
+            .fold(px(0.0), |width, count_width| width + count_width);
+        let max_text_w = content_bounds.right() - x - reserve - chip_pad_x * 2.0 - icons_width;
+        // Later chips need enough room to be legible;
+        // otherwise fold the remainder into the "+N" chip
+        // instead of painting an "…x" stub.
+        let needed_text_w = if shown == 0 {
+            min_text_w
+        } else {
+            scaled_px(28.0)
+        };
+        if max_text_w < needed_text_w {
+            break;
+        }
+
         let shaped = match &entry {
             ChipEntry::Tag(name) => shape_chip_label_cached(
                 window,
@@ -1505,15 +1645,7 @@ fn layout_history_ref_chips(
             ),
             ChipEntry::Branch(chip) => shape_chip_label_cached(
                 window,
-                if matches!(style_kind, HistoryChipStyleKind::Head { .. }) {
-                    head_style.get_or_insert_with(|| {
-                        let mut style = base_style.clone();
-                        style.font_weight = gpui::FontWeight::BOLD;
-                        style
-                    })
-                } else {
-                    base_style
-                },
+                base_style,
                 xxs_font,
                 chip.text.shared(),
                 chip.text.text_hash(),
@@ -1530,6 +1662,7 @@ fn layout_history_ref_chips(
             visual,
             shaped,
             icons,
+            counts,
         });
         shown += 1;
         x += chip_w + chip_gap;
@@ -1568,6 +1701,7 @@ fn layout_history_ref_chips(
             visual,
             shaped,
             icons: SmallVec::new(),
+            counts: SmallVec::new(),
         });
     }
     HistoryRefsPaintLayout {
@@ -1582,6 +1716,7 @@ fn layout_history_ref_chips(
             combined_icon_size: branch_combined_icon_size,
             text_icon_gap: branch_text_icon_gap,
             icon_gap: branch_icon_gap,
+            count_gap: branch_count_gap,
         },
         bounds: Bounds::new(
             content_bounds.origin,
@@ -1622,10 +1757,12 @@ fn paint_history_ref_chips(layout: &HistoryRefsPaintLayout, window: &mut Window,
                     m.pad_x,
                     m.line_height,
                     &chip.icons,
+                    &chip.counts,
                     m.icon_size,
                     m.combined_icon_size,
                     m.text_icon_gap,
                     m.icon_gap,
+                    m.count_gap,
                 );
             }
         },
@@ -1744,6 +1881,7 @@ pub(super) fn history_commit_row_canvas(
     annotation: gitcomet_extension_api::HistoryRowAnnotation,
     // The comparison mark's label, on the marked commit's row.
     comparison_mark: Option<SharedString>,
+    node_worktrees: SmallVec<[HistoryNodeWorktree; 1]>,
     // Left edge of the worktree chips laid over the end of the message cell.
     worktree_chips_left: Option<std::rc::Rc<std::cell::Cell<Option<Pixels>>>>,
     // For each mark (leading, trailing), the annotator whose menu it opens.
@@ -2148,7 +2286,6 @@ pub(super) fn history_commit_row_canvas(
                 graph_row,
                 graph_row_ix,
                 selected_lane,
-                selected,
                 row_background,
             );
             let related_to_selection = row_visual.related_to_selection;
@@ -2612,6 +2749,7 @@ pub(super) fn history_commit_row_canvas(
                 let commit_id = commit_id.clone();
                 let summary = summary.shared().clone();
                 let hover_author = author.shared().clone();
+                let node_worktrees = node_worktrees.clone();
                 let hover_when = when.shared().clone();
                 let ref_items = Arc::clone(&ref_items);
                 let hitbox = hitbox.clone();
@@ -2654,7 +2792,11 @@ pub(super) fn history_commit_row_canvas(
                     } else if author_hover_bounds
                         .is_some_and(|bounds| bounds.contains(&event.position))
                     {
-                        Some(HistoryRowHoverArea::Author)
+                        Some(if node_worktrees.is_empty() {
+                            HistoryRowHoverArea::Author
+                        } else {
+                            HistoryRowHoverArea::Worktree
+                        })
                     } else {
                         None
                     };
@@ -2692,6 +2834,18 @@ pub(super) fn history_commit_row_canvas(
                                     } else {
                                         hover_author.clone()
                                     })
+                                }
+                                Some(HistoryRowHoverArea::Worktree) => {
+                                    use std::fmt::Write as _;
+                                    let mut tooltip = if hover_author.trim().is_empty() {
+                                        "Unknown author".to_owned()
+                                    } else {
+                                        hover_author.to_string()
+                                    };
+                                    for worktree in &node_worktrees {
+                                        let _ = write!(tooltip, "\n{worktree}");
+                                    }
+                                    Some(tooltip.into())
                                 }
                                 None => None,
                             };
@@ -2737,6 +2891,7 @@ pub(super) fn history_commit_row_canvas(
                         summary: summary.clone(),
                         author: hover_author.clone(),
                         when: hover_when.clone(),
+                        worktrees: node_worktrees.clone(),
                         source_bounds: message_hover_bounds,
                         source_pointer_x: event.position.x,
                     };

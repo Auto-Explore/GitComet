@@ -9,6 +9,8 @@ fn review_cache_fixture() -> (AppState, BTreeMap<PathBuf, BTreeSet<String>>) {
                 target: CommitId("a".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             })
             .to_vec(),
     ));
@@ -36,8 +38,9 @@ fn review_search_edits_reuse_unfiltered_tree_and_pins() {
     let mut cache = SidebarPresentationCache::default();
     let closed = build_sidebar_presentation(&mut cache, &state, &collapsed, &pins, "").unwrap();
     let first = build_sidebar_presentation(&mut cache, &state, &collapsed, &pins, "feat").unwrap();
-    // Empty-section cards are not search results, so leave them out of the
-    // comparison between the collapsed tree and the filtered one.
+    // Empty-section cards and the slots they span are not search results, so
+    // leave them out of the comparison between the collapsed tree and the
+    // filtered one.
     let listed = |rows: &[BranchSidebarRow]| {
         rows.iter()
             .filter(|row| !matches!(row, BranchSidebarRow::EmptyCard { .. }))
@@ -121,7 +124,7 @@ fn section_gaps_precede_every_section_except_the_first_row() {
     .unwrap();
     assert!(matches!(
         plain.rows[0],
-        BranchSidebarRow::SectionHeader { .. }
+        BranchSidebarRow::WorktreesHeader { .. }
     ));
     assert!(plain.structure.sections.len() > 1);
     assert_eq!(gaps(&plain).len(), plain.structure.sections.len() - 1);
@@ -160,6 +163,7 @@ fn section_gaps_precede_every_section_except_the_first_row() {
         "",
         Default::default(),
         Some(branch_sidebar::local_section_storage_key()),
+        None,
     )
     .unwrap();
     assert!(
@@ -213,6 +217,8 @@ fn scoped_flyout_keeps_nested_folder_state_and_shares_section_rows() {
                 target: CommitId("a".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             })
             .to_vec(),
     ));
@@ -243,6 +249,7 @@ fn scoped_flyout_keeps_nested_folder_state_and_shares_section_rows() {
         "",
         Default::default(),
         Some(scope),
+        None,
     )
     .unwrap();
     assert!(
@@ -266,6 +273,7 @@ fn scoped_flyout_keeps_nested_folder_state_and_shares_section_rows() {
         "",
         Default::default(),
         Some(scope),
+        None,
     )
     .unwrap();
     assert!(Rc::ptr_eq(&scoped.rows, &cached.rows));
@@ -294,6 +302,8 @@ fn combined_pins_keep_distinct_identity_and_share_filtered_group_context() {
                 target: CommitId("a".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             })
             .to_vec(),
     ));
@@ -330,14 +340,16 @@ fn combined_pins_keep_distinct_identity_and_share_filtered_group_context() {
         match_case: true,
         ..Default::default()
     };
-    let filtered =
-        build_sidebar_presentation_scoped(&mut cache, &state, &empty, &pins, "A$", options, None)
-            .unwrap();
+    let filtered = build_sidebar_presentation_scoped(
+        &mut cache, &state, &empty, &pins, "A$", options, None, None,
+    )
+    .unwrap();
     assert_eq!(filtered.pins.len(), 3);
     assert_eq!(filtered.match_count, 3);
-    let again =
-        build_sidebar_presentation_scoped(&mut cache, &state, &empty, &pins, "A$", options, None)
-            .unwrap();
+    let again = build_sidebar_presentation_scoped(
+        &mut cache, &state, &empty, &pins, "A$", options, None, None,
+    )
+    .unwrap();
     assert!(Rc::ptr_eq(&filtered.rows, &again.rows));
     assert!(Rc::ptr_eq(&filtered.search, &again.search));
     let closed = BTreeMap::from([(
@@ -389,6 +401,8 @@ fn filtered_rows_and_worktree_badges_reuse_data_until_their_sources_change() {
         head: None,
         branch: Some("feature/old".into()),
         detached: false,
+        last_activity: None,
+        missing: false,
     }]));
     let mut open = repo_state(RepoId(2), "/tmp/feature");
     open.head_branch = Loadable::Ready("feature/old".into());
@@ -534,6 +548,8 @@ fn build_sidebar_presentation_reloads_worktree_row_branch_after_worktree_refresh
         head: None,
         branch: Some("feature/old".to_string()),
         detached: false,
+        last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
     repo.branch_sidebar_rev = 1;
@@ -566,6 +582,8 @@ fn build_sidebar_presentation_reloads_worktree_row_branch_after_worktree_refresh
         head: None,
         branch: Some("feature/new".to_string()),
         detached: false,
+        last_activity: None,
+        missing: false,
     }]));
     state.repos[0].worktrees_rev = state.repos[0].worktrees_rev.wrapping_add(1);
     state.repos[0].branch_sidebar_rev = state.repos[0].branch_sidebar_rev.wrapping_add(1);
@@ -590,6 +608,8 @@ fn worktree_badge_cache_follows_a_repositorys_workdir_moving() {
             head: None,
             branch: Some("main".to_string()),
             detached: false,
+            last_activity: None,
+            missing: false,
         },
         gitcomet_core::domain::Worktree {
             bare: false,
@@ -597,6 +617,8 @@ fn worktree_badge_cache_follows_a_repositorys_workdir_moving() {
             head: None,
             branch: Some("feature".to_string()),
             detached: false,
+            last_activity: None,
+            missing: false,
         },
     ]);
     let mut repo = repo_state(RepoId(1), "/tmp/repo");
@@ -663,6 +685,8 @@ fn worktree_badge_index_returns_none_for_unknown_branch() {
         head: None,
         branch: Some("feature".to_string()),
         detached: false,
+        last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
 
@@ -681,6 +705,8 @@ fn worktree_badge_index_returns_path_for_listed_worktree() {
         head: None,
         branch: Some("feature".to_string()),
         detached: false,
+        last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
 
@@ -701,6 +727,8 @@ fn worktree_badge_index_active_path_returns_none_when_no_open_repo_matches() {
         head: None,
         branch: Some("feature".to_string()),
         detached: false,
+        last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
 
@@ -718,6 +746,8 @@ fn worktree_badge_index_active_path_returns_when_open_repo_matches_workdir() {
         head: None,
         branch: Some("feature/listed".to_string()),
         detached: false,
+        last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
 
@@ -744,6 +774,8 @@ fn bare_mode_changes_invalidate_cached_active_checkout_badges() {
         head: None,
         branch: Some("main".into()),
         detached: false,
+        last_activity: None,
+        missing: false,
     }]));
     let mut cache = None;
     assert!(
@@ -801,6 +833,8 @@ fn build_sidebar_presentation_includes_worktree_badges_when_worktrees_loaded() {
         head: None,
         branch: Some("feature".to_string()),
         detached: false,
+        last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
     repo.branch_sidebar_rev = 1;
@@ -830,6 +864,8 @@ fn build_sidebar_presentation_clears_worktree_badges_when_worktrees_become_error
         head: None,
         branch: Some("feature".to_string()),
         detached: false,
+        last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
     repo.branch_sidebar_rev = 1;
@@ -865,6 +901,8 @@ fn build_sidebar_presentation_updates_worktree_badges_after_worktree_change() {
         head: None,
         branch: Some("feature/old".to_string()),
         detached: false,
+        last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
     repo.branch_sidebar_rev = 1;
@@ -889,6 +927,8 @@ fn build_sidebar_presentation_updates_worktree_badges_after_worktree_change() {
         head: None,
         branch: Some("feature/new".to_string()),
         detached: false,
+        last_activity: None,
+        missing: false,
     }]));
     state.repos[0].worktrees_rev = state.repos[0].worktrees_rev.wrapping_add(1);
     state.repos[0].branch_sidebar_rev = state.repos[0].branch_sidebar_rev.wrapping_add(1);
@@ -918,6 +958,8 @@ fn build_sidebar_presentation_removes_badge_when_worktree_becomes_detached() {
         head: None,
         branch: Some("feature".to_string()),
         detached: false,
+        last_activity: None,
+        missing: false,
     }]));
     repo.worktrees_rev = 1;
     repo.branch_sidebar_rev = 1;
@@ -939,6 +981,8 @@ fn build_sidebar_presentation_removes_badge_when_worktree_becomes_detached() {
         head: None,
         branch: None,
         detached: true,
+        last_activity: None,
+        missing: false,
     }]));
     state.repos[0].worktrees_rev = state.repos[0].worktrees_rev.wrapping_add(1);
     state.repos[0].branch_sidebar_rev = state.repos[0].branch_sidebar_rev.wrapping_add(1);
@@ -964,6 +1008,7 @@ fn a_rebuild_with_the_same_tag_list_reuses_its_sorted_rows() {
         .map(|name| gitcomet_core::domain::Tag {
             name: name.into(),
             target: CommitId("a".into()),
+            created: None,
         })
         .to_vec(),
     ));
@@ -995,6 +1040,8 @@ fn a_rebuild_with_the_same_tag_list_reuses_its_sorted_rows() {
         target: CommitId("a".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     state.repos[0].branches_rev += 1;
     let second = build(&mut cache, &state);
@@ -1015,6 +1062,7 @@ fn a_rebuild_with_the_same_tag_list_reuses_its_sorted_rows() {
         .map(|name| gitcomet_core::domain::Tag {
             name: name.into(),
             target: CommitId("a".into()),
+            created: None,
         })
         .to_vec(),
     ));
@@ -1031,4 +1079,657 @@ fn a_rebuild_with_the_same_tag_list_reuses_its_sorted_rows() {
             "release-candidate-build-1.9"
         ]
     );
+}
+
+mod contributed {
+    use super::*;
+    use crate::view::branch_sidebar::RowHeight;
+    use crate::view::sidebar_presentation::ContributedSections;
+    use gitcomet_extension_api::{
+        BuiltinSection, HostedAction, SidebarLine, SidebarOverrides, SidebarPlacement, SidebarRow,
+        SidebarSectionRows, SidebarSpan,
+    };
+
+    fn section(id: &str, placement: SidebarPlacement, labels: &[&str]) -> SidebarSectionRows {
+        SidebarSectionRows::new(
+            format!("section:extension:test/{id}"),
+            id.to_owned(),
+            labels
+                .iter()
+                .map(|label| SidebarRow::new(*label, *label, HostedAction::new("Open", |_| {})))
+                .collect(),
+        )
+        .with_placement(placement)
+    }
+
+    fn build(
+        cache: &mut SidebarPresentationCache,
+        state: &AppState,
+        collapsed: &BTreeMap<PathBuf, BTreeSet<String>>,
+        query: &str,
+        scope: Option<&str>,
+        revision: u64,
+        sections: &[SidebarSectionRows],
+    ) -> SidebarPresentation {
+        build_with(
+            cache,
+            state,
+            collapsed,
+            query,
+            scope,
+            ContributedSections {
+                revision,
+                sections,
+                replacing: &[],
+                overrides: &SidebarOverrides::default(),
+            },
+        )
+    }
+
+    fn build_with(
+        cache: &mut SidebarPresentationCache,
+        state: &AppState,
+        collapsed: &BTreeMap<PathBuf, BTreeSet<String>>,
+        query: &str,
+        scope: Option<&str>,
+        contributed: ContributedSections<'_>,
+    ) -> SidebarPresentation {
+        build_sidebar_presentation_scoped(
+            cache,
+            state,
+            collapsed,
+            &BTreeMap::new(),
+            query,
+            Default::default(),
+            scope,
+            Some(contributed),
+        )
+        .unwrap()
+    }
+
+    fn header_ix(presentation: &SidebarPresentation, key: &str) -> usize {
+        presentation
+            .rows
+            .iter()
+            .position(|row| {
+                crate::view::sidebar_sticky::header_key(row)
+                    .is_some_and(|candidate| candidate == key)
+            })
+            .unwrap_or_else(|| panic!("no header {key}"))
+    }
+
+    fn next_section_after(presentation: &SidebarPresentation, ix: usize) -> usize {
+        *presentation
+            .structure
+            .sections
+            .iter()
+            .find(|section| **section > ix)
+            .expect("a later section")
+    }
+
+    #[test]
+    fn sections_sit_where_they_are_placed_with_a_gap_and_tree_keys() {
+        let (state, _) = review_cache_fixture();
+        let sections = [
+            section(
+                "after-local",
+                SidebarPlacement::After(BuiltinSection::LocalBranches),
+                &["a"],
+            ),
+            section(
+                "before-worktrees",
+                SidebarPlacement::Before(BuiltinSection::Worktrees),
+                &["b"],
+            ),
+            section("at-end", SidebarPlacement::End, &["c"]),
+            // The fixture has no annex section, so this one goes to the end.
+            section(
+                "no-annex",
+                SidebarPlacement::Before(BuiltinSection::Annex),
+                &["d"],
+            ),
+        ];
+        let p = build(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::new(),
+            "",
+            None,
+            1,
+            &sections,
+        );
+        let local = header_ix(&p, branch_sidebar::local_section_storage_key());
+        let remote = header_ix(&p, branch_sidebar::remote_section_storage_key());
+        let worktrees = header_ix(&p, branch_sidebar::worktrees_section_storage_key());
+        let after_local = header_ix(&p, &sections[0].id);
+        let before_worktrees = header_ix(&p, &sections[1].id);
+        assert_eq!(next_section_after(&p, local), after_local);
+        assert_eq!(next_section_after(&p, after_local), remote);
+        assert_eq!(next_section_after(&p, before_worktrees), worktrees);
+        let last_two = &p.structure.sections[p.structure.sections.len() - 2..];
+        assert_eq!(
+            last_two,
+            [
+                header_ix(&p, &sections[2].id),
+                header_ix(&p, &sections[3].id)
+            ]
+        );
+        // Worktrees is the first section, so what goes before it opens the list.
+        assert_eq!(before_worktrees, 0);
+        for section in &sections {
+            let header = header_ix(&p, &section.id);
+            assert!(header == 0 || matches!(p.rows[header - 1], BranchSidebarRow::SectionSpacer));
+            assert!(
+                p.row_keys[header + 1].starts_with("tree:"),
+                "{}",
+                p.row_keys[header + 1]
+            );
+        }
+    }
+
+    #[test]
+    fn search_counts_and_keeps_matching_contributed_rows_only() {
+        let (state, _) = review_cache_fixture();
+        let sections = [section(
+            "deploys",
+            SidebarPlacement::End,
+            &["deploy-preview", "release"],
+        )];
+        let p = build(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::new(),
+            "deploy",
+            None,
+            1,
+            &sections,
+        );
+        let items: Vec<_> = p
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                BranchSidebarRow::ContributionItem { label, .. } => Some(label.to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(items, ["deploy-preview"]);
+        assert_eq!(p.match_count, 1);
+        header_ix(&p, &sections[0].id);
+
+        let none = build(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::new(),
+            "nothing-matches-this",
+            None,
+            1,
+            &sections,
+        );
+        assert!(
+            !none
+                .rows
+                .iter()
+                .any(|row| matches!(row, BranchSidebarRow::ContributionHeader { .. }))
+        );
+    }
+
+    #[test]
+    fn search_finds_a_contributed_row_by_its_second_line() {
+        let (state, _) = review_cache_fixture();
+        let mut sections = [section(
+            "agents",
+            SidebarPlacement::End,
+            &["Fix login", "Docs"],
+        )];
+        sections[0].rows[0] = sections[0].rows[0].clone().with_detail(
+            SidebarLine::new().with(SidebarSpan::text("codex · repo-canvas", Default::default())),
+        );
+        let p = build(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::new(),
+            "codex",
+            None,
+            1,
+            &sections,
+        );
+        let items: Vec<_> = p
+            .rows
+            .iter()
+            .filter_map(|row| match row {
+                BranchSidebarRow::ContributionItem { label, .. } => Some(label.to_string()),
+                _ => None,
+            })
+            .collect();
+        assert_eq!(items, ["Fix login"]);
+    }
+
+    #[test]
+    fn a_collapsed_section_keeps_its_header_and_hides_its_rows() {
+        let (state, _) = review_cache_fixture();
+        let sections = [section("deploys", SidebarPlacement::End, &["one", "two"])];
+        let collapsed = BTreeMap::from([(
+            state.repos[0].spec.workdir.clone(),
+            BTreeSet::from([sections[0].id.to_string()]),
+        )]);
+        let p = build(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &collapsed,
+            "",
+            None,
+            1,
+            &sections,
+        );
+        let header = header_ix(&p, &sections[0].id);
+        assert!(matches!(
+            p.rows[header],
+            BranchSidebarRow::ContributionHeader {
+                collapsed: true,
+                ..
+            }
+        ));
+        assert!(
+            !p.rows
+                .iter()
+                .any(|row| matches!(row, BranchSidebarRow::ContributionItem { .. }))
+        );
+    }
+
+    #[test]
+    fn a_rail_section_leaves_out_a_section_placed_after_it() {
+        let (state, _) = review_cache_fixture();
+        let sections = [section(
+            "after-local",
+            SidebarPlacement::After(BuiltinSection::LocalBranches),
+            &["a"],
+        )];
+        let rail = build(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::new(),
+            "",
+            Some(branch_sidebar::local_section_storage_key()),
+            1,
+            &sections,
+        );
+        assert!(!rail.rows.is_empty());
+        assert!(rail.rows.iter().all(|row| !matches!(
+            row,
+            BranchSidebarRow::ContributionHeader { .. } | BranchSidebarRow::ContributionItem { .. }
+        )));
+    }
+
+    #[test]
+    fn a_detail_line_makes_a_two_line_row() {
+        let (state, _) = review_cache_fixture();
+        let mut sections = [section("deploys", SidebarPlacement::End, &["one", "two"])];
+        sections[0].rows[0] = sections[0].rows[0].clone().with_detail(
+            SidebarLine::new().with(SidebarSpan::time(std::time::SystemTime::UNIX_EPOCH)),
+        );
+        let p = build(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::new(),
+            "",
+            None,
+            1,
+            &sections,
+        );
+        let heights: Vec<_> = p
+            .rows
+            .iter()
+            .filter(|row| matches!(row, BranchSidebarRow::ContributionItem { .. }))
+            .map(BranchSidebarRow::height)
+            .collect();
+        assert_eq!(heights, [RowHeight::TwoLine, RowHeight::Line]);
+    }
+
+    use gitcomet_extension_api::{
+        BranchRowKey, BranchRowOverride, BuiltinRowKey, SectionOverride, SidebarRowOverride,
+        SidebarRowPatch,
+    };
+
+    /// The review fixture with two tags and the tags section open.
+    fn with_tags() -> (AppState, BTreeMap<PathBuf, BTreeSet<String>>) {
+        let (mut state, _) = review_cache_fixture();
+        state.repos[0].tags = Loadable::Ready(Arc::new(
+            ["v1", "v2"]
+                .map(|name| gitcomet_core::domain::Tag {
+                    name: name.into(),
+                    target: CommitId("a".into()),
+                    created: None,
+                })
+                .to_vec(),
+        ));
+        let open_tags = branch_sidebar::expanded_default_section_storage_key(
+            branch_sidebar::tags_section_storage_key(),
+        )
+        .unwrap();
+        let collapsed = BTreeMap::from([(
+            state.repos[0].spec.workdir.clone(),
+            BTreeSet::from([open_tags]),
+        )]);
+        (state, collapsed)
+    }
+
+    fn changed(
+        state: &AppState,
+        collapsed: &BTreeMap<PathBuf, BTreeSet<String>>,
+        query: &str,
+        overrides: &SidebarOverrides,
+        sections: &[SidebarSectionRows],
+        replacing: &[(BuiltinSection, usize)],
+    ) -> SidebarPresentation {
+        build_with(
+            &mut SidebarPresentationCache::default(),
+            state,
+            collapsed,
+            query,
+            None,
+            ContributedSections {
+                revision: 1,
+                sections,
+                replacing,
+                overrides,
+            },
+        )
+    }
+
+    fn branch_names(p: &SidebarPresentation) -> Vec<String> {
+        p.rows
+            .iter()
+            .filter_map(|row| match row {
+                BranchSidebarRow::Branch { name, .. } => Some(name.to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_hidden_branch_is_gone_from_the_tree_search_and_match_count() {
+        let (state, collapsed) = with_tags();
+        let hide = SidebarOverrides::new().with_branch(
+            BranchRowKey::Local("feat/A".into()),
+            BranchRowOverride::Hide,
+        );
+        let p = changed(&state, &collapsed, "", &hide, &[], &[]);
+        assert!(!branch_names(&p).iter().any(|name| name.ends_with('A')));
+        assert!(branch_names(&p).iter().any(|name| name.ends_with('B')));
+        let searched = changed(&state, &collapsed, "feat/", &hide, &[], &[]);
+        assert_eq!(searched.match_count, 1);
+    }
+
+    fn pinned(overrides: &SidebarOverrides) -> SidebarPresentation {
+        let (state, pins) = review_cache_fixture();
+        build_sidebar_presentation_scoped(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::new(),
+            &pins,
+            "",
+            Default::default(),
+            None,
+            Some(ContributedSections {
+                revision: 1,
+                sections: &[],
+                replacing: &[],
+                overrides,
+            }),
+        )
+        .unwrap()
+    }
+
+    fn has_feat_group(rows: &[BranchSidebarRow]) -> bool {
+        rows.iter()
+            .any(|row| matches!(row, BranchSidebarRow::GroupHeader { label, .. } if label.as_ref() == "feat/"))
+    }
+
+    #[test]
+    fn hiding_a_folders_every_branch_drops_the_folder_in_the_tree_and_pins() {
+        let shown = pinned(&SidebarOverrides::new());
+        assert!(has_feat_group(&shown.pins) && has_feat_group(&shown.rows[shown.pins.len()..]));
+        let hide = SidebarOverrides::new()
+            .with_branch(
+                BranchRowKey::Local("feat/A".into()),
+                BranchRowOverride::Hide,
+            )
+            .with_branch(
+                BranchRowKey::Local("feat/B".into()),
+                BranchRowOverride::Hide,
+            );
+        let p = pinned(&hide);
+        assert!(!has_feat_group(&p.rows), "{:?}", p.rows);
+        assert!(p.pins.is_empty(), "{:?}", p.pins);
+    }
+
+    #[test]
+    fn hiding_the_local_branches_hides_their_pins() {
+        let p = pinned(
+            &SidebarOverrides::new()
+                .with_section(BuiltinSection::LocalBranches, SectionOverride::Hide),
+        );
+        assert!(p.pins.is_empty(), "{:?}", p.pins);
+        assert!(branch_names(&p).is_empty());
+    }
+
+    #[test]
+    fn an_empty_replacement_reads_as_hiding_the_section() {
+        let (state, collapsed) = with_tags();
+        let sections = [section("own-tags", SidebarPlacement::End, &[])];
+        let replace = SidebarOverrides::new().with_section(
+            BuiltinSection::Tags,
+            SectionOverride::Replace(sections[0].clone()),
+        );
+        let p = changed(
+            &state,
+            &collapsed,
+            "",
+            &replace,
+            &sections,
+            &[(BuiltinSection::Tags, 0)],
+        );
+        assert!(!p.rows.iter().any(|row| matches!(
+            row,
+            BranchSidebarRow::TagsHeader { .. } | BranchSidebarRow::ContributionHeader { .. }
+        )));
+    }
+
+    #[test]
+    fn a_hidden_section_drops_its_header_and_rows() {
+        let (state, collapsed) = with_tags();
+        let hide =
+            SidebarOverrides::new().with_section(BuiltinSection::Tags, SectionOverride::Hide);
+        let p = changed(&state, &collapsed, "", &hide, &[], &[]);
+        assert!(!p.rows.iter().any(|row| matches!(
+            row,
+            BranchSidebarRow::TagsHeader { .. } | BranchSidebarRow::TagItem { .. }
+        )));
+        assert!(!branch_names(&p).is_empty());
+    }
+
+    #[test]
+    fn a_replaced_section_sits_in_the_built_in_sections_place() {
+        let (state, collapsed) = with_tags();
+        let sections = [section("own-tags", SidebarPlacement::End, &["release"])];
+        let replace = SidebarOverrides::new().with_section(
+            BuiltinSection::Tags,
+            SectionOverride::Replace(sections[0].clone()),
+        );
+        let p = changed(
+            &state,
+            &collapsed,
+            "",
+            &replace,
+            &sections,
+            &[(BuiltinSection::Tags, 0)],
+        );
+        assert!(!p.rows.iter().any(|row| matches!(
+            row,
+            BranchSidebarRow::TagsHeader { .. } | BranchSidebarRow::TagItem { .. }
+        )));
+        let plain = changed(&state, &collapsed, "", &SidebarOverrides::new(), &[], &[]);
+        let tags_at = header_ix(&plain, branch_sidebar::tags_section_storage_key());
+        assert_eq!(header_ix(&p, &sections[0].id), tags_at);
+        assert_eq!(
+            p.rows
+                .iter()
+                .filter(|row| matches!(row, BranchSidebarRow::ContributionHeader { .. }))
+                .count(),
+            1,
+            "drawn once, in place, not again at its own placement"
+        );
+    }
+
+    #[test]
+    fn a_detail_line_from_an_extension_makes_a_row_two_lines() {
+        let (state, collapsed) = with_tags();
+        let decorate = SidebarOverrides::new()
+            .with_row(
+                BuiltinRowKey::Tag("v1".into()),
+                SidebarRowOverride::Decorate(SidebarRowPatch::new().with_detail(
+                    SidebarLine::new().with(SidebarSpan::text("note", Default::default())),
+                )),
+            )
+            .with_row(
+                BuiltinRowKey::Tag("v2".into()),
+                SidebarRowOverride::Replace(Box::new(SidebarRow::new(
+                    "own",
+                    "own",
+                    HostedAction::new("Open", |_| {}),
+                ))),
+            );
+        let p = changed(&state, &collapsed, "", &decorate, &[], &[]);
+        let heights: Vec<_> = p
+            .rows
+            .iter()
+            .zip(p.heights.iter())
+            .filter(|(row, _)| matches!(row, BranchSidebarRow::TagItem { .. }))
+            .map(|(_, height)| *height)
+            .collect();
+        assert_eq!(heights, [RowHeight::Line, RowHeight::TwoLine]);
+    }
+
+    fn item_labels(p: &SidebarPresentation) -> Vec<String> {
+        p.rows
+            .iter()
+            .filter_map(|row| match row {
+                BranchSidebarRow::ContributionItem { label, .. } => Some(label.to_string()),
+                _ => None,
+            })
+            .collect()
+    }
+
+    #[test]
+    fn a_group_starts_collapsed_opens_on_its_key_and_under_search() {
+        let (state, _) = review_cache_fixture();
+        let open_row =
+            |label: &str| SidebarRow::new(label, label, HostedAction::new("Open", |_| {}));
+        let sections = [
+            section("agents", SidebarPlacement::End, &["live-1"]).with_group(
+                gitcomet_extension_api::SidebarGroup::new(
+                    "stopped",
+                    "2 stopped",
+                    vec![open_row("old-1"), open_row("old-2")],
+                )
+                .collapsed_by_default(),
+            ),
+        ];
+        let closed = build(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::new(),
+            "",
+            None,
+            1,
+            &sections,
+        );
+        assert_eq!(item_labels(&closed), ["live-1"]);
+        let group = closed
+            .rows
+            .iter()
+            .position(|row| {
+                matches!(
+                    row,
+                    BranchSidebarRow::ContributionGroup {
+                        collapsed: true,
+                        ..
+                    }
+                )
+            })
+            .expect("the group's line");
+        assert!(
+            !closed.structure.sections.contains(&group)
+                && !matches!(closed.rows[group - 1], BranchSidebarRow::SectionSpacer),
+            "a group is not a section"
+        );
+
+        let key = format!("group:extension:{}/stopped", sections[0].id);
+        let opened = build(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::from([(state.repos[0].spec.workdir.clone(), BTreeSet::from([key]))]),
+            "",
+            None,
+            1,
+            &sections,
+        );
+        assert_eq!(item_labels(&opened), ["live-1", "old-1", "old-2"]);
+
+        let searched = build(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::new(),
+            "old-2",
+            None,
+            1,
+            &sections,
+        );
+        assert_eq!(item_labels(&searched), ["old-2"]);
+        assert!(
+            searched
+                .rows
+                .iter()
+                .any(|row| matches!(row, BranchSidebarRow::ContributionGroup { .. })),
+            "the group's line stays over its match"
+        );
+    }
+
+    #[test]
+    fn an_empty_section_shows_its_caption_or_nothing() {
+        let (state, _) = review_cache_fixture();
+        let quiet = section("quiet", SidebarPlacement::End, &[]);
+        let captioned =
+            section("agents", SidebarPlacement::End, &[]).with_empty_caption("No sessions today.");
+        let p = build(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::new(),
+            "",
+            None,
+            1,
+            &[quiet.clone(), captioned.clone()],
+        );
+        assert!(
+            p.rows.iter().all(|row| !matches!(row, BranchSidebarRow::ContributionHeader { collapse_key, .. } if *collapse_key == quiet.id))
+        );
+        let header = header_ix(&p, &captioned.id);
+        assert!(matches!(
+            &p.rows[header + 1],
+            BranchSidebarRow::ContributionCaption { text, .. } if text.as_ref() == "No sessions today."
+        ));
+    }
+
+    #[test]
+    fn the_spliced_tree_is_rebuilt_only_when_the_revision_moves() {
+        let (state, _) = review_cache_fixture();
+        let first = [section("deploys", SidebarPlacement::End, &["one"])];
+        let second = [section("deploys", SidebarPlacement::End, &["one", "two"])];
+        let mut cache = SidebarPresentationCache::default();
+        let a = build(&mut cache, &state, &BTreeMap::new(), "", None, 1, &first);
+        let same = build(&mut cache, &state, &BTreeMap::new(), "", None, 1, &first);
+        assert!(Rc::ptr_eq(&a.rows, &same.rows));
+        let moved = build(&mut cache, &state, &BTreeMap::new(), "", None, 2, &second);
+        assert_eq!(moved.rows.len(), a.rows.len() + 1);
+    }
 }

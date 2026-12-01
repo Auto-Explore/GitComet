@@ -1,83 +1,65 @@
 use super::*;
+use crate::kit::click::PointerClickExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
+use crate::view::rows::sidebar::branch_rows::SidebarRowContext;
+use crate::view::sidebar_presentation::ContributedSections;
 use gitcomet_extension_api::{
-    RepositoryHandle, RepositoryViewContext, SidebarProvider, SidebarSectionRows,
+    BuiltinSection, RepositoryHandle, RepositoryViewContext, SectionOverride, SidebarDecorator,
+    SidebarOverrides, SidebarProvider, SidebarSectionRows,
 };
 use std::rc::Rc;
 
 pub(super) struct SidebarContributions {
     providers: Vec<(gitcomet_extension_api::ContributionId, SidebarProvider)>,
+    decorators: Vec<(gitcomet_extension_api::ContributionId, SidebarDecorator)>,
     revisions: Vec<u64>,
     repository: Option<(RepoId, u64)>,
     sections: Vec<SidebarSectionRows>,
-    collapsed: FxHashSet<SharedString>,
-    projection: Option<(Rc<[BranchSidebarRow]>, SidebarPresentation)>,
+    /// Sections drawn in a built-in section's place, by index into `sections`.
+    replacing: Vec<(BuiltinSection, usize)>,
+    /// Every decorator's changes, later registrations over earlier ones.
+    overrides: Rc<SidebarOverrides>,
+    /// Bumped on every rebuild of the above; the presentation splices them
+    /// into the sidebar again only when it moves.
+    revision: u64,
 }
+
 impl SidebarContributions {
     pub(super) fn new(cx: &App) -> Option<Self> {
         let registry = crate::view::extension_host::registry(cx)?;
-        if registry.sidebar_providers().is_empty() {
+        if registry.sidebar_providers().is_empty() && registry.sidebar_decorators().is_empty() {
             return None;
         }
         Some(Self {
             providers: registry.sidebar_providers().to_vec(),
+            decorators: registry.sidebar_decorators().to_vec(),
             revisions: Vec::new(),
             repository: None,
             sections: Vec::new(),
-            collapsed: Default::default(),
-            projection: None,
+            replacing: Vec::new(),
+            overrides: Rc::default(),
+            revision: 0,
         })
     }
 
-    pub(super) fn project(&mut self, mut base: SidebarPresentation) -> SidebarPresentation {
-        if let Some((rows, cached)) = &self.projection
-            && Rc::ptr_eq(rows, &base.rows)
-            && Rc::ptr_eq(&cached.search, &base.search)
-        {
-            return cached.clone();
+    pub(super) fn sections(&self) -> ContributedSections<'_> {
+        ContributedSections {
+            revision: self.revision,
+            sections: &self.sections,
+            replacing: &self.replacing,
+            overrides: &self.overrides,
         }
-        let source = base.rows.clone();
-        let mut rows = base.rows.to_vec();
-        for (section, data) in self.sections.iter().enumerate() {
-            let collapsed = self.collapsed.contains(&data.id);
-            let items: Vec<_> = data
-                .rows
-                .iter()
-                .enumerate()
-                .filter(|(_, row)| base.search.matches_ref(&row.label))
-                .collect();
-            if items.is_empty() {
-                continue;
-            }
-            rows.push(BranchSidebarRow::ContributionHeader {
-                section,
-                title: data.title.clone(),
-                collapsed,
-                collapse_key: data.id.clone(),
-            });
-            if !collapsed {
-                rows.extend(items.into_iter().map(|(row, data)| {
-                    BranchSidebarRow::ContributionItem {
-                        section,
-                        row,
-                        label: data.label.clone(),
-                        key: format!("{}/{}", self.sections[section].id, data.id).into(),
-                    }
-                }));
-            }
-        }
-        base.rows = rows.into();
-        base.row_keys = base
-            .rows
+    }
+
+    fn signal_revisions(&self) -> impl Iterator<Item = u64> + '_ {
+        self.providers
             .iter()
-            .map(crate::view::sidebar_sticky::row_key)
-            .collect();
-        base.structure = Rc::new(crate::view::sidebar_sticky::SidebarStructure::with_pins(
-            &base.rows,
-            base.pins.len(),
-        ));
-        self.projection = Some((source, base.clone()));
-        base
+            .map(|(_, provider)| provider.signal.revision())
+            .chain(
+                self.decorators
+                    .iter()
+                    .map(|(_, decorator)| decorator.signal.revision()),
+            )
     }
 }
 
@@ -92,75 +74,91 @@ impl SidebarPaneView {
             .and_then(|id| self.state.repos.iter().find(|repo| repo.id == id));
         let repository = repo.map(|repo| (repo.id, repo.lifetime()));
         if providers.repository == repository
-            && providers.revisions.len() == providers.providers.len()
             && providers
-                .providers
-                .iter()
-                .zip(&providers.revisions)
-                .all(|((_, provider), rev)| provider.signal.revision() == *rev)
+                .signal_revisions()
+                .eq(providers.revisions.iter().copied())
         {
             return;
         }
         providers.repository = repository;
-        providers.revisions = providers
-            .providers
-            .iter()
-            .map(|(_, provider)| provider.signal.revision())
-            .collect();
+        providers.revisions = providers.signal_revisions().collect();
         providers.sections.clear();
-        providers.projection = None;
-        let Some(repo) = repo else {
+        providers.replacing.clear();
+        providers.overrides = Rc::default();
+        providers.revision += 1;
+        if repo.is_none() {
+            return;
+        }
+        let Some(context) = self.repository_view_context(cx) else {
             return;
         };
-        let Ok(Some(host)) = self.root_view.read_with(cx, |root, _| {
-            root.extension_window
-                .as_ref()
-                .map(|extension| extension.host())
-        }) else {
+        let Some(providers) = &mut self.contributions else {
             return;
-        };
-        let context = RepositoryViewContext {
-            repository: RepositoryHandle::new(
-                host.id(),
-                repo.id,
-                repo.lifetime(),
-                repo.spec.workdir.clone(),
-            ),
-            window: host,
         };
         for (id, provider) in &providers.providers {
             crate::view::perf::extension_dispatch();
-            for mut section in (provider.sections)(&context, cx) {
-                section.id = format!("section:extension:{id}/{}", section.id).into();
-                if let Some(files) = &section.files {
-                    section.rows.extend(files.rows());
-                }
-                providers.sections.push(section);
+            for section in (provider.sections)(&context, cx) {
+                push_section(&mut providers.sections, id, section);
             }
         }
+        let mut overrides = SidebarOverrides::default();
+        for (id, decorator) in &providers.decorators {
+            crate::view::perf::extension_dispatch();
+            let changes = (decorator.overrides)(&context, cx);
+            for (builtin, change) in &changes.sections {
+                // A later decorator's change to the same section wins; an
+                // empty section is never drawn.
+                if let Some(at) = providers
+                    .replacing
+                    .iter()
+                    .position(|(replaced, _)| replaced == builtin)
+                {
+                    let (_, superseded) = providers.replacing.remove(at);
+                    providers.sections[superseded].rows.clear();
+                }
+                if let SectionOverride::Replace(section) = change {
+                    let ix = push_section(&mut providers.sections, id, section.clone());
+                    providers.replacing.push((*builtin, ix));
+                }
+            }
+            overrides.extend(changes);
+        }
+        providers.overrides = Rc::new(overrides);
     }
 
     pub(in crate::view) fn contributed_header(
         &self,
+        ctx: &SidebarRowContext,
         section: usize,
         title: SharedString,
         collapsed: bool,
+        collapse_key: SharedString,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         div()
             .id(("sidebar_contribution_header", section))
-            .h(crate::view::rows::sidebar::sidebar_list_row_height(
-                AppTheme::current(cx),
-                crate::ui_scale::current(cx).percent,
-            ))
-            .px_2()
+            .debug_selector(move || format!("sidebar_contribution_header_{section}"))
+            .h(ctx.row_height())
+            .pl(ctx.header_indent_px())
+            .pr(ctx.trailing_pad())
             .flex()
             .items_center()
-            .gap_2()
+            .gap(ctx.gap())
             // Sized like the built-in section headers and rows.
             .text_size(AppTheme::current(cx).ui_text(14.0))
             .font_weight(gpui::FontWeight::MEDIUM)
-            .child(if collapsed { "▸" } else { "▾" })
+            // An icon like the built-in sections', or the collapse chevron.
+            .child(
+                match self
+                    .contributions
+                    .as_ref()
+                    .and_then(|contributions| contributions.sections.get(section))
+                    .and_then(|data| data.icon.clone())
+                {
+                    Some(icon) => ctx.named_icon_slot(icon),
+                    None => ctx.header_chevron_slot(collapsed),
+                },
+            )
             .child(title)
             .control_interaction(
                 controls::InteractionStyle::new(AppTheme::current(cx)),
@@ -170,23 +168,86 @@ impl SidebarPaneView {
                 false,
                 controls::ControlActivation::Action,
                 cx.listener(move |view, _, _, cx| {
-                    if let Some(providers) = &mut view.contributions
-                        && let Some(data) = providers.sections.get(section)
-                    {
-                        let key = data.id.clone();
-                        if !providers.collapsed.remove(&key) {
-                            providers.collapsed.insert(key);
-                        }
-                        providers.projection = None;
-                        cx.notify();
-                    }
+                    view.toggle_active_repo_collapse_key(collapse_key.clone(), cx);
                 }),
             )
             .into_any_element()
     }
+
+    /// What every extension's sidebar callback is told: this window and its
+    /// active repository.
+    fn repository_view_context(&self, cx: &App) -> Option<RepositoryViewContext> {
+        let repo = self
+            .state
+            .active_repo
+            .and_then(|id| self.state.repos.iter().find(|repo| repo.id == id))?;
+        let host = self
+            .root_view
+            .read_with(cx, |root, _| {
+                root.extension_window
+                    .as_ref()
+                    .map(|extension| extension.host())
+            })
+            .ok()
+            .flatten()?;
+        Some(RepositoryViewContext {
+            repository: RepositoryHandle::new(
+                host.id(),
+                repo.id,
+                repo.lifetime(),
+                repo.spec.workdir.clone(),
+            ),
+            window: host,
+        })
+    }
+
+    /// The decorators' entries for a built-in row's menu, asked on the
+    /// right-click; each decorator's apart from the next.
+    pub(in crate::view) fn extension_row_menu(
+        &self,
+        key: gitcomet_extension_api::BuiltinRowKey,
+        cx: &App,
+    ) -> Vec<gitcomet_extension_api::HostedMenuItem> {
+        let Some(contributions) = &self.contributions else {
+            return Vec::new();
+        };
+        let menus: Vec<_> = contributions
+            .decorators
+            .iter()
+            .filter_map(|(_, decorator)| decorator.row_menu.clone())
+            .collect();
+        if menus.is_empty() {
+            return Vec::new();
+        }
+        let Some(context) = self.repository_view_context(cx) else {
+            return Vec::new();
+        };
+        let mut items = Vec::new();
+        for menu in menus {
+            crate::view::perf::extension_dispatch();
+            let more = menu(&context, &key, cx);
+            if more.is_empty() {
+                continue;
+            }
+            if !items.is_empty() {
+                items.push(gitcomet_extension_api::HostedMenuItem::Separator);
+            }
+            items.extend(more);
+        }
+        items
+    }
+
+    pub(in crate::view) fn sidebar_overrides(&self) -> Option<Rc<SidebarOverrides>> {
+        self.contributions
+            .as_ref()
+            .map(|contributions| Rc::clone(&contributions.overrides))
+    }
+
     pub(in crate::view) fn contributed_row(
         &self,
+        ctx: &SidebarRowContext,
         section: usize,
+        group: Option<usize>,
         row: usize,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
@@ -194,50 +255,217 @@ impl SidebarPaneView {
             .contributions
             .as_ref()
             .and_then(|p| p.sections.get(section))
-            .and_then(|s| s.rows.get(row))
+            .and_then(|s| match group {
+                Some(group) => s.groups.get(group)?.rows.get(row),
+                None => s.rows.get(row),
+            })
         else {
             return div().into_any_element();
         };
-        let action = data.action.clone();
-        let id = format!("sidebar_contribution_{section}_{row}");
-        let selector = id.clone();
+        let id = match group {
+            Some(group) => format!("sidebar_contribution_{section}_g{group}_{row}"),
+            None => format!("sidebar_contribution_{section}_{row}"),
+        };
+        Self::extension_row(ctx, id, data, cx)
+    }
+
+    /// A contributed group's line: its chevron and label, quieter than a
+    /// header, toggling the rows under it.
+    pub(in crate::view) fn contributed_group(
+        &self,
+        ctx: &SidebarRowContext,
+        ix: usize,
+        label: SharedString,
+        collapsed: bool,
+        collapse_key: SharedString,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let theme = ctx.theme;
         div()
-            .id(SharedString::from(id))
-            .debug_selector(move || selector.clone())
-            .h(crate::view::rows::sidebar::sidebar_list_row_height(
-                AppTheme::current(cx),
-                crate::ui_scale::current(cx).percent,
-            ))
-            .px_2()
+            .id(("sidebar_contribution_group", ix))
+            .debug_selector(move || format!("sidebar_contribution_group_{ix}"))
+            .h(ctx.row_height())
+            .w_full()
+            .pl(ctx.leaf_indent_px())
+            .pr(ctx.trailing_pad())
             .flex()
             .items_center()
-            .gap_2()
-            .text_size(AppTheme::current(cx).ui_text(14.0))
-            .when_some(data.icon.clone(), |row, icon| {
-                // `svg()` is a mask in the text colour; without one it paints nothing.
-                row.child(
-                    gpui::svg()
-                        .path(icon)
-                        .size_4()
-                        .text_color(AppTheme::current(cx).colors.foreground.secondary),
-                )
-            })
-            .child(div().flex_1().overflow_hidden().child(data.label.clone()))
-            .when_some(data.mark.clone(), |row, mark| {
-                row.child(crate::view::hosted::row_mark(
-                    &mark,
-                    ui_scale::UiScale::current(cx),
-                ))
-            })
+            .gap(ctx.gap())
+            .text_size(theme.ui_text(12.0))
+            .text_color(theme.colors.foreground.secondary)
+            .child(ctx.header_chevron_slot(collapsed))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(label),
+            )
             .control_interaction(
-                controls::InteractionStyle::new(AppTheme::current(cx)),
+                controls::InteractionStyle::new(theme),
                 controls::InteractionState::default(),
             )
             .on_activate(
                 false,
                 controls::ControlActivation::Action,
-                move |_, _, cx| action.invoke(cx),
+                cx.listener(move |view, _, _, cx| {
+                    view.toggle_active_repo_collapse_key(collapse_key.clone(), cx);
+                }),
             )
             .into_any_element()
     }
+
+    /// What an empty contributed section says, quietly, in place of rows.
+    pub(in crate::view) fn contributed_caption(
+        ctx: &SidebarRowContext,
+        ix: usize,
+        text: SharedString,
+    ) -> AnyElement {
+        let theme = ctx.theme;
+        div()
+            .id(("sidebar_contribution_caption", ix))
+            .debug_selector(move || format!("sidebar_contribution_caption_{ix}"))
+            .h(ctx.row_height())
+            .w_full()
+            .pl(ctx.label_indent_px())
+            .pr(ctx.trailing_pad())
+            .flex()
+            .items_center()
+            .text_size(theme.ui_text(12.0))
+            .text_color(theme.colors.foreground.secondary)
+            .child(
+                div()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(text.clone()),
+            )
+            // A caption longer than the sidebar is wide reads in full here.
+            .gitcomet_tooltip(theme, text)
+            .into_any_element()
+    }
+
+    /// An extension's row: a contributed one, or one drawn in a built-in
+    /// row's place.
+    pub(in crate::view) fn extension_row(
+        ctx: &SidebarRowContext,
+        id: String,
+        data: &gitcomet_extension_api::SidebarRow,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let theme = AppTheme::current(cx);
+        let line = &data.line;
+        let action = line.action.clone();
+        let secondary = line.secondary_action.clone();
+        let menu = line.menu.clone();
+        let menu_invoker: SharedString = format!("{id}_menu").into();
+        let selector = id.clone();
+        let detail_selector = format!("{id}_detail");
+        let label_line = div()
+            .flex()
+            .items_center()
+            .gap(ctx.gap())
+            .min_w(px(0.0))
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .child(line.label.clone()),
+            )
+            .when_some(line.mark.clone(), |row, mark| {
+                row.child(crate::view::hosted::row_mark(
+                    &mark,
+                    ui_scale::UiScale::current(cx),
+                ))
+            })
+            .children(ctx.trailing_spans(&line.trailing, format!("{id}_spans")));
+        let detail = data
+            .detail
+            .as_ref()
+            .map(|detail| ctx.detail_line(&detail.spans, detail_selector));
+        div()
+            .id(SharedString::from(id))
+            .debug_selector(move || selector.clone())
+            .size_full()
+            .pl(ctx.leaf_indent_px())
+            .pr(ctx.trailing_pad())
+            .flex()
+            .items_center()
+            .gap(ctx.gap())
+            .text_size(theme.ui_text(14.0))
+            .when_some(line.icon.clone(), |row, icon| {
+                row.child(ctx.tinted_icon_slot(icon, ctx.icon_tone_color(line.icon_tone)))
+            })
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .child(label_line)
+                    .children(detail),
+            )
+            .when_some(line.tooltip.clone(), |row, tooltip| {
+                row.gitcomet_tooltip(theme, tooltip)
+            })
+            .control_interaction(
+                controls::InteractionStyle::new(theme),
+                controls::InteractionState::default(),
+            )
+            .on_activate(
+                false,
+                controls::ControlActivation::Composite,
+                move |event: &ClickEvent, _, cx| {
+                    if !event.standard_click() {
+                        return;
+                    }
+                    match (&secondary, event.click_count()) {
+                        (Some(secondary), count) if count >= 2 => secondary.invoke(cx),
+                        _ => action.invoke(cx),
+                    }
+                },
+            )
+            .when_some(menu, |row, menu| {
+                row.on_pointer_click(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        let items = menu(cx);
+                        if items.is_empty() {
+                            return;
+                        }
+                        crate::view::gitcomet_view_requests::open_hosted_menu_deferred(
+                            this.root_view.clone(),
+                            items,
+                            menu_invoker.clone(),
+                            e.position,
+                            window,
+                            cx,
+                        );
+                    }),
+                )
+            })
+            .into_any_element()
+    }
+}
+
+/// Adds a provider's or decorator's section under its contribution's id and
+/// returns its index.
+fn push_section(
+    sections: &mut Vec<SidebarSectionRows>,
+    id: &gitcomet_extension_api::ContributionId,
+    mut section: SidebarSectionRows,
+) -> usize {
+    section.id = format!("section:extension:{id}/{}", section.id).into();
+    if let Some(files) = &section.files {
+        section.rows.extend(files.rows());
+    }
+    sections.push(section);
+    sections.len() - 1
 }

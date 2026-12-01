@@ -546,6 +546,9 @@ pub(super) fn send_unavailable_git_effect_result(
         Effect::DropStash { repo_id, .. } => {
             send_repo_action_unavailable(repo_id, RepoActionKind::DropStash, runtime, &send)
         }
+        Effect::StashBranch { repo_id, .. } => {
+            send_repo_action_unavailable(repo_id, RepoActionKind::StashBranch, runtime, &send)
+        }
         Effect::CloneRepo { url, dest, .. } => {
             send(Msg::Internal(crate::msg::InternalMsg::CloneRepoFinished {
                 url,

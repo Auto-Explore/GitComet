@@ -766,9 +766,6 @@ impl GitCometView {
                 .then(|| self.terminal_panel_resize_handle(theme, cx));
             let main_content = self.repository_main_content();
             let details_tabs = self.details_tab_content(cx);
-            let sidebar_sections = (!self.sidebar_collapsed)
-                .then(|| self.sidebar_section_content(window, cx))
-                .flatten();
             let content = div()
                 .flex()
                 .flex_col()
@@ -822,19 +819,11 @@ impl GitCometView {
                                 .overflow_hidden()
                                 .when(!self.sidebar_collapsed, |d| {
                                     let content = div().w(self.sidebar_width).h_full();
-                                    let content = match sidebar_sections {
-                                        None => content.child(stable_cached_fill_view(
+                                    d.child(
+                                        content.child(stable_cached_fill_view(
                                             self.sidebar_pane.clone(),
                                         )),
-                                        Some(sections) => content
-                                            .flex()
-                                            .flex_col()
-                                            .child(div().flex_1().min_h(px(0.0)).child(
-                                                stable_cached_fill_view(self.sidebar_pane.clone()),
-                                            ))
-                                            .child(sections),
-                                    };
-                                    d.child(content)
+                                    )
                                 })
                                 .when(self.sidebar_collapsed, |d| {
                                     d.child(self.collapsed_sidebar_rail(theme, cx))

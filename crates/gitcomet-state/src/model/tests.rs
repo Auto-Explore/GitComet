@@ -1181,6 +1181,7 @@ fn a_changed_tag_list_invalidates_the_sidebar_rows() {
         Loadable::Ready(vec![Tag {
             name: "v1.0".to_string(),
             target: CommitId("abc123".into()),
+            created: None,
         }])
     };
 

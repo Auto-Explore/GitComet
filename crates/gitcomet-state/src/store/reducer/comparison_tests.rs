@@ -1323,6 +1323,8 @@ fn main_at(target: &str) -> gitcomet_core::domain::Branch {
         target: CommitId(target.into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }
 }
 

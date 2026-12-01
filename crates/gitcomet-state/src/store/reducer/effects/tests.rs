@@ -1192,6 +1192,8 @@ fn worktree_refresh_retains_badge_data_until_results_arrive() {
         head: None,
         branch: Some("dev".into()),
         detached: false,
+        last_activity: None,
+        missing: false,
     };
     let repo = repo_mut(&mut state, repo_id);
     repo.set_worktrees(Loadable::Ready(vec![old_worktree.clone()]));

@@ -1036,6 +1036,7 @@ mod tests {
         state.repos[0].tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
             name: "release-needle".into(),
             target: CommitId("a".into()),
+            created: None,
         }]));
         let state = Arc::new(state);
         cx.update(|_, app| {

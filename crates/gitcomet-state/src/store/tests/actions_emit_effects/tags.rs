@@ -309,3 +309,46 @@ fn create_tag_with_message_propagates_to_effect() {
             if name == "v1.0.0" && target == "HEAD" && msg == "Release 1.0"
     ));
 }
+
+/// A tag fetch that rejects one tag still stores the others and exits
+/// non-zero, so the tag list reloads on failure too.
+#[test]
+fn a_failed_tag_fetch_still_reloads_the_local_tags() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let repo_id = RepoId(1);
+    state.repos.push(repo_state_with_tags_loaded(repo_id));
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
+            repo_id,
+            command: RepoCommandKind::FetchRefspecs {
+                remote: "origin".to_string(),
+                refspecs: vec!["refs/tags/*:refs/tags/*".to_string()],
+            },
+            result: Err(gitcomet_core::error::Error::new(
+                gitcomet_core::error::ErrorKind::Backend(
+                    "! [rejected] v1 -> v1 (would clobber existing tag)".to_string(),
+                ),
+            )),
+        }),
+    );
+
+    assert!(
+        effects
+            .iter()
+            .any(|e| matches!(e, Effect::References(ReferenceEffect::LoadTags { repo_id: id }) if *id == repo_id)),
+        "the tags the fetch did store must show: {effects:?}"
+    );
+    assert!(
+        !effects.iter().any(|e| matches!(
+            e,
+            Effect::References(ReferenceEffect::LoadRemoteTags { .. })
+        )),
+        "listing a remote's tags needs the network the fetch just failed on: {effects:?}"
+    );
+}

@@ -237,6 +237,25 @@ fn apply_pop_and_drop_stash_emit_effects() {
             index: 0
         }]
     ));
+
+    let branch = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::StashBranch {
+            repo_id: RepoId(1),
+            name: "from-stash".into(),
+            index: 2,
+        },
+    );
+    assert!(matches!(
+        branch.as_slice(),
+        [Effect::StashBranch {
+            repo_id: RepoId(1),
+            name,
+            index: 2
+        }] if name == "from-stash"
+    ));
 }
 
 #[test]

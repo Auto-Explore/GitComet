@@ -175,6 +175,17 @@ pub(crate) enum PopoverKind {
         index: usize,
         message: String,
     },
+    /// The Stashes section header's menu.
+    StashSectionMenu {
+        repo_id: RepoId,
+    },
+    /// Names the branch `git stash branch` makes from a stash, which is found
+    /// again by its commit when submitted, since indices shift.
+    StashBranchPrompt {
+        repo_id: RepoId,
+        stash: CommitId,
+        message: String,
+    },
     CloneRepo,
     ResetPrompt {
         repo_id: RepoId,
@@ -369,6 +380,9 @@ pub(crate) enum PopoverKind {
     CommitShaLinkMenu {
         repo_id: RepoId,
         commit_id: CommitId,
+        /// Offers "Edit commit message": the menu of the commit the details
+        /// pane shows, not of a parent or a SHA in its message.
+        edit_message: bool,
     },
     DiffEditorMenu {
         context_actions: Vec<gitcomet_extension_api::HostedAction>,
@@ -518,6 +532,10 @@ pub(crate) enum PopoverKind {
         repo_id: RepoId,
         commit_id: CommitId,
         name: Option<String>,
+    },
+    /// The Tags section header's menu.
+    TagSectionMenu {
+        repo_id: RepoId,
     },
     HistoryBranchFilter {
         repo_id: RepoId,

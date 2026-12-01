@@ -80,11 +80,40 @@ fn reachable_rows(
     Ok(bits.into())
 }
 
+fn indexed_dotted_rows(
+    index: &HistoryIndexHandle,
+    tips: &FxHashSet<usize>,
+    cancellation: &CancellationToken,
+) -> Result<Arc<[bool]>> {
+    let mut dotted = vec![true; index.len()];
+    let mut pending: Vec<_> = tips.iter().copied().collect();
+    let mut visited = 0usize;
+    while let Some(row) = pending.pop() {
+        if std::mem::replace(&mut dotted[row], false) {
+            pending.extend(
+                index
+                    .parents(row)
+                    .iter()
+                    .filter(|&&parent| parent != MISSING_PARENT)
+                    .map(|&parent| parent as usize),
+            );
+            visited += 1;
+            if visited.is_multiple_of(CHECKPOINT_STRIDE) {
+                cancellation.check_cancelled()?;
+            }
+        }
+    }
+    Ok(dotted.into())
+}
+
 pub(in crate::view) struct IndexedGraph {
     pub projection: HistoryProjection,
     checkpoints: Vec<Checkpoint>,
-    branch_heads: FxHashSet<usize>,
+    /// Each branch tip's row and the colour its lane takes.
+    branch_heads: FxHashMap<usize, history_graph::LaneColorIx>,
     main: Option<usize>,
+    line_tips: FxHashSet<usize>,
+    dotted_rows: Arc<[bool]>,
     geometry_cache: Arc<std::sync::Mutex<Option<GeometryWindow>>>,
     direct_labels: FxHashMap<usize, u16>,
     branch_names: Vec<SharedString>,
@@ -170,6 +199,7 @@ impl IndexedGraph {
     }
 
     #[allow(clippy::too_many_arguments)]
+    #[cfg(any(test, feature = "benchmarks"))]
     pub fn build_reusing(
         index: HistoryIndexHandle,
         branches: &[Branch],
@@ -180,6 +210,43 @@ impl IndexedGraph {
         cancellation: &CancellationToken,
         previous: Option<&Self>,
     ) -> Result<Self> {
+        Self::build_styled_reusing(
+            index,
+            branches,
+            remotes,
+            stashes,
+            head_branch,
+            head_id,
+            cancellation,
+            previous,
+            &HistoryRemoteRefs::new(remotes).tips,
+        )
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub(super) fn build_styled_reusing(
+        index: HistoryIndexHandle,
+        branches: &[Branch],
+        remotes: &[RemoteBranch],
+        stashes: &[StashEntry],
+        head_branch: Option<&str>,
+        head_id: Option<&str>,
+        cancellation: &CancellationToken,
+        previous: Option<&Self>,
+        line_refs: &FxHashSet<CommitId>,
+    ) -> Result<Self> {
+        let line_tips: FxHashSet<_> = line_refs
+            .iter()
+            .filter_map(|id| index.position(id.as_ref()))
+            .collect();
+        let dotted_rows = match previous {
+            Some(old)
+                if Arc::ptr_eq(&old.projection.index, &index) && old.line_tips == line_tips =>
+            {
+                old.dotted_rows.clone()
+            }
+            _ => indexed_dotted_rows(&index, &line_tips, cancellation)?,
+        };
         let mut hidden = Vec::new();
         if stashes.is_empty() {
             for &raw in index.probable_stash_rows() {
@@ -194,8 +261,11 @@ impl IndexedGraph {
             }
         }
         let projection = HistoryProjection::new(index, hidden);
+        let tip_colors =
+            crate::view::lane_colors::BranchLaneColors::new(branches, remotes, head_branch)
+                .tip_colors(branches, remotes, head_branch);
         let branch_heads = graph_branch_heads(projection.index.mode, branches, remotes)
-            .filter_map(|id| projection.position(id))
+            .filter_map(|id| Some((projection.position(id)?, *tip_colors.get(id)?)))
             .collect();
         let (mut refs, head_refs) =
             build_history_branch_ref_items_by_target(branches, remotes, head_branch, head_id);
@@ -256,7 +326,10 @@ impl IndexedGraph {
         // Attribution is a function of the geometry inputs plus these three, so
         // when they all match the previous checkpoints already carry the labels
         // and the row replay can be skipped outright.
-        let labels_reusable = reusable.filter(|old| {
+        let styled_geometry = reusable.filter(|old| {
+            Arc::ptr_eq(&old.dotted_rows, &dotted_rows) || old.dotted_rows == dotted_rows
+        });
+        let labels_reusable = styled_geometry.filter(|old| {
             old.direct_labels == direct_labels
                 && old.branch_names == names
                 && old.containment.len() == containment.len()
@@ -275,7 +348,9 @@ impl IndexedGraph {
             checkpoints: Vec::new(),
             branch_heads,
             main,
-            geometry_cache: reusable
+            line_tips,
+            dotted_rows,
+            geometry_cache: styled_geometry
                 .map(|old| old.geometry_cache.clone())
                 .unwrap_or_default(),
             direct_labels,
@@ -385,12 +460,15 @@ impl IndexedGraph {
         materialize: bool,
     ) -> (history_graph::GraphTransition, Option<u16>) {
         let (raw, parents, merge) = self.parents(row);
-        let transition = state.walk.transition(
+        let tip_color = self.branch_heads.get(&row).copied();
+        let transition = state.walk.styled_transition(
             row,
             &parents,
             merge,
-            self.branch_heads.contains(&row),
+            tip_color.is_some(),
             materialize,
+            self.dotted_rows[raw],
+            tip_color,
         );
         let paint = &transition.paint;
         let label = self.label(
@@ -409,11 +487,13 @@ impl IndexedGraph {
     /// [`history_graph::GraphWalk::plain_step`] takes: `Some` with the row's
     /// label. The row's lane keeps its span and its label.
     fn plain_step(&self, row: usize, state: &mut WalkState) -> Option<Option<u16>> {
-        if self.branch_heads.contains(&row) {
+        if self.branch_heads.contains_key(&row) {
             return None;
         }
         let (raw, parents, _) = self.parents(row);
-        let (col, _) = state.walk.plain_step(row, &parents)?;
+        let (col, _) = state
+            .walk
+            .plain_step(row, &parents, self.dotted_rows[raw])?;
         let width = state.walk.width();
         Some(self.label(row, raw, state, col, &[], &[], width))
     }
@@ -732,6 +812,8 @@ mod geometry_reuse_regressions {
             target: head.clone(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         }];
         let first = IndexedGraph::build(
             index.clone(),
@@ -772,6 +854,8 @@ mod geometry_reuse_regressions {
             target: index.commit_id(65).unwrap(),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         });
         let changed = IndexedGraph::build_reusing(
             index,

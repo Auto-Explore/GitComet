@@ -17,6 +17,7 @@ impl SidebarPaneView {
         muted: bool,
         divergence_ahead: Option<NonZeroU32>,
         divergence_behind: Option<NonZeroU32>,
+        upstream: crate::view::branch_sidebar::SidebarUpstream,
         is_head: bool,
         is_upstream: bool,
         cx: &mut gpui::Context<Self>,
@@ -80,13 +81,15 @@ impl SidebarPaneView {
             badge_worktree_path.as_deref(),
             active_worktree_path.as_deref(),
         );
+        let patch = ctx.branch_patch(&target).cloned();
         let branch_selected = branch_row_is_selected(
             selected_branch.as_ref(),
             repo_id,
             &target,
             ctx.selected_commit.as_ref(),
             ctx.selected_branch_commit_id.as_ref(),
-        );
+        ) || (section == BranchSection::Local
+            && ctx.selected_worktree_branch.as_deref() == Some(name.as_ref()));
         let has_worktree = worktree_badge_path.is_some();
         let has_active_worktree = active_worktree_path.is_some();
         let show_worktree_badge = has_worktree;
@@ -165,7 +168,7 @@ impl SidebarPaneView {
             .group(row_group.clone())
             .flex()
             .items_center()
-            .gap(ctx.px(BRANCH_TREE_GAP_PX))
+            .gap(ctx.gap())
             .pl(ctx.indent_px(if full_label { 0 } else { usize::from(depth) }))
             .pr(ctx.trailing_pad())
             .bg(row_surface)
@@ -183,8 +186,12 @@ impl SidebarPaneView {
                 },
             ))
             .child(
-                ctx.tree_icon_slot("icons/git_branch.svg", branch_icon_color, 14.0)
-                    .debug_selector(move || format!("sidebar_branch_icon_{surface:?}_{ix}")),
+                ctx.tree_icon_slot(
+                    "icons/git_branch.svg",
+                    branch_icon_color,
+                    BRANCH_TREE_ICON_PX,
+                )
+                .debug_selector(move || format!("sidebar_branch_icon_{surface:?}_{ix}")),
             )
             .child(
                 // Long branch names run into the trailing badges;
@@ -210,44 +217,43 @@ impl SidebarPaneView {
                     row_style.resolved_hover_background(row_state),
                 )
                 .render(ctx.ui_scale_percent)
-                .flex_1(),
+                .flex_1()
+                // The name is what the row is for: in a narrow pane the
+                // worktree badge gives way before the name's first letters do.
+                .min_w(ctx.px(BRANCH_LABEL_MIN_W_PX)),
             );
 
         let show_branch_badges = divergence_behind.is_some()
             || divergence_ahead.is_some()
+            || matches!(
+                upstream,
+                crate::view::branch_sidebar::SidebarUpstream::Gone
+                    | crate::view::branch_sidebar::SidebarUpstream::Unlinked
+            )
             || (is_upstream && section == BranchSection::Remote)
             || show_worktree_badge;
         let mut end_accessories = div()
             .ml_auto()
-            .flex_none()
+            .flex_shrink(1.0)
+            .min_w(px(0.0))
             .flex()
             .items_center()
             .gap(badge_gap_px);
 
-        if divergence_behind.is_some() || divergence_ahead.is_some() {
-            if let Some(behind) = divergence_behind {
-                let color = theme.colors.status.warning.foreground;
-                end_accessories = end_accessories.child(ctx.divergence_badge(
-                    "icons/arrow_down.svg",
-                    color,
-                    behind,
-                    Some(format!("branch_pull_badge_{ix}")),
-                ));
-            }
-            if let Some(ahead) = divergence_ahead {
-                let color = theme.colors.status.success.foreground;
-                end_accessories = end_accessories.child(ctx.divergence_badge(
-                    "icons/arrow_up.svg",
-                    color,
-                    ahead,
-                    Some(format!("branch_push_badge_{ix}")),
-                ));
-            }
-        }
+        end_accessories = end_accessories.children(ctx.sync_marks(
+            "branch",
+            ix,
+            divergence_ahead,
+            divergence_behind,
+            upstream,
+        ));
 
         if is_upstream && section == BranchSection::Remote {
-            end_accessories = end_accessories
-                .child(ctx.upstream_badge(Some(format!("branch_upstream_badge_{ix}"))));
+            end_accessories = end_accessories.child(ctx.upstream_badge(
+                &name,
+                branch_selected,
+                Some(format!("branch_upstream_badge_{ix}")),
+            ));
         }
 
         if show_worktree_badge {
@@ -262,15 +268,91 @@ impl SidebarPaneView {
                 worktree_row_menu_invoker,
                 has_active_worktree,
                 worktree_menu_active,
+                branch_selected,
                 cx,
             );
             end_accessories = end_accessories.child(worktree_badge);
         }
 
+        // An extension's spans follow the name; the name truncates first.
+        if let Some(patch) = &patch {
+            row = row.children(
+                ctx.trailing_spans(&patch.trailing, format!("branch_extension_spans_{ix}")),
+            );
+        }
         if show_branch_badges {
             row = row.child(end_accessories);
         }
+        // Built when the tooltip opens, from the state at that moment: a list
+        // of rows pays only for the one being hovered.
+        let tooltip = {
+            let sidebar = cx.weak_entity();
+            let name = full_name_for_tooltip.clone();
+            let worktree = worktree_badge_path.clone();
+            let extension = patch.as_ref().and_then(|patch| patch.tooltip.clone());
+            let is_upstream = is_upstream && section == BranchSection::Remote;
+            move |cx: &mut App| {
+                use crate::view::branch_sidebar::{TooltipBranch, TooltipWorktree};
+                let Some(sidebar) = sidebar.upgrade() else {
+                    return gitcomet_ui_kit::tooltip::RichTooltip::default();
+                };
+                let this = sidebar.read(cx);
+                let Some(repo) = this.active_repo() else {
+                    return gitcomet_ui_kit::tooltip::RichTooltip::default();
+                };
+                let kind = match section {
+                    BranchSection::Local => TooltipBranch::Local {
+                        branch: repo.branches.ready().and_then(|branches| {
+                            branches.iter().find(|branch| branch.name == name.as_ref())
+                        }),
+                        is_head,
+                        worktree: worktree.as_deref().map(|path| TooltipWorktree {
+                            path,
+                            missing: this
+                                .listed_worktree(path)
+                                .is_some_and(|worktree| worktree.missing),
+                            changes: this.worktree_change_counts(path),
+                        }),
+                    },
+                    BranchSection::Remote => TooltipBranch::Remote {
+                        remote: repo.remote_branches.ready().and_then(|remotes| {
+                            remotes.iter().find(|remote| {
+                                name.strip_prefix(remote.remote.as_str())
+                                    .and_then(|rest| rest.strip_prefix('/'))
+                                    == Some(remote.name.as_str())
+                            })
+                        }),
+                        // Remote tips are dated from ref metadata, which the
+                        // row requests when the pointer enters it.
+                        committed_at: repo
+                            .ref_metadata
+                            .ready()
+                            .and_then(|metadata| metadata.get(name.as_ref()))
+                            .map(|metadata| metadata.committed_at),
+                        is_upstream,
+                    },
+                };
+                with_extension_tooltip_line(
+                    crate::view::branch_sidebar::branch_sidebar_branch_tooltip(
+                        theme,
+                        name.as_ref(),
+                        kind,
+                        std::time::SystemTime::now(),
+                    ),
+                    extension.as_ref(),
+                )
+            }
+        };
 
+        if section == BranchSection::Remote {
+            // A remote tip's date is in ref metadata, loaded on demand; the
+            // tooltip opens after a delay that usually covers the load.
+            row = row.on_hover(cx.listener(|this, hovered: &bool, _window, _cx| {
+                if *hovered {
+                    this.request_ref_metadata();
+                }
+            }));
+        }
         row = row
             .on_activate(
                 false,
@@ -358,13 +440,7 @@ impl SidebarPaneView {
                     );
                 }),
             )
-            .gitcomet_tooltip(
-                theme,
-                crate::view::branch_sidebar::branch_sidebar_branch_tooltip(
-                    full_name_for_tooltip.as_ref(),
-                    is_upstream,
-                ),
-            );
+            .gitcomet_rich_tooltip(theme, tooltip);
 
         row.into_any_element()
     }
@@ -378,6 +454,7 @@ impl SidebarPaneView {
         worktree_row_menu_invoker: Option<SharedString>,
         has_active_worktree: bool,
         worktree_menu_active: bool,
+        row_selected: bool,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = ctx.theme;
@@ -391,10 +468,14 @@ impl SidebarPaneView {
         let worktree_badge_tooltip: SharedString = worktree_badge_path.display().to_string().into();
         let branch_name_for_click = name.to_string();
         let branch_name_for_right_click = branch_name_for_click.clone();
-        let badge_colors = worktree_badge_colors(
-            ctx.worktree_badge_palette,
-            has_active_worktree,
-            worktree_menu_active,
+        let badge_colors = ctx.lane_badge_colors(
+            LaneBranch::Local(name),
+            row_selected,
+            worktree_badge_colors(
+                ctx.worktree_badge_palette,
+                has_active_worktree,
+                worktree_menu_active,
+            ),
         );
         div()
             .id(("branch_worktree_badge", ix))
@@ -423,8 +504,14 @@ impl SidebarPaneView {
             // containing block is the accessory run, which is
             // itself sized by this pill.
             .max_w(ctx.px(BRANCH_WORKTREE_BADGE_MAX_W_PX))
+            // The only accessory that gives way when the row is too narrow.
+            .flex_shrink(1.0)
+            .min_w(px(0.0))
             .overflow_hidden()
-            .child(ctx.svg_icon(WORKTREE_ICON_PATH, badge_colors.icon, 9.0))
+            .child(
+                ctx.svg_icon(WORKTREE_ICON_PATH, badge_colors.icon, 9.0)
+                    .flex_none(),
+            )
             .child(
                 div().min_w(px(0.0)).overflow_hidden().child(
                     components::TruncatedText::new(worktree_badge_label, theme.ui_text(11.0))

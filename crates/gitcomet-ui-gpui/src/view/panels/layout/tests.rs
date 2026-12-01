@@ -386,6 +386,8 @@ fn branch(name: &str, target: &str) -> Branch {
         target: CommitId(target.into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }
 }
 

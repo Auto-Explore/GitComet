@@ -11,8 +11,10 @@ pub(super) fn panel(
     let theme = AppTheme::current(cx);
     let delete_branch = this.worktree_remove_delete_branch;
 
-    let mut dialog = ConfirmDialog::new("Remove worktree", DIALOG_420_WIDTH)
-        .text(theme, path.display().to_string());
+    let mut dialog = ConfirmDialog::new("Remove worktree", DIALOG_420_WIDTH).text(
+        theme,
+        crate::view::path_display::home_relative_display(&path).to_string(),
+    );
     if let Some(branch) = branch.as_ref() {
         dialog = dialog.divider(theme).section(
             div().px_1().pb_1().child(

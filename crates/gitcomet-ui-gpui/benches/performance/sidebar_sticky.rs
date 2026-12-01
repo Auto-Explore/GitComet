@@ -1,5 +1,5 @@
 use super::common::*;
-use gitcomet_ui_gpui::benchmarks::SidebarStickyFrameFixture;
+use gitcomet_ui_gpui::benchmarks::{SidebarStickyFrameFixture, SidebarStickyGeometry};
 
 pub(crate) fn bench_sidebar_sticky(c: &mut Criterion) {
     let mut group = c.benchmark_group("sidebar_sticky");
@@ -25,18 +25,19 @@ pub(crate) fn bench_sidebar_sticky(c: &mut Criterion) {
             emit_sidecar_metrics(&format!("sidebar_sticky/{input}/{name}"), metrics);
         }
     }
+    let geometry = SidebarStickyGeometry::default();
     group.bench_function("geometry", |b| {
-        b.iter(|| SidebarStickyFrameFixture::geometry_step(std::hint::black_box(48_321.25)))
+        b.iter(|| geometry.step(std::hint::black_box(48_321.25)))
     });
     let (_, allocations) = gitcomet_ui_gpui::perf_alloc::measure_allocations(|| {
-        SidebarStickyFrameFixture::geometry_step(std::hint::black_box(48_321.25))
+        geometry.step(std::hint::black_box(48_321.25))
     });
     assert_eq!(
         allocations.alloc_ops, 0,
         "sticky geometry must not allocate"
     );
     assert_eq!(allocations.realloc_ops, 0);
-    measure_sidecar_allocations(|| SidebarStickyFrameFixture::geometry_step(48_321.25));
+    measure_sidecar_allocations(|| geometry.step(48_321.25));
     emit_allocation_only_sidecar("sidebar_sticky/geometry");
     group.finish();
 }

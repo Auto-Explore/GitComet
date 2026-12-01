@@ -48,12 +48,15 @@ impl SidebarSearch {
         for (ix, row) in rows.iter().enumerate() {
             let (level, header) = match row {
                 BranchSidebarRow::SectionHeader { .. }
+                | BranchSidebarRow::ContributionHeader { .. }
                 | BranchSidebarRow::WorktreesHeader { .. }
                 | BranchSidebarRow::SubmodulesHeader { .. }
                 | BranchSidebarRow::AnnexHeader { .. }
                 | BranchSidebarRow::StashHeader { .. }
                 | BranchSidebarRow::TagsHeader { .. } => (0, true),
-                BranchSidebarRow::RemoteHeader { .. } => (1, true),
+                BranchSidebarRow::RemoteHeader { .. }
+                | BranchSidebarRow::ContributionGroup { .. } => (1, true),
+                BranchSidebarRow::ContributionItem { group: Some(_), .. } => (2, false),
                 BranchSidebarRow::GroupHeader { depth, .. } => (usize::from(*depth) + 2, true),
                 BranchSidebarRow::Branch { depth, .. } => (usize::from(*depth) + 2, false),
                 BranchSidebarRow::SectionSpacer => continue,
@@ -81,6 +84,9 @@ impl SidebarSearch {
                     .matcher
                     .is_match(&format!("stash@{{{index}}}: {message}")),
                 BranchSidebarRow::TagItem { name, .. } => self.matcher.is_match(name),
+                BranchSidebarRow::ContributionItem { search_text, .. } => {
+                    self.matches_ref(search_text)
+                }
                 BranchSidebarRow::AnnexRepositoryItem { name, .. } => self.matcher.is_match(name),
                 BranchSidebarRow::Placeholder { message, .. }
                 | BranchSidebarRow::WorktreePlaceholder { message }
@@ -119,6 +125,7 @@ mod tests {
             muted: false,
             divergence_ahead: None,
             divergence_behind: None,
+            upstream: crate::view::branch_sidebar::SidebarUpstream::Untracked,
             is_head: false,
             is_upstream: false,
         }
@@ -190,12 +197,14 @@ mod tests {
                 status: gitcomet_core::domain::SubmoduleStatus::UpToDate,
                 recorded_head: gitcomet_core::domain::CommitId("a".into()),
                 checked_out_head: None,
+                branch: None,
             },
             BranchSidebarRow::StashItem {
                 id: gitcomet_core::domain::CommitId("s".into()),
                 index: 12,
-                message: "release work".into(),
-                tooltip: "release work".into(),
+                message: "On main: release work".into(),
+                title: "release work".into(),
+                branch: Some("main".into()),
                 created_at: None,
             },
         ];
@@ -224,6 +233,7 @@ mod tests {
         let tag = |name: &str| BranchSidebarRow::TagItem {
             name: name.to_string().into(),
             target: gitcomet_core::domain::CommitId("t".into()),
+            created: None,
         };
         let rows = [tag("v1.2.0"), tag("nightly")];
         assert!(matches!(

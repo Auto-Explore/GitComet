@@ -49,14 +49,17 @@ fn tag_menu_lists_delete_entries_for_commit_tags(cx: &mut gpui::TestAppContext) 
                 gitcomet_core::domain::Tag {
                     name: "release".to_string(),
                     target: commit_id.clone(),
+                    created: None,
                 },
                 gitcomet_core::domain::Tag {
                     name: "v1.0.0".to_string(),
                     target: commit_id.clone(),
+                    created: None,
                 },
                 gitcomet_core::domain::Tag {
                     name: "other".to_string(),
                     target: other_commit,
+                    created: None,
                 },
             ]));
 
@@ -160,14 +163,17 @@ fn tag_menu_with_name_is_scoped_to_that_tag(cx: &mut gpui::TestAppContext) {
                 gitcomet_core::domain::Tag {
                     name: "release".to_string(),
                     target: commit_id.clone(),
+                    created: None,
                 },
                 gitcomet_core::domain::Tag {
                     name: "v1.0.0".to_string(),
                     target: commit_id.clone(),
+                    created: None,
                 },
                 gitcomet_core::domain::Tag {
                     name: "other".to_string(),
                     target: other_commit,
+                    created: None,
                 },
             ]));
 
@@ -235,6 +241,7 @@ fn tag_menu_lists_remote_push_and_delete_entries(cx: &mut gpui::TestAppContext) 
             repo.tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
                 name: "v2.0.0".to_string(),
                 target: commit_id.clone(),
+                created: None,
             }]));
             repo.remotes = Loadable::Ready(Arc::new(vec![
                 gitcomet_core::domain::Remote {
@@ -364,10 +371,12 @@ fn combined_ref_menu_scopes_actions_to_expanded_tag(cx: &mut gpui::TestAppContex
                 gitcomet_core::domain::Tag {
                     name: "release".to_string(),
                     target: commit_id.clone(),
+                    created: None,
                 },
                 gitcomet_core::domain::Tag {
                     name: "v1.0.0".to_string(),
                     target: commit_id.clone(),
+                    created: None,
                 },
             ]));
             repo.remotes = Loadable::Ready(Arc::new(vec![
@@ -461,6 +470,7 @@ fn tag_ref_menu_requests_remote_tags_when_not_loaded(cx: &mut gpui::TestAppConte
     repo.tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
         name: "release".to_string(),
         target: commit_id.clone(),
+        created: None,
     }]));
     repo.remote_tags = Loadable::NotLoaded;
 
@@ -1759,6 +1769,8 @@ fn remote_branch_menu_preserves_exact_identity_and_uses_its_loaded_tip(
                 target: CommitId("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             }]));
             // Both exact refs intentionally render as `team/alice/main`.
             repo.remote_branches = Loadable::Ready(Arc::new(vec![
@@ -1962,6 +1974,8 @@ fn remote_branch_menu_only_enables_unlink_for_active_branch_upstream(
                     branch: "feature/awesome".to_string(),
                 }),
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             }]));
             repo.remote_branches = Loadable::Ready(Arc::new(vec![
                 gitcomet_core::domain::RemoteBranch {
@@ -2114,6 +2128,8 @@ fn remote_branch_menu_offers_set_tracking_upstream_only_without_current_upstream
                 target: CommitId("deadbeef".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             }]));
             repo.remote_branches =
                 Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
@@ -2205,6 +2221,8 @@ fn remote_branch_menu_offers_set_tracking_upstream_only_without_current_upstream
                     branch: "main".to_string(),
                 }),
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             }]));
             let state = Arc::new(AppState {
                 repos: vec![repo],
@@ -2273,6 +2291,8 @@ fn pull_and_push_picker_headers_include_tracking_branch_name(cx: &mut gpui::Test
                     branch: "feature/awesome".to_string(),
                 }),
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             }]));
 
             let state = Arc::new(AppState {
@@ -2345,6 +2365,8 @@ fn pull_menu_disables_every_pull_mode_without_an_upstream(cx: &mut gpui::TestApp
                     target: CommitId("deadbeef".into()),
                     upstream,
                     divergence: None,
+                    publication: Default::default(),
+                    committed_at: None,
                 }]));
                 repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
                     name: "origin".to_string(),

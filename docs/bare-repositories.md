@@ -15,7 +15,7 @@ Commands that need working files remain discoverable but disabled with **Require
 | History, reflog, committed files, diffs, blame, stash viewing and patch export | Working-file editing, staging, unstaging, discard, commit and amend |
 | Fetch and push | Ordinary Git pull, checkout, merge, rebase, cherry-pick and revert |
 | Branch, tag, remote, upstream and linked worktree management | Create-and-checkout, mixed or hard reset, patch application and conflict resolution |
-| Soft reset and object-based HEAD squash, subject to linked branch ownership | Submodule checkout changes and stash creation, apply, pop or drop |
+| Soft reset and object-based HEAD squash, subject to linked branch ownership | Submodule checkout changes and stash creation, apply, pop, drop or branch |
 | Terminal and document tools | Repository editor saves |
 
 Soft reset and HEAD squash refuse to change a symbolic HEAD branch checked out in another worktree. A detached bare HEAD can still be changed. Documents outside the repository remain editable.

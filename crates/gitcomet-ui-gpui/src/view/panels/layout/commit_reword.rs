@@ -246,6 +246,12 @@ impl DetailsPaneView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        // Asked again while editing, keep the draft and just return to it.
+        if self.commit_reword_is_editing(repo_id, commit_id) {
+            let focus = self.commit_reword_input.read(cx).focus_handle();
+            window.focus(&focus, cx);
+            return;
+        }
         let Some(availability) = self.commit_reword_availability_for(repo_id, commit_id) else {
             return;
         };
@@ -370,9 +376,9 @@ impl DetailsPaneView {
         true
     }
 
-    /// The message block: the read-only message beside its edit control, or
-    /// the editor while the message is being edited. `availability` is
-    /// `None` without a repository.
+    /// The message block: the read-only message across the full width, or the
+    /// editor while the message is being edited, which the commit card's menu
+    /// opens. `availability` is `None` without a repository.
     pub(super) fn commit_details_message_section(
         &self,
         theme: AppTheme,
@@ -388,38 +394,10 @@ impl DetailsPaneView {
                 availability.and_then(|availability| availability.published_on.as_deref());
             return self.commit_reword_editor(theme, repo_id, blocker, published_on, cx);
         }
-        let ui_scale = self.ui_scale();
-        let commit_id = details.id.clone();
-        let edit = components::Button::new("commit_details_edit_message", "")
-            .start_slot(
-                svg_icon(
-                    "icons/pencil.svg",
-                    theme.colors.foreground.secondary,
-                    ui_scale.px(12.0),
-                )
-                .debug_selector(|| "commit_details_edit_message_icon".to_string()),
-            )
-            .style(components::ButtonStyle::Transparent)
-            .disabled(blocker.is_some())
-            .on_click(theme, cx, move |this, _e, window, cx| {
-                this.begin_commit_reword(repo_id, &commit_id, window, cx);
-            })
-            .debug_selector(|| "commit_details_edit_message".to_string())
-            .gitcomet_tooltip(theme, blocker.unwrap_or("Edit commit message").into());
-
         div()
-            .flex()
-            .items_start()
-            .gap_1()
             .w_full()
             .min_w(px(0.0))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .child(self.commit_details_message_view(theme, repo_id)),
-            )
-            .child(div().flex_none().child(edit))
+            .child(self.commit_details_message_view(theme, repo_id))
             .into_any_element()
     }
 

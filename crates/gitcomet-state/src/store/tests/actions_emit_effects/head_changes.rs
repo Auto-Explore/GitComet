@@ -1167,3 +1167,36 @@ fn closing_the_repo_drops_its_force_delete_prompt() {
     );
     assert_eq!(state.force_delete_branch_prompt, None);
 }
+
+/// `git stash branch` checks the new branch out before it applies the stash,
+/// so HEAD has moved even when the apply then fails: what was cached for the
+/// old HEAD goes when the action starts, as for a checkout.
+#[test]
+fn stash_branch_clears_stale_force_push_lease_and_recent_messages() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let repo_id = RepoId(1);
+    state
+        .repos
+        .push(repo_with_head_dependent_cached_state(repo_id));
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::StashBranch {
+            repo_id,
+            name: "from-stash".to_string(),
+            index: 0,
+        },
+    );
+
+    assert!(matches!(effects.as_slice(), [Effect::StashBranch { .. }]));
+    assert_eq!(state.repos[0].pending.force_push_lease, None);
+    assert!(matches!(
+        &state.repos[0].recent_commit_messages,
+        Loadable::NotLoaded
+    ));
+    assert_eq!(state.repos[0].local_actions_in_flight, 1);
+}

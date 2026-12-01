@@ -817,6 +817,7 @@ impl GitCometView {
                 cx,
             );
             pane.set_expanded_branches_visible(!restored_sidebar_collapsed, cx);
+            pane.set_timezone(timezone, cx);
             pane
         });
         let sidebar_header_subscription = cx.subscribe(
@@ -1232,7 +1233,6 @@ impl GitCometView {
             repository_views: Self::repository_view_router(cx),
             details_tabs: Self::details_tab_router(cx),
             sidebar_tabs: Self::sidebar_tab_router(cx),
-            sidebar_sections: Self::sidebar_section_router(cx),
             tooltip_host,
             toast_host,
             history_refs_hover_host,

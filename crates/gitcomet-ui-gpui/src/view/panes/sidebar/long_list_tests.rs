@@ -24,6 +24,8 @@ pub(super) fn fixture(count: usize, section: CollapsedSidebarSection) -> Arc<App
                 head: None,
                 branch: None,
                 detached: true,
+                last_activity: None,
+                missing: false,
             })
             .collect()
     } else {
@@ -37,6 +39,8 @@ pub(super) fn fixture(count: usize, section: CollapsedSidebarSection) -> Arc<App
                     recorded_head: CommitId("a".into()),
                     checked_out_head: Some(CommitId("a".into())),
                     status: SubmoduleStatus::UpToDate,
+                    branch: None,
+                    url: None,
                 })
                 .collect()
         } else {
@@ -87,6 +91,7 @@ fn auxiliary_sidebar_lists_and_popups_keep_rendering_bounded(cx: &mut gpui::Test
             CollapsedSidebarSection::Stashes,
         ] {
             let state = fixture(count, section);
+            let last = count - 1;
             cx.update(|_window, app| {
                 view.update(app, |view, cx| {
                     view.store.replace_snapshot_for_test(Arc::clone(&state));
@@ -133,7 +138,7 @@ fn auxiliary_sidebar_lists_and_popups_keep_rendering_bounded(cx: &mut gpui::Test
                 })
             });
             assert!(cx.debug_bounds(row_selector(section, 0)).is_some());
-            assert!(cx.debug_bounds(row_selector(section, count - 1)).is_none());
+            assert!(cx.debug_bounds(row_selector(section, last)).is_none());
             cx.update(|_window, app| pane.update(app, |_pane, cx| cx.notify()));
             test_support::redraw(cx);
             cx.update(|_window, app| {
@@ -154,7 +159,7 @@ fn auxiliary_sidebar_lists_and_popups_keep_rendering_bounded(cx: &mut gpui::Test
             });
             test_support::redraw(cx);
             assert!(
-                cx.debug_bounds(row_selector(section, count - 1)).is_some(),
+                cx.debug_bounds(row_selector(section, last)).is_some(),
                 "last {section:?} / {count} row must render after scrolling"
             );
             assert!(cx.debug_bounds(row_selector(section, 0)).is_none());
@@ -187,6 +192,8 @@ pub(super) fn branch_fixture(count: usize) -> Arc<AppState> {
                 target: CommitId("a".into()),
                 upstream: None,
                 divergence: None,
+                publication: Default::default(),
+                committed_at: None,
             })
             .collect(),
     ));

@@ -803,15 +803,17 @@ fn finish_repo_action(
     completion: RepoActionCompletion,
 ) -> Vec<Effect> {
     let rebuild_selected_head_gitlink = repo_action_clears_head_dependent_state(action);
-    let refresh_worktrees = matches!(completion, RepoActionCompletion::Succeeded)
-        && matches!(
-            action,
-            RepoActionKind::CheckoutBranch
-                | RepoActionKind::CheckoutRemoteBranch
-                | RepoActionKind::CheckoutCommit
-                | RepoActionKind::CreateBranchAndCheckout
-                | RepoActionKind::RenameBranch
-        );
+    // A stash branch whose apply fails has still checked its branch out.
+    let refresh_worktrees = action == RepoActionKind::StashBranch
+        || matches!(completion, RepoActionCompletion::Succeeded)
+            && matches!(
+                action,
+                RepoActionKind::CheckoutBranch
+                    | RepoActionKind::CheckoutRemoteBranch
+                    | RepoActionKind::CheckoutCommit
+                    | RepoActionKind::CreateBranchAndCheckout
+                    | RepoActionKind::RenameBranch
+            );
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         repo_state.local_actions_in_flight = repo_state.local_actions_in_flight.saturating_sub(1);
         repo_state.bump_ops_rev();
@@ -979,6 +981,7 @@ pub(super) fn repo_action_clears_head_dependent_state(action: RepoActionKind) ->
             | RepoActionKind::CherryPickCommit
             | RepoActionKind::CreateBranchAndCheckout
             | RepoActionKind::RenameBranch
+            | RepoActionKind::StashBranch
     )
 }
 

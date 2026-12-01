@@ -292,6 +292,8 @@ fn branch(name: &str, target: &str) -> Branch {
         target: CommitId(target.into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }
 }
 
@@ -334,6 +336,7 @@ fn lane_branch_labels(
         branches_rev: 0,
         remote_branches: Default::default(),
         stashes_rev: 0,
+        line_tips: Default::default(),
     };
     let base = build_history_base_cache(
         base_request.clone(),

@@ -1,9 +1,9 @@
 //! The dashed card an empty Worktrees / Submodules / Stashes section shows,
-//! with a short pitch and a quick action. The sidebar list has one row height,
-//! so the card is drawn as `EMPTY_CARD_ROWS` slices that join into one outline.
+//! with a short pitch and, but for Stashes, a quick action: one row, three
+//! lines tall (two without the action), under a single outline.
 
 use super::*;
-use crate::view::branch_sidebar::{EMPTY_CARD_ROWS, EmptySection};
+use crate::view::branch_sidebar::EmptySection;
 use crate::view::commands::Command;
 
 const EMPTY_CARD_TOP_GAP_PX: f32 = 8.0;
@@ -14,7 +14,6 @@ impl SidebarPaneView {
         ctx: &SidebarRowContext,
         ix: usize,
         section: EmptySection,
-        part: u8,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let _ = this;
@@ -49,82 +48,85 @@ impl SidebarPaneView {
                 STASH_ICON_PATH,
                 "Set changes aside",
                 "Come back to them later.",
-                "New stash",
+                "",
             ),
         };
-        let first = part == 0;
-        let last = part + 1 == EMPTY_CARD_ROWS;
-        let radius = ctx.px(6.0);
+        let row_height = ctx.row_height();
+        let line = || div().w_full().flex().items_center();
 
-        let body = match part {
-            0 => div()
-                .flex()
-                .items_center()
-                .gap(ctx.px(BRANCH_TREE_GAP_PX))
-                .child(ctx.tree_icon_slot(icon, ctx.icon_primary, 14.0))
-                .child(
-                    div()
-                        .min_w(px(0.0))
-                        .line_clamp(1)
-                        .whitespace_nowrap()
-                        .font_weight(FontWeight::MEDIUM)
-                        .text_color(theme.colors.foreground.primary)
-                        .child(title),
-                ),
-            1 => div().child(div().line_clamp(1).whitespace_nowrap().child(detail)),
-            _ => div().flex().items_center().child(
-                components::Button::new(format!("empty_card_action_{}", ix), action)
-                    .start_slot(ctx.svg_icon(
-                        "icons/plus.svg",
-                        theme.colors.foreground.primary,
-                        12.0,
-                    ))
-                    .on_click(theme, cx, move |this, e, window, cx| {
-                        let command = match section {
-                            EmptySection::Branches => Some(Command::CreateBranch),
-                            EmptySection::Remotes => Some(Command::AddRemote),
-                            _ => None,
-                        };
-                        if let Some(command) = command {
-                            this.run_command(command.id(), window, cx);
-                            return;
+        let title_line = line()
+            .flex_1()
+            .min_h(px(0.0))
+            .gap(ctx.gap())
+            .child(ctx.tree_icon_slot(icon, ctx.icon_primary, BRANCH_TREE_ICON_PX))
+            .child(
+                div()
+                    .min_w(px(0.0))
+                    .line_clamp(1)
+                    .whitespace_nowrap()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.colors.foreground.primary)
+                    .child(title),
+            );
+        // The outline's bottom edge sits inside the last slot.
+        let has_action = section.has_action();
+        let detail_line = line()
+            .h(if has_action {
+                row_height
+            } else {
+                row_height - px(1.0)
+            })
+            .child(div().line_clamp(1).whitespace_nowrap().child(detail));
+        let action_line = line().h(row_height - px(1.0)).child(
+            components::Button::new(format!("empty_card_action_{}", ix), action)
+                .start_slot(ctx.svg_icon("icons/plus.svg", theme.colors.foreground.primary, 12.0))
+                .on_click(theme, cx, move |this, e, window, cx| {
+                    let command = match section {
+                        EmptySection::Branches => Some(Command::CreateBranch),
+                        EmptySection::Remotes => Some(Command::AddRemote),
+                        _ => None,
+                    };
+                    if let Some(command) = command {
+                        this.run_command(command.id(), window, cx);
+                        return;
+                    }
+                    let kind = match section {
+                        EmptySection::Branches | EmptySection::Remotes => return,
+                        EmptySection::Worktrees => {
+                            PopoverKind::worktree(repo_id, WorktreePopoverKind::AddPrompt)
                         }
-                        let kind = match section {
-                            EmptySection::Branches | EmptySection::Remotes => return,
-                            EmptySection::Worktrees => {
-                                PopoverKind::worktree(repo_id, WorktreePopoverKind::AddPrompt)
-                            }
-                            EmptySection::Submodules => {
-                                PopoverKind::submodule(repo_id, SubmodulePopoverKind::AddPrompt)
-                            }
-                            EmptySection::Stashes => PopoverKind::StashPrompt,
-                        };
-                        this.open_popover_at(kind, e.position(), window, cx);
-                    })
-                    .w_full(),
-            ),
-        };
+                        EmptySection::Submodules => {
+                            PopoverKind::submodule(repo_id, SubmodulePopoverKind::AddPrompt)
+                        }
+                        EmptySection::Stashes => PopoverKind::StashPrompt,
+                    };
+                    this.open_popover_at(kind, e.position(), window, cx);
+                })
+                .w_full(),
+        );
 
         div()
             .id(("empty_section_card", ix))
-            .h(ctx.row_height())
-            .w_full()
+            .debug_selector(move || format!("empty_section_card_{ix}"))
+            .size_full()
             .px(ctx.px(ctx.content_inset + BRANCH_TREE_BASE_PAD_PX))
             // Air between the section header and the card's outline.
-            .when(first, |d| d.pt(ctx.px(EMPTY_CARD_TOP_GAP_PX)))
+            .pt(ctx.px(EMPTY_CARD_TOP_GAP_PX))
             .child(
-                body.size_full()
+                div()
+                    .size_full()
                     .px_2()
                     .flex()
-                    .items_center()
-                    .border_l_1()
-                    .border_r_1()
-                    .when(first, |d| d.border_t_1().rounded_t(radius))
-                    .when(last, |d| d.border_b_1().rounded_b(radius))
+                    .flex_col()
+                    .border_1()
                     .border_dashed()
+                    .rounded(ctx.px(6.0))
                     .border_color(theme.colors.stroke.default)
                     .text_size(theme.ui_text(13.0))
-                    .text_color(theme.colors.foreground.secondary),
+                    .text_color(theme.colors.foreground.secondary)
+                    .child(title_line)
+                    .child(detail_line)
+                    .when(has_action, |card| card.child(action_line)),
             )
             .into_any_element()
     }

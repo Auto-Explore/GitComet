@@ -174,7 +174,6 @@ fn without_extensions_the_host_adds_nothing(cx: &mut gpui::TestAppContext) {
             );
             assert!(view.repository_views.is_none());
             assert!(view.details_tabs.is_none());
-            assert!(view.sidebar_sections.is_none());
             assert!(view.window_gates.is_none());
             assert!(extension_host::palette_entries(app).is_empty());
             assert_eq!(view.bottom_status_bar.read(app).extension_item_count(), 0);
@@ -814,7 +813,7 @@ fn extension_bottom_panels_share_the_strip_with_the_reflog(cx: &mut gpui::TestAp
 }
 
 #[gpui::test]
-fn details_tabs_and_sidebar_sections_sit_beside_the_built_ins(cx: &mut gpui::TestAppContext) {
+fn details_tabs_and_sidebar_rows_sit_beside_the_built_ins(cx: &mut gpui::TestAppContext) {
     cx.update(install_example);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
@@ -830,15 +829,9 @@ fn details_tabs_and_sidebar_sections_sit_beside_the_built_ins(cx: &mut gpui::Tes
     });
     test_support::redraw(cx);
 
-    // The sidebar section is built for the repository and collapses.
+    // The example's sidebar section is rows in the sidebar's own list.
     assert!(cx.debug_bounds("sidebar_pane").is_some());
-    assert!(cx.debug_bounds("example_review_sidebar").is_some());
-    click_debug_selector(cx, "sidebar_extension_section_0");
-    test_support::redraw(cx);
-    assert!(cx.debug_bounds("example_review_sidebar").is_none());
-    click_debug_selector(cx, "sidebar_extension_section_0");
-    test_support::redraw(cx);
-    assert!(cx.debug_bounds("example_review_sidebar").is_some());
+    assert!(cx.debug_bounds("sidebar_contribution_header_0").is_some());
 
     // The details tab replaces the details pane's content until Details.
     assert!(cx.debug_bounds("details_tab_strip").is_some());

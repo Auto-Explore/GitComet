@@ -9,6 +9,7 @@
 //! painted, so there is no stateful element to hang `.tooltip()` on.
 
 use super::*;
+use crate::view::caches::HistoryNodeWorktree;
 use crate::view::commit_message_text::commit_message_highlights;
 
 /// Longer than the other hover affordances in the app (the refs hover opens at
@@ -43,6 +44,7 @@ pub(in crate::view) struct CommitMessageHoverState {
     /// they are legible.
     pub(in crate::view) author: SharedString,
     pub(in crate::view) when: SharedString,
+    pub(in crate::view) worktrees: smallvec::SmallVec<[HistoryNodeWorktree; 1]>,
     pub(in crate::view) source_bounds: Bounds<Pixels>,
     pub(in crate::view) source_pointer_x: Pixels,
 }
@@ -469,7 +471,13 @@ impl Render for CommitMessageHoverHost {
                     .child(state.when.clone()),
             );
         }
-        let has_footer = !state.author.is_empty() || !state.when.is_empty();
+        let has_footer =
+            !state.author.is_empty() || !state.when.is_empty() || !state.worktrees.is_empty();
+        let worktrees = state.worktrees.iter().map(|worktree| {
+            div()
+                .text_color(theme.colors.foreground.secondary)
+                .child(worktree.to_string())
+        });
 
         gpui::anchored()
             .position(layout.anchor)
@@ -501,7 +509,8 @@ impl Render for CommitMessageHoverHost {
                                 .border_t_1()
                                 .border_color(theme.colors.stroke.subtle)
                                 .text_size(ui_scale.px(COMMIT_MESSAGE_HOVER_FOOTER_FONT_PX))
-                                .child(footer),
+                                .child(footer)
+                                .children(worktrees),
                         )
                     }),
             )
@@ -525,6 +534,7 @@ mod tests {
             summary: summary.to_string().into(),
             author: "Ada Lovelace".into(),
             when: "2 days ago".into(),
+            worktrees: Default::default(),
             source_bounds: Bounds::new(point(px(0.0), px(100.0)), size(px(400.0), px(28.0))),
             source_pointer_x: px(120.0),
         }

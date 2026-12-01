@@ -293,7 +293,7 @@ fn fixture<'a>(
         app.clear_key_bindings();
         crate::app::bind_text_input_keys_for_test(app);
     });
-    click_selector(cx, "commit_details_edit_message");
+    open_commit_reword_from_menu(cx);
     cx.update(|window, app| {
         view.read(app).details_pane.clone().update(app, |pane, cx| {
             pane.commit_reword_input

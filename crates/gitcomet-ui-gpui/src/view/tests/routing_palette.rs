@@ -222,6 +222,8 @@ fn push_request_on_an_annex_adjusted_branch_never_offers_set_upstream() {
         target: CommitId("deadbeef".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     let mut support = gitcomet_core::large_files::LargeFileSupport::default();
     support.annex.uuid = Some("u".into());
@@ -1305,7 +1307,7 @@ fn branch_sidebar_sorts_unsorted_remote_branches() {
 }
 
 #[test]
-fn branch_sidebar_starts_with_local_and_remote_branch_sections() {
+fn branch_sidebar_starts_with_worktrees_then_local_and_remote_branches() {
     let repo = RepoState::new_opening(
         RepoId(1),
         RepoSpec {
@@ -1315,14 +1317,24 @@ fn branch_sidebar_starts_with_local_and_remote_branch_sections() {
 
     let rows = GitCometView::branch_sidebar_rows(&repo);
     assert!(
+        matches!(rows.first(), Some(BranchSidebarRow::WorktreesHeader { .. })),
+        "expected the Worktrees header to be the first sidebar row"
+    );
+    let local = rows.iter().position(|row| {
         matches!(
-            rows.first(),
-            Some(BranchSidebarRow::SectionHeader {
+            row,
+            BranchSidebarRow::SectionHeader {
                 section: BranchSection::Local,
                 ..
-            })
-        ),
-        "expected Local Branches header to be the first sidebar row"
+            }
+        )
+    });
+    let submodules = rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::SubmodulesHeader { .. }));
+    assert!(
+        local.is_some() && local < submodules,
+        "expected Local Branches right after Worktrees"
     );
     assert!(
         rows.iter().any(|row| matches!(

@@ -61,6 +61,7 @@ fn history_nodes_paint_as_round_quads_centred_on_their_lane(cx: &mut gpui::TestA
                                 edges_out: Default::default(),
                                 node_col: 0,
                                 node_color_ix: 0,
+                                node_dotted: false,
                                 is_merge,
                                 from_node_cols: history_graph::from_node_cols_of(&lanes_next),
                             };
@@ -85,7 +86,6 @@ fn history_nodes_paint_as_round_quads_centred_on_their_lane(cx: &mut gpui::TestA
                                     &row,
                                     0,
                                     None,
-                                    false,
                                     theme.colors.surface.canvas,
                                 ),
                                 &HistoryAuthorVm::new("Ada Lovelace".into()),
@@ -147,6 +147,7 @@ fn author_nodes_fit_resized_graphs_at_fractional_scales() {
         edges_out: Default::default(),
         node_col: 0,
         node_color_ix: 0,
+        node_dotted: false,
         is_merge: false,
         from_node_cols: Default::default(),
     };

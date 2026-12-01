@@ -171,6 +171,8 @@ fn remote_upstream_branch_is_marked() {
             branch: "main".to_string(),
         }),
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -223,12 +225,16 @@ fn branch_sidebar_keeps_leaf_before_children_when_branch_is_also_group() {
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "feature/topic".to_string(),
             target: CommitId("feedface".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
     ]));
 
@@ -283,24 +289,32 @@ fn branch_sidebar_sorts_unsorted_local_branches() {
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "zeta".to_string(),
             target: CommitId("feedface".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "feature".to_string(),
             target: CommitId("cafebabe".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "alpha".to_string(),
             target: CommitId("8badf00d".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
     ]));
 
@@ -334,6 +348,8 @@ fn remote_section_excludes_upstream_without_remote_tracking_ref() {
             branch: "feature".to_string(),
         }),
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     repo.remotes = Loadable::Ready(Arc::new(vec![Remote {
         name: "origin".to_string(),
@@ -372,12 +388,16 @@ fn branch_sidebar_defaults_secondary_sections_to_collapsed() {
         head: None,
         branch: Some("main".to_string()),
         detached: false,
+        last_activity: None,
+        missing: false,
     }]));
     repo.submodules = Loadable::Ready(Arc::new(vec![Submodule {
         path: PathBuf::from("vendor/lib"),
         recorded_head: CommitId("beadfeed".into()),
         checked_out_head: Some(CommitId("beadfeed".into())),
         status: SubmoduleStatus::UpToDate,
+        branch: None,
+        url: None,
     }]));
     repo.stashes = Loadable::Ready(Arc::new(vec![StashEntry {
         index: 0,
@@ -452,30 +472,40 @@ fn branch_sidebar_sorts_groups_before_branches_case_insensitively() {
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "topic/zeta".to_string(),
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "Alpha".to_string(),
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "topic/beta".to_string(),
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "topic/Alpha".to_string(),
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
     ]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![
@@ -559,6 +589,8 @@ fn branch_sidebar_collapses_branch_sections_without_hiding_other_sections() {
         target: CommitId("deadbeef".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -571,12 +603,16 @@ fn branch_sidebar_collapses_branch_sections_without_hiding_other_sections() {
         head: None,
         branch: Some("main".to_string()),
         detached: false,
+        last_activity: None,
+        missing: false,
     }]));
     repo.submodules = Loadable::Ready(Arc::new(vec![Submodule {
         path: PathBuf::from("vendor/lib"),
         recorded_head: CommitId("beadfeed".into()),
         checked_out_head: Some(CommitId("beadfeed".into())),
         status: SubmoduleStatus::UpToDate,
+        branch: None,
+        url: None,
     }]));
     repo.stashes = Loadable::Ready(Arc::new(vec![StashEntry {
         index: 0,
@@ -694,24 +730,32 @@ fn branch_sidebar_collapses_local_branch_groups() {
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "feature/one".to_string(),
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "feature/two".to_string(),
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
         Branch {
             name: "main".to_string(),
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         },
     ]));
 
@@ -761,6 +805,8 @@ fn branch_sidebar_collapses_local_section_without_hiding_remote_rows() {
         target: CommitId("deadbeef".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -894,6 +940,8 @@ fn branch_sidebar_exposes_stable_collapse_keys_for_persistence() {
         target: CommitId("deadbeef".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -1257,6 +1305,8 @@ fn collapsed_branch_popover_search_keeps_its_section_scope(cx: &mut gpui::TestAp
         target: CommitId("deadbeef".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     state.repos[0].remote_branches = Loadable::Ready(Arc::new(vec![RemoteBranch {
         remote: "origin".to_string(),
@@ -1413,6 +1463,7 @@ fn collapsed_tags_popover_renders_tag_rows(cx: &mut gpui::TestAppContext) {
     state.repos[0].tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
         name: "v1.0".into(),
         target: CommitId("abc123".into()),
+        created: None,
     }]));
     store.replace_snapshot_for_test(Arc::new(state));
     sync_view_snapshot(cx, &view);
@@ -1732,6 +1783,8 @@ fn active_branch_locate_button_expands_scrolls_and_selects_like_its_row(
         target,
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     };
     let mut branches = (0..80)
         .map(|ix| {
@@ -1846,6 +1899,293 @@ fn active_branch_locate_button_expands_scrolls_and_selects_like_its_row(
     cx.run_until_parked();
 }
 
+/// An empty section's card is one row three lines tall: it paints while any
+/// part of it is in view and stops once it has wholly scrolled off.
+#[gpui::test]
+fn empty_section_card_is_one_tall_row_that_survives_partial_scroll(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+
+    let mut state = view_state_with_active_ready_repo(RepoId(1));
+    state.sidebar_mode = gitcomet_state::model::SidebarMode::Branches;
+    state.repos[0].worktrees = Loadable::Ready(Arc::new(Vec::new()));
+    state.repos[0].worktrees_rev = 1;
+    // Enough rows below the card for the list to scroll past it.
+    state.repos[0].tags = Loadable::Ready(Arc::new(
+        (0..120)
+            .map(|ix| gitcomet_core::domain::Tag {
+                name: format!("v{ix:03}"),
+                target: CommitId(format!("tag-{ix:03}").into()),
+                created: None,
+            })
+            .collect(),
+    ));
+    state.repos[0].tags_rev = 1;
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_snapshot(cx, &view);
+    test_support::redraw(cx);
+
+    let sidebar_pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
+    let card_ix = cx.update(|_window, app| {
+        sidebar_pane.update(app, |pane, _cx| {
+            pane.branch_sidebar_presentation_cached()
+                .unwrap()
+                .rows
+                .iter()
+                .position(|row| {
+                    matches!(
+                        row,
+                        BranchSidebarRow::EmptyCard {
+                            section: branch_sidebar::EmptySection::Worktrees
+                        }
+                    )
+                })
+                .expect("expected the empty Worktrees card")
+        })
+    });
+
+    let card_selector: &'static str = format!("empty_section_card_{card_ix}").leak();
+    let row_height = cx.update(|_window, app| {
+        crate::view::rows::sidebar::sidebar_list_row_height(
+            AppTheme::current(app),
+            crate::ui_scale::current(app).percent,
+        )
+    });
+    let viewport_top =
+        cx.update(|_window, app| sidebar_pane.read(app).list_scroll_for_test().bounds().top());
+    let natural = cx.debug_bounds(card_selector).expect("expected the card");
+    assert_eq!(natural.size.height, row_height * 3.0);
+    let card_top = natural.top() - viewport_top;
+
+    let scroll_to = |cx: &mut gpui::VisualTestContext, top: Pixels| {
+        cx.update(|_window, app| {
+            sidebar_pane.update(app, |pane, cx| {
+                pane.list_scroll_for_test().set_offset(point(px(0.0), -top));
+                cx.notify();
+            })
+        });
+        test_support::redraw(cx);
+    };
+
+    // Only the card's lower two lines are in view: it still paints.
+    scroll_to(cx, card_top + row_height);
+    let partial = cx
+        .debug_bounds(card_selector)
+        .expect("the card must paint while its top is scrolled off");
+    assert_eq!(partial.size.height, row_height * 3.0);
+    assert_eq!(partial.bottom(), viewport_top + row_height * 2.0);
+
+    scroll_to(cx, card_top + row_height * 3.0);
+    assert!(
+        cx.debug_bounds(card_selector).is_none(),
+        "a card wholly above the viewport must not paint"
+    );
+}
+
+/// In the rail popover the card is the list's first item, which the list
+/// measures: the list still lays it out, and sizes itself, by row heights.
+#[gpui::test]
+fn rail_popover_lays_a_leading_card_out_at_its_own_height(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+
+    let mut state = view_state_with_active_ready_repo(RepoId(1));
+    state.repos[0].worktrees = Loadable::Ready(Arc::new(Vec::new()));
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_snapshot(cx, &view);
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.set_sidebar_collapsed(true, cx);
+            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Worktrees, cx);
+        });
+    });
+    finish_pane_transitions(cx, &view);
+
+    let row_height = cx.update(|_window, app| {
+        crate::view::rows::sidebar::sidebar_list_row_height(
+            AppTheme::current(app),
+            crate::ui_scale::current(app).percent,
+        )
+    });
+    let sidebar_pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
+    let (rows, content) = cx.update(|_window, app| {
+        sidebar_pane.update(app, |pane, _cx| {
+            (
+                pane.branch_sidebar_presentation_cached().unwrap().rows,
+                pane.branch_list_content_height_for_test().unwrap(),
+            )
+        })
+    });
+    assert!(matches!(&rows[..], [BranchSidebarRow::EmptyCard { .. }]));
+    assert_eq!(content, row_height * 3.0);
+    let card = cx
+        .debug_bounds("empty_section_card_0")
+        .expect("expected the card as the popover's first row");
+    assert_eq!(card.size.height, row_height * 3.0);
+}
+
+/// The empty Stashes card has no action, so it is two lines tall, not three.
+#[gpui::test]
+fn the_empty_stashes_card_has_no_action_line(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+
+    let mut state = view_state_with_active_ready_repo(RepoId(1));
+    state.repos[0].stashes = Loadable::Ready(Arc::new(Vec::new()));
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_snapshot(cx, &view);
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.set_sidebar_collapsed(true, cx);
+            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Stashes, cx);
+        });
+    });
+    finish_pane_transitions(cx, &view);
+
+    let row_height = cx.update(|_window, app| {
+        crate::view::rows::sidebar::sidebar_list_row_height(
+            AppTheme::current(app),
+            crate::ui_scale::current(app).percent,
+        )
+    });
+    let card = cx
+        .debug_bounds("empty_section_card_0")
+        .expect("expected the empty Stashes card");
+    assert_eq!(card.size.height, row_height * 2.0);
+}
+
+/// A worktree row is a line plus a detail line, and the row after it starts
+/// at its bottom: the list places rows by their own heights.
+#[gpui::test]
+fn worktree_rows_are_two_lines_and_stack_by_their_heights(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+
+    let mut state = view_state_with_active_ready_repo(RepoId(1));
+    state.sidebar_mode = gitcomet_state::model::SidebarMode::Branches;
+    let worktree = |path: &str| Worktree {
+        bare: false,
+        path: PathBuf::from(path),
+        head: None,
+        branch: Some("feature".to_string()),
+        detached: false,
+        last_activity: None,
+        missing: false,
+    };
+    state.repos[0].worktrees = Loadable::Ready(Arc::new(vec![
+        worktree("/tmp/first-worktree"),
+        worktree("/tmp/second-worktree"),
+    ]));
+    state.repos[0].worktrees_rev = 1;
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_snapshot(cx, &view);
+    test_support::redraw(cx);
+
+    let sidebar_pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
+    let first = cx.update(|_window, app| {
+        sidebar_pane.update(app, |pane, _cx| {
+            pane.branch_sidebar_presentation_cached()
+                .unwrap()
+                .rows
+                .iter()
+                .position(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }))
+                .expect("expected the worktree rows")
+        })
+    });
+    let (line, detail) = cx.update(|_window, app| {
+        let percent = crate::ui_scale::current(app).percent;
+        (
+            crate::view::rows::sidebar::sidebar_list_row_height(AppTheme::current(app), percent),
+            crate::view::rows::sidebar::sidebar_detail_line_height(percent),
+        )
+    });
+    let row = |cx: &mut gpui::VisualTestContext, ix: usize| {
+        cx.debug_bounds(format!("worktree_row_1_{ix}").leak())
+            .expect("expected a worktree row")
+    };
+    let (upper, lower) = (row(cx, first), row(cx, first + 1));
+    assert_eq!(upper.size.height, line + detail);
+    assert_eq!(lower.top(), upper.bottom());
+    assert_eq!(lower.size.height, line + detail);
+}
+
+/// Flat sections (worktrees, stashes, tags) have nothing to toggle, so their
+/// icons start where a depth-0 branch's does, one step right of the header's.
+#[gpui::test]
+fn flat_section_rows_start_in_their_header_icon_column(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+
+    let mut state = view_state_with_active_ready_repo(RepoId(1));
+    state.sidebar_mode = gitcomet_state::model::SidebarMode::Branches;
+    state.repos[0].head_branch = Loadable::Ready("main".to_string());
+    state.repos[0].branches = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Branch {
+        name: "main".to_string(),
+        target: CommitId("deadbeef".into()),
+        upstream: None,
+        divergence: None,
+        publication: Default::default(),
+        committed_at: None,
+    }]));
+    state.repos[0].branches_rev = 1;
+    state.repos[0].worktrees = Loadable::Ready(Arc::new(vec![Worktree {
+        bare: false,
+        path: PathBuf::from("/tmp/linked-worktree"),
+        head: None,
+        branch: Some("feature".to_string()),
+        detached: false,
+        last_activity: None,
+        missing: false,
+    }]));
+    state.repos[0].worktrees_rev = 1;
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_snapshot(cx, &view);
+    test_support::redraw(cx);
+
+    let sidebar_pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
+    let (header_ix, branch_ix, worktree_ix) = cx.update(|_window, app| {
+        sidebar_pane.update(app, |pane, _cx| {
+            let rows = pane.branch_sidebar_presentation_cached().unwrap().rows;
+            let find = |pred: &dyn Fn(&BranchSidebarRow) -> bool| {
+                rows.iter().position(pred).expect("expected the row")
+            };
+            (
+                find(&|row| matches!(row, BranchSidebarRow::SectionHeader { .. })),
+                find(&|row| matches!(row, BranchSidebarRow::Branch { .. })),
+                find(&|row| matches!(row, BranchSidebarRow::WorktreeItem { .. })),
+            )
+        })
+    });
+    let mut bounds = |selector: String| {
+        cx.debug_bounds(selector.clone().leak())
+            .unwrap_or_else(|| panic!("missing {selector}"))
+    };
+    let header_icon = bounds(format!("sidebar_header_icon_{header_ix}"));
+    let branch_icon = bounds(format!("sidebar_branch_icon_Tree_{branch_ix}"));
+    let worktree_icon = bounds(format!("worktree_icon_{worktree_ix}"));
+    let worktree_label = bounds(format!("worktree_path_label_{worktree_ix}"));
+
+    // One toggle slot plus its gap nests a row under its header.
+    assert_eq!(branch_icon.left() - header_icon.left(), px(12.0 + 4.0));
+    // A flat section nests nothing: its row's icon sits in the header's
+    // icon column, and the label follows one icon slot and one gap later.
+    assert_eq!(worktree_icon.left(), header_icon.left());
+    assert_eq!(
+        worktree_label.left() - worktree_icon.left(),
+        worktree_icon.size.width + px(4.0)
+    );
+}
+
 /// The two sidebar lists swap in place, so a row in one must be exactly as tall
 /// as a row in the other -- at either density.
 #[gpui::test]
@@ -1864,6 +2204,8 @@ fn the_file_explorer_and_the_branch_tree_share_one_row_height(cx: &mut gpui::Tes
             target: CommitId("deadbeef".into()),
             upstream: None,
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         }]));
         state.repos[0].file_browser.entries = Loadable::Ready(Arc::new(vec![FileEntry {
             name: "a.rs".to_string(),
@@ -1905,10 +2247,14 @@ fn the_file_explorer_and_the_branch_tree_share_one_row_height(cx: &mut gpui::Tes
             &["file_browser_row_0"],
             density,
         );
-        // The branch may sit under a section header, so it is not always row zero.
+        // The branch sits below the Worktrees section and a section header,
+        // so it is not always row zero.
+        let branch_selectors: Vec<&'static str> = (0..16)
+            .map(|ix| &*format!("branch_row_1_{ix}").leak())
+            .collect();
         let branch_row = height_of(
             gitcomet_state::model::SidebarMode::Branches,
-            &["branch_row_1_0", "branch_row_1_1", "branch_row_1_2"],
+            &branch_selectors,
             density,
         );
 
@@ -2190,6 +2536,8 @@ fn sidebar_worktree_badges_share_one_right_edge_near_the_pane_edge(cx: &mut gpui
         target: CommitId("1111111111111111".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     };
     let worktree = |path: &str, branch: &str| gitcomet_core::domain::Worktree {
         bare: false,
@@ -2197,6 +2545,8 @@ fn sidebar_worktree_badges_share_one_right_edge_near_the_pane_edge(cx: &mut gpui
         head: None,
         branch: Some(branch.to_string()),
         detached: false,
+        last_activity: None,
+        missing: false,
     };
     // Names and badge labels of deliberately different widths: the badges are
     // pushed against the trailing edge, so none of that may reach their right
@@ -2270,6 +2620,8 @@ fn right_clicking_a_branch_group_row_opens_the_group_context_menu(cx: &mut gpui:
         target: gitcomet_core::domain::CommitId("aaaaaaaaaaaa".into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     };
     state.repos[0].head_branch = Loadable::Ready("main".to_string());
     state.repos[0].branches = Loadable::Ready(Arc::new(vec![
@@ -2281,10 +2633,9 @@ fn right_clicking_a_branch_group_row_opens_the_group_context_menu(cx: &mut gpui:
     store.replace_snapshot_for_test(Arc::new(state));
     sync_view_snapshot(cx, &view);
 
-    let group_row = cx
-        .debug_bounds("branch_group_0")
-        .or_else(|| cx.debug_bounds("branch_group_1"))
-        .or_else(|| cx.debug_bounds("branch_group_2"))
+    // The Worktrees section comes first, so the group's row index varies.
+    let group_row = (0..16)
+        .find_map(|ix| cx.debug_bounds(format!("branch_group_{ix}").leak()))
         .expect("the feat/ group renders a row");
     assert_eq!(
         group_row.size.height,
@@ -3080,4 +3431,255 @@ fn reconciliation_releases_vanished_selection_but_preserves_intentional_empty_se
         }
         assert_eq!(selection.explicit_section, Some(StatusSection::Staged));
     }
+}
+
+/// One repo whose worktree list holds a linked worktree on `feature` at
+/// `deadbeef`, with `selected` as the history's selected commit.
+fn state_with_linked_worktree(selected: &str) -> AppState {
+    let mut state = view_state_with_active_ready_repo(RepoId(1));
+    state.sidebar_mode = gitcomet_state::model::SidebarMode::Branches;
+    let repo = &mut state.repos[0];
+    repo.worktrees = Loadable::Ready(Arc::new(vec![Worktree {
+        bare: false,
+        path: PathBuf::from("/tmp/linked-worktree"),
+        head: Some(CommitId("deadbeef".into())),
+        branch: Some("feature".to_string()),
+        detached: false,
+        last_activity: None,
+        missing: false,
+    }]));
+    repo.worktrees_rev = 1;
+    repo.history_state.selected_commit = Some(CommitId(selected.into()));
+    repo.history_state.selected_commit_rev += 1;
+    state
+}
+
+fn draw_worktree_row(
+    cx: &mut gpui::VisualTestContext,
+    store: &AppStore,
+    view: &Entity<GitCometView>,
+    state: AppState,
+) -> usize {
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_snapshot(cx, view);
+    test_support::redraw(cx);
+    let sidebar_pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
+    cx.update(|_window, app| {
+        sidebar_pane.update(app, |pane, _cx| {
+            pane.branch_sidebar_presentation_cached()
+                .unwrap()
+                .rows
+                .iter()
+                .position(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }))
+                .expect("a worktree row")
+        })
+    })
+}
+
+#[gpui::test]
+fn worktree_row_is_selected_while_its_head_is_the_selected_commit(cx: &mut gpui::TestAppContext) {
+    use crate::test_support::painted_control_quads as paint;
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let theme = cx.update(|_, app| AppTheme::current(app));
+    let selected_bg: gpui::Background = crate::view::selected_branch_row_bg(theme).into();
+
+    let ix = draw_worktree_row(cx, &store, &view, state_with_linked_worktree("deadbeef"));
+    let row: &'static str = format!("worktree_row_1_{ix}").leak();
+    assert!(
+        paint(cx, row).iter().any(|(fill, _)| *fill == selected_bg),
+        "the worktree's head is the selected commit"
+    );
+
+    let ix = draw_worktree_row(cx, &store, &view, state_with_linked_worktree("c0ffee"));
+    let row: &'static str = format!("worktree_row_1_{ix}").leak();
+    assert!(
+        !paint(cx, row).iter().any(|(fill, _)| *fill == selected_bg),
+        "another commit is selected"
+    );
+}
+
+#[gpui::test]
+fn worktree_row_right_click_opens_the_badges_branch_menu_or_the_worktree_menu(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let ix = draw_worktree_row(cx, &store, &view, state_with_linked_worktree("c0ffee"));
+
+    let mut right_click = |selector: String| {
+        // A press outside an open menu only closes it.
+        cx.update(|_window, app| {
+            let host = view.read(app).popover_host.clone();
+            host.update(app, |host, cx| host.close_popover(cx));
+        });
+        let at = cx
+            .debug_bounds(selector.clone().leak())
+            .unwrap_or_else(|| panic!("missing {selector}"))
+            .center();
+        cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+        cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+        cx.run_until_parked();
+        test_support::redraw(cx);
+        cx.update(|_window, app| {
+            view.read(app)
+                .popover_host
+                .read(app)
+                .popover_kind_for_tests()
+        })
+    };
+
+    assert_eq!(
+        right_click(format!("worktree_branch_badge_{ix}")),
+        Some(PopoverKind::BranchMenu {
+            repo_id: RepoId(1),
+            target: BranchMenuTarget::local("feature"),
+        })
+    );
+    for elsewhere in [
+        format!("worktree_path_label_{ix}"),
+        format!("worktree_detail_{ix}"),
+        format!("worktree_icon_{ix}"),
+    ] {
+        assert_eq!(
+            right_click(elsewhere),
+            Some(PopoverKind::worktree(
+                RepoId(1),
+                WorktreePopoverKind::Menu {
+                    path: PathBuf::from("/tmp/linked-worktree"),
+                    branch: Some("feature".to_string()),
+                },
+            ))
+        );
+    }
+}
+
+/// The Stashes and Tags headers open their own section menus on right-click,
+/// as every other section header does; the Tags rail popover offers its menu
+/// from the ⋮ button too.
+#[gpui::test]
+fn stash_and_tag_headers_open_their_section_menus(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let state = view_state_with_active_ready_repo(RepoId(1));
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_snapshot(cx, &view);
+    finish_pane_transitions(cx, &view);
+
+    let header = |cx: &mut gpui::VisualTestContext, prefix: &str| {
+        (0..64)
+            .find_map(|ix| cx.debug_bounds(format!("{prefix}_{ix}").leak()))
+            .unwrap_or_else(|| panic!("expected the {prefix} header"))
+    };
+    for (prefix, expected) in [
+        (
+            "stash_section",
+            PopoverKind::StashSectionMenu { repo_id: RepoId(1) },
+        ),
+        (
+            "tags_section",
+            PopoverKind::TagSectionMenu { repo_id: RepoId(1) },
+        ),
+    ] {
+        let at = header(cx, prefix).center();
+        cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+        cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+        test_support::redraw(cx);
+        cx.update(|_window, app| {
+            assert_eq!(
+                test_support::popover_kind(view.read(app), app),
+                Some(expected),
+                "{prefix}"
+            );
+            let host = view.read(app).popover_host.clone();
+            host.update(app, |host, cx| host.close_popover(cx));
+        });
+        test_support::redraw(cx);
+    }
+
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.set_sidebar_collapsed(true, cx);
+            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Tags, cx);
+        });
+    });
+    finish_pane_transitions(cx, &view);
+    let menu_button = cx
+        .debug_bounds("collapsed_popover_section_menu")
+        .expect("the Tags popover header must expose its section menu");
+    cx.simulate_click(menu_button.center(), gpui::Modifiers::default());
+    test_support::redraw(cx);
+    cx.update(|_window, app| {
+        assert_eq!(
+            test_support::popover_kind(view.read(app), app),
+            Some(PopoverKind::TagSectionMenu { repo_id: RepoId(1) })
+        );
+    });
+}
+
+/// Selecting the log's uncommitted-changes row (no commit selected, changes
+/// present) selects this tab's own worktree row, as a linked worktree's
+/// changes row selects its worktree.
+#[gpui::test]
+fn the_uncommitted_changes_row_selects_the_current_worktree(cx: &mut gpui::TestAppContext) {
+    use crate::test_support::painted_control_quads as paint;
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let theme = cx.update(|_, app| AppTheme::current(app));
+    let selected_bg: gpui::Background = crate::view::selected_branch_row_bg(theme).into();
+    let state_with = |selected: Option<&str>, changed: bool| {
+        let mut state = view_state_with_active_ready_repo(RepoId(1));
+        state.sidebar_mode = gitcomet_state::model::SidebarMode::Branches;
+        let repo = &mut state.repos[0];
+        repo.worktrees = Loadable::Ready(Arc::new(vec![Worktree {
+            bare: false,
+            path: repo.spec.workdir.clone(),
+            head: Some(CommitId("deadbeef".into())),
+            branch: Some("main".to_string()),
+            detached: false,
+            last_activity: None,
+            missing: false,
+        }]));
+        repo.worktrees_rev = 1;
+        repo.worktree_status = Loadable::Ready(Arc::new(if changed {
+            vec![gitcomet_core::domain::FileStatus {
+                path: "a.txt".into(),
+                kind: gitcomet_core::domain::FileStatusKind::Modified,
+                conflict: None,
+            }]
+        } else {
+            Vec::new()
+        }));
+        repo.worktree_status_rev += 1;
+        repo.history_state.selected_commit = selected.map(|id| CommitId(id.into()));
+        repo.history_state.selected_commit_rev += 1;
+        state
+    };
+    let mut selected = |state| {
+        let ix = draw_worktree_row(cx, &store, &view, state);
+        let row: &'static str = format!("worktree_row_1_{ix}").leak();
+        paint(cx, row).iter().any(|(fill, _)| *fill == selected_bg)
+    };
+    assert!(
+        selected(state_with(None, true)),
+        "its changes row is selected"
+    );
+    assert!(
+        !selected(state_with(Some("c0ffee"), true)),
+        "another commit is selected"
+    );
+    assert!(
+        !selected(state_with(None, false)),
+        "a clean tree has no changes row to select"
+    );
 }

@@ -46,11 +46,13 @@ mod remote_web_picker;
 mod repo_picker_row;
 mod repo_tab;
 mod stash;
+mod stash_section;
 mod status_file;
 mod submodule;
 mod submodule_inner_diff;
 mod submodule_section;
 mod tag;
+mod tag_section;
 mod terminal;
 mod text_format_menu;
 mod ui_scale_picker;
@@ -733,14 +735,23 @@ impl PopoverHost {
                     load_remote_image_url,
                 ))
             }
-            PopoverKind::CommitShaLinkMenu { repo_id, commit_id } => {
-                Some(commit_sha_link::model(*repo_id, commit_id))
-            }
+            PopoverKind::CommitShaLinkMenu {
+                repo_id,
+                commit_id,
+                edit_message,
+            } => Some(commit_sha_link::model(
+                self,
+                *repo_id,
+                commit_id,
+                *edit_message,
+            )),
             PopoverKind::StashMenu {
                 repo_id,
                 index,
                 message,
-            } => Some(stash::model(*repo_id, *index, message)),
+            } => Some(stash::model(self, *repo_id, *index, message)),
+            PopoverKind::StashSectionMenu { repo_id } => Some(stash_section::model(self, *repo_id)),
+            PopoverKind::TagSectionMenu { repo_id } => Some(tag_section::model(self, *repo_id)),
             PopoverKind::Repo {
                 repo_id,
                 kind: RepoPopoverKind::Worktree(WorktreePopoverKind::SectionMenu),
@@ -1002,7 +1013,22 @@ impl PopoverHost {
             } => Some(terminal::model(*repo_id, *session_seq, *context, cx)),
             _ => None,
         }?;
-        Some(self.gate_bare_menu(model))
+        Some(self.with_extension_menu_items(self.gate_bare_menu(model)))
+    }
+
+    /// The open menu with an extension's entries after its own.
+    fn with_extension_menu_items(&self, mut model: ContextMenuModel) -> ContextMenuModel {
+        if self.extension_menu_items.is_empty() {
+            return model;
+        }
+        model.items.push(ContextMenuItem::Separator);
+        let (entries, tooltips) = super::extension_dialog::hosted_menu_entries(
+            self.extension_menu_items.clone(),
+            model.items.len(),
+        );
+        model.items.extend(entries);
+        model.entry_tooltips.extend(tooltips);
+        model
     }
 
     /// What an "Add to .gitignore" action on `path` would cover, or `None` when

@@ -19,6 +19,8 @@ fn branch_named(name: &str) -> gitcomet_core::domain::Branch {
         target: CommitId("a".repeat(40).into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }
 }
 
@@ -407,6 +409,7 @@ fn tag_named(name: &str) -> gitcomet_core::domain::Tag {
     gitcomet_core::domain::Tag {
         name: name.to_string(),
         target: CommitId("a".repeat(40).into()),
+        created: None,
     }
 }
 

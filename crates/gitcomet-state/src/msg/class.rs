@@ -430,6 +430,7 @@ fn msg_class(message: &Msg) -> MsgClass {
         Msg::ApplyStash { .. } => GIT,
         Msg::PopStash { .. } => GIT,
         Msg::DropStash { .. } => GIT,
+        Msg::StashBranch { .. } => GIT,
         Msg::Internal(message) => message.class(),
     }
 }
