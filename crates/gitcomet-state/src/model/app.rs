@@ -50,6 +50,15 @@ impl Default for GitLogSettings {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Deserialize, Eq, PartialEq, Serialize)]
+#[serde(rename_all = "snake_case")]
+pub enum GitActivityAutoOpen {
+    #[default]
+    OnStart,
+    OnFailure,
+    Never,
+}
+
 #[derive(Clone, Copy, Debug, Deserialize, Eq, PartialEq, Serialize)]
 #[serde(rename_all = "snake_case")]
 #[derive(Default)]

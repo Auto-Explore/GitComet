@@ -80,6 +80,7 @@ pub struct UiSettings {
     pub history_hidden_ref_prefixes: Option<Vec<String>>,
     pub default_history_mode: Option<HistoryMode>,
     pub default_tag_type: Option<DefaultTagType>,
+    pub git_activity_auto_open: Option<GitActivityAutoOpen>,
     pub fetch_prune_deleted_remote_branches: Option<bool>,
     pub pull_fetch_all_branches: Option<bool>,
     pub auto_fetch_enabled: Option<bool>,
@@ -235,6 +236,7 @@ pub fn persist_ui_settings_to_path(settings: UiSettings, path: &Path) -> io::Res
             file.default_history_mode = Some(value.into());
         }
         apply_setting!(settings, file, default_tag_type);
+        apply_setting!(settings, file, git_activity_auto_open);
         apply_setting!(settings, file, fetch_prune_deleted_remote_branches);
         apply_setting!(settings, file, pull_fetch_all_branches);
         apply_setting!(settings, file, auto_fetch_enabled);

@@ -2043,3 +2043,276 @@ fn clone_progress_card_keeps_percentage_steady(cx: &mut gpui::TestAppContext) {
         }
     }
 }
+
+fn running_post_merge_pull(operation_id: u64) -> GitHookOperation {
+    let mut operation = running_hook_activity(operation_id);
+    operation.label = "Pull".to_string();
+    operation.hooks[0].name = "post-merge".to_string();
+    operation
+}
+
+fn finish_post_merge_pull(operation: &mut GitHookOperation, hook_passed: bool) {
+    let (operation_status, hook_status, exit_code) = if hook_passed {
+        (
+            GitHookOperationStatus::Succeeded,
+            GitHookRunStatus::Succeeded,
+            0,
+        )
+    } else {
+        (
+            GitHookOperationStatus::SucceededWithHookFailure,
+            GitHookRunStatus::Failed,
+            1,
+        )
+    };
+    operation.status = operation_status;
+    operation.duration = Some(Duration::from_secs(1));
+    let hook = &mut operation.hooks[0];
+    hook.status = hook_status;
+    hook.exit_code = Some(exit_code);
+    hook.duration = Some(Duration::from_secs(1));
+}
+
+struct AutoOpenOutcome {
+    open_while_running: bool,
+    open_after: bool,
+    notices: usize,
+}
+
+fn run_post_merge_pull(
+    cx: &mut gpui::TestAppContext,
+    mode: gitcomet_state::model::GitActivityAutoOpen,
+    repo_number: u64,
+    prepare: impl FnOnce(&mut GitCometView) + 'static,
+    finish: impl FnOnce(&mut GitHookOperation),
+    before_draw: impl FnOnce(&mut GitCometView) + 'static,
+) -> AutoOpenOutcome {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|_window, app| {
+        view.update(app, |view, cx| {
+            view.update_ui_preferences(cx, move |preferences| {
+                preferences.activity.auto_open = mode;
+            });
+        });
+    });
+    let repo_id = RepoId(repo_number);
+    let mut repo = shortcut_fixture_repo(
+        repo_id,
+        &std::env::temp_dir().join(format!("activity-auto-open-{repo_number}")),
+        &CommitId(format!("{repo_number:016}").into()),
+    );
+    apply_state(cx, &view, app_state_with_active_repo(repo.clone()));
+
+    repo.feedback_mut()
+        .hook_activity
+        .push(running_post_merge_pull(repo_number));
+    repo.feedback_mut().hook_activity_rev = 1;
+    apply_state(cx, &view, app_state_with_active_repo(repo.clone()));
+    draw_and_drain_test_window(cx);
+    let open_while_running = cx.debug_bounds("hook_activity_panel").is_some();
+
+    cx.update(|_window, app| view.update(app, |view, _cx| prepare(view)));
+    finish(&mut repo.feedback_mut().hook_activity[0]);
+    repo.feedback_mut().hook_activity_rev = 2;
+    let finished = app_state_with_active_repo(repo);
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.store.replace_snapshot_for_test(Arc::clone(&finished));
+            push_test_state(this, finished, cx);
+        });
+    });
+    cx.update(|window, app| {
+        view.update(app, |this, _cx| before_draw(this));
+        let _ = window.draw(app);
+    });
+    cx.run_until_parked();
+    draw_and_drain_test_window(cx);
+    AutoOpenOutcome {
+        open_while_running,
+        open_after: cx.debug_bounds("hook_activity_panel").is_some(),
+        notices: cx.update(|_window, app| {
+            view.read(app)
+                .toast_host
+                .read(app)
+                .hook_activity_notice_count_for_test(repo_id)
+        }),
+    }
+}
+
+fn pull_with_post_merge_hook(
+    cx: &mut gpui::TestAppContext,
+    mode: gitcomet_state::model::GitActivityAutoOpen,
+    hook_passed: bool,
+    repo_number: u64,
+) -> AutoOpenOutcome {
+    run_post_merge_pull(
+        cx,
+        mode,
+        repo_number,
+        |_view| {},
+        |operation| finish_post_merge_pull(operation, hook_passed),
+        |_view| {},
+    )
+}
+
+#[gpui::test]
+fn activity_opens_when_an_operation_starts_by_default(cx: &mut gpui::TestAppContext) {
+    let outcome = pull_with_post_merge_hook(
+        cx,
+        gitcomet_state::model::GitActivityAutoOpen::OnStart,
+        true,
+        760,
+    );
+    assert!(outcome.open_while_running);
+    assert!(outcome.open_after);
+}
+
+#[gpui::test]
+fn activity_on_failure_stays_closed_while_a_hook_passes(cx: &mut gpui::TestAppContext) {
+    let outcome = pull_with_post_merge_hook(
+        cx,
+        gitcomet_state::model::GitActivityAutoOpen::OnFailure,
+        true,
+        761,
+    );
+    assert!(!outcome.open_while_running);
+    assert!(!outcome.open_after);
+    assert_eq!(outcome.notices, 1, "the completion notice still reports it");
+}
+
+#[gpui::test]
+fn activity_on_failure_opens_in_place_of_the_failure_notice(cx: &mut gpui::TestAppContext) {
+    let outcome = pull_with_post_merge_hook(
+        cx,
+        gitcomet_state::model::GitActivityAutoOpen::OnFailure,
+        false,
+        762,
+    );
+    assert!(!outcome.open_while_running);
+    assert!(outcome.open_after, "a failed hook opens the output");
+    assert_eq!(outcome.notices, 0, "the open window replaces the notice");
+}
+
+#[gpui::test]
+fn activity_never_leaves_a_failure_to_its_notice(cx: &mut gpui::TestAppContext) {
+    let outcome = pull_with_post_merge_hook(
+        cx,
+        gitcomet_state::model::GitActivityAutoOpen::Never,
+        false,
+        763,
+    );
+    assert!(!outcome.open_while_running);
+    assert!(!outcome.open_after);
+    assert_eq!(outcome.notices, 1, "the failure notice offers the output");
+}
+
+#[gpui::test]
+fn activity_never_keeps_an_lfs_transfer_in_its_progress_notice(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|_window, app| {
+        view.update(app, |view, cx| {
+            view.update_ui_preferences(cx, |preferences| {
+                preferences.activity.auto_open = gitcomet_state::model::GitActivityAutoOpen::Never;
+            });
+        });
+    });
+    let repo_id = RepoId(764);
+    let mut repo = shortcut_fixture_repo(
+        repo_id,
+        &std::env::temp_dir().join("activity-never-lfs"),
+        &CommitId("764".into()),
+    );
+    apply_state(cx, &view, app_state_with_active_repo(repo.clone()));
+    let mut operation = running_hook_activity(764);
+    operation.hooks.clear();
+    operation.label = "LFS fetch".into();
+    operation.transfer = Some(gitcomet_core::git_operation::TransferProgress {
+        direction: "download".into(),
+        files_done: 1,
+        files_total: 2,
+        bytes_done: 1_000_000,
+        bytes_total: 8_000_000,
+        name: "a.bin".into(),
+    });
+    repo.feedback_mut().hook_activity = vec![operation];
+    repo.feedback_mut().hook_activity_rev = 1;
+    apply_state(cx, &view, app_state_with_active_repo(repo));
+    draw_and_drain_test_window(cx);
+    assert!(cx.debug_bounds("hook_activity_panel").is_none());
+    assert!(cx.debug_bounds("hook_progress_toast").is_some());
+}
+
+#[gpui::test]
+fn activity_on_failure_keeps_the_notice_when_reveal_commit_blocks_the_window(
+    cx: &mut gpui::TestAppContext,
+) {
+    let outcome = run_post_merge_pull(
+        cx,
+        gitcomet_state::model::GitActivityAutoOpen::OnFailure,
+        765,
+        |view| view.reveal_commit_open = true,
+        |operation| finish_post_merge_pull(operation, false),
+        |_view| {},
+    );
+    assert!(!outcome.open_after);
+    assert_eq!(outcome.notices, 1, "the failure must still be reported");
+}
+
+#[gpui::test]
+fn activity_on_failure_leaves_a_failure_after_passed_hooks_to_the_command_log(
+    cx: &mut gpui::TestAppContext,
+) {
+    let outcome = run_post_merge_pull(
+        cx,
+        gitcomet_state::model::GitActivityAutoOpen::OnFailure,
+        766,
+        |_view| {},
+        |operation| {
+            finish_post_merge_pull(operation, true);
+            operation.status = GitHookOperationStatus::Failed;
+        },
+        |_view| {},
+    );
+    assert!(!outcome.open_after, "the command log reports this failure");
+    assert_eq!(outcome.notices, 0);
+}
+
+#[gpui::test]
+fn activity_on_failure_leaves_a_cancelled_operation_to_its_notice(cx: &mut gpui::TestAppContext) {
+    let outcome = run_post_merge_pull(
+        cx,
+        gitcomet_state::model::GitActivityAutoOpen::OnFailure,
+        767,
+        |_view| {},
+        |operation| {
+            finish_post_merge_pull(operation, true);
+            operation.status = GitHookOperationStatus::Cancelled;
+        },
+        |_view| {},
+    );
+    assert!(!outcome.open_after);
+    assert_eq!(outcome.notices, 1, "a stop keeps its warning notice");
+}
+
+#[gpui::test]
+fn a_queued_open_that_finds_a_dialog_open_reports_the_failure_in_a_notice(
+    cx: &mut gpui::TestAppContext,
+) {
+    let outcome = run_post_merge_pull(
+        cx,
+        gitcomet_state::model::GitActivityAutoOpen::OnFailure,
+        768,
+        |view| view.reveal_commit_open = true,
+        |operation| finish_post_merge_pull(operation, false),
+        |view| view.pending_hook_activity_open = Some((RepoId(768), GitOperationId(768))),
+    );
+    assert!(!outcome.open_after);
+    assert_eq!(
+        outcome.notices, 2,
+        "the completion loop and the blocked render step each report the failure"
+    );
+}

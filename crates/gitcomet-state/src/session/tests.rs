@@ -2745,6 +2745,47 @@ fn a_session_with_the_retired_commit_push_option_still_loads_and_saves() {
 }
 
 #[test]
+fn persist_ui_settings_round_trips_git_activity_auto_open() {
+    let dir_guard = tempfile::tempdir().expect("create tempdir");
+    let path = dir_guard.path().join("session.json");
+    persist_to_path(
+        &path,
+        &UiSessionFile {
+            version: CURRENT_SESSION_FILE_VERSION,
+            ..UiSessionFile::default()
+        },
+    )
+    .expect("seed session file");
+    assert_eq!(load_from_path(&path).git_activity_auto_open, None);
+
+    for mode in [
+        GitActivityAutoOpen::OnFailure,
+        GitActivityAutoOpen::Never,
+        GitActivityAutoOpen::OnStart,
+    ] {
+        persist_ui_settings_to_path(
+            UiSettings {
+                git_activity_auto_open: Some(mode),
+                ..UiSettings::default()
+            },
+            &path,
+        )
+        .expect("persist Git activity setting");
+        assert_eq!(load_from_path(&path).git_activity_auto_open, Some(mode));
+    }
+
+    persist_ui_settings_to_path(UiSettings::default(), &path).expect("persist other settings");
+    assert_eq!(
+        load_from_path(&path).git_activity_auto_open,
+        Some(GitActivityAutoOpen::OnStart)
+    );
+    let stored: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("read session"))
+            .expect("parse session");
+    assert_eq!(stored["git_activity_auto_open"], "on_start");
+}
+
+#[test]
 fn persist_ui_settings_round_trips_recommend_repo_maintenance() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("session.json");

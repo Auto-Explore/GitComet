@@ -193,6 +193,7 @@ pub(in super::super) struct PopoverHost {
     timezone: Timezone,
     show_timezone: bool,
     history_relative_dates: bool,
+    git_activity_auto_open: gitcomet_state::model::GitActivityAutoOpen,
     change_tracking_view: ChangeTrackingView,
     diff_content_mode: DiffContentMode,
     diff_whitespace_mode: DiffWhitespaceMode,
