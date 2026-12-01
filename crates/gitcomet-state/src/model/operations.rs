@@ -217,16 +217,18 @@ pub struct CommitRequest {
     pub hooks: gitcomet_core::services::GitHooks,
 }
 
+/// The plan is shared, so a state snapshot copies no entries or messages.
 #[derive(Clone, Debug)]
 pub struct InteractiveRebaseSetup {
     pub base: String,
-    pub entries: Loadable<Vec<InteractiveRebaseEntry>>,
+    pub entries: Loadable<Arc<Vec<InteractiveRebaseEntry>>>,
 }
 
+/// The plan is shared, so a state snapshot copies no entries or messages.
 #[derive(Clone, Debug)]
 pub struct InteractiveCherryPickSetup {
-    pub entries: Vec<InteractiveRebaseEntry>,
-    pub source_colors: Vec<(String, u8)>,
+    pub entries: Arc<Vec<InteractiveRebaseEntry>>,
+    pub source_colors: Arc<Vec<(String, u8)>>,
     /// Full commit messages are loaded separately from the subject-only log
     /// entries. The editor must not expose rewording or start the operation
     /// until this is `Ready`, otherwise saving a reword can truncate a body.
