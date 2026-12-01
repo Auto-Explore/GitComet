@@ -480,6 +480,7 @@ pub(super) fn reduce_prepared(
         let repo = state.repos.iter().find(|repo| repo.id == repo_id)?;
         kind.requests_canvas(&repo.navigation).then_some(repo_id)
     });
+    let working_tree_inputs = effects::working_tree_selection_inputs(state);
     let mut effects = reduce_inner(inputs, repos, id_alloc, state, msg);
     if let Some(repo) =
         canvas_request.and_then(|repo_id| state.repos.iter_mut().find(|repo| repo.id == repo_id))
@@ -487,6 +488,7 @@ pub(super) fn reduce_prepared(
         repo.navigation.canvas_requests = repo.navigation.canvas_requests.wrapping_add(1);
     }
     track_sequencer_effects(state, &effects);
+    effects::follow_head_in_working_tree_selections(state, working_tree_inputs, &mut effects);
     effects::follow_history_selection(state, &mut effects);
 
     finalize_reduced_state(state, reconcile.then_some(push));

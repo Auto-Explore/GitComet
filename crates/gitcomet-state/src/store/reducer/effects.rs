@@ -446,7 +446,7 @@ fn apply_history_selection(
 
     repo_state.set_commit_multi_selection(sel);
 
-    // Two or more commits enter "compare" mode (see `selection_comparison`);
+    // Two or more rows enter "compare" mode (see `selection_comparison`);
     // any other selection falls back to the single/multi-list behavior below.
     let comparison =
         selection_comparison(repo_state, None, &repo_state.history_state.multi_selection);
@@ -672,13 +672,21 @@ fn selection_comparison(
     if selection.row_count() < 2 {
         return None;
     }
-    let SelectionShape {
+    let shape = selection_shape(repo_state, index, &selection.commits)?;
+    shape_comparison(repo_state, selection, shape)
+}
+
+fn shape_comparison(
+    repo_state: &RepoState,
+    selection: &CommitMultiSelection,
+    SelectionShape {
         newest,
         oldest,
         oldest_parent,
         count,
         chain,
-    } = selection_shape(repo_state, index, &selection.commits)?;
+    }: SelectionShape,
+) -> Option<SelectionComparison> {
     let reaches_tip = match &selection.working_tree {
         None => chain,
         Some(SelectedWorkingTree::Own) => {
@@ -1826,6 +1834,80 @@ pub(super) fn sync_file_browser_to_selection(
         return false;
     };
     retarget_file_browser(repo_state, want)
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(super) struct WorkingTreeComparisonInputs {
+    head: Option<CommitId>,
+    log_rev: u64,
+    index_rev: u64,
+}
+
+fn working_tree_comparison_inputs(repo: &RepoState) -> WorkingTreeComparisonInputs {
+    WorkingTreeComparisonInputs {
+        head: repo.head_commit_id(),
+        log_rev: repo.history_state.log_rev,
+        index_rev: repo.history_state.indexed.rev,
+    }
+}
+
+pub(super) fn working_tree_selection_inputs(
+    state: &AppState,
+) -> Vec<(RepoId, WorkingTreeComparisonInputs)> {
+    state
+        .repos
+        .iter()
+        .filter(|repo| repo.history_state.multi_selection.working_tree.is_some())
+        .map(|repo| (repo.id, working_tree_comparison_inputs(repo)))
+        .collect()
+}
+
+pub(super) fn follow_head_in_working_tree_selections(
+    state: &mut AppState,
+    before: Vec<(RepoId, WorkingTreeComparisonInputs)>,
+    effects: &mut Vec<Effect>,
+) {
+    for (repo_id, inputs) in before {
+        let Some(repo) = state.repos.iter().find(|repo| repo.id == repo_id) else {
+            continue;
+        };
+        let history = &repo.history_state;
+        if history.multi_selection.working_tree.is_none()
+            || repo.head_commit_id().is_none()
+            || working_tree_comparison_inputs(repo) == inputs
+            || history
+                .range_selection
+                .as_ref()
+                .is_some_and(|range| range.source == ComparisonSource::Explicit)
+        {
+            continue;
+        }
+        let Some(shape) = selection_shape(repo, None, &history.multi_selection.commits) else {
+            continue;
+        };
+        let next = shape_comparison(repo, &history.multi_selection, shape);
+        let unchanged = match (&next, history.range_selection.as_ref()) {
+            (Some(next), Some(current)) => {
+                next.from == current.from && next.to == current.to && next.source == current.source
+            }
+            (None, None) => true,
+            (Some(_), None) | (None, Some(_)) => false,
+        };
+        if unchanged {
+            continue;
+        }
+        match next {
+            Some(comparison) => {
+                effects.extend(enter_selection_comparison(state, repo_id, comparison))
+            }
+            None => {
+                if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
+                    repo.clear_range_comparison();
+                    effects.extend(reconcile_selected_commit_details(repo, repo_id));
+                }
+            }
+        }
+    }
 }
 
 /// Runs after every reduced message: keeps the active repo's Files tab on the

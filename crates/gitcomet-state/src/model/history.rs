@@ -523,8 +523,9 @@ pub struct RangeFilesLoad {
 /// A "compare two points" selection. `from` is the base/older side and `to`
 /// the newer side, so `git diff from to` reads as "what `to` adds". A `to` of
 /// `None` compares `from` against the live working tree. The labels are what the
-/// UI shows (short shas for commits, ref names for branches/tags, "Working
-/// tree" for the worktree tip).
+/// UI shows (short shas for commits, ref names for branches/tags, and for the
+/// worktree tip "Uncommitted changes" in a selection, "Working tree" in an
+/// explicit compare).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RangeSelection {
     pub from: CommitId,

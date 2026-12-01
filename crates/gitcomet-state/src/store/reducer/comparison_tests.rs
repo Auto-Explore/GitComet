@@ -1316,3 +1316,92 @@ fn a_reload_that_drops_the_paired_commit_shows_the_uncommitted_changes() {
         Some(SelectedWorkingTree::Own)
     );
 }
+
+fn main_at(target: &str) -> gitcomet_core::domain::Branch {
+    gitcomet_core::domain::Branch {
+        name: "main".into(),
+        target: CommitId(target.into()),
+        upstream: None,
+        divergence: None,
+    }
+}
+
+fn move_head_to(state: &mut AppState, repo_id: RepoId, page: Vec<Commit>, head: &str) {
+    let repo = &mut state.repos[0];
+    let current = repo.head_commit_id().expect("HEAD");
+    repo.head_branch = Loadable::Ready("main".into());
+    repo.branches = Loadable::Ready(Arc::new(vec![main_at(current.as_ref())]));
+    repo.history_state.log = Loadable::Ready(Arc::new(LogPage {
+        commits: page,
+        next_cursor: None,
+    }));
+    dispatch_effects(
+        state,
+        Msg::Internal(crate::msg::InternalMsg::BranchesLoaded {
+            repo_id,
+            result: Ok(vec![main_at(head)]),
+        }),
+    );
+}
+
+#[test]
+fn a_merged_diff_to_the_working_tree_becomes_a_pair_when_head_moves_past_it() {
+    let repo_id = RepoId(1);
+    let mut state = state_with_uncommitted_changes(repo_id);
+    select(&mut state, repo_id, "c3", CommitSelectMode::Single);
+    toggle_working_tree(&mut state, repo_id);
+    assert_eq!(
+        repo(&state, repo_id)
+            .history_state
+            .range_selection
+            .as_ref()
+            .map(|range| range.source),
+        Some(ComparisonSource::MergedSelection)
+    );
+
+    move_head_to(
+        &mut state,
+        repo_id,
+        vec![
+            commit("c4", "c3"),
+            commit("c3", "c2"),
+            commit("c2", "c1"),
+            commit("c1", "c0"),
+        ],
+        "c4",
+    );
+
+    let range = repo(&state, repo_id)
+        .history_state
+        .range_selection
+        .clone()
+        .expect("two rows still compare");
+    assert_eq!(range.source, ComparisonSource::SelectedPair);
+    assert_eq!(range.from, CommitId("c3".into()));
+    assert_eq!(range.to, None);
+}
+
+#[test]
+fn a_gap_to_the_working_tree_closes_when_head_moves_onto_the_selection() {
+    let repo_id = RepoId(1);
+    let mut state = state_with_uncommitted_changes(repo_id);
+    select(&mut state, repo_id, "c2", CommitSelectMode::Toggle);
+    select(&mut state, repo_id, "c1", CommitSelectMode::Toggle);
+    assert_eq!(repo(&state, repo_id).history_state.range_selection, None);
+
+    move_head_to(
+        &mut state,
+        repo_id,
+        vec![commit("c3", "c2"), commit("c2", "c1"), commit("c1", "c0")],
+        "c2",
+    );
+
+    let range = repo(&state, repo_id)
+        .history_state
+        .range_selection
+        .clone()
+        .expect("the chain now ends at HEAD");
+    assert_eq!(range.source, ComparisonSource::MergedSelection);
+    assert_eq!(range.from, CommitId("c0".into()));
+    assert_eq!(range.to, None);
+}
