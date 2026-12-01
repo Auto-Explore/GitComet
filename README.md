@@ -126,6 +126,8 @@ The RPM supports Fedora 42 and newer. It needs glibc 2.35 or newer, so RHEL 9 an
 
 GitComet requires a local Git installation of `2.53` or newer. With an older Git, GitComet shows a notice asking you to update, and features that need newer Git (such as repository maintenance) are turned off.
 
+GitComet is built for macOS 13 (Ventura) or later. Our source review found no incompatible API calls in the GitComet and GPUI release paths reviewed. Runtime compatibility on macOS 13 and 14 remains unverified. Automated tests run on macOS 15 and 26.
+
 ### GitComet User Survey
 
 We’re running this short survey to better understand how people use our Git GUI client in their daily work. Your feedback will help us improve the product and prioritize the features that matter most.
