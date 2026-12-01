@@ -27,6 +27,7 @@ pub(super) fn register_macos_open_request_handler(
 #[cfg(target_os = "macos")]
 fn open_files_and_repositories(cx: &mut App, backend: Arc<dyn GitBackend>, paths: Vec<PathBuf>) {
     cx.spawn(async move |cx| {
+        #[allow(clippy::disallowed_methods, reason = "runs on smol's blocking pool")]
         let (directories, files): (Vec<_>, Vec<_>) =
             smol::unblock(move || paths.into_iter().partition(|path| path.is_dir())).await;
         cx.update(move |cx| {

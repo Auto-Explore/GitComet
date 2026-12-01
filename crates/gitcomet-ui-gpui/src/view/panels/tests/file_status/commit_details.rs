@@ -1132,6 +1132,16 @@ fn commit_card_chip_fixture(
     gpui::Entity<crate::view::GitCometView>,
     &mut gpui::VisualTestContext,
 ) {
+    commit_card_fixture_with_parents(cx, &[CHIP_PARENT_SHA])
+}
+
+fn commit_card_fixture_with_parents<'a>(
+    cx: &'a mut gpui::TestAppContext,
+    parents: &[&str],
+) -> (
+    gpui::Entity<crate::view::GitCometView>,
+    &'a mut gpui::VisualTestContext,
+) {
     gitcomet_ui_kit::test_support::use_real_text_backend(cx);
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
@@ -1156,7 +1166,10 @@ fn commit_card_chip_fixture(
                     authored_at_unix: 0,
                     committed_at: "2026-03-08 12:34:56 +0200".into(),
                     committed_at_unix: 0,
-                    parent_ids: vec![gitcomet_core::domain::CommitId(CHIP_PARENT_SHA.into())],
+                    parent_ids: parents
+                        .iter()
+                        .map(|sha| gitcomet_core::domain::CommitId((*sha).into()))
+                        .collect(),
                     files: vec![],
                 }));
             push_test_state(this, app_state_with_repo(repo, repo_id), cx);
@@ -1168,6 +1181,98 @@ fn commit_card_chip_fixture(
 
 const CHIP_COMMIT_SHA: &str = "0123456789abcdef0123456789abcdef01234567";
 const CHIP_PARENT_SHA: &str = "89abcdef0123456789abcdef0123456789abcdef";
+const CHIP_SECOND_PARENT_SHA: &str = "fedcba9876543210fedcba9876543210fedcba98";
+const CHIP_THIRD_PARENT_SHA: &str = "00112233445566778899aabbccddeeff00112233";
+
+#[gpui::test]
+fn commit_card_octopus_merge_shows_every_parent_in_order(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = commit_card_fixture_with_parents(
+        cx,
+        &[
+            CHIP_PARENT_SHA,
+            CHIP_SECOND_PARENT_SHA,
+            CHIP_THIRD_PARENT_SHA,
+        ],
+    );
+    let chips = [
+        "commit_card_parent",
+        "commit_card_parent_2",
+        "commit_card_parent_3",
+    ]
+    .map(|chip| cx.debug_bounds(chip).expect(chip));
+    for pair in chips.windows(2) {
+        let (earlier, later) = (pair[0], pair[1]);
+        assert!(
+            later.left() >= earlier.right() || later.top() >= earlier.bottom(),
+            "parents must follow Git's order: {earlier:?} then {later:?}"
+        );
+    }
+    assert!(cx.debug_bounds("commit_card_parent_4").is_none());
+
+    for (chip, tooltip) in [
+        ("commit_card_parent", "Go to parent commit"),
+        ("commit_card_parent_2", "Go to parent 2"),
+        ("commit_card_parent_3", "Go to parent 3"),
+    ] {
+        let bounds = cx.debug_bounds(chip).expect(chip);
+        cx.simulate_mouse_move(bounds.center(), None, gpui::Modifiers::default());
+        crate::view::test_support::wait_for_native_tooltip(cx);
+        assert_eq!(
+            crate::view::test_support::tooltip_text(cx, &view).map(|text| text.to_string()),
+            Some(tooltip.to_string()),
+            "{chip}"
+        );
+    }
+}
+
+#[gpui::test]
+fn commit_card_second_parent_click_reveals_that_parent(cx: &mut gpui::TestAppContext) {
+    let (view, cx) =
+        commit_card_fixture_with_parents(cx, &[CHIP_PARENT_SHA, CHIP_SECOND_PARENT_SHA]);
+    let repo_id = gitcomet_state::model::RepoId(41);
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            let mut state = (*this.state).clone();
+            let repo = state
+                .repos
+                .iter_mut()
+                .find(|repo| repo.id == repo_id)
+                .expect("fixture repo");
+            let commit = |sha: &str| gitcomet_core::domain::Commit {
+                id: gitcomet_core::domain::CommitId(sha.into()),
+                parent_ids: gitcomet_core::domain::CommitParentIds::new(),
+                summary: sha.into(),
+                author: "Alice".into(),
+                time: std::time::SystemTime::UNIX_EPOCH,
+            };
+            repo.history_state.log = Loadable::Ready(Arc::new(gitcomet_core::domain::LogPage {
+                commits: [CHIP_COMMIT_SHA, CHIP_PARENT_SHA, CHIP_SECOND_PARENT_SHA]
+                    .map(commit)
+                    .into(),
+                next_cursor: None,
+            }));
+            repo.history_state.log_rev += 1;
+            let state = Arc::new(state);
+            this.store.replace_snapshot_for_test(Arc::clone(&state));
+            push_test_state(this, state, cx);
+        });
+    });
+    draw_and_drain_test_window(cx);
+
+    let bounds = cx
+        .debug_bounds("commit_card_parent_2")
+        .expect("expected the second parent chip");
+    simulate_counted_click(cx, bounds.center(), 1);
+    cx.run_until_parked();
+    wait_for_store_selected_commit(cx, &view, repo_id, CHIP_SECOND_PARENT_SHA);
+}
+
+#[gpui::test]
+fn commit_card_single_parent_commit_has_one_parent_chip(cx: &mut gpui::TestAppContext) {
+    let (_view, cx) = commit_card_chip_fixture(cx);
+    assert!(cx.debug_bounds("commit_card_parent").is_some());
+    assert!(cx.debug_bounds("commit_card_parent_2").is_none());
+}
 
 #[gpui::test]
 fn commit_card_sha_click_copies_the_full_sha_and_says_so(cx: &mut gpui::TestAppContext) {
@@ -1197,10 +1302,12 @@ fn commit_card_sha_click_copies_the_full_sha_and_says_so(cx: &mut gpui::TestAppC
 
 #[gpui::test]
 fn commit_card_chevrons_open_the_commit_menu_for_their_sha(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = commit_card_chip_fixture(cx);
+    let (view, cx) =
+        commit_card_fixture_with_parents(cx, &[CHIP_PARENT_SHA, CHIP_SECOND_PARENT_SHA]);
     for (menu, sha) in [
         ("commit_card_sha_menu", CHIP_COMMIT_SHA),
         ("commit_card_parent_menu", CHIP_PARENT_SHA),
+        ("commit_card_parent_menu_2", CHIP_SECOND_PARENT_SHA),
     ] {
         let bounds = cx.debug_bounds(menu).expect(menu);
         simulate_counted_click(cx, bounds.center(), 1);

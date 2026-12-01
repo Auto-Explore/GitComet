@@ -19,6 +19,7 @@ pub(in crate::view) enum PreferenceChange {
     DateTimeFormat(DateTimeFormat),
     Timezone(Timezone),
     ShowTimezone(bool),
+    ShowRepoTabCloseButton(bool),
     ChangeTrackingView(ChangeTrackingView),
     FileListLayout(FileListLayout),
     FileListSort(crate::view::rows::CommitFileSort),
@@ -58,8 +59,10 @@ pub(in crate::view) enum PreferenceChange {
     LargeFileSettings(gitcomet_state::model::LargeFileSettings),
     HiddenRefSettings(gitcomet_state::model::HiddenRefSettings),
     RemotePrune(bool),
+    PullFetchScope(gitcomet_core::services::PullFetchScope),
     AutoFetch(gitcomet_state::model::AutoFetchSettings),
     MaintenanceRecommendations(bool),
+    GitActivityAutoOpen(gitcomet_state::model::GitActivityAutoOpen),
     ResetHistoryColumnWidths,
     /// A new Git executable was probed; the window's signing probe restarts.
     GitRuntime(gitcomet_core::process::GitRuntimeState),

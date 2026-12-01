@@ -756,6 +756,8 @@ fn appearance_page_owns_themes_fonts_scale_and_density_in_search() {
         "ligatures",
         "ui scale",
         "window controls",
+        "close button",
+        "tabs",
     ] {
         assert!(
             SettingsCategory::Appearance.matches_query(query),

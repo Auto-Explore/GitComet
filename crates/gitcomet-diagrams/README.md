@@ -12,6 +12,9 @@ XY chart and ZenUML. This is the native renderer's language subset, not complete
 mermaid.js compatibility. Unsupported configuration settings appear as preview
 diagnostics. Supported init directives and YAML `config` frontmatter are applied
 before layout. Malformed input shows an error and its source.
+HTML labels are shown as plain text: `<br>`, paragraphs, `div`s and list items
+become lines, entities such as `&nbsp;` are decoded, and bold, italic and
+alignment are not drawn yet.
 
 Rendering uses bundled IBM Plex Sans, Lilex, Fira Code and Noto Emoji fonts.
 It never scans system fonts or launches another renderer. Missing font families
@@ -49,7 +52,7 @@ cargo clippy -p gitcomet-diagrams -p gitcomet-fonts --all-targets --locked --off
 python3 scripts/ci/boundaries.py
 ```
 
-The corpus has 94 source fixtures covering all families, plus parameterized
+The corpus has 95 source fixtures covering all families, plus parameterized
 aliases, bounded generated graphs, source/configuration errors and UI/cache
 regressions. Checks include labels, finite geometry, visible pixels,
 deterministic SVG, natural dimensions, tile seams, cache budgets, concurrent
