@@ -28,7 +28,15 @@ impl DetailsPaneView {
     /// one view that shows loaded history rows.
     pub(in crate::view) fn shows_comparison(repo: &RepoState) -> bool {
         repo.history_state.range_selection.is_some()
-            || repo.history_state.multi_selection.is_multi()
+            || repo.history_state.multi_selection.row_count() > 1
+    }
+
+    fn working_tree_card_rows(repo: &RepoState) -> usize {
+        usize::from(repo.history_state.multi_selection.working_tree.is_some())
+    }
+
+    fn comparison_card_count(repo: &RepoState) -> usize {
+        Self::working_tree_card_rows(repo) + Self::comparison_count(repo)
     }
 
     /// Selected IDs in displayed history order, independent of the bounded
@@ -378,16 +386,77 @@ impl DetailsPaneView {
             return Vec::new();
         };
         let ordered = &order.ids;
-        let start = range.start.min(ordered.len());
-        let end = range.end.min(ordered.len());
+        let lead = Self::working_tree_card_rows(repo);
+        let start = range.start.saturating_sub(lead).min(ordered.len());
+        let end = range.end.saturating_sub(lead).min(ordered.len());
         let cards = this.comparison_cards(repo, &ordered[start..end], start);
-        let last_ix = ordered.len().saturating_sub(1);
+        let last_ix = (ordered.len() + lead).saturating_sub(1);
         let now = std::time::SystemTime::now();
         let theme = AppTheme::current(cx);
         range
-            .filter_map(|ix| cards.get(ix - start).map(|card| (ix, card)))
-            .map(|(ix, card)| this.commit_card_element(ix, card, now, ix != last_ix, theme))
+            .filter_map(|ix| {
+                let show_border = ix != last_ix;
+                if ix < lead {
+                    return Some(this.working_tree_card_element(show_border, theme));
+                }
+                let card = cards.get(ix - lead - start)?;
+                Some(this.commit_card_element(ix, card, now, show_border, theme))
+            })
             .collect()
+    }
+
+    fn working_tree_card_element(&self, show_border: bool, theme: AppTheme) -> AnyElement {
+        let ui_scale = self.ui_scale();
+        let scaled_px = crate::ui_scale::scaler(self.ui_scale_percent);
+        let icon_size = ui_scale.px(components::AVATAR_DIAMETER_PX);
+        div()
+            .id("comparison_working_tree_card")
+            .debug_selector(|| "comparison_working_tree_card".to_string())
+            .h(scaled_px(MULTI_COMMIT_ROW_HEIGHT_PX))
+            .w_full()
+            .flex()
+            .items_center()
+            .gap(scaled_px(8.0))
+            .px(scaled_px(8.0))
+            .when(show_border, |row| {
+                row.border_b_1().border_color(theme.colors.stroke.default)
+            })
+            .child(
+                div()
+                    .flex_none()
+                    .w(icon_size)
+                    .h(icon_size)
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .child(svg_icon(
+                        "icons/pencil.svg",
+                        theme.colors.status.warning.foreground,
+                        icon_size * 0.75,
+                    )),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .gap(scaled_px(2.0))
+                    .child(
+                        div()
+                            .text_size(theme.ui_text(14.0))
+                            .line_clamp(1)
+                            .child("Uncommitted changes"),
+                    )
+                    .child(
+                        div()
+                            .text_size(theme.ui_text(12.0))
+                            .text_color(theme.colors.foreground.secondary)
+                            .line_clamp(1)
+                            .child("Working tree"),
+                    ),
+            )
+            .into_any_element()
     }
 
     /// The scrolling column of commit preview cards, shared by the plain
@@ -420,6 +489,9 @@ impl DetailsPaneView {
     ) -> AnyElement {
         let theme = AppTheme::current(cx);
         let ui_scale = self.ui_scale();
+        let working_tree = self
+            .active_repo()
+            .is_some_and(|repo| Self::working_tree_card_rows(repo) > 0);
 
         let header = components::content_header_bar(theme, ui_scale)
             .justify_between()
@@ -430,7 +502,7 @@ impl DetailsPaneView {
                     .text_size(theme.ui_text(14.0))
                     .font_weight(FontWeight::BOLD)
                     .line_clamp(1)
-                    .child(SharedString::from(format!("{count} commits selected"))),
+                    .child(selection_title(count, working_tree)),
             )
             .child(
                 components::Button::new("commit_details_close", "")
@@ -446,14 +518,14 @@ impl DetailsPaneView {
                     .gitcomet_tooltip(theme, "Close commit details".into()),
             );
 
-        // Shown when the selection has no comparison: three or more commits
+        // Shown when the selection has no comparison: three or more rows
         // with a gap, commits not in the loaded log, or a selection an
         // external rewrite shrank.
         let no_diff_hint = div()
             .debug_selector(|| "multi_commit_no_merged_diff".to_string())
             .text_size(theme.ui_text(14.0))
             .text_color(theme.colors.foreground.secondary)
-            .child("Select two commits to compare them, or consecutive commits to see their combined changes.");
+            .child("Select two rows to compare them, or consecutive rows to see their combined changes.");
         let body = self.commit_cards_list(repo_id, count, cx);
 
         div()
@@ -502,23 +574,24 @@ impl DetailsPaneView {
             Loaded(usize),
         }
 
-        let (card_count, range, files_state) = {
+        let (card_count, working_tree, range, files_state) = {
             let Some(repo) = self.active_repo() else {
                 return div().into_any_element();
             };
             let Some(range) = repo.history_state.range_selection.clone() else {
                 return div().into_any_element();
             };
-            let card_count = Self::comparison_count(repo);
+            let card_count = Self::comparison_card_count(repo);
+            let working_tree = Self::working_tree_card_rows(repo) > 0;
             let files_state = match &repo.history_state.range_files {
                 Loadable::Ready(files) => RangeFilesState::Loaded(files.len()),
                 Loadable::Error(e) => RangeFilesState::Failed(e.clone()),
                 Loadable::Loading | Loadable::NotLoaded => RangeFilesState::Loading,
             };
-            (card_count, range, files_state)
+            (card_count, working_tree, range, files_state)
         };
 
-        let (header_title, subheader) = comparison_titles(&range, card_count);
+        let (header_title, subheader) = comparison_titles(&range, card_count, working_tree);
 
         let header = components::content_header_bar(theme, ui_scale)
             .justify_between()
@@ -764,17 +837,39 @@ impl DetailsPaneView {
 
 /// The comparison view's header and subheader. Only a merged selection is a
 /// "merged diff"; a selected pair and an explicit compare name their endpoints.
-fn comparison_titles(range: &RangeSelection, card_count: usize) -> (SharedString, SharedString) {
+fn comparison_titles(
+    range: &RangeSelection,
+    card_count: usize,
+    working_tree: bool,
+) -> (SharedString, SharedString) {
     let endpoints = || format!("Viewing diff: {} → {}", range.from_label, range.to_label).into();
     match range.source {
         ComparisonSource::MergedSelection => (
-            format!("{card_count} commits selected").into(),
-            format!("Viewing merged diff of {card_count} commits").into(),
+            selection_title(card_count, working_tree),
+            merged_diff_subheader(card_count, working_tree),
         ),
-        ComparisonSource::SelectedPair => {
-            (format!("{card_count} commits selected").into(), endpoints())
-        }
+        ComparisonSource::SelectedPair => (selection_title(card_count, working_tree), endpoints()),
         ComparisonSource::Explicit => ("Comparison".into(), endpoints()),
+    }
+}
+
+fn selection_title(row_count: usize, working_tree: bool) -> SharedString {
+    if working_tree {
+        format!("{row_count} selected").into()
+    } else {
+        format!("{row_count} commits selected").into()
+    }
+}
+
+fn merged_diff_subheader(row_count: usize, working_tree: bool) -> SharedString {
+    if !working_tree {
+        return format!("Viewing merged diff of {row_count} commits").into();
+    }
+    match row_count.saturating_sub(1) {
+        1 => "Viewing merged diff of 1 commit and uncommitted changes".into(),
+        commits => {
+            format!("Viewing merged diff of {commits} commits and uncommitted changes").into()
+        }
     }
 }
 
@@ -796,21 +891,59 @@ mod tests {
 
     #[test]
     fn a_selected_pair_names_its_endpoints_not_a_merged_diff() {
-        let (title, subheader) = comparison_titles(&range(ComparisonSource::SelectedPair), 2);
+        let (title, subheader) =
+            comparison_titles(&range(ComparisonSource::SelectedPair), 2, false);
         assert_eq!(title.as_ref(), "2 commits selected");
         assert_eq!(subheader.as_ref(), "Viewing diff: aaaa → bbbb");
     }
 
     #[test]
     fn a_merged_selection_names_its_commit_count() {
-        let (title, subheader) = comparison_titles(&range(ComparisonSource::MergedSelection), 3);
+        let (title, subheader) =
+            comparison_titles(&range(ComparisonSource::MergedSelection), 3, false);
         assert_eq!(title.as_ref(), "3 commits selected");
         assert_eq!(subheader.as_ref(), "Viewing merged diff of 3 commits");
     }
 
     #[test]
+    fn a_working_tree_pair_counts_rows_and_names_the_uncommitted_changes() {
+        let pair = RangeSelection {
+            source: ComparisonSource::SelectedPair,
+            ..RangeSelection::new(
+                CommitId("aaaa".into()),
+                None,
+                "aaaa".into(),
+                "Uncommitted changes".into(),
+            )
+        };
+        let (title, subheader) = comparison_titles(&pair, 2, true);
+        assert_eq!(title.as_ref(), "2 selected");
+        assert_eq!(
+            subheader.as_ref(),
+            "Viewing diff: aaaa → Uncommitted changes"
+        );
+    }
+
+    #[test]
+    fn a_merged_diff_to_the_working_tree_counts_its_commits() {
+        let merged = range(ComparisonSource::MergedSelection);
+        let (title, subheader) = comparison_titles(&merged, 2, true);
+        assert_eq!(title.as_ref(), "2 selected");
+        assert_eq!(
+            subheader.as_ref(),
+            "Viewing merged diff of 1 commit and uncommitted changes"
+        );
+        let (title, subheader) = comparison_titles(&merged, 3, true);
+        assert_eq!(title.as_ref(), "3 selected");
+        assert_eq!(
+            subheader.as_ref(),
+            "Viewing merged diff of 2 commits and uncommitted changes"
+        );
+    }
+
+    #[test]
     fn an_explicit_comparison_names_its_endpoints() {
-        let (title, subheader) = comparison_titles(&range(ComparisonSource::Explicit), 2);
+        let (title, subheader) = comparison_titles(&range(ComparisonSource::Explicit), 2, false);
         assert_eq!(title.as_ref(), "Comparison");
         assert_eq!(subheader.as_ref(), "Viewing diff: aaaa → bbbb");
     }

@@ -400,5 +400,6 @@ pub(super) mod refresh;
 mod reveal;
 mod row_tooltips;
 mod selection;
+mod working_tree_pairs;
 mod worktree_anchors;
 mod worktree_chips;

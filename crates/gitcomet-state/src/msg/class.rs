@@ -246,6 +246,7 @@ fn msg_class(message: &Msg) -> MsgClass {
         Msg::LoadMoreHistory { .. } => GIT,
         Msg::SelectCommit { repo_id, .. } => GIT.navigates(*repo_id, Step),
         Msg::SelectCommitMulti { repo_id, .. } => PLAIN.navigates(*repo_id, Request),
+        Msg::ToggleHistoryWorkingTree { repo_id, .. } => PLAIN.navigates(*repo_id, Request),
         Msg::ClearCommitSelection { .. } => PLAIN,
         Msg::CompareCommitRange { repo_id, .. } => GIT.navigates(*repo_id, Step),
         Msg::CompareWithWorkingTree { repo_id, .. } => GIT.navigates(*repo_id, Step),
