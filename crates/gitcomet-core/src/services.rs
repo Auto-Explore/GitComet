@@ -1766,7 +1766,7 @@ pub trait GitRepository: Send + Sync {
             "fetch configuration signatures are not implemented for this backend",
         )))
     }
-    fn pull(&self, mode: PullMode) -> Result<CommandOutput>;
+    fn pull(&self, mode: PullMode, scope: PullFetchScope) -> Result<CommandOutput>;
     fn push_with_output(&self) -> Result<CommandOutput>;
 
     fn push_with_tags(&self, _request: &crate::tag_push::TagPushRequest) -> Result<CommandOutput> {
@@ -2286,6 +2286,13 @@ impl MergeFastForward {
             Self::Never => "--no-ff",
         }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum PullFetchScope {
+    #[default]
+    UpstreamBranch,
+    AllBranches,
 }
 
 /// Filesystem kind supplied to a worktree ignore matcher.

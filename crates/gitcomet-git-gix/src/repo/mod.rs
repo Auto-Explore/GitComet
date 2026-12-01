@@ -13,10 +13,10 @@ use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
     BlameLine, CancellationToken, CheckoutRemoteBranchMode, CommandOutput, CommitOperationOutcome,
     ConflictFileStages, ConflictSide, ForcePushLease, GitHooks, GitRepository,
-    InteractiveRebaseEntry, MergeFastForward, MergetoolResult, PullMode, RemoteUrlKind, ResetMode,
-    Result, RewordCommitOutcome, SafePushAfterCommitContext, SafePushAfterCommitDecision,
-    SafePushAfterCommitTarget, SequencerState, SubmoduleTrustDecision, SubmoduleTrustTarget,
-    WorktreeCheckout,
+    InteractiveRebaseEntry, MergeFastForward, MergetoolResult, PullFetchScope, PullMode,
+    RemoteUrlKind, ResetMode, Result, RewordCommitOutcome, SafePushAfterCommitContext,
+    SafePushAfterCommitDecision, SafePushAfterCommitTarget, SequencerState, SubmoduleTrustDecision,
+    SubmoduleTrustTarget, WorktreeCheckout,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -1602,10 +1602,10 @@ impl GitRepository for GixRepo {
         self.fetch_refspecs_with_output_impl(remote, refspecs)
     }
 
-    fn pull(&self, mode: PullMode) -> Result<CommandOutput> {
+    fn pull(&self, mode: PullMode, scope: PullFetchScope) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.pull_with_output_impl(mode)
+        self.pull_with_output_impl(mode, scope)
     }
 
     fn push_with_tags(

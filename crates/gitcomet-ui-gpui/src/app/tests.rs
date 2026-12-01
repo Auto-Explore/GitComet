@@ -683,7 +683,6 @@ fn pr530_browser_request_handler_closes_its_receiver_on_shutdown(cx: &mut gpui::
     );
 }
 
-#[cfg(not(target_os = "macos"))]
 #[gpui::test]
 fn pr530_closing_last_main_window_with_settings_keeps_workspace_restorable(
     cx: &mut gpui::TestAppContext,
@@ -713,6 +712,76 @@ fn pr530_closing_last_main_window_with_settings_keeps_workspace_restorable(
             "Settings must not turn last-main-window close into workspace removal"
         );
     });
+}
+
+#[cfg(target_os = "macos")]
+fn close_last_main_window_on_macos(cx: &mut gpui::TestAppContext) -> session::WorkspaceId {
+    let (main, workspace) = cx.update(|app| {
+        crate::workspaces::initialize_for_test(app, Vec::new());
+        app.set_global(GitCometBackendGlobal(Arc::new(TestBackend)));
+        let main = open_gitcomet_window(
+            app,
+            Arc::new(TestBackend),
+            &normal_empty_launch_config(None),
+        );
+        let workspace = crate::workspaces::sync_window(
+            app,
+            main.window_id(),
+            None,
+            vec![std::env::temp_dir().join("gitcomet-macos-last-main")],
+            None,
+        )
+        .unwrap();
+        mark_window_closing(app, main.window_id());
+        (main, workspace)
+    });
+    cx.update(|app| {
+        let _ = main.update(app, |_, window, _| window.remove_window());
+    });
+    cx.run_until_parked();
+    assert!(cx.update(|app| app.windows().is_empty()));
+    workspace
+}
+
+#[cfg(target_os = "macos")]
+#[gpui::test]
+fn macos_closing_last_window_keeps_its_workspace_for_launch_and_dock(
+    cx: &mut gpui::TestAppContext,
+) {
+    let workspace = close_last_main_window_on_macos(cx);
+    cx.update(|app| {
+        assert!(
+            crate::workspaces::workspace(app, workspace)
+                .unwrap()
+                .restore_on_launch,
+            "the next launch restores the workspace"
+        );
+    });
+    let reopened = crate::ui_runtime::with_override(
+        crate::ui_runtime::UiRuntime::deterministic_auto_restore(),
+        || cx.update(reopen_restorable_workspaces),
+    );
+    assert!(reopened);
+    let deadline = Instant::now() + Duration::from_secs(3);
+    loop {
+        cx.run_until_parked();
+        let owner = cx.update(|app| {
+            let windows = gitcomet_window_entries(app);
+            assert_eq!(windows.len(), 1, "the Dock reopens only that workspace");
+            let _ = windows[0].view.update(app, |view, cx| {
+                crate::view::test_support::sync_store_snapshot(view, cx);
+            });
+            gitcomet_window_entries(app)[0].workspace_id
+        });
+        if owner == Some(workspace) {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "the reopened window holds the closed workspace, got {owner:?}"
+        );
+        std::thread::sleep(Duration::from_millis(10));
+    }
 }
 
 #[gpui::test]
@@ -3121,10 +3190,9 @@ fn closing_the_active_window_saves_a_layout_change_the_debounce_has_not_written(
         .update(|app| crate::workspaces::workspace(app, id))
         .expect("a customized workspace outlives its window");
     assert_eq!(saved.layout.sidebar_width, Some(333));
-    assert_eq!(
+    assert!(
         saved.restore_on_launch,
-        !cfg!(target_os = "macos"),
-        "closing the only window quits off macOS, so only there is it restored"
+        "closing the only window keeps its workspace for the next launch"
     );
 }
 

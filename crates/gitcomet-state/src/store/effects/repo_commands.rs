@@ -8,7 +8,7 @@ use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
     CommandOutput, ConflictSide, ForcePushLease, GitBackend, GitHooks, GitRepository,
-    InteractiveRebaseEntry, MergeFastForward, PullMode, RemoteUrlKind, ResetMode,
+    InteractiveRebaseEntry, MergeFastForward, PullFetchScope, PullMode, RemoteUrlKind, ResetMode,
     SafePushAfterCommitContext, SafePushAfterCommitTarget, SubmoduleTrustTarget, WorktreeCheckout,
 };
 use std::path::{Component, Path, PathBuf};
@@ -1304,6 +1304,7 @@ fn schedule_pull(
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
     mode: PullMode,
+    scope: PullFetchScope,
     context: Option<String>,
     auth: Option<StagedGitAuth>,
 ) {
@@ -1319,7 +1320,7 @@ fn schedule_pull(
         repo_id,
         command,
         context,
-        move |repo| run_with_git_auth(auth, || repo.pull(mode)),
+        move |repo| run_with_git_auth(auth, || repo.pull(mode, scope)),
     );
 }
 
@@ -2728,6 +2729,7 @@ pub(super) fn schedule(
         RepoCommandEffect::Pull {
             repo_id,
             mode,
+            scope,
             auth,
         } => schedule_pull(
             executor,
@@ -2735,6 +2737,7 @@ pub(super) fn schedule(
             msg_tx,
             repo_id,
             mode,
+            scope,
             tracking_branch_context(thread_state, repo_id)
                 .map(|(local, upstream)| format!("{upstream} → {local}"))
                 .or_else(|| current_branch_context(thread_state, repo_id)),

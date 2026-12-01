@@ -559,8 +559,10 @@ pub(super) fn run_windowed_app(
         let reopen_backend = Arc::clone(&backend);
         application.on_reopen(move |cx: &mut App| {
             if cx.windows().is_empty() {
-                let reopen_launch = normal_empty_launch_config(None);
-                open_gitcomet_window(cx, Arc::clone(&reopen_backend), &reopen_launch);
+                if !reopen_restorable_workspaces(cx) {
+                    let reopen_launch = normal_empty_launch_config(None);
+                    open_gitcomet_window(cx, Arc::clone(&reopen_backend), &reopen_launch);
+                }
                 cx.activate(true);
             }
         });
@@ -774,6 +776,16 @@ pub(super) fn open_initial_gitcomet_windows_after_workspace_initialization(
     }
 
     run_process_startup_hooks_once(cx, startup_window.map(|window| window.window_id()));
+}
+
+/// A Dock click with no windows brings back the workspaces a launch would
+/// restore. False when it opened none.
+#[cfg(any(test, target_os = "macos"))]
+pub(super) fn reopen_restorable_workspaces(cx: &mut App) -> bool {
+    for workspace_id in crate::workspaces::restorable_closed_workspace_ids(cx) {
+        let _ = activate_or_open_workspace(cx, workspace_id);
+    }
+    !cx.windows().is_empty()
 }
 
 pub(super) fn should_quit_when_all_windows_closed(launch: &WindowLaunchConfig) -> bool {

@@ -1,6 +1,6 @@
 # Pull
 
-Pull fetches and integrates one upstream branch; Fetch All updates the configured remote refs and performs optional pruning.
+Pull integrates one upstream branch and, by default, fetches only that branch; Fetch All updates the configured remote refs and performs optional pruning.
 
 ## Branch selection
 
@@ -12,14 +12,16 @@ upstream first. After **Create new**, push the branch before pulling it. URL and
 Pull is unavailable, its tooltip and palette entry say why.
 
 Pull reads the checked-out branch's current `branch.<name>.remote` and
-`branch.<name>.merge` configuration when it starts. It passes that repository and
-full source ref explicitly to Git, so the local and upstream branch names may differ.
+`branch.<name>.merge` configuration when it starts. It passes that repository and,
+unless [fetching every branch](#fetching-every-branch) is on, the full source ref
+explicitly to Git, so the local and upstream branch names may differ.
 
 Pull into current uses its selected repository and `refs/heads/<branch>`.
 Neither action performs a preliminary Fetch All or pruning fetch. Both disable
 pruning even when Git's configuration enables it. Deleted upstreams fail without
-retargeting the branch or removing its upstream configuration. Use Fetch All to
-refresh other branches and prune stale tracking refs.
+retargeting the branch or removing its upstream configuration. Use Fetch All, or
+[fetching every branch](#fetching-every-branch), to refresh other branches; only
+Fetch All prunes stale tracking refs.
 
 Git's tag settings still apply, including `remote.<name>.tagOpt=--no-tags` or
 `--tags`. An explicit tag setting can transfer additional data. Pull does not
@@ -32,6 +34,14 @@ The selected merge, rebase, or fast-forward strategy is preserved. Adjusted
 git-annex branches retain their configured git-annex routing; see
 [Git Annex](git-annex.md).
 
+## Fetching every branch
+
+**Pull fetches every branch of the remote** in Settings › Remotes is off by
+default. When it is on, every Pull mode passes only the upstream's remote to Git,
+not the source ref. Git then fetches every ref the remote's fetch refspecs map,
+as `git pull` does, and still integrates only `branch.<name>.merge`. Pull into
+current always fetches only the selected branch.
+
 ## Progress and cancellation
 
 Pull shows a progress card immediately, including its repository and branch
@@ -39,7 +49,7 @@ context, elapsed time, the last progress phase Git reported, and the latest outp
 line. Percentages describe individual Git phases, not the whole Pull. Silent work
 shows a spinner without an estimated percentage.
 
-**Details** opens the current operation in **Git activity**, where the command
+**Details** opens the current operation in [Git activity](git-activity.md), where the command
 wraps for reading and can be copied. The displayed command includes the actual
 Git arguments with URL credentials masked; authentication environment variables
 are excluded. Captured output and the completed operation remain available from

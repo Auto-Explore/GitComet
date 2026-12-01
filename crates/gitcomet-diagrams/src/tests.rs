@@ -537,3 +537,58 @@ fn a_renderer_panic_is_a_render_error_without_a_crash_report() {
     );
     assert_eq!(uncontained, 0);
 }
+fn svg_text_lines(svg: &[u8]) -> Vec<String> {
+    let doc = roxmltree::Document::parse(std::str::from_utf8(svg).unwrap()).unwrap();
+    doc.descendants()
+        .filter(|node| node.has_tag_name("tspan") || node.has_tag_name("text"))
+        .filter_map(|node| node.text())
+        .map(str::to_owned)
+        .collect()
+}
+#[test]
+fn html_labels_render_as_text_lines_without_markup() {
+    let svg = assert_render(&fixture("flowchart/html_labels.mmd"), "createOrg:");
+    let lines = svg_text_lines(&svg);
+    for expected in [
+        "createOrg:",
+        "\u{a0}\u{a0}• sync",
+        "\u{a0}\u{a0}• lookup",
+        "out",
+        "calls & waits",
+        "plain label",
+        "• one",
+        "• two",
+        "List<T> \"quoted\"",
+    ] {
+        assert!(
+            lines.iter().any(|line| line == expected),
+            "missing {expected:?} in {lines:?}"
+        );
+    }
+    for line in &lines {
+        assert!(
+            !line.contains("<b>") && !line.contains("div") && !line.contains("nbsp"),
+            "markup leaked into {line:?}"
+        );
+    }
+}
+#[test]
+fn angle_brackets_that_are_not_html_stay_literal() {
+    let svg = assert_render(
+        "classDiagram\nclass Shape <<interface>>\nShape : +area() float\n",
+        "interface",
+    );
+    let text = svg_text_lines(&svg).concat();
+    assert!(
+        text.contains("<<interface>>") || text.contains("«interface»"),
+        "{text}"
+    );
+    let svg = assert_render("flowchart LR\n  a[\"a < b, Vec<T>\"] --> b", "Vec");
+    assert!(
+        svg_text_lines(&svg)
+            .iter()
+            .any(|line| line == "a < b, Vec<T>"),
+        "{:?}",
+        svg_text_lines(&svg)
+    );
+}

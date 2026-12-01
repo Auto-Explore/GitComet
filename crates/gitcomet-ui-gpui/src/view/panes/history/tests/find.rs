@@ -1503,6 +1503,7 @@ impl GitRepository for IndexedFindRepo {
     fn pull(
         &self,
         _mode: gitcomet_core::services::PullMode,
+        _scope: gitcomet_core::services::PullFetchScope,
     ) -> Result<gitcomet_core::services::CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "not needed by the history find tests",

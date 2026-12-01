@@ -1,4 +1,5 @@
 use crate::config::LayoutConfig;
+use crate::label_markup::is_collapsible_space;
 use crate::text_metrics;
 use crate::theme::Theme;
 use crate::unicode_width::{Cluster, consume_cluster, is_cjk_wide_char};
@@ -152,12 +153,10 @@ pub(super) fn char_width_factor(ch: char) -> f32 {
 
 pub(super) fn split_lines(text: &str) -> Vec<String> {
     let mut lines = Vec::new();
-    let mut current = normalize_display_math(text)
-        .replace("<br/>", "\n")
-        .replace("<br>", "\n");
-    current = current.replace("\\n", "\n");
+    let math = normalize_display_math(text);
+    let current = crate::label_markup::decode(&math).replace("\\n", "\n");
     for line in current.split('\n') {
-        lines.push(line.trim().to_string());
+        lines.push(line.trim_matches(is_collapsible_space).to_string());
     }
     lines
 }
@@ -392,7 +391,10 @@ pub(super) fn wrap_line(
 
     let mut lines = Vec::new();
     let mut current = String::new();
-    for word in line.split_whitespace() {
+    for word in line
+        .split(is_collapsible_space)
+        .filter(|word| !word.is_empty())
+    {
         let candidate = if current.is_empty() {
             word.to_string()
         } else {

@@ -15,7 +15,9 @@ fn pull_emits_its_safe_command_before_output_and_keeps_it_on_failure() {
     let _scope = git_operation::attach(&context);
     let opened = GixBackend.open(&work).unwrap();
 
-    let output = opened.pull(PullMode::Rebase).unwrap();
+    let output = opened
+        .pull(PullMode::Rebase, PullFetchScope::UpstreamBranch)
+        .unwrap();
     {
         let events = events.lock().unwrap();
         assert!(
@@ -34,7 +36,9 @@ fn pull_emits_its_safe_command_before_output_and_keeps_it_on_failure() {
     }
     events.lock().unwrap().clear();
     run_git(&remote, &["update-ref", "-d", "refs/heads/main"]);
-    let error = opened.pull(PullMode::Rebase).unwrap_err();
+    let error = opened
+        .pull(PullMode::Rebase, PullFetchScope::UpstreamBranch)
+        .unwrap_err();
     let events = events.lock().unwrap();
     let Some(GitOperationEvent::CommandInvocation { command }) = events.first() else {
         panic!("failed Pull must expose its command before output");
@@ -76,7 +80,9 @@ fn pull_fetches_only_the_configured_upstream_without_pruning() {
     run_git(&work, &["update-ref", "refs/remotes/origin/stale", "HEAD"]);
 
     let opened = GixBackend.open(&work).unwrap();
-    opened.pull(PullMode::Rebase).unwrap();
+    opened
+        .pull(PullMode::Rebase, PullFetchScope::UpstreamBranch)
+        .unwrap();
 
     assert_eq!(run_git_capture(&work, &["rev-parse", "HEAD"]), upstream);
     assert!(!ref_exists(&work, "refs/remotes/origin/unrelated"));
@@ -84,6 +90,84 @@ fn pull_fetches_only_the_configured_upstream_without_pruning() {
     assert!(ref_exists(&work, "refs/remotes/origin/stale"));
     let fetched = fs::read_to_string(work.join(".git/FETCH_HEAD")).unwrap();
     assert_eq!(fetched.lines().count(), 1, "{fetched}");
+}
+
+#[test]
+fn pull_of_all_branches_updates_every_tracking_branch_but_integrates_only_the_upstream() {
+    for (mode, mode_flag) in [(PullMode::Default, "--ff"), (PullMode::Rebase, "--rebase")] {
+        let _guard = remote_management_test_lock();
+        let dir = tempfile::tempdir().unwrap();
+        let (remote, work) = init_work_repo_with_remote(dir.path(), "origin");
+        let writer = dir.path().join("writer");
+        run_git(
+            dir.path(),
+            &["clone", "-q", &git_remote_url(&remote), "writer"],
+        );
+        configure_repo_with_user(&writer);
+        run_git(&writer, &["checkout", "-q", "-b", "unrelated"]);
+        fs::write(writer.join("unrelated.txt"), "unrelated object\n").unwrap();
+        run_git(&writer, &["add", "unrelated.txt"]);
+        run_git(&writer, &["commit", "-q", "-m", "unrelated"]);
+        run_git(&writer, &["push", "-q", "origin", "unrelated"]);
+        let unrelated = run_git_capture(&writer, &["rev-parse", "HEAD"]);
+        run_git(&writer, &["checkout", "-q", "main"]);
+        fs::write(writer.join("upstream.txt"), "upstream update\n").unwrap();
+        run_git(&writer, &["add", "upstream.txt"]);
+        run_git(&writer, &["commit", "-q", "-m", "upstream"]);
+        run_git(&writer, &["push", "-q", "origin", "main"]);
+        let upstream = run_git_capture(&writer, &["rev-parse", "HEAD"]);
+        run_git(&work, &["config", "fetch.prune", "true"]);
+        run_git(&work, &["config", "fetch.all", "true"]);
+        run_git(
+            &work,
+            &["remote", "add", "unavailable", "/missing-pull-remote.git"],
+        );
+        run_git(&work, &["update-ref", "refs/remotes/origin/stale", "HEAD"]);
+
+        let output = GixBackend
+            .open(&work)
+            .unwrap()
+            .pull(mode, PullFetchScope::AllBranches)
+            .unwrap();
+
+        let expected_tail = format!("pull --progress {mode_flag} --no-prune -- origin");
+        assert!(
+            output.command.ends_with(&expected_tail),
+            "{mode:?}: {}",
+            output.command
+        );
+        assert_eq!(run_git_capture(&work, &["rev-parse", "HEAD"]), upstream);
+        assert_eq!(
+            run_git_capture(&work, &["rev-parse", "refs/remotes/origin/unrelated"]),
+            unrelated
+        );
+        assert!(ref_exists(&work, "refs/remotes/origin/stale"));
+    }
+}
+
+#[test]
+fn pull_of_all_branches_from_a_repository_url_still_names_its_source_ref() {
+    let _guard = remote_management_test_lock();
+    let dir = tempfile::tempdir().unwrap();
+    let (remote, work) = init_work_repo_with_remote(dir.path(), "origin");
+    let expected = advance_main(dir.path(), &remote);
+    run_git(
+        &work,
+        &["config", "branch.main.remote", &git_remote_url(&remote)],
+    );
+
+    let output = GixBackend
+        .open(&work)
+        .unwrap()
+        .pull(PullMode::FastForwardOnly, PullFetchScope::AllBranches)
+        .unwrap();
+
+    assert!(
+        output.command.ends_with(" refs/heads/main"),
+        "{}",
+        output.command
+    );
+    assert_eq!(run_git_capture(&work, &["rev-parse", "HEAD"]), expected);
 }
 
 fn advance_main(root: &Path, remote: &Path) -> String {
@@ -126,7 +210,9 @@ fn configured_pull_uses_fresh_config_without_requiring_a_tracking_ref() {
         }
         run_git(&work, &["update-ref", "-d", "refs/remotes/upstream/main"]);
 
-        let output = opened.pull(PullMode::FastForwardOnly).unwrap();
+        let output = opened
+            .pull(PullMode::FastForwardOnly, PullFetchScope::UpstreamBranch)
+            .unwrap();
 
         assert_eq!(run_git_capture(&work, &["rev-parse", "HEAD"]), expected);
         assert!(output.command.ends_with("-- upstream refs/heads/main"));
@@ -168,7 +254,7 @@ fn pull_accepts_a_repository_url_as_the_configured_remote() {
     GixBackend
         .open(&work)
         .unwrap()
-        .pull(PullMode::FastForwardOnly)
+        .pull(PullMode::FastForwardOnly, PullFetchScope::UpstreamBranch)
         .unwrap();
 
     assert_eq!(run_git_capture(&work, &["rev-parse", "HEAD"]), expected);
@@ -201,7 +287,7 @@ fn pull_rejects_incomplete_or_multiple_upstreams_before_fetching() {
         let error = GixBackend
             .open(&work)
             .unwrap()
-            .pull(PullMode::Rebase)
+            .pull(PullMode::Rebase, PullFetchScope::UpstreamBranch)
             .unwrap_err();
 
         assert!(matches!(error.kind(), ErrorKind::Unsupported(_)), "{error}");
@@ -234,7 +320,7 @@ fn automatic_upstream_uses_its_unique_mapping_and_git_rebase_configuration() {
     GixBackend
         .open(&work)
         .unwrap()
-        .pull(PullMode::FastForwardOnly)
+        .pull(PullMode::FastForwardOnly, PullFetchScope::UpstreamBranch)
         .unwrap();
 
     assert_eq!(run_git_capture(&work, &["rev-parse", "HEAD"]), expected);
@@ -273,7 +359,7 @@ fn automatic_upstream_rejects_missing_or_ambiguous_tracking_mappings_before_fetc
         let error = GixBackend
             .open(&work)
             .unwrap()
-            .pull(PullMode::Merge)
+            .pull(PullMode::Merge, PullFetchScope::UpstreamBranch)
             .unwrap_err();
         assert!(matches!(error.kind(), ErrorKind::Unsupported(_)), "{error}");
         assert_eq!(
@@ -299,7 +385,7 @@ fn pull_honors_explicit_tag_options_without_pruning_tags() {
         GixBackend
             .open(&work)
             .unwrap()
-            .pull(PullMode::Rebase)
+            .pull(PullMode::Rebase, PullFetchScope::UpstreamBranch)
             .unwrap();
         assert_eq!(run_git_capture(&work, &["rev-parse", "HEAD"]), expected);
         assert_eq!(
@@ -373,7 +459,7 @@ fn automatic_upstream_rejects_a_destination_shared_by_other_sources_before_fetch
         let error = GixBackend
             .open(&work)
             .unwrap()
-            .pull(PullMode::FastForwardOnly)
+            .pull(PullMode::FastForwardOnly, PullFetchScope::UpstreamBranch)
             .unwrap_err();
 
         assert!(matches!(error.kind(), ErrorKind::Unsupported(_)), "{error}");

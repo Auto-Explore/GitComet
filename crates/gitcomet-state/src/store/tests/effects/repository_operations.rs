@@ -931,7 +931,11 @@ fn save_worktree_file_effect_writes_and_can_stage() {
         fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
-        fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+        fn pull(
+            &self,
+            _mode: PullMode,
+            _scope: gitcomet_core::services::PullFetchScope,
+        ) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
         fn push_with_output(&self) -> Result<CommandOutput> {
@@ -1191,7 +1195,11 @@ fn append_gitignore_patterns_effect_creates_appends_and_dedupes() {
         fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
-        fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+        fn pull(
+            &self,
+            _mode: PullMode,
+            _scope: gitcomet_core::services::PullFetchScope,
+        ) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
         fn push_with_output(&self) -> Result<CommandOutput> {
@@ -1415,7 +1423,11 @@ fn checkout_conflict_base_effect_calls_repo_and_emits_finished() {
         fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
-        fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+        fn pull(
+            &self,
+            _mode: PullMode,
+            _scope: gitcomet_core::services::PullFetchScope,
+        ) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
         fn push_with_output(&self) -> Result<CommandOutput> {
@@ -1604,7 +1616,11 @@ fn accept_conflict_deletion_effect_calls_repo_and_emits_finished() {
         fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
-        fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+        fn pull(
+            &self,
+            _mode: PullMode,
+            _scope: gitcomet_core::services::PullFetchScope,
+        ) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
         fn push_with_output(&self) -> Result<CommandOutput> {
@@ -1799,7 +1815,11 @@ fn load_stashes_effect_truncates_results_to_limit() {
         fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
-        fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+        fn pull(
+            &self,
+            _mode: PullMode,
+            _scope: gitcomet_core::services::PullFetchScope,
+        ) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
         fn push_with_output(&self) -> Result<CommandOutput> {
@@ -1989,7 +2009,11 @@ fn stash_effect_requests_stash_reload_on_success() {
         fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
-        fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+        fn pull(
+            &self,
+            _mode: PullMode,
+            _scope: gitcomet_core::services::PullFetchScope,
+        ) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
         fn push_with_output(&self) -> Result<CommandOutput> {
@@ -2184,7 +2208,11 @@ fn pop_stash_effect_applies_and_drops_then_requests_stash_reload() {
         fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
-        fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+        fn pull(
+            &self,
+            _mode: PullMode,
+            _scope: gitcomet_core::services::PullFetchScope,
+        ) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
         fn push_with_output(&self) -> Result<CommandOutput> {
@@ -2378,7 +2406,11 @@ fn pop_stash_effect_propagates_apply_error_without_drop_or_reload() {
         fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
-        fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+        fn pull(
+            &self,
+            _mode: PullMode,
+            _scope: gitcomet_core::services::PullFetchScope,
+        ) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
         fn push_with_output(&self) -> Result<CommandOutput> {
@@ -2570,7 +2602,11 @@ fn drop_stash_effect_requests_stash_reload_on_success() {
         fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
-        fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+        fn pull(
+            &self,
+            _mode: PullMode,
+            _scope: gitcomet_core::services::PullFetchScope,
+        ) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
         fn push_with_output(&self) -> Result<CommandOutput> {
@@ -2760,7 +2796,11 @@ fn drop_stash_effect_requests_stash_reload_on_error() {
         fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
-        fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+        fn pull(
+            &self,
+            _mode: PullMode,
+            _scope: gitcomet_core::services::PullFetchScope,
+        ) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
         fn push_with_output(&self) -> Result<CommandOutput> {
@@ -3075,6 +3115,7 @@ fn pull_lifecycle_retains_local_branch_without_tracking_metadata() {
         Effect::RepoCommand(RepoCommandEffect::Pull {
             repo_id,
             mode: gitcomet_core::services::PullMode::Rebase,
+            scope: gitcomet_core::services::PullFetchScope::UpstreamBranch,
             auth: None,
         }),
     );
@@ -3920,7 +3961,11 @@ fn pull_releases_the_object_store_before_its_refresh() {
         fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
-        fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+        fn pull(
+            &self,
+            _mode: PullMode,
+            _scope: gitcomet_core::services::PullFetchScope,
+        ) -> Result<gitcomet_core::services::CommandOutput> {
             let result: Result<()> = {
                 self.calls.lock().unwrap().push("pull");
                 Ok(())
@@ -3966,6 +4011,7 @@ fn pull_releases_the_object_store_before_its_refresh() {
         Effect::RepoCommand(RepoCommandEffect::Pull {
             repo_id: RepoId(1),
             mode: PullMode::Default,
+            scope: gitcomet_core::services::PullFetchScope::UpstreamBranch,
             auth: None,
         }),
     );

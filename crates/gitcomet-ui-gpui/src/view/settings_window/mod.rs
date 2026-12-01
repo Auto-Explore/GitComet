@@ -393,6 +393,7 @@ enum SettingsCategory {
     LargeFiles,
     Tags,
     Maintenance,
+    GitActivity,
     GitExecutable,
     Environment,
     Links,
@@ -413,6 +414,7 @@ impl SettingsCategory {
         SettingsCategory::LargeFiles,
         SettingsCategory::Tags,
         SettingsCategory::Maintenance,
+        SettingsCategory::GitActivity,
         SettingsCategory::GitExecutable,
         SettingsCategory::Environment,
         SettingsCategory::Links,
@@ -433,6 +435,7 @@ impl SettingsCategory {
             Self::LargeFiles => "Large files",
             Self::Tags => "Tags",
             Self::Maintenance => "Maintenance",
+            Self::GitActivity => "Git activity",
             Self::GitExecutable => "Executables",
             Self::Environment => "Environment",
             Self::Links => "Links",
@@ -454,6 +457,7 @@ impl SettingsCategory {
             Self::LargeFiles => "icons/disk.svg",
             Self::Tags => "icons/tag.svg",
             Self::Maintenance => "icons/broom.svg",
+            Self::GitActivity => "icons/lightning.svg",
             Self::GitExecutable => "icons/git_branch.svg",
             Self::Environment => "icons/computer.svg",
             Self::Links => "icons/link.svg",
@@ -475,6 +479,7 @@ impl SettingsCategory {
             Self::LargeFiles => "settings_window_nav_large_files",
             Self::Tags => "settings_window_nav_tags",
             Self::Maintenance => "settings_window_nav_maintenance",
+            Self::GitActivity => "settings_window_nav_git_activity",
             Self::GitExecutable => "settings_window_nav_git_executable",
             Self::Environment => "settings_window_nav_environment",
             Self::Links => "settings_window_nav_links",
@@ -493,7 +498,7 @@ impl SettingsCategory {
                 "appearance theme themes color colour scheme dark light automatic custom \
                  interface default ui scale zoom density compact comfortable spacious window controls \
                  title bar minimize maximize tiling typography ui font editor font ligatures \
-                 font size markdown preview"
+                 font size markdown preview repository tabs close button"
             }
             Self::Workspaces => {
                 "workspaces workspace window group rename name title bar color colour theme \
@@ -523,7 +528,7 @@ impl SettingsCategory {
             }
             Self::Remotes => {
                 "remotes remote fetch pull prune deleted branches automatically automatic fetch auto fetch background interval minutes ghost \
-                 automatically fetch tags remote tags"
+                 automatically fetch tags remote tags every branch all branches"
             }
             Self::LargeFiles => {
                 "large files git lfs git-annex annex synced branches adjusted branch pull push \
@@ -533,6 +538,10 @@ impl SettingsCategory {
             Self::Maintenance => {
                 "maintenance recommend repository gc garbage collection repack pack packs \
                  loose objects optimize optimise housekeeping"
+            }
+            Self::GitActivity => {
+                "git activity window output hooks hook lfs annex transfer progress open \
+                 automatically starts fails failure never notice"
             }
             Self::GitExecutable => {
                 "executables git executable custom path system path version gpg gnupg \
@@ -656,6 +665,7 @@ pub(crate) struct SettingsWindowView {
     date_time_format: DateTimeFormat,
     timezone: Timezone,
     show_timezone: bool,
+    show_repo_tab_close_button: bool,
     change_tracking_view: ChangeTrackingView,
     file_list_layout: FileListLayout,
     file_list_sort: crate::view::rows::CommitFileSort,
@@ -691,7 +701,9 @@ pub(crate) struct SettingsWindowView {
     history_tag_fetch_mode: GitLogTagFetchMode,
     default_history_mode: HistoryMode,
     default_tag_type: DefaultTagType,
+    git_activity_auto_open: gitcomet_state::model::GitActivityAutoOpen,
     prune_deleted_remote_branches_on_fetch: bool,
+    pull_fetch_scope: gitcomet_core::services::PullFetchScope,
     auto_fetch: AutoFetchSettings,
     auto_fetch_interval_input: Entity<components::TextInput>,
     auto_fetch_interval_error: Option<&'static str>,
@@ -1103,6 +1115,7 @@ impl SettingsWindowView {
         let date_time_format = ui_preferences.appearance.date_time_format;
         let timezone = ui_preferences.appearance.timezone;
         let show_timezone = ui_preferences.appearance.show_timezone;
+        let show_repo_tab_close_button = ui_preferences.appearance.show_repo_tab_close_button;
         let change_tracking_view = ui_preferences.change_tracking.view;
         let file_list_layout = ui_preferences.file_lists.layout;
         let file_list_sort = ui_preferences.file_lists.sort;
@@ -1136,6 +1149,7 @@ impl SettingsWindowView {
         let history_tag_fetch_mode = ui_preferences.history.tag_fetch_mode;
         let default_history_mode = ui_preferences.history.default_mode;
         let default_tag_type = ui_preferences.repository.default_tag_type;
+        let git_activity_auto_open = ui_preferences.activity.auto_open;
         let prune_deleted_remote_branches_on_fetch = ui_preferences
             .remotes
             .prune_deleted_remote_branches_on_fetch;
@@ -1516,6 +1530,7 @@ impl SettingsWindowView {
             date_time_format,
             timezone,
             show_timezone,
+            show_repo_tab_close_button,
             change_tracking_view,
             file_list_layout,
             file_list_sort,
@@ -1551,7 +1566,9 @@ impl SettingsWindowView {
             history_tag_fetch_mode,
             default_history_mode,
             default_tag_type,
+            git_activity_auto_open,
             prune_deleted_remote_branches_on_fetch,
+            pull_fetch_scope: ui_preferences.remotes.pull_fetch_scope,
             auto_fetch,
             auto_fetch_interval_input,
             auto_fetch_interval_error: None,

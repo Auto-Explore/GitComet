@@ -94,6 +94,7 @@ pub mod config;
 mod edge_geometry;
 pub mod error;
 pub mod ir;
+mod label_markup;
 pub mod layout;
 pub mod layout_dump;
 pub mod parser;

@@ -1,7 +1,9 @@
 use crate::git_cli::{git_cmd, run_checked, stdout_text};
 use gitcomet_core::error::{ErrorKind, GitFailureId};
 use gitcomet_core::remote_url::{RemoteProtocol, RemoteUrlPolicy};
-use gitcomet_core::services::{GitBackend, MergeFastForward, PullMode, RemoteUrlKind};
+use gitcomet_core::services::{
+    GitBackend, MergeFastForward, PullFetchScope, PullMode, RemoteUrlKind,
+};
 use gitcomet_core::test_support::git_fixture::{FixtureTimer, append_config, init_repository};
 use gitcomet_git_gix::GixBackend;
 use std::fs;
@@ -1396,7 +1398,7 @@ fn pull_non_output_supports_all_modes_when_upstream_exists() {
         &["update-ref", "refs/remotes/origin/deleted", &stale_target],
     );
     opened_b
-        .pull(PullMode::Default)
+        .pull(PullMode::Default, PullFetchScope::UpstreamBranch)
         .expect("pull without pruning stale tracking refs");
     assert!(
         run_git_status(
@@ -1412,14 +1414,23 @@ fn pull_non_output_supports_all_modes_when_upstream_exists() {
         "Pull must leave stale remote-tracking refs for Fetch All"
     );
     opened_b
-        .pull(PullMode::FastForwardIfPossible)
+        .pull(
+            PullMode::FastForwardIfPossible,
+            PullFetchScope::UpstreamBranch,
+        )
         .expect("pull ff-if-possible");
-    opened_b.pull(PullMode::Merge).expect("pull merge");
     opened_b
-        .pull(PullMode::FastForwardOnly)
+        .pull(PullMode::Merge, PullFetchScope::UpstreamBranch)
+        .expect("pull merge");
+    opened_b
+        .pull(PullMode::FastForwardOnly, PullFetchScope::UpstreamBranch)
         .expect("pull ff-only");
-    opened_b.pull(PullMode::Rebase).expect("pull rebase");
-    opened_b.pull(PullMode::Default).expect("pull default");
+    opened_b
+        .pull(PullMode::Rebase, PullFetchScope::UpstreamBranch)
+        .expect("pull rebase");
+    opened_b
+        .pull(PullMode::Default, PullFetchScope::UpstreamBranch)
+        .expect("pull default");
 }
 
 #[test]
@@ -1454,7 +1465,7 @@ fn failed_pull_preserves_a_deleted_upstreams_configuration_and_tracking_ref() {
     run_git(&remote_repo, &["update-ref", "-d", "refs/heads/main"]);
 
     opened
-        .pull(PullMode::Default)
+        .pull(PullMode::Default, PullFetchScope::UpstreamBranch)
         .expect_err("pull must fail after its upstream is deleted");
 
     assert!(
@@ -1507,7 +1518,7 @@ fn failed_pull_preserves_an_upstream_whose_tracking_ref_was_already_missing() {
     let backend = GixBackend;
     let opened = backend.open(&work_repo).expect("open work repo");
     let error = opened
-        .pull(PullMode::Default)
+        .pull(PullMode::Default, PullFetchScope::UpstreamBranch)
         .expect_err("an unavailable remote must fail the pull");
 
     assert!(
@@ -1598,7 +1609,11 @@ fn pull_without_remotes_on_local_branch_returns_error() {
 
     let backend = GixBackend;
     let opened = backend.open(repo).expect("open repository");
-    assert!(opened.pull(PullMode::Default).is_err());
+    assert!(
+        opened
+            .pull(PullMode::Default, PullFetchScope::UpstreamBranch)
+            .is_err()
+    );
 }
 
 #[test]
@@ -1618,7 +1633,11 @@ fn pull_on_detached_head_returns_error() {
 
     let backend = GixBackend;
     let opened = backend.open(repo).expect("open repository");
-    assert!(opened.pull(PullMode::Default).is_err());
+    assert!(
+        opened
+            .pull(PullMode::Default, PullFetchScope::UpstreamBranch)
+            .is_err()
+    );
 }
 
 #[test]
@@ -1720,7 +1739,7 @@ fn pull_rebase_stopped_at_conflicts_says_so() {
     let backend = GixBackend;
     let opened = backend.open(repo).expect("open repository");
     let error = opened
-        .pull(PullMode::Rebase)
+        .pull(PullMode::Rebase, PullFetchScope::UpstreamBranch)
         .expect_err("conflicting rebase pull");
 
     let detail = stopped_at_conflicts_detail(&error);
@@ -1767,7 +1786,9 @@ fn pull_stopped_at_conflicts_keeps_a_local_branch_upstream() {
 
     let backend = GixBackend;
     let opened = backend.open(&clone).expect("open repository");
-    let error = opened.pull(PullMode::Merge).expect_err("conflicting pull");
+    let error = opened
+        .pull(PullMode::Merge, PullFetchScope::UpstreamBranch)
+        .expect_err("conflicting pull");
     stopped_at_conflicts_detail(&error);
     run_git(&clone, &["merge", "--abort"]);
 
@@ -2064,7 +2085,7 @@ fn pull_preserves_tags_and_tracking_refs_from_explicit_fetch_refspecs() {
     let backend = GixBackend;
     let opened = backend.open(&work_repo).expect("open work repo");
     opened
-        .pull(PullMode::Default)
+        .pull(PullMode::Default, PullFetchScope::UpstreamBranch)
         .expect("pull without pruning");
 
     assert!(
@@ -2689,7 +2710,7 @@ fn pull_refuses_to_retarget_a_deleted_upstream_at_another_branch() {
     let backend = GixBackend;
     let opened = backend.open(&work_repo).expect("open work repo");
     let err = opened
-        .pull(PullMode::Default)
+        .pull(PullMode::Default, PullFetchScope::UpstreamBranch)
         .expect_err("pull must not fall back to another remote branch");
 
     assert!(
@@ -2721,7 +2742,7 @@ fn pull_uses_one_explicit_source_and_disables_pruning() {
     let backend = GixBackend;
     let opened = backend.open(&work_repo).expect("open work repo");
     let output = opened
-        .pull(PullMode::Default)
+        .pull(PullMode::Default, PullFetchScope::UpstreamBranch)
         .expect("pull without pruning");
 
     assert!(
@@ -2786,7 +2807,7 @@ fn pull_keeps_tags_when_the_remote_name_cannot_be_a_config_key() {
     let backend = GixBackend;
     let opened = backend.open(&work_repo).expect("open work repo");
     opened
-        .pull(PullMode::Default)
+        .pull(PullMode::Default, PullFetchScope::UpstreamBranch)
         .expect("pull without pruning");
 
     assert!(

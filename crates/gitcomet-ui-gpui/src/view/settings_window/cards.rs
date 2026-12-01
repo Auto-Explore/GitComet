@@ -32,6 +32,7 @@ impl SettingsWindowView {
             SettingsCategory::LargeFiles => self.large_files_card(theme, cx),
             SettingsCategory::Tags => self.tags_card(theme, cx),
             SettingsCategory::Maintenance => self.maintenance_card(theme, cx),
+            SettingsCategory::GitActivity => self.git_activity_card(theme, cx),
             SettingsCategory::GitExecutable => self.git_executable_card(theme, cx),
             SettingsCategory::Environment => self.environment_card(theme, cx),
             SettingsCategory::Links => self.links_card(theme, cx),
@@ -1959,6 +1960,38 @@ impl SettingsWindowView {
             )
             .child(
                 self.toggle_row(
+                    "settings_window_pull_fetch_all_branches",
+                    "Pull fetches every branch of the remote",
+                    self.pull_fetch_scope == gitcomet_core::services::PullFetchScope::AllBranches,
+                    theme,
+                )
+                .border_color(no_separator)
+                .on_activate(false, controls::ControlActivation::Action, cx.listener(
+                    |this, _e: &ClickEvent, _window, cx| {
+                        let scope = match this.pull_fetch_scope {
+                            gitcomet_core::services::PullFetchScope::UpstreamBranch => {
+                                gitcomet_core::services::PullFetchScope::AllBranches
+                            }
+                            gitcomet_core::services::PullFetchScope::AllBranches => {
+                                gitcomet_core::services::PullFetchScope::UpstreamBranch
+                            }
+                        };
+                        this.set_pull_fetch_scope(scope, cx);
+                    },
+                )),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .pb_2()
+                    .text_size(theme.ui_text(12.0))
+                    .text_color(theme.colors.foreground.secondary)
+                    .child(
+                        "Off, Pull fetches only the upstream branch. On, it fetches every branch of the upstream's remote, as git pull does, and still merges or rebases only the upstream. Pull into current always fetches only its branch.",
+                    ),
+            )
+            .child(
+                self.toggle_row(
                     "settings_window_prune_deleted_remote_branches",
                     "Prune deleted remote branches during Fetch All",
                     self.prune_deleted_remote_branches_on_fetch,
@@ -1981,7 +2014,7 @@ impl SettingsWindowView {
                     .text_size(theme.ui_text(12.0))
                     .text_color(theme.colors.foreground.secondary)
                     .child(
-                        "Fetch All unlinks local branches whose fetched upstream was deleted, but preserves local branches and tags. Pull fetches only its upstream; Pull into current fetches only the selected branch. Neither prunes remote branches.",
+                        "Fetch All unlinks local branches whose fetched upstream was deleted, but preserves local branches and tags. Pull and Pull into current never prune remote branches.",
                     ),
             )
             .child(
@@ -2112,6 +2145,71 @@ impl SettingsWindowView {
                         name = crate::view::product_name()
                     )),
             )
+    }
+
+    fn git_activity_card(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        use gitcomet_state::model::GitActivityAutoOpen;
+        let no_separator = gpui::rgba(0x00000000);
+        let options = [
+            (
+                GitActivityAutoOpen::OnStart,
+                "settings_window_git_activity_on_start",
+                "When an operation starts",
+                "Open the output as soon as an operation runs Git hooks or transfers files.",
+            ),
+            (
+                GitActivityAutoOpen::OnFailure,
+                "settings_window_git_activity_on_failure",
+                "When an operation fails",
+                "Show progress in a notice, and open the output when the operation fails.",
+            ),
+            (
+                GitActivityAutoOpen::Never,
+                "settings_window_git_activity_never",
+                "Never",
+                "Show progress and results in notices; open the output from them when needed.",
+            ),
+        ];
+        let last = options.len() - 1;
+        let card = self
+            .card("settings_window_git_activity_card", "Git activity", theme)
+            .child(
+                div()
+                    .px_2()
+                    .pt_1()
+                    .pb_2()
+                    .text_size(theme.ui_text(14.0))
+                    .child("Open Git activity automatically"),
+            );
+        options.into_iter().enumerate().fold(
+            card,
+            |card, (index, (mode, id, label, description))| {
+                let row = self
+                    .setting_option_row(
+                        id,
+                        label,
+                        Some(description.into()),
+                        self.git_activity_auto_open == mode,
+                        theme,
+                    )
+                    .on_activate(
+                        false,
+                        controls::ControlActivation::Action,
+                        cx.listener(move |this, _e: &ClickEvent, _window, cx| {
+                            this.set_git_activity_auto_open(mode, cx);
+                        }),
+                    );
+                card.child(if index == last {
+                    row.border_color(no_separator)
+                } else {
+                    row
+                })
+            },
+        )
     }
 
     fn tags_card(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {

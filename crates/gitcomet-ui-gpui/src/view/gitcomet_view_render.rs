@@ -186,7 +186,7 @@ impl Render for GitCometView {
         }
 
         if let Some((repo_id, operation_id)) = self.pending_hook_activity_open.take() {
-            let operation_exists = self
+            let operation = self
                 .state
                 .repos
                 .iter()
@@ -197,17 +197,22 @@ impl Render for GitCometView {
                         .iter()
                         .find(|operation| operation.id == operation_id)
                 })
-                .is_some_and(GitHookOperation::is_reportable);
+                .filter(|operation| operation.is_reportable())
+                .cloned();
 
-            if !operation_exists {
+            if operation.is_none() {
                 self.set_hook_activity_dialog_repo(None, cx);
             } else if self.hook_activity_workflow_is_open(cx) {
                 // A manual open won the race with the queued automatic open.
-            } else if self.is_overlay_open(cx)
-                || self.command_palette_open
-                || self.reveal_commit_open
-            {
+            } else if self.hook_activity_auto_open_blocked(cx) {
                 self.minimize_hook_activity_chains([(repo_id, operation_id)], cx);
+                if let Some(finished) = operation.filter(|operation| !operation.status.is_active())
+                {
+                    let (kind, message) = super::state_apply::hook_completion_notice(&finished);
+                    self.toast_host.update(cx, |host, cx| {
+                        host.push_hook_activity_toast(kind, message, repo_id, operation_id, cx);
+                    });
+                }
             } else {
                 self.open_popover_centered(
                     PopoverKind::HookActivity {

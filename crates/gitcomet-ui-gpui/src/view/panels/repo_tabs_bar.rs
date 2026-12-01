@@ -18,6 +18,9 @@ pub(in super::super) struct RepoTabsBarView {
     open_terminal_repo_ids: FxHashSet<RepoId>,
     external_folder_drag_active: bool,
     external_folder_drag_hovered: bool,
+    /// Whether a hovered tab shows its close button. Middle-click and the
+    /// context menu close a tab regardless.
+    show_close_button: bool,
 
     hovered_repo_tab: Option<RepoId>,
     /// Left-pressed tab, tracked so its text fade matches the tab's active fill.
@@ -489,6 +492,11 @@ impl RepoTabsBarView {
         cx: &mut gpui::Context<Self>,
     ) -> Self {
         let state = Arc::clone(&ui_model.read(cx).state);
+        let show_close_button = ui_model
+            .read(cx)
+            .preferences
+            .appearance
+            .show_repo_tab_close_button;
         let notify_fingerprint = Self::notify_fingerprint(&state);
         let subscription = cx.observe(&ui_model, |this, model, cx| {
             let next = Arc::clone(&model.read(cx).state);
@@ -527,6 +535,7 @@ impl RepoTabsBarView {
             open_terminal_repo_ids: FxHashSet::default(),
             external_folder_drag_active: false,
             external_folder_drag_hovered: false,
+            show_close_button,
             hovered_repo_tab: None,
             pressed_repo_tab: None,
             active_context_menu_invoker: None,
@@ -565,6 +574,18 @@ impl RepoTabsBarView {
             return;
         }
         self.external_folder_drag_hovered = hovered;
+        cx.notify();
+    }
+
+    pub(in super::super) fn set_show_close_button(
+        &mut self,
+        show: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.show_close_button == show {
+            return;
+        }
+        self.show_close_button = show;
         cx.notify();
     }
 
@@ -1016,7 +1037,7 @@ impl Render for RepoTabsBarView {
                 .selected(is_active || context_menu_active)
                 .horizontal_padding(tab_horizontal_padding)
                 .responsive_width(natural_tab_widths[ix]);
-            if is_hovered {
+            if is_hovered && self.show_close_button {
                 tab = tab.end_slot(close_overlay);
             }
 

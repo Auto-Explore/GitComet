@@ -345,6 +345,7 @@ pub(super) fn pull(
     vec![Effect::RepoCommand(RepoCommandEffect::Pull {
         repo_id,
         mode,
+        scope: state.remote_settings.pull_fetch_scope,
         auth: None,
     })]
 }

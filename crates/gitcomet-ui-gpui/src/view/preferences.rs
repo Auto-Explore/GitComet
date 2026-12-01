@@ -37,6 +37,9 @@ pub(super) struct AppearancePreferences {
     pub(super) date_time_format: DateTimeFormat,
     pub(super) timezone: Timezone,
     pub(super) show_timezone: bool,
+    /// Hovered repository tabs show a close button. Middle-click and the
+    /// tab's context menu close a tab either way.
+    pub(super) show_repo_tab_close_button: bool,
 }
 
 impl Default for AppearancePreferences {
@@ -52,6 +55,7 @@ impl Default for AppearancePreferences {
             date_time_format: DateTimeFormat::YmdHm,
             timezone: Timezone::default(),
             show_timezone: true,
+            show_repo_tab_close_button: true,
         }
     }
 }
@@ -283,6 +287,7 @@ pub(super) struct RepositoryPreferences {
 pub(super) struct RemotePreferences {
     pub(super) prune_deleted_remote_branches_on_fetch: bool,
     pub(super) auto_fetch: gitcomet_state::model::AutoFetchSettings,
+    pub(super) pull_fetch_scope: gitcomet_core::services::PullFetchScope,
 }
 
 impl Default for RemotePreferences {
@@ -290,7 +295,28 @@ impl Default for RemotePreferences {
         Self {
             prune_deleted_remote_branches_on_fetch: true,
             auto_fetch: Default::default(),
+            pull_fetch_scope: gitcomet_core::services::PullFetchScope::UpstreamBranch,
         }
+    }
+}
+
+impl RemotePreferences {
+    pub(super) fn store_settings(&self) -> gitcomet_state::model::RemoteSettings {
+        gitcomet_state::model::RemoteSettings {
+            prune_deleted_remote_branches_on_fetch: self.prune_deleted_remote_branches_on_fetch,
+            auto_fetch: self.auto_fetch,
+            pull_fetch_scope: self.pull_fetch_scope,
+        }
+    }
+}
+
+pub(super) fn pull_fetch_scope_from_all_branches(
+    all_branches: bool,
+) -> gitcomet_core::services::PullFetchScope {
+    if all_branches {
+        gitcomet_core::services::PullFetchScope::AllBranches
+    } else {
+        gitcomet_core::services::PullFetchScope::UpstreamBranch
     }
 }
 
@@ -303,6 +329,11 @@ impl Default for MaintenancePreferences {
     fn default() -> Self {
         Self { recommend: true }
     }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct ActivityPreferences {
+    pub(super) auto_open: gitcomet_state::model::GitActivityAutoOpen,
 }
 
 /// Parsed, defaulted preferences shared by the root view and its child views.
@@ -325,6 +356,7 @@ pub(super) struct UiPreferences {
     pub(super) repository: RepositoryPreferences,
     pub(super) remotes: RemotePreferences,
     pub(super) maintenance: MaintenancePreferences,
+    pub(super) activity: ActivityPreferences,
     pub(super) terminal: TerminalPreferences,
     pub(super) large_files: gitcomet_state::model::LargeFileSettings,
 }
@@ -358,6 +390,7 @@ impl UiPreferences {
                     .and_then(Timezone::from_key)
                     .unwrap_or_default(),
                 show_timezone: session.show_timezone.unwrap_or(true),
+                show_repo_tab_close_button: session.show_repo_tab_close_button.unwrap_or(true),
             },
             change_tracking: ChangeTrackingPreferences {
                 view: session
@@ -478,9 +511,15 @@ impl UiPreferences {
                     enabled: session.auto_fetch_enabled.unwrap_or(false),
                     interval: session.auto_fetch_interval_minutes.unwrap_or_default(),
                 },
+                pull_fetch_scope: pull_fetch_scope_from_all_branches(
+                    session.pull_fetch_all_branches.unwrap_or(false),
+                ),
             },
             maintenance: MaintenancePreferences {
                 recommend: session.recommend_repo_maintenance.unwrap_or(true),
+            },
+            activity: ActivityPreferences {
+                auto_open: session.git_activity_auto_open.unwrap_or_default(),
             },
             terminal: TerminalPreferences::from_ui_session(session),
             large_files: {
@@ -533,6 +572,7 @@ mod tests {
         assert!(preferences.diff.show_line_numbers);
         assert!(preferences.history.show_graph);
         assert!(preferences.history.show_graph_gradient);
+        assert!(preferences.appearance.show_repo_tab_close_button);
         // The store carries its own default for the reducer; the two must agree
         // or the Files tab would follow the selection until the first sync.
         assert_eq!(
