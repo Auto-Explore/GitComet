@@ -333,14 +333,59 @@ impl Default for HistoryState {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct CommitMultiSelection {
     pub commits: Arc<Vec<CommitId>>,
+    pub working_tree: Option<SelectedWorkingTree>,
     pub anchor: Option<CommitId>,
     pub anchor_index: Option<usize>,
     pub anchor_log_rev: Option<u64>,
 }
 
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum SelectedWorkingTree {
+    Own,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct DefaultRowState {
+    pub other_row_selected: bool,
+    pub uncommitted_row_listed: bool,
+}
+
 impl CommitMultiSelection {
     pub fn is_multi(&self) -> bool {
         self.commits.len() > 1
+    }
+
+    pub fn row_count(&self) -> usize {
+        self.commits.len() + usize::from(self.working_tree.is_some())
+    }
+
+    pub fn shown_working_tree(&self, rows: DefaultRowState) -> Option<SelectedWorkingTree> {
+        if let Some(tree) = &self.working_tree {
+            return Some(tree.clone());
+        }
+        (!rows.other_row_selected && rows.uncommitted_row_listed)
+            .then_some(SelectedWorkingTree::Own)
+    }
+
+    pub fn seeded(self, shown: Option<SelectedWorkingTree>) -> Self {
+        Self {
+            working_tree: shown,
+            ..self
+        }
+    }
+
+    pub fn toggle_working_tree(&self, tree: SelectedWorkingTree) -> Self {
+        if self.commits.is_empty() {
+            return Self::default();
+        }
+        let working_tree = match &self.working_tree {
+            Some(selected) if *selected == tree => None,
+            Some(_) | None => Some(tree),
+        };
+        Self {
+            working_tree,
+            ..self.clone()
+        }
     }
 
     pub fn contains(&self, id: &CommitId) -> bool {
@@ -413,6 +458,7 @@ impl CommitMultiSelection {
                         } else {
                             entries[a..=b].to_vec()
                         });
+                        sel.working_tree = None;
                         if sel.anchor.is_none() {
                             sel.anchor = Some(commit_id.clone());
                         }
@@ -449,6 +495,7 @@ fn collapse_multi_selection_to(
     log_rev: u64,
 ) {
     sel.commits = Arc::new(vec![commit_id.clone()]);
+    sel.working_tree = None;
     sel.anchor = Some(commit_id);
     sel.anchor_index = clicked_index;
     sel.anchor_log_rev = Some(log_rev);
@@ -476,8 +523,9 @@ pub struct RangeFilesLoad {
 /// A "compare two points" selection. `from` is the base/older side and `to`
 /// the newer side, so `git diff from to` reads as "what `to` adds". A `to` of
 /// `None` compares `from` against the live working tree. The labels are what the
-/// UI shows (short shas for commits, ref names for branches/tags, "Working
-/// tree" for the worktree tip).
+/// UI shows (short shas for commits, ref names for branches/tags, and for the
+/// worktree tip "Uncommitted changes" in a selection, "Working tree" in an
+/// explicit compare).
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct RangeSelection {
     pub from: CommitId,
@@ -496,10 +544,10 @@ pub struct RangeSelection {
 /// describes it and how the UI names it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum ComparisonSource {
-    /// Consecutive selected commits: `from` is the oldest one's parent, so the
-    /// diff is their combined changes.
+    /// Consecutive selected rows, the working tree after HEAD: `from` is the
+    /// oldest commit's parent, so the diff is their combined changes.
     MergedSelection,
-    /// Exactly two selected commits that are not consecutive: the direct diff
+    /// Exactly two selected rows that are not consecutive: the direct diff
     /// between them, older (lower in the log) to newer.
     SelectedPair,
     /// Mark/compare, a branch, a tag, or the working tree. Any multi-selection

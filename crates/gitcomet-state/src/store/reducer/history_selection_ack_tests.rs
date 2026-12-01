@@ -63,3 +63,30 @@ fn history_selection_acknowledges_noops_and_rejected_requests_by_id() {
     );
     assert_eq!(state.repos[0].history_state.selection_ack, Some(13));
 }
+
+#[test]
+fn toggling_the_working_tree_acknowledges_its_request() {
+    let repo_id = RepoId(1);
+    let mut state = AppState::test_default();
+    state.repos.push(RepoState::new_opening(
+        repo_id,
+        RepoSpec {
+            workdir: "/tmp/history-selection-ack".into(),
+        },
+    ));
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(2);
+
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::ToggleHistoryWorkingTree {
+            request_id: Some(21),
+            repo_id,
+            tree: crate::model::SelectedWorkingTree::Own,
+        },
+    );
+
+    assert_eq!(state.repos[0].history_state.selection_ack, Some(21));
+}

@@ -215,6 +215,7 @@ fn activation_refresh_reloads_the_depth_the_user_paginated_to() {
     repo_state.set_selected_commit(Some(selected.clone()));
     repo_state.set_commit_multi_selection(crate::model::CommitMultiSelection {
         commits: vec![selected.clone()].into(),
+        working_tree: None,
         anchor: Some(selected.clone()),
         anchor_index: Some(450),
         anchor_log_rev: Some(repo_state.history_state.log_rev),
@@ -754,6 +755,7 @@ fn log_loaded_reconciles_commit_multi_selection() {
     repo_state.history_state.history_scope = LogScope::CurrentBranch;
     repo_state.history_state.multi_selection = crate::model::CommitMultiSelection {
         commits: vec![CommitId("kept".into()), CommitId("gone".into())].into(),
+        working_tree: None,
         anchor: Some(CommitId("gone".into())),
         anchor_index: Some(1),
         anchor_log_rev: Some(repo_state.history_state.log_rev),
@@ -1226,6 +1228,7 @@ fn log_loaded_keeps_a_not_yet_paged_selection_when_loading_more() {
     repo_state.set_selected_commit(Some(deep.clone()));
     repo_state.history_state.multi_selection = crate::model::CommitMultiSelection {
         commits: vec![deep.clone()].into(),
+        working_tree: None,
         anchor: Some(deep.clone()),
         anchor_index: Some(0),
         anchor_log_rev: Some(repo_state.history_state.log_rev),
@@ -1303,6 +1306,7 @@ fn log_loaded_first_page_keeps_the_commit_a_reveal_is_walking_toward() {
     repo_state.set_selected_commit(Some(target.clone()));
     repo_state.history_state.multi_selection = crate::model::CommitMultiSelection {
         commits: vec![target.clone()].into(),
+        working_tree: None,
         anchor: Some(target.clone()),
         anchor_index: Some(0),
         anchor_log_rev: Some(repo_state.history_state.log_rev),

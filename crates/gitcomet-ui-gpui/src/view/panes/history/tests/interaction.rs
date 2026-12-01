@@ -600,11 +600,11 @@ fn a_new_branch_recolours_the_selected_lane(cx: &mut gpui::TestAppContext) {
         cx.update(|_window, app| {
             let history_view = view.read(app).main_pane.read(app).history_view.clone();
             history_view.update(app, |history, _cx| {
-                let memoised = history.history_selected_lane(false);
+                let memoised = history.history_selected_lane();
                 // The same answer computed from scratch. The memo is the only
                 // thing that can make these two disagree.
                 history.history_selected_lane_color_cache = None;
-                let fresh = history.history_selected_lane(false);
+                let fresh = history.history_selected_lane();
                 (memoised, fresh)
             })
         })
@@ -718,7 +718,7 @@ fn switching_same_graph_workspaces_highlights_the_new_heads_lane(cx: &mut gpui::
         let history_view = view.read(app).main_pane.read(app).history_view.clone();
         history_view.update(app, |history, _cx| {
             history
-                .history_selected_lane(false)
+                .history_selected_lane()
                 .expect("clean main workspace should highlight HEAD")
         })
     });
@@ -728,7 +728,7 @@ fn switching_same_graph_workspaces_highlights_the_new_heads_lane(cx: &mut gpui::
         cx.update(|_window, app| {
             let history_view = view.read(app).main_pane.read(app).history_view.clone();
             history_view.update(app, |history, _cx| {
-                let feature_lane = history.history_selected_lane(false);
+                let feature_lane = history.history_selected_lane();
                 let cache = history
                     .history_cache
                     .as_ref()

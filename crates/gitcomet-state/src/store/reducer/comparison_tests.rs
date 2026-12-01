@@ -1,5 +1,5 @@
 use super::*;
-use crate::model::{AppState, ComparisonSource, Loadable, RepoState};
+use crate::model::{AppState, ComparisonSource, Loadable, RepoState, SelectedWorkingTree};
 use crate::msg::{CommitSelectMode, Effect};
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::domain::{
@@ -985,4 +985,423 @@ fn a_superseded_or_abandoned_range_load_is_cancelled() {
         second.is_cancelled(),
         "leaving the comparison abandons its load"
     );
+}
+
+/// `state_with_log` with HEAD at `c3` and a modified file, so the
+/// "Uncommitted changes" row is listed and selected by default.
+fn state_with_uncommitted_changes(repo_id: RepoId) -> AppState {
+    let mut state = state_with_log(repo_id);
+    let repo = &mut state.repos[0];
+    repo.detached_head_commit = Some(CommitId("c3".into()));
+    repo.set_worktree_status(Loadable::Ready(vec![gitcomet_core::domain::FileStatus {
+        path: "a.txt".into(),
+        kind: FileStatusKind::Modified,
+        conflict: None,
+    }]));
+    state
+}
+
+fn toggle_working_tree(state: &mut AppState, repo_id: RepoId) -> Vec<Effect> {
+    dispatch_effects(
+        state,
+        Msg::ToggleHistoryWorkingTree {
+            request_id: None,
+            repo_id,
+            tree: SelectedWorkingTree::Own,
+        },
+    )
+}
+
+fn loads_working_tree_files(effects: &[Effect], base: &str) -> bool {
+    effects.iter().any(|e| {
+        matches!(
+            e,
+            Effect::LoadRangeFiles { from, to: None, .. } if from.as_ref() == base
+        )
+    })
+}
+
+#[test]
+fn a_commit_and_the_uncommitted_changes_compare_as_a_pair() {
+    let repo_id = RepoId(1);
+    let mut state = state_with_uncommitted_changes(repo_id);
+
+    select(&mut state, repo_id, "c2", CommitSelectMode::Single);
+    let effects = toggle_working_tree(&mut state, repo_id);
+
+    let history = &repo(&state, repo_id).history_state;
+    assert_eq!(history.multi_selection.row_count(), 2);
+    let range = history
+        .range_selection
+        .as_ref()
+        .expect("a commit and the working tree compare");
+    assert_eq!(range.from, CommitId("c2".into()));
+    assert_eq!(range.to, None);
+    assert_eq!(range.source, ComparisonSource::SelectedPair);
+    assert_eq!(range.to_label, "Uncommitted changes");
+    assert_eq!(range.options, Default::default());
+    assert!(loads_working_tree_files(&effects, "c2"));
+}
+
+#[test]
+fn ctrl_clicking_a_commit_from_the_default_view_pairs_it_with_the_working_tree() {
+    let repo_id = RepoId(1);
+    let mut state = state_with_uncommitted_changes(repo_id);
+
+    let effects = select(&mut state, repo_id, "c1", CommitSelectMode::Toggle);
+
+    let history = &repo(&state, repo_id).history_state;
+    assert_eq!(
+        history.multi_selection.working_tree,
+        Some(SelectedWorkingTree::Own)
+    );
+    assert_eq!(
+        history.range_selection.as_ref().map(|r| r.source),
+        Some(ComparisonSource::SelectedPair)
+    );
+    assert!(loads_working_tree_files(&effects, "c1"));
+}
+
+#[test]
+fn ctrl_clicking_a_commit_on_a_clean_tree_selects_it_alone() {
+    let repo_id = RepoId(1);
+    let mut state = state_with_log(repo_id);
+    state.repos[0].detached_head_commit = Some(CommitId("c3".into()));
+
+    select(&mut state, repo_id, "c1", CommitSelectMode::Toggle);
+
+    let history = &repo(&state, repo_id).history_state;
+    assert_eq!(history.multi_selection.working_tree, None);
+    assert_eq!(history.range_selection, None);
+    assert_eq!(history.selected_commit, Some(CommitId("c1".into())));
+}
+
+#[test]
+fn a_chain_ending_at_head_shows_its_merged_diff_to_the_working_tree() {
+    let repo_id = RepoId(1);
+    let mut state = state_with_uncommitted_changes(repo_id);
+
+    let effects = select(&mut state, repo_id, "c3", CommitSelectMode::Toggle);
+    let range = repo(&state, repo_id)
+        .history_state
+        .range_selection
+        .clone()
+        .expect("HEAD and the working tree are a chain");
+    assert_eq!(range.from, CommitId("c2".into()));
+    assert_eq!(range.to, None);
+    assert_eq!(range.source, ComparisonSource::MergedSelection);
+    assert!(loads_working_tree_files(&effects, "c2"));
+
+    select(&mut state, repo_id, "c2", CommitSelectMode::Toggle);
+    let range = repo(&state, repo_id)
+        .history_state
+        .range_selection
+        .clone()
+        .expect("a longer chain to HEAD keeps its merged diff");
+    assert_eq!(range.from, CommitId("c1".into()));
+    assert_eq!(range.to, None);
+    assert_eq!(range.source, ComparisonSource::MergedSelection);
+}
+
+#[test]
+fn commits_with_a_gap_and_the_working_tree_show_no_diff() {
+    let repo_id = RepoId(1);
+    let cases: [&[&str]; 2] = [&["c3", "c1"], &["c2", "c1"]];
+    for commits in cases {
+        let mut state = state_with_uncommitted_changes(repo_id);
+        let mut effects = Vec::new();
+        for id in commits {
+            effects = select(&mut state, repo_id, id, CommitSelectMode::Toggle);
+        }
+
+        let history = &repo(&state, repo_id).history_state;
+        assert_eq!(history.multi_selection.row_count(), 3, "{commits:?}");
+        assert_eq!(history.range_selection, None, "{commits:?}");
+        assert!(
+            !effects
+                .iter()
+                .any(|e| matches!(e, Effect::LoadRangeFiles { .. })),
+            "{commits:?} has a gap before the working tree"
+        );
+    }
+}
+
+#[test]
+fn removing_the_working_tree_from_a_pair_shows_the_commit() {
+    let repo_id = RepoId(1);
+    let mut state = state_with_uncommitted_changes(repo_id);
+    select(&mut state, repo_id, "c2", CommitSelectMode::Single);
+    toggle_working_tree(&mut state, repo_id);
+
+    toggle_working_tree(&mut state, repo_id);
+
+    let repo = repo(&state, repo_id);
+    assert_eq!(repo.history_state.multi_selection.working_tree, None);
+    assert_eq!(repo.history_state.range_selection, None);
+    assert_eq!(
+        repo.history_state.selected_commit,
+        Some(CommitId("c2".into()))
+    );
+    assert_eq!(repo.shown_working_tree_selection(), None);
+}
+
+#[test]
+fn removing_the_commit_from_a_pair_shows_the_uncommitted_changes() {
+    let repo_id = RepoId(1);
+    let mut state = state_with_uncommitted_changes(repo_id);
+    select(&mut state, repo_id, "c2", CommitSelectMode::Single);
+    toggle_working_tree(&mut state, repo_id);
+
+    select(&mut state, repo_id, "c2", CommitSelectMode::Toggle);
+
+    let repo = repo(&state, repo_id);
+    assert_eq!(repo.history_state.selected_commit, None);
+    assert_eq!(repo.history_state.range_selection, None);
+    assert_eq!(repo.history_state.multi_selection.row_count(), 0);
+    assert_eq!(
+        repo.shown_working_tree_selection(),
+        Some(SelectedWorkingTree::Own)
+    );
+}
+
+#[test]
+fn a_plain_click_or_shift_click_drops_the_working_tree() {
+    let repo_id = RepoId(1);
+    for mode in [CommitSelectMode::Single, CommitSelectMode::Range] {
+        let mut state = state_with_uncommitted_changes(repo_id);
+        select(&mut state, repo_id, "c3", CommitSelectMode::Single);
+        toggle_working_tree(&mut state, repo_id);
+
+        dispatch_effects(
+            &mut state,
+            Msg::SelectCommitMulti {
+                request_id: None,
+                repo_id,
+                commit_id: CommitId("c2".into()),
+                mode,
+                clicked_index: None,
+                visible_order: Some(vec![CommitId("c3".into()), CommitId("c2".into())]),
+            },
+        );
+
+        let history = &repo(&state, repo_id).history_state;
+        assert_eq!(history.multi_selection.working_tree, None, "{mode:?}");
+        assert!(
+            history
+                .range_selection
+                .as_ref()
+                .is_none_or(|r| r.to.is_some()),
+            "{mode:?} must leave the working-tree comparison"
+        );
+    }
+}
+
+#[test]
+fn a_right_click_inside_the_pair_keeps_it() {
+    let repo_id = RepoId(1);
+    let mut state = state_with_uncommitted_changes(repo_id);
+    select(&mut state, repo_id, "c2", CommitSelectMode::Single);
+    toggle_working_tree(&mut state, repo_id);
+
+    let effects = select(
+        &mut state,
+        repo_id,
+        "c2",
+        CommitSelectMode::PreserveIfSelected,
+    );
+
+    let history = &repo(&state, repo_id).history_state;
+    assert_eq!(history.multi_selection.row_count(), 2);
+    assert_eq!(
+        history.range_selection.as_ref().map(|r| r.to.clone()),
+        Some(None)
+    );
+    assert!(
+        !effects
+            .iter()
+            .any(|e| matches!(e, Effect::LoadRangeFiles { .. })),
+        "the open pair must not reload"
+    );
+}
+
+#[test]
+fn a_working_tree_pair_refreshes_one_load_at_a_time() {
+    let repo_id = RepoId(1);
+    let mut state = state_with_uncommitted_changes(repo_id);
+    select(&mut state, repo_id, "c2", CommitSelectMode::Single);
+    let effects = toggle_working_tree(&mut state, repo_id);
+    let load_request = |effects: &[Effect]| {
+        effects.iter().find_map(|e| match e {
+            Effect::LoadRangeFiles { to: None, load, .. } => Some(load.request),
+            _ => None,
+        })
+    };
+    let first = load_request(&effects).expect("the pair loads its list");
+    let changed = |state: &mut AppState| {
+        dispatch_effects(
+            state,
+            Msg::RepoExternallyChanged {
+                repo_id,
+                change: crate::msg::RepoExternalChange::Worktree,
+            },
+        )
+    };
+
+    assert_eq!(load_request(&changed(&mut state)), None);
+    assert_eq!(load_request(&changed(&mut state)), None);
+    let effects = dispatch_effects(
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::RangeFilesLoaded {
+            repo_id,
+            from: CommitId("c2".into()),
+            to: None,
+            request: first,
+            result: Ok(gitcomet_core::services::Comparison::new(
+                CommitId("c2".into()),
+                Vec::new(),
+            )),
+        }),
+    );
+    assert!(
+        load_request(&effects).is_some(),
+        "the folded changes run once the load lands"
+    );
+}
+
+#[test]
+fn back_restores_a_working_tree_pair() {
+    let repo_id = RepoId(1);
+    let mut state = state_with_uncommitted_changes(repo_id);
+    select(&mut state, repo_id, "c2", CommitSelectMode::Single);
+    toggle_working_tree(&mut state, repo_id);
+    dispatch_effects(
+        &mut state,
+        Msg::SelectCommit {
+            request_id: None,
+            repo_id,
+            commit_id: CommitId("c1".into()),
+        },
+    );
+    assert_eq!(repo(&state, repo_id).history_state.range_selection, None);
+
+    dispatch_effects(&mut state, Msg::GlobalNavBack { repo_id });
+
+    let range = repo(&state, repo_id)
+        .history_state
+        .range_selection
+        .clone()
+        .expect("Back returns to the pair's comparison");
+    assert_eq!(range.from, CommitId("c2".into()));
+    assert_eq!(range.to, None);
+    assert_eq!(range.to_label, "Uncommitted changes");
+}
+
+#[test]
+fn a_reload_that_drops_the_paired_commit_shows_the_uncommitted_changes() {
+    let repo_id = RepoId(1);
+    let mut state = state_with_uncommitted_changes(repo_id);
+    select(&mut state, repo_id, "c2", CommitSelectMode::Single);
+    toggle_working_tree(&mut state, repo_id);
+    let repo_state = &mut state.repos[0];
+
+    let pruned = super::effects::prune_multi_selection(repo_state, |id| id.as_ref() != "c2")
+        .expect("a selection to prune");
+    super::effects::apply_pruned_selection(&mut state, repo_id, pruned, None);
+
+    let repo = repo(&state, repo_id);
+    assert_eq!(repo.history_state.range_selection, None);
+    assert_eq!(repo.history_state.multi_selection.row_count(), 0);
+    assert_eq!(
+        repo.shown_working_tree_selection(),
+        Some(SelectedWorkingTree::Own)
+    );
+}
+
+fn main_at(target: &str) -> gitcomet_core::domain::Branch {
+    gitcomet_core::domain::Branch {
+        name: "main".into(),
+        target: CommitId(target.into()),
+        upstream: None,
+        divergence: None,
+    }
+}
+
+fn move_head_to(state: &mut AppState, repo_id: RepoId, page: Vec<Commit>, head: &str) {
+    let repo = &mut state.repos[0];
+    let current = repo.head_commit_id().expect("HEAD");
+    repo.head_branch = Loadable::Ready("main".into());
+    repo.branches = Loadable::Ready(Arc::new(vec![main_at(current.as_ref())]));
+    repo.history_state.log = Loadable::Ready(Arc::new(LogPage {
+        commits: page,
+        next_cursor: None,
+    }));
+    dispatch_effects(
+        state,
+        Msg::Internal(crate::msg::InternalMsg::BranchesLoaded {
+            repo_id,
+            result: Ok(vec![main_at(head)]),
+        }),
+    );
+}
+
+#[test]
+fn a_merged_diff_to_the_working_tree_becomes_a_pair_when_head_moves_past_it() {
+    let repo_id = RepoId(1);
+    let mut state = state_with_uncommitted_changes(repo_id);
+    select(&mut state, repo_id, "c3", CommitSelectMode::Single);
+    toggle_working_tree(&mut state, repo_id);
+    assert_eq!(
+        repo(&state, repo_id)
+            .history_state
+            .range_selection
+            .as_ref()
+            .map(|range| range.source),
+        Some(ComparisonSource::MergedSelection)
+    );
+
+    move_head_to(
+        &mut state,
+        repo_id,
+        vec![
+            commit("c4", "c3"),
+            commit("c3", "c2"),
+            commit("c2", "c1"),
+            commit("c1", "c0"),
+        ],
+        "c4",
+    );
+
+    let range = repo(&state, repo_id)
+        .history_state
+        .range_selection
+        .clone()
+        .expect("two rows still compare");
+    assert_eq!(range.source, ComparisonSource::SelectedPair);
+    assert_eq!(range.from, CommitId("c3".into()));
+    assert_eq!(range.to, None);
+}
+
+#[test]
+fn a_gap_to_the_working_tree_closes_when_head_moves_onto_the_selection() {
+    let repo_id = RepoId(1);
+    let mut state = state_with_uncommitted_changes(repo_id);
+    select(&mut state, repo_id, "c2", CommitSelectMode::Toggle);
+    select(&mut state, repo_id, "c1", CommitSelectMode::Toggle);
+    assert_eq!(repo(&state, repo_id).history_state.range_selection, None);
+
+    move_head_to(
+        &mut state,
+        repo_id,
+        vec![commit("c3", "c2"), commit("c2", "c1"), commit("c1", "c0")],
+        "c2",
+    );
+
+    let range = repo(&state, repo_id)
+        .history_state
+        .range_selection
+        .clone()
+        .expect("the chain now ends at HEAD");
+    assert_eq!(range.source, ComparisonSource::MergedSelection);
+    assert_eq!(range.from, CommitId("c0".into()));
+    assert_eq!(range.to, None);
 }
