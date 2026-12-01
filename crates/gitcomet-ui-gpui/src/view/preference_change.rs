@@ -58,6 +58,7 @@ pub(in crate::view) enum PreferenceChange {
     LargeFileSettings(gitcomet_state::model::LargeFileSettings),
     HiddenRefSettings(gitcomet_state::model::HiddenRefSettings),
     RemotePrune(bool),
+    PullFetchScope(gitcomet_core::services::PullFetchScope),
     AutoFetch(gitcomet_state::model::AutoFetchSettings),
     MaintenanceRecommendations(bool),
     ResetHistoryColumnWidths,

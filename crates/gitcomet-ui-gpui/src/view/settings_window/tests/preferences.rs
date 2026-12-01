@@ -918,6 +918,69 @@ fn remote_prune_toggle_reaches_the_global_store_setting(cx: &mut gpui::TestAppCo
 }
 
 #[gpui::test]
+fn pull_fetch_scope_toggle_reaches_the_store_and_survives_the_prune_toggle(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::services::PullFetchScope;
+
+    let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
+    let (_main_view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        open_settings_window(app);
+    });
+    cx.run_until_parked();
+    let settings_window = cx.update(|_window, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .expect("settings window should be open")
+    });
+    assert_eq!(
+        store.snapshot().remote_settings.pull_fetch_scope,
+        PullFetchScope::UpstreamBranch,
+        "Pull fetches only the upstream branch by default"
+    );
+
+    cx.update(|_window, app| {
+        let _ = settings_window.update(app, |settings, _window, cx| {
+            settings.set_pull_fetch_scope(PullFetchScope::AllBranches, cx);
+        });
+    });
+    wait_for_store(
+        cx,
+        &store,
+        "the pull fetch scope to reach the store",
+        |state| state.remote_settings.pull_fetch_scope == PullFetchScope::AllBranches,
+    );
+    assert_eq!(
+        cx.update(|_window, app| settings_window
+            .read_with(app, |settings, _cx| settings.preference_settings())
+            .expect("settings window")
+            .pull_fetch_all_branches),
+        Some(true)
+    );
+
+    cx.update(|_window, app| {
+        let _ = settings_window.update(app, |settings, _window, cx| {
+            settings.set_prune_deleted_remote_branches_on_fetch(false, cx);
+        });
+    });
+    wait_for_store(
+        cx,
+        &store,
+        "the prune setting to reach the store",
+        |state| !state.remote_settings.prune_deleted_remote_branches_on_fetch,
+    );
+    assert_eq!(
+        store.snapshot().remote_settings.pull_fetch_scope,
+        PullFetchScope::AllBranches,
+        "changing pruning must keep the pull fetch scope"
+    );
+}
+
+#[gpui::test]
 fn maintenance_toggle_reaches_the_store_and_withdraws_cards(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let mut seeded = (*store.snapshot()).clone();

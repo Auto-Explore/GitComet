@@ -128,8 +128,12 @@ impl GitRepository for BlockedStatusRepository {
         self.inner.fetch_all(_prune)
     }
 
-    fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
-        self.inner.pull(_mode)
+    fn pull(
+        &self,
+        _mode: PullMode,
+        _scope: gitcomet_core::services::PullFetchScope,
+    ) -> Result<gitcomet_core::services::CommandOutput> {
+        self.inner.pull(_mode, _scope)
     }
 
     fn push_with_output(&self) -> Result<CommandOutput> {

@@ -133,7 +133,11 @@ impl GitRepository for RecordingRewordRepo {
     fn fetch_all(&self, _: bool) -> Result<CommandOutput> {
         unsupported_repo_result()
     }
-    fn pull(&self, _: PullMode) -> Result<CommandOutput> {
+    fn pull(
+        &self,
+        _: PullMode,
+        _scope: gitcomet_core::services::PullFetchScope,
+    ) -> Result<CommandOutput> {
         unsupported_repo_result()
     }
     fn push_with_output(&self) -> Result<CommandOutput> {

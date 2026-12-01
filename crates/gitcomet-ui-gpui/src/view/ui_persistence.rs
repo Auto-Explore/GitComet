@@ -285,6 +285,7 @@ impl GitCometView {
                             default_history_mode: None,
                             default_tag_type: None,
                             fetch_prune_deleted_remote_branches: None,
+                            pull_fetch_all_branches: None,
                             auto_fetch_enabled: None,
                             auto_fetch_interval_minutes: None,
                             recommend_repo_maintenance: None,

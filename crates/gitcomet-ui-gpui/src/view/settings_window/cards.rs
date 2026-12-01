@@ -1959,6 +1959,38 @@ impl SettingsWindowView {
             )
             .child(
                 self.toggle_row(
+                    "settings_window_pull_fetch_all_branches",
+                    "Pull fetches every branch of the remote",
+                    self.pull_fetch_scope == gitcomet_core::services::PullFetchScope::AllBranches,
+                    theme,
+                )
+                .border_color(no_separator)
+                .on_activate(false, controls::ControlActivation::Action, cx.listener(
+                    |this, _e: &ClickEvent, _window, cx| {
+                        let scope = match this.pull_fetch_scope {
+                            gitcomet_core::services::PullFetchScope::UpstreamBranch => {
+                                gitcomet_core::services::PullFetchScope::AllBranches
+                            }
+                            gitcomet_core::services::PullFetchScope::AllBranches => {
+                                gitcomet_core::services::PullFetchScope::UpstreamBranch
+                            }
+                        };
+                        this.set_pull_fetch_scope(scope, cx);
+                    },
+                )),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .pb_2()
+                    .text_size(theme.ui_text(12.0))
+                    .text_color(theme.colors.foreground.secondary)
+                    .child(
+                        "Off, Pull fetches only the upstream branch. On, it fetches every branch of the upstream's remote, as git pull does, and still merges or rebases only the upstream. Pull into current always fetches only its branch.",
+                    ),
+            )
+            .child(
+                self.toggle_row(
                     "settings_window_prune_deleted_remote_branches",
                     "Prune deleted remote branches during Fetch All",
                     self.prune_deleted_remote_branches_on_fetch,
@@ -1981,7 +2013,7 @@ impl SettingsWindowView {
                     .text_size(theme.ui_text(12.0))
                     .text_color(theme.colors.foreground.secondary)
                     .child(
-                        "Fetch All unlinks local branches whose fetched upstream was deleted, but preserves local branches and tags. Pull fetches only its upstream; Pull into current fetches only the selected branch. Neither prunes remote branches.",
+                        "Fetch All unlinks local branches whose fetched upstream was deleted, but preserves local branches and tags. Pull and Pull into current never prune remote branches.",
                     ),
             )
             .child(

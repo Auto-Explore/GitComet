@@ -2804,6 +2804,34 @@ fn persist_ui_settings_round_trips_fetch_prune_deleted_remote_branches() {
 }
 
 #[test]
+fn persist_ui_settings_round_trips_pull_fetch_all_branches() {
+    let dir_guard = tempfile::tempdir().expect("create tempdir");
+    let path = dir_guard.path().join("session.json");
+    persist_to_path(
+        &path,
+        &UiSessionFile {
+            version: CURRENT_SESSION_FILE_VERSION,
+            ..UiSessionFile::default()
+        },
+    )
+    .expect("seed session file");
+    assert_eq!(load_from_path(&path).pull_fetch_all_branches, None);
+
+    persist_ui_settings_to_path(
+        UiSettings {
+            pull_fetch_all_branches: Some(true),
+            ..UiSettings::default()
+        },
+        &path,
+    )
+    .expect("persist pull fetch setting");
+    assert_eq!(load_from_path(&path).pull_fetch_all_branches, Some(true));
+
+    persist_ui_settings_to_path(UiSettings::default(), &path).expect("persist other settings");
+    assert_eq!(load_from_path(&path).pull_fetch_all_branches, Some(true));
+}
+
+#[test]
 fn automatic_fetch_settings_survive_other_preference_writers() {
     let dir_guard = tempfile::tempdir().expect("create tempdir");
     let dir = dir_guard.path().to_path_buf();

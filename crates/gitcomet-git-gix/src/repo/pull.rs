@@ -5,7 +5,7 @@ use super::remotes::{
 use crate::util::{run_git_simple, validate_ref_like_arg};
 use gitcomet_core::domain::Upstream;
 use gitcomet_core::error::{Error, ErrorKind};
-use gitcomet_core::services::{CommandOutput, PullMode, Result};
+use gitcomet_core::services::{CommandOutput, PullFetchScope, PullMode, Result};
 use gitcomet_core::text_utils::{redact_url_userinfo, shell_single_quote};
 use gix::bstr::ByteSlice as _;
 use std::process::Command;
@@ -144,7 +144,7 @@ impl GixRepo {
         PullTarget::new(repository.to_string(), source_ref.to_string()).map(Some)
     }
 
-    fn pull_command(&self, target: &PullTarget, mode: PullMode) -> Command {
+    fn pull_command(&self, target: &PullTarget, mode: PullMode, scope: PullFetchScope) -> Command {
         let mut command = self.git_workdir_cmd();
         command.args(NO_COLOR_CONFIG);
         command.args(["-c", "fetch.pruneTags=false"]);
@@ -169,15 +169,23 @@ impl GixRepo {
                 command.arg("--rebase");
             }
         }
-        command
-            .args(["--no-prune", "--"])
-            .arg(&target.repository)
-            .arg(target.source_ref.as_bstr().to_string());
+        command.args(["--no-prune", "--"]).arg(&target.repository);
+        match scope {
+            PullFetchScope::UpstreamBranch => {
+                command.arg(target.source_ref.as_bstr().to_string());
+            }
+            PullFetchScope::AllBranches => {}
+        }
         command
     }
 
-    fn pull_target(&self, target: &PullTarget, mode: PullMode) -> Result<CommandOutput> {
-        let command = self.pull_command(target, mode);
+    fn pull_target(
+        &self,
+        target: &PullTarget,
+        mode: PullMode,
+        scope: PullFetchScope,
+    ) -> Result<CommandOutput> {
+        let command = self.pull_command(target, mode, scope);
         let label = pull_command_label(&command);
         if let Some(operation) = gitcomet_core::git_operation::current() {
             operation.emit(
@@ -189,14 +197,40 @@ impl GixRepo {
         self.run_integrating_git(command, &label)
     }
 
-    pub(super) fn pull_with_output_impl(&self, mode: PullMode) -> Result<CommandOutput> {
+    fn configured_remote_scope(
+        &self,
+        target: &PullTarget,
+        scope: PullFetchScope,
+    ) -> Result<PullFetchScope> {
+        match scope {
+            PullFetchScope::UpstreamBranch => Ok(PullFetchScope::UpstreamBranch),
+            PullFetchScope::AllBranches => {
+                let names_a_remote = self
+                    .list_remotes_impl()?
+                    .iter()
+                    .any(|remote| remote.name == target.repository);
+                Ok(if names_a_remote {
+                    PullFetchScope::AllBranches
+                } else {
+                    PullFetchScope::UpstreamBranch
+                })
+            }
+        }
+    }
+
+    pub(super) fn pull_with_output_impl(
+        &self,
+        mode: PullMode,
+        scope: PullFetchScope,
+    ) -> Result<CommandOutput> {
         let branch = self.current_branch_name()?.ok_or_else(|| {
             Error::new(ErrorKind::Unsupported(
                 "Pull requires a checked-out branch. Check out a branch before pulling.",
             ))
         })?;
         if let Some(target) = self.configured_pull_target(&branch)? {
-            return self.pull_target(&target, mode);
+            let scope = self.configured_remote_scope(&target, scope)?;
+            return self.pull_target(&target, mode, scope);
         }
 
         let remote = self.preferred_remote_name()?.ok_or_else(|| {
@@ -208,7 +242,7 @@ impl GixRepo {
         let repo = self.reopen_repo()?;
         let tracking_ref = automatic_upstream_tracking_ref(&repo, &target, &branch)?;
 
-        let output = self.pull_target(&target, mode)?;
+        let output = self.pull_target(&target, mode, PullFetchScope::UpstreamBranch)?;
         let mut set_upstream = self.git_workdir_cmd();
         set_upstream
             .args(["branch", "--set-upstream-to"])
@@ -227,7 +261,7 @@ impl GixRepo {
     ) -> Result<CommandOutput> {
         validate_ref_like_arg(branch, "branch name")?;
         let target = PullTarget::new(remote.to_string(), format!("refs/heads/{branch}"))?;
-        self.pull_target(&target, PullMode::Merge)
+        self.pull_target(&target, PullMode::Merge, PullFetchScope::UpstreamBranch)
     }
 }
 

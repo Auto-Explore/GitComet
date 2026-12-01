@@ -176,7 +176,11 @@ impl GitRepository for UnconfiguredRepository {
         unsupported()
     }
 
-    fn pull(&self, _mode: PullMode) -> Result<CommandOutput> {
+    fn pull(
+        &self,
+        _mode: PullMode,
+        _scope: crate::services::PullFetchScope,
+    ) -> Result<CommandOutput> {
         unsupported()
     }
 

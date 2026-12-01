@@ -287,6 +287,7 @@ pub(super) struct RepositoryPreferences {
 pub(super) struct RemotePreferences {
     pub(super) prune_deleted_remote_branches_on_fetch: bool,
     pub(super) auto_fetch: gitcomet_state::model::AutoFetchSettings,
+    pub(super) pull_fetch_scope: gitcomet_core::services::PullFetchScope,
 }
 
 impl Default for RemotePreferences {
@@ -294,7 +295,28 @@ impl Default for RemotePreferences {
         Self {
             prune_deleted_remote_branches_on_fetch: true,
             auto_fetch: Default::default(),
+            pull_fetch_scope: gitcomet_core::services::PullFetchScope::UpstreamBranch,
         }
+    }
+}
+
+impl RemotePreferences {
+    pub(super) fn store_settings(&self) -> gitcomet_state::model::RemoteSettings {
+        gitcomet_state::model::RemoteSettings {
+            prune_deleted_remote_branches_on_fetch: self.prune_deleted_remote_branches_on_fetch,
+            auto_fetch: self.auto_fetch,
+            pull_fetch_scope: self.pull_fetch_scope,
+        }
+    }
+}
+
+pub(super) fn pull_fetch_scope_from_all_branches(
+    all_branches: bool,
+) -> gitcomet_core::services::PullFetchScope {
+    if all_branches {
+        gitcomet_core::services::PullFetchScope::AllBranches
+    } else {
+        gitcomet_core::services::PullFetchScope::UpstreamBranch
     }
 }
 
@@ -483,6 +505,9 @@ impl UiPreferences {
                     enabled: session.auto_fetch_enabled.unwrap_or(false),
                     interval: session.auto_fetch_interval_minutes.unwrap_or_default(),
                 },
+                pull_fetch_scope: pull_fetch_scope_from_all_branches(
+                    session.pull_fetch_all_branches.unwrap_or(false),
+                ),
             },
             maintenance: MaintenancePreferences {
                 recommend: session.recommend_repo_maintenance.unwrap_or(true),
