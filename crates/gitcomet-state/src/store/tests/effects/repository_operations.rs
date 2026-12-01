@@ -597,6 +597,7 @@ fn safe_push_after_commit_effect_carries_auth_to_finished_message() {
             },
             delete_branch_calls: None,
             cancel_delete_branch: None,
+            merge_ref_calls: None,
         }),
     );
     let (msg_tx, msg_rx) = std::sync::mpsc::channel::<Msg>();
@@ -3092,6 +3093,7 @@ fn pull_lifecycle_retains_local_branch_without_tracking_metadata() {
         spec: spec.clone(),
         delete_branch_calls: None,
         cancel_delete_branch: None,
+        merge_ref_calls: None,
     });
     let mut repos = RepositoryRuntimes::default();
     repos.attach_repository_for_test(repo_id, repo);
@@ -3145,6 +3147,7 @@ fn push_lifecycle_uses_cached_tracking_branch_context() {
         spec: spec.clone(),
         delete_branch_calls: None,
         cancel_delete_branch: None,
+        merge_ref_calls: None,
     });
     let mut repos: RepositoryRuntimes = {
         let mut repos = RepositoryRuntimes::default();

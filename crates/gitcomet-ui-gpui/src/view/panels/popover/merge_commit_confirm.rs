@@ -24,6 +24,7 @@ pub(super) fn panel(
     this: &mut PopoverHost,
     repo_id: RepoId,
     commit_id: CommitId,
+    fast_forward: MergeFastForward,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
@@ -53,6 +54,7 @@ pub(super) fn panel(
         this.store.dispatch(Msg::MergeRef {
             repo_id,
             reference: commit_id.as_ref().to_string(),
+            fast_forward,
         });
         this.close_popover(cx);
     };
@@ -63,6 +65,12 @@ pub(super) fn panel(
             theme,
             "Git resolves the merge with a merge commit when history diverges.",
         );
+    if fast_forward == MergeFastForward::Never {
+        dialog = dialog.note(
+            theme,
+            "Without fast-forward, it creates a merge commit even when history has not diverged.",
+        );
+    }
     if !summary.is_empty() {
         dialog = dialog.note(theme, summary);
     }

@@ -1407,6 +1407,7 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
                 ContextMenuAction::MergeRef {
                     repo_id: rid,
                     reference,
+                    fast_forward: MergeFastForward::Allow,
                 },
                 disabled,
             )) => {
@@ -1416,6 +1417,19 @@ fn local_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCon
             }
             _ => panic!("expected Merge into current entry with MergeRef action"),
         }
+        assert!(model.items.iter().any(|item| matches!(
+            item,
+            ContextMenuItem::Entry { label, action, disabled: false, .. }
+                if label.as_ref() == "Merge into current (no fast-forward)"
+                    && matches!(
+                        &**action,
+                        ContextMenuAction::MergeRef {
+                            repo_id: rid,
+                            reference,
+                            fast_forward: MergeFastForward::Never,
+                        } if *rid == repo_id && *reference == branch_name
+                    )
+        )));
 
         let squash_entry = model.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
@@ -1653,6 +1667,7 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
                 ContextMenuAction::MergeRef {
                     repo_id: rid,
                     reference,
+                    fast_forward: MergeFastForward::Allow,
                 },
                 disabled,
             )) => {
@@ -1662,6 +1677,19 @@ fn remote_branch_menu_has_pull_merge_and_squash_actions(cx: &mut gpui::TestAppCo
             }
             _ => panic!("expected Merge into current entry with MergeRef action"),
         }
+        assert!(model.items.iter().any(|item| matches!(
+            item,
+            ContextMenuItem::Entry { label, action, disabled: false, .. }
+                if label.as_ref() == "Merge into current (no fast-forward)"
+                    && matches!(
+                        &**action,
+                        ContextMenuAction::MergeRef {
+                            repo_id: rid,
+                            reference,
+                            fast_forward: MergeFastForward::Never,
+                        } if *rid == repo_id && *reference == branch_name
+                    )
+        )));
 
         let squash_entry = model.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry {
@@ -1822,6 +1850,14 @@ fn remote_branch_menu_preserves_exact_identity_and_uses_its_loaded_tip(
         assert!(matches!(
             action("Merge into current"),
             Some(ContextMenuAction::MergeRef { reference, .. }) if reference == selected_tip
+        ));
+        assert!(matches!(
+            action("Merge into current (no fast-forward)"),
+            Some(ContextMenuAction::MergeRef {
+                reference,
+                fast_forward: MergeFastForward::Never,
+                ..
+            }) if reference == selected_tip
         ));
         assert!(matches!(
             action("Squash into current"),

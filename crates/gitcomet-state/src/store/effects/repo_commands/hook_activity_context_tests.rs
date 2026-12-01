@@ -10,6 +10,22 @@ fn network_and_history_commands_have_specific_context() {
         .as_deref(),
         Some("Configured upstream → current branch · rebase")
     );
+    for (fast_forward, context) in [
+        (MergeFastForward::Allow, "feature → current branch"),
+        (
+            MergeFastForward::Never,
+            "feature → current branch · no fast-forward",
+        ),
+    ] {
+        assert_eq!(
+            repo_command_context(&RepoCommandKind::MergeRef {
+                reference: "feature".to_string(),
+                fast_forward,
+            })
+            .as_deref(),
+            Some(context)
+        );
+    }
     assert_eq!(
         repo_command_context(&RepoCommandKind::PushAfterCommit {
             target: SafePushAfterCommitTarget {

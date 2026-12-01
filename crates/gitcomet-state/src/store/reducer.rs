@@ -1706,7 +1706,11 @@ fn reduce_inner(
             Some(effects) => effects,
             None => actions_emit_effects::pull_branch(repos, state, repo_id, remote, branch),
         },
-        Msg::MergeRef { repo_id, reference } => {
+        Msg::MergeRef {
+            repo_id,
+            reference,
+            fast_forward,
+        } => {
             if let Some(effects) = annex_adjusted_refusal(inputs, state, repo_id, "Merge") {
                 return effects;
             }
@@ -1714,6 +1718,7 @@ fn reduce_inner(
             vec![Effect::RepoCommand(RepoCommandEffect::MergeRef {
                 repo_id,
                 reference,
+                fast_forward,
             })]
         }
         Msg::SquashRef { repo_id, reference } => {

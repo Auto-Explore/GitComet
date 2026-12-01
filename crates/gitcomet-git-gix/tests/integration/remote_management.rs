@@ -1,7 +1,9 @@
 use crate::git_cli::{git_cmd, run_checked, stdout_text};
 use gitcomet_core::error::{ErrorKind, GitFailureId};
 use gitcomet_core::remote_url::{RemoteProtocol, RemoteUrlPolicy};
-use gitcomet_core::services::{GitBackend, PullFetchScope, PullMode, RemoteUrlKind};
+use gitcomet_core::services::{
+    GitBackend, MergeFastForward, PullFetchScope, PullMode, RemoteUrlKind,
+};
 use gitcomet_core::test_support::git_fixture::{FixtureTimer, append_config, init_repository};
 use gitcomet_git_gix::GixBackend;
 use std::fs;
@@ -1870,7 +1872,9 @@ fn integrating_commands_print_no_colour_under_color_diff_always() {
     run_git(repo, &["config", "color.diff", "always"]);
 
     let opened = GixBackend.open(repo).expect("open repository");
-    let merged = opened.merge_ref_with_output("dev").expect("merge");
+    let merged = opened
+        .merge_ref_with_output("dev", MergeFastForward::Allow)
+        .expect("merge");
     run_git(repo, &["reset", "-q", "--hard", "HEAD~1"]);
     let squashed = opened.squash_ref_with_output("dev").expect("squash");
     run_git(repo, &["reset", "-q", "--hard", "HEAD"]);
@@ -1878,6 +1882,48 @@ fn integrating_commands_print_no_colour_under_color_diff_always() {
     for (what, output) in [("merge", merged), ("squash", squashed), ("pull", pulled)] {
         assert!(output.stdout.contains("base.txt"), "{what}: {output:?}");
         assert!(!output.stdout.contains('\x1b'), "{what}: {output:?}");
+    }
+}
+
+#[test]
+fn merge_ref_without_fast_forward_creates_a_merge_commit_where_fast_forward_would_not() {
+    let _guard = remote_management_test_lock();
+    for (fast_forward, expected_command, expected_parents) in [
+        (MergeFastForward::Allow, "git merge --ff --no-edit dev", 1),
+        (
+            MergeFastForward::Never,
+            "git merge --no-ff --no-edit dev",
+            2,
+        ),
+    ] {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let repo = dir.path();
+        init_repo_with_user(repo);
+        run_git(repo, &["branch", "-m", "main"]);
+        fs::write(repo.join("base.txt"), "base\n").expect("write base file");
+        run_git(repo, &["add", "base.txt"]);
+        run_git(repo, &["commit", "-m", "base"]);
+        run_git(repo, &["checkout", "-b", "dev"]);
+        fs::write(repo.join("base.txt"), "base\ndev\n").expect("write dev change");
+        run_git(repo, &["commit", "-am", "dev"]);
+        run_git(repo, &["checkout", "main"]);
+
+        let opened = GixBackend.open(repo).expect("open repository");
+        let output = opened
+            .merge_ref_with_output("dev", fast_forward)
+            .expect("merge");
+
+        assert_eq!(output.command, expected_command);
+        let parents = run_git_capture(repo, &["rev-list", "--parents", "-n", "1", "HEAD"]);
+        assert_eq!(
+            parents.split_whitespace().count() - 1,
+            expected_parents,
+            "{fast_forward:?}: {parents}"
+        );
+        assert_eq!(
+            run_git_capture(repo, &["rev-parse", "HEAD^{tree}"]),
+            run_git_capture(repo, &["rev-parse", "dev^{tree}"])
+        );
     }
 }
 
@@ -1891,7 +1937,7 @@ fn merge_ref_stopped_at_conflicts_says_so() {
     let backend = GixBackend;
     let opened = backend.open(repo).expect("open repository");
     let error = opened
-        .merge_ref_with_output("dev")
+        .merge_ref_with_output("dev", MergeFastForward::Allow)
         .expect_err("conflicting merge");
 
     let detail = stopped_at_conflicts_detail(&error);
