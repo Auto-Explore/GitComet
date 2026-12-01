@@ -1118,8 +1118,9 @@ mod animation_tests {
                     );
                 });
                 // Deterministic runtime preserves existing exact-offset tests.
+                // Worktrees is the first section, so it scrolls to the top.
                 pane.navigate_sidebar_header(
-                    branch_sidebar::local_section_storage_key().into(),
+                    branch_sidebar::worktrees_section_storage_key().into(),
                     cx,
                 );
                 pane.prepare_sidebar_scroll(bounds, window, cx);

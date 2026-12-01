@@ -33,6 +33,9 @@ const BRANCH_BADGE_GAP_PX: f32 = 3.0;
 /// narrow enough that the pill always fits the pane — which is what
 /// keeps every row's badge on one right edge.
 const BRANCH_WORKTREE_BADGE_MAX_W_PX: f32 = 140.0;
+/// The least a branch row keeps for its name beside its badges: about five
+/// characters, enough to tell sibling branches apart.
+const BRANCH_LABEL_MIN_W_PX: f32 = 44.0;
 /// Gap between a row's trailing badge and the row's right edge, shared
 /// by every row (headers included) so the badges land on one edge.
 /// The expanded sidebar adds its content inset here so full-width
@@ -78,6 +81,23 @@ pub(in crate::view) struct SidebarRowContext {
     timezone: date_time::Timezone,
     /// Extensions' changes to built-in rows, looked up for visible rows only.
     overrides: Option<std::rc::Rc<gitcomet_extension_api::SidebarOverrides>>,
+}
+
+/// The worktree whose changes the history has selected: a linked worktree's
+/// changes row, or this tab's own uncommitted-changes row, which the history
+/// selects when no commit is and the tree has changes.
+fn selected_worktree_path(repo: &RepoState) -> Option<std::path::PathBuf> {
+    if let Some(path) = &repo.history_state.worktree_selection {
+        return Some(path.clone());
+    }
+    let has_changes = |entries: Option<&[gitcomet_core::domain::FileStatus]>| {
+        entries.is_some_and(|entries| !entries.is_empty())
+    };
+    (repo.history_state.selected_commit.is_none()
+        && !repo.is_bare()
+        && (has_changes(repo.worktree_status_entries())
+            || has_changes(repo.staged_status_entries())))
+    .then(|| repo.spec.workdir.clone())
 }
 
 /// `tooltip`, with an extension's text for the row as a muted last line.
@@ -165,13 +185,11 @@ impl SidebarRowContext {
             selected_commit: this
                 .active_repo()
                 .and_then(|repo| repo.history_state.selected_commit.clone()),
-            selected_worktree: this
-                .active_repo()
-                .and_then(|repo| repo.history_state.worktree_selection.clone()),
+            selected_worktree: this.active_repo().and_then(selected_worktree_path),
             selected_worktree_branch: this.active_repo().and_then(|repo| {
-                let path = repo.history_state.worktree_selection.as_ref()?;
+                let path = selected_worktree_path(repo)?;
                 let worktrees = repo.worktrees.ready()?;
-                let worktree = worktrees.iter().find(|worktree| &worktree.path == path)?;
+                let worktree = worktrees.iter().find(|worktree| worktree.path == path)?;
                 worktree.branch.clone().filter(|_| !worktree.detached)
             }),
             focus_eyes: !history_focus.is_empty() && !is_collapsed_popover,

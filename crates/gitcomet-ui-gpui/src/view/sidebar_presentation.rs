@@ -154,9 +154,8 @@ fn row_height(
     overrides: Option<&SidebarOverrides>,
 ) -> branch_sidebar::RowHeight {
     use branch_sidebar::RowHeight;
-    let change = overrides
-        .zip(builtin_row_key(row))
-        .and_then(|(overrides, key)| overrides.rows.get(&key));
+    // The key allocates, so it is built only for an extension to look up.
+    let change = overrides.and_then(|overrides| overrides.rows.get(&builtin_row_key(row)?));
     match change {
         Some(SidebarRowOverride::Replace(replacement)) => {
             if replacement.detail.is_some() {

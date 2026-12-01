@@ -2247,10 +2247,14 @@ fn the_file_explorer_and_the_branch_tree_share_one_row_height(cx: &mut gpui::Tes
             &["file_browser_row_0"],
             density,
         );
-        // The branch may sit under a section header, so it is not always row zero.
+        // The branch sits below the Worktrees section and a section header,
+        // so it is not always row zero.
+        let branch_selectors: Vec<&'static str> = (0..16)
+            .map(|ix| &*format!("branch_row_1_{ix}").leak())
+            .collect();
         let branch_row = height_of(
             gitcomet_state::model::SidebarMode::Branches,
-            &["branch_row_1_0", "branch_row_1_1", "branch_row_1_2"],
+            &branch_selectors,
             density,
         );
 
@@ -2629,10 +2633,9 @@ fn right_clicking_a_branch_group_row_opens_the_group_context_menu(cx: &mut gpui:
     store.replace_snapshot_for_test(Arc::new(state));
     sync_view_snapshot(cx, &view);
 
-    let group_row = cx
-        .debug_bounds("branch_group_0")
-        .or_else(|| cx.debug_bounds("branch_group_1"))
-        .or_else(|| cx.debug_bounds("branch_group_2"))
+    // The Worktrees section comes first, so the group's row index varies.
+    let group_row = (0..16)
+        .find_map(|ix| cx.debug_bounds(format!("branch_group_{ix}").leak()))
         .expect("the feat/ group renders a row");
     assert_eq!(
         group_row.size.height,
@@ -3620,4 +3623,63 @@ fn stash_and_tag_headers_open_their_section_menus(cx: &mut gpui::TestAppContext)
             Some(PopoverKind::TagSectionMenu { repo_id: RepoId(1) })
         );
     });
+}
+
+/// Selecting the log's uncommitted-changes row (no commit selected, changes
+/// present) selects this tab's own worktree row, as a linked worktree's
+/// changes row selects its worktree.
+#[gpui::test]
+fn the_uncommitted_changes_row_selects_the_current_worktree(cx: &mut gpui::TestAppContext) {
+    use crate::test_support::painted_control_quads as paint;
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let theme = cx.update(|_, app| AppTheme::current(app));
+    let selected_bg: gpui::Background = crate::view::selected_branch_row_bg(theme).into();
+    let state_with = |selected: Option<&str>, changed: bool| {
+        let mut state = view_state_with_active_ready_repo(RepoId(1));
+        state.sidebar_mode = gitcomet_state::model::SidebarMode::Branches;
+        let repo = &mut state.repos[0];
+        repo.worktrees = Loadable::Ready(Arc::new(vec![Worktree {
+            bare: false,
+            path: repo.spec.workdir.clone(),
+            head: Some(CommitId("deadbeef".into())),
+            branch: Some("main".to_string()),
+            detached: false,
+            last_activity: None,
+            missing: false,
+        }]));
+        repo.worktrees_rev = 1;
+        repo.worktree_status = Loadable::Ready(Arc::new(if changed {
+            vec![gitcomet_core::domain::FileStatus {
+                path: "a.txt".into(),
+                kind: gitcomet_core::domain::FileStatusKind::Modified,
+                conflict: None,
+            }]
+        } else {
+            Vec::new()
+        }));
+        repo.worktree_status_rev += 1;
+        repo.history_state.selected_commit = selected.map(|id| CommitId(id.into()));
+        repo.history_state.selected_commit_rev += 1;
+        state
+    };
+    let mut selected = |state| {
+        let ix = draw_worktree_row(cx, &store, &view, state);
+        let row: &'static str = format!("worktree_row_1_{ix}").leak();
+        paint(cx, row).iter().any(|(fill, _)| *fill == selected_bg)
+    };
+    assert!(
+        selected(state_with(None, true)),
+        "its changes row is selected"
+    );
+    assert!(
+        !selected(state_with(Some("c0ffee"), true)),
+        "another commit is selected"
+    );
+    assert!(
+        !selected(state_with(None, false)),
+        "a clean tree has no changes row to select"
+    );
 }

@@ -907,6 +907,11 @@ fn stash_messages_split_into_branch_subject_and_base() {
         (None, "autostash", false)
     );
     assert_eq!(StashMessage::parse("On main:").branch, Some("main"));
+    let prose = StashMessage::parse("On the road: tomorrow");
+    assert_eq!(
+        (prose.branch, prose.subject),
+        (None, "On the road: tomorrow")
+    );
     assert_eq!(StashMessage::parse("On main: ").title(), "Stash");
     assert_eq!(StashMessage::parse("").title(), "Stash");
 }

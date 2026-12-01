@@ -2369,6 +2369,10 @@ impl<'a> StashMessage<'a> {
         else {
             return plain;
         };
+        // A branch name holds no whitespace: "On the road: x" is all subject.
+        if branch != "(no branch)" && branch.contains(char::is_whitespace) {
+            return plain;
+        }
         let branch = Some(branch).filter(|branch| !branch.is_empty() && *branch != "(no branch)");
         let tail = tail.trim();
         let is_sha = |text: &str| text.len() >= 4 && text.bytes().all(|b| b.is_ascii_hexdigit());

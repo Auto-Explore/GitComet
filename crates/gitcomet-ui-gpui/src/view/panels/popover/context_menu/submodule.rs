@@ -120,15 +120,14 @@ pub(super) fn model(
             path: state.open_path.clone().unwrap_or_default(),
         }),
     });
+    // Why nothing in the submodule's folder can be opened yet.
+    let closed_reason = SharedString::from(if state.show_load {
+        "Load the submodule first"
+    } else {
+        "Resolve its status first"
+    });
     if !state.can_open {
-        tooltips.insert(
-            items.len() - 1,
-            SharedString::from(if state.show_load {
-                "Load the submodule first"
-            } else {
-                "Resolve its status first"
-            }),
-        );
+        tooltips.insert(items.len() - 1, closed_reason.clone());
     }
 
     // Loading runs `git submodule update --init` for this path, which also
@@ -180,7 +179,7 @@ pub(super) fn model(
                 }),
             });
             if !state.can_open {
-                tooltips.insert(items.len() - 1, "Load the submodule first".into());
+                tooltips.insert(items.len() - 1, closed_reason.clone());
             }
         }
         items.push(ContextMenuItem::Entry {
@@ -191,7 +190,7 @@ pub(super) fn model(
             action: Box::new(ContextMenuAction::OpenRepositoryLocation { path: open_path }),
         });
         if !state.can_open {
-            tooltips.insert(items.len() - 1, "Load the submodule first".into());
+            tooltips.insert(items.len() - 1, closed_reason);
         }
     }
 

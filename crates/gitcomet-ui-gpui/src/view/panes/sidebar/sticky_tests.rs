@@ -27,6 +27,29 @@ fn insert_branch(state: &mut Arc<AppState>, name: &str) {
     repo.branches_rev += 1;
 }
 
+/// The Local Branches header's row: Worktrees comes before it.
+fn local_header_ix(
+    pane: &gpui::Entity<SidebarPaneView>,
+    cx: &mut gpui::VisualTestContext,
+) -> usize {
+    cx.update(|_, app| {
+        pane.update(app, |pane, _| {
+            pane.branch_sidebar_presentation_cached()
+                .unwrap()
+                .structure
+                .headers[branch_sidebar::local_section_storage_key()]
+        })
+    })
+}
+
+fn ancestor_menu(
+    pane: &gpui::Entity<SidebarPaneView>,
+    cx: &mut gpui::VisualTestContext,
+) -> &'static str {
+    let ix = local_header_ix(pane, cx);
+    format!("sidebar_ancestor_menu_{ix}").leak()
+}
+
 fn selector(ix: usize) -> &'static str {
     format!("sidebar_sticky_header_{ix}").leak()
 }
@@ -724,7 +747,9 @@ fn sticky_sidebar_pinned_branch_interactions_highlight_only_the_clicked_copy(
             });
         })
     });
-    cx.simulate_resize(gpui::size(px(1100.0), px(1100.0)));
+    // Tall enough that the tree copy is clear of the headers stuck at the
+    // bottom edge, below the Worktrees section that opens the list.
+    cx.simulate_resize(gpui::size(px(1100.0), px(1400.0)));
     test_support::redraw(cx);
     let theme = cx.update(|_, app| AppTheme::current(app));
     let selected_bg = crate::view::selected_branch_row_bg(theme).into();
@@ -1142,7 +1167,13 @@ fn sticky_selected_branches_follow_both_edges_and_survive_compaction(
                 selected_visible
             );
             if count == 7 {
-                assert!(cx.debug_bounds("sidebar_ancestor_menu_0").is_some());
+                assert!(
+                    {
+                        let menu = ancestor_menu(&pane, cx);
+                        cx.debug_bounds(menu)
+                    }
+                    .is_some()
+                );
             }
         }
         // A query with no matches hides the selected leaf and empty sections.
@@ -1231,7 +1262,6 @@ fn sticky_groups_navigate_at_edges_and_toggle_at_their_natural_position(
             // Edge-held group rows navigate, including their chevron. Once
             // back at their natural position the same targets toggle.
             let navigated_offset = cx.update(|_, app| {
-                let scale = ui_scale::current(app).percent;
                 let pane = pane.read(app);
                 assert!(!branch_sidebar::is_collapsed(
                     &pane.collapsed_items_for_test(),
@@ -1240,8 +1270,11 @@ fn sticky_groups_navigate_at_edges_and_toggle_at_their_natural_position(
                 let handle = pane.branches_scroll.0.borrow();
                 let offset = handle.base_handle.offset().y;
                 assert_ne!(offset, px(-1_000.0));
-                let row_height = sidebar_list_row_height(AppTheme::current(app), scale);
-                let natural_top = handle.base_handle.bounds().top() + offset + row_height * ix;
+                // Rows above differ in height (the Worktrees card), so place
+                // the row by its own top.
+                let natural_top = handle.base_handle.bounds().top()
+                    + offset
+                    + px(pane.sidebar_row_tops_for_test().top(ix));
                 (offset, natural_top)
             });
             let row = cx.debug_bounds(selector(ix)).unwrap();
@@ -1320,7 +1353,11 @@ fn sticky_groups_navigate_at_edges_and_toggle_at_their_natural_position(
     });
     cx.simulate_resize(gpui::size(px(1000.0), compact_height));
     test_support::redraw(cx);
-    let menu = cx.debug_bounds("sidebar_ancestor_menu_0").unwrap();
+    let menu = {
+        let menu = ancestor_menu(&pane, cx);
+        cx.debug_bounds(menu)
+    }
+    .unwrap();
     cx.simulate_click(menu.center(), gpui::Modifiers::default());
     test_support::redraw(cx);
     let entry = cx.debug_bounds("context_menu_collapse_shared").unwrap();
@@ -1585,7 +1622,13 @@ fn sticky_sidebar_short_viewports_and_resizing_keep_content_accessible(
         test_support::redraw(cx);
         cx.update(|_, app| assert_eq!(pane.read(app).decorated_sidebar_rows().len(), expected));
         if expected == 6 {
-            assert!(cx.debug_bounds("sidebar_ancestor_menu_0").is_some());
+            assert!(
+                {
+                    let menu = ancestor_menu(&pane, cx);
+                    cx.debug_bounds(menu)
+                }
+                .is_some()
+            );
         }
         assert_eq!(cx.debug_bounds(selector(0)).is_some(), expected != 0);
     }
@@ -1913,7 +1956,7 @@ fn sticky_sidebar_surfaces_and_pin_alignment_follow_theme_density_and_scale(
                     pane.branch_sidebar_presentation_cached()
                         .unwrap()
                         .structure
-                        .sections[0]
+                        .headers[branch_sidebar::local_section_storage_key()]
                 })
             });
             let header = cx.debug_bounds(selector(local)).unwrap();
@@ -2092,7 +2135,7 @@ fn sticky_sidebar_pinned_groups_expand_cache_and_unpin_as_single_roots(
             pane.branch_sidebar_presentation_cached()
                 .unwrap()
                 .structure
-                .sections[0]
+                .headers[branch_sidebar::local_section_storage_key()]
         })
     });
     let local_header = cx.debug_bounds(selector(local_ix)).unwrap();

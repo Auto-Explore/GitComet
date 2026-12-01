@@ -1635,9 +1635,49 @@ fn sidebar_rows(
         }
     }
 
+    // Worktrees come first: they are where the work happens.
+    rows.push(BranchSidebarRow::WorktreesHeader {
+        top_border: false,
+        collapsed: worktrees_collapsed,
+        collapse_key: worktrees_section_storage_key().into(),
+    });
+
+    if !worktrees_collapsed {
+        match &repo.worktrees {
+            Loadable::Ready(worktrees) => {
+                let mut any = false;
+                for worktree in worktrees.iter() {
+                    any = true;
+                    rows.push(BranchSidebarRow::WorktreeItem {
+                        path: worktree.path.clone(),
+                        branch: worktree
+                            .branch
+                            .as_ref()
+                            .map(|branch| SharedString::new(branch.as_str())),
+                        detached: worktree.detached,
+                        is_active: worktree.path == repo.spec.workdir,
+                    });
+                }
+                if !any {
+                    push_empty_card(&mut rows, EmptySection::Worktrees);
+                }
+            }
+            Loadable::Loading | Loadable::NotLoaded => {
+                rows.push(BranchSidebarRow::WorktreePlaceholder {
+                    message: "Loading".into(),
+                })
+            }
+            Loadable::Error(error) => rows.push(BranchSidebarRow::WorktreePlaceholder {
+                message: error.clone().into(),
+            }),
+        }
+    }
+
+    rows.push(BranchSidebarRow::SectionSpacer);
+
     rows.push(BranchSidebarRow::SectionHeader {
         section: BranchSection::Local,
-        top_border: false,
+        top_border: true,
         collapsed: local_collapsed,
         collapse_key: local_section_storage_key().into(),
     });
@@ -1804,45 +1844,6 @@ fn sidebar_rows(
                     );
                 }
             }
-        }
-    }
-
-    rows.push(BranchSidebarRow::SectionSpacer);
-
-    rows.push(BranchSidebarRow::WorktreesHeader {
-        top_border: true,
-        collapsed: worktrees_collapsed,
-        collapse_key: worktrees_section_storage_key().into(),
-    });
-
-    if !worktrees_collapsed {
-        match &repo.worktrees {
-            Loadable::Ready(worktrees) => {
-                let mut any = false;
-                for worktree in worktrees.iter() {
-                    any = true;
-                    rows.push(BranchSidebarRow::WorktreeItem {
-                        path: worktree.path.clone(),
-                        branch: worktree
-                            .branch
-                            .as_ref()
-                            .map(|branch| SharedString::new(branch.as_str())),
-                        detached: worktree.detached,
-                        is_active: worktree.path == repo.spec.workdir,
-                    });
-                }
-                if !any {
-                    push_empty_card(&mut rows, EmptySection::Worktrees);
-                }
-            }
-            Loadable::Loading | Loadable::NotLoaded => {
-                rows.push(BranchSidebarRow::WorktreePlaceholder {
-                    message: "Loading".into(),
-                })
-            }
-            Loadable::Error(error) => rows.push(BranchSidebarRow::WorktreePlaceholder {
-                message: error.clone().into(),
-            }),
         }
     }
 

@@ -190,9 +190,9 @@ pub(in crate::view) enum CollapsedSidebarSection {
 impl CollapsedSidebarSection {
     /// Rail order, top to bottom, matching the expanded sidebar.
     pub(in crate::view) const ALL: [Self; 8] = [
+        Self::Worktrees,
         Self::Local,
         Self::Remote,
-        Self::Worktrees,
         Self::Submodules,
         Self::Annex,
         Self::Stashes,

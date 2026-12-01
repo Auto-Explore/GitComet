@@ -217,7 +217,10 @@ impl SidebarPaneView {
                     row_style.resolved_hover_background(row_state),
                 )
                 .render(ctx.ui_scale_percent)
-                .flex_1(),
+                .flex_1()
+                // The name is what the row is for: in a narrow pane the
+                // worktree badge gives way before the name's first letters do.
+                .min_w(ctx.px(BRANCH_LABEL_MIN_W_PX)),
             );
 
         let show_branch_badges = divergence_behind.is_some()
@@ -231,7 +234,8 @@ impl SidebarPaneView {
             || show_worktree_badge;
         let mut end_accessories = div()
             .ml_auto()
-            .flex_none()
+            .flex_shrink(1.0)
+            .min_w(px(0.0))
             .flex()
             .items_center()
             .gap(badge_gap_px);
@@ -500,8 +504,14 @@ impl SidebarPaneView {
             // containing block is the accessory run, which is
             // itself sized by this pill.
             .max_w(ctx.px(BRANCH_WORKTREE_BADGE_MAX_W_PX))
+            // The only accessory that gives way when the row is too narrow.
+            .flex_shrink(1.0)
+            .min_w(px(0.0))
             .overflow_hidden()
-            .child(ctx.svg_icon(WORKTREE_ICON_PATH, badge_colors.icon, 9.0))
+            .child(
+                ctx.svg_icon(WORKTREE_ICON_PATH, badge_colors.icon, 9.0)
+                    .flex_none(),
+            )
             .child(
                 div().min_w(px(0.0)).overflow_hidden().child(
                     components::TruncatedText::new(worktree_badge_label, theme.ui_text(11.0))

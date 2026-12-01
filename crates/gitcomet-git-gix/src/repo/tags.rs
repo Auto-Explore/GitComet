@@ -103,6 +103,16 @@ impl GixRepo {
             .map_err(|e| Error::new(ErrorKind::Backend(format!("gix tags: {e}"))).with_source(e))?
             .peeled();
 
+        // Taken out so the reads run unlocked; a listing racing this one
+        // reads its tags' objects again, which is harmless.
+        let known = std::mem::take(
+            &mut *self
+                .tag_time_cache
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner()),
+        );
+        let mut times =
+            rustc_hash::FxHashMap::with_capacity_and_hasher(iter.size_hint().0, Default::default());
         let mut tags = Vec::with_capacity(iter.size_hint().0);
         for reference in iter {
             cancellation.check_cancelled()?;
@@ -111,7 +121,16 @@ impl GixRepo {
             })?;
             let name = reference.name().shorten().to_str_lossy().into_owned();
             let peeled = reference.id().detach();
-            let created = tag_created(&repo, reference.target().try_id(), peeled);
+            let raw = reference.target().try_id().map(ToOwned::to_owned);
+            // The object the time is read from, one read per tag when new.
+            let dated = raw.unwrap_or(peeled);
+            let created = known
+                .get(&dated)
+                .copied()
+                .or_else(|| tag_created(&repo, raw.as_deref(), peeled));
+            if let Some(created) = created {
+                times.insert(dated, created);
+            }
             let target = CommitId(oid_to_arc_str(&peeled));
             tags.push(Tag {
                 name,
@@ -119,6 +138,10 @@ impl GixRepo {
                 created,
             });
         }
+        *self
+            .tag_time_cache
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = times;
 
         cancellation.check_cancelled()?;
         tags.sort_unstable_by(|a, b| a.name.cmp(&b.name));
@@ -401,6 +424,37 @@ mod tests {
         let at = |secs| Some(std::time::UNIX_EPOCH + std::time::Duration::from_secs(secs));
         assert_eq!(created("light"), at(1_000_000_000));
         assert_eq!(created("annotated"), at(1_500_000_000));
+    }
+
+    /// Tag times are read once per tag: a listing keeps them by the object
+    /// they came from, and forgets a deleted tag's.
+    #[test]
+    fn a_listing_keeps_only_its_tags_times() {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = open_repo(dir.path());
+        git_dated(
+            dir.path(),
+            1_000_000_000,
+            &["commit", "--allow-empty", "-m", "base"],
+        );
+        git_dated(dir.path(), 1_000_000_000, &["tag", "light"]);
+        git_dated(
+            dir.path(),
+            1_500_000_000,
+            &["tag", "-a", "-m", "release", "annotated"],
+        );
+        let list = || {
+            repo.list_tags_cancellable_impl(&CancellationToken::new())
+                .unwrap()
+        };
+        let kept = || repo.tag_time_cache.lock().unwrap().len();
+        let first = list();
+        // One entry per dated object: the commit and the tag object.
+        assert_eq!(kept(), 2);
+        assert_eq!(list(), first, "a kept time reads the same");
+        git_dated(dir.path(), 1_500_000_000, &["tag", "-d", "annotated"]);
+        assert_eq!(list().len(), 1);
+        assert_eq!(kept(), 1);
     }
 
     #[test]

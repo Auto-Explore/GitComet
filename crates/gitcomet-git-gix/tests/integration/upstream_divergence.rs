@@ -303,6 +303,36 @@ fn branches_without_tracking_config_still_count_commits_on_no_remote() {
     );
 }
 
+/// A remote that renamed its default branch leaves `origin/HEAD` pointing at
+/// a ref a prune then removes. That ref names no commit, so it is skipped:
+/// the other remote branches still decide what is unpushed.
+#[test]
+fn a_dangling_remote_head_does_not_stop_the_count() {
+    let dir = tempfile::tempdir().unwrap();
+    let work_repo = dir.path().join("work");
+    init_work_repo(&work_repo);
+    add_origin(dir.path(), &work_repo);
+    commit_file(&work_repo, "base.txt");
+    run_git(&work_repo, &["push", "origin", "main"]);
+    commit_file(&work_repo, "local.txt");
+    run_git(
+        &work_repo,
+        &[
+            "symbolic-ref",
+            "refs/remotes/origin/HEAD",
+            "refs/remotes/origin/renamed-away",
+        ],
+    );
+
+    assert_eq!(
+        branch_publications(&work_repo),
+        [(
+            "main".to_owned(),
+            BranchPublication::Unpushed { commits: 1 }
+        )]
+    );
+}
+
 #[test]
 fn deleted_upstream_reads_as_gone_without_a_count() {
     let dir = tempfile::tempdir().unwrap();

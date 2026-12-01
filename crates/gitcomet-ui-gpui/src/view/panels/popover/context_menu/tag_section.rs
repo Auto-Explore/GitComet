@@ -3,12 +3,13 @@ use super::*;
 /// The Tags header's menu: tag HEAD, fetch every remote's tags, and prune the
 /// local tags no remote has.
 pub(super) fn model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
-    let remotes: Vec<String> = this
+    let loaded = this
         .state
         .repos
         .iter()
         .find(|repo| repo.id == repo_id)
-        .and_then(|repo| repo.remotes.ready())
+        .and_then(|repo| repo.remotes.ready());
+    let remotes: Vec<String> = loaded
         .map(|remotes| remotes.iter().map(|remote| remote.name.clone()).collect())
         .unwrap_or_default();
     let mut tooltips = FxHashMap::default();
@@ -39,7 +40,15 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
                 remote: String::new(),
             }),
         });
-        tooltips.insert(items.len() - 1, "No remotes".into());
+        tooltips.insert(
+            items.len() - 1,
+            if loaded.is_some() {
+                "No remotes"
+            } else {
+                "Remotes are still loading"
+            }
+            .into(),
+        );
     } else {
         // One remote keeps the mnemonic; several each get their own entry.
         let single = remotes.len() == 1;

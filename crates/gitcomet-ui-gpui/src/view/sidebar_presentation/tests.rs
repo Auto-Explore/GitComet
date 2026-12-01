@@ -124,7 +124,7 @@ fn section_gaps_precede_every_section_except_the_first_row() {
     .unwrap();
     assert!(matches!(
         plain.rows[0],
-        BranchSidebarRow::SectionHeader { .. }
+        BranchSidebarRow::WorktreesHeader { .. }
     ));
     assert!(plain.structure.sections.len() > 1);
     assert_eq!(gaps(&plain).len(), plain.structure.sections.len() - 1);
@@ -1214,12 +1214,11 @@ mod contributed {
                 header_ix(&p, &sections[3].id)
             ]
         );
+        // Worktrees is the first section, so what goes before it opens the list.
+        assert_eq!(before_worktrees, 0);
         for section in &sections {
             let header = header_ix(&p, &section.id);
-            assert!(matches!(
-                p.rows[header - 1],
-                BranchSidebarRow::SectionSpacer
-            ));
+            assert!(header == 0 || matches!(p.rows[header - 1], BranchSidebarRow::SectionSpacer));
             assert!(
                 p.row_keys[header + 1].starts_with("tree:"),
                 "{}",

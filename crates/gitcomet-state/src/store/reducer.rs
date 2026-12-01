@@ -2233,7 +2233,12 @@ fn reduce_inner(
             name,
             index,
         } => {
-            begin_local_action(state, repo_id);
+            // The branch is checked out before the stash is applied, so HEAD
+            // moves even when the apply then fails.
+            if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
+                repo_state.set_detached_head_commit(None);
+            }
+            begin_head_changing_local_action(state, repo_id);
             vec![Effect::StashBranch {
                 repo_id,
                 name,
