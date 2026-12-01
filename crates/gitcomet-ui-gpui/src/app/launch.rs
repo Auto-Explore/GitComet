@@ -782,7 +782,7 @@ pub(super) fn open_initial_gitcomet_windows_after_workspace_initialization(
 
 /// A Dock click with no windows brings back the workspaces a launch would
 /// restore. False when it opened none.
-#[cfg(any(test, target_os = "macos"))]
+#[cfg(target_os = "macos")]
 pub(super) fn reopen_restorable_workspaces(cx: &mut App) -> bool {
     for workspace_id in crate::workspaces::restorable_closed_workspace_ids(cx) {
         let _ = activate_or_open_workspace(cx, workspace_id);
