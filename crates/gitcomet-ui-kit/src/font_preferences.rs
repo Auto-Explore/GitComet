@@ -1,7 +1,8 @@
 use crate::bundled_fonts;
-use gpui::{App, BorrowAppContext, FontFeatures, TextSystem, Window};
+use gitcomet_fonts::UI_FALLBACK_FONTS;
+use gpui::{App, BorrowAppContext, FontFallbacks, FontFeatures, TextSystem, Window};
 use std::collections::BTreeMap;
-use std::sync::{Arc, OnceLock};
+use std::sync::{Arc, LazyLock, OnceLock};
 
 pub const UI_SYSTEM_FONT_FAMILY: &str = ".SystemUIFont";
 pub const DEFAULT_UI_FONT_FAMILY: &str = bundled_fonts::IBM_PLEX_SANS_FONT_FAMILY;
@@ -12,6 +13,14 @@ const LEGACY_EDITOR_MONOSPACE_FONT_FAMILY: &str = "monospace";
 
 static FONT_OPTION_CATALOG: OnceLock<FontOptionCatalog> = OnceLock::new();
 static SYSTEM_FONT_CATALOG: OnceLock<SystemFontCatalog> = OnceLock::new();
+static DEFAULT_FONT_FALLBACKS: LazyLock<FontFallbacks> = LazyLock::new(|| {
+    FontFallbacks::from_fonts(
+        UI_FALLBACK_FONTS
+            .iter()
+            .map(|(family, _)| family.to_string())
+            .collect(),
+    )
+});
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
 const SYSTEM_UI_FONT_CANDIDATES: &[&str] = &[
@@ -144,6 +153,7 @@ pub fn current_ui_font(cx: &mut App) -> gpui::Font {
     gpui::Font {
         family: applied_ui_font_family(&preferences.ui_font_family, cx).into(),
         features: applied_font_features(preferences.use_font_ligatures),
+        fallbacks: Some(DEFAULT_FONT_FALLBACKS.clone()),
         ..Default::default()
     }
 }
@@ -243,7 +253,12 @@ fn collect_system_font_catalog(text_system: &TextSystem) -> SystemFontCatalog {
         text_system
             .all_font_names()
             .into_iter()
-            .chain(bundled.map(str::to_owned)),
+            .chain(bundled.map(str::to_owned))
+            .chain(
+                UI_FALLBACK_FONTS
+                    .iter()
+                    .map(|(family, _)| family.to_string()),
+            ),
     );
     let resolved_system_ui_family = resolved_system_ui_font_family(&all_families);
 
@@ -341,7 +356,9 @@ fn is_bundled_font_family(font_family: &str) -> bool {
         bundled_fonts::FIRA_CODE_FONT_FAMILY
             | bundled_fonts::IBM_PLEX_SANS_FONT_FAMILY
             | bundled_fonts::LILEX_FONT_FAMILY
-    )
+    ) || UI_FALLBACK_FONTS
+        .iter()
+        .any(|(family, _)| *family == font_family)
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -420,6 +437,38 @@ fn font_option_catalog(window: &Window) -> &'static FontOptionCatalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn bundled_fallbacks_shape_a_mixed_author_name_without_system_fonts(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        crate::test_support::use_real_text_backend_with_startup_font(cx);
+        cx.update(|app| bundled_fonts::register_after_first_frame(app).unwrap());
+        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        cx.update(|window, app| {
+            for weight in [gpui::FontWeight::NORMAL, gpui::FontWeight::SEMIBOLD] {
+                let mut font = current_ui_font(app);
+                font.weight = weight;
+                let text = "Alex Ирина علي مُحَمَّد 𝑷𝒉𝒊𝒍𝒐𝒄𝒂𝒍𝒚𝒔𝒕";
+                let run = gpui::TextRun {
+                    len: text.len(),
+                    font,
+                    ..Default::default()
+                };
+                let shaped = window
+                    .text_system()
+                    .shape_line(text.into(), gpui::px(14.), &[run]);
+                assert!(shaped.paint_fragments.len() >= 3);
+                for glyph in shaped
+                    .paint_fragments
+                    .iter()
+                    .flat_map(|run| run.glyphs.iter())
+                {
+                    assert_ne!(glyph.id, gpui::GlyphId(0), "missing glyph in {text}");
+                }
+            }
+        });
+    }
 
     #[cfg(not(any(target_os = "linux", target_os = "freebsd")))]
     #[test]

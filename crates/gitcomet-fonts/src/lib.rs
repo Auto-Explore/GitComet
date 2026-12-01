@@ -34,6 +34,17 @@ const LILEX_BOLD_ITALIC_BYTES: &[u8] = include_bytes!("../assets/lilex/Lilex-Bol
 pub const NOTO_EMOJI_FONT_FAMILY: &str = "Noto Emoji";
 pub const NOTO_EMOJI_BYTES: &[u8] = include_bytes!("../assets/noto_emoji/NotoEmoji.ttf");
 
+pub const UI_FALLBACK_FONTS: &[(&str, &[u8])] = &[
+    (
+        "IBM Plex Sans Arabic",
+        include_bytes!("../assets/ibm_plex_fallbacks/IBMPlexSansArabic-Regular.otf"),
+    ),
+    (
+        "IBM Plex Math",
+        include_bytes!("../assets/ibm_plex_fallbacks/IBMPlexMath-Regular.otf"),
+    ),
+];
+
 pub const BUNDLED_FONT_BYTES: &[&[u8]] = &[
     NOTO_EMOJI_BYTES,
     FIRA_CODE_REGULAR_BYTES,
