@@ -1,5 +1,5 @@
 //! The commit card at the top of the commit details: author, dates and the
-//! short SHA on one row, and the parent with the refs on this commit below.
+//! short SHA on one row, and the parents with the refs on this commit below.
 
 use super::*;
 use crate::theme::with_alpha;
@@ -25,43 +25,46 @@ const CHIP_DIVIDER_PX: f32 = 1.0;
 const CHIP_CHEVRON_PAD_X: gpui::Rems = gpui::rems(0.25);
 const CHIP_CHEVRON_ICON_PX: f32 = 12.0;
 
-/// The card's two SHA chips. A click copies the commit's own SHA but reveals
-/// the parent; both chevrons open the same commit menu.
 #[derive(Clone, Copy)]
 enum ShaChip {
     /// Washed when the history find query matched the SHA.
     Commit {
         find_matched: bool,
     },
-    Parent,
+    Parent {
+        number: usize,
+    },
 }
 
 impl ShaChip {
-    fn id(self) -> &'static str {
+    fn id(self) -> SharedString {
         match self {
-            Self::Commit { .. } => "commit_card_sha",
-            Self::Parent => "commit_card_parent",
+            Self::Commit { .. } => "commit_card_sha".into(),
+            Self::Parent { number: 1 } => "commit_card_parent".into(),
+            Self::Parent { number } => format!("commit_card_parent_{number}").into(),
         }
     }
 
-    fn menu_id(self) -> &'static str {
+    fn menu_id(self) -> SharedString {
         match self {
-            Self::Commit { .. } => "commit_card_sha_menu",
-            Self::Parent => "commit_card_parent_menu",
+            Self::Commit { .. } => "commit_card_sha_menu".into(),
+            Self::Parent { number: 1 } => "commit_card_parent_menu".into(),
+            Self::Parent { number } => format!("commit_card_parent_menu_{number}").into(),
         }
     }
 
-    fn tooltip(self) -> &'static str {
+    fn tooltip(self) -> SharedString {
         match self {
-            Self::Commit { .. } => "Copy commit SHA",
-            Self::Parent => "Go to parent commit",
+            Self::Commit { .. } => "Copy commit SHA".into(),
+            Self::Parent { number: 1 } => "Go to parent commit".into(),
+            Self::Parent { number } => format!("Go to parent {number}").into(),
         }
     }
 
     fn icon(self) -> Option<&'static str> {
         match self {
             Self::Commit { .. } => Some("icons/copy.svg"),
-            Self::Parent => None,
+            Self::Parent { .. } => None,
         }
     }
 
@@ -189,17 +192,17 @@ impl DetailsPaneView {
                         }
                         match chip {
                             ShaChip::Commit { .. } => this.copy_commit_sha(commit_id.clone(), cx),
-                            ShaChip::Parent => {
+                            ShaChip::Parent { .. } => {
                                 this.reveal_commit_in_history(repo_id, commit_id.clone(), cx)
                             }
                         }
                     }
                 }),
             )
-            .gitcomet_tooltip(theme, chip.tooltip().into());
+            .gitcomet_tooltip(theme, chip.tooltip());
 
         let menu = ChipMenu {
-            invoker: menu_id.into(),
+            invoker: menu_id,
             kind: PopoverKind::CommitShaLinkMenu {
                 repo_id,
                 commit_id: commit_id.clone(),
@@ -467,7 +470,6 @@ impl DetailsPaneView {
     ) -> Stateful<Div> {
         let theme = AppTheme::current(cx);
         let ui_scale = self.ui_scale();
-        let parent = details.parent_ids.first().cloned();
         let date = self.commit_details_date_display(details);
         let relative = (details.authored_at_unix != 0).then(|| {
             crate::view::date_time::format_relative_time(
@@ -568,23 +570,29 @@ impl DetailsPaneView {
                 div()
                     .text_size(theme.ui_text(12.0))
                     .text_color(theme.colors.foreground.secondary)
-                    .child("Parent"),
+                    .child(if details.parent_ids.len() > 1 {
+                        "Parents"
+                    } else {
+                        "Parent"
+                    }),
             );
-        bottom = match parent {
-            Some(parent) => bottom.child(self.commit_card_sha_chip(
-                ShaChip::Parent,
-                repo_id,
-                parent,
-                current,
-                cx,
-            )),
-            None => bottom.child(
+        if details.parent_ids.is_empty() {
+            bottom = bottom.child(
                 div()
                     .text_size(theme.ui_text(12.0))
                     .text_color(theme.colors.foreground.secondary)
                     .child("none (root commit)"),
-            ),
-        };
+            );
+        }
+        for (index, parent) in details.parent_ids.iter().enumerate() {
+            bottom = bottom.child(self.commit_card_sha_chip(
+                ShaChip::Parent { number: index + 1 },
+                repo_id,
+                parent.clone(),
+                current,
+                cx,
+            ));
+        }
         if !pills.is_empty() {
             bottom = bottom.child(div().w(px(1.0)).h(px(14.0)).bg(theme.colors.stroke.default));
             for pill in pills.into_iter().take(MAX_REF_PILLS) {
