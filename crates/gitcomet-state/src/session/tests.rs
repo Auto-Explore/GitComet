@@ -1232,6 +1232,40 @@ fn history_show_graph_gradient_round_trips_and_survives_other_writers() {
 }
 
 #[test]
+fn show_repo_tab_close_button_round_trips_and_survives_other_writers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    assert_eq!(load_from_path(&path).show_repo_tab_close_button, None);
+
+    for enabled in [false, true] {
+        persist_ui_settings_to_path(
+            UiSettings {
+                show_repo_tab_close_button: Some(enabled),
+                ..UiSettings::default()
+            },
+            &path,
+        )
+        .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json["show_repo_tab_close_button"], enabled);
+        // A writer that does not own the setting leaves it alone.
+        persist_ui_settings_to_path(
+            UiSettings {
+                show_timezone: Some(true),
+                ..UiSettings::default()
+            },
+            &path,
+        )
+        .unwrap();
+        persist_recent_repo_to_path(dir.path(), &path).unwrap();
+        assert_eq!(
+            load_from_path(&path).show_repo_tab_close_button,
+            Some(enabled)
+        );
+    }
+}
+
+#[test]
 fn history_hidden_refs_round_trip_and_survive_other_writers() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session.json");

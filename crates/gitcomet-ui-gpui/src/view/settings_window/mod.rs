@@ -493,7 +493,7 @@ impl SettingsCategory {
                 "appearance theme themes color colour scheme dark light automatic custom \
                  interface default ui scale zoom density compact comfortable spacious window controls \
                  title bar minimize maximize tiling typography ui font editor font ligatures \
-                 font size markdown preview"
+                 font size markdown preview repository tabs close button"
             }
             Self::Workspaces => {
                 "workspaces workspace window group rename name title bar color colour theme \
@@ -656,6 +656,7 @@ pub(crate) struct SettingsWindowView {
     date_time_format: DateTimeFormat,
     timezone: Timezone,
     show_timezone: bool,
+    show_repo_tab_close_button: bool,
     change_tracking_view: ChangeTrackingView,
     file_list_layout: FileListLayout,
     file_list_sort: crate::view::rows::CommitFileSort,
@@ -1103,6 +1104,7 @@ impl SettingsWindowView {
         let date_time_format = ui_preferences.appearance.date_time_format;
         let timezone = ui_preferences.appearance.timezone;
         let show_timezone = ui_preferences.appearance.show_timezone;
+        let show_repo_tab_close_button = ui_preferences.appearance.show_repo_tab_close_button;
         let change_tracking_view = ui_preferences.change_tracking.view;
         let file_list_layout = ui_preferences.file_lists.layout;
         let file_list_sort = ui_preferences.file_lists.sort;
@@ -1516,6 +1518,7 @@ impl SettingsWindowView {
             date_time_format,
             timezone,
             show_timezone,
+            show_repo_tab_close_button,
             change_tracking_view,
             file_list_layout,
             file_list_sort,

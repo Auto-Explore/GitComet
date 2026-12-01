@@ -386,6 +386,19 @@ impl GitCometView {
         self.sync_date_preferences_to_children(cx);
     }
 
+    pub(in crate::view) fn set_show_repo_tab_close_button_preference(
+        &mut self,
+        enabled: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.update_ui_preferences(cx, move |preferences| {
+            preferences.appearance.show_repo_tab_close_button = enabled;
+        });
+        self.repo_tabs_bar.update(cx, |bar, cx| {
+            bar.set_show_close_button(enabled, cx);
+        });
+    }
+
     pub(in crate::view) fn set_change_tracking_view(
         &mut self,
         next: ChangeTrackingView,
@@ -1049,6 +1062,9 @@ impl GitCometView {
             PreferenceChange::Timezone(timezone) => self.set_timezone_preference(timezone, cx),
             PreferenceChange::ShowTimezone(enabled) => {
                 self.set_show_timezone_preference(enabled, cx)
+            }
+            PreferenceChange::ShowRepoTabCloseButton(enabled) => {
+                self.set_show_repo_tab_close_button_preference(enabled, cx)
             }
             PreferenceChange::ChangeTrackingView(next) => self.set_change_tracking_view(next, cx),
             PreferenceChange::FileListLayout(next) => self.set_file_list_layout(next, cx),

@@ -41,6 +41,7 @@ impl SettingsWindowView {
             date_time_format: Some(self.date_time_format.key().to_string()),
             timezone: Some(self.timezone.key()),
             show_timezone: Some(self.show_timezone),
+            show_repo_tab_close_button: Some(self.show_repo_tab_close_button),
             change_tracking_view: Some(self.change_tracking_view.key().to_string()),
             file_list_layout: Some(self.file_list_layout.key().to_string()),
             file_list_sort: Some(self.file_list_sort.key().to_string()),
@@ -697,6 +698,21 @@ impl SettingsWindowView {
         self.show_timezone = enabled;
         self.persist_preferences(cx);
         self.broadcast_preference(PreferenceChange::ShowTimezone(enabled), cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_show_repo_tab_close_button(
+        &mut self,
+        enabled: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.show_repo_tab_close_button == enabled {
+            return;
+        }
+
+        self.show_repo_tab_close_button = enabled;
+        self.persist_preferences(cx);
+        self.broadcast_preference(PreferenceChange::ShowRepoTabCloseButton(enabled), cx);
         cx.notify();
     }
 

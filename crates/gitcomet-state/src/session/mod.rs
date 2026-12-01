@@ -54,6 +54,7 @@ pub struct UiSession {
     pub date_time_format: Option<String>,
     pub timezone: Option<String>,
     pub show_timezone: Option<bool>,
+    pub show_repo_tab_close_button: Option<bool>,
     pub change_tracking_view: Option<String>,
     pub file_list_layout: Option<String>,
     pub file_list_sort: Option<String>,
@@ -220,6 +221,8 @@ pub(crate) struct UiSessionFile {
     timezone: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     show_timezone: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    show_repo_tab_close_button: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     change_tracking_view: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -529,6 +532,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
         date_time_format: file.date_time_format,
         timezone: file.timezone,
         show_timezone: file.show_timezone,
+        show_repo_tab_close_button: file.show_repo_tab_close_button,
         change_tracking_view: file.change_tracking_view,
         file_list_layout: file.file_list_layout,
         file_list_sort: file.file_list_sort,

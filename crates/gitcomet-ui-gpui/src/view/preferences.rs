@@ -37,6 +37,9 @@ pub(super) struct AppearancePreferences {
     pub(super) date_time_format: DateTimeFormat,
     pub(super) timezone: Timezone,
     pub(super) show_timezone: bool,
+    /// Hovered repository tabs show a close button. Middle-click and the
+    /// tab's context menu close a tab either way.
+    pub(super) show_repo_tab_close_button: bool,
 }
 
 impl Default for AppearancePreferences {
@@ -52,6 +55,7 @@ impl Default for AppearancePreferences {
             date_time_format: DateTimeFormat::YmdHm,
             timezone: Timezone::default(),
             show_timezone: true,
+            show_repo_tab_close_button: true,
         }
     }
 }
@@ -358,6 +362,7 @@ impl UiPreferences {
                     .and_then(Timezone::from_key)
                     .unwrap_or_default(),
                 show_timezone: session.show_timezone.unwrap_or(true),
+                show_repo_tab_close_button: session.show_repo_tab_close_button.unwrap_or(true),
             },
             change_tracking: ChangeTrackingPreferences {
                 view: session
@@ -533,6 +538,7 @@ mod tests {
         assert!(preferences.diff.show_line_numbers);
         assert!(preferences.history.show_graph);
         assert!(preferences.history.show_graph_gradient);
+        assert!(preferences.appearance.show_repo_tab_close_button);
         // The store carries its own default for the reducer; the two must agree
         // or the Files tab would follow the selection until the first sync.
         assert_eq!(
