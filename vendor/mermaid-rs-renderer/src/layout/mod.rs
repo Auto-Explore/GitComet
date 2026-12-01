@@ -594,10 +594,10 @@ fn compute_flowchart_layout(
             } else {
                 label.clone()
             };
+            let decoded = crate::label_markup::decode(&label_text);
             if graph.kind == crate::ir::DiagramKind::Flowchart
-                && !label_text.contains('\n')
-                && !label_text.contains("<br")
-                && label_text.chars().count() >= FLOWCHART_EDGE_LABEL_WRAP_TRIGGER_CHARS
+                && !decoded.contains('\n')
+                && decoded.chars().count() >= FLOWCHART_EDGE_LABEL_WRAP_TRIGGER_CHARS
             {
                 // Keep very long flowchart edge labels in a narrower block so
                 // routing + placement can avoid large cross-label collisions.
