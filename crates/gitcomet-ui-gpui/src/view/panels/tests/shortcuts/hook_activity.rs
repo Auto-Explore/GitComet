@@ -2043,3 +2043,107 @@ fn clone_progress_card_keeps_percentage_steady(cx: &mut gpui::TestAppContext) {
         }
     }
 }
+
+/// Publications rebuild operation progress only when some repository's
+/// feedback changed. A background repository's operation finishing is such a
+/// change; a maintenance recommendation is not feedback and still shows on the
+/// publication that carries it.
+#[gpui::test]
+fn progress_follows_feedback_while_other_state_changes_beside_it(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let fixture = |id: u64| {
+        shortcut_fixture_repo(
+            RepoId(id),
+            &std::env::temp_dir().join(format!(
+                "gitcomet_ui_test_{}_shared_feedback_{id}",
+                std::process::id()
+            )),
+            &CommitId(format!("{id}{id}{id}{id}").into()),
+        )
+    };
+    let lane_len = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            view.read(app)
+                .toast_host
+                .read(app)
+                .operation_progress_for_tests()
+                .len()
+        })
+    };
+    let active = fixture(760);
+    let mut background = fixture(761);
+    background
+        .feedback_mut()
+        .hook_activity
+        .push(running_fetch(761, Some(10)));
+    background.feedback_mut().hook_activity_rev = 1;
+    apply_state(
+        cx,
+        &view,
+        hook_activity_state_for_two_repos(RepoId(760), active.clone(), background.clone()),
+    );
+    draw_and_drain_test_window(cx);
+    assert_eq!(lane_len(cx), 1);
+
+    let mut recommended = active;
+    recommended.common_dir = Some(Arc::from(std::path::Path::new("/tmp/shared-feedback/.git")));
+    recommended.maintenance.recommended = true;
+    apply_state(
+        cx,
+        &view,
+        hook_activity_state_for_two_repos(RepoId(760), recommended.clone(), background.clone()),
+    );
+    draw_and_drain_test_window(cx);
+    assert!(
+        cx.debug_bounds("maintenance_recommendation_760").is_some(),
+        "a recommendation beside unchanged feedback shows"
+    );
+    assert_eq!(lane_len(cx), 1, "unchanged feedback keeps its progress");
+
+    background.feedback_mut().hook_activity.clear();
+    background.feedback_mut().hook_activity_rev = 2;
+    apply_state(
+        cx,
+        &view,
+        hook_activity_state_for_two_repos(RepoId(760), recommended, background),
+    );
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        lane_len(cx),
+        0,
+        "the background repository's finished operation leaves the lane"
+    );
+}
+
+#[gpui::test]
+fn progress_already_reported_when_the_window_attaches_is_shown(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let mut repo = shortcut_fixture_repo(
+        RepoId(762),
+        &std::env::temp_dir().join(format!(
+            "gitcomet_ui_test_{}_progress_at_attach",
+            std::process::id()
+        )),
+        &CommitId("7627627627627627".into()),
+    );
+    repo.feedback_mut()
+        .hook_activity
+        .push(running_fetch(762, Some(30)));
+    repo.feedback_mut().hook_activity_rev = 1;
+    store.replace_snapshot_for_test(app_state_with_active_repo(repo));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    draw_and_drain_test_window(cx);
+    let lane = cx.update(|_window, app| {
+        view.read(app)
+            .toast_host
+            .read(app)
+            .operation_progress_for_tests()
+            .len()
+    });
+    assert_eq!(lane, 1);
+}
