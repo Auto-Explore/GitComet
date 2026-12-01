@@ -248,6 +248,7 @@ stats_alloc = { version = "0.1.10", features = ["nightly"] }
 streaming-iterator = "0.1.9"
 strsim = "0.11.1"
 syn = "3"
+sys-locale = "0.3.2"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tempfile = "3.27.0"
 thiserror = "2.0"

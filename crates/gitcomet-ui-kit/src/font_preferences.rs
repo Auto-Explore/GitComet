@@ -1,5 +1,7 @@
+mod cjk;
+
 use crate::bundled_fonts;
-use gitcomet_fonts::UI_FALLBACK_FONTS;
+use gitcomet_fonts::{IBM_PLEX_MATH, IBM_PLEX_SANS_ARABIC, ui_fallback_families};
 use gpui::{App, BorrowAppContext, FontFallbacks, FontFeatures, TextSystem, Window};
 use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, LazyLock, OnceLock};
@@ -15,10 +17,9 @@ static FONT_OPTION_CATALOG: OnceLock<FontOptionCatalog> = OnceLock::new();
 static SYSTEM_FONT_CATALOG: OnceLock<SystemFontCatalog> = OnceLock::new();
 static DEFAULT_FONT_FALLBACKS: LazyLock<FontFallbacks> = LazyLock::new(|| {
     FontFallbacks::from_fonts(
-        UI_FALLBACK_FONTS
-            .iter()
-            .map(|(family, _)| family.to_string())
-            .collect(),
+        [IBM_PLEX_SANS_ARABIC, IBM_PLEX_MATH, cjk::preferred_family()]
+            .map(str::to_owned)
+            .into(),
     )
 });
 
@@ -326,11 +327,7 @@ fn collect_system_font_catalog(text_system: &TextSystem) -> SystemFontCatalog {
             .all_font_names()
             .into_iter()
             .chain(bundled.map(str::to_owned))
-            .chain(
-                UI_FALLBACK_FONTS
-                    .iter()
-                    .map(|(family, _)| family.to_string()),
-            ),
+            .chain(ui_fallback_families().map(str::to_owned)),
     );
     let resolved_system_ui_family = resolved_system_ui_font_family(&all_families);
 
@@ -428,9 +425,7 @@ fn is_bundled_font_family(font_family: &str) -> bool {
         bundled_fonts::FIRA_CODE_FONT_FAMILY
             | bundled_fonts::IBM_PLEX_SANS_FONT_FAMILY
             | bundled_fonts::LILEX_FONT_FAMILY
-    ) || UI_FALLBACK_FONTS
-        .iter()
-        .any(|(family, _)| *family == font_family)
+    ) || ui_fallback_families().any(|family| family == font_family)
 }
 
 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
@@ -521,14 +516,18 @@ mod tests {
             let missing = "Uninstalled Test Font".to_string();
             let systems = window.text_system();
             let plex = systems.resolve_font(&gpui::font("IBM Plex Sans"));
-            for (first, second) in [("Fira Code", "Lilex"), ("Lilex", "Fira Code")] {
+            for (first, second, text) in [
+                ("Fira Code", "Lilex", "A\u{e0b0}"),
+                ("Lilex", "Fira Code", "A\u{e0b0}"),
+                ("Noto Sans CJK SC", "Noto Sans CJK JP", "A骨"),
+                ("Noto Sans CJK JP", "Noto Sans CJK SC", "A骨"),
+            ] {
                 let expected = systems.resolve_font(&gpui::font(first));
                 let before = bundled_fonts::FontGeneration::current();
                 let prefs =
                     set_fallback_families(app, &[missing.clone(), first.into(), second.into()]);
                 assert_eq!(prefs.fallback_families(), [missing.as_str(), first, second]);
                 assert_ne!(before, bundled_fonts::FontGeneration::current());
-                let text = "A\u{e0b0}";
                 let run = gpui::TextRun {
                     len: text.len(),
                     font: current_ui_font(app),
@@ -575,6 +574,52 @@ mod tests {
                     assert_ne!(glyph.id, gpui::GlyphId(0), "missing glyph in {text}");
                 }
             }
+        });
+    }
+
+    #[gpui::test]
+    fn bundled_fallbacks_render_cjk_author_names_and_avatar_without_system_fonts(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        use crate::components::{author_initials, fit_author_initials};
+        use gpui::{FontWeight, GlyphId, TextStyle, px, size};
+
+        crate::test_support::use_real_text_backend_with_startup_font(cx);
+        cx.update(|app| bundled_fonts::register_after_first_frame(app).unwrap());
+        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        cx.update(|window, app| {
+            let style = TextStyle {
+                font_family: DEFAULT_UI_FONT_FAMILY.into(),
+                font_fallbacks: Some(current_fallbacks(app)),
+                ..Default::default()
+            };
+            for name in ["张小白", "陳曉琳", "山田さくら", "김민준"] {
+                let shaped = window.text_system().shape_line(
+                    name.into(),
+                    px(14.0),
+                    &[style.to_run(name.len())],
+                );
+                let glyphs: Vec<_> = shaped
+                    .paint_fragments
+                    .iter()
+                    .flat_map(|run| run.glyphs.iter().map(|glyph| glyph.id))
+                    .collect();
+                assert_eq!(glyphs.len(), name.chars().count(), "glyph count for {name}");
+                assert!(!glyphs.contains(&GlyphId(0)), "missing glyph in {name}");
+            }
+            let initials = author_initials("张小白").into();
+            let extent = px(16.0) * std::f32::consts::FRAC_1_SQRT_2;
+            let avatar = fit_author_initials(
+                &initials,
+                px(7.5),
+                size(extent, extent),
+                &TextStyle {
+                    font_weight: FontWeight::SEMIBOLD,
+                    ..style
+                },
+                window,
+            );
+            assert_eq!(avatar.text.as_ref(), "张小");
         });
     }
 

@@ -37,21 +37,26 @@ resize border is not part of this and still follows the UI scale.
 
 GitComet can display several scripts in the same name, commit message, or line
 of code. It tries the selected UI or editor font first, then your fallback fonts
-in order, then the bundled Plex Sans Arabic and Plex Math faces and the system
-font fallback.
+in order, then the bundled Plex Sans Arabic, Plex Math, and Noto Sans CJK
+faces, followed by the operating system's fallback fonts.
 
 Open **Settings → Appearance → Typography → Fallback fonts** to search and add
 fonts, move a font up or down, or remove it. Changes apply in open windows and
 are saved across restarts. An unavailable font stays in the list and is used
-again when you install it. For Chinese and Japanese characters with shared
-Unicode code points, put your preferred regional font first.
+again when you install it.
 
-Use **Install fonts** to find Noto Sans CJK downloads for Japanese, Simplified
-Chinese, and Traditional Chinese. Restart GitComet after installing fonts.
-[Noto CJK downloads](https://github.com/notofonts/noto-cjk/blob/main/Sans/README.md)
+Chinese, Japanese, and Korean names work offline. For characters shared
+across languages, GitComet picks the bundled regional face for the first
+Chinese, Japanese, or Korean language in your system preferences. It uses
+Simplified Chinese when none is set. To choose another form, move the
+**Noto Sans CJK** family with your preferred regional suffix to the top of
+your fallback list. Choose **JP** for Japan, **KR** for Korea, **SC** for
+Simplified Chinese, **TC** for Taiwan, or **HK** for Hong Kong.
 
-- **Linux** can use a distribution package such as `noto-fonts-cjk` on Arch
-  or `fonts-noto-cjk` on Debian and Ubuntu.
+Use **Install fonts** to find additional Noto families. Restart GitComet after
+installing a font. [Noto font downloads](https://fonts.google.com/noto)
+
+- **Linux** can install fonts with its font manager or package manager.
 - **Windows** can install downloaded fonts or supplemental language fonts in
   **Settings → Personalization → Fonts**.
   [Microsoft font installation guide](https://support.microsoft.com/en-us/windows/experience/personalization/manage-fonts-in-windows)

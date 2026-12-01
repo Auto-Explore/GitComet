@@ -288,7 +288,8 @@ mod tests {
                 fitted.ascent + fitted.descent,
                 limit.height
             );
-            let missing = fit_author_initials(&"山田".into(), px(7.5), limit, &style, window);
+            let missing =
+                fit_author_initials(&"\u{0378}\u{0379}".into(), px(7.5), limit, &style, window);
             assert_eq!(missing.text.as_ref(), "?");
             assert_ne!(missing.paint_fragments[0].glyphs[0].id, GlyphId(0));
         });

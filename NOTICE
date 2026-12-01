@@ -4,10 +4,12 @@ Contact: info@autoexplore.ai
 This project is licensed under the GNU Affero General Public License Version 3
 (AGPL-3.0-only). See LICENSE-AGPL-3.0.
 
-The bundled IBM Plex Sans Arabic and IBM Plex Math fonts are distributed
-under the following license.
+The bundled IBM Plex Sans Arabic, IBM Plex Math, and Noto Sans CJK fonts
+are distributed under the following license.
 
 Copyright © 2017 IBM Corp. with Reserved Font Name "Plex"
+Noto Sans CJK: © 2014-2021 Adobe (http://www.adobe.com/).
+Noto is a trademark of Google Inc.
 
 This Font Software is licensed under the SIL Open Font License, Version 1.1.
 

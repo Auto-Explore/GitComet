@@ -63,7 +63,7 @@ fn ui_font_bytes() -> impl Iterator<Item = &'static [u8]> {
     BUNDLED_FONT_BYTES
         .iter()
         .copied()
-        .chain(UI_FALLBACK_FONTS.iter().map(|(_, face)| *face))
+        .chain(UI_FALLBACK_FONTS.iter().map(|font| font.bytes))
 }
 
 struct DeferredFonts(Vec<&'static [u8]>);
@@ -81,7 +81,8 @@ fn first_face(ui_family: Option<&str>) -> &'static [u8] {
         Some(NOTO_EMOJI_FONT_FAMILY) => NOTO_EMOJI_BYTES,
         Some(family) => UI_FALLBACK_FONTS
             .iter()
-            .find_map(|(name, face)| (*name == family).then_some(*face))
+            .find(|font| font.families.contains(&family))
+            .map(|font| font.bytes)
             .unwrap_or(IBM_PLEX_SANS_REGULAR_BYTES),
         None => IBM_PLEX_SANS_REGULAR_BYTES,
     }

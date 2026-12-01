@@ -14,7 +14,7 @@ use gpui::{
 use std::ops::Range;
 use std::sync::{Arc, LazyLock};
 
-const INSTALL_FONTS_URL: &str = "https://github.com/notofonts/noto-cjk/blob/main/Sans/README.md";
+const INSTALL_FONTS_URL: &str = "https://fonts.google.com/noto";
 static FALLBACK_FONT_WRITER: LazyLock<PreferenceWriter> = LazyLock::new(PreferenceWriter::default);
 
 pub(super) struct FontPickers {
@@ -111,7 +111,7 @@ impl SettingsWindowView {
                     self.link_row(
                         "settings_install_fonts",
                         "Install fonts",
-                        "Noto CJK".into(),
+                        "Noto fonts".into(),
                         theme,
                     )
                     .on_activate(
@@ -343,6 +343,6 @@ fn font_installation_hint() -> &'static str {
     } else if cfg!(target_os = "windows") {
         "Install fonts in Settings → Personalization → Fonts, then restart the app."
     } else {
-        "Install the downloaded fonts or your distribution's Noto CJK package, then restart the app."
+        "Install additional fonts with your font manager or package manager, then restart the app."
     }
 }
