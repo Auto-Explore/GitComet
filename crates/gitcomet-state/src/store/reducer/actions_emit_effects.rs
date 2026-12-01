@@ -583,8 +583,8 @@ pub(super) fn open_interactive_cherry_pick_setup(
             .map(|entry| entry.commit_id.clone())
             .collect();
         repo_state.interactive_cherry_pick_setup = Some(InteractiveCherryPickSetup {
-            entries,
-            source_colors,
+            entries: Arc::new(entries),
+            source_colors: Arc::new(source_colors),
             full_messages: Loadable::Loading,
         });
         return vec![Effect::LoadInteractiveCherryPickMessages { repo_id, ids }];

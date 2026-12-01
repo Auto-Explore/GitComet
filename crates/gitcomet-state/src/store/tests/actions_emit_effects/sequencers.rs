@@ -563,6 +563,8 @@ fn cherry_pick_setup_loads_full_messages_and_patches_entries() {
         .as_ref()
         .expect("setup opens in a loading state");
     assert!(matches!(setup.full_messages, Loadable::Loading));
+    // A snapshot published before the messages arrive shares the plan.
+    let published = state.clone();
 
     // Only after every full message arrives does the setup become editable;
     // the full body replaces the subject-only seed while the summary stays.
@@ -585,6 +587,16 @@ fn cherry_pick_setup_loads_full_messages_and_patches_entries() {
     assert_eq!(setup.entries[0].message, "subject\n\nfull body");
     assert_eq!(setup.entries[0].summary, "subject");
     assert!(matches!(setup.full_messages, Loadable::Ready(())));
+    assert_eq!(
+        published.repos[0]
+            .interactive_cherry_pick_setup
+            .as_ref()
+            .expect("the published setup")
+            .entries[0]
+            .message,
+        "subject",
+        "loading messages leaves the published snapshot's plan as it was"
+    );
 }
 
 #[test]
