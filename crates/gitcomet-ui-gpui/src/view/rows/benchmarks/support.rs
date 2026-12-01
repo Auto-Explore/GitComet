@@ -216,6 +216,8 @@ pub(crate) fn build_synthetic_repo_state_with_tags(
             } else {
                 SubmoduleStatus::UpToDate
             },
+            branch: None,
+            url: None,
         });
     }
     repo.submodules = Loadable::Ready(Arc::new(submodules_vec));
