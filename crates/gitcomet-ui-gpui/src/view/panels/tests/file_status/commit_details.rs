@@ -2702,3 +2702,104 @@ fn commit_card_branch_badge_shows_its_whole_name_when_the_line_has_room(
         "the whole name is on screen, so there is nothing to tooltip"
     );
 }
+
+/// Lists the chip fixture's commit in the stash list at `index`, after
+/// `index` other stashes.
+fn list_chip_commit_as_stash(
+    view: &gpui::Entity<crate::view::GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    index: usize,
+) {
+    let repo_id = gitcomet_state::model::RepoId(41);
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            let mut state = (*this.state).clone();
+            let repo = state
+                .repos
+                .iter_mut()
+                .find(|repo| repo.id == repo_id)
+                .expect("fixture repo");
+            let mut stashes: Vec<_> = (0..index)
+                .map(|ix| gitcomet_core::domain::StashEntry {
+                    index: ix,
+                    id: gitcomet_core::domain::CommitId(format!("{ix:0>40}").into()),
+                    message: "On main: newer".into(),
+                    created_at: None,
+                })
+                .collect();
+            stashes.push(gitcomet_core::domain::StashEntry {
+                index,
+                id: gitcomet_core::domain::CommitId(CHIP_COMMIT_SHA.into()),
+                message: "On main: saved".into(),
+                created_at: None,
+            });
+            repo.stashes = Loadable::Ready(Arc::new(stashes));
+            repo.stashes_rev = repo.stashes_rev.wrapping_add(1);
+            push_test_state(this, Arc::new(state), cx);
+        });
+    });
+    draw_and_drain_test_window(cx);
+}
+
+fn close_details_tooltip(
+    view: &gpui::Entity<crate::view::GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+) -> Option<SharedString> {
+    let close = cx
+        .debug_bounds("commit_details_close")
+        .expect("expected the close button")
+        .center();
+    cx.simulate_mouse_move(close, None, gpui::Modifiers::default());
+    crate::view::test_support::wait_for_native_tooltip(cx);
+    let text = crate::view::test_support::tooltip_text(cx, view);
+    cx.simulate_mouse_move(
+        gpui::point(px(1.0), px(1.0)),
+        None,
+        gpui::Modifiers::default(),
+    );
+    text
+}
+
+/// A selected stash is titled as one and carries a Stash pill whose menu
+/// follows the stash as the list renumbers. A plain commit gets neither.
+#[gpui::test]
+fn a_selected_stash_reads_stash_details_with_its_pill(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = commit_card_chip_fixture(cx);
+    let repo_id = gitcomet_state::model::RepoId(41);
+    assert_eq!(
+        close_details_tooltip(&view, cx),
+        Some("Close commit details".into())
+    );
+    assert!(cx.debug_bounds("commit_card_ref_badge_Stash").is_none());
+    assert!(cx.debug_bounds("commit_card_stash_menu_0").is_none());
+
+    list_chip_commit_as_stash(&view, cx, 1);
+    assert_eq!(
+        close_details_tooltip(&view, cx),
+        Some("Close stash details".into())
+    );
+    assert!(cx.debug_bounds("commit_card_ref_badge_Stash").is_some());
+
+    let chevron = cx
+        .debug_bounds("commit_card_stash_menu_1")
+        .expect("expected the stash pill's chevron");
+    simulate_counted_click(cx, chevron.center(), 1);
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        cx.update(|_window, app| crate::view::test_support::popover_kind(view.read(app), app)),
+        Some(PopoverKind::StashMenu {
+            repo_id,
+            index: 1,
+            message: "On main: saved".into(),
+        })
+    );
+    cx.update(|_window, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| host.close_popover(cx));
+    });
+
+    // Popping the newer stash renumbers this one.
+    list_chip_commit_as_stash(&view, cx, 0);
+    assert!(cx.debug_bounds("commit_card_stash_menu_0").is_some());
+    assert!(cx.debug_bounds("commit_card_stash_menu_1").is_none());
+}

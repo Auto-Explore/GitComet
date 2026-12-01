@@ -22,6 +22,7 @@ use std::collections::BTreeMap;
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 use std::process::Command;
+use std::sync::Arc;
 use std::thread;
 use std::time::Duration;
 
@@ -513,6 +514,8 @@ fn list_submodule(
                 recorded_head: gitlink.index_head_or_null(repo),
                 checked_out_head: None,
                 status: SubmoduleStatus::MissingMapping,
+                branch: None,
+                url: None,
             });
             (full_path, open_gitlink_repo(repo, relative_path)?)
         }
@@ -843,6 +846,12 @@ fn configured_submodule_row(
     full_path: PathBuf,
     gitlink: GitlinkIndexState,
 ) -> Result<(Submodule, Option<gix::Repository>)> {
+    // Shown and copied only, so an unreadable URL is left out, not an error.
+    let url = submodule.url().ok().map(|url| {
+        Arc::<str>::from(redact_url_userinfo(&bytes_to_text_preserving_utf8(
+            url.to_bstring().as_ref(),
+        )))
+    });
     if gitlink.conflict {
         return Ok((
             Submodule {
@@ -850,6 +859,8 @@ fn configured_submodule_row(
                 recorded_head: gitlink.null_head(repo),
                 checked_out_head: None,
                 status: SubmoduleStatus::MergeConflict,
+                branch: None,
+                url,
             },
             None,
         ));
@@ -863,6 +874,8 @@ fn configured_submodule_row(
                 recorded_head: gitlink.index_head_or_null(repo),
                 checked_out_head: None,
                 status: SubmoduleStatus::NotInitialized,
+                branch: None,
+                url,
             },
             None,
         ));
@@ -878,12 +891,23 @@ fn configured_submodule_row(
         .map(object_id_to_commit_id)
         .unwrap_or_else(|| gitlink.null_head(repo));
 
+    // The checked-out branch is a label; failing to read it hides it.
+    let branch = crate::refs::head_name(&nested_repo)
+        .ok()
+        .flatten()
+        .and_then(|name| {
+            name.as_bstr()
+                .strip_prefix(b"refs/heads/")
+                .map(|short| Arc::<str>::from(bytes_to_text_preserving_utf8(short)))
+        });
     Ok((
         Submodule {
             path: full_path,
             recorded_head: gitlink.index_head_or_null(repo),
             checked_out_head: Some(head),
             status,
+            branch,
+            url,
         },
         Some(nested_repo),
     ))

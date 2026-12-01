@@ -46,6 +46,51 @@ fn stash_create_list_apply_and_drop_work() {
     assert!(stashes.is_empty());
 }
 
+/// `git stash branch` starts the branch where the stash was made, checks it
+/// out with the stash applied, and drops the stash.
+#[test]
+fn stash_branch_checks_out_the_stash_base_with_the_stash_applied() {
+    test_git_env::ensure_initialized();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+
+    run_git(repo, &["init", "-b", "main"]);
+    run_git(repo, &["config", "user.email", "you@example.com"]);
+    run_git(repo, &["config", "user.name", "You"]);
+    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    write(repo, "a.txt", "one\n");
+    run_git(repo, &["add", "a.txt"]);
+    run_git(repo, &["commit", "-m", "init"]);
+    let base = run_git_output(repo, &["rev-parse", "HEAD"]);
+
+    let opened = GixBackend.open(repo).unwrap();
+    write(repo, "a.txt", "one\nstashed\n");
+    opened.stash_create("wip", false).unwrap();
+    // main moves on, so the branch has to start at the stash's base.
+    write(repo, "b.txt", "later\n");
+    run_git(repo, &["add", "b.txt"]);
+    run_git(repo, &["commit", "-m", "later"]);
+
+    assert!(opened.stash_branch("-bad", 0).is_err());
+    opened.stash_branch("from-stash", 0).unwrap();
+
+    assert_eq!(
+        run_git_output(repo, &["rev-parse", "--abbrev-ref", "HEAD"]).trim(),
+        "from-stash"
+    );
+    assert_eq!(run_git_output(repo, &["rev-parse", "HEAD"]), base);
+    assert_eq!(
+        fs::read_to_string(repo.join("a.txt")).unwrap(),
+        "one\nstashed\n"
+    );
+    assert!(
+        opened
+            .stash_list(&gitcomet_core::services::CancellationToken::new())
+            .unwrap()
+            .is_empty()
+    );
+}
+
 #[test]
 fn stash_apply_conflict_is_mergeable() {
     test_git_env::ensure_initialized();

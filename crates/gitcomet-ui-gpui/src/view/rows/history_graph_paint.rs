@@ -475,6 +475,7 @@ pub(super) fn paint_history_graph(
                 row_visual,
                 author,
                 initials_reveal,
+                row.node_dotted,
                 window,
             );
         }

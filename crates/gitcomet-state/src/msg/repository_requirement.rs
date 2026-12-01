@@ -55,6 +55,7 @@ impl Msg {
             | Self::OpenFileEditor { repo_id, .. }
             | Self::OpenInteractiveCherryPickSetup { repo_id, .. }
             | Self::PopStash { repo_id, .. }
+            | Self::StashBranch { repo_id, .. }
             | Self::Pull { repo_id, .. }
             | Self::PullBranch { repo_id, .. }
             | Self::Rebase { repo_id, .. }

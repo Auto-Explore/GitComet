@@ -580,6 +580,7 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
                 status,
                 recorded_head,
                 checked_out_head,
+                branch,
             } => {
                 let path_len = path
                     .to_str()
@@ -591,16 +592,21 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
                 status.hash(&mut h);
                 recorded_head.hash(&mut h);
                 checked_out_head.hash(&mut h);
+                branch.hash(&mut h);
             }
             BranchSidebarRow::StashItem {
                 index,
                 message,
-                tooltip,
+                title,
+                branch,
+                created_at,
                 ..
             } => {
                 index.hash(&mut h);
                 message.len().hash(&mut h);
-                tooltip.len().hash(&mut h);
+                title.hash(&mut h);
+                branch.hash(&mut h);
+                created_at.hash(&mut h);
             }
             BranchSidebarRow::TagItem {
                 name,

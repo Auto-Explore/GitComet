@@ -54,6 +54,7 @@ impl Render for InitialsCacheTestView {
                         row,
                         &author,
                         progress,
+                        false,
                         window,
                     );
                 };

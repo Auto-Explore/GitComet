@@ -89,6 +89,9 @@ impl PopoverHost {
                 name,
                 is_current_branch,
             } => rename_branch_prompt::panel(self, repo_id, name, is_current_branch, cx),
+            PopoverKind::StashBranchPrompt { message, .. } => {
+                stash_branch_prompt::panel(self, message, cx)
+            }
             PopoverKind::CheckoutRemoteBranchPrompt {
                 repo_id,
                 remote,
@@ -523,6 +526,12 @@ impl PopoverHost {
             }
             PopoverKind::BranchSectionMenu { repo_id, section } => {
                 self.context_menu_view(PopoverKind::BranchSectionMenu { repo_id, section }, cx)
+            }
+            PopoverKind::StashSectionMenu { repo_id } => {
+                self.context_menu_view(PopoverKind::StashSectionMenu { repo_id }, cx)
+            }
+            PopoverKind::TagSectionMenu { repo_id } => {
+                self.context_menu_view(PopoverKind::TagSectionMenu { repo_id }, cx)
             }
             PopoverKind::StashMenu {
                 repo_id,

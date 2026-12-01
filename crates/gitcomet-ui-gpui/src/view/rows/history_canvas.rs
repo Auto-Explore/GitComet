@@ -632,17 +632,22 @@ pub(super) fn paint_history_author_node(
     row: HistoryRowVisual,
     author: &HistoryAuthorVm,
     initials_reveal: f32,
+    // On no remote branch: its dot is a ring, where a pushed commit's is solid.
+    local_only: bool,
     window: &mut Window,
 ) {
     let scale = ui_scale::UiScale::from_window(window).with_appearance(theme.metrics);
     let disc = crate::theme::composite_over(row.background, with_alpha(row.lane, 0.12));
-    let background = crate::theme::mix_colors(row.lane, disc, initials_reveal);
+    // The dot grows into the initials disc: a solid dot fades its fill and
+    // gains its ring as it grows; a ring keeps both throughout.
+    let outline = if local_only { 1.0 } else { initials_reveal };
+    let background = crate::theme::mix_colors(row.lane, disc, outline);
     let foreground = readable_chip_foreground(theme, background, theme.colors.foreground.primary);
     super::history_shapes::paint_rounded_rect(
         bounds,
         bounds.size.width * 0.5,
         background,
-        super::history_node::ring_width(scale, window.scale_factor()) * initials_reveal,
+        super::history_node::ring_width(scale, window.scale_factor()) * outline,
         row.lane,
         window,
     );

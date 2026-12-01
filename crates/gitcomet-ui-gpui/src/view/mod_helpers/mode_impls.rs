@@ -175,6 +175,17 @@ pub(crate) enum PopoverKind {
         index: usize,
         message: String,
     },
+    /// The Stashes section header's menu.
+    StashSectionMenu {
+        repo_id: RepoId,
+    },
+    /// Names the branch `git stash branch` makes from a stash, which is found
+    /// again by its commit when submitted, since indices shift.
+    StashBranchPrompt {
+        repo_id: RepoId,
+        stash: CommitId,
+        message: String,
+    },
     CloneRepo,
     ResetPrompt {
         repo_id: RepoId,
@@ -517,6 +528,10 @@ pub(crate) enum PopoverKind {
         repo_id: RepoId,
         commit_id: CommitId,
         name: Option<String>,
+    },
+    /// The Tags section header's menu.
+    TagSectionMenu {
+        repo_id: RepoId,
     },
     HistoryBranchFilter {
         repo_id: RepoId,

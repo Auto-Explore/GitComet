@@ -63,6 +63,7 @@ pub(in crate::view) mod rows_cache;
 mod search_inputs;
 mod squash_prompt;
 mod stage_conflict_markers_confirm;
+mod stash_branch_prompt;
 mod stash_drop_confirm;
 mod stash_picker_prompt;
 mod stash_prompt;
@@ -663,6 +664,8 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
             | PopoverKind::ReflogEntryMenu { .. }
             | PopoverKind::FileHistoryCommitMenu { .. }
             | PopoverKind::TagMenu { .. }
+            | PopoverKind::TagSectionMenu { .. }
+            | PopoverKind::StashSectionMenu { .. }
             | PopoverKind::StatusFileMenu { .. }
             | PopoverKind::StatusConflictMenu { .. }
             | PopoverKind::BranchMenu { .. }
@@ -1133,6 +1136,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::KeyboardShortcuts => Some(keyboard_shortcuts::WIDTH),
         PopoverKind::CreateBranchFromRefPrompt { .. }
         | PopoverKind::RenameBranchPrompt { .. }
+        | PopoverKind::StashBranchPrompt { .. }
         | PopoverKind::CheckoutRemoteBranchPrompt { .. } => Some(DIALOG_540_WIDTH),
         PopoverKind::StashDropConfirm { .. }
         | PopoverKind::Repo {
@@ -1241,6 +1245,8 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::PushPicker
         | PopoverKind::PreviousCommitMessagesMenu { .. }
         | PopoverKind::TagMenu { .. }
+        | PopoverKind::TagSectionMenu { .. }
+        | PopoverKind::StashSectionMenu { .. }
         | PopoverKind::StatusFileMenu { .. }
         | PopoverKind::StatusConflictMenu { .. }
         | PopoverKind::BranchMenu { .. }

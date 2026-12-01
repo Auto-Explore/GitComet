@@ -69,12 +69,36 @@ pub(super) fn status_label(status: Option<SubmoduleStatus>) -> Option<&'static s
     }
 }
 
+/// What a status means for the submodule, under its name in the menu.
+fn status_description(status: Option<SubmoduleStatus>) -> Option<&'static str> {
+    match status? {
+        SubmoduleStatus::NotInitialized => Some("Not cloned or checked out yet."),
+        SubmoduleStatus::HeadMismatch => {
+            Some("Its checked-out commit differs from the one this repository records.")
+        }
+        SubmoduleStatus::MergeConflict => Some("Its pointer is in a merge conflict."),
+        SubmoduleStatus::MissingMapping => Some("Not listed in .gitmodules."),
+        SubmoduleStatus::UpToDate | SubmoduleStatus::Unknown(_) => None,
+    }
+}
+
+/// A submodule's menu: what its status means, using it (open, load or check
+/// out the recorded commit, change the pointer), finding it on disk, copying
+/// it, and removing it.
 pub(super) fn model(
     this: &PopoverHost,
     repo_id: RepoId,
     path: &std::path::Path,
 ) -> ContextMenuModel {
     let state = menu_state(this, repo_id, path);
+    let listed = this
+        .state
+        .repos
+        .iter()
+        .find(|repo| repo.id == repo_id)
+        .and_then(|repo| repo.submodules.ready())
+        .and_then(|submodules| submodules.iter().find(|submodule| submodule.path == path));
+    let mut tooltips = FxHashMap::default();
     let mut items = vec![ContextMenuItem::Header("Submodule".into())];
     items.push(ContextMenuItem::Label(
         components::ContextMenuText::path_single_line(path.display().to_string()),
@@ -82,23 +106,43 @@ pub(super) fn model(
     if let Some(status_label) = status_label(state.status) {
         items.push(ContextMenuItem::Label(status_label.into()));
     }
+    if let Some(description) = status_description(state.status) {
+        items.push(ContextMenuItem::Description(description.into()));
+    }
     items.push(ContextMenuItem::Separator);
 
     items.push(ContextMenuItem::Entry {
         label: "Open submodule".into(),
         icon: Some("icons/open_external.svg".into()),
-        shortcut: None,
+        shortcut: Some("O".into()),
         disabled: !state.can_open,
         action: Box::new(ContextMenuAction::OpenRepo {
             path: state.open_path.clone().unwrap_or_default(),
         }),
     });
+    if !state.can_open {
+        tooltips.insert(
+            items.len() - 1,
+            SharedString::from(if state.show_load {
+                "Load the submodule first"
+            } else {
+                "Resolve its status first"
+            }),
+        );
+    }
 
-    if state.show_load {
+    // Loading runs `git submodule update --init` for this path, which also
+    // moves a mismatched checkout back to the recorded commit.
+    let load_label = match state.status {
+        Some(SubmoduleStatus::HeadMismatch) => Some("Check out recorded commit"),
+        _ if state.show_load => Some("Load submodule"),
+        _ => None,
+    };
+    if let Some(label) = load_label {
         items.push(ContextMenuItem::Entry {
-            label: "Load submodule".into(),
-            icon: Some("icons/plus.svg".into()),
-            shortcut: None,
+            label: label.into(),
+            icon: Some("icons/arrow_down_to_line.svg".into()),
+            shortcut: Some("L".into()),
             disabled: false,
             action: Box::new(ContextMenuAction::LoadSubmodule {
                 repo_id,
@@ -122,6 +166,70 @@ pub(super) fn model(
         }),
     });
 
+    if let Some(open_path) = state.open_path.clone() {
+        items.push(ContextMenuItem::Separator);
+        if this.external_editor_available() {
+            items.push(ContextMenuItem::Entry {
+                label: "Open in code editor".into(),
+                icon: Some("icons/code.svg".into()),
+                shortcut: Some(crate::kit::components::secondary_shortcut("Shift+E").into()),
+                disabled: !state.can_open,
+                action: Box::new(ContextMenuAction::OpenInCodeEditor {
+                    repo_id: None,
+                    path: open_path.clone(),
+                }),
+            });
+            if !state.can_open {
+                tooltips.insert(items.len() - 1, "Load the submodule first".into());
+            }
+        }
+        items.push(ContextMenuItem::Entry {
+            label: "Reveal in file manager".into(),
+            icon: Some("icons/folder.svg".into()),
+            shortcut: None,
+            disabled: !state.can_open,
+            action: Box::new(ContextMenuAction::OpenRepositoryLocation { path: open_path }),
+        });
+        if !state.can_open {
+            tooltips.insert(items.len() - 1, "Load the submodule first".into());
+        }
+    }
+
+    items.push(ContextMenuItem::Separator);
+    items.push(ContextMenuItem::Entry {
+        label: "Copy path".into(),
+        icon: Some("icons/copy.svg".into()),
+        shortcut: None,
+        disabled: false,
+        action: Box::new(ContextMenuAction::CopyText {
+            text: path.display().to_string(),
+        }),
+    });
+    if let Some(url) = listed.and_then(|submodule| submodule.url.as_deref()) {
+        items.push(ContextMenuItem::Entry {
+            label: "Copy URL".into(),
+            icon: Some("icons/link.svg".into()),
+            shortcut: None,
+            disabled: false,
+            action: Box::new(ContextMenuAction::CopyText {
+                text: url.to_owned(),
+            }),
+        });
+    }
+    if let Some(submodule) =
+        listed.filter(|submodule| submodule.recorded_head.as_ref().bytes().any(|b| b != b'0'))
+    {
+        items.push(ContextMenuItem::Entry {
+            label: "Copy recorded SHA".into(),
+            icon: Some("icons/copy.svg".into()),
+            shortcut: None,
+            disabled: false,
+            action: Box::new(ContextMenuAction::CopyCommitSha {
+                commit_id: submodule.recorded_head.clone(),
+            }),
+        });
+    }
+
     items.push(ContextMenuItem::Separator);
     items.push(ContextMenuItem::Entry {
         label: "Remove…".into(),
@@ -138,5 +246,5 @@ pub(super) fn model(
         }),
     });
 
-    ContextMenuModel::new(items)
+    ContextMenuModel::new(items).with_entry_tooltips(tooltips)
 }

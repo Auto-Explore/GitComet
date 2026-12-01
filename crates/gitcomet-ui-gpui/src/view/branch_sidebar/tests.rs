@@ -570,6 +570,8 @@ fn populated_repo() -> RepoState {
         recorded_head: commit_id("cccccccc"),
         checked_out_head: Some(commit_id("cccccccc")),
         status: SubmoduleStatus::UpToDate,
+        branch: None,
+        url: None,
     }]));
     repo.submodules_rev = 1;
     repo.stashes = Loadable::Ready(Arc::new(vec![StashEntry {

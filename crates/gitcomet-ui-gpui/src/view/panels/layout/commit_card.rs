@@ -74,6 +74,11 @@ enum RefPillKind {
     /// Opens the sidebar's branch menu from its chevron.
     Branch(BranchMenuTarget),
     Tag(String),
+    /// The listed stash this commit is; its chevron opens the stash menu.
+    Stash {
+        index: usize,
+        message: String,
+    },
 }
 
 struct RefPill {
@@ -92,12 +97,22 @@ struct ChipMenu {
 }
 
 impl DetailsPaneView {
-    /// Branches and tags that point at `commit`: local first, then remote, then tags.
+    /// Refs that point at `commit`: its stash entry, then local branches,
+    /// remote branches and tags.
     fn commit_ref_pills(&self, commit: &CommitId) -> Vec<RefPill> {
         let Some(repo) = self.active_repo() else {
             return Vec::new();
         };
         let mut pills = Vec::new();
+        if let Some(stash) = self.listed_stash(commit) {
+            pills.push(RefPill {
+                kind: RefPillKind::Stash {
+                    index: stash.index,
+                    message: stash.message.to_string(),
+                },
+                is_head: false,
+            });
+        }
         let head = match &repo.head_branch {
             Loadable::Ready(head) => Some(head.as_str()),
             _ => None,
@@ -354,6 +369,10 @@ impl DetailsPaneView {
                 ("icons/git_branch.svg", secondary)
             }
             RefPillKind::Tag(_) => ("icons/tag.svg", secondary),
+            RefPillKind::Stash { .. } => (
+                crate::view::icons::STASH_ICON_PATH,
+                theme.colors.foreground.primary,
+            ),
         };
         let icon_color = if pill.is_head {
             theme.colors.accent.foreground
@@ -367,6 +386,8 @@ impl DetailsPaneView {
         let name: SharedString = match &pill.kind {
             RefPillKind::Branch(target) => target.display_name(),
             RefPillKind::Tag(name) => name.clone(),
+            // The chevron's menu names which stash; the pill says what it is.
+            RefPillKind::Stash { .. } => "Stash".to_owned(),
         }
         .into();
         // `TruncatedText` shapes its line in a layout-time closure, outside
@@ -431,24 +452,36 @@ impl DetailsPaneView {
                     .full_text_tooltip(self.tooltip_host.clone())
                     .render(cx),
             );
-        let RefPillKind::Branch(target) = pill.kind else {
-            return sized(label, label_width)
-                .h(ui_scale.px(CHIP_HEIGHT_PX))
-                .rounded(px(theme.radii.row))
-                .when(pill.is_head, |d| d.bg(head_tint));
-        };
-        let menu = ChipMenu {
-            invoker: format!("commit_card_ref_menu_{}", target.display_name()).into(),
-            kind: PopoverKind::BranchMenu { repo_id, target },
-            tooltip: "Branch actions",
-            enabled: current,
+        let menu = match pill.kind {
+            RefPillKind::Branch(target) => ChipMenu {
+                invoker: format!("commit_card_ref_menu_{}", target.display_name()).into(),
+                kind: PopoverKind::BranchMenu { repo_id, target },
+                tooltip: "Branch actions",
+                enabled: current,
+            },
+            RefPillKind::Stash { index, message } => ChipMenu {
+                invoker: format!("commit_card_stash_menu_{index}").into(),
+                kind: PopoverKind::StashMenu {
+                    repo_id,
+                    index,
+                    message,
+                },
+                tooltip: "Stash actions",
+                enabled: current,
+            },
+            RefPillKind::Tag(_) => {
+                return sized(label, label_width)
+                    .h(ui_scale.px(CHIP_HEIGHT_PX))
+                    .rounded(px(theme.radii.row))
+                    .when(pill.is_head, |d| d.bg(head_tint));
+            }
         };
         let bg = if pill.is_head {
             head_tint
         } else {
             theme.colors.surface.raised
         };
-        // Unlike the SHA chips, a branch chip narrows below its whole name;
+        // Unlike the SHA chips, a ref chip narrows below its whole name;
         // its label gives way and the chevron stays whole.
         let natural = label_width + self.commit_card_chip_chrome_width(window);
         sized(self.commit_card_chip(label, bg, menu, cx), natural)

@@ -396,6 +396,8 @@ fn branch_sidebar_defaults_secondary_sections_to_collapsed() {
         recorded_head: CommitId("beadfeed".into()),
         checked_out_head: Some(CommitId("beadfeed".into())),
         status: SubmoduleStatus::UpToDate,
+        branch: None,
+        url: None,
     }]));
     repo.stashes = Loadable::Ready(Arc::new(vec![StashEntry {
         index: 0,
@@ -609,6 +611,8 @@ fn branch_sidebar_collapses_branch_sections_without_hiding_other_sections() {
         recorded_head: CommitId("beadfeed".into()),
         checked_out_head: Some(CommitId("beadfeed".into())),
         status: SubmoduleStatus::UpToDate,
+        branch: None,
+        url: None,
     }]));
     repo.stashes = Loadable::Ready(Arc::new(vec![StashEntry {
         index: 0,
@@ -3518,4 +3522,70 @@ fn worktree_row_right_click_opens_the_badges_branch_menu_or_the_worktree_menu(
             ))
         );
     }
+}
+
+/// The Stashes and Tags headers open their own section menus on right-click,
+/// as every other section header does; the Tags rail popover offers its menu
+/// from the ⋮ button too.
+#[gpui::test]
+fn stash_and_tag_headers_open_their_section_menus(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let state = view_state_with_active_ready_repo(RepoId(1));
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_snapshot(cx, &view);
+    finish_pane_transitions(cx, &view);
+
+    let header = |cx: &mut gpui::VisualTestContext, prefix: &str| {
+        (0..64)
+            .find_map(|ix| cx.debug_bounds(format!("{prefix}_{ix}").leak()))
+            .unwrap_or_else(|| panic!("expected the {prefix} header"))
+    };
+    for (prefix, expected) in [
+        (
+            "stash_section",
+            PopoverKind::StashSectionMenu { repo_id: RepoId(1) },
+        ),
+        (
+            "tags_section",
+            PopoverKind::TagSectionMenu { repo_id: RepoId(1) },
+        ),
+    ] {
+        let at = header(cx, prefix).center();
+        cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+        cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+        cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::default());
+        test_support::redraw(cx);
+        cx.update(|_window, app| {
+            assert_eq!(
+                test_support::popover_kind(view.read(app), app),
+                Some(expected),
+                "{prefix}"
+            );
+            let host = view.read(app).popover_host.clone();
+            host.update(app, |host, cx| host.close_popover(cx));
+        });
+        test_support::redraw(cx);
+    }
+
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.set_sidebar_collapsed(true, cx);
+            this.open_sidebar_collapsed_popover(CollapsedSidebarSection::Tags, cx);
+        });
+    });
+    finish_pane_transitions(cx, &view);
+    let menu_button = cx
+        .debug_bounds("collapsed_popover_section_menu")
+        .expect("the Tags popover header must expose its section menu");
+    cx.simulate_click(menu_button.center(), gpui::Modifiers::default());
+    test_support::redraw(cx);
+    cx.update(|_window, app| {
+        assert_eq!(
+            test_support::popover_kind(view.read(app), app),
+            Some(PopoverKind::TagSectionMenu { repo_id: RepoId(1) })
+        );
+    });
 }

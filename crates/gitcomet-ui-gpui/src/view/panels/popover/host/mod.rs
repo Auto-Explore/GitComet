@@ -634,6 +634,7 @@ impl PopoverHost {
                     this.popover,
                     Some(PopoverKind::CreateBranchFromRefPrompt { .. })
                         | Some(PopoverKind::RenameBranchPrompt { .. })
+                        | Some(PopoverKind::StashBranchPrompt { .. })
                         | Some(PopoverKind::CheckoutRemoteBranchPrompt { .. })
                 )
             },
@@ -645,6 +646,8 @@ impl PopoverHost {
                     this.submit_create_branch(window, cx);
                 } else if matches!(this.popover, Some(PopoverKind::RenameBranchPrompt { .. })) {
                     this.submit_rename_branch(window, cx);
+                } else if matches!(this.popover, Some(PopoverKind::StashBranchPrompt { .. })) {
+                    this.submit_stash_branch(window, cx);
                 } else {
                     this.submit_checkout_remote_branch(cx);
                 }
@@ -1509,6 +1512,7 @@ impl PopoverHost {
             self.popover,
             Some(PopoverKind::CreateBranchFromRefPrompt { .. })
                 | Some(PopoverKind::RenameBranchPrompt { .. })
+                | Some(PopoverKind::StashBranchPrompt { .. })
                 | Some(PopoverKind::CheckoutRemoteBranchPrompt { .. })
                 | Some(PopoverKind::StashPrompt)
                 | Some(PopoverKind::CommitPrompt { .. })
@@ -1572,6 +1576,7 @@ impl PopoverHost {
         match self.popover.as_ref() {
             Some(PopoverKind::CreateBranchFromRefPrompt { .. })
             | Some(PopoverKind::RenameBranchPrompt { .. })
+            | Some(PopoverKind::StashBranchPrompt { .. })
             | Some(PopoverKind::StashPrompt)
             | Some(PopoverKind::CommitPrompt { .. })
             | Some(PopoverKind::StashPickerPrompt { .. })
@@ -1861,6 +1866,7 @@ impl PopoverHost {
                 &kind,
                 PopoverKind::CreateBranchFromRefPrompt { .. }
                     | PopoverKind::RenameBranchPrompt { .. }
+                    | PopoverKind::StashBranchPrompt { .. }
                     | PopoverKind::StashPrompt
                     | PopoverKind::CommitPrompt { .. }
                     | PopoverKind::StashPickerPrompt { .. }
@@ -2029,6 +2035,17 @@ impl PopoverHost {
                     let focus = self
                         .create_branch_input
                         .read_with(cx, |i, _| i.focus_handle());
+                    window.focus(&focus, cx);
+                }
+                PopoverKind::StashBranchPrompt { .. } => {
+                    self.create_branch_input.update(cx, |input, cx| {
+                        input.clear_transient_key_presses();
+                        input.set_text("", cx);
+                        cx.notify();
+                    });
+                    let focus = self
+                        .create_branch_input
+                        .read_with(cx, |input, _| input.focus_handle());
                     window.focus(&focus, cx);
                 }
                 PopoverKind::RenameBranchPrompt { name, .. } => {

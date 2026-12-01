@@ -281,9 +281,12 @@ impl CollapsedSidebarSection {
             ),
             Self::Stashes => (
                 format!("stash_section_menu_{}", repo_id.0),
-                PopoverKind::StashPrompt,
+                PopoverKind::StashSectionMenu { repo_id },
             ),
-            Self::Tags => return None,
+            Self::Tags => (
+                format!("tags_section_menu_{}", repo_id.0),
+                PopoverKind::TagSectionMenu { repo_id },
+            ),
             Self::Files => (
                 format!("explorer_settings_menu_{}", repo_id.0),
                 PopoverKind::ExplorerSettingsMenu { repo_id },

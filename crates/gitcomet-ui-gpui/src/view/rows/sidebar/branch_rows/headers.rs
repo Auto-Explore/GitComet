@@ -189,7 +189,7 @@ impl SidebarPaneView {
                 cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     this.open_popover_at(
-                        PopoverKind::StashPrompt
+                        PopoverKind::StashSectionMenu { repo_id }
                             .invoked_by(context_menu_invoker_for_right_click.clone()),
                         e.position,
                         window,
@@ -223,7 +223,10 @@ impl SidebarPaneView {
             matches!(r.tags, Loadable::Loading)
                 || (!collapsed && matches!(r.tags, Loadable::NotLoaded))
         });
-        let row_state = components::InteractiveRowState::default();
+        let context_menu_invoker: SharedString = format!("tags_section_menu_{}", repo_id.0).into();
+        let context_menu_active =
+            this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
+        let row_state = components::InteractiveRowState::default().open(context_menu_active);
 
         div()
             .id(collapse_key.clone())
@@ -259,7 +262,7 @@ impl SidebarPaneView {
                         .child(ctx.svg_spinner(("tags_spinner", repo_id.0), ctx.icon_muted, 12.0)),
                 )
             })
-            .gitcomet_tooltip(theme, "Tags".into())
+            .gitcomet_tooltip(theme, "Tags (Right-click for actions)".into())
             .on_activate(
                 false,
                 ctx.header_activation,
@@ -272,6 +275,19 @@ impl SidebarPaneView {
                     } else {
                         this.navigate_sidebar_row(ix, cx);
                     }
+                }),
+            )
+            .on_pointer_click(
+                MouseButton::Right,
+                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    this.open_popover_at(
+                        PopoverKind::TagSectionMenu { repo_id }
+                            .invoked_by(context_menu_invoker.clone()),
+                        e.position,
+                        window,
+                        cx,
+                    );
                 }),
             )
             .map(|row| ctx.paint_header(row.into_any_element(), row_surface))

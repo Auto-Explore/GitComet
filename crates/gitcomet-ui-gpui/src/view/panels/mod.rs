@@ -511,6 +511,11 @@ pub(in crate::view) enum ContextMenuAction {
     PruneMergedBranches {
         repo_id: RepoId,
     },
+    /// Fetch `remote`'s tags without forcing any local tag to move.
+    FetchTags {
+        repo_id: RepoId,
+        remote: String,
+    },
     PruneLocalTags {
         repo_id: RepoId,
     },
@@ -520,6 +525,9 @@ pub(in crate::view) enum ContextMenuAction {
     LoadSubmodule {
         repo_id: RepoId,
         path: std::path::PathBuf,
+    },
+    LoadStashes {
+        repo_id: RepoId,
     },
     LoadWorktrees {
         repo_id: RepoId,

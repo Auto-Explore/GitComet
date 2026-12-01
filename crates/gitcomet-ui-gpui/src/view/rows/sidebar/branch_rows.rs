@@ -9,6 +9,8 @@ mod branch;
 mod empty_card;
 mod headers;
 mod items;
+mod stash;
+mod submodule;
 
 const STASH_ICON_PATH: &str = crate::view::icons::STASH_ICON_PATH;
 
@@ -1053,9 +1055,23 @@ impl SidebarPaneView {
                 id,
                 index,
                 message,
-                tooltip,
-                ..
-            } => Self::sidebar_stash_item_row(this, ctx, slot, index, id, message, tooltip, cx),
+                title,
+                branch,
+                created_at,
+            } => Self::sidebar_stash_item_row(
+                this,
+                ctx,
+                slot,
+                stash::StashRowData {
+                    id,
+                    index,
+                    message,
+                    title,
+                    branch,
+                    created_at,
+                },
+                cx,
+            ),
             BranchSidebarRow::TagsHeader {
                 top_border: _,
                 collapsed,
@@ -1129,14 +1145,18 @@ impl SidebarPaneView {
                 status,
                 recorded_head,
                 checked_out_head,
+                branch,
             } => Self::sidebar_submodule_item_row(
                 this,
                 ctx,
                 slot,
-                path,
-                status,
-                recorded_head,
-                checked_out_head,
+                submodule::SubmoduleRowData {
+                    path,
+                    status,
+                    recorded_head,
+                    checked_out_head,
+                    branch,
+                },
                 cx,
             ),
             BranchSidebarRow::RemoteHeader {

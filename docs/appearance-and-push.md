@@ -65,10 +65,11 @@ sidebar shows its branch's arrows too.
 In the sidebar, a branch with no upstream whose commits are all on a remote
 shows a struck-through cloud where the ↑ would be.
 
-Lanes from commits that are on no remote branch are dashed. Each branch keeps
-one lane colour, picked from its name, so its log lane and its sidebar badges
-match before the log has loaded. A remote branch shares its local branch's
-colour.
+Lanes from commits that are on no remote branch are dashed, and their commit
+dots are hollow rings; a commit a remote has keeps a solid dot. Each branch
+keeps one lane colour, picked from its name, so its log lane and its sidebar
+badges match before the log has loaded. A remote branch shares its local
+branch's colour.
 
 ## History context menu
 
@@ -79,6 +80,27 @@ only one group opens at a time. Sidebar ref menus remain specific to their ref.
 
 Use Up/Down to navigate, Right to expand, Left to collapse, Enter/Space to
 activate and Escape to close and return focus.
+
+## Stashes, submodules and tags in the sidebar
+
+Stash and submodule rows have a second line, as worktree rows do. A stash shows
+the branch it was made on and its age. A submodule shows its
+folder, the short SHA of its checked-out commit, in the warning colour when it
+differs from the recorded one, and its branch. Hover a row for the rest, such
+as a stash's base commit or a submodule's recorded commit and URL.
+
+Right-click the **Stashes** header to stash changes, apply, pop or drop a
+stash, or reload the list. Right-click a stash to apply, pop, branch from,
+compare, copy or drop it. **Create branch from stash…** runs `git stash
+branch`: the branch starts at the commit the stash was made on and is checked
+out with the stash applied, and the stash is dropped once it applies cleanly.
+
+Right-click the **Tags** header to tag HEAD, fetch tags from a remote or prune
+local tags. Fetching tags never moves a local tag that differs from the
+remote's.
+
+Selecting a stash shows **Stash details**, with a **Stash** pill whose menu
+holds the stash's actions.
 
 ## Push with tags
 

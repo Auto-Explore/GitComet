@@ -878,3 +878,35 @@ mod history_focus_tests {
         );
     }
 }
+
+#[test]
+fn stash_messages_split_into_branch_subject_and_base() {
+    let named = StashMessage::parse("On main: fix login: part 2");
+    assert_eq!(named.branch, Some("main"));
+    assert_eq!(named.subject, "fix login: part 2");
+    assert_eq!(named.base, None);
+    assert_eq!(named.title(), "fix login: part 2");
+
+    let wip = StashMessage::parse("WIP on feat/x: 1a2b3c4 Add x");
+    assert_eq!(wip.branch, Some("feat/x"));
+    assert_eq!(wip.subject, "Add x");
+    assert_eq!(wip.base, Some("1a2b3c4"));
+    assert_eq!(wip.title(), "WIP: Add x");
+
+    let detached = StashMessage::parse("WIP on (no branch): 1a2b3c4 Base");
+    assert_eq!(detached.branch, None);
+    assert_eq!(detached.base, Some("1a2b3c4"));
+
+    // A subject that does not start with a SHA stays whole.
+    assert_eq!(StashMessage::parse("WIP on main: add x").subject, "add x");
+    assert_eq!(StashMessage::parse("WIP on main: add x").base, None);
+    // Other shapes are all subject.
+    let other = StashMessage::parse("autostash");
+    assert_eq!(
+        (other.branch, other.subject, other.wip),
+        (None, "autostash", false)
+    );
+    assert_eq!(StashMessage::parse("On main:").branch, Some("main"));
+    assert_eq!(StashMessage::parse("On main: ").title(), "Stash");
+    assert_eq!(StashMessage::parse("").title(), "Stash");
+}

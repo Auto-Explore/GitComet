@@ -2228,6 +2228,18 @@ fn reduce_inner(
             begin_local_action(state, repo_id);
             vec![Effect::DropStash { repo_id, index }]
         }
+        Msg::StashBranch {
+            repo_id,
+            name,
+            index,
+        } => {
+            begin_local_action(state, repo_id);
+            vec![Effect::StashBranch {
+                repo_id,
+                name,
+                index,
+            }]
+        }
         Msg::IndexedHistory(event) => indexed_history::reduce(state, event),
         Msg::DiffSession(event) => diff_session::reduce(inputs, repos, state, event),
         Msg::HistoryAuthors(event) => history_authors::reduce(state, event),

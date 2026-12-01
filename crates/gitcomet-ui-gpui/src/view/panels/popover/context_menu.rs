@@ -46,11 +46,13 @@ mod remote_web_picker;
 mod repo_picker_row;
 mod repo_tab;
 mod stash;
+mod stash_section;
 mod status_file;
 mod submodule;
 mod submodule_inner_diff;
 mod submodule_section;
 mod tag;
+mod tag_section;
 mod terminal;
 mod text_format_menu;
 mod ui_scale_picker;
@@ -740,7 +742,9 @@ impl PopoverHost {
                 repo_id,
                 index,
                 message,
-            } => Some(stash::model(*repo_id, *index, message)),
+            } => Some(stash::model(self, *repo_id, *index, message)),
+            PopoverKind::StashSectionMenu { repo_id } => Some(stash_section::model(self, *repo_id)),
+            PopoverKind::TagSectionMenu { repo_id } => Some(tag_section::model(self, *repo_id)),
             PopoverKind::Repo {
                 repo_id,
                 kind: RepoPopoverKind::Worktree(WorktreePopoverKind::SectionMenu),

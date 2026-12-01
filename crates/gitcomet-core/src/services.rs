@@ -1446,6 +1446,13 @@ pub trait GitRepository: Send + Sync {
 
     fn stash_apply(&self, index: usize) -> Result<()>;
     fn stash_drop(&self, index: usize) -> Result<()>;
+    /// Creates branch `name` at the commit stash `index` was made on, checks
+    /// it out, applies the stash there and drops it (`git stash branch`).
+    fn stash_branch(&self, _name: &str, _index: usize) -> Result<()> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "creating a branch from a stash is not implemented for this backend",
+        )))
+    }
 
     fn stage(&self, paths: &[&Path]) -> Result<()>;
     fn unstage(&self, paths: &[&Path]) -> Result<()>;

@@ -197,12 +197,14 @@ mod tests {
                 status: gitcomet_core::domain::SubmoduleStatus::UpToDate,
                 recorded_head: gitcomet_core::domain::CommitId("a".into()),
                 checked_out_head: None,
+                branch: None,
             },
             BranchSidebarRow::StashItem {
                 id: gitcomet_core::domain::CommitId("s".into()),
                 index: 12,
-                message: "release work".into(),
-                tooltip: "release work".into(),
+                message: "On main: release work".into(),
+                title: "release work".into(),
+                branch: Some("main".into()),
                 created_at: None,
             },
         ];

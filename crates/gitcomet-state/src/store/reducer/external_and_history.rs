@@ -811,6 +811,7 @@ fn finish_repo_action(
                 | RepoActionKind::CheckoutCommit
                 | RepoActionKind::CreateBranchAndCheckout
                 | RepoActionKind::RenameBranch
+                | RepoActionKind::StashBranch
         );
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         repo_state.local_actions_in_flight = repo_state.local_actions_in_flight.saturating_sub(1);
@@ -979,6 +980,7 @@ pub(super) fn repo_action_clears_head_dependent_state(action: RepoActionKind) ->
             | RepoActionKind::CherryPickCommit
             | RepoActionKind::CreateBranchAndCheckout
             | RepoActionKind::RenameBranch
+            | RepoActionKind::StashBranch
     )
 }
 

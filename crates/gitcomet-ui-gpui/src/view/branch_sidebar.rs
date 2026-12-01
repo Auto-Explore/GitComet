@@ -378,6 +378,8 @@ pub(super) enum BranchSidebarRow {
         status: SubmoduleStatus,
         recorded_head: CommitId,
         checked_out_head: Option<CommitId>,
+        /// The branch it has checked out; `None` when detached or not loaded.
+        branch: Option<SharedString>,
     },
     /// git-annex: the repositories and special remotes content can live in.
     AnnexHeader {
@@ -412,8 +414,12 @@ pub(super) enum BranchSidebarRow {
     StashItem {
         id: CommitId,
         index: usize,
+        /// The stash's whole message, for its menu and search.
         message: SharedString,
-        tooltip: SharedString,
+        /// The message's one-line name, without git's "On main:" prefix.
+        title: SharedString,
+        /// The branch the stash was made on; `None` on a detached HEAD.
+        branch: Option<SharedString>,
         created_at: Option<std::time::SystemTime>,
     },
     TagsHeader {
@@ -435,9 +441,10 @@ impl BranchSidebarRow {
     pub(super) fn height(&self) -> RowHeight {
         match self {
             Self::EmptyCard { .. } => RowHeight::Card,
-            Self::WorktreeItem { .. } | Self::ContributionItem { two_line: true, .. } => {
-                RowHeight::TwoLine
-            }
+            Self::WorktreeItem { .. }
+            | Self::StashItem { .. }
+            | Self::SubmoduleItem { .. }
+            | Self::ContributionItem { two_line: true, .. } => RowHeight::TwoLine,
             _ => RowHeight::Line,
         }
     }
@@ -678,7 +685,7 @@ pub(in crate::view) fn changes_tooltip_line(
 }
 
 /// Abbreviated commit ids in tooltips, as the log shows them.
-const TOOLTIP_SHORT_SHA_LEN: usize = 7;
+pub(in crate::view) const TOOLTIP_SHORT_SHA_LEN: usize = 7;
 
 /// A tooltip line saying how long ago something last changed, in plain text
 /// beside a clock so it reads at a glance, with its commit's short id muted.
@@ -1180,6 +1187,7 @@ fn hash_branch_sidebar_submodule_source<H: Hasher>(repo: &RepoState, hasher: &mu
             submodule.path.hash(hasher);
             submodule.recorded_head.hash(hasher);
             submodule.checked_out_head.hash(hasher);
+            submodule.branch.hash(hasher);
             match submodule.status {
                 SubmoduleStatus::UpToDate => 0u8.hash(hasher),
                 SubmoduleStatus::NotInitialized => 1u8.hash(hasher),
@@ -1849,6 +1857,7 @@ fn sidebar_rows(
                         status: submodule.status,
                         recorded_head: submodule.recorded_head.clone(),
                         checked_out_head: submodule.checked_out_head.clone(),
+                        branch: submodule.branch.as_deref().map(SharedString::new),
                     });
                 }
             }
@@ -1884,17 +1893,13 @@ fn sidebar_rows(
             }
             Loadable::Ready(stashes) => {
                 for stash in stashes.iter() {
-                    let message: SharedString = stash.message.clone().into();
-                    let tooltip: SharedString = if stash.message.is_empty() {
-                        "Stash".into()
-                    } else {
-                        message.clone()
-                    };
+                    let parsed = gitcomet_core::domain::StashMessage::parse(&stash.message);
                     rows.push(BranchSidebarRow::StashItem {
                         id: stash.id.clone(),
                         index: stash.index,
-                        message,
-                        tooltip,
+                        message: stash.message.clone().into(),
+                        title: parsed.title().into(),
+                        branch: parsed.branch.map(|branch| branch.to_owned().into()),
                         created_at: stash.created_at,
                     });
                 }

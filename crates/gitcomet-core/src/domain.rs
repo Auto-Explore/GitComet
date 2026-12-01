@@ -893,6 +893,12 @@ pub struct Submodule {
     pub recorded_head: CommitId,
     pub checked_out_head: Option<CommitId>,
     pub status: SubmoduleStatus,
+    /// The branch checked out in the submodule; `None` when its HEAD is
+    /// detached or it is not loaded.
+    pub branch: Option<Arc<str>>,
+    /// Where `.gitmodules` says it comes from, without credentials; `None`
+    /// when unmapped or unreadable.
+    pub url: Option<Arc<str>>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -2324,6 +2330,71 @@ pub struct StashEntry {
     pub id: CommitId,
     pub message: Arc<str>,
     pub created_at: Option<SystemTime>,
+}
+
+/// What a stash's message says. `On main: fix login` is a stash named by the
+/// user on `main`; `WIP on main: 1a2b3c4 Add x` is git's default, naming the
+/// commit it was made on. Any other message is all subject.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct StashMessage<'a> {
+    /// `None` on a detached HEAD, git's `(no branch)`, or an unknown shape.
+    pub branch: Option<&'a str>,
+    /// The user's message, or for git's default the base commit's subject.
+    pub subject: &'a str,
+    /// The short SHA of the commit a default message names.
+    pub base: Option<&'a str>,
+    /// Git's default message rather than one the user typed.
+    pub wip: bool,
+}
+
+impl<'a> StashMessage<'a> {
+    pub fn parse(message: &'a str) -> Self {
+        let message = message.trim();
+        let plain = Self {
+            branch: None,
+            subject: message,
+            base: None,
+            wip: false,
+        };
+        let (wip, rest) = match (message.strip_prefix("WIP on "), message.strip_prefix("On ")) {
+            (Some(rest), _) => (true, rest),
+            (None, Some(rest)) => (false, rest),
+            (None, None) => return plain,
+        };
+        // A branch name cannot hold a colon, so the first ": " ends it; the
+        // message was trimmed, so an empty one leaves just the colon.
+        let Some((branch, tail)) = rest
+            .split_once(": ")
+            .or_else(|| rest.strip_suffix(':').map(|branch| (branch, "")))
+        else {
+            return plain;
+        };
+        let branch = Some(branch).filter(|branch| !branch.is_empty() && *branch != "(no branch)");
+        let tail = tail.trim();
+        let is_sha = |text: &str| text.len() >= 4 && text.bytes().all(|b| b.is_ascii_hexdigit());
+        let (base, subject) = match tail.split_once(' ') {
+            Some((sha, subject)) if wip && is_sha(sha) => (Some(sha), subject.trim()),
+            None if wip && is_sha(tail) => (Some(tail), ""),
+            _ => (None, tail),
+        };
+        Self {
+            branch,
+            subject,
+            base,
+            wip,
+        }
+    }
+
+    /// One line naming the stash: the user's message, or `WIP: <subject>`
+    /// for git's default; `Stash` when there is nothing to show.
+    pub fn title(&self) -> String {
+        match (self.wip, self.subject.is_empty()) {
+            (true, false) => format!("WIP: {}", self.subject),
+            (true, true) => "WIP".to_owned(),
+            (false, false) => self.subject.to_owned(),
+            (false, true) => "Stash".to_owned(),
+        }
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
