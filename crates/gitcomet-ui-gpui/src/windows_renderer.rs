@@ -192,8 +192,11 @@ mod windows {
                 }
             })),
         };
+        // `gpui_platform::application_with_windows_renderer` has no inaccessible variant.
+        let platform = gpui_windows::WindowsPlatform::new_with_renderer(false, options)
+            .expect("failed to initialize Windows platform");
         (
-            gpui_platform::application_with_windows_renderer(options),
+            gpui::Application::new_inaccessible(Rc::new(platform)),
             RendererSession(state),
         )
     }

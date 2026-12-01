@@ -188,6 +188,9 @@ gpui_parley = { package = "gpui_ce_parley", git = "https://github.com/Havunen/gp
 gpui_render = { package = "gpui_ce_render", git = "https://github.com/Havunen/gpui-ce.git", rev = "3775f376d029597855ea5200cb37496fa218d5e8", features = ["swash"] }
 gpui_shared_string = { package = "gpui_ce_shared_string", git = "https://github.com/Havunen/gpui-ce.git", rev = "3775f376d029597855ea5200cb37496fa218d5e8" }
 gpui_sum_tree = { package = "gpui_ce_sum_tree", git = "https://github.com/Havunen/gpui-ce.git", rev = "3775f376d029597855ea5200cb37496fa218d5e8" }
+# Already in the graph through gpui_platform; the app builds the Windows
+# platform itself to opt out of accessibility.
+gpui_windows = { package = "gpui_ce_windows", git = "https://github.com/Havunen/gpui-ce.git", rev = "3775f376d029597855ea5200cb37496fa218d5e8" }
 hashbrown = "0.17.2"
 http = "1.5.0"
 humansize = "2.1.3"
