@@ -1304,10 +1304,11 @@ fn commit_card_sha_click_copies_the_full_sha_and_says_so(cx: &mut gpui::TestAppC
 fn commit_card_chevrons_open_the_commit_menu_for_their_sha(cx: &mut gpui::TestAppContext) {
     let (view, cx) =
         commit_card_fixture_with_parents(cx, &[CHIP_PARENT_SHA, CHIP_SECOND_PARENT_SHA]);
-    for (menu, sha) in [
-        ("commit_card_sha_menu", CHIP_COMMIT_SHA),
-        ("commit_card_parent_menu", CHIP_PARENT_SHA),
-        ("commit_card_parent_menu_2", CHIP_SECOND_PARENT_SHA),
+    // Only the shown commit's own menu offers editing its message.
+    for (menu, sha, edit_message) in [
+        ("commit_card_sha_menu", CHIP_COMMIT_SHA, true),
+        ("commit_card_parent_menu", CHIP_PARENT_SHA, false),
+        ("commit_card_parent_menu_2", CHIP_SECOND_PARENT_SHA, false),
     ] {
         let bounds = cx.debug_bounds(menu).expect(menu);
         simulate_counted_click(cx, bounds.center(), 1);
@@ -1319,6 +1320,7 @@ fn commit_card_chevrons_open_the_commit_menu_for_their_sha(cx: &mut gpui::TestAp
             Some(PopoverKind::CommitShaLinkMenu {
                 repo_id: gitcomet_state::model::RepoId(41),
                 commit_id: gitcomet_core::domain::CommitId(sha.into()),
+                edit_message,
             }),
             "{menu}"
         );
@@ -1887,6 +1889,13 @@ fn show_rewordable_commit(
     cx.run_until_parked();
 }
 
+/// Opens the message editor the way a user does: the commit card's menu,
+/// then "Edit commit message".
+fn open_commit_reword_from_menu(cx: &mut gpui::VisualTestContext) {
+    click_selector(cx, "commit_card_sha_menu");
+    click_selector(cx, "context_menu_edit_commit_message");
+}
+
 fn click_selector(cx: &mut gpui::VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
@@ -2122,7 +2131,7 @@ fn editing_a_commit_message_prefills_it_and_cancel_restores_the_view(
     );
     assert!(cx.debug_bounds("commit_reword_editor").is_none());
 
-    click_selector(cx, "commit_details_edit_message");
+    open_commit_reword_from_menu(cx);
     assert_eq!(reword_draft_text(cx, &view).as_deref(), Some(message));
     assert!(cx.debug_bounds("commit_reword_editor").is_some());
     assert!(cx.debug_bounds("commit_reword_update").is_some());
@@ -2156,7 +2165,7 @@ fn editing_a_commit_message_prefills_it_and_cancel_restores_the_view(
     );
 
     // Escape in the editor cancels too, and editing again starts over.
-    click_selector(cx, "commit_details_edit_message");
+    open_commit_reword_from_menu(cx);
     assert_eq!(reword_draft_text(cx, &view).as_deref(), Some(message));
     cx.simulate_keystrokes("escape");
     cx.update(|window, app| {
@@ -2165,7 +2174,7 @@ fn editing_a_commit_message_prefills_it_and_cancel_restores_the_view(
     assert_eq!(reword_draft_text(cx, &view), None);
 
     // Selecting another commit discards the draft.
-    click_selector(cx, "commit_details_edit_message");
+    open_commit_reword_from_menu(cx);
     assert!(reword_draft_text(cx, &view).is_some());
     show_rewordable_commit(
         cx,
@@ -2197,7 +2206,7 @@ fn updating_a_commit_message_dispatches_the_reword(cx: &mut gpui::TestAppContext
         app.clear_key_bindings();
         crate::app::bind_text_input_keys_for_test(app);
     });
-    click_selector(cx, "commit_details_edit_message");
+    open_commit_reword_from_menu(cx);
     assert!(
         cx.debug_bounds("commit_reword_published_warning").is_none(),
         "a commit without an upstream is not published"
@@ -2317,7 +2326,7 @@ fn updating_a_published_commit_asks_to_confirm_and_submits_once(cx: &mut gpui::T
         app.clear_key_bindings();
         crate::app::bind_text_input_keys_for_test(app);
     });
-    click_selector(cx, "commit_details_edit_message");
+    open_commit_reword_from_menu(cx);
     assert!(
         cx.debug_bounds("commit_reword_published_warning").is_some(),
         "editing a pushed commit warns about the force push"
@@ -2421,7 +2430,7 @@ fn a_submitted_message_edit_waits_for_its_retry_and_not_for_a_paused_rebase(
         &view,
         rewordable_repo(repo_id, REWORD_OLDER_SHA, "Older subject", false),
     );
-    click_selector(cx, "commit_details_edit_message");
+    open_commit_reword_from_menu(cx);
     let request_id = gitcomet_state::model::RewordRequestId::new();
     cx.update(|_window, app| {
         view.update(app, |this, cx| {

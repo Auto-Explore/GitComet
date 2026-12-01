@@ -177,6 +177,13 @@ impl PopoverHost {
                 self.store
                     .dispatch(Msg::BrowseRepositoryAtCommit { repo_id, commit_id });
             }
+            ContextMenuAction::EditCommitMessage { repo_id, commit_id } => {
+                // The editor takes the focus; the chip's chevron must not take it back.
+                restore_invoker_focus_after_action = false;
+                self.details_pane.update(cx, |pane, cx| {
+                    pane.begin_commit_reword(repo_id, &commit_id, window, cx);
+                });
+            }
             ContextMenuAction::RevealHistoryCommit { repo_id, commit_id } => {
                 self.main_pane.update(cx, |main, cx| {
                     main.reveal_history_commit(

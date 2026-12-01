@@ -379,6 +379,9 @@ pub(crate) enum PopoverKind {
     CommitShaLinkMenu {
         repo_id: RepoId,
         commit_id: CommitId,
+        /// Offers "Edit commit message": the menu of the commit the details
+        /// pane shows, not of a parent or a SHA in its message.
+        edit_message: bool,
     },
     DiffEditorMenu {
         context_actions: Vec<gitcomet_extension_api::HostedAction>,

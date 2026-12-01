@@ -221,6 +221,7 @@ impl DetailsPaneView {
             kind: PopoverKind::CommitShaLinkMenu {
                 repo_id,
                 commit_id: commit_id.clone(),
+                edit_message: matches!(chip, ShaChip::Commit { .. }),
             },
             tooltip: "Commit actions",
             enabled: current,

@@ -735,9 +735,16 @@ impl PopoverHost {
                     load_remote_image_url,
                 ))
             }
-            PopoverKind::CommitShaLinkMenu { repo_id, commit_id } => {
-                Some(commit_sha_link::model(*repo_id, commit_id))
-            }
+            PopoverKind::CommitShaLinkMenu {
+                repo_id,
+                commit_id,
+                edit_message,
+            } => Some(commit_sha_link::model(
+                self,
+                *repo_id,
+                commit_id,
+                *edit_message,
+            )),
             PopoverKind::StashMenu {
                 repo_id,
                 index,
