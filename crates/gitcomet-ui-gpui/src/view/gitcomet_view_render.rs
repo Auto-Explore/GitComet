@@ -267,7 +267,6 @@ impl Render for GitCometView {
             .flex_col()
             .size_full()
             .text_size(theme.ui_text(16.0))
-            .font(crate::font_preferences::current_ui_font(cx))
             .text_color(theme.colors.foreground.primary)
             // Any click anywhere hides visible tooltips (both gpui-managed
             // bubbles and the canvas-driven TooltipHost overlay).
@@ -535,6 +534,7 @@ impl Render for GitCometView {
         let mut root = div()
             .size_full()
             .cursor(cursor)
+            .font(crate::font_preferences::current_ui_font(cx))
             .text_color(theme.colors.foreground.primary);
         root = root.relative();
         root = root.on_drop(
