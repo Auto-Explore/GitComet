@@ -94,6 +94,9 @@ impl SettingsWindowView {
             default_history_mode: Some(self.default_history_mode),
             default_tag_type: Some(self.default_tag_type),
             fetch_prune_deleted_remote_branches: Some(self.prune_deleted_remote_branches_on_fetch),
+            pull_fetch_all_branches: Some(
+                self.pull_fetch_scope == gitcomet_core::services::PullFetchScope::AllBranches,
+            ),
             auto_fetch_enabled: Some(self.auto_fetch.enabled),
             auto_fetch_interval_minutes: Some(self.auto_fetch.interval),
             annex_hide_bookkeeping_refs: Some(self.large_file_settings.hide_annex_refs),
@@ -1218,6 +1221,21 @@ impl SettingsWindowView {
         self.prune_deleted_remote_branches_on_fetch = enabled;
         self.persist_preferences(cx);
         self.broadcast_preference(PreferenceChange::RemotePrune(enabled), cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_pull_fetch_scope(
+        &mut self,
+        scope: gitcomet_core::services::PullFetchScope,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.pull_fetch_scope == scope {
+            return;
+        }
+
+        self.pull_fetch_scope = scope;
+        self.persist_preferences(cx);
+        self.broadcast_preference(PreferenceChange::PullFetchScope(scope), cx);
         cx.notify();
     }
 

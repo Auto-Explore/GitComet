@@ -80,6 +80,7 @@ pub struct UiSettings {
     pub default_history_mode: Option<HistoryMode>,
     pub default_tag_type: Option<DefaultTagType>,
     pub fetch_prune_deleted_remote_branches: Option<bool>,
+    pub pull_fetch_all_branches: Option<bool>,
     pub auto_fetch_enabled: Option<bool>,
     pub auto_fetch_interval_minutes: Option<AutoFetchInterval>,
     pub recommend_repo_maintenance: Option<bool>,
@@ -233,6 +234,7 @@ pub fn persist_ui_settings_to_path(settings: UiSettings, path: &Path) -> io::Res
         }
         apply_setting!(settings, file, default_tag_type);
         apply_setting!(settings, file, fetch_prune_deleted_remote_branches);
+        apply_setting!(settings, file, pull_fetch_all_branches);
         apply_setting!(settings, file, auto_fetch_enabled);
         apply_setting!(settings, file, auto_fetch_interval_minutes);
         apply_setting!(settings, file, recommend_repo_maintenance);

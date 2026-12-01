@@ -523,7 +523,7 @@ impl SettingsCategory {
             }
             Self::Remotes => {
                 "remotes remote fetch pull prune deleted branches automatically automatic fetch auto fetch background interval minutes ghost \
-                 automatically fetch tags remote tags"
+                 automatically fetch tags remote tags every branch all branches"
             }
             Self::LargeFiles => {
                 "large files git lfs git-annex annex synced branches adjusted branch pull push \
@@ -692,6 +692,7 @@ pub(crate) struct SettingsWindowView {
     default_history_mode: HistoryMode,
     default_tag_type: DefaultTagType,
     prune_deleted_remote_branches_on_fetch: bool,
+    pull_fetch_scope: gitcomet_core::services::PullFetchScope,
     auto_fetch: AutoFetchSettings,
     auto_fetch_interval_input: Entity<components::TextInput>,
     auto_fetch_interval_error: Option<&'static str>,
@@ -1552,6 +1553,7 @@ impl SettingsWindowView {
             default_history_mode,
             default_tag_type,
             prune_deleted_remote_branches_on_fetch,
+            pull_fetch_scope: ui_preferences.remotes.pull_fetch_scope,
             auto_fetch,
             auto_fetch_interval_input,
             auto_fetch_interval_error: None,

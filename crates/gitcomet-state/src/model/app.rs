@@ -5,7 +5,9 @@ use crate::msg::RepoCommandKind;
 use gitcomet_core::domain::SignatureFormats;
 use gitcomet_core::process::GitRuntimeState;
 use gitcomet_core::remote_url::RemoteUrlPolicy;
-use gitcomet_core::services::{HistoryRefFilter, SafePushAfterCommitContext, SubmoduleTrustTarget};
+use gitcomet_core::services::{
+    HistoryRefFilter, PullFetchScope, SafePushAfterCommitContext, SubmoduleTrustTarget,
+};
 use gitcomet_core::signing_tools::SigningToolsState;
 use rustc_hash::FxHashMap;
 use serde::{Deserialize, Serialize};
@@ -70,6 +72,7 @@ impl GitLogSettings {
 pub struct RemoteSettings {
     pub prune_deleted_remote_branches_on_fetch: bool,
     pub auto_fetch: super::AutoFetchSettings,
+    pub pull_fetch_scope: PullFetchScope,
 }
 
 impl Default for RemoteSettings {
@@ -77,6 +80,7 @@ impl Default for RemoteSettings {
         Self {
             prune_deleted_remote_branches_on_fetch: true,
             auto_fetch: super::AutoFetchSettings::default(),
+            pull_fetch_scope: PullFetchScope::UpstreamBranch,
         }
     }
 }

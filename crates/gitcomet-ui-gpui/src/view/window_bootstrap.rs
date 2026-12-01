@@ -245,12 +245,7 @@ impl PreparedWindowBootstrap {
         let history_show_tags = ui_preferences.history.show_tags;
         let history_tag_fetch_mode = ui_preferences.history.tag_fetch_mode;
         let default_tag_type = ui_preferences.repository.default_tag_type;
-        let remote_settings = RemoteSettings {
-            prune_deleted_remote_branches_on_fetch: ui_preferences
-                .remotes
-                .prune_deleted_remote_branches_on_fetch,
-            auto_fetch: ui_preferences.remotes.auto_fetch,
-        };
+        let remote_settings = ui_preferences.remotes.store_settings();
         store.set_auto_fetch_allowed(config.view_mode == GitCometViewMode::Normal);
         store.dispatch(Msg::SetRemoteUrlPolicy(
             ui_preferences.security.remote_url_policy,

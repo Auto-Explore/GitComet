@@ -105,6 +105,7 @@ pub struct UiSession {
     pub default_history_mode: Option<HistoryMode>,
     pub default_tag_type: Option<DefaultTagType>,
     pub fetch_prune_deleted_remote_branches: Option<bool>,
+    pub pull_fetch_all_branches: Option<bool>,
     pub auto_fetch_enabled: Option<bool>,
     pub auto_fetch_interval_minutes: Option<AutoFetchInterval>,
     pub recommend_repo_maintenance: Option<bool>,
@@ -322,6 +323,8 @@ pub(crate) struct UiSessionFile {
     default_tag_type: Option<DefaultTagType>,
     #[serde(default, deserialize_with = "lenient")]
     fetch_prune_deleted_remote_branches: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    pull_fetch_all_branches: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     auto_fetch_enabled: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
@@ -585,6 +588,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
         default_history_mode: file.default_history_mode.map(Into::into),
         default_tag_type: file.default_tag_type,
         fetch_prune_deleted_remote_branches: file.fetch_prune_deleted_remote_branches,
+        pull_fetch_all_branches: file.pull_fetch_all_branches,
         auto_fetch_enabled: file.auto_fetch_enabled,
         auto_fetch_interval_minutes: file.auto_fetch_interval_minutes,
         recommend_repo_maintenance: file.recommend_repo_maintenance,
