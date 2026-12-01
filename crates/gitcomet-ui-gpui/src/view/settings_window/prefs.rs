@@ -93,6 +93,7 @@ impl SettingsWindowView {
             history_hidden_ref_prefixes: None,
             default_history_mode: Some(self.default_history_mode),
             default_tag_type: Some(self.default_tag_type),
+            git_activity_auto_open: Some(self.git_activity_auto_open),
             fetch_prune_deleted_remote_branches: Some(self.prune_deleted_remote_branches_on_fetch),
             auto_fetch_enabled: Some(self.auto_fetch.enabled),
             auto_fetch_interval_minutes: Some(self.auto_fetch.interval),
@@ -1128,6 +1129,21 @@ impl SettingsWindowView {
         self.default_tag_type = tag_type;
         self.persist_preferences(cx);
         self.broadcast_preference(PreferenceChange::DefaultTagType(tag_type), cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_git_activity_auto_open(
+        &mut self,
+        mode: gitcomet_state::model::GitActivityAutoOpen,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.git_activity_auto_open == mode {
+            return;
+        }
+
+        self.git_activity_auto_open = mode;
+        self.persist_preferences(cx);
+        self.broadcast_preference(PreferenceChange::GitActivityAutoOpen(mode), cx);
         cx.notify();
     }
 

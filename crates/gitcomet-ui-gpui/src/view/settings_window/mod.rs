@@ -393,6 +393,7 @@ enum SettingsCategory {
     LargeFiles,
     Tags,
     Maintenance,
+    GitActivity,
     GitExecutable,
     Environment,
     Links,
@@ -413,6 +414,7 @@ impl SettingsCategory {
         SettingsCategory::LargeFiles,
         SettingsCategory::Tags,
         SettingsCategory::Maintenance,
+        SettingsCategory::GitActivity,
         SettingsCategory::GitExecutable,
         SettingsCategory::Environment,
         SettingsCategory::Links,
@@ -433,6 +435,7 @@ impl SettingsCategory {
             Self::LargeFiles => "Large files",
             Self::Tags => "Tags",
             Self::Maintenance => "Maintenance",
+            Self::GitActivity => "Git activity",
             Self::GitExecutable => "Executables",
             Self::Environment => "Environment",
             Self::Links => "Links",
@@ -454,6 +457,7 @@ impl SettingsCategory {
             Self::LargeFiles => "icons/disk.svg",
             Self::Tags => "icons/tag.svg",
             Self::Maintenance => "icons/broom.svg",
+            Self::GitActivity => "icons/lightning.svg",
             Self::GitExecutable => "icons/git_branch.svg",
             Self::Environment => "icons/computer.svg",
             Self::Links => "icons/link.svg",
@@ -475,6 +479,7 @@ impl SettingsCategory {
             Self::LargeFiles => "settings_window_nav_large_files",
             Self::Tags => "settings_window_nav_tags",
             Self::Maintenance => "settings_window_nav_maintenance",
+            Self::GitActivity => "settings_window_nav_git_activity",
             Self::GitExecutable => "settings_window_nav_git_executable",
             Self::Environment => "settings_window_nav_environment",
             Self::Links => "settings_window_nav_links",
@@ -533,6 +538,10 @@ impl SettingsCategory {
             Self::Maintenance => {
                 "maintenance recommend repository gc garbage collection repack pack packs \
                  loose objects optimize optimise housekeeping"
+            }
+            Self::GitActivity => {
+                "git activity window output hooks hook lfs annex transfer progress open \
+                 automatically starts fails failure never notice"
             }
             Self::GitExecutable => {
                 "executables git executable custom path system path version gpg gnupg \
@@ -691,6 +700,7 @@ pub(crate) struct SettingsWindowView {
     history_tag_fetch_mode: GitLogTagFetchMode,
     default_history_mode: HistoryMode,
     default_tag_type: DefaultTagType,
+    git_activity_auto_open: gitcomet_state::model::GitActivityAutoOpen,
     prune_deleted_remote_branches_on_fetch: bool,
     auto_fetch: AutoFetchSettings,
     auto_fetch_interval_input: Entity<components::TextInput>,
@@ -1136,6 +1146,7 @@ impl SettingsWindowView {
         let history_tag_fetch_mode = ui_preferences.history.tag_fetch_mode;
         let default_history_mode = ui_preferences.history.default_mode;
         let default_tag_type = ui_preferences.repository.default_tag_type;
+        let git_activity_auto_open = ui_preferences.activity.auto_open;
         let prune_deleted_remote_branches_on_fetch = ui_preferences
             .remotes
             .prune_deleted_remote_branches_on_fetch;
@@ -1551,6 +1562,7 @@ impl SettingsWindowView {
             history_tag_fetch_mode,
             default_history_mode,
             default_tag_type,
+            git_activity_auto_open,
             prune_deleted_remote_branches_on_fetch,
             auto_fetch,
             auto_fetch_interval_input,

@@ -1147,6 +1147,83 @@ fn graph_gradient_toggle_updates_every_main_window(cx: &mut gpui::TestAppContext
 }
 
 #[gpui::test]
+fn git_activity_auto_open_options_update_every_main_window(cx: &mut gpui::TestAppContext) {
+    use gitcomet_state::model::GitActivityAutoOpen;
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (first, first_cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    first_cx.update(|_, app| open_settings_window(app));
+    first_cx.run_until_parked();
+    let settings_window = first_cx.update(|_, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .unwrap()
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (second, second_cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), second_cx);
+    settings_cx.simulate_resize(size(px(720.0), px(1200.0)));
+    settings_window
+        .update(&mut settings_cx, |settings, _, cx| {
+            assert_eq!(
+                settings.git_activity_auto_open,
+                GitActivityAutoOpen::OnStart
+            );
+            settings.select_category(SettingsCategory::GitActivity, cx);
+        })
+        .unwrap();
+    settings_cx.run_until_parked();
+    for (mode, selector) in [
+        (
+            GitActivityAutoOpen::OnFailure,
+            "settings_window_git_activity_on_failure",
+        ),
+        (
+            GitActivityAutoOpen::Never,
+            "settings_window_git_activity_never",
+        ),
+        (
+            GitActivityAutoOpen::OnStart,
+            "settings_window_git_activity_on_start",
+        ),
+    ] {
+        settings_cx.update(|window, app| {
+            let _ = window.draw(app);
+        });
+        let option = settings_cx
+            .debug_bounds(selector)
+            .expect("Git activity option");
+        settings_cx.simulate_click(option.center(), Modifiers::default());
+        settings_cx.run_until_parked();
+        settings_window
+            .update(&mut settings_cx, |settings, _, _| {
+                assert_eq!(settings.git_activity_auto_open, mode);
+                assert_eq!(
+                    settings.preference_settings().git_activity_auto_open,
+                    Some(mode)
+                );
+            })
+            .unwrap();
+        settings_cx.update(|_, app| {
+            for view in [&first, &second] {
+                assert_eq!(
+                    view.read(app)
+                        .ui_model
+                        .read(app)
+                        .preferences
+                        .activity
+                        .auto_open,
+                    mode
+                );
+            }
+        });
+    }
+}
+
+#[gpui::test]
 fn history_branch_names_options_update_every_main_window(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (first, first_cx) =

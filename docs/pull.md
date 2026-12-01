@@ -39,7 +39,7 @@ context, elapsed time, the last progress phase Git reported, and the latest outp
 line. Percentages describe individual Git phases, not the whole Pull. Silent work
 shows a spinner without an estimated percentage.
 
-**Details** opens the current operation in **Git activity**, where the command
+**Details** opens the current operation in [Git activity](git-activity.md), where the command
 wraps for reading and can be copied. The displayed command includes the actual
 Git arguments with URL credentials masked; authentication environment variables
 are excluded. Captured output and the completed operation remain available from

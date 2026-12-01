@@ -59,6 +59,7 @@ pub(in crate::view) enum PreferenceChange {
     RemotePrune(bool),
     AutoFetch(gitcomet_state::model::AutoFetchSettings),
     MaintenanceRecommendations(bool),
+    GitActivityAutoOpen(gitcomet_state::model::GitActivityAutoOpen),
     ResetHistoryColumnWidths,
     /// A new Git executable was probed; the window's signing probe restarts.
     GitRuntime(gitcomet_core::process::GitRuntimeState),

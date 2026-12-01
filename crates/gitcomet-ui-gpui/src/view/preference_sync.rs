@@ -1108,6 +1108,11 @@ impl GitCometView {
             PreferenceChange::DefaultTagType(tag_type) => {
                 self.set_default_tag_type_preference(tag_type, cx)
             }
+            PreferenceChange::GitActivityAutoOpen(mode) => {
+                self.update_ui_preferences(cx, move |preferences| {
+                    preferences.activity.auto_open = mode;
+                })
+            }
             PreferenceChange::LargeFileSettings(settings) => {
                 self.set_large_file_settings_preference(settings, cx)
             }

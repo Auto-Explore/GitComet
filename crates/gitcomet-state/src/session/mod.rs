@@ -1,6 +1,6 @@
 use crate::model::{
-    AppState, AutoFetchInterval, DefaultTagType, GitLogTagFetchMode, HiddenRefPrefix,
-    HiddenRefSettings, RepoId,
+    AppState, AutoFetchInterval, DefaultTagType, GitActivityAutoOpen, GitLogTagFetchMode,
+    HiddenRefPrefix, HiddenRefSettings, RepoId,
 };
 use gitcomet_core::domain::{HistoryFocus, HistoryFocusSet, HistoryMode, LogScope};
 use rustc_hash::FxHashSet;
@@ -104,6 +104,7 @@ pub struct UiSession {
     pub history_hidden_ref_prefixes: Option<Vec<String>>,
     pub default_history_mode: Option<HistoryMode>,
     pub default_tag_type: Option<DefaultTagType>,
+    pub git_activity_auto_open: Option<GitActivityAutoOpen>,
     pub fetch_prune_deleted_remote_branches: Option<bool>,
     pub auto_fetch_enabled: Option<bool>,
     pub auto_fetch_interval_minutes: Option<AutoFetchInterval>,
@@ -320,6 +321,8 @@ pub(crate) struct UiSessionFile {
     default_history_mode: Option<HistoryModeSetting>,
     #[serde(default, deserialize_with = "lenient")]
     default_tag_type: Option<DefaultTagType>,
+    #[serde(default, deserialize_with = "lenient")]
+    git_activity_auto_open: Option<GitActivityAutoOpen>,
     #[serde(default, deserialize_with = "lenient")]
     fetch_prune_deleted_remote_branches: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
@@ -584,6 +587,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
         history_hidden_ref_prefixes: file.history_hidden_ref_prefixes,
         default_history_mode: file.default_history_mode.map(Into::into),
         default_tag_type: file.default_tag_type,
+        git_activity_auto_open: file.git_activity_auto_open,
         fetch_prune_deleted_remote_branches: file.fetch_prune_deleted_remote_branches,
         auto_fetch_enabled: file.auto_fetch_enabled,
         auto_fetch_interval_minutes: file.auto_fetch_interval_minutes,
