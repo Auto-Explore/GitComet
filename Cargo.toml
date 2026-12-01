@@ -13,6 +13,7 @@ members = [
   "crates/gitcomet-extension-example",
   "crates/gitcomet-extension-example-app",
   "crates/gitcomet-git-gix",
+  "crates/gitcomet-http",
   "crates/gitcomet-markdown",
   "crates/gitcomet-perf",
   "crates/gitcomet-state",
@@ -87,6 +88,7 @@ default-members = [
   "crates/gitcomet-conflict-resolver",
   "crates/gitcomet-core",
   "crates/gitcomet-git-gix",
+  "crates/gitcomet-http",
   "crates/gitcomet-markdown",
   "crates/gitcomet-perf",
   "crates/gitcomet-state",
@@ -125,6 +127,7 @@ gitcomet-extension-example = { path = "crates/gitcomet-extension-example" }
 gitcomet-filesystem-native = { path = "crates/gitcomet-filesystem-native" }
 gitcomet-fs-watch = { path = "crates/gitcomet-fs-watch" }
 gitcomet-git-gix = { path = "crates/gitcomet-git-gix" }
+gitcomet-http = { path = "crates/gitcomet-http" }
 gitcomet-markdown = { path = "crates/gitcomet-markdown" }
 gitcomet-perf = { path = "crates/gitcomet-perf" }
 gitcomet-state = { path = "crates/gitcomet-state" }
@@ -186,6 +189,7 @@ gpui_render = { package = "gpui_ce_render", git = "https://github.com/Havunen/gp
 gpui_shared_string = { package = "gpui_ce_shared_string", git = "https://github.com/Havunen/gpui-ce.git", rev = "3775f376d029597855ea5200cb37496fa218d5e8" }
 gpui_sum_tree = { package = "gpui_ce_sum_tree", git = "https://github.com/Havunen/gpui-ce.git", rev = "3775f376d029597855ea5200cb37496fa218d5e8" }
 hashbrown = "0.17.2"
+http = "1.5.0"
 humansize = "2.1.3"
 image = "0.25.10"
 imara-diff = { version = "0.2.0", default-features = false }
@@ -408,7 +412,10 @@ tree-sitter-yaml = "0.7.2"
 tree-sitter-zig = "1.1.2"
 unicode-normalization = "0.1.26"
 unicode-segmentation = "1.13.3"
-ureq = { version = "3.5.2", default-features = false, features = ["rustls", "gzip"] }
+# Default features on purpose: system proxy settings, the OS trust store and
+# IPv4/IPv6 fallback are what users' networks need. `gitcomet-http` owns it.
+reqwest = { version = "0.13.5", features = ["gzip", "socks"] }
+tokio = { version = "1.54.1", default-features = false, features = ["rt-multi-thread", "sync", "time"] }
 url = "2.5.9"
 wayland-client = "0.31.15"
 winapi-util = "0.1.11"
