@@ -436,7 +436,10 @@ fn list_remotes_survives_a_remote_whose_head_cannot_be_read() {
 #[test]
 fn a_worktree_whose_directory_was_deleted_is_listed_as_missing() {
     let dir = tempfile::tempdir().expect("create tempdir");
-    let repo = dir.path().join("repo");
+    // Git records the resolved path, and a deleted `gone` can no longer be
+    // resolved, so build every path from the resolved root.
+    let root = canonicalize_or_original(dir.path().to_path_buf());
+    let repo = root.join("repo");
     fs::create_dir_all(&repo).expect("create repo directory");
     run_git(&repo, &["init"]);
     run_git(&repo, &["config", "user.email", "you@example.com"]);
@@ -447,8 +450,8 @@ fn a_worktree_whose_directory_was_deleted_is_listed_as_missing() {
         &repo,
         &["-c", "commit.gpgsign=false", "commit", "-m", "seed"],
     );
-    let kept = dir.path().join("kept");
-    let gone = dir.path().join("gone");
+    let kept = root.join("kept");
+    let gone = root.join("gone");
     for (path, branch) in [(&kept, "kept"), (&gone, "gone")] {
         run_git(
             &repo,
