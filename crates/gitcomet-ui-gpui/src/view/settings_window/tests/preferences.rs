@@ -1,5 +1,66 @@
 use super::*;
 
+#[gpui::test]
+fn fallback_font_picker_searches_adds_reorders_and_removes_fonts(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
+    let (_, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        open_settings_window(app);
+    });
+    cx.run_until_parked();
+
+    let settings = cx.update(|_, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .expect("settings window should be open")
+    });
+    let mut cx = gpui::VisualTestContext::from_window(*settings.deref(), cx);
+    cx.simulate_resize(size(px(SETTINGS_WINDOW_DEFAULT_WIDTH_PX), px(900.0)));
+    settings
+        .update(&mut cx, |view, _, cx| {
+            view.select_category(SettingsCategory::Appearance, cx)
+        })
+        .unwrap();
+    let click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+        cx.update(|window, app| {
+            let _ = window.draw(app);
+        });
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("missing {selector}"));
+        cx.simulate_click(bounds.center(), Modifiers::default());
+        cx.run_until_parked();
+    };
+    click(&mut cx, "settings_fallback_fonts");
+    for query in ["fira code", "lilex"] {
+        settings
+            .update(&mut cx, |view, _, cx| {
+                view.font_pickers
+                    .fallback_search
+                    .update(cx, |input, cx| input.set_text(query, cx));
+            })
+            .unwrap();
+        cx.run_until_parked();
+        click(&mut cx, "settings_fallback_font_option_0");
+    }
+
+    let order = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            crate::font_preferences::current(app)
+                .fallback_families()
+                .to_vec()
+        })
+    };
+    assert_eq!(order(&mut cx), ["Fira Code", "Lilex"]);
+    click(&mut cx, "settings_fallback_font_Lilex_up");
+    assert_eq!(order(&mut cx), ["Lilex", "Fira Code"]);
+    click(&mut cx, "settings_fallback_font_Lilex_remove");
+    assert_eq!(order(&mut cx), ["Fira Code"]);
+}
+
 #[test]
 fn settings_dropdown_background_is_darker_than_card_surface() {
     fn brightness(color: gpui::Rgba) -> f32 {

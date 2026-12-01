@@ -467,43 +467,57 @@ fn chip_labels_give_up_the_ref_path_before_the_name_after_the_last_slash(
     .expect("history canvas test window should stay open");
 }
 
-/// Test text systems measure bold like regular text, so this models a
-/// shaped line instead: 10px glyphs, bold ones 14px, a 10px ellipsis.
-/// The wrapper's base-font cut let bold matches overflow the cell.
-#[test]
-fn highlighted_lines_are_cut_where_their_bold_matches_really_end() {
-    let bold = |ix: usize| (4..10).contains(&ix) || (14..20).contains(&ix);
-    let glyphs = 24usize;
-    let start = |ix: usize| {
-        (0..ix)
-            .map(|ix| if bold(ix) { 14.0 } else { 10.0 })
-            .sum::<f32>()
-    };
-    let width = px(start(glyphs));
-    // As `LineLayout::index_for_x`: the last glyph starting at or before x.
-    let index_for_x = |x: Pixels| {
-        (x < width).then(|| {
-            (0..glyphs)
-                .rev()
-                .find(|&ix| px(start(ix)) <= x)
-                .unwrap_or(0)
-        })
-    };
-    for max in 0..=320 {
-        let max_width = px(max as f32);
-        let drawn = match highlighted_cut(width, max_width, || px(10.0), index_for_x) {
-            None => start(glyphs),
-            Some(cut) => start(cut) + 10.0,
+#[gpui::test]
+fn highlighted_arabic_truncates_to_fitting_clusters(cx: &mut gpui::TestAppContext) {
+    crate::kit::test_support::use_real_text_backend_with_startup_font(cx);
+    cx.update(|app| crate::bundled_fonts::register_after_first_frame(app).unwrap());
+    let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+    cx.update(|window, app| {
+        let font = crate::font_preferences::current_ui_font(app);
+        let style = gpui::TextStyle {
+            font_family: font.family,
+            font_fallbacks: font.fallbacks,
+            ..Default::default()
         };
-        assert!(
-            drawn <= max as f32 || max < 10,
-            "{drawn}px drawn in a {max}px cell"
+        let text: SharedString = "مُحَمَّد علي and more".into();
+        let matched = text.find(' ').unwrap();
+        let bold = gpui::HighlightStyle {
+            font_weight: Some(gpui::FontWeight::BOLD),
+            ..Default::default()
+        };
+        let shape = |window: &mut Window, width| {
+            shape_highlighted_line_cached(
+                window,
+                &style,
+                px(16.0),
+                &text,
+                fx_hash_str(text.as_ref()),
+                width,
+                gpui::rgba(0xffffffff),
+                None,
+                &[(0..matched, bold)],
+            )
+        };
+        let full = shape(window, px(500.0));
+        assert_eq!(full.text, text);
+        assert_eq!(
+            full.visual_lines[0].direction,
+            gpui::ResolvedDirection::RightToLeft
         );
-    }
-    assert_eq!(
-        highlighted_cut(width, width, || px(10.0), index_for_x),
-        None
-    );
+        for width in [px(22.0), px(34.0), px(46.0), full.width - px(1.0)] {
+            let cut = shape(window, width);
+            assert!(cut.width <= width);
+            let prefix = cut.text.strip_suffix('…').expect("visible truncation");
+            assert!(text.starts_with(prefix));
+            assert!(!text[prefix.len()..].starts_with(['\u{64e}', '\u{64f}', '\u{651}']));
+            assert!(
+                cut.paint_fragments
+                    .iter()
+                    .flat_map(|run| run.glyphs.iter())
+                    .all(|glyph| glyph.id != gpui::GlyphId(0))
+            );
+        }
+    });
 }
 
 #[gpui::test]

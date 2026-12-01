@@ -601,7 +601,7 @@ fn settings_window_root_view_renders_visible_scrollbar(cx: &mut gpui::TestAppCon
 
     cx.update(|_window, app| {
         let _ = settings_window.update(app, |settings, _window, cx| {
-            settings.ui_font_options = synthetic_fonts.clone();
+            settings.font_pickers.ui_options = synthetic_fonts.clone();
             settings.ui_font_family = synthetic_fonts[0].clone();
             settings.set_expanded_section(Some(SettingsSection::UiFont), cx);
             settings.settings_window_scroll = ScrollHandle::default();
@@ -798,7 +798,7 @@ fn settings_window_containers_fill_available_width_when_content_wraps(
     settings_cx.run_until_parked();
 
     let _ = settings_window.update(&mut settings_cx, |settings, _window, cx| {
-        settings.ui_font_options = synthetic_fonts.clone();
+        settings.font_pickers.ui_options = synthetic_fonts.clone();
         settings.ui_font_family = synthetic_fonts[0].clone();
         settings.git_executable_mode = GitExecutableMode::Custom;
         settings.runtime_info.environment.app_version =

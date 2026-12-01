@@ -128,6 +128,27 @@ pub fn persist_ui_settings(settings: UiSettings) -> io::Result<()> {
     persist_ui_settings_to_path(settings, &path)
 }
 
+pub fn persist_font_fallback_families(families: Vec<String>) -> io::Result<()> {
+    let Some(path) = default_session_file_path() else {
+        return Ok(());
+    };
+    persist_font_fallback_families_to_path(families, &path)
+}
+
+pub(super) fn persist_font_fallback_families_to_path(
+    families: Vec<String>,
+    path: &Path,
+) -> io::Result<()> {
+    let families = (!families.is_empty()).then_some(families);
+    update_session_file(path, |file| {
+        if file.font_fallback_families == families {
+            return SessionUpdate::Unchanged;
+        }
+        file.font_fallback_families = families;
+        SessionUpdate::Write
+    })
+}
+
 /// Copies one optional `UiSettings` field onto the session file when set.
 macro_rules! apply_setting {
     ($settings:expr, $file:expr, $field:ident) => {

@@ -180,17 +180,17 @@ gix-quote = "0.10.2"
 gix-validate = "0.13.2"
 hmac = "0.13.0"
 glob = "0.3.4"
-gpui = { package = "gpui-ce", git = "https://github.com/Havunen/gpui-ce.git", rev = "3775f376d029597855ea5200cb37496fa218d5e8" }
-gpui_platform = { package = "gpui_ce_platform", git = "https://github.com/Havunen/gpui-ce.git", rev = "3775f376d029597855ea5200cb37496fa218d5e8", features = ["font-kit"] }
-gpui_wgpu = { package = "gpui_ce_wgpu", git = "https://github.com/Havunen/gpui-ce.git", rev = "3775f376d029597855ea5200cb37496fa218d5e8" }
-gpui_parley = { package = "gpui_ce_parley", git = "https://github.com/Havunen/gpui-ce.git", rev = "3775f376d029597855ea5200cb37496fa218d5e8", default-features = false }
+gpui = { package = "gpui-ce", git = "https://github.com/Havunen/gpui-ce.git", rev = "4f9f7c72655cb36d976ae2d37830c8b54512e229" }
+gpui_platform = { package = "gpui_ce_platform", git = "https://github.com/Havunen/gpui-ce.git", rev = "4f9f7c72655cb36d976ae2d37830c8b54512e229", features = ["font-kit"] }
+gpui_wgpu = { package = "gpui_ce_wgpu", git = "https://github.com/Havunen/gpui-ce.git", rev = "4f9f7c72655cb36d976ae2d37830c8b54512e229" }
+gpui_parley = { package = "gpui_ce_parley", git = "https://github.com/Havunen/gpui-ce.git", rev = "4f9f7c72655cb36d976ae2d37830c8b54512e229", default-features = false }
 # The portable glyph rasterizer the kit's test text backend paints with.
-gpui_render = { package = "gpui_ce_render", git = "https://github.com/Havunen/gpui-ce.git", rev = "3775f376d029597855ea5200cb37496fa218d5e8", features = ["swash"] }
-gpui_shared_string = { package = "gpui_ce_shared_string", git = "https://github.com/Havunen/gpui-ce.git", rev = "3775f376d029597855ea5200cb37496fa218d5e8" }
-gpui_sum_tree = { package = "gpui_ce_sum_tree", git = "https://github.com/Havunen/gpui-ce.git", rev = "3775f376d029597855ea5200cb37496fa218d5e8" }
+gpui_render = { package = "gpui_ce_render", git = "https://github.com/Havunen/gpui-ce.git", rev = "4f9f7c72655cb36d976ae2d37830c8b54512e229", features = ["swash"] }
+gpui_shared_string = { package = "gpui_ce_shared_string", git = "https://github.com/Havunen/gpui-ce.git", rev = "4f9f7c72655cb36d976ae2d37830c8b54512e229" }
+gpui_sum_tree = { package = "gpui_ce_sum_tree", git = "https://github.com/Havunen/gpui-ce.git", rev = "4f9f7c72655cb36d976ae2d37830c8b54512e229" }
 # Already in the graph through gpui_platform; the app builds the Windows
 # platform itself to opt out of accessibility.
-gpui_windows = { package = "gpui_ce_windows", git = "https://github.com/Havunen/gpui-ce.git", rev = "3775f376d029597855ea5200cb37496fa218d5e8" }
+gpui_windows = { package = "gpui_ce_windows", git = "https://github.com/Havunen/gpui-ce.git", rev = "4f9f7c72655cb36d976ae2d37830c8b54512e229" }
 hashbrown = "0.17.2"
 http = "1.5.0"
 humansize = "2.1.3"
@@ -251,6 +251,7 @@ stats_alloc = { version = "0.1.10", features = ["nightly"] }
 streaming-iterator = "0.1.9"
 strsim = "0.11.1"
 syn = "3"
+sys-locale = "0.3.2"
 sysinfo = { version = "0.40", default-features = false, features = ["system"] }
 tempfile = "3.27.0"
 thiserror = "2.0"

@@ -34,6 +34,55 @@ const LILEX_BOLD_ITALIC_BYTES: &[u8] = include_bytes!("../assets/lilex/Lilex-Bol
 pub const NOTO_EMOJI_FONT_FAMILY: &str = "Noto Emoji";
 pub const NOTO_EMOJI_BYTES: &[u8] = include_bytes!("../assets/noto_emoji/NotoEmoji.ttf");
 
+pub const IBM_PLEX_SANS_ARABIC: &str = "IBM Plex Sans Arabic";
+pub const IBM_PLEX_MATH: &str = "IBM Plex Math";
+
+pub mod noto_cjk {
+    pub const SIMPLIFIED_CHINESE: &str = "Noto Sans CJK SC";
+    pub const TRADITIONAL_CHINESE: &str = "Noto Sans CJK TC";
+    pub const HONG_KONG: &str = "Noto Sans CJK HK";
+    pub const JAPANESE: &str = "Noto Sans CJK JP";
+    pub const KOREAN: &str = "Noto Sans CJK KR";
+}
+
+/// Register each file once, including collections that expose several families.
+pub struct FontAsset {
+    pub families: &'static [&'static str],
+    pub bytes: &'static [u8],
+}
+
+pub const UI_FALLBACK_FONTS: &[FontAsset] = &[
+    FontAsset {
+        families: &[IBM_PLEX_SANS_ARABIC],
+        bytes: include_bytes!("../assets/ibm_plex_fallbacks/IBMPlexSansArabic-Regular.otf"),
+    },
+    FontAsset {
+        families: &[IBM_PLEX_MATH],
+        bytes: include_bytes!("../assets/ibm_plex_fallbacks/IBMPlexMath-Regular.otf"),
+    },
+    FontAsset {
+        families: &[
+            noto_cjk::JAPANESE,
+            noto_cjk::KOREAN,
+            noto_cjk::SIMPLIFIED_CHINESE,
+            noto_cjk::TRADITIONAL_CHINESE,
+            noto_cjk::HONG_KONG,
+            "Noto Sans Mono CJK JP",
+            "Noto Sans Mono CJK KR",
+            "Noto Sans Mono CJK SC",
+            "Noto Sans Mono CJK TC",
+            "Noto Sans Mono CJK HK",
+        ],
+        bytes: include_bytes!("../assets/noto_sans_cjk/NotoSansCJK-Regular.ttc"),
+    },
+];
+
+pub fn ui_fallback_families() -> impl Iterator<Item = &'static str> {
+    UI_FALLBACK_FONTS
+        .iter()
+        .flat_map(|font| font.families.iter().copied())
+}
+
 pub const BUNDLED_FONT_BYTES: &[&[u8]] = &[
     NOTO_EMOJI_BYTES,
     FIRA_CODE_REGULAR_BYTES,

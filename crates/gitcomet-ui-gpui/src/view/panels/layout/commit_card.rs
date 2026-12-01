@@ -394,21 +394,19 @@ impl DetailsPaneView {
             RefPillKind::Stash { .. } => "Stash".to_owned(),
         }
         .into();
-        // `TruncatedText` shapes its line in a layout-time closure, outside
-        // the label's text style, so the UI font is named on it and the
-        // natural width is measured with that same font.
-        let font_family: SharedString = crate::font_preferences::current_ui_font(cx).family;
+        let font = crate::font_preferences::current_ui_font(cx);
+        let font_family = font.family.clone();
         let text_size = theme.ui_text(REF_TEXT_PX);
         let text_width = {
             let font_size = text_size.to_pixels(window.rem_size());
-            let style = gpui::TextStyle {
-                font_family: font_family.clone(),
-                font_size: font_size.into(),
+            let run = gpui::TextRun {
+                len: name.len(),
+                font,
                 ..Default::default()
             };
             window
                 .text_system()
-                .shape_line(name.clone(), font_size, &[style.to_run(name.len())])
+                .shape_line(name.clone(), font_size, &[run])
                 .width
         };
         let label_width = REF_LABEL_PAD_X.to_pixels(window.rem_size()) * 2.0
@@ -535,8 +533,6 @@ impl DetailsPaneView {
             cx,
         );
 
-        // The author block asks for its natural width, so a narrow pane wraps
-        // the badges onto the next line instead of truncating name and date.
         let author = div()
             .debug_selector(|| "commit_card_author".to_string())
             .flex()
@@ -556,7 +552,8 @@ impl DetailsPaneView {
                             .text_size(theme.ui_text(14.0))
                             .font_weight(FontWeight::MEDIUM)
                             .line_clamp(1)
-                            .whitespace_nowrap()
+                            .truncate()
+                            .unicode_bidi(gpui::UnicodeBidi::Plaintext)
                             .child(
                                 gpui::StyledText::new(display_name)
                                     .with_highlights(name_highlights),

@@ -3,7 +3,7 @@ use super::candidate::{
     candidate_from_segments, candidate_visible_source_len, candidate_width, compare_pixels,
     maximize_frontier_candidate, truncate_from_middle, truncate_from_start,
 };
-use super::char_boundaries;
+use super::grapheme_boundaries;
 use gpui::{App, HighlightStyle, Pixels, SharedString, TextStyle, Window};
 use std::cmp::Ordering;
 use std::ops::Range;
@@ -284,7 +284,7 @@ fn truncate_path_with_filename_tail_tier(
     tier: PathTruncationTier,
 ) -> Option<CandidateLayout> {
     debug_assert_eq!(tier, PathTruncationTier::FilenameTail);
-    let tail_starts: Vec<usize> = char_boundaries(text.as_ref())
+    let tail_starts: Vec<usize> = grapheme_boundaries(text.as_ref())
         .into_iter()
         .rev()
         .filter(|&boundary| boundary >= path.min_suffix_start && boundary < text.len())

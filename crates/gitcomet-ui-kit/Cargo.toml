@@ -47,6 +47,7 @@ serde = { workspace = true }
 serde_json = { workspace = true }
 smallvec = { workspace = true }
 smol = { workspace = true }
+sys-locale.workspace = true
 unicode-segmentation = { workspace = true }
 url = { workspace = true }
 

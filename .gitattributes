@@ -42,6 +42,7 @@ vendor/** linguist-vendored
 *.jpeg      binary
 *.ico       binary
 *.ttf       binary
+*.ttc       binary
 *.otf       binary
 *.woff      binary
 *.woff2     binary

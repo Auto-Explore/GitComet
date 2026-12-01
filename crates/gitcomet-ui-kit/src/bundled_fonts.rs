@@ -2,6 +2,7 @@ use gpui::{App, Global, Result};
 use std::borrow::Cow;
 use std::cell::{Cell, RefCell};
 
+use gitcomet_fonts::UI_FALLBACK_FONTS;
 pub use gitcomet_fonts::{
     BUNDLED_FONT_BYTES, FIRA_CODE_FONT_FAMILY, IBM_PLEX_SANS_FONT_FAMILY, LILEX_FONT_FAMILY,
 };
@@ -41,17 +42,28 @@ pub fn layout_cache<T>(initial: T, clear: fn()) -> RefCell<T> {
 fn add_fonts(faces: &[&'static [u8]], cx: &mut App) -> Result<()> {
     cx.text_system()
         .add_fonts(faces.iter().map(|face| Cow::Borrowed(*face)).collect())?;
+    invalidate_font_layouts(cx);
+    Ok(())
+}
+
+pub(crate) fn invalidate_font_layouts(cx: &mut App) {
     let next = FontGeneration(FontGeneration::current().0.wrapping_add(1));
     GENERATION.set(next);
     LAYOUT_CACHES.with_borrow(|caches| caches.iter().for_each(|clear| clear()));
     cx.set_global(next);
-    Ok(())
 }
 
 pub fn register(cx: &mut App) -> Result<()> {
-    add_fonts(BUNDLED_FONT_BYTES, cx)?;
+    add_fonts(&ui_font_bytes().collect::<Vec<_>>(), cx)?;
     cx.set_global(DeferredFonts(Vec::new()));
     Ok(())
+}
+
+fn ui_font_bytes() -> impl Iterator<Item = &'static [u8]> {
+    BUNDLED_FONT_BYTES
+        .iter()
+        .copied()
+        .chain(UI_FALLBACK_FONTS.iter().map(|font| font.bytes))
 }
 
 struct DeferredFonts(Vec<&'static [u8]>);
@@ -67,7 +79,12 @@ fn first_face(ui_family: Option<&str>) -> &'static [u8] {
         Some(FIRA_CODE_FONT_FAMILY) => FIRA_CODE_REGULAR_BYTES,
         Some(LILEX_FONT_FAMILY) => LILEX_REGULAR_BYTES,
         Some(NOTO_EMOJI_FONT_FAMILY) => NOTO_EMOJI_BYTES,
-        _ => IBM_PLEX_SANS_REGULAR_BYTES,
+        Some(family) => UI_FALLBACK_FONTS
+            .iter()
+            .find(|font| font.families.contains(&family))
+            .map(|font| font.bytes)
+            .unwrap_or(IBM_PLEX_SANS_REGULAR_BYTES),
+        None => IBM_PLEX_SANS_REGULAR_BYTES,
     }
 }
 
@@ -77,9 +94,7 @@ pub fn register_ui_face(ui_family: Option<&str>, cx: &mut App) -> Result<()> {
     }
     let first = first_face(ui_family);
     let result = add_fonts(&[first], cx);
-    let remaining = BUNDLED_FONT_BYTES
-        .iter()
-        .copied()
+    let remaining = ui_font_bytes()
         .filter(|face| result.is_err() || *face != first)
         .collect();
     cx.set_global(DeferredFonts(remaining));
@@ -130,7 +145,7 @@ mod tests {
         cx.update(|cx| {
             register_ui_face(Some("Fira Code"), cx).unwrap();
             let pending = &cx.global::<DeferredFonts>().0;
-            assert_eq!(pending.len(), BUNDLED_FONT_BYTES.len() - 1);
+            assert_eq!(pending.len(), ui_font_bytes().count() - 1);
             assert!(
                 pending
                     .iter()
@@ -139,7 +154,7 @@ mod tests {
             register_ui_face(Some("Lilex"), cx).unwrap();
             assert_eq!(
                 cx.global::<DeferredFonts>().0.len(),
-                BUNDLED_FONT_BYTES.len() - 1
+                ui_font_bytes().count() - 1
             );
             register_after_first_frame(cx).unwrap();
             assert!(!has_deferred_fonts(cx));
