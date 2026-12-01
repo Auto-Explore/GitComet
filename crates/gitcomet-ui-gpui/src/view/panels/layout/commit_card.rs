@@ -499,8 +499,6 @@ impl DetailsPaneView {
             cx,
         );
 
-        // The author block asks for its natural width, so a narrow pane wraps
-        // the badges onto the next line instead of truncating name and date.
         let author = div()
             .debug_selector(|| "commit_card_author".to_string())
             .flex()
@@ -520,7 +518,8 @@ impl DetailsPaneView {
                             .text_size(theme.ui_text(14.0))
                             .font_weight(FontWeight::MEDIUM)
                             .line_clamp(1)
-                            .whitespace_nowrap()
+                            .truncate()
+                            .unicode_bidi(gpui::UnicodeBidi::Plaintext)
                             .child(
                                 gpui::StyledText::new(display_name)
                                     .with_highlights(name_highlights),
