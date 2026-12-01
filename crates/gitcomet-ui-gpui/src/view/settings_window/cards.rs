@@ -32,6 +32,7 @@ impl SettingsWindowView {
             SettingsCategory::LargeFiles => self.large_files_card(theme, cx),
             SettingsCategory::Tags => self.tags_card(theme, cx),
             SettingsCategory::Maintenance => self.maintenance_card(theme, cx),
+            SettingsCategory::GitActivity => self.git_activity_card(theme, cx),
             SettingsCategory::GitExecutable => self.git_executable_card(theme, cx),
             SettingsCategory::Environment => self.environment_card(theme, cx),
             SettingsCategory::Links => self.links_card(theme, cx),
@@ -2144,6 +2145,71 @@ impl SettingsWindowView {
                         name = crate::view::product_name()
                     )),
             )
+    }
+
+    fn git_activity_card(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        use gitcomet_state::model::GitActivityAutoOpen;
+        let no_separator = gpui::rgba(0x00000000);
+        let options = [
+            (
+                GitActivityAutoOpen::OnStart,
+                "settings_window_git_activity_on_start",
+                "When an operation starts",
+                "Open the output as soon as an operation runs Git hooks or transfers files.",
+            ),
+            (
+                GitActivityAutoOpen::OnFailure,
+                "settings_window_git_activity_on_failure",
+                "When an operation fails",
+                "Show progress in a notice, and open the output when the operation fails.",
+            ),
+            (
+                GitActivityAutoOpen::Never,
+                "settings_window_git_activity_never",
+                "Never",
+                "Show progress and results in notices; open the output from them when needed.",
+            ),
+        ];
+        let last = options.len() - 1;
+        let card = self
+            .card("settings_window_git_activity_card", "Git activity", theme)
+            .child(
+                div()
+                    .px_2()
+                    .pt_1()
+                    .pb_2()
+                    .text_size(theme.ui_text(14.0))
+                    .child("Open Git activity automatically"),
+            );
+        options.into_iter().enumerate().fold(
+            card,
+            |card, (index, (mode, id, label, description))| {
+                let row = self
+                    .setting_option_row(
+                        id,
+                        label,
+                        Some(description.into()),
+                        self.git_activity_auto_open == mode,
+                        theme,
+                    )
+                    .on_activate(
+                        false,
+                        controls::ControlActivation::Action,
+                        cx.listener(move |this, _e: &ClickEvent, _window, cx| {
+                            this.set_git_activity_auto_open(mode, cx);
+                        }),
+                    );
+                card.child(if index == last {
+                    row.border_color(no_separator)
+                } else {
+                    row
+                })
+            },
+        )
     }
 
     fn tags_card(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {

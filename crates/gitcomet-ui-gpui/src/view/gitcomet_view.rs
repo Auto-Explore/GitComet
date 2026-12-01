@@ -399,6 +399,13 @@ impl GitCometView {
         self.open_reveal_commit(window, cx);
     }
 
+    pub(in crate::view) fn hook_activity_auto_open_blocked(&self, cx: &App) -> bool {
+        self.is_overlay_open(cx)
+            || self.command_palette_open
+            || self.reveal_commit_open
+            || self.window_gated
+    }
+
     /// Whether a popover, dialog, prompt, or context menu is currently open
     /// (all are tracked as a `PopoverKind` by the popover host).
     pub(in crate::view) fn is_overlay_open(&self, cx: &App) -> bool {

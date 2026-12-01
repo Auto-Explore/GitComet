@@ -331,6 +331,11 @@ impl Default for MaintenancePreferences {
     }
 }
 
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(super) struct ActivityPreferences {
+    pub(super) auto_open: gitcomet_state::model::GitActivityAutoOpen,
+}
+
 /// Parsed, defaulted preferences shared by the root view and its child views.
 ///
 /// The on-disk session remains a backwards-compatible DTO of optional fields;
@@ -351,6 +356,7 @@ pub(super) struct UiPreferences {
     pub(super) repository: RepositoryPreferences,
     pub(super) remotes: RemotePreferences,
     pub(super) maintenance: MaintenancePreferences,
+    pub(super) activity: ActivityPreferences,
     pub(super) terminal: TerminalPreferences,
     pub(super) large_files: gitcomet_state::model::LargeFileSettings,
 }
@@ -511,6 +517,9 @@ impl UiPreferences {
             },
             maintenance: MaintenancePreferences {
                 recommend: session.recommend_repo_maintenance.unwrap_or(true),
+            },
+            activity: ActivityPreferences {
+                auto_open: session.git_activity_auto_open.unwrap_or_default(),
             },
             terminal: TerminalPreferences::from_ui_session(session),
             large_files: {

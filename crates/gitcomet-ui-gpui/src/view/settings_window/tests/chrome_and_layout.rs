@@ -851,6 +851,10 @@ fn settings_window_containers_fill_available_width_when_content_wraps(
             "settings_window_maintenance_card",
         ),
         (
+            SettingsCategory::GitActivity,
+            "settings_window_git_activity_card",
+        ),
+        (
             SettingsCategory::GitExecutable,
             "settings_window_git_executable",
         ),

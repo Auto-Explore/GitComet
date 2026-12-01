@@ -1,6 +1,8 @@
 use super::*;
 
-fn hook_completion_notice(operation: &GitHookOperation) -> (components::ToastKind, String) {
+pub(super) fn hook_completion_notice(
+    operation: &GitHookOperation,
+) -> (components::ToastKind, String) {
     let failed_hook = operation
         .hooks
         .iter()
@@ -54,6 +56,43 @@ fn hook_completion_notice(operation: &GitHookOperation) -> (components::ToastKin
             (components::ToastKind::Success, String::new())
         }
     }
+}
+
+fn newly_failed_operations(
+    previous_repos: &FxHashMap<RepoId, &RepoState>,
+    next: &AppState,
+) -> Vec<(RepoId, GitOperationId, std::time::SystemTime)> {
+    next.repos
+        .iter()
+        .flat_map(|repo| {
+            let previous_repo = previous_repos.get(&repo.id).copied();
+            repo.feedback
+                .hook_activity
+                .iter()
+                .filter(move |operation| {
+                    let was_completed = previous_repo
+                        .and_then(|previous| {
+                            previous
+                                .feedback
+                                .hook_activity
+                                .iter()
+                                .find(|previous| previous.id == operation.id)
+                        })
+                        .is_some_and(|previous| !previous.status.is_active());
+                    operation.is_reportable()
+                        && !operation.handled_by_prompt
+                        && !was_completed
+                        && matches!(
+                            operation.status,
+                            GitHookOperationStatus::Failed
+                                | GitHookOperationStatus::TimedOut
+                                | GitHookOperationStatus::SucceededWithHookFailure
+                        )
+                        && !outer_failure_after_hooks(operation)
+                })
+                .map(|operation| (repo.id, operation.id, operation.time))
+        })
+        .collect()
 }
 
 fn outer_failure_after_hooks(operation: &GitHookOperation) -> bool {
@@ -448,14 +487,6 @@ impl GitCometView {
             .get(&next)
             .and_then(active_merge_view_target)
             .is_some();
-        let mut follow_up_msgs = Vec::new();
-        self.consume_store_feedback(
-            Some(previous.notifications_seq),
-            &previous_repos,
-            &next,
-            &mut follow_up_msgs,
-            cx,
-        );
 
         let next_submodule_add_progress = next
             .repos
@@ -540,15 +571,23 @@ impl GitCometView {
             .map(|(repo_id, operation)| (*repo_id, operation.id, operation.time))
             .collect::<Vec<_>>();
 
-        if !newly_started_hook_chains.is_empty() && !self.hook_activity_workflow_is_open(cx) {
-            let another_overlay_is_open = self.is_overlay_open(cx) || self.command_palette_open;
+        let auto_open_candidates = match self.ui_model.read(cx).preferences.activity.auto_open {
+            gitcomet_state::model::GitActivityAutoOpen::OnStart => newly_started_hook_chains,
+            gitcomet_state::model::GitActivityAutoOpen::OnFailure => {
+                newly_failed_operations(&previous_repos, &next)
+            }
+            gitcomet_state::model::GitActivityAutoOpen::Never => Vec::new(),
+        };
+
+        if !auto_open_candidates.is_empty() && !self.hook_activity_workflow_is_open(cx) {
+            let another_overlay_is_open = self.hook_activity_auto_open_blocked(cx);
             if another_overlay_is_open {
                 self.minimized_hook_activity_chains.extend(
-                    newly_started_hook_chains
+                    auto_open_candidates
                         .iter()
                         .map(|(repo_id, operation_id, _)| (*repo_id, *operation_id)),
                 );
-            } else if let Some((repo_id, operation_id, _)) = newly_started_hook_chains
+            } else if let Some((repo_id, operation_id, _)) = auto_open_candidates
                 .into_iter()
                 .filter(|(repo_id, operation_id, _)| {
                     !self.minimized_hook_activity_repos.contains(repo_id)
@@ -561,6 +600,15 @@ impl GitCometView {
                 self.pending_hook_activity_open = Some((repo_id, operation_id));
             }
         }
+
+        let mut follow_up_msgs = Vec::new();
+        self.consume_store_feedback(
+            Some(previous.notifications_seq),
+            &previous_repos,
+            &next,
+            &mut follow_up_msgs,
+            cx,
+        );
 
         let hook_activity_workflow_repo = self
             .hook_activity_workflow_repo_id(cx)

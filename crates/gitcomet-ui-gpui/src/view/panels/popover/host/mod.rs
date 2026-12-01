@@ -172,6 +172,7 @@ impl PopoverHost {
         let timezone = preferences.appearance.timezone;
         let show_timezone = preferences.appearance.show_timezone;
         let history_relative_dates = preferences.history.relative_dates;
+        let git_activity_auto_open = preferences.activity.auto_open;
         let change_tracking_view = preferences.change_tracking.view;
         let diff_content_mode = preferences.diff.content_mode;
         let diff_whitespace_mode = preferences.diff.whitespace_mode;
@@ -212,6 +213,7 @@ impl PopoverHost {
                     .map(|repo| repo.feedback.hook_activity_rev)
             });
             this.state = next_state;
+            this.git_activity_auto_open = model.read(cx).preferences.activity.auto_open;
             this.sync_bare_mode_confirmation(cx);
             this.close_working_tree_prompt_in_bare_mode(cx);
             this.follow_open_menu(shown_menu, cx);
@@ -818,6 +820,7 @@ impl PopoverHost {
             timezone,
             show_timezone,
             history_relative_dates,
+            git_activity_auto_open,
             change_tracking_view,
             diff_content_mode,
             diff_whitespace_mode,
