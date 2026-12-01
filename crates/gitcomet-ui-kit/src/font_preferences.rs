@@ -1,7 +1,7 @@
 use crate::bundled_fonts;
 use gitcomet_fonts::UI_FALLBACK_FONTS;
 use gpui::{App, BorrowAppContext, FontFallbacks, FontFeatures, TextSystem, Window};
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, HashSet};
 use std::sync::{Arc, LazyLock, OnceLock};
 
 pub const UI_SYSTEM_FONT_FAMILY: &str = ".SystemUIFont";
@@ -50,6 +50,8 @@ pub struct AppFontPreferences {
     pub ui_font_family: String,
     pub editor_font_family: String,
     pub use_font_ligatures: bool,
+    custom_fallback_families: Arc<[String]>,
+    effective_fallbacks: FontFallbacks,
     initialized: bool,
 }
 
@@ -59,8 +61,46 @@ impl Default for AppFontPreferences {
             ui_font_family: DEFAULT_UI_FONT_FAMILY.to_string(),
             editor_font_family: EDITOR_MONOSPACE_FONT_FAMILY.to_string(),
             use_font_ligatures: DEFAULT_USE_FONT_LIGATURES,
+            custom_fallback_families: Arc::from([]),
+            effective_fallbacks: DEFAULT_FONT_FALLBACKS.clone(),
             initialized: false,
         }
+    }
+}
+
+impl AppFontPreferences {
+    pub fn fallback_families(&self) -> &[String] {
+        &self.custom_fallback_families
+    }
+
+    fn with_fallback_families(mut self, names: &[String]) -> Self {
+        let mut seen = HashSet::new();
+        let custom = names
+            .iter()
+            .map(|name| name.trim())
+            .filter(|name| !name.is_empty() && *name != UI_SYSTEM_FONT_FAMILY)
+            .filter(|name| seen.insert(name.to_ascii_lowercase()))
+            .map(str::to_owned)
+            .collect::<Vec<_>>();
+        self.effective_fallbacks = if custom.is_empty() {
+            DEFAULT_FONT_FALLBACKS.clone()
+        } else {
+            FontFallbacks::from_fonts(
+                custom
+                    .iter()
+                    .cloned()
+                    .chain(
+                        DEFAULT_FONT_FALLBACKS
+                            .fallback_list()
+                            .iter()
+                            .filter(|name| seen.insert(name.to_ascii_lowercase()))
+                            .cloned(),
+                    )
+                    .collect(),
+            )
+        };
+        self.custom_fallback_families = custom.into();
+        self
     }
 }
 
@@ -91,6 +131,17 @@ pub fn ui_font_options(window: &Window) -> Arc<[String]> {
 
 pub fn editor_font_options(window: &Window) -> Arc<[String]> {
     Arc::clone(&font_option_catalog(window).editor_options)
+}
+
+pub fn fallback_font_options(window: &Window) -> Arc<[String]> {
+    Arc::clone(&system_font_catalog(window.text_system()).all_families)
+}
+
+pub fn current_fallbacks(cx: &App) -> FontFallbacks {
+    cx.try_global::<AppFontPreferences>().map_or_else(
+        || DEFAULT_FONT_FALLBACKS.clone(),
+        |prefs| prefs.effective_fallbacks.clone(),
+    )
 }
 
 pub fn applied_ui_font_family(selection: &str, cx: &App) -> String {
@@ -153,7 +204,7 @@ pub fn current_ui_font(cx: &mut App) -> gpui::Font {
     gpui::Font {
         family: applied_ui_font_family(&preferences.ui_font_family, cx).into(),
         features: applied_font_features(preferences.use_font_ligatures),
-        fallbacks: Some(DEFAULT_FONT_FALLBACKS.clone()),
+        fallbacks: Some(preferences.effective_fallbacks),
         ..Default::default()
     }
 }
@@ -163,6 +214,7 @@ pub fn current_ui_font(cx: &mut App) -> gpui::Font {
 pub struct StoredFontPreferences<'a> {
     pub ui_font_family: Option<&'a str>,
     pub editor_font_family: Option<&'a str>,
+    pub fallback_families: &'a [String],
     pub use_font_ligatures: Option<bool>,
 }
 
@@ -177,12 +229,17 @@ where
 {
     let current = current(cx);
     let next = if current.initialized {
-        resolve_for_window(
+        let resolved = resolve_for_window(
             window,
             Some(current.ui_font_family.as_str()),
             Some(current.editor_font_family.as_str()),
             Some(current.use_font_ligatures),
-        )
+        );
+        AppFontPreferences {
+            custom_fallback_families: current.custom_fallback_families,
+            effective_fallbacks: current.effective_fallbacks,
+            ..resolved
+        }
     } else {
         resolve_for_window(
             window,
@@ -190,6 +247,7 @@ where
             stored.editor_font_family,
             stored.use_font_ligatures,
         )
+        .with_fallback_families(stored.fallback_families)
     };
     cx.set_global(next.clone());
     next
@@ -220,8 +278,22 @@ where
         editor_font_family,
         use_font_ligatures,
         initialized: true,
+        ..current(cx)
     };
     cx.set_global(next.clone());
+    next
+}
+
+pub fn set_fallback_families(cx: &mut App, families: &[String]) -> AppFontPreferences {
+    let previous = current(cx);
+    let next = previous.clone().with_fallback_families(families);
+    if next != previous {
+        cx.set_global(next.clone());
+        if next.effective_fallbacks != previous.effective_fallbacks {
+            bundled_fonts::invalidate_font_layouts(cx);
+        }
+        cx.refresh_windows();
+    }
     next
 }
 
@@ -272,7 +344,7 @@ fn normalize_font_names(names: impl IntoIterator<Item = String>) -> Vec<String> 
     let mut names_by_key = BTreeMap::new();
     for name in names {
         let trimmed = name.trim();
-        if trimmed.is_empty() {
+        if trimmed.is_empty() || is_special_font_family(trimmed) {
             continue;
         }
         if bundled_fonts::should_skip_font_option_alias(trimmed) {
@@ -408,6 +480,7 @@ fn resolve_with_catalog(
             editor_font_family: editor.to_string(),
             use_font_ligatures: use_font_ligatures.unwrap_or(DEFAULT_USE_FONT_LIGATURES),
             initialized: true,
+            ..Default::default()
         };
     }
     let catalog = catalog();
@@ -419,6 +492,7 @@ fn resolve_with_catalog(
         ),
         use_font_ligatures: use_font_ligatures.unwrap_or(DEFAULT_USE_FONT_LIGATURES),
         initialized: true,
+        ..Default::default()
     }
 }
 
@@ -437,6 +511,40 @@ fn font_option_catalog(window: &Window) -> &'static FontOptionCatalog {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn custom_fallback_order_changes_painted_font_but_keeps_primary(cx: &mut gpui::TestAppContext) {
+        crate::test_support::use_real_text_backend_with_startup_font(cx);
+        cx.update(|app| bundled_fonts::register_after_first_frame(app).unwrap());
+        let (_, cx) = cx.add_window_view(|_, _| gpui::Empty);
+        cx.update(|window, app| {
+            let missing = "Uninstalled Test Font".to_string();
+            let systems = window.text_system();
+            let plex = systems.resolve_font(&gpui::font("IBM Plex Sans"));
+            for (first, second) in [("Fira Code", "Lilex"), ("Lilex", "Fira Code")] {
+                let expected = systems.resolve_font(&gpui::font(first));
+                let before = bundled_fonts::FontGeneration::current();
+                let prefs =
+                    set_fallback_families(app, &[missing.clone(), first.into(), second.into()]);
+                assert_eq!(prefs.fallback_families(), [missing.as_str(), first, second]);
+                assert_ne!(before, bundled_fonts::FontGeneration::current());
+                let text = "A\u{e0b0}";
+                let run = gpui::TextRun {
+                    len: text.len(),
+                    font: current_ui_font(app),
+                    ..Default::default()
+                };
+                let shaped = systems.shape_line(text.into(), gpui::px(14.), &[run]);
+                let families: Vec<_> = shaped
+                    .paint_fragments
+                    .iter()
+                    .map(|run| run.font_id)
+                    .collect();
+                assert_eq!(families, [plex, expected]);
+                assert_ne!(shaped.paint_fragments[1].glyphs[0].id, gpui::GlyphId(0));
+            }
+        });
+    }
 
     #[gpui::test]
     fn bundled_fallbacks_shape_a_mixed_author_name_without_system_fonts(

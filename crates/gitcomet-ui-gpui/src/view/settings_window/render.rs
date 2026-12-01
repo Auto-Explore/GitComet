@@ -74,15 +74,7 @@ impl Render for SettingsWindowView {
                     .when(rounding.bottom_right, |d| d.rounded_br(rounding.radius))
             })
             .text_size(theme.ui_text(16.0))
-            .font(gpui::Font {
-                family: crate::font_preferences::applied_ui_font_family(&self.ui_font_family, cx)
-                    .into(),
-                features: crate::font_preferences::applied_font_features(self.use_font_ligatures),
-                fallbacks: None,
-                weight: gpui::FontWeight::default(),
-                width: gpui::FontWidth::default(),
-                style: gpui::FontStyle::default(),
-            })
+            .font(crate::font_preferences::current_ui_font(cx))
             .text_color(theme.colors.foreground.primary);
 
         let body = if show_custom_window_chrome {

@@ -14,6 +14,31 @@ fn clear_session_repos_snapshot_cache() {
 }
 
 #[test]
+fn fallback_font_order_round_trips_and_can_be_cleared() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("session.json");
+    fs::write(&path, r#"{"version":3,"open_repos":[],"active_repo":null}"#).unwrap();
+    assert!(load_from_path(&path).font_fallback_families.is_empty());
+
+    let names = [
+        "Noto Sans CJK JP".to_string(),
+        "Uninstalled Font".to_string(),
+    ];
+    settings::persist_font_fallback_families_to_path(names.to_vec(), &path).unwrap();
+    persist_ui_settings_to_path(
+        UiSettings {
+            theme_mode: Some("dark".into()),
+            ..Default::default()
+        },
+        &path,
+    )
+    .unwrap();
+    assert_eq!(load_from_path(&path).font_fallback_families, names);
+    settings::persist_font_fallback_families_to_path(Vec::new(), &path).unwrap();
+    assert!(load_from_path(&path).font_fallback_families.is_empty());
+}
+
+#[test]
 fn image_sampling_settings_round_trip_and_survive_other_writers() {
     let dir_guard = tempfile::tempdir().expect("create tempdir");
     let dir = dir_guard.path().to_path_buf();

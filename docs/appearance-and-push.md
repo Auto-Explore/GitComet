@@ -33,6 +33,31 @@ macOS the traffic lights are centred on that same fixed bar. The window frame's
 resize border is not part of this and still follows the UI scale.
 
 
+## Font fallbacks
+
+GitComet can display several scripts in the same name, commit message, or line
+of code. It tries the selected UI or editor font first, then your fallback fonts
+in order, then the bundled Plex Sans Arabic and Plex Math faces and the system
+font fallback.
+
+Open **Settings → Appearance → Typography → Fallback fonts** to search and add
+fonts, move a font up or down, or remove it. Changes apply in open windows and
+are saved across restarts. An unavailable font stays in the list and is used
+again when you install it. For Chinese and Japanese characters with shared
+Unicode code points, put your preferred regional font first.
+
+Use **Install fonts** to find Noto Sans CJK downloads for Japanese, Simplified
+Chinese, and Traditional Chinese. Restart GitComet after installing fonts.
+[Noto CJK downloads](https://github.com/notofonts/noto-cjk/blob/main/Sans/README.md)
+
+- **Linux** can use a distribution package such as `noto-fonts-cjk` on Arch
+  or `fonts-noto-cjk` on Debian and Ubuntu.
+- **Windows** can install downloaded fonts or supplemental language fonts in
+  **Settings → Personalization → Fonts**.
+  [Microsoft font installation guide](https://support.microsoft.com/en-us/windows/experience/personalization/manage-fonts-in-windows)
+- **macOS** can install or download fonts with **Font Book**.
+  [Apple font installation guide](https://support.apple.com/guide/font-book/fntbk1000/mac)
+
 ## Git log graph
 
 **Settings → Git Log → Show graph gradient** controls the lane-colored fade beside

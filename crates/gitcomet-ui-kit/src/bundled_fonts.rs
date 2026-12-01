@@ -42,11 +42,15 @@ pub fn layout_cache<T>(initial: T, clear: fn()) -> RefCell<T> {
 fn add_fonts(faces: &[&'static [u8]], cx: &mut App) -> Result<()> {
     cx.text_system()
         .add_fonts(faces.iter().map(|face| Cow::Borrowed(*face)).collect())?;
+    invalidate_font_layouts(cx);
+    Ok(())
+}
+
+pub(crate) fn invalidate_font_layouts(cx: &mut App) {
     let next = FontGeneration(FontGeneration::current().0.wrapping_add(1));
     GENERATION.set(next);
     LAYOUT_CACHES.with_borrow(|caches| caches.iter().for_each(|clear| clear()));
     cx.set_global(next);
-    Ok(())
 }
 
 pub fn register(cx: &mut App) -> Result<()> {
