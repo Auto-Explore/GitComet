@@ -36,6 +36,7 @@ pub struct UiSettings {
     pub repo_picker_collapsed_sections: Option<BTreeSet<String>>,
     pub diff_scroll_sync: Option<String>,
     pub diff_content_mode: Option<String>,
+    pub diff_stream: Option<bool>,
     pub diff_whitespace_mode: Option<String>,
     pub diff_engine: Option<String>,
     pub diff_view_mode: Option<String>,
@@ -201,6 +202,7 @@ pub fn persist_ui_settings_to_path(settings: UiSettings, path: &Path) -> io::Res
         apply_setting!(settings, file, repo_picker_collapsed_sections);
         apply_setting!(settings, file, diff_scroll_sync);
         apply_setting!(settings, file, diff_content_mode);
+        apply_setting!(settings, file, diff_stream);
         apply_setting!(settings, file, diff_whitespace_mode);
         apply_setting!(settings, file, diff_engine);
         apply_setting!(settings, file, diff_view_mode);

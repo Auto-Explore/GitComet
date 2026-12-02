@@ -1,6 +1,15 @@
 use super::preference_change::PreferenceChange;
 use super::*;
 
+/// The store's selection mode for the stream toggle being `on`.
+pub(in crate::view) fn diff_selection_mode(on: bool) -> gitcomet_state::model::DiffSelectionMode {
+    if on {
+        gitcomet_state::model::DiffSelectionMode::Stream
+    } else {
+        gitcomet_state::model::DiffSelectionMode::Single
+    }
+}
+
 /// A side panel header's minimum width. Shaping the tab labels is the cost,
 /// so the width is measured again only when the kit's measure changes.
 #[derive(Default)]
@@ -538,6 +547,18 @@ impl GitCometView {
             .update(cx, |host, cx| host.sync_diff_content_mode(next, cx));
         self.schedule_ui_settings_persist(cx);
         true
+    }
+
+    /// Shows every file of the list as one stream, or one at a time, and
+    /// remembers the choice.
+    pub(in crate::view) fn set_diff_stream(&mut self, on: bool, cx: &mut gpui::Context<Self>) {
+        self.update_ui_preferences(cx, move |preferences| {
+            preferences.diff.stream = on;
+        });
+        self.schedule_ui_settings_persist(cx);
+        self.store.dispatch(Msg::SetDiffSelectionMode {
+            mode: diff_selection_mode(on),
+        });
     }
 
     // DiffRenderer sometimes owns the active GPUI update when the diff-header

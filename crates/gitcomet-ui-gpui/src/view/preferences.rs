@@ -79,6 +79,8 @@ pub(super) struct FileListPreferences {
 pub(super) struct DiffPreferences {
     pub(super) scroll_sync: DiffScrollSync,
     pub(super) content_mode: DiffContentMode,
+    /// Every file of the list stacked in one stream, not one at a time.
+    pub(super) stream: bool,
     pub(super) whitespace_mode: DiffWhitespaceMode,
     pub(super) engine: DiffEngine,
     pub(super) view_mode: DiffViewMode,
@@ -95,6 +97,7 @@ impl Default for DiffPreferences {
         Self {
             scroll_sync: DiffScrollSync::default(),
             content_mode: DiffContentMode::default(),
+            stream: false,
             whitespace_mode: DiffWhitespaceMode::default(),
             engine: DiffEngine::default(),
             view_mode: DiffViewMode::Split,
@@ -429,6 +432,7 @@ impl UiPreferences {
                     .as_deref()
                     .and_then(DiffContentMode::from_key)
                     .unwrap_or_default(),
+                stream: session.diff_stream.unwrap_or(false),
                 whitespace_mode: session
                     .diff_whitespace_mode
                     .as_deref()

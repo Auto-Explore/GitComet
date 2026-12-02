@@ -2254,6 +2254,31 @@ fn persist_ui_settings_round_trips_diff_scroll_sync() {
 }
 
 #[test]
+fn persist_ui_settings_round_trips_the_diff_stream_toggle() {
+    let dir_guard = tempfile::tempdir().expect("create tempdir");
+    let path = dir_guard.path().join("session.json");
+    persist_to_path(
+        &path,
+        &UiSessionFile {
+            version: CURRENT_SESSION_FILE_VERSION,
+            ..UiSessionFile::default()
+        },
+    )
+    .expect("seed session file");
+
+    persist_ui_settings_to_path(
+        UiSettings {
+            diff_stream: Some(true),
+            ..UiSettings::default()
+        },
+        &path,
+    )
+    .expect("persist ui settings");
+
+    assert_eq!(load_from_path(&path).diff_stream, Some(true));
+}
+
+#[test]
 fn persist_ui_settings_round_trips_diff_content_mode() {
     let dir_guard = tempfile::tempdir().expect("create tempdir");
     let dir = dir_guard.path().to_path_buf();

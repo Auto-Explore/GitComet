@@ -773,12 +773,13 @@ impl PopoverHost {
                     .update(cx, |pane, _| pane.add_text_encoding_rule(rule));
             }
             ContextMenuAction::SetDiffStream { on } => {
-                let mode = if on {
-                    gitcomet_state::model::DiffSelectionMode::Stream
-                } else {
-                    gitcomet_state::model::DiffSelectionMode::Single
-                };
-                self.store.dispatch(Msg::SetDiffSelectionMode { mode });
+                let commands = self.diff_renderer.read(cx).commands.clone();
+                commands.defer(
+                    crate::view::panes::diff::services::DiffCommand::Preference(
+                        crate::view::panes::diff::services::DiffPreference::Stream(on),
+                    ),
+                    cx,
+                );
             }
             ContextMenuAction::SetDiffContentMode { mode } => {
                 self.diff_content_mode = mode;

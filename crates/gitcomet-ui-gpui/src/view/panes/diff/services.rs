@@ -14,6 +14,7 @@ use std::sync::Arc;
 
 pub(in crate::view) enum DiffPreference {
     Content(DiffContentMode),
+    Stream(bool),
     Whitespace(DiffWhitespaceMode),
     RevealWhitespace(bool),
     Wrap(bool),

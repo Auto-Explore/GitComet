@@ -1,6 +1,6 @@
 //! The diff stream in the main pane.
 
-use super::shortcuts::{app_state_with_active_repo, apply_state};
+use super::shortcuts::{app_state_with_active_repo, apply_state, wait_until};
 use super::*;
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatus, FileStatusKind, RepoStatus};
 use gitcomet_state::model::{DiffSelectionMode, Loadable, RepoId, StreamScope};
@@ -109,4 +109,39 @@ fn turning_the_stream_off_closes_its_sessions(cx: &mut gpui::TestAppContext) {
     draw_and_drain_test_window(cx);
 
     assert_eq!(sessions(cx), 0, "every stream session is closed");
+}
+
+#[gpui::test]
+fn the_menu_toggle_turns_the_stream_on_and_remembers_it(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..3).map(|ix| format!("file_{ix:02}.rs")).collect();
+    let mut single = (*stream_state(&paths, "file_00.rs")).clone();
+    single.diff_selection_mode = DiffSelectionMode::Single;
+    apply_state(cx, &view, Arc::new(single));
+
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host.update(cx, |host, cx| {
+                host.context_menu_activate_action(
+                    ContextMenuAction::SetDiffStream { on: true },
+                    window,
+                    cx,
+                );
+            });
+        });
+    });
+    wait_until(cx, "the store streams the diff", |cx| {
+        cx.update(|_, app| {
+            view.read(app).store.snapshot().diff_selection_mode == DiffSelectionMode::Stream
+        })
+    });
+
+    let remembered = cx.update(|_, app| view.read(app).ui_model.read(app).preferences.diff.stream);
+    assert!(
+        remembered,
+        "the toggle is saved with the window's preferences"
+    );
 }

@@ -696,6 +696,12 @@ impl GitCometView {
                 cx,
             )
         });
+        // The stream toggle is remembered; the store starts in single-file mode.
+        if ui_preferences.diff.stream {
+            store.dispatch(Msg::SetDiffSelectionMode {
+                mode: super::preference_sync::diff_selection_mode(true),
+            });
+        }
         let tooltip_host = cx.new(|_cx| TooltipHost::default());
         let diff_environment = super::hosted::environment::DiffPaneEnvironment {
             services: super::panes::diff::services::DiffServices {

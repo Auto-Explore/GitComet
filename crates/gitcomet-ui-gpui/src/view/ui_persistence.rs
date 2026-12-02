@@ -215,6 +215,7 @@ impl GitCometView {
                             repo_picker_collapsed_sections: None,
                             diff_scroll_sync: Some(this.diff_scroll_sync.key().to_string()),
                             diff_content_mode: Some(this.diff_content_mode.key().to_string()),
+                            diff_stream: Some(this.ui_model.read(cx).preferences.diff.stream),
                             diff_whitespace_mode: Some(
                                 this.diff_whitespace_mode.key().to_string(),
                             ),

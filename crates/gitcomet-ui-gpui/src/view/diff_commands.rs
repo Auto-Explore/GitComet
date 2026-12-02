@@ -93,6 +93,7 @@ pub(super) fn for_window(root: WeakEntity<GitCometView>) -> DiffCommands {
                     DiffPreference::Content(value) => {
                         root.sync_diff_content_mode_from_pane(value, cx)
                     }
+                    DiffPreference::Stream(on) => root.set_diff_stream(on, cx),
                     DiffPreference::Whitespace(value) => {
                         root.sync_diff_whitespace_mode_from_pane(value, cx)
                     }

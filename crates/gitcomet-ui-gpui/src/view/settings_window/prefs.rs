@@ -47,6 +47,8 @@ impl SettingsWindowView {
             file_list_sort: Some(self.file_list_sort.key().to_string()),
             diff_scroll_sync: Some(self.diff_scroll_sync.key().to_string()),
             diff_content_mode: Some(self.diff_content_mode.key().to_string()),
+            // Owned by the main window's Diff mode menu.
+            diff_stream: None,
             diff_whitespace_mode: Some(self.diff_whitespace_mode.key().to_string()),
             diff_engine: Some(self.diff_engine.key().to_string()),
             diff_view_mode: Some(self.diff_view_mode.key().to_string()),
