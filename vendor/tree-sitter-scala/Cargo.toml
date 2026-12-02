@@ -12,12 +12,13 @@
 # parameters before a colon lambda, and a faster lexer. Across scala3's
 # tests/pos, tests/run, compiler and library (0ec026018) plus scala 2.13's
 # library and compiler (439b08093) -- 8,880 files and the syntax fixture --
-# files with errors go from 24 to 15, with none newly failing; 507 trees
+# files with errors go from 24 to 15, with none newly failing; 503 trees
 # change. The upstream corpus, highlight and tag suites pass (344 parses).
 #
-# Every count matches upstream's own parser.c (STATE_COUNT 20678, SYMBOL_COUNT
-# 450) except LARGE_STATE_COUNT (2556 -> 556), and grammar.json and
-# node-types.json are byte-identical.
+# Without the retune, CLI 0.26.8 (upstream's) rebuilds upstream's parser.c
+# byte for byte; 0.26.13 matches every count but not the table. With it, every
+# count matches (STATE_COUNT 20678, SYMBOL_COUNT 450) except LARGE_STATE_COUNT
+# (2556 -> 556), and grammar.json and node-types.json are byte-identical.
 #
 # `tree-sitter generate` decides per parse state whether to emit a dense row in
 # `ts_parse_table` (SYMBOL_COUNT * 2 bytes, O(1) lookup) or a compact entry in
@@ -30,7 +31,7 @@
 # It is a representation change only -- the automaton, and so every parse tree, is
 # byte-identical. `vendor/README.md` has the procedure and the proof.
 #
-# Generated with tree-sitter-cli 0.26.13 at ABI 15, the ABI upstream ships,
+# Generated with tree-sitter-cli 0.26.8 at ABI 15, the ABI upstream ships,
 # and the `tree_sitter/` headers come from vendor/tree-sitter-headers -- see the
 # README there.
 #

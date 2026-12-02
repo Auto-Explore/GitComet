@@ -10,11 +10,14 @@
 # does, so `(* "*)" *)` is one comment and `(* " *)` is unterminated.
 #
 # Generated with tree-sitter-cli 0.27.2, ABI 15, TS_SMALL_STATE_THRESHOLD=128.
-# Both parsers reproduce upstream's automata exactly: STATE_COUNT/SYMBOL_COUNT
-# 22708/550 (fsharp) and 13990/404 (signature). grammar.json and node-types.json
-# are byte-identical; only LARGE_STATE_COUNT changes (9150 -> 2443 and 213 -> 2).
-# Regenerate from each grammar's src/grammar.json with the patched CLI described
-# in vendor/README.md. Shared headers come from vendor/tree-sitter-headers.
+# Without the retune, both parser.c files are byte-identical to upstream's:
+# STATE_COUNT/SYMBOL_COUNT 22708/550 (fsharp) and 13990/404 (signature), and
+# language metadata 0.3.13. grammar.json and node-types.json are byte-identical;
+# only LARGE_STATE_COUNT changes (9150 -> 2443 and 213 -> 2). Regenerate from
+# each grammar's src/grammar.json with the patched CLI described in
+# vendor/README.md, with the root tree-sitter.json copied into that grammar's
+# directory for the run (otherwise the metadata comes out 0.0.0). Shared
+# headers come from vendor/tree-sitter-headers.
 #
 # Across dotnet/fsharp's Compiler and FSharp.Core (c82fbeb7f), .fs/.fsx files
 # with errors go from 95 to 59 of 261 with none newly failing, and the signature

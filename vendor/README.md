@@ -369,7 +369,7 @@ let threshold = std::env::var("TS_SMALL_STATE_THRESHOLD")
 
 ```sh
 # 1. Build the CLI recorded in the grammar's Cargo.toml against its patched
-#    generator. F# and Swift use 0.27.2, Scala 0.26.13; C# and TypeScript
+#    generator. F# and Swift use 0.27.2, Scala 0.26.8; C# and TypeScript
 #    still use 0.26.5.
 cargo install tree-sitter-cli --version 0.27.2 --root /tmp/tsroot --locked \
   --config "patch.crates-io.tree-sitter-generate.path='/path/to/patched/tree-sitter-generate'"
@@ -377,12 +377,16 @@ cargo install tree-sitter-cli --version 0.27.2 --root /tmp/tsroot --locked \
 # 2. Regenerate, from the grammar's own directory. The CLI writes into
 #    <cwd>/src, so running this from the crate root of a multi-grammar crate
 #    (fsharp, ocaml, php, typescript) creates a stray src/ and silently leaves
-#    the real parser untouched.
+#    the real parser untouched. The CLI also reads `tree-sitter.json` only
+#    from <cwd>, and without it writes language metadata 0.0.0 into parser.c,
+#    so a multi-grammar crate copies its root file in for the run.
 cd vendor/tree-sitter-fsharp/fsharp
+cp ../tree-sitter.json .
 TS_SMALL_STATE_THRESHOLD=128 /tmp/tsroot/bin/tree-sitter generate --abi 15 src/grammar.json
 
-# 3. Drop the private headers the CLI just wrote; the shared ones are used.
-rm -rf src/tree_sitter
+# 3. Drop the private headers the CLI just wrote, and the copied
+#    tree-sitter.json; the shared headers are used.
+rm -rf src/tree_sitter tree-sitter.json
 ```
 
 Pass `--abi` explicitly and keep the ABI upstream shipped — mixing an ABI change
@@ -390,9 +394,13 @@ into a regeneration would break the "representation only" guarantee above.
 ABI 15 additionally requires a `tree-sitter.json`; `fsharp` and `swift` have one
 written here because upstream's published crate omits it.
 
-Confirm the result before committing: `LARGE_STATE_COUNT` in the new `parser.c`
-should have dropped, every other count should match upstream's own `parser.c`
-(see "Why this is safe"), and
+Confirm the result before committing. Where upstream commits a `parser.c`,
+first run the same CLI without `TS_SMALL_STATE_THRESHOLD`: its output should be
+byte-identical to upstream's file. Matching counts are not enough -- CLI 0.26.13
+reproduces every count of Scala v0.26.14 yet gives one state a different action
+for `(`, while upstream's 0.26.8 reproduces the file exactly. Then
+`LARGE_STATE_COUNT` in the retuned `parser.c` should have dropped, every other
+count should match upstream's (see "Why this is safe"), and
 `cargo test -p gitcomet-syntax --lib vendored_grammars_keep_the_small_state_retune`
 should still pass — `vendored_grammars_keep_the_small_state_retune` holds the
 `LARGE_STATE_COUNT` bounds, so a regeneration that moves one updates that list.
@@ -436,12 +444,17 @@ files are upstream's own.
 
 | Crate | From | To | CLI | Counts against upstream |
 |---|---|---|---|---|
-| fsharp | 0.3.12 (`aefd0c8`) | [`2e040fe`](https://github.com/ionide/tree-sitter-fsharp/commit/2e040feeae1044d9b763b592d83f829de5b4ec82), 0.3.13 + 2 | 0.27.2 | Both parsers match exactly; LARGE_STATE_COUNT 9150 → 2443 and 213 → 2 |
-| scala | `db390f312` | [v0.26.14](https://github.com/tree-sitter/tree-sitter-scala/commit/c79c32802938e735c11877af1cff14a3ef88488e) | 0.26.13 | Matches exactly; LARGE_STATE_COUNT 2556 → 556 (0.91 MiB of tables) |
+| fsharp | 0.3.12 (`aefd0c8`) | [`2e040fe`](https://github.com/ionide/tree-sitter-fsharp/commit/2e040feeae1044d9b763b592d83f829de5b4ec82), 0.3.13 + 2 | 0.27.2 | Without the retune, both parser.c files are byte-identical to upstream's; LARGE_STATE_COUNT 9150 → 2443 and 213 → 2 |
+| scala | `db390f312` | [v0.26.14](https://github.com/tree-sitter/tree-sitter-scala/commit/c79c32802938e735c11877af1cff14a3ef88488e) | 0.26.8 | Without the retune, parser.c is byte-identical to upstream's; LARGE_STATE_COUNT 2556 → 556 (0.91 MiB of tables) |
 | swift | 0.7.4 (`171fa3b` + `0c5444e`) | [`a8bf5cf`](https://github.com/alex-pinkus/tree-sitter-swift/commit/a8bf5cf40bf3ff4588ebbfe40b71c7df5754681f) | 0.27.2 | No upstream parser.c; 0.27.0 builds the same automaton; node-types.json now byte-identical to upstream |
 
 grammar.json and node-types.json are byte-identical to upstream's for all four
-parsers. Upstream's own suites pass against the regenerated parsers, with their
+parsers. The first cut of this sweep (#845) generated Scala with 0.26.13, which
+matches every count but differs from upstream's table in one state, and wrote
+F# language metadata 0.0.0 because `tree-sitter.json` was not in the working
+directory (the 0.3.12 parsers had the same 0.0.0). Both were regenerated; the
+0.26.13 and 0.26.8 Scala parsers give identical trees on all 8,881 corpus
+files. Upstream's own suites pass against the regenerated parsers, with their
 highlight and tag assertions: F# 783 parses, Scala 344 and Swift 325. GitComet's
 queries are unaffected: Scala and Swift's upstream queries did not change, the
 F# highlights change moves with the grammar, and Swift's only removed node types
@@ -451,11 +464,11 @@ Old and new parsers compared on the corpora below and `fixtures/syntax_test`:
 
 | Parser | Corpus | Files | Files with errors before → after | Trees changed |
 |---|---|---:|---:|---:|
-| F# | dotnet/fsharp Compiler and FSharp.Core, .fs/.fsx | 261 | 95 → 59 | 128 |
-| F# signature | same repository, .fsi | 222 | 145 → 14 | 152 |
-| F# (main grammar on .fsi, as GitComet uses it) | same | 222 | 151 → 150 | 151 |
-| Scala | scala3 tests/pos, tests/run, compiler, library; scala 2.13 library and compiler | 8,880 | 24 → 15 | 507 |
-| Swift | swift-collections Sources and Tests, plus fixtures | 716 | 207 → 197 | 378 |
+| F# | dotnet/fsharp Compiler and FSharp.Core, .fs/.fsx | 261 | 95 → 59 | 112 |
+| F# signature | same repository, .fsi | 222 | 145 → 14 | 151 |
+| F# (main grammar on .fsi, as GitComet uses it) | same | 222 | 151 → 150 | 52 |
+| Scala | scala3 tests/pos, tests/run, compiler, library; scala 2.13 library and compiler | 8,880 | 24 → 15 | 503 |
+| Swift | swift-collections Sources and Tests, plus fixtures | 716 | 207 → 197 | 301 |
 
 No corpus file newly fails. One fixture does: `languages/fsharp/pipelines.fsx`
 has `"unbalanced quotes. *)` inside a block comment. F# lexes strings inside
