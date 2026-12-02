@@ -4,8 +4,8 @@ use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::view::rows::sidebar::branch_rows::SidebarRowContext;
 use crate::view::sidebar_presentation::ContributedSections;
 use gitcomet_extension_api::{
-    BuiltinSection, RepositoryHandle, RepositoryViewContext, SectionOverride, SidebarDecorator,
-    SidebarOverrides, SidebarProvider, SidebarSectionRows,
+    BuiltinSection, HostedAction, RepositoryHandle, RepositoryViewContext, SectionOverride,
+    SidebarDecorator, SidebarOverrides, SidebarProvider, SidebarSectionRows,
 };
 use std::rc::Rc;
 
@@ -362,7 +362,9 @@ impl SidebarPaneView {
         let secondary = line.secondary_action.clone();
         let menu = line.menu.clone();
         let menu_invoker: SharedString = format!("{id}_menu").into();
+        let menu_open = ctx.active_menu() == Some(&menu_invoker);
         let selector = id.clone();
+        let open_selector = format!("{id}_open");
         let detail_selector = format!("{id}_detail");
         let label_line = div()
             .flex()
@@ -404,6 +406,9 @@ impl SidebarPaneView {
             })
             .child(
                 div()
+                    .when(menu_open, |content| {
+                        content.debug_selector(move || open_selector.clone())
+                    })
                     .flex_1()
                     .min_w(px(0.0))
                     .flex()
@@ -416,7 +421,7 @@ impl SidebarPaneView {
             })
             .control_interaction(
                 controls::InteractionStyle::new(theme),
-                controls::InteractionState::default(),
+                controls::InteractionState::default().open(menu_open),
             )
             .on_activate(
                 false,
@@ -425,9 +430,10 @@ impl SidebarPaneView {
                     if !event.standard_click() {
                         return;
                     }
-                    match (&secondary, event.click_count()) {
-                        (Some(secondary), count) if count >= 2 => secondary.invoke(cx),
-                        _ => action.invoke(cx),
+                    if let Some(clicked) =
+                        clicked_action(event.click_count(), &action, secondary.as_ref())
+                    {
+                        clicked.invoke(cx);
                     }
                 },
             )
@@ -452,6 +458,21 @@ impl SidebarPaneView {
                 )
             })
             .into_any_element()
+    }
+}
+
+/// What a click of `count` runs on a contributed row: its action on the
+/// first click, its secondary action on the second click of a double click,
+/// and nothing on any further click.
+fn clicked_action<'a>(
+    count: usize,
+    action: &'a HostedAction,
+    secondary: Option<&'a HostedAction>,
+) -> Option<&'a HostedAction> {
+    match (count, secondary) {
+        (0 | 1, _) => Some(action),
+        (2, Some(secondary)) => Some(secondary),
+        _ => None,
     }
 }
 
