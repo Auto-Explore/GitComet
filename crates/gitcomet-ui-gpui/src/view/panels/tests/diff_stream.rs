@@ -228,3 +228,129 @@ fn the_top_files_heading_stays_pinned_until_the_next_one_pushes_it_out(
         .expect("the next file's heading");
     assert_eq!(next.top(), stream.top());
 }
+
+/// The stream's scroll position and section tops.
+fn stream_scroll(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<super::super::GitCometView>,
+) -> (gpui::Pixels, std::rc::Rc<[gpui::Pixels]>) {
+    cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+        (stream.scroll_top(), stream.section_tops())
+    })
+}
+
+fn scroll_stream_to(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<super::super::GitCometView>,
+    top: gpui::Pixels,
+) {
+    cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.clone();
+        stream.update(app, |stream, cx| stream.scroll_to(top, cx));
+    });
+    draw_and_drain_test_window(cx);
+}
+
+#[gpui::test]
+fn selecting_a_file_scrolls_the_stream_to_it_once(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+    assert_eq!(stream_scroll(cx, &view).0, gpui::px(0.0));
+
+    // A click in the file list: a new target under a new request.
+    let mut clicked = (*stream_state(&paths, "file_08.rs")).clone();
+    clicked.repos[0].diff_state.selection_request_rev = 1;
+    let clicked = Arc::new(clicked);
+    apply_state(cx, &view, clicked.clone());
+    draw_and_drain_test_window(cx);
+    let (top, tops) = stream_scroll(cx, &view);
+    assert_eq!(top, tops[8], "the clicked file's heading is at the top");
+
+    // The same request does not pull the stream back after a scroll.
+    scroll_stream_to(cx, &view, tops[8] + gpui::px(10.0));
+    apply_state(cx, &view, clicked);
+    draw_and_drain_test_window(cx);
+    assert_eq!(stream_scroll(cx, &view).0, tops[8] + gpui::px(10.0));
+}
+
+#[gpui::test]
+fn scrolling_moves_the_selection_to_the_file_at_the_top(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+    let (_, tops) = stream_scroll(cx, &view);
+
+    let scrolled = tops[5] + gpui::px(10.0);
+    scroll_stream_to(cx, &view, scrolled);
+    let fifth = DiffTarget::working_tree("file_05.rs".into(), DiffArea::Unstaged);
+    wait_until(cx, "the store selects the top file", |cx| {
+        cx.update(|_, app| {
+            view.read(app).store.snapshot().repos[0]
+                .diff_state
+                .diff_target
+                .as_ref()
+                == Some(&fifth)
+        })
+    });
+    draw_and_drain_test_window(cx);
+    let state = cx.update(|_, app| view.read(app).store.snapshot());
+    assert_eq!(
+        state.repos[0].diff_state.selection_request_rev, 0,
+        "the stream's own report is not a request to scroll"
+    );
+    assert_eq!(stream_scroll(cx, &view).0, scrolled, "and scrolls nothing");
+}
+
+#[gpui::test]
+fn the_stream_holds_its_place_when_a_file_above_leaves(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+    let (_, tops) = stream_scroll(cx, &view);
+    scroll_stream_to(cx, &view, tops[5] + gpui::px(10.0));
+
+    // file_02 is staged away: file_05 is now the fifth section. The store's
+    // own state, so the repository and its stream stay the same ones.
+    let mut fewer = (*cx.update(|_, app| view.read(app).store.snapshot())).clone();
+    let Loadable::Ready(status) = &fewer.repos[0].status else {
+        panic!("the stream's repository has a status");
+    };
+    let status = RepoStatus::clone(status);
+    fewer.repos[0].status = Loadable::Ready(
+        RepoStatus {
+            unstaged: Arc::new(
+                status
+                    .unstaged
+                    .iter()
+                    .filter(|file| file.path != Path::new("file_02.rs"))
+                    .cloned()
+                    .collect(),
+            ),
+            ..status
+        }
+        .into(),
+    );
+    apply_state(cx, &view, Arc::new(fewer));
+    draw_and_drain_test_window(cx);
+
+    let (top, tops) = stream_scroll(cx, &view);
+    assert_eq!(
+        top,
+        tops[4] + gpui::px(10.0),
+        "the same line of file_05 is still at the top"
+    );
+}

@@ -51,6 +51,20 @@ pub(crate) struct DiffStreamView {
     sections: Vec<StreamSection>,
     /// Each section's top as last drawn, and the end of the last one.
     tops: Rc<[Pixels]>,
+    /// The repository's selection request the stream last scrolled for.
+    seen_request: Option<u64>,
+    /// A file to bring to the top once the list has a size.
+    reveal: Option<PathBuf>,
+    /// The file at the viewport's top and how far into it the viewport
+    /// starts: the place held while the heights above it change.
+    anchor: Option<(PathBuf, Pixels)>,
+    /// Where the last frame left the scroll, to tell a scroll from outside.
+    placed: Pixels,
+    /// A revealed file may sit below the top at the list's end; the
+    /// selection stays on it until the user scrolls.
+    selection_held: bool,
+    /// The top file last reported to the store.
+    reported: Option<DiffTarget>,
 }
 
 impl DiffStreamView {
@@ -71,6 +85,12 @@ impl DiffStreamView {
             key: None,
             sections: Vec::new(),
             tops: Rc::from([px(0.0)]),
+            seen_request: None,
+            reveal: None,
+            anchor: None,
+            placed: px(0.0),
+            selection_held: false,
+            reported: None,
         }
     }
 
@@ -97,7 +117,10 @@ impl DiffStreamView {
 
     pub(in crate::view) fn set_state(&mut self, state: Arc<AppState>, cx: &mut Context<Self>) {
         self.state = state;
+        // Against the list as drawn, before it changes.
+        self.note_outside_scroll();
         self.reconcile(cx);
+        self.follow_selection_request();
         for section in &self.sections {
             let Some(renderer) = &section.renderer else {
                 continue;
@@ -186,6 +209,9 @@ impl DiffStreamView {
                 self.dispatch_window(&old, Vec::new(), closed);
             }
             self.key = key;
+            self.seen_request = None;
+            self.anchor = None;
+            self.reported = None;
         }
         let Some(key) = self.key.clone() else {
             return;
@@ -223,6 +249,19 @@ impl DiffStreamView {
             };
             self.sections.push(section);
         }
+        // A file that left hands its place to the one now where it was.
+        if let Some((gone, _)) = &self.anchor
+            && !self
+                .sections
+                .iter()
+                .any(|section| section.entry.key == *gone)
+        {
+            let ix = self.top_section(self.placed);
+            self.anchor = self
+                .sections
+                .get(ix.min(self.sections.len().saturating_sub(1)))
+                .map(|section| (section.entry.key.clone(), px(0.0)));
+        }
         close.extend(
             previous
                 .into_values()
@@ -230,6 +269,113 @@ impl DiffStreamView {
                 .map(|section| section.view),
         );
         self.dispatch_window(&key, open, close);
+    }
+
+    fn selected_repo(&self) -> Option<&RepoState> {
+        let key = self.key.as_ref()?;
+        self.state.repos.iter().find(|repo| repo.id == key.repo_id)
+    }
+
+    /// A selection the user asked for brings its file to the top; the
+    /// stream's own reports of its top never bump the request.
+    fn follow_selection_request(&mut self) {
+        let Some(repo) = self.selected_repo() else {
+            return;
+        };
+        let request = repo.diff_state.selection_request_rev;
+        if self.seen_request == Some(request) {
+            return;
+        }
+        let selected = repo
+            .diff_state
+            .diff_target
+            .as_ref()
+            .and_then(DiffTarget::file_path)
+            .map(PathBuf::from);
+        self.seen_request = Some(request);
+        self.reveal = selected;
+    }
+
+    /// The section the drawn list has at `top`.
+    fn top_section(&self, top: Pixels) -> usize {
+        self.tops
+            .partition_point(|section| *section <= top)
+            .saturating_sub(1)
+    }
+
+    /// A scroll the stream did not make (wheel, scrollbar, a section's
+    /// request) moves the anchor and frees the selection to follow the top.
+    fn note_outside_scroll(&mut self) {
+        let current = -self.scroll.0.borrow().base_handle.offset().y;
+        if current == self.placed {
+            return;
+        }
+        self.placed = current;
+        self.selection_held = false;
+        let ix = self.top_section(current);
+        self.anchor = self
+            .sections
+            .get(ix)
+            .map(|section| (section.entry.key.clone(), current - self.tops[ix]));
+    }
+
+    /// Where the viewport starts in the new `tops`: a requested file's top,
+    /// else the anchor's place.
+    fn place(&mut self, tops: &[Pixels]) -> Pixels {
+        self.note_outside_scroll();
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let viewport = handle.bounds().size.height;
+        // Before the first layout there is no end to clamp to.
+        if viewport > px(0.0)
+            && let Some(key) = self.reveal.take()
+            && self.sections.iter().any(|section| section.entry.key == key)
+        {
+            self.anchor = Some((key, px(0.0)));
+            self.selection_held = true;
+        }
+        let anchored = self.anchor.as_ref().and_then(|(key, into)| {
+            let ix = self
+                .sections
+                .iter()
+                .position(|section| section.entry.key == *key)?;
+            Some(tops[ix] + *into)
+        });
+        let end = tops.last().copied().unwrap_or_default();
+        let top = anchored
+            .unwrap_or(self.placed)
+            .min((end - viewport).max(px(0.0)))
+            .max(px(0.0));
+        if top != self.placed {
+            handle.set_offset(point(handle.offset().x, -top));
+            self.placed = top;
+        }
+        top
+    }
+
+    /// Tells the store which file is at the top, so the file list, the
+    /// header and the bottom bar follow the scroll.
+    fn report_top(&mut self, top: usize) {
+        let Some(target) = self.sections.get(top).map(|section| &section.entry.target) else {
+            return;
+        };
+        let selected = self
+            .selected_repo()
+            .and_then(|repo| repo.diff_state.diff_target.as_ref());
+        if selected == Some(target) {
+            self.reported = None;
+            return;
+        }
+        if self.selection_held || self.reported.as_ref() == Some(target) {
+            return;
+        }
+        let Some(key) = &self.key else {
+            return;
+        };
+        self.reported = Some(target.clone());
+        self.store.dispatch(Msg::StreamTopChanged {
+            repo_id: key.repo_id,
+            target: target.clone(),
+        });
     }
 
     fn close_all(&mut self) -> Vec<DiffViewId> {
@@ -472,9 +618,9 @@ impl Render for DiffStreamView {
             tops.push(top);
         }
         let tops: Rc<[Pixels]> = tops.into();
+        let view_top = self.place(&tops);
         self.tops = tops.clone();
         let handle = self.scroll.0.borrow().base_handle.clone();
-        let view_top = -handle.offset().y;
         let view_bottom = view_top
             + handle
                 .bounds()
@@ -485,6 +631,12 @@ impl Render for DiffStreamView {
             .partition_point(|top| *top <= view_top)
             .saturating_sub(1);
         let end = tops[..tops.len() - 1].partition_point(|top| *top < view_bottom);
+        if self.reveal.is_some() {
+            // No size yet: place the requested file once the list has one.
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        } else {
+            self.report_top(first);
+        }
         self.plan_loaded_sections(first..end.max(first), window, cx);
         self.take_scroll_requests(&tops, header, pitch, cx);
 
@@ -564,6 +716,11 @@ impl DiffStreamView {
     /// Each section's top, and the end of the last one.
     pub(in crate::view) fn section_tops(&self) -> Rc<[Pixels]> {
         self.tops.clone()
+    }
+
+    /// The first pixel shown.
+    pub(in crate::view) fn scroll_top(&self) -> Pixels {
+        -self.scroll.0.borrow().base_handle.offset().y
     }
 
     /// Scrolls so `top` is the first pixel shown.
