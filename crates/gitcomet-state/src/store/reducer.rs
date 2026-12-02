@@ -15,6 +15,9 @@ mod conflict_interactions;
 mod conflict_load;
 mod conflict_region_commands;
 mod conflict_region_mapping;
+mod diff_follow;
+#[cfg(test)]
+mod diff_follow_tests;
 mod diff_selection;
 mod diff_session;
 mod effects;
@@ -959,7 +962,7 @@ fn reduce_inner(
         Msg::LoadMoreHistory { repo_id } => external_and_history::load_more_history(state, repo_id),
         Msg::SelectCommit {
             repo_id, commit_id, ..
-        } => effects::select_commit(state, repo_id, commit_id),
+        } => effects::select_commit(inputs, state, repo_id, commit_id),
         Msg::SelectCommitMulti {
             repo_id,
             commit_id,
@@ -968,6 +971,7 @@ fn reduce_inner(
             visible_order,
             ..
         } => effects::select_commit_multi(
+            inputs,
             state,
             repo_id,
             commit_id,
@@ -976,7 +980,7 @@ fn reduce_inner(
             visible_order,
         ),
         Msg::ToggleHistoryWorkingTree { repo_id, tree, .. } => {
-            effects::toggle_history_working_tree(state, repo_id, tree)
+            effects::toggle_history_working_tree(inputs, state, repo_id, tree)
         }
         Msg::ClearCommitSelection {
             repo_id,
@@ -1042,6 +1046,19 @@ fn reduce_inner(
         Msg::SelectDiff { repo_id, target } => {
             diff_selection::select_diff(inputs, state, repo_id, target)
         }
+        Msg::FollowDiffToFirstRow {
+            repo_id,
+            commit_id,
+            diff_target_rev,
+            first_row,
+        } => diff_follow::follow_to_first_row(
+            inputs,
+            state,
+            repo_id,
+            commit_id,
+            diff_target_rev,
+            first_row,
+        ),
         Msg::SetTextOverride {
             repo_id,
             path,
@@ -2282,7 +2299,7 @@ fn reduce_inner(
                 index,
             }]
         }
-        Msg::IndexedHistory(event) => indexed_history::reduce(state, event),
+        Msg::IndexedHistory(event) => indexed_history::reduce(inputs, state, event),
         Msg::DiffSession(event) => diff_session::reduce(inputs, repos, state, event),
         Msg::HistoryAuthors(event) => history_authors::reduce(state, event),
         Msg::HistoryFind(event) => history_find::reduce(state, event),

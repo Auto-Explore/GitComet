@@ -364,11 +364,13 @@ pub(super) fn submodules_loaded(
 }
 
 pub(super) fn select_commit(
+    inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
     commit_id: CommitId,
 ) -> Vec<Effect> {
     select_commit_multi(
+        inputs,
         state,
         repo_id,
         commit_id,
@@ -379,6 +381,7 @@ pub(super) fn select_commit(
 }
 
 pub(super) fn select_commit_multi(
+    inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
     commit_id: CommitId,
@@ -404,10 +407,11 @@ pub(super) fn select_commit_multi(
         visible_order,
         repo_state.history_state.log_rev,
     );
-    apply_history_selection(state, repo_id, sel, focus)
+    apply_history_selection(inputs, state, repo_id, sel, focus)
 }
 
 pub(super) fn toggle_history_working_tree(
+    inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
     tree: SelectedWorkingTree,
@@ -426,10 +430,11 @@ pub(super) fn toggle_history_working_tree(
         .clone()
         .filter(|id| sel.contains(id))
         .or_else(|| sel.commits.last().cloned());
-    apply_history_selection(state, repo_id, sel, focus)
+    apply_history_selection(inputs, state, repo_id, sel, focus)
 }
 
 fn apply_history_selection(
+    inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
     sel: CommitMultiSelection,
@@ -462,6 +467,9 @@ fn apply_history_selection(
         }
         None => {
             let left_comparison = repo_state.clear_range_comparison();
+            if repo_state.history_state.selected_commit.as_ref() != Some(&focus) {
+                super::diff_follow::arm(repo_state, &focus);
+            }
             let mut effects = select_commit_and_load_details(repo_state, repo_id, focus);
             if left_comparison && effects.is_empty() {
                 // `select_commit_and_load_details` no-ops when the focus is
@@ -471,6 +479,7 @@ fn apply_history_selection(
                 // gap, so re-selecting a commit otherwise stays a no-op.
                 effects = reconcile_selected_commit_details(repo_state, repo_id);
             }
+            effects.extend(super::diff_follow::settle(inputs, state, repo_id));
             effects
         }
     };
@@ -3184,7 +3193,7 @@ pub(super) fn commit_reveal_resolved(
         repo_id,
         [commit_id.clone()],
     );
-    let mut effects = select_commit(state, repo_id, commit_id);
+    let mut effects = select_commit(inputs, state, repo_id, commit_id);
     effects.extend(signature_effect);
     effects
 }
@@ -3225,7 +3234,10 @@ pub(super) fn commit_details_loaded(
         );
 
         let mut effects = session_effects;
-        if let Some(target @ gitcomet_core::domain::DiffTarget::Commit { .. }) = selected_target {
+        let follow = super::diff_follow::settle_loaded(repo_state);
+        if follow.is_none()
+            && let Some(target @ gitcomet_core::domain::DiffTarget::Commit { .. }) = selected_target
+        {
             let next_plan = selected_diff_load_plan(inputs, repo_state, &target);
             if previous_plan != Some(next_plan) {
                 apply_selected_diff_load_plan_state(repo_state, next_plan);
@@ -3234,6 +3246,11 @@ pub(super) fn commit_details_loaded(
             }
         }
         effects.extend(signature_effect);
+        if let Some(target) = follow {
+            effects.extend(super::diff_selection::select_diff(
+                inputs, state, repo_id, target,
+            ));
+        }
         return effects;
     }
     Vec::new()

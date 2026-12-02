@@ -406,7 +406,7 @@ pub(super) fn restore_main_view(
     match snapshot.selected_commit {
         Some(_) if keeps_comparison => {}
         Some(commit_id) => {
-            effects = super::effects::select_commit(state, repo_id, commit_id);
+            effects = super::effects::select_commit(inputs, state, repo_id, commit_id);
             // A stale load for a different commit cannot supply this one's details.
             if effects.is_empty()
                 && let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id)

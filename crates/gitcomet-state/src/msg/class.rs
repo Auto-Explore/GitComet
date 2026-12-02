@@ -302,6 +302,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::CompareWithMarked { repo_id, .. } => GIT.navigates(*repo_id, Step),
         Msg::ClearComparisonMark { .. } => PLAIN,
         Msg::SelectDiff { repo_id, .. } => GIT.navigates(*repo_id, Step).prepares(QUERIES),
+        Msg::FollowDiffToFirstRow { .. } => GIT,
         Msg::SetTextOverride { .. } => GIT.prepares(QUERIES),
         Msg::OpenInlineSubmoduleDiff { repo_id, .. } => PLAIN.navigates(*repo_id, Step),
         Msg::SelectInlineSubmoduleDiff { repo_id, .. } => PLAIN.navigates(*repo_id, Step),

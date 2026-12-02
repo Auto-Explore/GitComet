@@ -108,6 +108,7 @@ impl Msg {
             | Self::LoadMoreHistory { repo_id, .. }
             | Self::SelectCommit { repo_id, .. }
             | Self::SelectCommitMulti { repo_id, .. }
+            | Self::FollowDiffToFirstRow { repo_id, .. }
             | Self::ClearCommitSelection { repo_id, .. }
             | Self::CompareCommitRange { repo_id, .. }
             | Self::ClearComparison { repo_id, .. }

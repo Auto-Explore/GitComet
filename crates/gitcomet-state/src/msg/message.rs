@@ -571,6 +571,12 @@ pub enum Msg {
         repo_id: RepoId,
         target: DiffTarget,
     },
+    FollowDiffToFirstRow {
+        repo_id: RepoId,
+        commit_id: CommitId,
+        diff_target_rev: u64,
+        first_row: Option<crate::model::DiffFollowRow>,
+    },
     /// Read the open file `path` with the user's encoding, line ending or tab
     /// size; an empty value restores the attribute/detected defaults.
     SetTextOverride {

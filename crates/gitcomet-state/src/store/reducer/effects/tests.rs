@@ -6,6 +6,7 @@ use crate::model::{
     ConflictFile, PendingFileBrowserReopen, RepoState, SidebarDataRequest, SidebarMode,
 };
 use crate::msg::{ReferenceEffect, StatusEffect};
+use crate::store::reducer::test_inputs::clock;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::conflict_session::{ConflictPayload, ConflictSession};
 use gitcomet_core::domain::{
@@ -232,7 +233,7 @@ fn unknown_repo_handlers_are_noops() {
         )
         .is_empty()
     );
-    assert!(select_commit(&mut state, repo_id, commit_id.clone()).is_empty());
+    assert!(select_commit(&clock(), &mut state, repo_id, commit_id.clone()).is_empty());
     assert!(clear_commit_selection(&mut state, repo_id, false).is_empty());
     assert!(load_stashes(&mut state, repo_id).is_empty());
     assert!(refresh_branches(&mut state, repo_id).is_empty());
@@ -1331,7 +1332,7 @@ fn select_and_clear_commit_selection_cover_all_branches() {
     let commit_b = CommitId("b".into());
 
     repo_mut(&mut state, repo_id).set_commit_details(Loadable::Error("old".to_string()));
-    let effects = select_commit(&mut state, repo_id, commit_a.clone());
+    let effects = select_commit(&clock(), &mut state, repo_id, commit_a.clone());
     assert_eq!(effects.len(), 1);
     assert!(matches!(
         effects[0],
@@ -1349,7 +1350,7 @@ fn select_and_clear_commit_selection_cover_all_branches() {
         ));
     }
 
-    assert!(select_commit(&mut state, repo_id, commit_a.clone()).is_empty());
+    assert!(select_commit(&clock(), &mut state, repo_id, commit_a.clone()).is_empty());
 
     {
         let repo = repo_mut(&mut state, repo_id);
@@ -1358,14 +1359,14 @@ fn select_and_clear_commit_selection_cover_all_branches() {
             commit_a.clone(),
         ))));
     }
-    assert!(select_commit(&mut state, repo_id, commit_a.clone()).is_empty());
+    assert!(select_commit(&clock(), &mut state, repo_id, commit_a.clone()).is_empty());
 
     {
         let repo = repo_mut(&mut state, repo_id);
         repo.set_selected_commit(Some(commit_a.clone()));
         repo.set_commit_details(Loadable::Loading);
     }
-    let effects = select_commit(&mut state, repo_id, commit_b.clone());
+    let effects = select_commit(&clock(), &mut state, repo_id, commit_b.clone());
     assert_eq!(effects.len(), 1);
     assert!(matches!(
         effects[0],
@@ -1402,8 +1403,9 @@ fn toggle_click_adds_and_removes_commits() {
     let a = CommitId("a".into());
     let b = CommitId("b".into());
 
-    select_commit(&mut state, repo_id, a.clone());
+    select_commit(&clock(), &mut state, repo_id, a.clone());
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         b.clone(),
@@ -1422,6 +1424,7 @@ fn toggle_click_adds_and_removes_commits() {
     // Toggling a selected commit removes it; focus falls back to the last
     // remaining commit.
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         b.clone(),
@@ -1438,6 +1441,7 @@ fn toggle_click_adds_and_removes_commits() {
 
     // Toggling the last commit away clears the whole selection.
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         a,
@@ -1458,8 +1462,9 @@ fn preserve_if_selected_moves_focus_without_collapsing() {
     let b = CommitId("b".into());
     let c = CommitId("c".into());
 
-    select_commit(&mut state, repo_id, a.clone());
+    select_commit(&clock(), &mut state, repo_id, a.clone());
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         b.clone(),
@@ -1475,6 +1480,7 @@ fn preserve_if_selected_moves_focus_without_collapsing() {
     // Right-click a commit already in the selection: the set is preserved,
     // only the focus moves.
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         a.clone(),
@@ -1491,6 +1497,7 @@ fn preserve_if_selected_moves_focus_without_collapsing() {
 
     // Right-click a commit outside the selection: collapse to it.
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         c.clone(),
@@ -1578,8 +1585,9 @@ fn shift_click_selects_range_from_anchor_in_both_directions() {
         .map(|s| CommitId((*s).into()))
         .collect();
 
-    select_commit(&mut state, repo_id, ids[1].clone());
+    select_commit(&clock(), &mut state, repo_id, ids[1].clone());
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         ids[3].clone(),
@@ -1593,6 +1601,7 @@ fn shift_click_selects_range_from_anchor_in_both_directions() {
 
     // Extending upward from the same anchor replaces the range.
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         ids[0].clone(),
@@ -1613,7 +1622,7 @@ fn shift_click_ignores_stale_anchor_index_hint() {
         .map(|s| CommitId((*s).into()))
         .collect();
 
-    select_commit(&mut state, repo_id, ids[0].clone());
+    select_commit(&clock(), &mut state, repo_id, ids[0].clone());
     {
         // Simulate a log reload shifting rows: the anchor hint index now
         // points elsewhere and the stored log rev no longer matches.
@@ -1624,6 +1633,7 @@ fn shift_click_ignores_stale_anchor_index_hint() {
         repo.set_commit_multi_selection(sel);
     }
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         ids[2].clone(),
@@ -1643,8 +1653,9 @@ fn plain_click_collapses_multi_selection() {
     let a = CommitId("a".into());
     let b = CommitId("b".into());
 
-    select_commit(&mut state, repo_id, a.clone());
+    select_commit(&clock(), &mut state, repo_id, a.clone());
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         b.clone(),
@@ -1654,7 +1665,7 @@ fn plain_click_collapses_multi_selection() {
     );
     assert_eq!(multi_selection(&mut state, repo_id).commits.len(), 2);
 
-    select_commit(&mut state, repo_id, a.clone());
+    select_commit(&clock(), &mut state, repo_id, a.clone());
     let sel = multi_selection(&mut state, repo_id);
     assert_eq!(*sel.commits, vec![a.clone()]);
     assert_eq!(sel.anchor.as_ref(), Some(&a));
@@ -1667,8 +1678,9 @@ fn range_click_without_entries_falls_back_to_single() {
     let a = CommitId("a".into());
     let b = CommitId("b".into());
 
-    select_commit(&mut state, repo_id, a);
+    select_commit(&clock(), &mut state, repo_id, a);
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         b.clone(),
@@ -1709,8 +1721,9 @@ fn multi_selection_compares_merged_diff_from_oldest_parent_to_newest() {
 
     // Select c4 (newest) through c2 (oldest). The merged diff spans c2's
     // parent (c1) → c4, so every selected commit's own changes show.
-    select_commit(&mut state, repo_id, CommitId("c4".into()));
+    select_commit(&clock(), &mut state, repo_id, CommitId("c4".into()));
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         CommitId("c3".into()),
@@ -1719,6 +1732,7 @@ fn multi_selection_compares_merged_diff_from_oldest_parent_to_newest() {
         None,
     );
     let effects = select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         CommitId("c2".into()),
@@ -1757,11 +1771,13 @@ fn multi_selection_reaching_root_uses_the_empty_tree_as_base() {
     })));
 
     select_commit(
+        &clock(),
         &mut state,
         repo_id,
         CommitId("2222222222222222222222222222222222222222".into()),
     );
     select_commit_multi(
+        &clock(),
         &mut state,
         repo_id,
         CommitId("1111111111111111111111111111111111111111".into()),
@@ -1796,8 +1812,16 @@ fn clearing_selection_dissolves_multi_selection() {
     let a = CommitId("a".into());
     let b = CommitId("b".into());
 
-    select_commit(&mut state, repo_id, a);
-    select_commit_multi(&mut state, repo_id, b, CommitSelectMode::Toggle, None, None);
+    select_commit(&clock(), &mut state, repo_id, a);
+    select_commit_multi(
+        &clock(),
+        &mut state,
+        repo_id,
+        b,
+        CommitSelectMode::Toggle,
+        None,
+        None,
+    );
     assert_eq!(multi_selection(&mut state, repo_id).commits.len(), 2);
 
     clear_commit_selection(&mut state, repo_id, false);
