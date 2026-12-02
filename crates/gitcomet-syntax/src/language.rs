@@ -446,7 +446,7 @@ pub(super) fn tree_sitter_grammar(
         )),
         DiffSyntaxLanguage::V => Some((
             tree_sitter_v::LANGUAGE.into(),
-            TreesitterQueryAsset::highlights(V_HIGHLIGHTS_QUERY),
+            TreesitterQueryAsset::highlights(tree_sitter_v::HIGHLIGHTS_QUERY),
         )),
         DiffSyntaxLanguage::Cil => Some((
             tree_sitter_cil::LANGUAGE.into(),

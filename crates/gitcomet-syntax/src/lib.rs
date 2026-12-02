@@ -79,7 +79,6 @@ const GITIGNORE_HIGHLIGHTS_QUERY: &str = include_str!("queries/gitignore_highlig
 const JUST_HIGHLIGHTS_QUERY: &str = include_str!("queries/just_highlights.scm");
 const JUST_INJECTIONS_QUERY: &str = include_str!("queries/just_injections.scm");
 const SPIRV_HIGHLIGHTS_QUERY: &str = include_str!("queries/spirv_highlights.scm");
-const V_HIGHLIGHTS_QUERY: &str = include_str!("queries/v_highlights.scm");
 const WAT_HIGHLIGHTS_QUERY: &str = include_str!("queries/wat_highlights.scm");
 const GOMOD_HIGHLIGHTS_QUERY: &str = include_str!("queries/gomod_highlights.scm");
 const GOWORK_HIGHLIGHTS_QUERY: &str = include_str!("queries/gowork_highlights.scm");
