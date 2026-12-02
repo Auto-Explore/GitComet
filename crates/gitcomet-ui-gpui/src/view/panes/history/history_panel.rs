@@ -4,7 +4,7 @@ use gitcomet_state::model::{DefaultRowState, SelectedWorkingTree};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::HistoryView;
+use super::{HistoryStep, HistoryView};
 use crate::view::caches::{HistoryListPlan, HistoryListRow};
 use crate::view::components::{ControlInteractionExt, InteractionState, InteractionStyle};
 
@@ -380,7 +380,15 @@ impl HistoryView {
         direction: i8,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        self.history_select_by_rows(direction, 1, false, cx)
+        self.history_select_by_rows(direction, 1, false, HistoryStep::AnyRow, cx)
+    }
+
+    pub(in crate::view) fn history_select_neighbor_commit(
+        &mut self,
+        direction: i8,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        self.history_select_by_rows(direction, 1, false, HistoryStep::CommitRow, cx)
     }
 
     pub(in crate::view) fn history_select_page(
@@ -389,7 +397,7 @@ impl HistoryView {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         let rows = self.history_page_rows();
-        self.history_select_by_rows(direction, rows, true, cx)
+        self.history_select_by_rows(direction, rows, true, HistoryStep::AnyRow, cx)
     }
 
     pub(in crate::view) fn history_select_edge(
@@ -397,7 +405,7 @@ impl HistoryView {
         direction: i8,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        self.history_select_by_rows(direction, usize::MAX, true, cx)
+        self.history_select_by_rows(direction, usize::MAX, true, HistoryStep::AnyRow, cx)
     }
 
     pub(super) fn history_page_rows(&self) -> usize {
@@ -429,11 +437,12 @@ impl HistoryView {
         direction: i8,
         rows: usize,
         paging: bool,
+        step: HistoryStep,
         _cx: &mut gpui::Context<Self>,
     ) -> bool {
         self.cancel_history_find_navigation();
         if self.indexed.presentation.is_some() {
-            return self.select_indexed_by_rows(direction, rows, paging, _cx);
+            return self.select_indexed_by_rows(direction, rows, paging, step, _cx);
         }
         let Some(repo_id) = self.active_repo_id() else {
             return false;
@@ -527,6 +536,15 @@ impl HistoryView {
             (None, _) if paging => offset,
             (None, true) => list_len.saturating_sub(1),
             (None, false) => offset,
+        };
+        let next_list_ix = match step {
+            HistoryStep::AnyRow => next_list_ix,
+            HistoryStep::CommitRow => {
+                let Some(ix) = plan.commit_row_from(next_list_ix, direction, list_len) else {
+                    return false;
+                };
+                ix
+            }
         };
 
         if current_list_ix.is_some_and(|ix| ix == next_list_ix) {

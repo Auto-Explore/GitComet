@@ -1521,6 +1521,7 @@ impl HistoryView {
         direction: i8,
         rows: usize,
         paging: bool,
+        step: super::HistoryStep,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         let Some(shown) = self.indexed.presentation.clone() else {
@@ -1576,6 +1577,15 @@ impl HistoryView {
             }
         }
         .min(total - 1);
+        let row = match step {
+            super::HistoryStep::AnyRow => row,
+            super::HistoryStep::CommitRow => {
+                let Some(row) = plan.commit_row_from(row, direction, total) else {
+                    return false;
+                };
+                row
+            }
+        };
         // Holding a key at either end must not re-select the same row.
         if current == Some(row) {
             return true;

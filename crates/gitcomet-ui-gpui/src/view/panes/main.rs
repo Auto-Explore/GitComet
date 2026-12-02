@@ -357,6 +357,26 @@ impl MainPaneView {
         self.diff_renderer.update(cx, |pane, cx| {
             pane.clear_diff_selection_or_exit(repo_id, cx)
         });
+        self.select_and_walk_to_commit(repo_id, commit_id, fallback_scope, tag, cx);
+    }
+
+    pub(in crate::view) fn select_shown_diff_commit(
+        &mut self,
+        repo_id: RepoId,
+        commit_id: CommitId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.select_and_walk_to_commit(repo_id, commit_id, None, None, cx);
+    }
+
+    fn select_and_walk_to_commit(
+        &mut self,
+        repo_id: RepoId,
+        commit_id: CommitId,
+        fallback_scope: Option<LogScope>,
+        tag: Option<SharedString>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         // Resolve and show the commit immediately; the history walk below only
         // has to find its row. Without this the details pane would sit on the
         // working tree — or flip in and out of it — for the whole walk.

@@ -579,6 +579,12 @@ fn decide_pending_history_reveal(
     decision
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum HistoryStep {
+    AnyRow,
+    CommitRow,
+}
+
 pub(in super::super) struct HistoryView {
     pub(in super::super) store: crate::view::pane_store::PaneStore,
     state: Arc<AppState>,

@@ -62,6 +62,19 @@ pub(super) fn uniform_list_base_handle(handle: &UniformListScrollHandle) -> Scro
 }
 
 impl DiffRenderer {
+    pub(in crate::view) fn unselected_shown_commit<'a>(
+        repo: &RepoState,
+        target: Option<&'a DiffTarget>,
+    ) -> Option<&'a gitcomet_core::domain::CommitId> {
+        let Some(DiffTarget::Commit { commit_id, .. }) = target else {
+            return None;
+        };
+        let history = &repo.history_state;
+        (history.selected_commit.as_ref() != Some(commit_id)
+            && history.pending_diff_follow.is_none())
+        .then_some(commit_id)
+    }
+
     /// The diff bound to this pane, within the original repository snapshot.
     pub(in crate::view) fn bound_diff_state<'a>(
         &'a self,
@@ -115,6 +128,9 @@ impl DiffRenderer {
             // Entering or leaving the editor swaps the whole content body and
             // the toolbar; without this the pane would not re-render for it.
             diff.edit_mode.hash(&mut hasher);
+            Self::unselected_shown_commit(repo, diff.diff_target.as_ref())
+                .is_some()
+                .hash(&mut hasher);
             repo.conflict_state.conflict_rev.hash(&mut hasher);
             // The large-file card's buttons and "Where is it?" list.
             repo.annex_whereis_rev.hash(&mut hasher);

@@ -367,6 +367,7 @@ impl DetailsPaneView {
             repo.head_branch_rev.hash(&mut hasher);
             repo.branches_rev.hash(&mut hasher);
             repo.diff_state.diff_target_rev.hash(&mut hasher);
+            history.pending_diff_follow.hash(&mut hasher);
             // Linked worktree rows use the inline selection, which does not
             // bump diff_target_rev. Repaint when it changes, without invalidating
             // the file list for updates to the loaded diff content.
@@ -394,6 +395,7 @@ impl DetailsPaneView {
 
         self.notify_fingerprint = next_fingerprint;
         self.apply_state_snapshot(next, cx);
+        self.answer_pending_diff_follow();
         cx.notify();
     }
 
@@ -1624,6 +1626,12 @@ impl DetailsPaneView {
         let _ = self
             .root_view
             .request(RootRequest::FocusHistoryPanel, Some(window), cx);
+    }
+
+    pub(in super::super) fn select_adjacent_commit(&self, direction: i8, cx: &mut App) {
+        let _ = self
+            .root_view
+            .request(RootRequest::SelectAdjacentCommit(direction), None, cx);
     }
 }
 

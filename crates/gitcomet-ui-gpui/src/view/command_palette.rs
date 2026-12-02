@@ -196,6 +196,14 @@ pub(crate) fn command_unavailable_reason(
     unavailable_reason(command.needs, ctx)
 }
 
+pub(in crate::view) fn shortcut_label(command: Command) -> Option<String> {
+    COMMANDS
+        .iter()
+        .find(|entry| entry.id == command.id())?
+        .shortcut
+        .label()
+}
+
 pub(crate) const COMMANDS: &[CommandEntry] = &[
     CommandEntry {
         id: Command::Commit.id(),
@@ -603,6 +611,24 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         category: "Navigation",
         // "reveal commit" keeps the previous label findable.
         keywords: "reveal commit sha hash jump find locate revision branch tag head",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::PreviousCommit.id(),
+        label: "Previous Commit",
+        shortcut: Shortcut::Keystrokes("alt-shift-up"),
+        category: "Navigation",
+        keywords: "history step up newer row commit details diff",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::NextCommit.id(),
+        label: "Next Commit",
+        shortcut: Shortcut::Keystrokes("alt-shift-down"),
+        category: "Navigation",
+        keywords: "history step down older row commit details diff",
         requires_repo: true,
         needs: Needs::Nothing,
     },

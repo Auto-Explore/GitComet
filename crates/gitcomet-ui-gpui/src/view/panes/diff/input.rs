@@ -292,4 +292,45 @@ mod tests {
             DiffRenderer::notify_fingerprint_for(&changed)
         );
     }
+
+    #[test]
+    fn the_unselected_commit_badge_moves_the_fingerprint() {
+        let mut base = RepoState::new_opening(
+            RepoId(72),
+            gitcomet_core::domain::RepoSpec {
+                workdir: PathBuf::from("/repository"),
+            },
+        );
+        base.diff_state.diff_target = Some(gitcomet_core::domain::DiffTarget::commit(
+            gitcomet_core::domain::CommitId("a".into()),
+            PathBuf::from("a.rs"),
+        ));
+        let input = |selected: &str, follow: bool| {
+            let mut repo = base.clone();
+            repo.history_state.selected_commit =
+                Some(gitcomet_core::domain::CommitId(selected.into()));
+            repo.history_state.pending_diff_follow =
+                follow.then(|| gitcomet_state::model::PendingDiffFollow {
+                    commit_id: gitcomet_core::domain::CommitId(selected.into()),
+                    diff_target_rev: 0,
+                    stage: gitcomet_state::model::DiffFollowStage::AwaitingDetails,
+                });
+            DiffRenderer::notify_fingerprint_for(&DiffPaneInput::selected(Arc::new(AppState {
+                active_repo: Some(repo.id),
+                repos: vec![repo],
+                ..AppState::test_default()
+            })))
+        };
+        assert_ne!(input("a", false), input("b", false), "the badge appears");
+        assert_eq!(
+            input("a", false),
+            input("b", true),
+            "no badge while the diff waits to follow"
+        );
+        assert_eq!(
+            input("b", false),
+            input("c", false),
+            "only the badge's presence repaints, not each selection"
+        );
+    }
 }
