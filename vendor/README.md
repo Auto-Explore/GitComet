@@ -369,8 +369,8 @@ let threshold = std::env::var("TS_SMALL_STATE_THRESHOLD")
 
 ```sh
 # 1. Build the CLI recorded in the grammar's Cargo.toml against its patched
-#    generator. F# and Swift use 0.27.2, Scala 0.26.8; C# and TypeScript
-#    still use 0.26.5.
+#    generator. F#, PHP and Swift use 0.27.2, Scala 0.26.8, PowerShell
+#    0.26.13; C# and TypeScript still use 0.26.5.
 cargo install tree-sitter-cli --version 0.27.2 --root /tmp/tsroot --locked \
   --config "patch.crates-io.tree-sitter-generate.path='/path/to/patched/tree-sitter-generate'"
 
