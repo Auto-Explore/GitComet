@@ -547,10 +547,9 @@ fn history_chip_visual(
     );
     // The worktree chip's look on one solid theme surface, never lane-filled;
     // selection and an open menu take a stronger lane border.
-    let bg = crate::view::rows::sidebar::chip_surface(theme);
+    let lane_chip = crate::view::lane_colors::LaneChipColors::new(theme, row.lane);
     // The label fades with the commit message beside it.
     let text = history_summary_color(theme, selected, row.related_to_selection);
-    let lane_chip = crate::view::lane_colors::LaneChipColors::new(row.lane);
     HistoryChipVisual {
         border: if context_menu_open {
             crate::theme::mix_colors(text, row.lane, 0.35)
@@ -559,7 +558,7 @@ fn history_chip_visual(
         } else {
             crate::theme::composite_over(row.background, lane_chip.border)
         },
-        bg,
+        bg: lane_chip.bg,
         text,
         icon: lane_chip.icon,
         ahead: theme.colors.status.success.foreground,

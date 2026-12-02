@@ -4,6 +4,7 @@
 use super::*;
 use crate::theme::with_alpha;
 use crate::view::branch_sidebar::BranchMenuTarget;
+use crate::view::lane_colors::{BranchLaneColors, LaneChipColors, LaneTone, lane_rgba};
 use gitcomet_core::domain::CommitDetails;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -84,10 +85,64 @@ enum RefPillKind {
     },
 }
 
-struct RefPill {
-    kind: RefPillKind,
-    /// The checked-out branch, tinted like the sidebar's HEAD row.
-    is_head: bool,
+/// A chip's fill, and the colour of its border and the divider before its
+/// chevron.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct ChipColors {
+    bg: gpui::Rgba,
+    border: gpui::Rgba,
+}
+
+/// A ref badge's icon and colours.
+#[derive(Clone, Copy, Debug, PartialEq)]
+struct RefPillStyle {
+    icon: &'static str,
+    icon_color: gpui::Rgba,
+    label_color: gpui::Rgba,
+    chip: ChipColors,
+}
+
+impl RefPillStyle {
+    /// A branch takes its lane's colours, as the log's chips and the
+    /// sidebar's worktree badges do; a remote one the log's cloud icon.
+    /// Without a lane (lists still loading), a branch is a neutral chip.
+    fn of(kind: &RefPillKind, lanes: &BranchLaneColors, theme: AppTheme) -> Self {
+        let primary = theme.colors.foreground.primary;
+        let secondary = theme.colors.foreground.secondary;
+        let (icon, label_color, lane) = match kind {
+            RefPillKind::Branch(BranchMenuTarget::Local { name }) => {
+                ("icons/git_branch.svg", primary, lanes.local(name))
+            }
+            RefPillKind::Branch(BranchMenuTarget::Remote { branch, .. }) => {
+                ("icons/cloud.svg", secondary, lanes.remote(branch))
+            }
+            RefPillKind::Tag(_) => ("icons/tag.svg", secondary, None),
+            RefPillKind::Stash { .. } => (crate::view::icons::STASH_ICON_PATH, primary, None),
+        };
+        let neutral = ChipColors {
+            bg: theme.colors.surface.raised,
+            border: theme.colors.stroke.default,
+        };
+        let Some(lane) =
+            lane.map(|color| LaneChipColors::new(theme, lane_rgba(theme, color, LaneTone::Full)))
+        else {
+            return Self {
+                icon,
+                icon_color: secondary,
+                label_color,
+                chip: neutral,
+            };
+        };
+        Self {
+            icon,
+            icon_color: lane.icon,
+            label_color,
+            chip: ChipColors {
+                bg: lane.bg,
+                border: lane.border,
+            },
+        }
+    }
 }
 
 /// What a chip's chevron opens, anchored under the whole chip. `invoker`
@@ -102,33 +157,23 @@ struct ChipMenu {
 impl DetailsPaneView {
     /// Refs that point at `commit`: its stash entry, then local branches,
     /// remote branches and tags.
-    fn commit_ref_pills(&self, commit: &CommitId) -> Vec<RefPill> {
+    fn commit_ref_pills(&self, commit: &CommitId) -> Vec<RefPillKind> {
         let Some(repo) = self.active_repo() else {
             return Vec::new();
         };
         let mut pills = Vec::new();
         if let Some(stash) = self.listed_stash(commit) {
-            pills.push(RefPill {
-                kind: RefPillKind::Stash {
-                    index: stash.index,
-                    message: stash.message.to_string(),
-                },
-                is_head: false,
+            pills.push(RefPillKind::Stash {
+                index: stash.index,
+                message: stash.message.to_string(),
             });
         }
-        let head = match &repo.head_branch {
-            Loadable::Ready(head) => Some(head.as_str()),
-            _ => None,
-        };
         if let Loadable::Ready(branches) = &repo.branches {
             pills.extend(
                 branches
                     .iter()
                     .filter(|branch| &branch.target == commit)
-                    .map(|branch| RefPill {
-                        is_head: head == Some(branch.name.as_str()),
-                        kind: RefPillKind::Branch(BranchMenuTarget::local(&branch.name)),
-                    }),
+                    .map(|branch| RefPillKind::Branch(BranchMenuTarget::local(&branch.name))),
             );
         }
         if let Loadable::Ready(branches) = &repo.remote_branches {
@@ -136,12 +181,8 @@ impl DetailsPaneView {
                 branches
                     .iter()
                     .filter(|branch| &branch.target == commit)
-                    .map(|branch| RefPill {
-                        kind: RefPillKind::Branch(BranchMenuTarget::remote(
-                            &branch.remote,
-                            &branch.name,
-                        )),
-                        is_head: false,
+                    .map(|branch| {
+                        RefPillKind::Branch(BranchMenuTarget::remote(&branch.remote, &branch.name))
                     }),
             );
         }
@@ -149,10 +190,7 @@ impl DetailsPaneView {
             pills.extend(
                 tags.iter()
                     .filter(|tag| &tag.target == commit)
-                    .map(|tag| RefPill {
-                        kind: RefPillKind::Tag(tag.name.clone()),
-                        is_head: false,
-                    }),
+                    .map(|tag| RefPillKind::Tag(tag.name.clone())),
             );
         }
         pills
@@ -226,12 +264,15 @@ impl DetailsPaneView {
             tooltip: "Commit actions",
             enabled: current,
         };
-        let bg = if chip.washed() {
-            with_alpha(theme.colors.accent.foreground, 0.18)
-        } else {
-            theme.colors.surface.raised
+        let colors = ChipColors {
+            bg: if chip.washed() {
+                with_alpha(theme.colors.accent.foreground, 0.18)
+            } else {
+                theme.colors.surface.raised
+            },
+            border: theme.colors.stroke.default,
         };
-        self.commit_card_chip(body, bg, menu, cx)
+        self.commit_card_chip(body, colors, menu, cx)
             .when(chip.washed(), |d| {
                 d.debug_selector(|| "commit_card_sha_find_wash".to_string())
             })
@@ -242,7 +283,7 @@ impl DetailsPaneView {
     fn commit_card_chip(
         &self,
         body: impl IntoElement,
-        bg: gpui::Rgba,
+        colors: ChipColors,
         menu: ChipMenu,
         cx: &mut gpui::Context<Self>,
     ) -> Div {
@@ -319,8 +360,8 @@ impl DetailsPaneView {
                     .h(ui_scale.px(CHIP_HEIGHT_PX))
                     .rounded(px(theme.radii.control))
                     .border(px(CHIP_BORDER_PX))
-                    .border_color(theme.colors.stroke.default)
-                    .bg(bg)
+                    .border_color(colors.border)
+                    .bg(colors.bg)
                     .overflow_hidden()
                     .text_color(theme.colors.foreground.primary)
                     .child(body)
@@ -329,7 +370,7 @@ impl DetailsPaneView {
                             .flex_none()
                             .w(px(CHIP_DIVIDER_PX))
                             .h_full()
-                            .bg(theme.colors.stroke.default),
+                            .bg(colors.border),
                     )
                     .child(chevron.flex_none()),
             )
@@ -345,9 +386,9 @@ impl DetailsPaneView {
             + self.ui_scale().px(CHIP_CHEVRON_ICON_PX)
     }
 
-    /// A ref with the sidebar's icon and colours and the HEAD tint. A branch
-    /// is a chip whose chevron opens the sidebar's branch menu; a tag is a
-    /// plain pill.
+    /// A ref with the log's icon. A branch is a chip in its lane's colours,
+    /// as the log and the sidebar's worktree badges draw it, whose chevron
+    /// opens the sidebar's branch menu; a tag is a plain pill.
     ///
     /// Badges pack onto a line at [`REF_PILL_MIN_WIDTH_PX`], so as many share
     /// it as fit, and then grow into the space the line has left, each up to
@@ -356,7 +397,8 @@ impl DetailsPaneView {
     /// in a tooltip.
     fn commit_card_ref_pill(
         &self,
-        pill: RefPill,
+        kind: RefPillKind,
+        lanes: &BranchLaneColors,
         repo_id: RepoId,
         current: bool,
         window: &mut Window,
@@ -364,30 +406,13 @@ impl DetailsPaneView {
     ) -> Div {
         let theme = AppTheme::current(cx);
         let ui_scale = self.ui_scale();
-        let secondary = theme.colors.foreground.secondary;
-        let (icon, label_color) = match &pill.kind {
-            RefPillKind::Branch(BranchMenuTarget::Local { .. }) => {
-                ("icons/git_branch.svg", theme.colors.foreground.primary)
-            }
-            RefPillKind::Branch(BranchMenuTarget::Remote { .. }) => {
-                ("icons/git_branch.svg", secondary)
-            }
-            RefPillKind::Tag(_) => ("icons/tag.svg", secondary),
-            RefPillKind::Stash { .. } => (
-                crate::view::icons::STASH_ICON_PATH,
-                theme.colors.foreground.primary,
-            ),
-        };
-        let icon_color = if pill.is_head {
-            theme.colors.accent.foreground
-        } else {
-            secondary
-        };
-        let head_tint = with_alpha(
-            theme.colors.accent.foreground,
-            if theme.is_dark { 0.18 } else { 0.12 },
-        );
-        let name: SharedString = match &pill.kind {
+        let RefPillStyle {
+            icon,
+            icon_color,
+            label_color,
+            chip,
+        } = RefPillStyle::of(&kind, lanes, theme);
+        let name: SharedString = match &kind {
             RefPillKind::Branch(target) => target.display_name(),
             RefPillKind::Tag(name) => name.clone(),
             // The chevron's menu names which stash; the pill says what it is.
@@ -454,7 +479,7 @@ impl DetailsPaneView {
                     .full_text_tooltip(self.tooltip_host.clone())
                     .render(cx),
             );
-        let menu = match pill.kind {
+        let menu = match kind {
             RefPillKind::Branch(target) => ChipMenu {
                 invoker: format!("commit_card_ref_menu_{}", target.display_name()).into(),
                 kind: PopoverKind::BranchMenu { repo_id, target },
@@ -474,19 +499,13 @@ impl DetailsPaneView {
             RefPillKind::Tag(_) => {
                 return sized(label, label_width)
                     .h(ui_scale.px(CHIP_HEIGHT_PX))
-                    .rounded(px(theme.radii.row))
-                    .when(pill.is_head, |d| d.bg(head_tint));
+                    .rounded(px(theme.radii.row));
             }
-        };
-        let bg = if pill.is_head {
-            head_tint
-        } else {
-            theme.colors.surface.raised
         };
         // Unlike the SHA chips, a ref chip narrows below its whole name;
         // its label gives way and the chevron stays whole.
         let natural = label_width + self.commit_card_chip_chrome_width(window);
-        sized(self.commit_card_chip(label, bg, menu, cx), natural)
+        sized(self.commit_card_chip(label, chip, menu, cx), natural)
     }
 
     pub(super) fn commit_details_card(
@@ -589,6 +608,10 @@ impl DetailsPaneView {
 
         let pills = self.commit_ref_pills(&details.id);
         let hidden = pills.len().saturating_sub(MAX_REF_PILLS);
+        let lanes = match self.active_repo_index.get(&self.state) {
+            Some(repo) => self.branch_lane_colors.get(repo),
+            None => Arc::default(),
+        };
         let mut bottom = div()
             .flex()
             .flex_wrap()
@@ -627,8 +650,8 @@ impl DetailsPaneView {
         if !pills.is_empty() {
             bottom = bottom.child(div().w(px(1.0)).h(px(14.0)).bg(theme.colors.stroke.default));
             for pill in pills.into_iter().take(MAX_REF_PILLS) {
-                bottom =
-                    bottom.child(self.commit_card_ref_pill(pill, repo_id, current, window, cx));
+                bottom = bottom
+                    .child(self.commit_card_ref_pill(pill, &lanes, repo_id, current, window, cx));
             }
             if hidden > 0 {
                 bottom = bottom.child(
@@ -656,3 +679,6 @@ impl DetailsPaneView {
             .child(bottom)
     }
 }
+
+#[cfg(test)]
+mod tests;

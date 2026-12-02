@@ -41,11 +41,7 @@ pub(in crate::view) fn worktree_badge_palette(theme: AppTheme) -> WorktreeBadgeP
     let text = theme.colors.foreground.emphasis;
     WorktreeBadgePalette {
         bg: transparent,
-        active_bg: if theme.is_dark {
-            theme.colors.surface.raised
-        } else {
-            theme.colors.surface.canvas
-        },
+        active_bg: crate::view::lane_colors::chip_surface(theme),
         border: with_alpha(theme.colors.stroke.default, 0.90),
         hover_border: with_alpha(
             theme.colors.foreground.secondary,
@@ -113,11 +109,6 @@ pub(super) fn worktree_badge_colors(
     }
 }
 
-/// The solid surface every branch chip and badge sits on, log and sidebar alike.
-pub(in crate::view) fn chip_surface(theme: AppTheme) -> gpui::Rgba {
-    worktree_badge_palette(theme).active_bg
-}
-
 /// Worktree chip colours in a branch's lane, as the log draws them; `neutral`
 /// when the log has no lane for it.
 pub(super) fn lane_badge_colors(
@@ -128,9 +119,9 @@ pub(super) fn lane_badge_colors(
     let Some((lane, tone)) = lane else {
         return neutral;
     };
-    let chip = crate::view::lane_colors::LaneChipColors::new(lane);
+    let chip = crate::view::lane_colors::LaneChipColors::new(theme, lane);
     WorktreeBadgeColors {
-        bg: chip_surface(theme),
+        bg: chip.bg,
         border: chip.border,
         hover_border: chip.strong_border,
         icon: chip.icon,
@@ -242,8 +233,8 @@ pub(in crate::view) fn worktree_origin_chip_with_lane(
     let mut palette = worktree_badge_palette(theme);
     let mut text_size = theme.ui_text(12.0);
     if let Some(style) = lane {
-        let chip = crate::view::lane_colors::LaneChipColors::new(style.lane);
-        palette.bg = chip_surface(theme);
+        let chip = crate::view::lane_colors::LaneChipColors::new(theme, style.lane);
+        palette.bg = chip.bg;
         palette.border = chip.border;
         palette.hover_border = chip.strong_border;
         palette.icon = chip.icon;

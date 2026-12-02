@@ -1428,7 +1428,7 @@ fn branch_pill_counts_use_the_sidebar_push_and_pull_colours() {
             HistoryChipStyleKind::Head { selected: false },
         ] {
             let visual = history_chip_visual(theme, test_row_visual(theme), kind, false);
-            assert_eq!(visual.bg, crate::view::rows::sidebar::chip_surface(theme));
+            assert_eq!(visual.bg, crate::view::lane_colors::chip_surface(theme));
             assert_eq!(
                 HistoryBranchChipIcon::Ahead(1).color(&visual),
                 theme.colors.status.success.foreground
