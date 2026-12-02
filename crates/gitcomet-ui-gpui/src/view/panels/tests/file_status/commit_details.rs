@@ -2616,6 +2616,69 @@ fn commit_card_branch_badges_open_the_sidebar_branch_menu(cx: &mut gpui::TestApp
     );
 }
 
+/// Four local branches on the commit no longer push the checked-out
+/// branch's upstream, the remote's default branch, behind "+N": it follows
+/// the checked-out branch, and a later local branch hides instead.
+#[gpui::test]
+fn commit_card_shows_the_checked_out_branch_with_its_upstream_first(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = commit_card_chip_fixture(cx);
+    let repo_id = gitcomet_state::model::RepoId(41);
+    let target = gitcomet_core::domain::CommitId(CHIP_COMMIT_SHA.into());
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.details_width = px(700.0);
+            let mut state = (*this.state).clone();
+            let repo = state
+                .repos
+                .iter_mut()
+                .find(|repo| repo.id == repo_id)
+                .expect("fixture repo");
+            let branch = |name: &str| gitcomet_core::domain::Branch {
+                name: name.into(),
+                target: target.clone(),
+                upstream: (name == "main").then(|| gitcomet_core::domain::Upstream {
+                    remote: "origin".into(),
+                    branch: "main".into(),
+                }),
+                divergence: None,
+                publication: Default::default(),
+                committed_at: None,
+            };
+            repo.branches = Loadable::Ready(Arc::new(
+                ["alpha", "beta", "feature", "main"]
+                    .into_iter()
+                    .map(branch)
+                    .collect(),
+            ));
+            repo.remote_branches =
+                Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
+                    remote: "origin".into(),
+                    name: "main".into(),
+                    target: target.clone(),
+                }]));
+            push_test_state(this, Arc::new(state), cx);
+        });
+    });
+    draw_and_drain_test_window(cx);
+
+    let (main_left, main_right, main_top) = branch_badge_bounds(cx, "main");
+    let (upstream_left, _, upstream_top) = branch_badge_bounds(cx, "origin/main");
+    let (alpha_left, _, alpha_top) = branch_badge_bounds(cx, "alpha");
+    assert!(
+        (main_top - upstream_top).abs() < px(1.0) && upstream_left >= main_right,
+        "origin/main follows main, main {main_left:?}..{main_right:?}, \
+         origin/main at {upstream_left:?}"
+    );
+    assert!(
+        alpha_top > main_top || alpha_left > upstream_left,
+        "the other local branches come after the pair"
+    );
+    assert!(
+        cx.debug_bounds("commit_card_ref_badge_feature").is_none(),
+        "the last local branch is the one behind \"+1\""
+    );
+}
+
 /// A branch name wider than the card ends in an ellipsis inside the card,
 /// chevron included, and hovering it shows the whole name.
 #[gpui::test]

@@ -353,6 +353,10 @@ impl DetailsPaneView {
                 history.indexed.rev.hash(&mut hasher);
                 repo.detached_head_commit.hash(&mut hasher);
                 repo.upstream_divergence_rev.hash(&mut hasher);
+                // The commit card pairs each branch with its remote and
+                // ranks the remotes' default branches.
+                repo.remote_branches_rev.hash(&mut hasher);
+                repo.remotes_rev.hash(&mut hasher);
             }
             history.commit_details_rev.hash(&mut hasher);
             repo.stashes_rev.hash(&mut hasher);

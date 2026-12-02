@@ -154,46 +154,203 @@ struct ChipMenu {
     enabled: bool,
 }
 
+/// What follows a local branch's badge.
+#[derive(Debug, PartialEq)]
+enum Companion {
+    /// Its upstream, which points at this commit too.
+    Upstream(BranchMenuTarget),
+    /// Its upstream points at another commit, or another local branch's
+    /// badge already shows it.
+    Nothing,
+}
+
+/// Badges kept together: a local branch with what follows it, or a lone
+/// ref.
+#[derive(Debug, PartialEq)]
+enum RefGroup {
+    Stash { index: usize, message: String },
+    Local { name: String, companion: Companion },
+    Remote(BranchMenuTarget),
+    Tag(String),
+}
+
+impl RefGroup {
+    fn chips(&self) -> usize {
+        match self {
+            Self::Local {
+                companion: Companion::Upstream(_),
+                ..
+            } => 2,
+            Self::Local { .. } | Self::Stash { .. } | Self::Remote(_) | Self::Tag(_) => 1,
+        }
+    }
+
+    /// How many refs the group names, for the "+N" of hidden ones.
+    fn refs(&self) -> usize {
+        self.chips()
+    }
+
+    fn into_pills(self) -> impl Iterator<Item = RefPillKind> {
+        let (first, second) = match self {
+            Self::Stash { index, message } => (RefPillKind::Stash { index, message }, None),
+            Self::Local { name, companion } => (
+                RefPillKind::Branch(BranchMenuTarget::local(name)),
+                match companion {
+                    Companion::Upstream(target) => Some(RefPillKind::Branch(target)),
+                    Companion::Nothing => None,
+                },
+            ),
+            Self::Remote(target) => (RefPillKind::Branch(target), None),
+            Self::Tag(name) => (RefPillKind::Tag(name), None),
+        };
+        std::iter::once(first).chain(second)
+    }
+}
+
+/// Where a group stands among the refs on a commit; groups of one rank
+/// keep the order the lists give them.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+enum RefRank {
+    /// The checked-out branch.
+    Head,
+    /// A remote's default branch (`refs/remotes/<remote>/HEAD`), alone or
+    /// after the local branch that tracks it.
+    DefaultBranch,
+    Local,
+    Remote,
+    Tag,
+}
+
+/// The branches and tags on `commit`, grouped and ranked: each local
+/// branch is followed by its upstream when that points here too, and the
+/// checked-out branch's group comes first, then any remote's default
+/// branch, so neither hides behind other local branches.
+fn commit_ref_groups(repo: &RepoState, commit: &CommitId) -> Vec<RefGroup> {
+    let head = repo.head_branch.ready().map(String::as_str);
+    let mut locals: Vec<&gitcomet_core::domain::Branch> = repo
+        .branches
+        .ready()
+        .map(|branches| {
+            branches
+                .iter()
+                .filter(|branch| &branch.target == commit)
+                .collect()
+        })
+        .unwrap_or_default();
+    // The checked-out branch claims its upstream before any other local
+    // branch that tracks the same one.
+    locals.sort_by_key(|branch| head != Some(branch.name.as_str()));
+    let remotes: Vec<&gitcomet_core::domain::RemoteBranch> = repo
+        .remote_branches
+        .ready()
+        .map(|branches| {
+            branches
+                .iter()
+                .filter(|branch| &branch.target == commit)
+                .collect()
+        })
+        .unwrap_or_default();
+    let is_default = |branch: &gitcomet_core::domain::RemoteBranch| {
+        repo.remotes.ready().is_some_and(|known| {
+            known.iter().any(|remote| {
+                remote.name == branch.remote
+                    && remote.default_branch.as_deref() == Some(branch.name.as_str())
+            })
+        })
+    };
+
+    let mut paired = vec![false; remotes.len()];
+    let mut ranked = Vec::new();
+    for local in locals {
+        let upstream = local.upstream.as_ref().and_then(|upstream| {
+            (0..remotes.len()).find(|&ix| {
+                !paired[ix]
+                    && remotes[ix].remote == upstream.remote
+                    && remotes[ix].name == upstream.branch
+            })
+        });
+        let rank = if head == Some(local.name.as_str()) {
+            RefRank::Head
+        } else if upstream.is_some_and(|ix| is_default(remotes[ix])) {
+            RefRank::DefaultBranch
+        } else {
+            RefRank::Local
+        };
+        let companion = match upstream {
+            Some(ix) => {
+                paired[ix] = true;
+                Companion::Upstream(BranchMenuTarget::remote(
+                    &remotes[ix].remote,
+                    &remotes[ix].name,
+                ))
+            }
+            None => Companion::Nothing,
+        };
+        ranked.push((
+            rank,
+            RefGroup::Local {
+                name: local.name.clone(),
+                companion,
+            },
+        ));
+    }
+    for (remote, _) in remotes.iter().zip(&paired).filter(|(_, paired)| !**paired) {
+        let rank = if is_default(remote) {
+            RefRank::DefaultBranch
+        } else {
+            RefRank::Remote
+        };
+        ranked.push((
+            rank,
+            RefGroup::Remote(BranchMenuTarget::remote(&remote.remote, &remote.name)),
+        ));
+    }
+    if let Some(tags) = repo.tags.ready() {
+        ranked.extend(
+            tags.iter()
+                .filter(|tag| &tag.target == commit)
+                .map(|tag| (RefRank::Tag, RefGroup::Tag(tag.name.clone()))),
+        );
+    }
+    ranked.sort_by_key(|(rank, _)| *rank);
+    ranked.into_iter().map(|(_, group)| group).collect()
+}
+
+/// The groups that fit [`MAX_REF_PILLS`] badges, taken in order up to the
+/// first that does not, so a later, smaller group never shows while an
+/// earlier one hides; and how many refs the hidden groups name.
+fn fit_ref_groups(mut groups: Vec<RefGroup>) -> (Vec<RefGroup>, usize) {
+    let mut room = MAX_REF_PILLS;
+    let shown = groups
+        .iter()
+        .take_while(|group| {
+            let fits = group.chips() <= room;
+            if fits {
+                room -= group.chips();
+            }
+            fits
+        })
+        .count();
+    let hidden_refs = groups[shown..].iter().map(RefGroup::refs).sum();
+    groups.truncate(shown);
+    (groups, hidden_refs)
+}
+
 impl DetailsPaneView {
-    /// Refs that point at `commit`: its stash entry, then local branches,
-    /// remote branches and tags.
-    fn commit_ref_pills(&self, commit: &CommitId) -> Vec<RefPillKind> {
+    /// The refs on `commit`, grouped and ranked: its stash entry first,
+    /// then [`commit_ref_groups`].
+    fn commit_ref_groups(&self, commit: &CommitId) -> Vec<RefGroup> {
         let Some(repo) = self.active_repo() else {
             return Vec::new();
         };
-        let mut pills = Vec::new();
-        if let Some(stash) = self.listed_stash(commit) {
-            pills.push(RefPillKind::Stash {
-                index: stash.index,
-                message: stash.message.to_string(),
-            });
-        }
-        if let Loadable::Ready(branches) = &repo.branches {
-            pills.extend(
-                branches
-                    .iter()
-                    .filter(|branch| &branch.target == commit)
-                    .map(|branch| RefPillKind::Branch(BranchMenuTarget::local(&branch.name))),
-            );
-        }
-        if let Loadable::Ready(branches) = &repo.remote_branches {
-            pills.extend(
-                branches
-                    .iter()
-                    .filter(|branch| &branch.target == commit)
-                    .map(|branch| {
-                        RefPillKind::Branch(BranchMenuTarget::remote(&branch.remote, &branch.name))
-                    }),
-            );
-        }
-        if let Loadable::Ready(tags) = &repo.tags {
-            pills.extend(
-                tags.iter()
-                    .filter(|tag| &tag.target == commit)
-                    .map(|tag| RefPillKind::Tag(tag.name.clone())),
-            );
-        }
-        pills
+        let stash = self.listed_stash(commit).map(|stash| RefGroup::Stash {
+            index: stash.index,
+            message: stash.message.to_string(),
+        });
+        stash
+            .into_iter()
+            .chain(commit_ref_groups(repo, commit))
+            .collect()
     }
 
     /// A short SHA whose body runs the chip's click and whose chevron opens
@@ -606,8 +763,7 @@ impl DetailsPaneView {
             .child(author)
             .child(badges);
 
-        let pills = self.commit_ref_pills(&details.id);
-        let hidden = pills.len().saturating_sub(MAX_REF_PILLS);
+        let (groups, hidden) = fit_ref_groups(self.commit_ref_groups(&details.id));
         let lanes = match self.active_repo_index.get(&self.state) {
             Some(repo) => self.branch_lane_colors.get(repo),
             None => Arc::default(),
@@ -647,9 +803,9 @@ impl DetailsPaneView {
                 cx,
             ));
         }
-        if !pills.is_empty() {
+        if !groups.is_empty() || hidden > 0 {
             bottom = bottom.child(div().w(px(1.0)).h(px(14.0)).bg(theme.colors.stroke.default));
-            for pill in pills.into_iter().take(MAX_REF_PILLS) {
+            for pill in groups.into_iter().flat_map(RefGroup::into_pills) {
                 bottom = bottom
                     .child(self.commit_card_ref_pill(pill, &lanes, repo_id, current, window, cx));
             }
