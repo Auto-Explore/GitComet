@@ -6,7 +6,7 @@ use crate::indexed_history::{
 use gitcomet_core::history_index::{HISTORY_BLOCK_SIZE, HISTORY_ROW_CACHE_LIMIT};
 use gitcomet_core::services::CancellationToken;
 
-pub(super) fn reduce(state: &mut AppState, event: Event) -> Vec<Effect> {
+pub(super) fn reduce(inputs: &ReducerInputs, state: &mut AppState, event: Event) -> Vec<Effect> {
     let repo_id = match &event {
         Event::Retry { repo_id }
         | Event::Select { repo_id, .. }
@@ -24,7 +24,7 @@ pub(super) fn reduce(state: &mut AppState, event: Event) -> Vec<Effect> {
     match event {
         Event::Retry { .. } => {
             repo.history_state.indexed.requested = None;
-            return reduce(state, Event::Ensure { repo_id });
+            return reduce(inputs, state, Event::Ensure { repo_id });
         }
         Event::Select {
             commit_id,
@@ -60,7 +60,9 @@ pub(super) fn reduce(state: &mut AppState, event: Event) -> Vec<Effect> {
                 None
             };
             // Only materialize the selected range, never every ID in history.
-            return effects::select_commit_multi(state, repo_id, commit_id, mode, None, entries);
+            return effects::select_commit_multi(
+                inputs, state, repo_id, commit_id, mode, None, entries,
+            );
         }
         Event::Publish { index, .. } => {
             let history = &mut repo.history_state.indexed;

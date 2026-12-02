@@ -421,7 +421,8 @@ pub(super) fn global_nav(
     match snapshot.selected_commit {
         Some(_) if keeps_comparison => {}
         Some(commit_id) => {
-            let sel_effects = super::effects::select_commit(state, repo_id, commit_id.clone());
+            let sel_effects =
+                super::effects::select_commit(inputs, state, repo_id, commit_id.clone());
             // `select_commit` no-ops when this commit is already selected, but a
             // prior nav step or a cancelled load may have left its details
             // unloaded. Reload unless the details already shown are for this

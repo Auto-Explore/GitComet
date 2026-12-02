@@ -1370,7 +1370,9 @@ pub(super) fn repo_command_finished(
     let mut effects = refresh_full_effects(repo_state, state.git_log_settings);
     effects.extend(extra_effects);
     if let Some(commit_id) = reselect {
-        effects.extend(super::effects::select_commit(state, repo_id, commit_id));
+        effects.extend(super::effects::select_commit(
+            inputs, state, repo_id, commit_id,
+        ));
         if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
             // This id has no row in the old history. Clear its row hints before
             // the detail load captures the selection revision; the fresh page

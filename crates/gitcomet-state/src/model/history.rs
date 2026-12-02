@@ -85,6 +85,25 @@ impl HistoryState {
     }
 }
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct PendingDiffFollow {
+    pub commit_id: CommitId,
+    pub diff_target_rev: u64,
+    pub stage: DiffFollowStage,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DiffFollowStage {
+    AwaitingDetails,
+    AwaitingFirstRow,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DiffFollowRow {
+    pub path: PathBuf,
+    pub old_path: Option<PathBuf>,
+}
+
 #[derive(Clone, Debug)]
 pub struct HistoryState {
     pub indexed: crate::indexed_history::IndexedHistoryState,
@@ -124,6 +143,7 @@ pub struct HistoryState {
     pub reveal_target: Option<CommitId>,
     pub commit_details: Loadable<Shared<CommitDetails>>,
     pub commit_details_rev: u64,
+    pub pending_diff_follow: Option<PendingDiffFollow>,
     /// Signature verdicts by commit, shared by the details pane and the
     /// history rows. Only badge-worthy commits appear: absent means no badge.
     /// Behind `Arc` because `AppState` is deep-copied on every dispatch.
@@ -293,6 +313,7 @@ impl Default for HistoryState {
             reveal_target: None,
             commit_details: Loadable::NotLoaded,
             commit_details_rev: 0,
+            pending_diff_follow: None,
             commit_signatures: Shared::default(),
             commit_signatures_rev: 0,
             commit_signatures_epoch: 0,
