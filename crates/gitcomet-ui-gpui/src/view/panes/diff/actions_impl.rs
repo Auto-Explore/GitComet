@@ -361,11 +361,7 @@ impl DiffRenderer {
             return;
         }
         let target = self.diff_list_index(target);
-        self.diff_scroll.scroll_to_item_strict(target, strategy);
-        if self.diff_view == DiffViewMode::Split {
-            self.diff_split_right_scroll
-                .scroll_to_item_strict(target, strategy);
-        }
+        self.reveal_diff_list_row(target, strategy, super::scroll::RevealColumns::Both);
     }
 
     fn has_active_diff_target(&self) -> bool {

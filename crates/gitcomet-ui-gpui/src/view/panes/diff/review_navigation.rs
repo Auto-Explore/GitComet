@@ -25,7 +25,7 @@ impl DiffRenderer {
                 repo,
                 target,
                 anchor: self.diff_selection_anchor,
-                offset: self.diff_scroll.0.borrow().base_handle.offset(),
+                offset: self.diff_list_offset(),
             });
     }
 
@@ -43,16 +43,7 @@ impl DiffRenderer {
         {
             self.focus_review_change(anchor);
         }
-        self.diff_scroll
-            .0
-            .borrow()
-            .base_handle
-            .set_offset(position.offset);
-        self.diff_split_right_scroll
-            .0
-            .borrow()
-            .base_handle
-            .set_offset(position.offset);
+        self.restore_diff_list_offset(position.offset);
         self.diff_autoscroll_pending = false;
         true
     }
@@ -182,21 +173,13 @@ impl DiffRenderer {
                 }
             }
             "pageup" | "pagedown" => {
-                let preview = self.is_file_preview_active();
-                let scroll = if preview {
-                    self.worktree_preview_scroll.0.borrow().base_handle.clone()
+                let up = key == "pageup";
+                if self.is_file_preview_active() {
+                    let scroll = self.worktree_preview_scroll.0.borrow().base_handle.clone();
+                    let y = super::scroll::paged_offset_y(&scroll, up);
+                    scroll.set_offset(point(scroll.offset().x, y));
                 } else {
-                    self.diff_scroll.0.borrow().base_handle.clone()
-                };
-                let offset = scroll.offset();
-                let direction = if key == "pageup" { 1.0 } else { -1.0 };
-                let y = (offset.y + scroll.bounds().size.height * 0.9 * direction)
-                    .max(-scroll.max_offset().y)
-                    .min(px(0.0));
-                scroll.set_offset(point(offset.x, y));
-                if !preview {
-                    let right = self.diff_split_right_scroll.0.borrow().base_handle.clone();
-                    right.set_offset(point(right.offset().x, y));
+                    self.page_diff_list(up);
                 }
             }
             _ => return false,

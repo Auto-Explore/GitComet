@@ -2464,14 +2464,20 @@ impl DiffRenderer {
                     super::helpers::DIFF_SEARCH_HORIZONTAL_REVEAL_ATTEMPTS,
                 ));
             } else {
-                self.diff_scroll
-                    .scroll_to_item_strict(visible_ix, gpui::ScrollStrategy::Center);
+                self.reveal_diff_list_row(
+                    visible_ix,
+                    gpui::ScrollStrategy::Center,
+                    super::scroll::RevealColumns::Primary,
+                );
             }
             return;
         }
 
-        self.diff_scroll
-            .scroll_to_item_strict(visible_ix, gpui::ScrollStrategy::Center);
+        self.reveal_diff_list_row(
+            visible_ix,
+            gpui::ScrollStrategy::Center,
+            super::scroll::RevealColumns::Primary,
+        );
         self.diff_search_horizontal_reveal = Some((
             visible_ix,
             super::helpers::DIFF_SEARCH_HORIZONTAL_REVEAL_ATTEMPTS,

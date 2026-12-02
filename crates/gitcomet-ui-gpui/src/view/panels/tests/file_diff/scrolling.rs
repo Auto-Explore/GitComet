@@ -3303,3 +3303,143 @@ fn split_annotate_widens_the_horizontal_range(cx: &mut gpui::TestAppContext) {
         DiffViewMode::Split,
     );
 }
+
+// The change is on the first line, so loading does not scroll to it.
+fn tall_split_diff_unified() -> String {
+    let mut unified = "\
+diff --git a/src/paging.rs b/src/paging.rs
+index 1111111..2222222 100644
+--- a/src/paging.rs
++++ b/src/paging.rs
+@@ -1,200 +1,200 @@
+-old first line
++new first line
+"
+    .to_string();
+    for ix in 1..200 {
+        unified.push_str(&format!(" context {ix}\n"));
+    }
+    unified
+}
+
+/// A split diff taller than the pane, focused, with scroll sync off so each
+/// column moves only when written to.
+fn show_focused_tall_split_diff(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<super::super::GitCometView>,
+    repo_id: gitcomet_state::model::RepoId,
+    fixture_name: &str,
+) {
+    cx.simulate_resize(gpui::size(px(900.0), px(420.0)));
+    push_file_patch_diff_state_with_rev(
+        cx,
+        view,
+        repo_id,
+        fixture_name,
+        tall_split_diff_unified(),
+        1,
+    );
+    set_diff_scroll_sync_for_test(cx, view, DiffScrollSync::None);
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.set_diff_view_mode(DiffViewMode::Split, cx)
+        });
+        let diff_renderer = view.read(app).diff_renderer.clone();
+        diff_renderer.update(app, |pane, cx| {
+            window.focus(&pane.diff_panel_focus_handle, cx)
+        });
+    });
+    wait_for_main_pane_condition(
+        cx,
+        view,
+        "both split columns overflow vertically",
+        |pane| {
+            pane.diff_view == DiffViewMode::Split
+                && uniform_list_max_offset(&pane.diff_scroll).height > px(0.0)
+                && uniform_list_max_offset(&pane.diff_split_right_scroll).height > px(0.0)
+        },
+        |pane| {
+            (
+                pane.diff_view,
+                uniform_list_max_offset(&pane.diff_scroll),
+                uniform_list_max_offset(&pane.diff_split_right_scroll),
+            )
+        },
+    );
+}
+
+#[gpui::test]
+fn page_keys_scroll_both_columns_of_a_split_diff(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    show_focused_tall_split_diff(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(9171),
+        "page_keys_split",
+    );
+
+    cx.simulate_keystrokes("pagedown");
+    draw_and_drain_test_window(cx);
+    let (left, right, page) = cx.update(|_, app| {
+        let pane = view.read(app).diff_renderer.read(app);
+        let left = pane.diff_scroll.0.borrow().base_handle.clone();
+        (
+            left.offset().y,
+            uniform_list_offset(&pane.diff_split_right_scroll).y,
+            left.bounds().size.height * 0.9,
+        )
+    });
+    assert_eq!(
+        left, -page,
+        "PageDown moves the primary column by 90% of its height"
+    );
+    assert_eq!(
+        right, left,
+        "the other column moves with it, scroll sync off"
+    );
+
+    cx.simulate_keystrokes("pageup");
+    draw_and_drain_test_window(cx);
+    cx.update(|_, app| {
+        let pane = view.read(app).diff_renderer.read(app);
+        assert_eq!(uniform_list_offset(&pane.diff_scroll).y, px(0.0));
+        assert_eq!(
+            uniform_list_offset(&pane.diff_split_right_scroll).y,
+            px(0.0)
+        );
+    });
+}
+
+#[gpui::test]
+fn a_restored_review_position_puts_both_columns_back(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    show_focused_tall_split_diff(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(9172),
+        "review_position_split",
+    );
+
+    let remembered = point(px(0.0), px(-240.0));
+    cx.update(|_, app| {
+        let diff_renderer = view.read(app).diff_renderer.clone();
+        diff_renderer.update(app, |pane, _| {
+            set_uniform_list_offset(&pane.diff_scroll, remembered);
+            pane.remember_review_position();
+            reset_uniform_list_offsets(&[&pane.diff_scroll, &pane.diff_split_right_scroll]);
+
+            assert!(pane.restore_review_position());
+            assert_eq!(uniform_list_offset(&pane.diff_scroll), remembered);
+            assert_eq!(
+                uniform_list_offset(&pane.diff_split_right_scroll),
+                remembered
+            );
+        });
+    });
+}

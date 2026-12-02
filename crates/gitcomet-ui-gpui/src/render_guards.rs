@@ -4,8 +4,8 @@
 mod tests {
     use gitcomet_ui_kit::test_support::source_guards::{
         DiscreteControlAllowlist, ELEMENT_OPACITY_HINT, direct_clipboard_access,
-        discrete_control_violations, opacity_uses, production_text, unresolved_menu_icons,
-        unscaled_icon_sizes,
+        discrete_control_violations, identifier_uses, opacity_uses, production_text,
+        unresolved_menu_icons, unscaled_icon_sizes,
     };
 
     fn src_dir() -> std::path::PathBuf {
@@ -262,6 +262,43 @@ mod tests {
         assert!(
             offenders.is_empty(),
             "use crate::kit::window_chrome::window_surface_bounds instead: {offenders:#?}"
+        );
+    }
+
+    /// Reveals, paging and restores of the diff list go through
+    /// `view/panes/diff/scroll.rs`, so a host owning the vertical scroll can
+    /// take them over. Every other use of the two handles is listed with why,
+    /// so a new one is judged before it lands.
+    #[test]
+    fn diff_list_scroll_handles_stay_on_their_allowlist() {
+        let mut allowed: Vec<(String, usize)> = [
+            ("view/panes/diff/scroll.rs", 10),
+            // Fields, construction and doc comments.
+            ("view/panes/diff/helpers/state.rs", 3),
+            ("view/panes/diff/core_impl/init.rs", 2),
+            ("view/panes/diff/core_impl/mod.rs", 1),
+            // Lists, scrollbars and gutters built on the handles, and reads
+            // of their width or pitch.
+            ("view/panels/main/diff.rs", 1),
+            ("view/panels/main/diff_text.rs", 11),
+            ("view/panels/main/diff_view.rs", 4),
+            ("view/rows/diff/file_rows.rs", 6),
+            ("view/panes/diff/hosted_views.rs", 3),
+            // Vertical writes outside scroll.rs: split columns kept in sync,
+            // drag-select autoscroll, and the hosted projection's anchor
+            // (only with insets or views).
+            ("view/panes/diff/core_impl/scroll_sync.rs", 3),
+            ("view/panes/diff/diff_text.rs", 3),
+            ("view/panes/diff/hosted_binding.rs", 3),
+        ]
+        .into_iter()
+        .map(|(path, count): (&str, usize)| (path.to_string(), count))
+        .collect();
+        allowed.sort();
+        assert_eq!(
+            identifier_uses(&src_dir(), &["diff_scroll", "diff_split_right_scroll"]),
+            allowed,
+            "move the diff list vertically through view/panes/diff/scroll.rs, or list the new use here with why"
         );
     }
 
