@@ -361,8 +361,9 @@ let threshold = std::env::var("TS_SMALL_STATE_THRESHOLD")
 
 ```sh
 # 1. Build the CLI recorded in the grammar's Cargo.toml against its patched
-#    generator. Updated F# uses 0.27.0; C# and TypeScript still use 0.26.5.
-cargo install tree-sitter-cli --version 0.27.0 --root /tmp/tsroot --locked \
+#    generator. F# and Swift use 0.27.2, Scala 0.26.13; C# and TypeScript
+#    still use 0.26.5.
+cargo install tree-sitter-cli --version 0.27.2 --root /tmp/tsroot --locked \
   --config "patch.crates-io.tree-sitter-generate.path='/path/to/patched/tree-sitter-generate'"
 
 # 2. Regenerate, from the grammar's own directory. The CLI writes into
@@ -392,8 +393,9 @@ should still pass — `vendored_grammars_keep_the_small_state_retune` holds the
 
 The grammars here are pinned, so nothing tells you when upstream fixes a bug.
 The last full sweep was 2026-10-08. A check on 2026-11-20 took only fixes that
-need no regeneration and lists what is waiting for the next one. Both are below,
-and each updated `Cargo.toml` header has the details.
+need no regeneration and lists what is waiting for the next one, and a sweep on
+2026-12-02 took F#, Scala and Swift from that list. All three are below, and
+each updated `Cargo.toml` header has the details.
 The routine that worked:
 
 1. Find the rev each copy corresponds to by hashing its `grammar.js`,
@@ -412,6 +414,48 @@ The routine that worked:
    updated in the same commit as the grammar.
 5. Watch for a fork that lags: `tree-sitter-kotlin-sg` is ast-grep's fork of
    fwcd's grammar, and the fixes land in fwcd first.
+
+## Upstream sweep: 2026-12-02
+
+F#, Scala and Swift move to upstream's latest grammar, scanner and queries, as
+regenerated parsers with the 128-state retune. Each vendored copy matched its
+recorded revision exactly before the update, with no local patches, so the new
+files are upstream's own.
+
+| Crate | From | To | CLI | Counts against upstream |
+|---|---|---|---|---|
+| fsharp | 0.3.12 (`aefd0c8`) | [`2e040fe`](https://github.com/ionide/tree-sitter-fsharp/commit/2e040feeae1044d9b763b592d83f829de5b4ec82), 0.3.13 + 2 | 0.27.2 | Both parsers match exactly; LARGE_STATE_COUNT 9150 → 2443 and 213 → 2 |
+| scala | `db390f312` | [v0.26.14](https://github.com/tree-sitter/tree-sitter-scala/commit/c79c32802938e735c11877af1cff14a3ef88488e) | 0.26.13 | Matches exactly; LARGE_STATE_COUNT 2556 → 556 (0.91 MiB of tables) |
+| swift | 0.7.4 (`171fa3b` + `0c5444e`) | [`a8bf5cf`](https://github.com/alex-pinkus/tree-sitter-swift/commit/a8bf5cf40bf3ff4588ebbfe40b71c7df5754681f) | 0.27.2 | No upstream parser.c; 0.27.0 builds the same automaton; node-types.json now byte-identical to upstream |
+
+grammar.json and node-types.json are byte-identical to upstream's for all four
+parsers. Upstream's own suites pass against the regenerated parsers, with their
+highlight and tag assertions: F# 783 parses, Scala 344 and Swift 325. GitComet's
+queries are unaffected: Scala and Swift's upstream queries did not change, the
+F# highlights change moves with the grammar, and Swift's only removed node types
+are the anonymous `final` and `super` tokens, which no query names.
+
+Old and new parsers compared on the corpora below and `fixtures/syntax_test`:
+
+| Parser | Corpus | Files | Files with errors before → after | Trees changed |
+|---|---|---:|---:|---:|
+| F# | dotnet/fsharp Compiler and FSharp.Core, .fs/.fsx | 261 | 95 → 59 | 128 |
+| F# signature | same repository, .fsi | 222 | 145 → 14 | 152 |
+| F# (main grammar on .fsi, as GitComet uses it) | same | 222 | 151 → 150 | 151 |
+| Scala | scala3 tests/pos, tests/run, compiler, library; scala 2.13 library and compiler | 8,880 | 24 → 15 | 507 |
+| Swift | swift-collections Sources and Tests, plus fixtures | 716 | 207 → 197 | 378 |
+
+No corpus file newly fails. One fixture does: `languages/fsharp/pipelines.fsx`
+has `"unbalanced quotes. *)` inside a block comment. F# lexes strings inside
+block comments (the language spec says so), so that quote opens a string that
+runs past the `*)`. The new scanner follows the spec (`(* "*)" *)`
+is now one comment, which the old parser broke on), so the fixture needs a
+balanced quote.
+
+Corpus revisions: [scala/scala3 `0ec026018`](https://github.com/scala/scala3/commit/0ec0260181390a036385641a789510de758f5067),
+[scala/scala `439b08093`](https://github.com/scala/scala/commit/439b08093ee14c3fd4a2e74f27089d230baedcbd),
+[dotnet/fsharp `c82fbeb7f`](https://github.com/dotnet/fsharp/commit/c82fbeb7f075af7656309bfa9a78d193491cd698),
+[apple/swift-collections `1fafba020`](https://github.com/apple/swift-collections/commit/1fafba0208bc3daf47ecd707fc41d2f40c4337e7).
 
 ## Upstream check: 2026-11-20
 
@@ -432,7 +476,8 @@ add no external token, and leave `parser.c` alone.
 | ocaml | a1c562e (query) | OxCaml's SIMD types are builtin types. |
 
 Waiting for the next full sweep. Each needs `parser.c` regenerated, its counts
-checked against upstream, and its fixes proved on a corpus:
+checked against upstream, and its fixes proved on a corpus. fsharp, scala and
+swift were on this list and are taken in the 2026-12-02 sweep above.
 
 - **c-sharp**: 14 commits, almost all fixes for valid C#. They cover generic
   names against comparisons, `?.` before logical operators, list patterns,
@@ -441,17 +486,11 @@ checked against upstream, and its fixes proved on a corpus:
   grammar and repeats its external-token order, so the two move together.
 - **cue**: 24 commits, a deliberate move toward CUE's own parser. It adds new
   syntax and changes some tree shapes (`-1` becomes a unary expression).
-- **fsharp**: 0.3.13. Scanner fixes for a quoted `*)` in a comment, columns past
-  255 and comment-only lines in layout, plus F# 9 syntax, and a highlights
-  rewrite that moves with the grammar.
 - **kotlin-sg**: fwcd's grammar fixes after 1852ea1.
 - **php** (0.25.2): cast keywords as names, and cast precedence.
 - **powershell** (0.26.6): native-command arguments such as `git log -- path`.
-- **scala** (to 0.26.13): scanner and indentation fixes, and a faster lexer.
 - **sequel** (0.3.13): new dialect syntax and fixes. Upstream commits no
   `parser.c`.
-- **swift**: grammar fixes, and Swift's own precedence groups, which is a large
-  tree-shape change.
 - **v**: upstream found that the 0.0.4 crate's parser does not match its own
   `grammar.js`, and regenerated one that does, with a new scanner.
 - **janet-simple**, **latex**: lexical fixes. LaTeX's label nodes change shape,

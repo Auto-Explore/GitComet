@@ -8900,7 +8900,7 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-fsharp"
-version = "0.3.12"
+version = "0.3.13"
 dependencies = [
  "tree-sitter-build",
  "tree-sitter-language",
@@ -9322,7 +9322,7 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-scala"
-version = "0.26.2"
+version = "0.26.14"
 dependencies = [
  "tree-sitter-build",
  "tree-sitter-language",

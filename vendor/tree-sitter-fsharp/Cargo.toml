@@ -1,31 +1,33 @@
 # Vendored from https://github.com/ionide/tree-sitter-fsharp at
-# aefd0c8741bdf3aeb827a228aa4a996a6536697e (MIT -- see LICENSE).
+# 2e040feeae1044d9b763b592d83f829de5b4ec82 (MIT -- see LICENSE).
 #
-# Updated in the 2026-10-08 upstream sweep to 0.3.12: let-in after an if,
-# match or lambda, multiline quotations, inline values, unnamed/by-ref extern
-# parameters, generic properties, named delegate parameters and member operators.
-# The previous static-member-val and constructor-as fixes remain included.
-# Upstream highlights and locals queries move with the grammar.
+# Updated in the 2026-12-02 sweep from 0.3.12 to 0.3.13 plus the two commits
+# after it: 4cf8d03 (a verbose `end` closing a member block, three new external
+# tokens) and 2e040fe (string interpolation fixes, with highlights). 0.3.13
+# brings scanner fixes for a quoted `*)` in a block comment, columns past 255
+# and comment-only lines in layout, F# 9 syntax, and a highlights rewrite that
+# moves with the grammar. Strings inside a block comment are now lexed as F#
+# does, so `(* "*)" *)` is one comment and `(* " *)` is unterminated.
 #
-# Generated with tree-sitter-cli 0.27.0, ABI 15, TS_SMALL_STATE_THRESHOLD=128.
+# Generated with tree-sitter-cli 0.27.2, ABI 15, TS_SMALL_STATE_THRESHOLD=128.
 # Both parsers reproduce upstream's automata exactly: STATE_COUNT/SYMBOL_COUNT
-# 21942/539 (fsharp) and 15693/413 (signature). grammar.json and node-types.json
-# are byte-identical; only LARGE_STATE_COUNT changes (8771 -> 2264 and 530 -> 2).
+# 22708/550 (fsharp) and 13990/404 (signature). grammar.json and node-types.json
+# are byte-identical; only LARGE_STATE_COUNT changes (9150 -> 2443 and 213 -> 2).
 # Regenerate from each grammar's src/grammar.json with the patched CLI described
 # in vendor/README.md. Shared headers come from vendor/tree-sitter-headers.
 #
-# Across the F# compiler/core corpus and fixtures, no previously clean source or
-# signature file starts failing; three previously failing signatures become
-# clean. Recovery changes in already failing signatures are recorded in the
-# sweep report in vendor/README.md. GitComet uses the main grammar for .fsi too;
-# signature-specific upstream queries are not the main grammar's queries.
+# Across dotnet/fsharp's Compiler and FSharp.Core (c82fbeb7f), .fs/.fsx files
+# with errors go from 95 to 59 of 261 with none newly failing, and the signature
+# grammar takes .fsi files with errors from 145 to 14 of 222. The main grammar,
+# which GitComet also uses for .fsi, goes from 151 to 150 there. The upstream
+# corpus, highlight and tag suites pass (783 parses).
 #
 # queries/ is vendored because GitComet uses the upstream query constants, and
 # vendor/difftastic reads `HIGHLIGHTS_QUERY`.
 [package]
 name = "tree-sitter-fsharp"
 description = "fsharp grammar for the tree-sitter parsing library"
-version = "0.3.12"
+version = "0.3.13"
 repository = "https://github.com/ionide/tree-sitter-fsharp"
 edition = "2021"
 license = "MIT"
