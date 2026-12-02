@@ -90,11 +90,11 @@ const STATUS_HEADER_GAP_PX: f32 = 8.0;
 /// 12px chevron.
 const STATUS_HEADER_DROPDOWN_EXTRA_PX: f32 = 24.0;
 const STATUS_HEADER_SPINNER_PX: f32 = 14.0;
-/// The layout toggle and sort menu: two icon-only buttons (`control_pad_x` each
-/// side plus a 1px border and a 14px icon), their `gap_1`, and the `gap_2` to
-/// the action buttons beside them.
+/// The search toggle, layout toggle and sort menu: three icon-only buttons
+/// (`control_pad_x` each side plus a 1px border and a 14px icon), the two
+/// `gap_1` between them, and the `gap_2` to the action buttons beside them.
 const STATUS_HEADER_CONTROLS_PX: f32 =
-    2.0 * (2.0 * components::CONTROL_PAD_X_PX + 2.0 + 14.0) + 4.0 + STATUS_HEADER_GAP_PX;
+    3.0 * (2.0 * components::CONTROL_PAD_X_PX + 2.0 + 14.0) + 2.0 * 4.0 + STATUS_HEADER_GAP_PX;
 
 fn status_action_button_width_px(
     label_chars: usize,

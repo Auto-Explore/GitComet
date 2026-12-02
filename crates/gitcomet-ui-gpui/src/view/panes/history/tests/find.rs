@@ -464,6 +464,37 @@ fn secondary_f_over_history_opens_the_find_bar_and_focuses_its_input(
     assert_eq!(find_label(cx, &view), "No matches");
 }
 
+/// The MESSAGE header's search icon opens the find bar with its input
+/// focused, closes it as the ✕ does, with focus back on the list, and opens
+/// it again on the earlier query.
+#[gpui::test]
+fn the_message_header_search_icon_opens_and_closes_the_find_bar(cx: &mut gpui::TestAppContext) {
+    let (view, _store, cx) = mount_find_fixture(cx, find_fixture_repo(find_fixture_commits()));
+    let open_with_icon = |cx: &mut gpui::VisualTestContext| {
+        click(cx, "history_find_toggle");
+        // Deliver the mount animation's frames before typing into its input.
+        cx.executor().advance_clock(Duration::from_millis(150));
+        draw_and_park(cx);
+    };
+    assert!(!find_is_open(cx, &view));
+
+    open_with_icon(cx);
+    assert!(find_is_open(cx, &view));
+    assert!(cx.debug_bounds("history_find").is_some());
+    assert!(find_input_is_focused(cx, &view));
+    type_query(cx, "bob");
+
+    click(cx, "history_find_toggle");
+    assert!(!find_is_open(cx, &view));
+    assert!(cx.debug_bounds("history_find").is_none());
+    assert!(history_panel_is_focused(cx, &view));
+
+    open_with_icon(cx);
+    assert!(find_is_open(cx, &view));
+    assert!(find_input_is_focused(cx, &view));
+    assert_eq!(find_text(cx, &view), "bob");
+}
+
 #[gpui::test]
 fn secondary_f_with_a_diff_visible_opens_diff_search_not_history_find(
     cx: &mut gpui::TestAppContext,

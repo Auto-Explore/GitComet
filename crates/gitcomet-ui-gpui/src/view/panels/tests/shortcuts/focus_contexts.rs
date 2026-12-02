@@ -406,7 +406,8 @@ fn diff_view_toolbar_toggle_restores_diff_panel_focus(cx: &mut gpui::TestAppCont
         two_hunk_diff(DiffTarget::working_tree(path.clone(), DiffArea::Unstaged)).into(),
     );
     apply_state(cx, &view, app_state_with_active_repo(repo));
-    cx.simulate_resize(gpui::size(px(1000.0), px(640.0)));
+    // Wide enough that the header does not clip Split.
+    cx.simulate_resize(gpui::size(px(1200.0), px(640.0)));
 
     cx.update(|window, app| {
         view.update(app, |this, cx| {

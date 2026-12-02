@@ -1,5 +1,5 @@
-//! The one layout icon every changed-file list carries: Flat list, Tree and
-//! Groups, by click or by its right-click menu.
+//! The icons every changed-file list carries: the search toggle, and the layout
+//! icon (Flat list, Tree and Groups) by click or by its right-click menu.
 
 use super::*;
 use crate::view::FileListLayout;
@@ -360,4 +360,82 @@ fn groups_and_the_edits_sort_mix_in_one_list(cx: &mut gpui::TestAppContext) {
         crate::view::rows::CommitFileSort::Edits,
         "the layout leaves the sort alone"
     );
+}
+
+/// A list's search icon filters that list, not the first one shown, with the
+/// input focused; a second click closes the filter as its ✕ does.
+#[gpui::test]
+fn the_search_icon_filters_its_own_list_and_closes_again(cx: &mut gpui::TestAppContext) {
+    let repo_id = gitcomet_state::model::RepoId(643);
+    let mut repo = opening_repo_state(repo_id, Path::new("/tmp/repo-list-search"));
+    let entries: Arc<Vec<gitcomet_core::domain::FileStatus>> = Arc::new(
+        ["a.rs", "b.rs"]
+            .iter()
+            .map(|path| gitcomet_core::domain::FileStatus {
+                path: (*path).into(),
+                kind: FileStatusKind::Modified,
+                conflict: None,
+            })
+            .collect(),
+    );
+    repo.worktree_status = gitcomet_state::model::Loadable::Ready(Arc::clone(&entries));
+    repo.worktree_status_rev = 1;
+    repo.staged_status = gitcomet_state::model::Loadable::Ready(entries);
+    repo.staged_status_rev = 1;
+    let (view, cx) = mount(cx, repo_id, repo);
+    let staged = FileListId::Status(crate::view::StatusSection::Staged);
+    let unstaged = FileListId::Status(crate::view::StatusSection::CombinedUnstaged);
+    let is_open = |cx: &mut gpui::VisualTestContext, list| {
+        cx.update(|_window, app| {
+            view.read(app)
+                .details_pane
+                .read(app)
+                .review_search_is_open(list)
+        })
+    };
+    let input_state = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, app| {
+            let input = view
+                .read(app)
+                .details_pane
+                .read(app)
+                .review_search_input
+                .read(app);
+            (
+                input.focus_handle().is_focused(window),
+                input.text().to_owned(),
+            )
+        })
+    };
+    assert!(cx.debug_bounds("review_file_search").is_none());
+
+    click(cx, "status_staged_search_button");
+    assert!(is_open(cx, staged));
+    assert!(!is_open(cx, unstaged));
+    assert!(cx.debug_bounds("review_file_search").is_some());
+    assert_eq!(input_state(cx), (true, String::new()));
+
+    let query = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let pane = view.read(app).details_pane.read(app);
+            pane.file_controller(repo_id, staged)
+                .borrow()
+                .query
+                .to_string()
+        })
+    };
+    cx.update(|_window, app| {
+        view.read(app).details_pane.clone().update(app, |pane, cx| {
+            pane.review_search_input
+                .update(cx, |input, cx| input.set_text("a.rs", cx));
+        })
+    });
+    draw_and_drain_test_window(cx);
+    assert_eq!(query(cx), "a.rs");
+
+    click(cx, "status_staged_search_button");
+    assert!(!is_open(cx, staged));
+    assert!(cx.debug_bounds("review_file_search").is_none());
+    assert_eq!(input_state(cx), (false, String::new()));
+    assert_eq!(query(cx), "");
 }

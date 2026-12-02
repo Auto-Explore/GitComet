@@ -1139,6 +1139,31 @@ impl HistoryView {
         } else {
             (None, None, Some(scope_control))
         };
+        let find_open = self.history_find_is_open();
+        let (find_tooltip, find_keys) =
+            components::quick_search_toggle_tooltip("Find commits", find_open);
+        let chip_height = ui_scale.row_height(
+            HISTORY_HEADER_CHIP_HEIGHT_PX,
+            HISTORY_HEADER_CHIP_COMFORTABLE_HEIGHT_PX,
+        );
+        let find_toggle = components::quick_search_toggle(
+            "history_find_toggle",
+            find_open,
+            scaled_px(13.0),
+            theme,
+        )
+        .borderless()
+        .style(components::ButtonStyle::Subtle)
+        .disabled(scope_repo_id.is_none())
+        .on_click_handler(
+            theme,
+            ui_scale,
+            cx.listener(|this, _: &ClickEvent, window, cx| this.toggle_history_find(window, cx)),
+        )
+        .w(chip_height)
+        .h(chip_height)
+        .gitcomet_tooltip_keyed(theme, find_tooltip, find_keys)
+        .debug_selector(|| "history_find_toggle".to_string());
 
         let mut header = div()
             .relative()
@@ -1186,8 +1211,8 @@ impl HistoryView {
                     .whitespace_nowrap()
                     .overflow_hidden()
                     .debug_selector(|| "history_message_header_cell".to_string())
-                    .when_some(message_control, |cell, control| cell
-                        .items_center().gap_2().child(control))
+                    .items_center()
+                    .when_some(message_control, |cell, control| cell.gap_2().child(control))
                     .child(div().flex_none().child("MESSAGE"))
                     .when_some(message_label, |cell, label| cell.child(
                         div()
@@ -1198,7 +1223,8 @@ impl HistoryView {
                             .when(index_error, |label| label.control_interaction(components::InteractionStyle::link(theme), components::InteractionState::default()).on_activate(false, components::ControlActivation::Action, cx.listener(move |this, _, _, _| {
                                 if let Some(repo_id) = scope_repo_id { this.store.dispatch(Msg::IndexedHistory(gitcomet_state::indexed_history::IndexedHistoryMsg::Retry { repo_id })); }
                             }))),
-                    )),
+                    ))
+                    .child(div().flex_none().ml_auto().pl_1().child(find_toggle)),
             )
             .when(show_author, |header| {
                 header.child(

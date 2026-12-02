@@ -9,6 +9,7 @@
 //! [`QuickSearchTier`]); the toggles and stepping move into a "⋮" menu
 //! rather than disappearing.
 
+use super::shortcut_keys::secondary_shortcut;
 use super::{Button, ButtonStyle, ContextMenuEntry, ContextMenuIconSlot, control_height};
 use crate::icons::svg_icon;
 use crate::theme::{AppTheme, with_alpha};
@@ -33,6 +34,56 @@ pub struct SearchToggles {
 pub const QUICK_SEARCH_PREV_MATCH_TOOLTIP: &str = "Previous match";
 pub const QUICK_SEARCH_NEXT_MATCH_TOOLTIP: &str = "Next match";
 pub const QUICK_SEARCH_CLOSE_TOOLTIP: &str = "Close search";
+/// The magnifier the bar leads with and each pane's search toggle shows.
+pub const QUICK_SEARCH_ICON: &str = "icons/zoom.svg";
+
+/// The fill of a pressed search control: an option toggle, or a pane's
+/// search toggle while its bar is open.
+pub fn quick_search_selected_bg(theme: AppTheme) -> gpui::Rgba {
+    with_alpha(
+        theme.colors.accent.foreground,
+        if theme.is_dark { 0.34 } else { 0.24 },
+    )
+}
+
+/// The icon a pane shows beside its other header icons to open its bar, as
+/// Cmd/Ctrl-F does, and close it again, as the ✕ does. The host sets the
+/// style and size its neighbours use, the click and the tooltip.
+pub fn quick_search_toggle(
+    id: impl Into<SharedString>,
+    open: bool,
+    icon_size: Pixels,
+    theme: AppTheme,
+) -> Button {
+    Button::new(id, "")
+        .open(open)
+        .selected_bg(quick_search_selected_bg(theme))
+        .start_slot(svg_icon(
+            QUICK_SEARCH_ICON,
+            if open {
+                theme.colors.accent.foreground
+            } else {
+                theme.colors.foreground.secondary
+            },
+            icon_size,
+        ))
+}
+
+/// A search toggle's tooltip: `label` and Cmd/Ctrl-F, or, while the bar is
+/// open, the ✕'s "Close search" and Esc.
+pub fn quick_search_toggle_tooltip(
+    label: &'static str,
+    open: bool,
+) -> (SharedString, Vec<SharedString>) {
+    if open {
+        return close_tooltip();
+    }
+    (label.into(), vec![secondary_shortcut("F").into()])
+}
+
+fn close_tooltip() -> (SharedString, Vec<SharedString>) {
+    (QUICK_SEARCH_CLOSE_TOOLTIP.into(), vec!["Esc".into()])
+}
 
 type BarCallback<V> = Rc<dyn Fn(&mut V, &mut Window, &mut Context<V>)>;
 type OptionsCallback<V> = Rc<dyn Fn(&mut V, SearchToggles, &mut Window, &mut Context<V>)>;
@@ -485,10 +536,7 @@ impl<V: 'static> QuickSearchBar<V> {
         };
 
         let w = widths(ui_scale);
-        let option_selected_bg = with_alpha(
-            theme.colors.accent.foreground,
-            if theme.is_dark { 0.34 } else { 0.24 },
-        );
+        let option_selected_bg = quick_search_selected_bg(theme);
         let label_color = status_color(status, theme);
         let icon_button = |suffix: &str, icon: &'static str, color| {
             Button::new(id(suffix), "")
@@ -527,7 +575,7 @@ impl<V: 'static> QuickSearchBar<V> {
                     .items_center()
                     .justify_center()
                     .child(svg_icon(
-                        "icons/zoom.svg",
+                        QUICK_SEARCH_ICON,
                         theme.colors.foreground.secondary,
                         ui_scale.px(13.0),
                     ))
@@ -687,6 +735,7 @@ impl<V: 'static> QuickSearchBar<V> {
         }
 
         if let Some(on_close) = on_close {
+            let (close_tip, close_keys) = close_tooltip();
             bar = bar.child(
                 icon_button(
                     "close",
@@ -700,11 +749,7 @@ impl<V: 'static> QuickSearchBar<V> {
                 .flex_none()
                 .w(w.icon_button)
                 .h(w.row)
-                .gitcomet_tooltip_keyed(
-                    theme,
-                    QUICK_SEARCH_CLOSE_TOOLTIP.into(),
-                    vec!["Esc".into()],
-                )
+                .gitcomet_tooltip_keyed(theme, close_tip, close_keys)
                 .debug_selector(selector("close")),
             );
         }
