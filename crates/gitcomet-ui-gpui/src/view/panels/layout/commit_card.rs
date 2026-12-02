@@ -4,7 +4,9 @@
 use super::*;
 use crate::theme::with_alpha;
 use crate::view::branch_sidebar::BranchMenuTarget;
-use crate::view::lane_colors::{BranchLaneColors, LaneChipColors, LaneTone, lane_rgba};
+use crate::view::lane_colors::{
+    BranchLaneColors, LaneChipColors, LaneTone, chip_surface, lane_rgba,
+};
 use gitcomet_core::domain::CommitDetails;
 use std::cell::Cell;
 use std::rc::Rc;
@@ -25,6 +27,19 @@ const CHIP_BORDER_PX: f32 = 1.0;
 const CHIP_DIVIDER_PX: f32 = 1.0;
 const CHIP_CHEVRON_PAD_X: gpui::Rems = gpui::rems(0.25);
 const CHIP_CHEVRON_ICON_PX: f32 = 12.0;
+/// Between the parent row's items and between a group's badges, so a group
+/// spaces its badges as the row spaces groups.
+const REF_GROUP_GAP: gpui::Rems = gpui::rems(0.5);
+/// The rule between the parents and the refs.
+const REF_DIVIDER_WIDTH_PX: f32 = 1.0;
+const REF_DIVIDER_HEIGHT_PX: f32 = 14.0;
+
+/// How wide a badge packs onto a line and the most it grows to.
+#[derive(Clone, Copy)]
+struct BadgeWidth {
+    packed: Pixels,
+    natural: Pixels,
+}
 
 #[derive(Clone, Copy)]
 enum ShaChip {
@@ -71,6 +86,18 @@ impl ShaChip {
 
     fn washed(self) -> bool {
         matches!(self, Self::Commit { find_matched: true })
+    }
+
+    /// The chip surface every badge on the card shares, unless washed.
+    fn colors(self, theme: AppTheme) -> ChipColors {
+        ChipColors {
+            bg: if self.washed() {
+                with_alpha(theme.colors.accent.foreground, 0.18)
+            } else {
+                chip_surface(theme)
+            },
+            border: theme.colors.stroke.default,
+        }
     }
 }
 
@@ -130,7 +157,7 @@ impl RefPillStyle {
             ),
         };
         let neutral = ChipColors {
-            bg: theme.colors.surface.raised,
+            bg: chip_surface(theme),
             border: theme.colors.stroke.default,
         };
         let Some(lane) =
@@ -223,8 +250,9 @@ impl RefGroup {
         }
     }
 
-    fn into_pills(self) -> impl Iterator<Item = RefPillKind> {
-        let (first, second) = match self {
+    /// The group's badge, and the one that follows it.
+    fn into_pills(self) -> (RefPillKind, Option<RefPillKind>) {
+        match self {
             Self::Stash { index, message } => (RefPillKind::Stash { index, message }, None),
             Self::Local { name, companion } => (
                 RefPillKind::Branch(BranchMenuTarget::local(name.clone())),
@@ -236,8 +264,7 @@ impl RefGroup {
             ),
             Self::Remote(target) => (RefPillKind::Branch(target), None),
             Self::Tag(name) => (RefPillKind::Tag(name), None),
-        };
-        std::iter::once(first).chain(second)
+        }
     }
 }
 
@@ -464,15 +491,7 @@ impl DetailsPaneView {
             tooltip: "Commit actions",
             enabled: current,
         };
-        let colors = ChipColors {
-            bg: if chip.washed() {
-                with_alpha(theme.colors.accent.foreground, 0.18)
-            } else {
-                theme.colors.surface.raised
-            },
-            border: theme.colors.stroke.default,
-        };
-        self.commit_card_chip(body, colors, menu, cx)
+        self.commit_card_chip(body, chip.colors(theme), menu, cx)
             .when(chip.washed(), |d| {
                 d.debug_selector(|| "commit_card_sha_find_wash".to_string())
             })
@@ -604,7 +623,7 @@ impl DetailsPaneView {
         current: bool,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
-    ) -> Div {
+    ) -> (Div, BadgeWidth) {
         let theme = AppTheme::current(cx);
         let ui_scale = self.ui_scale();
         let RefPillStyle {
@@ -653,14 +672,18 @@ impl DetailsPaneView {
         let badge_selector = format!("commit_card_ref_badge_{key}");
         let sized = move |badge: Div, natural: Pixels| {
             let natural = natural.ceil() + px(1.0);
-            let packed = natural.min(ui_scale.px(REF_PILL_MIN_WIDTH_PX));
-            badge
+            let width = BadgeWidth {
+                packed: natural.min(ui_scale.px(REF_PILL_MIN_WIDTH_PX)),
+                natural,
+            };
+            let badge = badge
                 .debug_selector(move || badge_selector)
                 .flex_grow(1.0)
                 .flex_shrink(1.0)
-                .flex_basis(packed)
-                .min_w(packed)
-                .max_w(natural)
+                .flex_basis(width.packed)
+                .min_w(width.packed)
+                .max_w(width.natural);
+            (badge, width)
         };
         let label = div()
             .debug_selector({
@@ -713,15 +736,78 @@ impl DetailsPaneView {
                 enabled: current,
             },
             RefPillKind::Tag(_) => {
-                return sized(label, label_width)
-                    .h(ui_scale.px(CHIP_HEIGHT_PX))
-                    .rounded(px(theme.radii.row));
+                let (badge, width) = sized(label, label_width);
+                return (
+                    badge
+                        .h(ui_scale.px(CHIP_HEIGHT_PX))
+                        .rounded(px(theme.radii.row)),
+                    width,
+                );
             }
         };
         // Unlike the SHA chips, a ref chip narrows below its whole name;
         // its label gives way and the chevron stays whole.
         let natural = label_width + self.commit_card_chip_chrome_width(window);
         sized(self.commit_card_chip(label, chip, menu, cx), natural)
+    }
+
+    /// A group's badges side by side, wrapping as one, so a branch never
+    /// sits on another line than the upstream or "No upstream" chip after
+    /// it. The group packs and grows like one badge as wide as its badges.
+    /// The first group carries the rule from the parents in the gap before
+    /// it, out of the flow: beside the parents it divides them from the
+    /// refs, and when the group starts a line the ref row clips it, so no
+    /// rule ends or starts a line.
+    fn commit_card_ref_group(
+        &self,
+        group: RefGroup,
+        after_parents: bool,
+        lanes: &BranchLaneColors,
+        repo_id: RepoId,
+        current: bool,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Div {
+        let theme = AppTheme::current(cx);
+        let gap = REF_GROUP_GAP.to_pixels(window.rem_size());
+        let (first, second) = group.into_pills();
+        let (badge, mut width) =
+            self.commit_card_ref_pill(first, lanes, repo_id, current, window, cx);
+        let mut row = div().flex().items_center().gap(REF_GROUP_GAP);
+        if after_parents {
+            row = row.relative().child(
+                div()
+                    .debug_selector(|| "commit_card_refs_divider".to_string())
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .left(-(gap + px(REF_DIVIDER_WIDTH_PX)) * 0.5)
+                    .w(px(REF_DIVIDER_WIDTH_PX))
+                    .flex()
+                    .items_center()
+                    .child(
+                        div()
+                            .w_full()
+                            .h(px(REF_DIVIDER_HEIGHT_PX))
+                            .bg(theme.colors.stroke.default),
+                    ),
+            );
+        }
+        row = row.child(badge);
+        if let Some(second) = second {
+            let (badge, second_width) =
+                self.commit_card_ref_pill(second, lanes, repo_id, current, window, cx);
+            width = BadgeWidth {
+                packed: width.packed + gap + second_width.packed,
+                natural: width.natural + gap + second_width.natural,
+            };
+            row = row.child(badge);
+        }
+        row.flex_grow(1.0)
+            .flex_shrink(1.0)
+            .flex_basis(width.packed)
+            .min_w(width.packed)
+            .max_w(width.natural)
     }
 
     pub(super) fn commit_details_card(
@@ -827,11 +913,14 @@ impl DetailsPaneView {
             Some(repo) => self.branch_lane_colors.get(repo),
             None => Arc::default(),
         };
+        // Clips the rule before the refs when their first group starts a line.
         let mut bottom = div()
+            .debug_selector(|| "commit_card_ref_row".to_string())
             .flex()
             .flex_wrap()
             .items_center()
-            .gap_2()
+            .gap(REF_GROUP_GAP)
+            .overflow_hidden()
             .pt_2()
             .border_t_1()
             .border_color(theme.colors.stroke.subtle)
@@ -862,20 +951,24 @@ impl DetailsPaneView {
                 cx,
             ));
         }
-        if !groups.is_empty() || hidden > 0 {
-            bottom = bottom.child(div().w(px(1.0)).h(px(14.0)).bg(theme.colors.stroke.default));
-            for pill in groups.into_iter().flat_map(RefGroup::into_pills) {
-                bottom = bottom
-                    .child(self.commit_card_ref_pill(pill, &lanes, repo_id, current, window, cx));
-            }
-            if hidden > 0 {
-                bottom = bottom.child(
-                    div()
-                        .text_size(theme.ui_text(12.0))
-                        .text_color(theme.colors.foreground.secondary)
-                        .child(format!("+{hidden}")),
-                );
-            }
+        for (index, group) in groups.into_iter().enumerate() {
+            bottom = bottom.child(self.commit_card_ref_group(
+                group,
+                index == 0,
+                &lanes,
+                repo_id,
+                current,
+                window,
+                cx,
+            ));
+        }
+        if hidden > 0 {
+            bottom = bottom.child(
+                div()
+                    .text_size(theme.ui_text(12.0))
+                    .text_color(theme.colors.foreground.secondary)
+                    .child(format!("+{hidden}")),
+            );
         }
 
         div()

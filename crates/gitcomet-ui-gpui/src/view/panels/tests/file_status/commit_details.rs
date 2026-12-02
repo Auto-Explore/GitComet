@@ -2679,6 +2679,97 @@ fn commit_card_shows_the_checked_out_branch_with_its_upstream_first(cx: &mut gpu
     );
 }
 
+/// A branch and the badge after it wrap together at every pane width: the
+/// pair never ends one line and starts the next.
+#[gpui::test]
+fn commit_card_branch_and_its_upstream_wrap_as_one(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = commit_card_chip_fixture(cx);
+    let repo_id = gitcomet_state::model::RepoId(41);
+    let target = gitcomet_core::domain::CommitId(CHIP_COMMIT_SHA.into());
+    let branch = |name: &str, upstream: Option<&str>| gitcomet_core::domain::Branch {
+        name: name.into(),
+        target: target.clone(),
+        upstream: upstream.map(|branch| gitcomet_core::domain::Upstream {
+            remote: "origin".into(),
+            branch: branch.into(),
+        }),
+        divergence: None,
+        publication: Default::default(),
+        committed_at: None,
+    };
+    let branches = vec![branch("feature", None), branch("main", Some("main"))];
+    let (mut beside_parents, mut starting_a_line) = (0, 0);
+    for width in (280..=460).step_by(10) {
+        cx.update(|_window, app| {
+            view.update(app, |this, cx| {
+                this.details_width = px(width as f32);
+                let mut state = (*this.state).clone();
+                let repo = state
+                    .repos
+                    .iter_mut()
+                    .find(|repo| repo.id == repo_id)
+                    .expect("fixture repo");
+                repo.branches = Loadable::Ready(Arc::new(branches.clone()));
+                repo.remote_branches =
+                    Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
+                        remote: "origin".into(),
+                        name: "main".into(),
+                        target: target.clone(),
+                    }]));
+                repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
+                    name: "origin".into(),
+                    url: None,
+                    default_branch: None,
+                }]));
+                push_test_state(this, Arc::new(state), cx);
+            });
+        });
+        draw_and_drain_test_window(cx);
+
+        for (first, second) in [("main", "origin/main"), ("feature", "feature:no-upstream")] {
+            let (_, first_right, first_top) = branch_badge_bounds(cx, first);
+            let (second_left, _, second_top) = branch_badge_bounds(cx, second);
+            assert!(
+                (first_top - second_top).abs() < px(1.0) && second_left >= first_right,
+                "{width}px pane: {second} follows {first} on its line, \
+                 {first} at {first_top:?}, {second} at {second_top:?}"
+            );
+        }
+
+        // The rule before the refs sits in the gap between the parents and
+        // the first group when they share a line; when the group starts a
+        // line, it falls outside the ref row, which clips it, so no rule
+        // ends or starts a line.
+        let bounds = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+            cx.debug_bounds(selector).expect(selector)
+        };
+        let row = bounds(cx, "commit_card_ref_row");
+        let parent = bounds(cx, "commit_card_parent");
+        let divider = bounds(cx, "commit_card_refs_divider");
+        let main = bounds(cx, "commit_card_ref_badge_main");
+        if (main.center().y - parent.center().y).abs() < px(1.0) {
+            beside_parents += 1;
+            assert!(
+                divider.left() >= parent.right() && divider.right() <= main.left(),
+                "{width}px pane: the rule divides the parent from main, \
+                 parent {parent:?}, rule {divider:?}, main {main:?}"
+            );
+        } else {
+            starting_a_line += 1;
+            assert!(
+                divider.right() <= row.left(),
+                "{width}px pane: main starts a line, so the row clips the rule, \
+                 row {row:?}, rule {divider:?}"
+            );
+        }
+    }
+    assert!(
+        beside_parents > 0 && starting_a_line > 0,
+        "the widths cover both layouts: {beside_parents} beside the parent, \
+         {starting_a_line} starting a line"
+    );
+}
+
 /// A local branch with no upstream is followed by a "No upstream" chip whose
 /// chevron opens the action bar's upstream picker for that branch, checked
 /// out or not.

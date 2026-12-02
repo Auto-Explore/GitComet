@@ -56,14 +56,54 @@ fn commit_card_branch_badges_take_their_lane_colours() {
         );
         assert_eq!(remote.icon, "icons/cloud.svg");
 
+        let neutral = ChipColors {
+            bg: chip_surface(theme),
+            border: theme.colors.stroke.default,
+        };
         let unknown = style(RefPillKind::Branch(BranchMenuTarget::local("unlisted")));
         assert_eq!(
-            unknown.chip,
-            ChipColors {
-                bg: theme.colors.surface.raised,
-                border: theme.colors.stroke.default,
-            },
+            unknown.chip, neutral,
             "without a lane the badge stays a neutral chip"
+        );
+
+        let no_upstream = style(RefPillKind::NoUpstream {
+            branch: "feature".into(),
+        });
+        assert_eq!(no_upstream.chip, neutral);
+        assert_eq!(
+            no_upstream.icon,
+            gitcomet_ui_kit::icons::NO_UPSTREAM_ICON_PATH
+        );
+    }
+}
+
+/// Every chip on the card sits on one surface, lane chip or not: in a light
+/// theme a raised fill beside the card-white lane chips reads as a second
+/// kind of chip.
+#[test]
+fn every_commit_card_chip_shares_one_fill() {
+    let lanes = BranchLaneColors::new(&[], &[], Some("main"));
+    for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
+        let fill = |kind| RefPillStyle::of(&kind, &lanes, theme).chip.bg;
+        let fills = [
+            fill(RefPillKind::Branch(BranchMenuTarget::local("main"))),
+            fill(RefPillKind::NoUpstream {
+                branch: "feature".into(),
+            }),
+            fill(RefPillKind::Stash {
+                index: 0,
+                message: String::new(),
+            }),
+            ShaChip::Commit {
+                find_matched: false,
+            }
+            .colors(theme)
+            .bg,
+            ShaChip::Parent { number: 1 }.colors(theme).bg,
+        ];
+        assert!(
+            fills.iter().all(|bg| *bg == fills[0]),
+            "one fill per card, got {fills:?}"
         );
     }
 }
