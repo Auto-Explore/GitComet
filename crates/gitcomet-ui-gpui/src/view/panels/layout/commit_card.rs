@@ -173,7 +173,8 @@ enum Companion {
     /// repository has a remote to pick one from.
     NoUpstream,
     /// Its upstream points at another commit, or another local branch's
-    /// badge already shows it.
+    /// badge already shows it; or it has none and the repository has no
+    /// remote, or its remotes have not loaded.
     Nothing,
 }
 
