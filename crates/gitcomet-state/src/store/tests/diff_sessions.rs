@@ -1444,3 +1444,61 @@ fn a_session_records_the_one_side_its_change_has() {
         "a side change reloads the session: {landed:?}"
     );
 }
+
+/// The diff stream opens and closes the sessions near its viewport in one
+/// reduction; their loads queue in the order the window lists them.
+#[test]
+fn a_window_closes_its_dropped_sessions_and_opens_the_rest_in_order() {
+    let (mut repos, ids, mut state, repo_id) = setup();
+    let lifetime = state.repos[0].lifetime();
+    let (dropped, kept, first, second) = (
+        DiffViewId::next(),
+        DiffViewId::next(),
+        DiffViewId::next(),
+        DiffViewId::next(),
+    );
+    for (view, path) in [(dropped, "dropped.rs"), (kept, "kept.rs")] {
+        reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            Msg::DiffSession(DiffSessionMsg::Open {
+                repo_id,
+                lifetime,
+                view,
+                target: worktree(path),
+                request: None,
+            }),
+        );
+    }
+
+    let effects = reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::DiffSessionWindow {
+            repo_id,
+            lifetime,
+            open: vec![
+                (first, worktree("first.rs")),
+                (second, worktree("second.rs")),
+                (kept, worktree("retargeted.rs")),
+            ],
+            close: vec![dropped],
+        },
+    );
+
+    let sessions = &state.repos[0].diff_sessions;
+    assert!(!sessions.contains_key(&dropped));
+    assert_eq!(sessions[&first].target, worktree("first.rs"));
+    assert_eq!(sessions[&second].target, worktree("second.rs"));
+    assert_eq!(sessions[&kept].target, worktree("retargeted.rs"));
+    let loads: Vec<DiffViewId> = effects
+        .iter()
+        .filter_map(|effect| match effect {
+            Effect::DiffSession(work) => Some(work.view),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(loads, vec![first, second, kept]);
+}

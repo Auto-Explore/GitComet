@@ -12,6 +12,35 @@ use gitcomet_core::domain::{Diff, DiffTarget};
 use gitcomet_core::error::{Error, ErrorKind};
 use std::sync::Arc;
 
+/// Closes `close`, then opens or retargets each of `open` in order, so their
+/// loads queue in screen order.
+pub(super) fn reduce_window(
+    inputs: &ReducerInputs,
+    repos: &RepositoryRuntimes,
+    state: &mut AppState,
+    repo_id: RepoId,
+    lifetime: u64,
+    open: Vec<(DiffViewId, DiffTarget)>,
+    close: Vec<DiffViewId>,
+) -> Vec<Effect> {
+    let closes = close.into_iter().map(|view| Event::Close {
+        repo_id,
+        lifetime,
+        view,
+    });
+    let opens = open.into_iter().map(|(view, target)| Event::Open {
+        repo_id,
+        lifetime,
+        view,
+        target,
+        request: None,
+    });
+    closes
+        .chain(opens)
+        .flat_map(|event| reduce(inputs, repos, state, event))
+        .collect()
+}
+
 pub(super) fn reduce(
     inputs: &ReducerInputs,
     repos: &RepositoryRuntimes,

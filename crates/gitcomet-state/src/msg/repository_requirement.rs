@@ -274,6 +274,7 @@ impl Msg {
             | Self::FilesystemPathsChanged(..)
             | Self::IndexedHistory(..)
             | Self::DiffSession(..)
+            | Self::DiffSessionWindow { .. }
             | Self::HistoryAuthors(..)
             | Self::HistoryFind(..)
             | Self::OpenRepo(..)

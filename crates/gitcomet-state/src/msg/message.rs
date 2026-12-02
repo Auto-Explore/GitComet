@@ -341,6 +341,14 @@ pub enum Msg {
     },
     IndexedHistory(crate::indexed_history::IndexedHistoryMsg),
     DiffSession(crate::diff_session::DiffSessionMsg),
+    /// Closes `close`, then opens or retargets each of `open` in order, as one
+    /// reduction: the diff stream moving its window of loaded sections.
+    DiffSessionWindow {
+        repo_id: RepoId,
+        lifetime: u64,
+        open: Vec<(crate::diff_session::DiffViewId, DiffTarget)>,
+        close: Vec<crate::diff_session::DiffViewId>,
+    },
     HistoryAuthors(crate::history_authors::HistoryAuthorsMsg),
     HistoryFind(crate::history_find::HistoryFindMsg),
     OpenRepo(PathBuf),

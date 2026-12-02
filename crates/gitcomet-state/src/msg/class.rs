@@ -197,7 +197,7 @@ fn msg_class(message: &Msg) -> MsgClass {
         Msg::SelectAllExplorerPaths { .. } => PLAIN,
         Msg::SetExplorerVisibility { .. } => PLAIN,
         Msg::IndexedHistory(message) => indexed_history(message),
-        Msg::DiffSession(..) => PLAIN,
+        Msg::DiffSession(..) | Msg::DiffSessionWindow { .. } => PLAIN,
         Msg::HistoryAuthors(..) => PLAIN,
         Msg::HistoryFind(..) => PLAIN,
         Msg::OpenRepo(..) => GIT.control().prepares(PATHS_AND_QUERIES),

@@ -2314,6 +2314,12 @@ fn reduce_inner(
         }
         Msg::IndexedHistory(event) => indexed_history::reduce(state, event),
         Msg::DiffSession(event) => diff_session::reduce(inputs, repos, state, event),
+        Msg::DiffSessionWindow {
+            repo_id,
+            lifetime,
+            open,
+            close,
+        } => diff_session::reduce_window(inputs, repos, state, repo_id, lifetime, open, close),
         Msg::HistoryAuthors(event) => history_authors::reduce(state, event),
         Msg::HistoryFind(event) => history_find::reduce(state, event),
         Msg::Internal(msg) => internal::reduce(inputs, repos, id_alloc, state, msg),
