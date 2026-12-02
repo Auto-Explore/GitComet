@@ -280,7 +280,7 @@ mod tests {
             // Lists, scrollbars and gutters built on the handles, and reads
             // of their width or pitch.
             ("view/panels/main/diff.rs", 1),
-            ("view/panels/main/diff_text.rs", 11),
+            ("view/panels/main/diff_text.rs", 12),
             ("view/panels/main/diff_view.rs", 4),
             ("view/rows/diff/file_rows.rs", 6),
             ("view/panes/diff/hosted_views.rs", 3),

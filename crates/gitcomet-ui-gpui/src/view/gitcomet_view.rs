@@ -847,6 +847,7 @@ impl GitCometView {
                 store.clone(),
                 ui_model.clone(),
                 diff_renderer.clone(),
+                diff_environment.clone(),
                 weak_view.clone(),
                 tooltip_host.downgrade(),
                 window,
@@ -1415,6 +1416,8 @@ impl GitCometView {
         }
         self.diff_renderer
             .update(cx, |pane, cx| pane.set_theme(theme, cx));
+        let diff_stream = self.main_pane.read(cx).diff_stream.clone();
+        diff_stream.update(cx, |stream, cx| stream.set_theme(theme, cx));
         cx.notify();
     }
 

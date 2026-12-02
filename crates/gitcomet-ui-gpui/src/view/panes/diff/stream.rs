@@ -1,0 +1,493 @@
+//! The diff stream: every file of the selection's list stacked in one
+//! scroller, each file a section drawn by its own session-bound renderer.
+
+pub(in crate::view) mod targets;
+
+use super::hosted_binding::HostedLayout;
+use super::input::DiffPaneInput;
+use super::scroll::{StreamScrollRequest, paged_offset_y};
+use super::services::DiffNavigation;
+use super::*;
+use crate::kit::variable_height_list::variable_height_list;
+use crate::view::hosted::environment::DiffPaneEnvironment;
+use crate::view::pane_store::DiffBinding;
+use gitcomet_extension_api::{DiffPaneOptions, DiffPanePolicy};
+use gitcomet_state::diff_session::DiffViewId;
+use gitcomet_state::model::{DiffSelectionMode, StreamScope};
+use std::path::PathBuf;
+use std::rc::Rc;
+use targets::{StreamEntry, StreamList, stream_entries, stream_list};
+
+/// Rows a section is given until its diff has loaded.
+const UNLOADED_SECTION_ROWS: usize = 3;
+/// Sections kept loaded beyond the viewport on each side.
+const LOADED_MARGIN: usize = 1;
+
+/// The stream a repository's selection is shown in: its scope, and the list
+/// within it that the sections follow.
+#[derive(Clone, Debug, PartialEq)]
+struct StreamKey {
+    repo_id: RepoId,
+    lifetime: u64,
+    scope: StreamScope,
+    list: StreamList,
+}
+
+struct StreamSection {
+    entry: StreamEntry,
+    view: DiffViewId,
+    renderer: Option<Entity<DiffRenderer>>,
+    _observer: Option<gpui::Subscription>,
+}
+
+pub(crate) struct DiffStreamView {
+    store: Arc<AppStore>,
+    environment: DiffPaneEnvironment,
+    theme: AppTheme,
+    view_mode: GitCometViewMode,
+    state: Arc<AppState>,
+    scroll: UniformListScrollHandle,
+    key: Option<StreamKey>,
+    sections: Vec<StreamSection>,
+}
+
+impl DiffStreamView {
+    pub(in crate::view) fn new(
+        store: Arc<AppStore>,
+        environment: DiffPaneEnvironment,
+        state: Arc<AppState>,
+        theme: AppTheme,
+        view_mode: GitCometViewMode,
+    ) -> Self {
+        Self {
+            store,
+            environment,
+            theme,
+            view_mode,
+            state,
+            scroll: UniformListScrollHandle::new(),
+            key: None,
+            sections: Vec::new(),
+        }
+    }
+
+    /// Whether `state`'s active repository is shown as a stream.
+    pub(in crate::view) fn shows(state: &AppState) -> bool {
+        state.diff_selection_mode == DiffSelectionMode::Stream
+            && state
+                .active_repo
+                .and_then(|id| state.repos.iter().find(|repo| repo.id == id))
+                .is_some_and(|repo| repo.diff_state.stream_scope.is_some())
+    }
+
+    pub(in crate::view) fn set_theme(&mut self, theme: AppTheme, cx: &mut Context<Self>) {
+        self.theme = theme;
+        for renderer in self
+            .sections
+            .iter()
+            .filter_map(|section| section.renderer.as_ref())
+        {
+            renderer.update(cx, |pane, cx| pane.set_theme(theme, cx));
+        }
+        cx.notify();
+    }
+
+    pub(in crate::view) fn set_state(&mut self, state: Arc<AppState>, cx: &mut Context<Self>) {
+        self.state = state;
+        self.reconcile(cx);
+        for section in &self.sections {
+            let Some(renderer) = &section.renderer else {
+                continue;
+            };
+            let Some(binding) = self.binding(section.view) else {
+                continue;
+            };
+            let input = DiffPaneInput::session(self.state.clone(), binding);
+            renderer.update(cx, |pane, cx| {
+                pane.apply_input(input, cx);
+                pane.sync_hosted_layout(Some(DiffViewMode::Inline), cx);
+            });
+        }
+        cx.notify();
+    }
+
+    fn binding(&self, view: DiffViewId) -> Option<DiffBinding> {
+        let key = self.key.as_ref()?;
+        Some(DiffBinding {
+            repo_id: key.repo_id,
+            lifetime: key.lifetime,
+            view,
+        })
+    }
+
+    /// The stream the active selection belongs in, if any.
+    fn current_key(&self, cx: &App) -> Option<StreamKey> {
+        if !Self::shows(&self.state) {
+            return None;
+        }
+        let repo = self
+            .state
+            .active_repo
+            .and_then(|id| self.state.repos.iter().find(|repo| repo.id == id))?;
+        let scope = repo.diff_state.stream_scope.clone()?;
+        // A cleared selection keeps the stream it was in.
+        let list = match &repo.diff_state.diff_target {
+            Some(selected) => {
+                let view = self
+                    .navigation()
+                    .map(|navigation| navigation.change_tracking(cx))
+                    .unwrap_or_default();
+                stream_list(repo, &scope, selected, view)?
+            }
+            None => self.key.as_ref()?.list,
+        };
+        Some(StreamKey {
+            repo_id: repo.id,
+            lifetime: repo.lifetime(),
+            scope,
+            list,
+        })
+    }
+
+    fn navigation(&self) -> Option<Rc<dyn DiffNavigation>> {
+        self.environment.services.commands.navigation.clone()
+    }
+
+    /// Follows the list: a new stream starts over, and the same stream keeps
+    /// each file's section and session by path.
+    fn reconcile(&mut self, cx: &mut Context<Self>) {
+        let key = self.current_key(cx);
+        if key != self.key {
+            // The old stream's sessions close under its own repository.
+            let closed = self.close_all();
+            if let Some(old) = self.key.take() {
+                self.dispatch_window(&old, Vec::new(), closed);
+            }
+            self.key = key;
+        }
+        let Some(key) = self.key.clone() else {
+            return;
+        };
+        let Some(repo) = self.state.repos.iter().find(|repo| repo.id == key.repo_id) else {
+            return;
+        };
+        let order = self.navigation().and_then(|navigation| match key.list {
+            StreamList::Status(section) => navigation.status_order(key.repo_id, section, cx),
+            StreamList::Files { range } => navigation.file_order(key.repo_id, range, cx),
+        });
+        let entries = stream_entries(repo, &key.scope, key.list, order);
+        let mut previous: FxHashMap<PathBuf, StreamSection> = self
+            .sections
+            .drain(..)
+            .map(|section| (section.entry.key.clone(), section))
+            .collect();
+        let mut open = Vec::new();
+        let mut close = Vec::new();
+        for entry in entries {
+            let section = match previous.remove(&entry.key) {
+                Some(mut section) => {
+                    if section.entry.target != entry.target && section.renderer.is_some() {
+                        open.push((section.view, entry.target.clone()));
+                    }
+                    section.entry = entry;
+                    section
+                }
+                None => StreamSection {
+                    entry,
+                    view: DiffViewId::next(),
+                    renderer: None,
+                    _observer: None,
+                },
+            };
+            self.sections.push(section);
+        }
+        close.extend(
+            previous
+                .into_values()
+                .filter(|section| section.renderer.is_some())
+                .map(|section| section.view),
+        );
+        self.dispatch_window(&key, open, close);
+    }
+
+    fn close_all(&mut self) -> Vec<DiffViewId> {
+        self.sections
+            .drain(..)
+            .filter(|section| section.renderer.is_some())
+            .map(|section| section.view)
+            .collect()
+    }
+
+    /// Moves `key`'s sessions: each window message names the stream whose
+    /// sessions it opens and closes.
+    fn dispatch_window(
+        &self,
+        key: &StreamKey,
+        open: Vec<(DiffViewId, DiffTarget)>,
+        close: Vec<DiffViewId>,
+    ) {
+        if open.is_empty() && close.is_empty() {
+            return;
+        }
+        self.store.dispatch(Msg::DiffSessionWindow {
+            repo_id: key.repo_id,
+            lifetime: key.lifetime,
+            open,
+            close,
+        });
+    }
+
+    fn section_renderer(
+        &self,
+        view: DiffViewId,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) -> Option<Entity<DiffRenderer>> {
+        let binding = self.binding(view)?;
+        let mut policy = DiffPanePolicy::default();
+        policy.close_button = false;
+        policy.escape_clears_target = false;
+        policy.search = false;
+        policy.header_divider = false;
+        let options = DiffPaneOptions {
+            policy,
+            ..DiffPaneOptions::default()
+        };
+        let mut services = self.environment.services.clone();
+        services.store.bind(binding, policy);
+        let preferences = self.environment.preferences.read(cx);
+        let input = DiffPaneInput::session(self.state.clone(), binding);
+        let init = DiffRendererInit {
+            theme: self.theme,
+            view_mode: self.view_mode,
+            focused_mergetool_labels: None,
+            focused_mergetool_exit_code: None,
+        };
+        let width = self.scroll.0.borrow().base_handle.bounds().size.width;
+        let width = if width > px(0.0) {
+            width
+        } else {
+            window.viewport_size().width
+        };
+        Some(cx.new(|cx| {
+            let mut pane = DiffRenderer::new(input, &preferences, services, init, window, cx);
+            pane.set_hosted_decor(
+                view.0,
+                options,
+                Default::default(),
+                Arc::from([]),
+                Arc::from([]),
+            );
+            if let Some(decor) = pane.hosted_decor.as_mut() {
+                decor.layout = HostedLayout::StreamSection;
+            }
+            pane.sync_hosted_layout(Some(DiffViewMode::Inline), cx);
+            pane.hosted_content_width = Some(width);
+            pane.ensure_file_diff_cache(cx);
+            pane
+        }))
+    }
+
+    /// Loads the sections around the viewport and drops the rest.
+    fn plan_loaded_sections(
+        &mut self,
+        visible: Range<usize>,
+        window: &mut Window,
+        cx: &mut Context<Self>,
+    ) {
+        let wanted = visible.start.saturating_sub(LOADED_MARGIN)
+            ..(visible.end + LOADED_MARGIN).min(self.sections.len());
+        let mut open = Vec::new();
+        let mut close = Vec::new();
+        for ix in 0..self.sections.len() {
+            let loaded = self.sections[ix].renderer.is_some();
+            if wanted.contains(&ix) && !loaded {
+                let view = self.sections[ix].view;
+                let Some(renderer) = self.section_renderer(view, window, cx) else {
+                    continue;
+                };
+                let observer = cx.observe(&renderer, |_, _, cx| cx.notify());
+                let section = &mut self.sections[ix];
+                section.renderer = Some(renderer);
+                section._observer = Some(observer);
+                open.push((view, section.entry.target.clone()));
+            } else if !wanted.contains(&ix) && loaded {
+                let section = &mut self.sections[ix];
+                section.renderer = None;
+                section._observer = None;
+                close.push(section.view);
+            }
+        }
+        if let Some(key) = &self.key {
+            self.dispatch_window(key, open, close);
+        }
+    }
+
+    /// Each section's height: its header and its rows, or a few rows while
+    /// it loads.
+    fn section_heights(
+        &self,
+        pitch: Pixels,
+        header: Pixels,
+        cx: &mut Context<Self>,
+    ) -> Vec<Pixels> {
+        self.sections
+            .iter()
+            .map(|section| {
+                let rows = section
+                    .renderer
+                    .as_ref()
+                    .map(|renderer| renderer.update(cx, |pane, _| pane.diff_list_len()))
+                    .filter(|rows| *rows > 0)
+                    .unwrap_or(UNLOADED_SECTION_ROWS);
+                header + pitch * rows as f32
+            })
+            .collect()
+    }
+
+    /// Makes the moves the sections asked for since the last frame.
+    fn take_scroll_requests(
+        &mut self,
+        tops: &[Pixels],
+        header: Pixels,
+        pitch: Pixels,
+        cx: &mut Context<Self>,
+    ) {
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        for (ix, section) in self.sections.iter().enumerate() {
+            let Some(renderer) = &section.renderer else {
+                continue;
+            };
+            let Some(request) = renderer.update(cx, |pane, _| pane.take_stream_scroll_request())
+            else {
+                continue;
+            };
+            let y = match request {
+                StreamScrollRequest::Reveal { row, .. } => {
+                    -(tops[ix] + header + pitch * row as f32)
+                }
+                StreamScrollRequest::Page { up } => paged_offset_y(&handle, up),
+            };
+            let max = handle.max_offset().y;
+            handle.set_offset(point(handle.offset().x, y.max(-max).min(px(0.0))));
+            cx.notify();
+        }
+    }
+}
+
+/// A section's header: the file's path.
+fn section_header(theme: AppTheme, path: SharedString, height: Pixels) -> impl IntoElement {
+    div()
+        .h(height)
+        .w_full()
+        .flex()
+        .items_center()
+        .px_2()
+        .bg(crate::theme::content_header_bg(theme))
+        .border_b_1()
+        .border_color(theme.colors.stroke.default)
+        .text_color(theme.colors.foreground.primary)
+        .child(div().min_w(px(0.0)).line_clamp(1).child(path))
+}
+
+impl Render for DiffStreamView {
+    fn render(&mut self, window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
+        let scale = ui_scale::UiScale::current(cx);
+        let header = components::content_header_height(scale.with_appearance(self.theme.metrics));
+        let pitch = device_snapped(
+            self.theme.editor_row_height(scale.percent()),
+            window.scale_factor(),
+        );
+        let heights = self.section_heights(pitch, header, cx);
+        let mut tops = Vec::with_capacity(heights.len() + 1);
+        let mut top = px(0.0);
+        tops.push(top);
+        for height in &heights {
+            top += *height;
+            tops.push(top);
+        }
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let view_top = -handle.offset().y;
+        let view_bottom = view_top
+            + handle
+                .bounds()
+                .size
+                .height
+                .max(window.viewport_size().height);
+        let first = tops
+            .partition_point(|top| *top <= view_top)
+            .saturating_sub(1);
+        let end = tops[..tops.len() - 1].partition_point(|top| *top < view_bottom);
+        self.plan_loaded_sections(first..end.max(first), window, cx);
+        self.take_scroll_requests(&tops, header, pitch, cx);
+
+        let rows: Vec<(SharedString, Option<Entity<DiffRenderer>>, Pixels)> = self
+            .sections
+            .iter()
+            .zip(&heights)
+            .map(|(section, height)| {
+                let path = SharedString::from(section.entry.key.display().to_string());
+                (path, section.renderer.clone(), *height)
+            })
+            .collect();
+        let theme = self.theme;
+        let list = variable_height_list(
+            "diff_stream",
+            tops.into(),
+            &self.scroll,
+            move |range, _, _| {
+                range
+                    .map(|ix| {
+                        let (path, renderer, height) = &rows[ix];
+                        // Keyed by path, so a section keeps its element state
+                        // when files above it come and go.
+                        div()
+                            .id(ElementId::Name(path.clone()))
+                            .h(*height)
+                            .w_full()
+                            .flex()
+                            .flex_col()
+                            .child(section_header(theme, path.clone(), header))
+                            .child(match renderer {
+                                Some(renderer) => renderer.clone().into_any_element(),
+                                None => div()
+                                    .w_full()
+                                    .flex_1()
+                                    .bg(theme.colors.surface.canvas)
+                                    .into_any_element(),
+                            })
+                    })
+                    .collect()
+            },
+        )
+        .restrict_scroll_to_axis()
+        .size_full();
+        div()
+            .id("diff_stream")
+            .debug_selector(|| "diff_stream".to_string())
+            .size_full()
+            .bg(theme.colors.surface.canvas)
+            .child(list)
+    }
+}
+
+#[cfg(test)]
+impl DiffStreamView {
+    /// Each section's file, in stream order.
+    pub(in crate::view) fn section_keys(&self) -> Vec<PathBuf> {
+        self.sections
+            .iter()
+            .map(|section| section.entry.key.clone())
+            .collect()
+    }
+
+    /// The sections with a live renderer, and the sessions they read.
+    pub(in crate::view) fn loaded_sections(&self) -> Vec<(usize, DiffViewId)> {
+        self.sections
+            .iter()
+            .enumerate()
+            .filter(|(_, section)| section.renderer.is_some())
+            .map(|(ix, section)| (ix, section.view))
+            .collect()
+    }
+}

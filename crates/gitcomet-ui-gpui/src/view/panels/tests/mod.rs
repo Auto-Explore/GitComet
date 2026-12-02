@@ -1535,6 +1535,7 @@ mod crlf_selection;
 mod diagrams;
 mod diff_marker_refresh;
 mod diff_stage_gutter;
+mod diff_stream;
 mod error_details;
 mod file_diff;
 mod file_disk_notice;

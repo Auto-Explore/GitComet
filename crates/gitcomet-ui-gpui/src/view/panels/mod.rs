@@ -425,6 +425,10 @@ pub(in crate::view) enum ContextMenuAction {
     SetDiffContentMode {
         mode: DiffContentMode,
     },
+    /// Shows every file of the list in one scrolling stream, or one at a time.
+    SetDiffStream {
+        on: bool,
+    },
     SetDiffWhitespaceMode {
         mode: DiffWhitespaceMode,
     },
@@ -855,6 +859,8 @@ mod layout;
 mod main;
 pub(in crate::view) mod popover;
 mod repo_tabs_bar;
+
+pub(in crate::view) use main::status_navigation_section;
 
 #[cfg(test)]
 pub(in crate::view) use action_bar::action_bar_breakpoints;

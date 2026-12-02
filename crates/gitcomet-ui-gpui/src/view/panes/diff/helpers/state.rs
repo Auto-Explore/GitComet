@@ -1139,6 +1139,8 @@ pub(crate) struct DiffRenderer {
     // History view, scroll handles, and gutter geometry.
     pub(in crate::view) diff_scroll: UniformListScrollHandle,
     pub(in crate::view) diff_split_right_scroll: UniformListScrollHandle,
+    /// A stream section's vertical move, waiting for its stream to make it.
+    pub(in crate::view) stream_scroll_request: Option<super::super::scroll::StreamScrollRequest>,
     /// How the list on `diff_scroll` was last built, which its handle's
     /// measured contents are of.
     pub(in crate::view) diff_list_built: DiffListBuilt,

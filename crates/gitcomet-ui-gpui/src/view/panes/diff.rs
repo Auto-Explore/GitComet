@@ -26,6 +26,7 @@ mod preview;
 mod review_navigation;
 mod scroll;
 pub(in crate::view) mod services;
+pub(in crate::view) mod stream;
 pub(in crate::view) use preview::{
     TextDecodeRequest, preflight_worktree_file_for_editing, read_worktree_file_for_editing,
     read_worktree_file_version_for_editing,
@@ -140,7 +141,12 @@ impl Render for DiffRenderer {
                 "revision":self.diff_search_debounce_seq, "matches":self.diff_search_matches.len()
             })
         });
-        div().size_full().relative().child(inner)
+        // A stream section takes its rows' height, inside the stream's scroller.
+        div()
+            .when(self.is_stream_section(), |root| root.w_full())
+            .when(!self.is_stream_section(), |root| root.size_full())
+            .relative()
+            .child(inner)
     }
 }
 

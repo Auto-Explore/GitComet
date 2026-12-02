@@ -1,10 +1,11 @@
 use super::*;
 
 pub(super) fn model(host: &PopoverHost) -> ContextMenuModel {
-    model_for_mode(host.diff_content_mode)
+    let stream = host.state.diff_selection_mode == gitcomet_state::model::DiffSelectionMode::Stream;
+    model_for_mode(host.diff_content_mode, stream)
 }
 
-fn model_for_mode(mode: DiffContentMode) -> ContextMenuModel {
+fn model_for_mode(mode: DiffContentMode, stream: bool) -> ContextMenuModel {
     let check = |enabled: bool| enabled.then_some("icons/check.svg".into());
 
     ContextMenuModel::new(vec![
@@ -31,6 +32,14 @@ fn model_for_mode(mode: DiffContentMode) -> ContextMenuModel {
                 mode: DiffContentMode::Full,
             }),
         },
+        ContextMenuItem::Separator,
+        ContextMenuItem::Entry {
+            label: "Scroll through all files".into(),
+            icon: check(stream),
+            shortcut: None,
+            disabled: false,
+            action: Box::new(ContextMenuAction::SetDiffStream { on: !stream }),
+        },
     ])
 }
 
@@ -40,7 +49,7 @@ mod tests {
 
     #[test]
     fn model_marks_current_mode() {
-        let model = super::model_for_mode(DiffContentMode::Collapsed);
+        let model = super::model_for_mode(DiffContentMode::Collapsed, false);
 
         assert!(model.items.iter().any(|item| {
             matches!(

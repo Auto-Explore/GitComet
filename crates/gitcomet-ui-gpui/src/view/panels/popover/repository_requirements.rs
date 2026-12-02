@@ -360,6 +360,7 @@ impl PopoverHost {
             | ContextMenuAction::SetCommitFileSort { .. }
             | ContextMenuAction::SetFileListLayout { .. }
             | ContextMenuAction::SetDiffContentMode { .. }
+            | ContextMenuAction::SetDiffStream { .. }
             | ContextMenuAction::SetDiffWhitespaceMode { .. }
             | ContextMenuAction::SetDiffEngineOverride { .. }
             | ContextMenuAction::SetDiffRevealWhitespaceChars { .. }

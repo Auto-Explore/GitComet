@@ -4,6 +4,7 @@ use super::{
     ResizeDividerDrag, components, diff_split_drag_params, empty_diff_text_document,
     next_diff_split_drag_ratio,
 };
+use crate::kit::flow_uniform_list::flow_uniform_list;
 use crate::view::panes::diff::ZeroRowNotice;
 use crate::view::panes::diff::helpers::state::DiffHorizontalScrollColumn;
 use gpui::{
@@ -97,6 +98,37 @@ impl DiffRenderer {
         } else {
             let markers = self.diff_scrollbar_markers_cache.clone();
             match self.diff_view {
+                // A stream section's rows at their full height; the stream
+                // scrolls them and shows only those it clips in.
+                DiffViewMode::Inline if self.is_stream_section() => {
+                    let rows = self.diff_list_len();
+                    self.note_diff_list_built(rows, window, cx);
+                    let pitch = self.stream_section_row_pitch(window, cx);
+                    let list = flow_uniform_list(
+                        "diff",
+                        rows,
+                        pitch,
+                        &self.diff_scroll,
+                        cx.processor(Self::render_projected_inline),
+                    )
+                    .with_decoration(DiffTextEmptySpaceDecoration {
+                        view: cx.entity(),
+                        region: DiffTextRegion::Inline,
+                    })
+                    .when(!self.diff_word_wrap, |list| {
+                        list.with_horizontal_sizing_behavior(
+                            gpui::ListHorizontalSizingBehavior::Unconstrained,
+                        )
+                    });
+                    div()
+                        .id("diff_scroll_container")
+                        .relative()
+                        .w_full()
+                        .bg(theme.colors.surface.canvas)
+                        .font_family(editor_font_family.clone())
+                        .child(list)
+                        .into_any_element()
+                }
                 DiffViewMode::Inline => {
                     let horizontal_scrollbar_gutter =
                         components::Scrollbar::gutter(components::ScrollbarAxis::Horizontal);
@@ -168,6 +200,10 @@ impl DiffRenderer {
                         .into_any_element()
                 }
                 DiffViewMode::Split => {
+                    debug_assert!(
+                        !self.is_stream_section(),
+                        "the stream lays its sections out inline"
+                    );
                     self.sync_diff_split_scroll();
                     let vertical_sync_enabled = self.diff_scroll_sync.includes_vertical();
                     let count = self.diff_list_len();

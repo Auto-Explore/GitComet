@@ -14,6 +14,8 @@ mod next_file_advance;
 mod status_nav;
 mod text_format_strip;
 
+pub(in crate::view) use status_nav::status_navigation_section;
+
 #[cfg(test)]
 pub(super) use diff_bar::position_label;
 

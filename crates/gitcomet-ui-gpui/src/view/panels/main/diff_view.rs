@@ -1732,7 +1732,10 @@ impl DiffRenderer {
                     == RenderedPreviewMode::Rendered);
 
         let engine_text = self.diff_engine_notice();
-        let engine_notice = if matches!(surface.body, DiffBody::FileDiff | DiffBody::Patch)
+        // A stream section is its body alone; the stream draws its header.
+        let section = self.is_stream_section();
+        let engine_notice = if !section
+            && matches!(surface.body, DiffBody::FileDiff | DiffBody::Patch)
             && !inline_submodule_diff_active
             && !surface.markdown_preview
             && !is_image_diff_view
@@ -2172,7 +2175,9 @@ impl DiffRenderer {
             old_large.as_ref(),
             new_large.as_ref(),
         );
-        let disk_notice = self.render_file_disk_notice(theme, cx);
+        let disk_notice = (!section)
+            .then(|| self.render_file_disk_notice(theme, cx))
+            .flatten();
 
         let body: AnyElement = if has_large_file && !show_large_file_content {
             let action = self.large_file_card_actions(
@@ -2644,17 +2649,19 @@ impl DiffRenderer {
             .active_context_menu_invoker
             .as_ref()
             .is_some_and(|id| id.as_ref() == "diff_editor_menu");
-        let diff_search_overlay = self.render_diff_search_overlay(theme, ui_scale_percent, cx);
-        let diff_bar = self.diff_bar(repo_id, window, cx);
+        let diff_search_overlay = (!section)
+            .then(|| self.render_diff_search_overlay(theme, ui_scale_percent, cx))
+            .flatten();
+        let diff_bar = (!section)
+            .then(|| self.diff_bar(repo_id, window, cx))
+            .flatten();
 
         div()
             .relative()
             .flex()
             .flex_col()
-            .flex_1()
             .w_full()
-            .h_full()
-            .min_h(px(0.0))
+            .when(!section, |d| d.flex_1().h_full().min_h(px(0.0)))
             .bg(crate::theme::content_header_bg(theme))
             .when(diff_editor_menu_active, |d| {
                 d.bg(theme.colors.interaction.pressed_background)
@@ -2733,37 +2740,37 @@ impl DiffRenderer {
                     cx.notify();
                 }
             }))
-            .child(
-                header
-                    .h(components::content_header_height(
-                        ui_scale::UiScale::from_percent(ui_scale_percent)
-                            .with_appearance(theme.metrics),
-                    ))
-                    .px_2()
-                    .bg(if historical_browse {
-                        crate::theme::historical_header_bg(
-                            theme,
-                            crate::theme::content_header_bg(theme),
-                        )
-                    } else {
-                        crate::theme::content_header_bg(theme)
-                    })
-                    .when(self.store.policy.header_divider, |header| {
-                        header
-                            .border_b_1()
-                            .border_color(theme.colors.stroke.default)
-                    }),
-            )
+            .when(!section, |d| {
+                d.child(
+                    header
+                        .h(components::content_header_height(
+                            ui_scale::UiScale::from_percent(ui_scale_percent)
+                                .with_appearance(theme.metrics),
+                        ))
+                        .px_2()
+                        .bg(if historical_browse {
+                            crate::theme::historical_header_bg(
+                                theme,
+                                crate::theme::content_header_bg(theme),
+                            )
+                        } else {
+                            crate::theme::content_header_bg(theme)
+                        })
+                        .when(self.store.policy.header_divider, |header| {
+                            header
+                                .border_b_1()
+                                .border_color(theme.colors.stroke.default)
+                        }),
+                )
+            })
             .when_some(disk_notice, |d, strip| d.child(strip))
             .when_some(engine_notice, |d, strip| d.child(strip))
             .child(
                 div()
                     .id("diff_body_container")
                     .debug_selector(|| "diff_body_container".to_string())
-                    .flex_1()
-                    .min_h(px(0.0))
                     .w_full()
-                    .h_full()
+                    .when(!section, |d| d.flex_1().min_h(px(0.0)).h_full())
                     .child(body),
             )
             .when_some(diff_bar, |d, bar| d.child(bar))

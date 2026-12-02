@@ -16,14 +16,35 @@ pub(in crate::view) enum RevealColumns {
     Both,
 }
 
+/// A vertical move a stream section leaves to the stream that scrolls it.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::view) enum StreamScrollRequest {
+    Reveal {
+        row: usize,
+        strategy: gpui::ScrollStrategy,
+    },
+    Page {
+        up: bool,
+    },
+}
+
 impl DiffRenderer {
+    /// The move this section asked its stream for since the stream last took one.
+    pub(in crate::view) fn take_stream_scroll_request(&mut self) -> Option<StreamScrollRequest> {
+        self.stream_scroll_request.take()
+    }
+
     /// Scrolls list row `row` into view.
     pub(in crate::view) fn reveal_diff_list_row(
-        &self,
+        &mut self,
         row: usize,
         strategy: gpui::ScrollStrategy,
         columns: RevealColumns,
     ) {
+        if self.is_stream_section() {
+            self.stream_scroll_request = Some(StreamScrollRequest::Reveal { row, strategy });
+            return;
+        }
         self.diff_scroll.scroll_to_item_strict(row, strategy);
         if columns == RevealColumns::Both && self.diff_view == DiffViewMode::Split {
             self.diff_split_right_scroll
@@ -36,15 +57,23 @@ impl DiffRenderer {
         self.diff_scroll.0.borrow().base_handle.offset()
     }
 
-    /// Puts both columns at `offset`.
+    /// Puts both columns at `offset`. A stream section keeps no offset of its
+    /// own: the stream anchors its position.
     pub(in crate::view) fn restore_diff_list_offset(&self, offset: Point<Pixels>) {
+        if self.is_stream_section() {
+            return;
+        }
         for handle in [&self.diff_scroll, &self.diff_split_right_scroll] {
             handle.0.borrow().base_handle.set_offset(offset);
         }
     }
 
     /// Moves both columns a page up or down; each keeps its sideways offset.
-    pub(in crate::view) fn page_diff_list(&self, up: bool) {
+    pub(in crate::view) fn page_diff_list(&mut self, up: bool) {
+        if self.is_stream_section() {
+            self.stream_scroll_request = Some(StreamScrollRequest::Page { up });
+            return;
+        }
         let primary = self.diff_scroll.0.borrow().base_handle.clone();
         let y = paged_offset_y(&primary, up);
         for handle in [&self.diff_scroll, &self.diff_split_right_scroll] {

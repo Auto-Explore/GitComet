@@ -1,0 +1,109 @@
+//! The files a diff stream shows, in the order their list draws them.
+
+use crate::view::panels::status_navigation_section;
+use crate::view::{ChangeTrackingView, StatusSection, StatusSectionEntries};
+use gitcomet_core::domain::DiffTarget;
+use gitcomet_state::model::{RepoState, StreamScope};
+use std::path::PathBuf;
+use std::sync::Arc;
+
+/// The list a stream walks: one status section, or a commit's or a
+/// comparison's files.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum StreamList {
+    Status(StatusSection),
+    Files { range: bool },
+}
+
+/// One file of the stream.
+#[derive(Clone, Debug, PartialEq)]
+pub(in crate::view) struct StreamEntry {
+    pub key: PathBuf,
+    pub target: DiffTarget,
+}
+
+/// The list `selected` sits in within `scope`: its status section as the
+/// change-tracking `view` splits them, or the scope's file list.
+pub(in crate::view) fn stream_list(
+    repo: &RepoState,
+    scope: &StreamScope,
+    selected: &DiffTarget,
+    view: ChangeTrackingView,
+) -> Option<StreamList> {
+    match scope {
+        StreamScope::Worktree { area } => {
+            let path = selected.file_path()?;
+            status_navigation_section(repo, path, *area, view).map(StreamList::Status)
+        }
+        StreamScope::Commit { .. } => Some(StreamList::Files { range: false }),
+        StreamScope::Range { .. } => Some(StreamList::Files { range: true }),
+    }
+}
+
+/// `list`'s files in `scope`, in `order` (indexes into the list's source
+/// entries as the details pane draws them), or in source order without one.
+pub(in crate::view) fn stream_entries(
+    repo: &RepoState,
+    scope: &StreamScope,
+    list: StreamList,
+    order: Option<Arc<[usize]>>,
+) -> Vec<StreamEntry> {
+    match (scope, list) {
+        (StreamScope::Worktree { area }, StreamList::Status(section)) => {
+            let entries = match order {
+                Some(order) => StatusSectionEntries::from_repo_with_order(repo, section, order),
+                None => StatusSectionEntries::from_repo(repo, section),
+            };
+            entries
+                .map(|entries| {
+                    entries
+                        .iter()
+                        .map(|entry| StreamEntry {
+                            key: entry.path.clone(),
+                            target: DiffTarget::working_tree(entry.path.clone(), *area),
+                        })
+                        .collect()
+                })
+                .unwrap_or_default()
+        }
+        (StreamScope::Commit { commit_id }, StreamList::Files { .. }) => {
+            let probe = DiffTarget::commit(commit_id.clone(), PathBuf::new());
+            listed_in_order(repo, &probe, order, |change| {
+                DiffTarget::commit_change(commit_id.clone(), change)
+            })
+        }
+        (StreamScope::Range { from, to }, StreamList::Files { .. }) => {
+            let probe = DiffTarget::commit_range(from.clone(), to.clone(), None);
+            listed_in_order(repo, &probe, order, |change| {
+                DiffTarget::commit_range(from.clone(), to.clone(), None).for_change(change)
+            })
+        }
+        _ => Vec::new(),
+    }
+}
+
+fn listed_in_order(
+    repo: &RepoState,
+    probe: &DiffTarget,
+    order: Option<Arc<[usize]>>,
+    target: impl Fn(&gitcomet_core::domain::CommitFileChange) -> DiffTarget,
+) -> Vec<StreamEntry> {
+    let Some(files) = repo.history_state.listed_files(probe) else {
+        return Vec::new();
+    };
+    let entry = |change: &gitcomet_core::domain::CommitFileChange| StreamEntry {
+        key: change.path.clone(),
+        target: target(change),
+    };
+    match order {
+        Some(order) => order
+            .iter()
+            .filter_map(|ix| files.get(*ix))
+            .map(entry)
+            .collect(),
+        None => files.iter().map(entry).collect(),
+    }
+}
+
+#[cfg(test)]
+mod tests;
