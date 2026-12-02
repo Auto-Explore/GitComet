@@ -4,6 +4,7 @@ use gitcomet_core::domain::{
     CommitId, DiffArea, DiffTarget, SubmoduleDiffRangeKind, SubmoduleStatus,
 };
 use gitcomet_core::services::{GitBackend, SubmoduleTrustDecision};
+use gitcomet_core::test_support::child_test;
 use gitcomet_core::test_support::git_fixture::{
     FixtureTimer, LinearCommit, append_config, import_linear_history, init_repository,
 };
@@ -130,6 +131,17 @@ fn setup_submodule_test() -> MutexGuard<'static, ()> {
     let guard = submodule_integration_test_lock();
     test_git_env::ensure_initialized();
     guard
+}
+
+// Trust approvals update the global Git config. Give each writing test its
+// own config so Git commands elsewhere in the suite can keep reading theirs.
+fn in_isolated_submodule_config(test_name: &str) -> bool {
+    child_test::in_child(
+        "GITCOMET_SUBMODULE_CONFIG_TEST",
+        module_path!(),
+        test_name,
+        |_| {},
+    )
 }
 
 #[test]
@@ -833,6 +845,9 @@ fn submodule_commit_summary_treats_missing_submodule_history_as_unavailable() {
 #[test]
 fn submodule_add_update_remove_round_trip() {
     let _guard = setup_submodule_test();
+    if !in_isolated_submodule_config("submodule_add_update_remove_round_trip") {
+        return;
+    }
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -969,6 +984,9 @@ fn add_submodule_does_not_restrict_https_or_ssh_transports() {
 #[test]
 fn add_local_submodule_requires_explicit_trust() {
     let _guard = setup_submodule_test();
+    if !in_isolated_submodule_config("add_local_submodule_requires_explicit_trust") {
+        return;
+    }
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -1029,6 +1047,9 @@ fn add_local_submodule_requires_explicit_trust() {
 #[test]
 fn add_submodule_supports_branch_selection() {
     let _guard = setup_submodule_test();
+    if !in_isolated_submodule_config("add_submodule_supports_branch_selection") {
+        return;
+    }
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -1081,6 +1102,9 @@ fn add_submodule_supports_branch_selection() {
 #[test]
 fn add_submodule_supports_multiple_branches_from_same_source() {
     let _guard = setup_submodule_test();
+    if !in_isolated_submodule_config("add_submodule_supports_multiple_branches_from_same_source") {
+        return;
+    }
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -1186,6 +1210,11 @@ fn add_submodule_supports_multiple_branches_from_same_source() {
 #[test]
 fn add_submodule_failed_branch_checkout_cleans_partial_clone_and_metadata() {
     let _guard = setup_submodule_test();
+    if !in_isolated_submodule_config(
+        "add_submodule_failed_branch_checkout_cleans_partial_clone_and_metadata",
+    ) {
+        return;
+    }
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -1258,6 +1287,11 @@ fn add_submodule_failed_branch_checkout_cleans_partial_clone_and_metadata() {
 #[test]
 fn add_submodule_failed_branch_checkout_cleans_partial_clone_with_custom_name() {
     let _guard = setup_submodule_test();
+    if !in_isolated_submodule_config(
+        "add_submodule_failed_branch_checkout_cleans_partial_clone_with_custom_name",
+    ) {
+        return;
+    }
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -1319,6 +1353,11 @@ fn add_submodule_failed_branch_checkout_cleans_partial_clone_with_custom_name() 
 #[test]
 fn add_submodule_supports_custom_logical_name_for_local_git_dir_collision() {
     let _guard = setup_submodule_test();
+    if !in_isolated_submodule_config(
+        "add_submodule_supports_custom_logical_name_for_local_git_dir_collision",
+    ) {
+        return;
+    }
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -1387,6 +1426,9 @@ fn add_submodule_supports_custom_logical_name_for_local_git_dir_collision() {
 #[test]
 fn add_submodule_supports_force_for_local_git_dir_collision() {
     let _guard = setup_submodule_test();
+    if !in_isolated_submodule_config("add_submodule_supports_force_for_local_git_dir_collision") {
+        return;
+    }
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
@@ -1479,6 +1521,10 @@ fn remove_submodule_cleans_custom_logical_name_metadata() {
 #[test]
 fn remove_submodule_reads_glob_characters_in_its_path_literally() {
     let _guard = setup_submodule_test();
+    if !in_isolated_submodule_config("remove_submodule_reads_glob_characters_in_its_path_literally")
+    {
+        return;
+    }
     let dir = tempfile::tempdir().expect("create tempdir");
     let root = dir.path();
 
