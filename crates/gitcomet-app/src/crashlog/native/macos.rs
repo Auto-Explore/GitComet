@@ -1,4 +1,5 @@
 use super::NativeFault;
+use gitcomet_core::startup_exit::NativeFaultCode;
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use std::fs::File;
@@ -134,7 +135,7 @@ struct Header {
 }
 
 // Apple's IPS crash format contains a one-line metadata object followed by a
-// separate JSON report. Only local, fixed descriptions leave this function.
+// separate JSON report. Only a fixed `NativeFaultCode` leaves this function.
 fn match_report(
     bytes: &[u8],
     id: &ProcessIdentity,
@@ -187,7 +188,7 @@ fn match_report(
     if termination["namespace"] != "SIGNAL" || termination["byPid"].as_u64()? != u64::from(id.pid) {
         return None;
     }
-    let description = match (
+    let code = match (
         exception["type"].as_str()?,
         exception["signal"].as_str()?,
         termination["code"].as_u64()?,
@@ -197,19 +198,19 @@ fn match_report(
                 && termination["byProc"] == "exc handler"
                 && matches!(exception["rawCodes"].get(0)?.as_u64()?, 1 | 2) =>
         {
-            "macOS recorded an invalid memory access."
+            NativeFaultCode::BadAccess
         }
         ("EXC_CRASH", "SIGABRT", 6)
             if termination["byProc"] == id.executable && self_abort(&r, images) =>
         {
-            "macOS recorded a call to abort() by the process."
+            NativeFaultCode::Abort
         }
         _ => return None,
     };
     Some((
         header.incident_id,
         NativeFault {
-            description: description.to_owned(),
+            code,
             timestamp_unix_ms: capture,
             time_is_event: true,
             faulting_module: None,

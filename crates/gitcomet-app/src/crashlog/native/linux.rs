@@ -1,4 +1,5 @@
 use super::NativeFault;
+use gitcomet_core::startup_exit::NativeFaultCode;
 use serde::{Deserialize, Serialize};
 use smol::io::AsyncReadExt;
 use std::fs::File;
@@ -152,18 +153,18 @@ fn match_record(
         return None;
     }
     // Linux UAPI asm-generic/siginfo.h. Only defined, signal-specific fault codes are evidence.
-    let description = match (
+    let code = match (
         entry.coredump_signal_name.as_str(),
         entry.coredump_code.parse::<i32>().ok()?,
     ) {
-        ("SIGSEGV", 1..=10) => "Segmentation fault (SIGSEGV)",
-        ("SIGBUS", 1..=5) => "Bus error (SIGBUS)",
-        ("SIGILL", 1..=8) => "Illegal instruction (SIGILL)",
-        ("SIGFPE", 1..=8) => "Arithmetic exception (SIGFPE)",
+        ("SIGSEGV", 1..=10) => NativeFaultCode::Sigsegv,
+        ("SIGBUS", 1..=5) => NativeFaultCode::Sigbus,
+        ("SIGILL", 1..=8) => NativeFaultCode::Sigill,
+        ("SIGFPE", 1..=8) => NativeFaultCode::Sigfpe,
         _ => return None,
     };
     Some(NativeFault {
-        description: description.to_owned(),
+        code,
         timestamp_unix_ms,
         time_is_event: false,
         faulting_module: None,
@@ -206,7 +207,7 @@ mod tests {
     fn only_fault_specific_codes_from_the_matching_collector_and_process_are_reported() {
         let confirmed = parse(&record()).unwrap();
         assert_eq!(confirmed.timestamp_unix_ms, 1_800_000_000_000);
-        assert!(!confirmed.description.contains("/home"));
+        assert_eq!(confirmed.code, NativeFaultCode::Sigsegv);
         for (field, replacement) in [
             ("MESSAGE_ID", "a different event"),
             ("_SYSTEMD_UNIT", "user@1000.service"),
@@ -235,16 +236,16 @@ mod tests {
 
     #[test]
     fn a_matching_hardware_fault_identifies_the_signal_without_echoing_journal_text() {
-        for (signal, code, description) in [
-            ("SIGILL", "2", "Illegal instruction (SIGILL)"),
-            ("SIGFPE", "1", "Arithmetic exception (SIGFPE)"),
-            ("SIGBUS", "2", "Bus error (SIGBUS)"),
+        for (signal, code, fault) in [
+            ("SIGILL", "2", NativeFaultCode::Sigill),
+            ("SIGFPE", "1", NativeFaultCode::Sigfpe),
+            ("SIGBUS", "2", NativeFaultCode::Sigbus),
         ] {
             let mut entry = record();
             entry["COREDUMP_SIGNAL_NAME"] = json!(signal);
             entry["COREDUMP_CODE"] = json!(code);
             entry["MESSAGE"] = json!("sensitive details of process memory");
-            assert_eq!(parse(&entry).unwrap().description, description);
+            assert_eq!(parse(&entry).unwrap().code, fault);
         }
     }
 }

@@ -2566,6 +2566,7 @@ dependencies = [
  "regex",
  "rustc-hash 2.1.3",
  "rustix",
+ "serde",
  "serde_json",
  "sha2",
  "smallvec",

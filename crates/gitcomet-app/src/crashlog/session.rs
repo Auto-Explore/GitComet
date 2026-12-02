@@ -2,7 +2,7 @@ use super::native;
 use gitcomet_core::environment::EnvironmentSnapshot;
 use gitcomet_core::fs_utils::{lock_private_file, write_private_file};
 use gitcomet_core::startup_exit::{
-    PanicCaptureId, SessionToken, current_session_token, lock_snapshot,
+    NativeFaultCode, PanicCaptureId, SessionToken, current_session_token, lock_snapshot,
 };
 use serde::{Deserialize, Serialize};
 use std::fs::{File, OpenOptions, TryLockError};
@@ -56,6 +56,9 @@ pub(super) enum CrashCause {
     },
     NativeFault {
         description: String,
+        /// Absent from a marker written before fault codes were recorded.
+        #[serde(default, skip_serializing_if = "Option::is_none")]
+        code: Option<NativeFaultCode>,
         time_is_event: bool,
         #[serde(skip_serializing_if = "Option::is_none")]
         faulting_module: Option<native::FaultingModule>,
@@ -240,7 +243,8 @@ pub(super) fn recover(
             record.state = SessionState::Confirmed(Box::new(ConfirmedCrash {
                 timestamp_unix_ms: fault.timestamp_unix_ms,
                 cause: CrashCause::NativeFault {
-                    description: fault.description,
+                    description: fault.code.description().into(),
+                    code: Some(fault.code),
                     time_is_event: fault.time_is_event,
                     faulting_module: fault.faulting_module,
                 },
