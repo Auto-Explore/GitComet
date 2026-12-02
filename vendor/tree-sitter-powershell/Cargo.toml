@@ -1,6 +1,20 @@
-# Vendored from the `tree-sitter-powershell 0.26.4` crates.io release
-# (https://github.com/airbus-cert/tree-sitter-powershell, MIT -- see LICENSE), to
+# Vendored from https://github.com/airbus-cert/tree-sitter-powershell at the
+# v0.26.6 tag, 65ea6919e816a7ac142acec7ee72757f89db8439 (MIT -- see LICENSE), to
 # regenerate `src/parser.c` with a larger small-state threshold.
+#
+# Updated in the 2026-12-02 upstream sweep from the 0.26.4 crates.io release:
+# b03e6b0 parses native-command arguments -- a bare `--` or `-`, `--opt=value`,
+# `-A5`, comma lists and a trailing `&` (a new `background_operator` node), as in
+# `git log -- path` -- with scanner support. Node names are otherwise unchanged,
+# and the highlights query is unchanged upstream. On the PowerShell repository
+# (558 .ps1/.psm1/.psd1 files with the fixtures), failing files go 186 -> 149,
+# bytes under ERROR 821,679 -> 262,324, none newly failing. Upstream's corpus
+# passes (165 parses).
+#
+# Generated with tree-sitter-cli 0.26.13, the CLI in upstream's lockfile, which
+# rebuilds upstream's parser.c byte for byte at the default threshold.
+# STATE_COUNT 2192 / SYMBOL_COUNT 423; grammar.json and node-types.json are
+# byte-identical; LARGE_STATE_COUNT 510 -> 83 (0.60 -> 0.35 MiB of tables).
 #
 # `tree-sitter generate` decides per parse state whether to emit a dense row in
 # `ts_parse_table` (SYMBOL_COUNT * 2 bytes, O(1) lookup) or a compact entry in
@@ -8,14 +22,13 @@
 # `threshold = min(64, symbol_count / 2)`. That 64 is only the break-even for a
 # grammar with <= 128 symbols; every large grammar has far more, so thousands of
 # states get a dense row costing several times the compact form. Regenerating
-# with `TS_SMALL_STATE_THRESHOLD=128` saves 0.24 MiB here.
+# with `TS_SMALL_STATE_THRESHOLD=128` saves 0.25 MiB here.
 #
 # It is a representation change only -- the automaton, and so every parse tree, is
 # byte-identical. `vendor/README.md` has the procedure and the proof.
 #
-# Generated with tree-sitter-cli 0.26.13 at ABI 15, the ABI upstream ships,
-# and the `tree_sitter/` headers come from vendor/tree-sitter-headers -- see the
-# README there.
+# ABI 15, the ABI upstream ships, and the `tree_sitter/` headers come from
+# vendor/tree-sitter-headers -- see the README there.
 #
 # `queries/` is vendored because GitComet reads this grammar's upstream query
 # consts rather than authoring its own; dropping the directory would compile them
@@ -24,7 +37,7 @@
 [package]
 name = "tree-sitter-powershell"
 description = "A Powershell grammar for tree-sitter"
-version = "0.26.4"
+version = "0.26.6"
 repository = "https://github.com/airbus-cert/tree-sitter-powershell"
 edition = "2021"
 license = "MIT"

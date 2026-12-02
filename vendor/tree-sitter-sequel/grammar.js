@@ -27,13 +27,20 @@ export default grammar({
     [$.field, $._qualified_field],
     [$._column, $._qualified_field],
     [$.object_reference],
+    [$.object_reference, $.function_argument],
     [$.between_expression, $.binary_expression],
+    [$._subquery_body, $._select_statement],
+    [$.subquery, $._subquery_body],
     [$.time],
     [$.timestamp],
+    [$.all_fields],
+    [$.values],
   ],
 
   precedences: $ => [
     [
+      'subscript',
+      'unary_sign',
       'binary_is',
       'unary_not',
       'binary_exp',
@@ -49,6 +56,7 @@ export default grammar({
       'clause_connective',
       'clause_disjunctive',
     ],
+    [$._qualified_field, 'subscript'],
   ],
 
   word: $ => $._identifier,

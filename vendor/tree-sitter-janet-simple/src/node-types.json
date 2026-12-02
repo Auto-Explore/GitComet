@@ -1,5 +1,10 @@
 [
   {
+    "type": "bool_lit",
+    "named": true,
+    "fields": {}
+  },
+  {
     "type": "kwd_lit",
     "named": true,
     "fields": {}
@@ -467,6 +472,7 @@
   {
     "type": "source",
     "named": true,
+    "root": true,
     "fields": {},
     "children": {
       "multiple": true,
@@ -1142,16 +1148,17 @@
     "named": false
   },
   {
-    "type": "bool_lit",
-    "named": true
-  },
-  {
     "type": "buf_lit",
     "named": true
   },
   {
     "type": "comment",
-    "named": true
+    "named": true,
+    "extra": true
+  },
+  {
+    "type": "false",
+    "named": false
   },
   {
     "type": "long_buf_lit",
@@ -1172,6 +1179,10 @@
   {
     "type": "sym_lit",
     "named": true
+  },
+  {
+    "type": "true",
+    "named": false
   },
   {
     "type": "{",

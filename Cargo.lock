@@ -8796,7 +8796,7 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-cue"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "tree-sitter-build",
  "tree-sitter-language",
@@ -9206,7 +9206,7 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-php"
-version = "0.25.1"
+version = "0.25.2"
 dependencies = [
  "tree-sitter-build",
  "tree-sitter-language",
@@ -9214,7 +9214,7 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-powershell"
-version = "0.26.4"
+version = "0.26.6"
 dependencies = [
  "tree-sitter-build",
  "tree-sitter-language",
@@ -9340,7 +9340,7 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-sequel"
-version = "0.3.11"
+version = "0.3.13"
 dependencies = [
  "tree-sitter-build",
  "tree-sitter-language",
@@ -9418,7 +9418,7 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-v"
-version = "0.0.4"
+version = "0.0.5"
 dependencies = [
  "tree-sitter-build",
  "tree-sitter-language",

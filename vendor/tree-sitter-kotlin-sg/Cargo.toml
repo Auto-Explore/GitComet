@@ -2,24 +2,40 @@
 # (https://github.com/ast-grep/tree-sitter-kotlin, MIT -- see LICENSE), to
 # regenerate `src/parser.c` with a larger small-state threshold.
 #
-# `grammar.js` and `src/scanner.c` are now from ast-grep's *parent*,
-# https://github.com/fwcd/tree-sitter-kotlin, at 1852ea1 (unreleased). ast-grep's
-# fork is fwcd f66d290 plus a crate-metadata commit, and fixes land in fwcd
-# first -- check there, not in the fork, before the next update. That brought:
+# `grammar.js` and `src/scanner.c` are from ast-grep's *parent*,
+# https://github.com/fwcd/tree-sitter-kotlin, at
+# d6af96d2e23ef0a8ff5ab512864378cf08fba311 (unreleased). ast-grep's fork is fwcd
+# f66d290 plus a crate-metadata commit, and fixes land in fwcd first -- check
+# there, not in the fork, before the next update.
 #
-#   * 24e8fcb: a NUL byte inside a comment or string was never consumed, so
-#     every later `/` rescanned up to it -- quadratic, 18 s on a 64 KB file.
-#   * 6cf02d4, 1852ea1: `public abstract class B {}` parsed as an infix
-#     expression, so the query coloured its keywords as variables.
+# The 2026-12-02 sweep moved from fwcd 1852ea1 (+ scanner c8f0180, 57091f6) to
+# d6af96d: 29 grammar and scanner commits, all but four of them fixes for
+# compiler-valid Kotlin (the four shrink or tidy the grammar). Among them:
+# context parameters and receivers, explicit backing fields, guards on `else`
+# and several `when` conditions, untyped and `val`/`var` parameters, type
+# parameters and primary constructors on objects, next-line primary
+# constructors, numeric literals as Kotlin's lexer reads them, an annotation
+# kept with the statement it annotates (a new `annotated_expression`),
+# statement boundaries before `(`, `[`, `::` and soft-keyword calls, `catch`/
+# `finally` calls versus try clauses, `where` as an identifier, nested and NUL
+# block comments, and a bare CR ending a line comment. 34 hidden rules are
+# inlined, so the automaton grew only from 10180 to 11447 states. No node is
+# removed or renamed, and queries/ is unchanged in fwcd.
 #
-# The scanner also carries fwcd's c8f0180 and 57091f6 (2026-11-20 sweep),
-# scanner-only and needing no regeneration: the 513th open string start
-# called abort() and killed the host process, and a `$` run past 255 (or
-# 65535 inside a string) saturated or wrapped and changed which `$` starts an
-# interpolation. No input can reach an abort() any more. fwcd's later grammar
-# changes wait for a regeneration.
+# Earlier fwcd fixes remain: 24e8fcb (a NUL in a comment or string made every
+# later `/` rescan to it, 18 s on a 64 KB file), 6cf02d4/1852ea1 (`public
+# abstract class B {}` parsed as an infix expression), c8f0180 (the 513th open
+# string start called abort()) and 57091f6 (an over-long `$` run moved the
+# interpolation trigger).
 #
-# fwcd's own `parser.c` has the same STATE_COUNT (10180) and SYMBOL_COUNT (374).
+# fwcd generates with tree-sitter-cli 0.24.7. This is 0.27.2 at ABI 14, the ABI
+# fwcd ships: STATE_COUNT 11447 and SYMBOL_COUNT 377 match fwcd's parser.c, and
+# its node-types.json differs only by the newer CLI marking the two comment
+# nodes `extra`. Parsing kotlinx.coroutines (1,085 files with the fixtures) with
+# fwcd's own parser.c and with this one gives identical trees in every file.
+# Against the previous vendored parser, failing files go 16 -> 0, and fwcd's
+# corpus passes (1,462 parses). LARGE_STATE_COUNT is 1468; the tables are 3.00
+# MiB, against 5.65 MiB in fwcd's build.
 #
 # `tree-sitter generate` decides per parse state whether to emit a dense row in
 # `ts_parse_table` (SYMBOL_COUNT * 2 bytes, O(1) lookup) or a compact entry in
@@ -27,13 +43,12 @@
 # `threshold = min(64, symbol_count / 2)`. That 64 is only the break-even for a
 # grammar with <= 128 symbols; every large grammar has far more, so thousands of
 # states get a dense row costing several times the compact form. Regenerating
-# with `TS_SMALL_STATE_THRESHOLD=128` saves 2.52 MiB here.
+# with `TS_SMALL_STATE_THRESHOLD=128` saves 2.65 MiB here.
 #
 # It is a representation change only -- the automaton, and so every parse tree, is
 # byte-identical. `vendor/README.md` has the procedure and the proof.
 #
-# Generated with tree-sitter-cli 0.26.13 at ABI 14, the ABI upstream ships,
-# and the `tree_sitter/` headers come from vendor/tree-sitter-headers -- see the
+# The `tree_sitter/` headers come from vendor/tree-sitter-headers -- see the
 # README there.
 #
 # `queries/` is vendored because GitComet reads this grammar's upstream query

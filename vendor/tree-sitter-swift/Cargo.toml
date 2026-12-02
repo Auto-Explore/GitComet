@@ -18,7 +18,7 @@
 # automaton. grammar.json and node-types.json are byte-identical to upstream's.
 # Across swift-collections' Sources and Tests (1fafba020) and the syntax
 # fixtures, files with errors go from 207 to 197 of 716, with none newly
-# failing; 378 trees change. The upstream corpus and highlight suites pass (325
+# failing; 301 trees change. The upstream corpus and highlight suites pass (325
 # parses). Regenerate from src/grammar.json using the patched CLI in
 # vendor/README.md. Shared headers come from vendor/tree-sitter-headers.
 #

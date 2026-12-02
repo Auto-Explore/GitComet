@@ -1,25 +1,31 @@
 # Vendored from https://github.com/tree-sitter/tree-sitter-php at
-# 58d5643086ae60e93a3746cca648363ee97c8761 (0.25.1, MIT -- see LICENSE).
+# c1e13490bd656b8869cd47e6f74997ed46750a08 (0.25.2 plus a scanner prototype
+# fix, MIT -- see LICENSE).
 #
-# Updated in the 2026-10-08 upstream sweep: reset the heredoc stack on
-# deserialize, allow any non-name character after a heredoc/nowdoc closer,
-# leading backslashes on grouped namespace uses, clone with arguments, and
-# cast-type keywords such as OBJECT used as argument constants. The previous
-# upstream fixes for popped heredoc storage and the shared array header remain.
+# Updated in the 2026-12-02 upstream sweep from 0.25.1 (58d5643): keyword
+# identifiers in expressions and constants (cabf8bf), and casts and `clone`
+# taking general operands at PHP's precedence (81ff3f1) -- `(int) $x ** 2` is
+# `(int) ($x ** 2)`, and `(array) match ($x) {...}` no longer errors. The external scanner's create functions are declared `(void)`.
+# Node names are unchanged; queries/ is unchanged upstream.
 #
-# Generated with tree-sitter-cli 0.27.0, ABI 15, TS_SMALL_STATE_THRESHOLD=128.
-# STATE_COUNT/SYMBOL_COUNT match upstream: 3469/433 (php), 3385/428 (php_only).
+# Generated with tree-sitter-cli 0.27.2, ABI 15, TS_SMALL_STATE_THRESHOLD=128.
+# 0.27.2 rebuilds both of upstream's parser.c files byte for byte at the default
+# threshold; 0.27.0, the version in upstream's lockfile, does not (one state
+# fewer). STATE_COUNT/SYMBOL_COUNT 3355/432 (php) and 3276/427 (php_only).
 # grammar.json and node-types.json are byte-identical. Only LARGE_STATE_COUNT
-# changes: 850 -> 214 and 839 -> 213. Regenerate each grammar from its
-# src/grammar.json using the patched CLI in vendor/README.md.
-# Shared headers come from vendor/tree-sitter-headers.
+# changes: 838 -> 331 and 827 -> 287. Regenerate each grammar from its
+# src/grammar.json using the patched CLI in vendor/README.md. Upstream's corpus
+# passes (163 parses). Shared headers come from vendor/tree-sitter-headers.
+#
+# WordPress (2,077 files with the fixtures): failing files 2 -> 1, no other
+# tree changes.
 #
 # queries/ is vendored because GitComet and vendor/difftastic use upstream's
 # highlight query.
 [package]
 name = "tree-sitter-php"
 description = "PHP grammar for tree-sitter"
-version = "0.25.1"
+version = "0.25.2"
 repository = "https://github.com/tree-sitter/tree-sitter-php"
 edition = "2021"
 license = "MIT"
