@@ -1695,6 +1695,7 @@ impl SidebarPaneView {
                     .text_color(theme.colors.foreground.primary)
                     .child(section.title()),
             )
+            .child(self.render_search_toggle("collapsed_popover_search_toggle", cx))
             .child(self.render_section_locator(section, cx))
             .when_some(section_menu.clone(), |header, (invoker, kind)| {
                 header.child(

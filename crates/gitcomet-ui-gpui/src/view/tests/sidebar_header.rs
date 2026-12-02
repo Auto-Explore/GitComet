@@ -21,7 +21,15 @@ fn all_sidebar_tabs_share_one_track_and_keep_the_active_label(cx: &mut gpui::Tes
     });
     test_support::redraw(cx);
     let track = cx.debug_bounds("sidebar_view_toggle").unwrap();
-    let tools = cx.debug_bounds("sidebar_locate_active_branch").unwrap();
+    // The search icon leads the tools.
+    let tools = cx.debug_bounds("sidebar_search_toggle").unwrap();
+    assert!(
+        tools.right()
+            <= cx
+                .debug_bounds("sidebar_locate_active_branch")
+                .unwrap()
+                .left()
+    );
     for selector in [
         "sidebar_tab_branches",
         "sidebar_tab_files",
@@ -46,6 +54,7 @@ fn all_sidebar_tabs_share_one_track_and_keep_the_active_label(cx: &mut gpui::Tes
     assert!(shows(cx, "panels_extra_history"));
     assert!(shows(cx, "sidebar_tab_extension_1_label"));
     assert!(!shows(cx, "sidebar_locate_active_branch"));
+    assert!(!shows(cx, "sidebar_search_toggle"));
     let expanded = cx.update(|_, app| view.read(app).sidebar_width);
     let label = cx.debug_bounds("sidebar_tab_extension_1_label").unwrap();
     let tab = cx.debug_bounds("sidebar_tab_extension_1").unwrap();
@@ -61,10 +70,9 @@ fn all_sidebar_tabs_share_one_track_and_keep_the_active_label(cx: &mut gpui::Tes
     });
     sync_view_snapshot(cx, &view);
     assert!(
-        !shows(cx, "sidebar_search_toggle"),
-        "search opens with Cmd/Ctrl-F"
+        cx.debug_bounds("sidebar_search_toggle").unwrap().right()
+            <= cx.debug_bounds("sidebar_explorer_settings").unwrap().left()
     );
-    assert!(shows(cx, "sidebar_explorer_settings"));
     assert!(shows(cx, "sidebar_locate_open_file"));
     assert!(cx.update(|_, app| view.read(app).sidebar_width) >= expanded);
     click(cx, "sidebar_tab_extension_0");

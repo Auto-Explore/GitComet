@@ -1474,20 +1474,37 @@ impl DiffRenderer {
         )
     }
 
+    /// Whether Cmd/Ctrl-F opens the diff search: a diff is shown and this
+    /// window's policy allows searching it.
+    fn diff_search_available(&self) -> bool {
+        self.rendered_diff_target().is_some() && self.store.policy.search
+    }
+
     pub(in crate::view) fn open_search_for_active_view(
         &mut self,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let diff_visible = self.rendered_diff_target().is_some();
-        if diff_visible {
-            if !self.store.policy.search {
-                return false;
-            }
-            self.activate_diff_search(window, cx);
-            return true;
+        if !self.diff_search_available() {
+            return false;
         }
-        false
+        self.activate_diff_search(window, cx);
+        true
+    }
+
+    /// The header's search icon: open the search as Cmd/Ctrl-F does, or close
+    /// it as its ✕ does.
+    fn toggle_diff_search(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        if self.diff_search_active {
+            self.close_diff_search(window, cx);
+        } else {
+            self.open_search_for_active_view(window, cx);
+        }
+    }
+
+    fn close_diff_search(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        self.deactivate_diff_search(window, cx);
+        cx.notify();
     }
 
     fn render_diff_search_overlay(
@@ -1564,10 +1581,7 @@ impl DiffRenderer {
                 cx.notify();
             },
         )
-        .on_close(|this, window, cx| {
-            this.deactivate_diff_search(window, cx);
-            cx.notify();
-        })
+        .on_close(|this, window, cx| this.close_diff_search(window, cx))
         .render(theme, ui_scale, cx)
         .with_animation(
             "diff_search_overlay_mount",
@@ -1941,7 +1955,7 @@ impl DiffRenderer {
                         ))
                         .child(self.diff_annotate_toggle_button(theme, view_toggle_selected_bg, cx))
                     })
-                    // Keep the view mode beside the action menu so it remains
+                    // Keep the view mode near the action menu so it stays
                     // reachable when the header clips its leading controls.
                     .child(view_toggle);
             }
@@ -2002,6 +2016,20 @@ impl DiffRenderer {
                     this.restore_diff_panel_focus_after_toolbar_action(window, cx);
                 })
                 .debug_selector(|| "markdown_preview_load_all_remote_images".to_string()),
+            );
+        }
+
+        if self.diff_search_available() {
+            let open = self.diff_search_active;
+            let (tooltip, keys) = components::quick_search_toggle_tooltip("Search diff", open);
+            controls = controls.child(
+                components::quick_search_toggle("diff_search_toggle", open, scaled_px(14.0), theme)
+                    .style(components::ButtonStyle::Transparent)
+                    .on_click(theme, cx, |this, _e, window, cx| {
+                        this.toggle_diff_search(window, cx)
+                    })
+                    .debug_selector(|| "diff_search_toggle".to_string())
+                    .gitcomet_tooltip_keyed(theme, tooltip, keys),
             );
         }
 

@@ -1326,15 +1326,18 @@ fn collapsed_branch_popover_search_keeps_its_section_scope(cx: &mut gpui::TestAp
 
     assert!(
         cx.debug_bounds("sidebar_branches_search").is_none(),
-        "the popover filter must stay hidden until Cmd/Ctrl-F opens it"
-    );
-    assert!(
-        cx.debug_bounds("collapsed_popover_filter_toggle").is_none(),
-        "the popover header has no search button"
+        "the popover filter must stay hidden until Cmd/Ctrl-F or its search icon opens it"
     );
     let header_menu = cx
         .debug_bounds("collapsed_popover_section_menu")
         .expect("expected a section menu button in the branch popover header");
+    let search_icon = cx
+        .debug_bounds("collapsed_popover_search_toggle")
+        .expect("expected a search icon in the branch popover header");
+    assert!(
+        search_icon.right() <= header_menu.left(),
+        "the search icon leads the header's icons"
+    );
 
     // A press anywhere in the popover moves focus into the sidebar, so
     // Cmd/Ctrl-F opens its search.

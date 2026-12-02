@@ -187,13 +187,13 @@ fn status_action_labels_stay_full_in_a_wide_panel() {
 /// withholds the full wording while there is visibly room for it, which is
 /// the failure this pins. The number comes from measuring the shipped font
 /// — `Stage (3)`, `Discard (3)` and `Stage all changes` plus their padding,
-/// gaps, the `Unstaged` dropdown title and the layout/sort controls need
-/// ~510px of real ink and box.
+/// gaps, the `Unstaged` dropdown title and the search/layout/sort controls
+/// need ~550px of real ink and box.
 #[test]
 fn status_action_labels_expand_as_soon_as_the_row_really_fits() {
     assert_eq!(
         status_action_labels_for_width(
-            px(515.0),
+            px(555.0),
             "Unstaged".len(),
             true,
             &unstaged_header_with_selection(),
@@ -226,7 +226,7 @@ fn status_action_labels_shrink_once_the_panel_is_narrow() {
 fn status_action_labels_survive_narrower_without_a_selection() {
     // With nothing selected the header carries one button, so the width that
     // forces the three-button header to shrink is still comfortable here.
-    let width = px(340.0);
+    let width = px(380.0);
     assert_eq!(
         status_action_labels_for_width(
             width,

@@ -10,6 +10,7 @@ enum SidebarTabTarget {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SidebarTool {
+    Search,
     ExplorerSettings,
     LocateBranch,
     LocateFile,
@@ -19,8 +20,12 @@ impl SidebarTabTarget {
     /// The tools after the tabs while this tab is selected, in order.
     fn tools(self) -> &'static [SidebarTool] {
         match self {
-            Self::Branches => &[SidebarTool::LocateBranch],
-            Self::Files => &[SidebarTool::ExplorerSettings, SidebarTool::LocateFile],
+            Self::Branches => &[SidebarTool::Search, SidebarTool::LocateBranch],
+            Self::Files => &[
+                SidebarTool::Search,
+                SidebarTool::ExplorerSettings,
+                SidebarTool::LocateFile,
+            ],
             Self::History | Self::Extension(_) => &[],
         }
     }
@@ -160,6 +165,7 @@ impl SidebarPaneView {
         let mut tools_row: Vec<AnyElement> = Vec::new();
         for tool in active.tools() {
             tools_row.push(match tool {
+                SidebarTool::Search => self.render_search_toggle("sidebar_search_toggle", cx),
                 SidebarTool::ExplorerSettings => {
                     let explorer_settings = explorer_settings.clone();
                     components::Button::new("sidebar_explorer_settings", "")
