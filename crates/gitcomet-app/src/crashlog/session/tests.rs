@@ -2,7 +2,7 @@ use super::{ConfirmedCrash, CrashCause, SessionRecord, SessionState, marker_path
 use crate::crashlog::native::FaultingModule;
 use gitcomet_core::environment::EnvironmentSnapshot;
 use gitcomet_core::fs_utils::write_private_file;
-use gitcomet_core::startup_exit::{SessionToken, StartupExitReason};
+use gitcomet_core::startup_exit::{NativeFaultCode, SessionToken, StartupExitReason};
 
 fn fixture(pid: u32, started_unix_ms: u64) -> SessionRecord {
     SessionRecord {
@@ -34,6 +34,7 @@ fn recovery_keeps_the_newer_crash_after_acknowledging_the_older_one() {
             timestamp_unix_ms: record.started_unix_ms + 2_000,
             cause: CrashCause::NativeFault {
                 description: "Access violation".into(),
+                code: Some(NativeFaultCode::AccessViolation),
                 time_is_event: true,
                 faulting_module,
             },
@@ -65,6 +66,9 @@ fn recovery_keeps_the_newer_crash_after_acknowledging_the_older_one() {
     assert!(!second.issue_url.contains("Faulting%20module"));
     assert!(!second.issue_url.contains("Faulting%20offset"));
     assert!(!second.issue_url.contains("private-renderer.dll"));
+    let fault = second.snapshot.native_fault().expect("a native fault");
+    assert_eq!(fault.code, NativeFaultCode::AccessViolation);
+    assert!(fault.module.is_none(), "a path never reaches the module");
     second.snapshot.acknowledge().unwrap();
     assert!(find_next().is_none());
 }
@@ -93,7 +97,7 @@ fn recovery_prefills_fault_details_from_an_os_record_and_keeps_them_on_relaunch(
     .unwrap();
     let report = recover(dir.path(), |_, _| {
         Some(NativeFault {
-            description: "Access violation".into(),
+            code: NativeFaultCode::AccessViolation,
             timestamp_unix_ms: record.started_unix_ms + 2000,
             time_is_event: true,
             faulting_module: Some(FaultingModule {
@@ -119,10 +123,18 @@ fn recovery_prefills_fault_details_from_an_os_record_and_keeps_them_on_relaunch(
             .issue_url
             .contains("What%20were%20you%20doing%20when%20it%20crashed%3F")
     );
+    let fault = report.snapshot.native_fault().expect("a native fault");
+    assert_eq!(fault.code, NativeFaultCode::AccessViolation);
+    let module = fault.module.as_ref().expect("the faulting module");
+    assert_eq!(
+        (module.name.as_str(), module.offset),
+        ("renderer.dll", Some(0x53a1))
+    );
     let reloaded = recover(dir.path(), |_, _| panic!("already confirmed"))
         .unwrap()
         .unwrap();
     assert_eq!(report.issue_url, reloaded.issue_url);
+    assert_eq!(reloaded.snapshot.native_fault(), Some(fault));
 }
 
 #[test]
@@ -154,6 +166,41 @@ fn recovery_checks_an_unfinished_dead_session_once_and_leaves_live_sessions_alon
 }
 
 #[test]
+fn a_native_fault_recorded_before_fault_codes_is_still_offered() {
+    let dir = tempfile::tempdir().unwrap();
+    let mut record = fixture(101, 1_700_000_000_000);
+    record.state = SessionState::Confirmed(Box::new(ConfirmedCrash {
+        timestamp_unix_ms: 1_700_000_002_000,
+        cause: CrashCause::NativeFault {
+            description: "Access violation (0xC0000005)".into(),
+            code: Some(NativeFaultCode::AccessViolation),
+            time_is_event: true,
+            faulting_module: None,
+        },
+        environment: None,
+        operation: None,
+    }));
+    let mut written: serde_json::Value = serde_json::from_slice(&record.encode().unwrap()).unwrap();
+    let cause = written
+        .pointer_mut("/state/cause")
+        .and_then(serde_json::Value::as_object_mut)
+        .expect("the confirmed cause");
+    assert!(cause.remove("code").is_some(), "{cause:?}");
+    write_private_file(
+        &marker_path(dir.path(), record.pid, record.token),
+        &serde_json::to_vec(&written).unwrap(),
+    )
+    .unwrap();
+
+    let report = recover(dir.path(), |_, _| panic!("already confirmed"))
+        .unwrap()
+        .unwrap();
+    assert_eq!(report.snapshot.reason(), StartupExitReason::NativeFault);
+    assert!(report.summary.contains("Access violation (0xC0000005)"));
+    assert_eq!(report.snapshot.native_fault(), None);
+}
+
+#[test]
 fn a_failed_manual_diagnostic_does_not_hide_a_confirmed_crash() {
     let dir = tempfile::tempdir().unwrap();
     std::fs::create_dir(dir.path().join("latest-session.log")).unwrap();
@@ -163,6 +210,7 @@ fn a_failed_manual_diagnostic_does_not_hide_a_confirmed_crash() {
         timestamp_unix_ms: 1_700_000_002_000,
         cause: CrashCause::NativeFault {
             description: "Access violation".into(),
+            code: Some(NativeFaultCode::AccessViolation),
             time_is_event: false,
             faulting_module: None,
         },

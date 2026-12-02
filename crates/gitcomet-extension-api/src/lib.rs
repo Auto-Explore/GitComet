@@ -29,7 +29,9 @@ pub use files::*;
 pub mod sidebar;
 pub use sidebar::*;
 pub mod host;
-pub use gitcomet_core::startup_exit::{StartupExitReason, StartupExitReport};
+pub use gitcomet_core::startup_exit::{
+    FaultingModule, NativeFault, NativeFaultCode, StartupExitReason, StartupExitReport,
+};
 pub mod id;
 pub mod lifecycle;
 pub mod markdown;

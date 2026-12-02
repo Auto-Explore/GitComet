@@ -9,19 +9,41 @@ pub use uuid::Uuid as SessionToken;
 pub type PanicCaptureId = uuid::Uuid;
 pub use gitcomet_base::platform::dirs::current_session_token;
 
-type PrivateCapture = dyn Fn(SessionToken, PanicCaptureId) + Send + Sync;
+type PrivateCapture = dyn Fn(PanicCapture) + Send + Sync;
 static PRIVATE_CAPTURE: OnceLock<Box<PrivateCapture>> = OnceLock::new();
 
-pub fn set_private_panic_capture(
-    capture: impl Fn(SessionToken, PanicCaptureId) + Send + Sync + 'static,
-) {
+/// Which call a private panic capture receives.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum PanicCapture {
+    /// From the panic hook, while the panicking stack is still live.
+    Observed {
+        session: SessionToken,
+        id: PanicCaptureId,
+    },
+    /// A panic ended the session; `id` is the one its report keeps.
+    /// `last_observed` is the newest panic the hook observed on the
+    /// confirming thread that no confirmation took yet: usually this panic.
+    /// Unlike the issue report's last observed panic, which is the session's
+    /// from any thread, it is this thread's alone, so a panic re-raised from
+    /// another thread's `join` by `resume_unwind` is confirmed with `None`,
+    /// or with an earlier panic this thread recovered from.
+    Confirmed {
+        session: SessionToken,
+        id: PanicCaptureId,
+        last_observed: Option<PanicCaptureId>,
+    },
+}
+
+/// A product's own crash capture, in place of the issue details written
+/// locally.
+pub fn set_private_panic_capture(capture: impl Fn(PanicCapture) + Send + Sync + 'static) {
     let _ = PRIVATE_CAPTURE.set(Box::new(capture));
 }
 
 #[doc(hidden)]
-pub fn capture_private_panic(session: SessionToken, id: PanicCaptureId) -> bool {
-    if let Some(capture) = PRIVATE_CAPTURE.get() {
-        capture(session, id);
+pub fn capture_private_panic(capture: PanicCapture) -> bool {
+    if let Some(private) = PRIVATE_CAPTURE.get() {
+        private(capture);
         return true;
     }
     false
@@ -54,6 +76,91 @@ impl StartupExitReason {
     }
 }
 
+/// A fatal fault the operating system recorded, as one of the signals and
+/// exceptions crash recovery recognises.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash, serde::Deserialize, serde::Serialize)]
+#[serde(rename_all = "snake_case")]
+#[non_exhaustive]
+pub enum NativeFaultCode {
+    /// Linux: `SIGSEGV` with a fault-specific code.
+    Sigsegv,
+    /// Linux: `SIGBUS` with a fault-specific code.
+    Sigbus,
+    /// Linux: `SIGILL` with a fault-specific code.
+    Sigill,
+    /// Linux: `SIGFPE` with a fault-specific code.
+    Sigfpe,
+    /// macOS: an invalid memory access (`EXC_BAD_ACCESS`).
+    BadAccess,
+    /// macOS: the process called `abort()` (`EXC_CRASH`, `SIGABRT`).
+    Abort,
+    /// Windows: `0xC0000005`.
+    AccessViolation,
+    /// Windows: `0xC0000006`.
+    InPageError,
+    /// Windows: `0xC000001D`.
+    IllegalInstruction,
+    /// Windows: `0xC0000094`.
+    IntegerDivideByZero,
+    /// Windows: `0xC00000FD`.
+    StackOverflow,
+    /// Windows: `0xC0000374`.
+    HeapCorruption,
+    /// Windows: `0xC0000409`.
+    FastFail,
+}
+
+impl NativeFaultCode {
+    pub fn description(self) -> &'static str {
+        match self {
+            Self::Sigsegv => "Segmentation fault (SIGSEGV)",
+            Self::Sigbus => "Bus error (SIGBUS)",
+            Self::Sigill => "Illegal instruction (SIGILL)",
+            Self::Sigfpe => "Arithmetic exception (SIGFPE)",
+            Self::BadAccess => "macOS recorded an invalid memory access.",
+            Self::Abort => "macOS recorded a call to abort() by the process.",
+            Self::AccessViolation => "Access violation (0xC0000005)",
+            Self::InPageError => "In-page error (0xC0000006)",
+            Self::IllegalInstruction => "Illegal instruction (0xC000001D)",
+            Self::IntegerDivideByZero => "Integer divide by zero (0xC0000094)",
+            Self::StackOverflow => "Stack overflow (0xC00000FD)",
+            Self::HeapCorruption => "Heap corruption (0xC0000374)",
+            Self::FastFail => "Native fast-fail (0xC0000409)",
+        }
+    }
+}
+
+/// What the operating system recorded about the fault that ended a session.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct NativeFault {
+    pub code: NativeFaultCode,
+    /// Where the operating system names it (Windows).
+    pub module: Option<FaultingModule>,
+}
+
+impl NativeFault {
+    #[doc(hidden)]
+    pub fn new(code: NativeFaultCode, module: Option<FaultingModule>) -> Self {
+        Self { code, module }
+    }
+}
+
+/// The module a native fault happened in: a file name, never a path.
+#[derive(Clone, Debug, Eq, PartialEq)]
+#[non_exhaustive]
+pub struct FaultingModule {
+    pub name: String,
+    pub offset: Option<u64>,
+}
+
+impl FaultingModule {
+    #[doc(hidden)]
+    pub fn new(name: String, offset: Option<u64>) -> Self {
+        Self { name, offset }
+    }
+}
+
 /// An opaque acknowledgement for the exact recovery snapshot shown in a window.
 #[derive(Clone)]
 pub struct StartupExitReport(Arc<Snapshot>);
@@ -64,6 +171,7 @@ struct Snapshot {
     reason: StartupExitReason,
     session_token: Option<SessionToken>,
     panic_capture_id: Option<PanicCaptureId>,
+    native_fault: Option<NativeFault>,
     acknowledged: AtomicBool,
 }
 
@@ -82,6 +190,7 @@ impl PartialEq for StartupExitReport {
             && self.reason() == other.reason()
             && self.session_token() == other.session_token()
             && self.panic_capture_id() == other.panic_capture_id()
+            && self.native_fault() == other.native_fault()
     }
 }
 
@@ -111,6 +220,7 @@ impl StartupExitReport {
             reason,
             session_token,
             panic_capture_id: None,
+            native_fault: None,
             acknowledged: AtomicBool::new(false),
         }))
     }
@@ -127,17 +237,39 @@ impl StartupExitReport {
     #[doc(hidden)]
     pub fn with_panic_capture_id(self, id: PanicCaptureId) -> Self {
         Self(Arc::new(Snapshot {
+            panic_capture_id: Some(id),
+            ..self.copied()
+        }))
+    }
+
+    #[doc(hidden)]
+    pub fn with_native_fault(self, fault: NativeFault) -> Self {
+        Self(Arc::new(Snapshot {
+            native_fault: Some(fault),
+            ..self.copied()
+        }))
+    }
+
+    fn copied(&self) -> Snapshot {
+        Snapshot {
             path: self.0.path.clone(),
             digest: self.0.digest,
             reason: self.0.reason,
             session_token: self.0.session_token,
-            panic_capture_id: Some(id),
+            panic_capture_id: self.0.panic_capture_id,
+            native_fault: self.0.native_fault.clone(),
             acknowledged: AtomicBool::new(self.acknowledged()),
-        }))
+        }
     }
 
     pub fn panic_capture_id(&self) -> Option<PanicCaptureId> {
         self.0.panic_capture_id
+    }
+
+    /// What the operating system recorded, for a session a native fault
+    /// ended.
+    pub fn native_fault(&self) -> Option<&NativeFault> {
+        self.0.native_fault.as_ref()
     }
 
     pub fn acknowledged(&self) -> bool {

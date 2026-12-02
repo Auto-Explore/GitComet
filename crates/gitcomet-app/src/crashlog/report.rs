@@ -1,7 +1,9 @@
 use super::StartupCrashReport;
 use super::session::{ConfirmedCrash, CrashCause, SessionRecord};
 use gitcomet_core::identity;
-use gitcomet_core::startup_exit::{StartupExitReason, StartupExitReport};
+use gitcomet_core::startup_exit::{
+    FaultingModule, NativeFault, StartupExitReason, StartupExitReport,
+};
 use std::fmt::Write;
 use std::path::PathBuf;
 
@@ -36,6 +38,20 @@ pub(super) fn build_startup_report(
         StartupExitReport::new_with_session(path.clone(), contents, reason, Some(record.token));
     if let Some(id) = capture_id {
         snapshot = snapshot.with_panic_capture_id(id);
+    }
+    if let CrashCause::NativeFault {
+        code: Some(code),
+        faulting_module,
+        ..
+    } = &crash.cause
+    {
+        snapshot = snapshot.with_native_fault(NativeFault::new(
+            *code,
+            faulting_module.as_ref().and_then(|module| {
+                let name = shareable_module_name(&module.name)?;
+                Some(FaultingModule::new(name.to_owned(), module.offset))
+            }),
+        ));
     }
     let time_is_event = matches!(
         crash.cause,
@@ -114,7 +130,7 @@ fn issue_body(
         } => {
             let _ = writeln!(body, "- Failure kind: Native fault");
             if let Some(module) = faulting_module
-                && let Some(name) = issue_module_name(&module.name)
+                && let Some(name) = shareable_module_name(&module.name)
             {
                 let _ = writeln!(body, "- Faulting module: `{name}`");
                 if let Some(offset) = module.offset {
@@ -126,7 +142,7 @@ fn issue_body(
     body
 }
 
-fn issue_module_name(name: &str) -> Option<&str> {
+fn shareable_module_name(name: &str) -> Option<&str> {
     let name = name.trim();
     if name.is_empty()
         || name.eq_ignore_ascii_case("unknown")

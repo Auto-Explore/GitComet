@@ -1,22 +1,33 @@
 use super::session::{self, CrashCause};
 use gitcomet_core::panic::{Containment, note_contained, payload_message};
 use gitcomet_core::startup_exit::{
-    PanicCaptureId, SessionToken, capture_private_panic, current_session_token,
+    PanicCapture, PanicCaptureId, SessionToken, capture_private_panic, current_session_token,
 };
 use std::any::Any;
 use std::backtrace::Backtrace;
+use std::cell::Cell;
 use std::fmt::Write;
 use std::panic::PanicHookInfo;
 use std::path::{Path, PathBuf};
 
 const MAX_OBSERVATION_BYTES: usize = 4 * 1024;
 
+thread_local! {
+    /// The id a private capture was given for the newest panic the hook saw
+    /// on this thread, until a confirmation takes it.
+    static OBSERVED: Cell<Option<PanicCaptureId>> = const { Cell::new(None) };
+}
+
 pub(super) fn observe(info: &PanicHookInfo<'_>) {
     let Containment::Report { escaped } = note_contained(info) else {
         return;
     };
     let token = current_session_token();
-    if capture_private_panic(token, PanicCaptureId::new_v4()) || !include_issue_details() {
+    let id = PanicCaptureId::new_v4();
+    let _ = OBSERVED.try_with(|observed| observed.set(Some(id)));
+    if capture_private_panic(PanicCapture::Observed { session: token, id })
+        || !include_issue_details()
+    {
         return;
     }
     if !super::SESSION_ACTIVE.load(std::sync::atomic::Ordering::Acquire) {
@@ -54,7 +65,11 @@ pub(crate) fn confirm(context: &'static str, payload: &(dyn Any + Send)) {
     let event_time = super::unix_time_ms();
     let token = current_session_token();
     let capture_id = PanicCaptureId::new_v4();
-    let private_capture = capture_private_panic(token, capture_id);
+    let private_capture = capture_private_panic(PanicCapture::Confirmed {
+        session: token,
+        id: capture_id,
+        last_observed: OBSERVED.try_with(Cell::take).ok().flatten(),
+    });
     let include_details = !private_capture && include_issue_details();
     let cause = CrashCause::RustPanic {
         capture_id: private_capture.then_some(capture_id),

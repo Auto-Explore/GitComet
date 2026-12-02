@@ -24,11 +24,12 @@ mod platform {
     }
 }
 
+use gitcomet_core::startup_exit::NativeFaultCode;
 pub(super) use platform::{ProcessIdentity, current, find};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct NativeFault {
-    pub(super) description: String,
+    pub(super) code: NativeFaultCode,
     pub(super) timestamp_unix_ms: u64,
     pub(super) time_is_event: bool,
     pub(super) faulting_module: Option<FaultingModule>,
