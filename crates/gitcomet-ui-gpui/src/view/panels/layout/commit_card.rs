@@ -388,8 +388,9 @@ fn commit_ref_groups(repo: &RepoState, commit: &CommitId) -> Vec<RefGroup> {
 
 /// The groups that fit [`MAX_REF_PILLS`] badges, taken in order up to the
 /// first that does not, so a later, smaller group never shows while an
-/// earlier one hides; and how many refs the hidden groups name.
-fn fit_ref_groups(mut groups: Vec<RefGroup>) -> (Vec<RefGroup>, usize) {
+/// earlier one hides; and the groups after them, which the card lists
+/// only when expanded.
+fn fit_ref_groups(mut groups: Vec<RefGroup>) -> (Vec<RefGroup>, Vec<RefGroup>) {
     let mut room = MAX_REF_PILLS;
     let shown = groups
         .iter()
@@ -401,9 +402,13 @@ fn fit_ref_groups(mut groups: Vec<RefGroup>) -> (Vec<RefGroup>, usize) {
             fits
         })
         .count();
-    let hidden_refs = groups[shown..].iter().map(RefGroup::refs).sum();
-    groups.truncate(shown);
-    (groups, hidden_refs)
+    let hidden = groups.split_off(shown);
+    (groups, hidden)
+}
+
+/// How many refs `groups` name, for the "+N" of hidden ones.
+fn ref_count(groups: &[RefGroup]) -> usize {
+    groups.iter().map(RefGroup::refs).sum()
 }
 
 impl DetailsPaneView {
@@ -810,6 +815,67 @@ impl DetailsPaneView {
             .max_w(width.natural)
     }
 
+    /// After the refs that fit: "+N" lists every ref on `commit` and its
+    /// upstream, and "Show less" folds them back. Another commit starts
+    /// folded.
+    fn commit_card_refs_toggle(
+        &self,
+        commit: CommitId,
+        expanded: bool,
+        hidden_refs: usize,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<Div> {
+        let theme = AppTheme::current(cx);
+        let ui_scale = self.ui_scale();
+        let (label, icon, tooltip): (SharedString, _, _) = if expanded {
+            (
+                "Show less".into(),
+                "icons/chevron_up.svg",
+                "Show fewer refs",
+            )
+        } else {
+            (
+                format!("+{hidden_refs}").into(),
+                "icons/chevron_down.svg",
+                "Show every ref on this commit",
+            )
+        };
+        div()
+            .id("commit_card_refs_toggle")
+            .debug_selector(|| "commit_card_refs_toggle".to_string())
+            .flex()
+            .flex_none()
+            .items_center()
+            .gap_1()
+            .px_1()
+            .h(ui_scale.px(CHIP_HEIGHT_PX))
+            .rounded(px(theme.radii.control))
+            .text_size(theme.ui_text(12.0))
+            .text_color(theme.colors.foreground.secondary)
+            .control_interaction(
+                components::InteractionStyle::new(theme),
+                components::InteractionState::default(),
+            )
+            .child(label)
+            .child(svg_icon(
+                icon,
+                theme.colors.foreground.secondary,
+                ui_scale.px(CHIP_CHEVRON_ICON_PX),
+            ))
+            .on_activate(
+                false,
+                components::ControlActivation::Action,
+                cx.listener(move |this, e: &ClickEvent, _window, cx| {
+                    if !e.standard_click() {
+                        return;
+                    }
+                    this.commit_refs_expanded = (!expanded).then(|| commit.clone());
+                    cx.notify();
+                }),
+            )
+            .gitcomet_tooltip(theme, tooltip.into())
+    }
+
     pub(super) fn commit_details_card(
         &mut self,
         details: &CommitDetails,
@@ -908,7 +974,17 @@ impl DetailsPaneView {
             .child(author)
             .child(badges);
 
-        let (groups, hidden) = fit_ref_groups(self.commit_ref_groups(&details.id));
+        let (mut groups, hidden) = fit_ref_groups(self.commit_ref_groups(&details.id));
+        let refs_toggle = if hidden.is_empty() {
+            None
+        } else {
+            let hidden_refs = ref_count(&hidden);
+            let expanded = self.commit_refs_expanded.as_ref() == Some(&details.id);
+            if expanded {
+                groups.extend(hidden);
+            }
+            Some(self.commit_card_refs_toggle(details.id.clone(), expanded, hidden_refs, cx))
+        };
         let lanes = match self.active_repo_index.get(&self.state) {
             Some(repo) => self.branch_lane_colors.get(repo),
             None => Arc::default(),
@@ -962,14 +1038,7 @@ impl DetailsPaneView {
                 cx,
             ));
         }
-        if hidden > 0 {
-            bottom = bottom.child(
-                div()
-                    .text_size(theme.ui_text(12.0))
-                    .text_color(theme.colors.foreground.secondary)
-                    .child(format!("+{hidden}")),
-            );
-        }
+        bottom = bottom.children(refs_toggle);
 
         div()
             .id("commit_details_card")

@@ -205,9 +205,12 @@ fn the_checked_out_branch_leads_followed_by_its_upstream() {
             no_upstream("feature"),
         ]
     );
+    let (shown, hidden) = fit_ref_groups(groups);
+    assert_eq!(shown, vec![paired("main", "main"), no_upstream("alpha")]);
+    assert_eq!(hidden, vec![no_upstream("beta"), no_upstream("feature")]);
     assert_eq!(
-        fit_ref_groups(groups),
-        (vec![paired("main", "main"), no_upstream("alpha")], 2),
+        ref_count(&hidden),
+        2,
         "beta and feature hide, not their No upstream chips"
     );
 }
@@ -297,7 +300,15 @@ fn the_cap_stops_at_the_first_group_that_does_not_fit() {
         RefGroup::Tag("t".into()),
     ]);
     assert_eq!(shown, vec![alone("a"), paired("b", "b")]);
-    assert_eq!(hidden, 4, "c, d, origin/d and t");
+    assert_eq!(
+        hidden,
+        vec![
+            no_upstream("c"),
+            paired("d", "d"),
+            RefGroup::Tag("t".into())
+        ]
+    );
+    assert_eq!(ref_count(&hidden), 4, "c, d, origin/d and t");
 }
 
 /// A gone upstream reads as none, as the action bar's badge reads it: the

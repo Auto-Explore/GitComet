@@ -2770,6 +2770,86 @@ fn commit_card_branch_and_its_upstream_wrap_as_one(cx: &mut gpui::TestAppContext
     );
 }
 
+/// "+N" lists every ref past the cap with what follows it, and "Show less"
+/// folds them back.
+#[gpui::test]
+fn commit_card_plus_n_lists_every_ref_and_folds_back(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = commit_card_chip_fixture(cx);
+    let repo_id = gitcomet_state::model::RepoId(41);
+    let target = gitcomet_core::domain::CommitId(CHIP_COMMIT_SHA.into());
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.details_width = px(700.0);
+            let mut state = (*this.state).clone();
+            let repo = state
+                .repos
+                .iter_mut()
+                .find(|repo| repo.id == repo_id)
+                .expect("fixture repo");
+            repo.branches = Loadable::Ready(Arc::new(
+                ["alpha", "beta", "feature", "main"]
+                    .into_iter()
+                    .map(|name| gitcomet_core::domain::Branch {
+                        name: name.into(),
+                        target: target.clone(),
+                        upstream: (name == "main").then(|| gitcomet_core::domain::Upstream {
+                            remote: "origin".into(),
+                            branch: "main".into(),
+                        }),
+                        divergence: None,
+                        publication: Default::default(),
+                        committed_at: None,
+                    })
+                    .collect(),
+            ));
+            repo.remote_branches =
+                Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
+                    remote: "origin".into(),
+                    name: "main".into(),
+                    target: target.clone(),
+                }]));
+            repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
+                name: "origin".into(),
+                url: None,
+                default_branch: Some("main".into()),
+            }]));
+            push_test_state(this, Arc::new(state), cx);
+        });
+    });
+    draw_and_drain_test_window(cx);
+
+    let past_the_cap = [
+        "commit_card_ref_badge_beta",
+        "commit_card_ref_badge_beta:no-upstream",
+        "commit_card_ref_badge_feature",
+        "commit_card_ref_badge_feature:no-upstream",
+    ];
+    let shown = |cx: &mut gpui::VisualTestContext| {
+        past_the_cap.map(|selector| cx.debug_bounds(selector).is_some())
+    };
+    let toggle = |cx: &mut gpui::VisualTestContext| {
+        let bounds = cx
+            .debug_bounds("commit_card_refs_toggle")
+            .expect("the +N toggle");
+        simulate_counted_click(cx, bounds.center(), 1);
+        draw_and_drain_test_window(cx);
+    };
+
+    assert_eq!(
+        shown(cx),
+        [false; 4],
+        "folded: beta and feature are past the cap"
+    );
+    toggle(cx);
+    assert_eq!(
+        shown(cx),
+        [true; 4],
+        "+2 lists them with their No upstream chips"
+    );
+    toggle(cx);
+    assert_eq!(shown(cx), [false; 4], "Show less folds them back");
+}
+
 /// A local branch with no upstream is followed by a "No upstream" chip whose
 /// chevron opens the action bar's upstream picker for that branch, checked
 /// out or not.
