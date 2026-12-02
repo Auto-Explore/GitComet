@@ -546,6 +546,18 @@ impl GitRepository for TrackingRepo {
         Ok(CommandOutput::empty_success("git remote remove"))
     }
 
+    fn set_upstream_branch_with_output(
+        &self,
+        branch: &str,
+        upstream: &gitcomet_core::domain::Upstream,
+    ) -> Result<CommandOutput> {
+        self.record(format!(
+            "set-upstream:{branch}:{}/{}",
+            upstream.remote, upstream.branch
+        ));
+        Ok(CommandOutput::empty_success("git branch --set-upstream-to"))
+    }
+
     fn push_force_with_output(&self) -> Result<CommandOutput> {
         self.record("force-push".to_string());
         Ok(CommandOutput::empty_success("git push --force-with-lease"))

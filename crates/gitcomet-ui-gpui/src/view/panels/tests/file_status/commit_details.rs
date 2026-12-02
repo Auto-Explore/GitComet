@@ -2679,6 +2679,76 @@ fn commit_card_shows_the_checked_out_branch_with_its_upstream_first(cx: &mut gpu
     );
 }
 
+/// A local branch with no upstream is followed by a "No upstream" chip whose
+/// chevron opens the action bar's upstream picker for that branch, checked
+/// out or not.
+#[gpui::test]
+fn commit_card_no_upstream_chip_opens_the_upstream_picker_for_its_branch(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = commit_card_chip_fixture(cx);
+    let repo_id = gitcomet_state::model::RepoId(41);
+    let target = gitcomet_core::domain::CommitId(CHIP_COMMIT_SHA.into());
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.details_width = px(700.0);
+            let mut state = (*this.state).clone();
+            let repo = state
+                .repos
+                .iter_mut()
+                .find(|repo| repo.id == repo_id)
+                .expect("fixture repo");
+            repo.branches = Loadable::Ready(Arc::new(
+                ["feature", "main"]
+                    .into_iter()
+                    .map(|name| gitcomet_core::domain::Branch {
+                        name: name.into(),
+                        target: target.clone(),
+                        upstream: None,
+                        divergence: None,
+                        publication: Default::default(),
+                        committed_at: None,
+                    })
+                    .collect(),
+            ));
+            repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
+                name: "origin".into(),
+                url: None,
+                default_branch: None,
+            }]));
+            push_test_state(this, Arc::new(state), cx);
+        });
+    });
+    draw_and_drain_test_window(cx);
+
+    let (_, feature_right, feature_top) = branch_badge_bounds(cx, "feature");
+    let (chip_left, _, chip_top) = branch_badge_bounds(cx, "feature:no-upstream");
+    assert!(
+        (feature_top - chip_top).abs() < px(1.0) && chip_left >= feature_right,
+        "the chip follows its branch"
+    );
+    for branch in ["feature", "main"] {
+        let menu: &'static str =
+            Box::leak(format!("commit_card_upstream_menu_{branch}").into_boxed_str());
+        let bounds = cx.debug_bounds(menu).expect(menu);
+        simulate_counted_click(cx, bounds.center(), 1);
+        draw_and_drain_test_window(cx);
+        assert_eq!(
+            cx.update(|_window, app| crate::view::test_support::popover_kind(view.read(app), app)),
+            Some(PopoverKind::UpstreamPicker {
+                repo_id,
+                branch: branch.into(),
+            }),
+            "{menu}"
+        );
+        cx.update(|_window, app| {
+            let host = view.read(app).popover_host.clone();
+            host.update(app, |host, cx| host.close_popover(cx));
+        });
+        draw_and_drain_test_window(cx);
+    }
+}
+
 /// A branch name wider than the card ends in an ellipsis inside the card,
 /// chevron included, and hovering it shows the whole name.
 #[gpui::test]

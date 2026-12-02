@@ -83,6 +83,11 @@ enum RefPillKind {
         index: usize,
         message: String,
     },
+    /// After a local branch with no upstream; its chevron opens the action
+    /// bar's upstream picker for that branch.
+    NoUpstream {
+        branch: String,
+    },
 }
 
 /// A chip's fill, and the colour of its border and the divider before its
@@ -118,6 +123,11 @@ impl RefPillStyle {
             }
             RefPillKind::Tag(_) => ("icons/tag.svg", secondary, None),
             RefPillKind::Stash { .. } => (crate::view::icons::STASH_ICON_PATH, primary, None),
+            RefPillKind::NoUpstream { .. } => (
+                gitcomet_ui_kit::icons::NO_UPSTREAM_ICON_PATH,
+                secondary,
+                None,
+            ),
         };
         let neutral = ChipColors {
             bg: theme.colors.surface.raised,
@@ -159,6 +169,9 @@ struct ChipMenu {
 enum Companion {
     /// Its upstream, which points at this commit too.
     Upstream(BranchMenuTarget),
+    /// It has none, as the action bar's "No upstream" badge reads, and the
+    /// repository has a remote to pick one from.
+    NoUpstream,
     /// Its upstream points at another commit, or another local branch's
     /// badge already shows it.
     Nothing,
@@ -178,25 +191,45 @@ impl RefGroup {
     fn chips(&self) -> usize {
         match self {
             Self::Local {
-                companion: Companion::Upstream(_),
+                companion: Companion::Upstream(_) | Companion::NoUpstream,
                 ..
             } => 2,
-            Self::Local { .. } | Self::Stash { .. } | Self::Remote(_) | Self::Tag(_) => 1,
+            Self::Local {
+                companion: Companion::Nothing,
+                ..
+            }
+            | Self::Stash { .. }
+            | Self::Remote(_)
+            | Self::Tag(_) => 1,
         }
     }
 
-    /// How many refs the group names, for the "+N" of hidden ones.
+    /// How many refs the group names, for the "+N" of hidden ones; the
+    /// "No upstream" chip names none.
     fn refs(&self) -> usize {
-        self.chips()
+        match self {
+            Self::Local {
+                companion: Companion::Upstream(_),
+                ..
+            } => 2,
+            Self::Local {
+                companion: Companion::NoUpstream | Companion::Nothing,
+                ..
+            }
+            | Self::Stash { .. }
+            | Self::Remote(_)
+            | Self::Tag(_) => 1,
+        }
     }
 
     fn into_pills(self) -> impl Iterator<Item = RefPillKind> {
         let (first, second) = match self {
             Self::Stash { index, message } => (RefPillKind::Stash { index, message }, None),
             Self::Local { name, companion } => (
-                RefPillKind::Branch(BranchMenuTarget::local(name)),
+                RefPillKind::Branch(BranchMenuTarget::local(name.clone())),
                 match companion {
                     Companion::Upstream(target) => Some(RefPillKind::Branch(target)),
+                    Companion::NoUpstream => Some(RefPillKind::NoUpstream { branch: name }),
                     Companion::Nothing => None,
                 },
             ),
@@ -222,9 +255,10 @@ enum RefRank {
 }
 
 /// The branches and tags on `commit`, grouped and ranked: each local
-/// branch is followed by its upstream when that points here too, and the
-/// checked-out branch's group comes first, then any remote's default
-/// branch, so neither hides behind other local branches.
+/// branch is followed by its upstream when that points here too, or by a
+/// "No upstream" chip when it has none, and the checked-out branch's group
+/// comes first, then any remote's default branch, so neither hides behind
+/// other local branches.
 fn commit_ref_groups(repo: &RepoState, commit: &CommitId) -> Vec<RefGroup> {
     let head = repo.head_branch.ready().map(String::as_str);
     let mut locals: Vec<&gitcomet_core::domain::Branch> = repo
@@ -259,6 +293,13 @@ fn commit_ref_groups(repo: &RepoState, commit: &CommitId) -> Vec<RefGroup> {
         })
     };
 
+    // With no remote, the picker a "No upstream" chip opens has nothing to
+    // offer.
+    let has_remote = repo
+        .remotes
+        .ready()
+        .is_some_and(|remotes| !remotes.is_empty());
+
     let mut paired = vec![false; remotes.len()];
     let mut ranked = Vec::new();
     for local in locals {
@@ -284,6 +325,7 @@ fn commit_ref_groups(repo: &RepoState, commit: &CommitId) -> Vec<RefGroup> {
                     &remotes[ix].name,
                 ))
             }
+            None if local.upstream.is_none() && has_remote => Companion::NoUpstream,
             None => Companion::Nothing,
         };
         ranked.push((
@@ -545,7 +587,8 @@ impl DetailsPaneView {
 
     /// A ref with the log's icon. A branch is a chip in its lane's colours,
     /// as the log and the sidebar's worktree badges draw it, whose chevron
-    /// opens the sidebar's branch menu; a tag is a plain pill.
+    /// opens the sidebar's branch menu; a "No upstream" chip's opens the
+    /// upstream picker; a tag is a plain pill.
     ///
     /// Badges pack onto a line at [`REF_PILL_MIN_WIDTH_PX`], so as many share
     /// it as fit, and then grow into the space the line has left, each up to
@@ -574,8 +617,17 @@ impl DetailsPaneView {
             RefPillKind::Tag(name) => name.clone(),
             // The chevron's menu names which stash; the pill says what it is.
             RefPillKind::Stash { .. } => "Stash".to_owned(),
+            RefPillKind::NoUpstream { .. } => "No upstream".to_owned(),
         }
         .into();
+        // Names the badge's elements; each branch has its own "No upstream"
+        // chip, and `:` never appears in a ref name.
+        let key: SharedString = match &kind {
+            RefPillKind::NoUpstream { branch } => format!("{branch}:no-upstream").into(),
+            RefPillKind::Branch(_) | RefPillKind::Tag(_) | RefPillKind::Stash { .. } => {
+                name.clone()
+            }
+        };
         let font = crate::font_preferences::current_ui_font(cx);
         let font_family = font.family.clone();
         let text_size = theme.ui_text(REF_TEXT_PX);
@@ -597,7 +649,7 @@ impl DetailsPaneView {
             + text_width;
         // Basis and minimum at the packing width; grown at most to the whole
         // name, with a pixel to spare so rounding never cuts its last glyph.
-        let badge_selector = format!("commit_card_ref_badge_{name}");
+        let badge_selector = format!("commit_card_ref_badge_{key}");
         let sized = move |badge: Div, natural: Pixels| {
             let natural = natural.ceil() + px(1.0);
             let packed = natural.min(ui_scale.px(REF_PILL_MIN_WIDTH_PX));
@@ -611,8 +663,8 @@ impl DetailsPaneView {
         };
         let label = div()
             .debug_selector({
-                let name = name.clone();
-                move || format!("commit_card_ref_{name}")
+                let key = key.clone();
+                move || format!("commit_card_ref_{key}")
             })
             .flex()
             .items_center()
@@ -628,7 +680,7 @@ impl DetailsPaneView {
                 components::TruncatedText::new(name.clone(), text_size)
                     .profile(components::TextTruncationProfile::RefLeaf)
                     .font_family(font_family)
-                    .id(SharedString::from(format!("commit_card_ref_label_{name}")))
+                    .id(SharedString::from(format!("commit_card_ref_label_{key}")))
                     // Explicit: the line is shaped in a deferred closure that
                     // never sees the label's `.text_color`.
                     .text_color(label_color)
@@ -651,6 +703,12 @@ impl DetailsPaneView {
                     message,
                 },
                 tooltip: "Stash actions",
+                enabled: current,
+            },
+            RefPillKind::NoUpstream { branch } => ChipMenu {
+                invoker: format!("commit_card_upstream_menu_{branch}").into(),
+                kind: PopoverKind::UpstreamPicker { repo_id, branch },
+                tooltip: "Set upstream",
                 enabled: current,
             },
             RefPillKind::Tag(_) => {

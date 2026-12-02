@@ -131,9 +131,17 @@ fn alone(name: &str) -> RefGroup {
     }
 }
 
+fn no_upstream(name: &str) -> RefGroup {
+    RefGroup::Local {
+        name: name.into(),
+        companion: Companion::NoUpstream,
+    }
+}
+
 /// The owner's report: four local branches filled the badges and pushed
 /// `origin/main`, the remote's default branch, behind "+1". The checked-out
-/// branch now leads, followed by the upstream it tracks.
+/// branch now leads, followed by the upstream it tracks, and each branch
+/// without an upstream says so.
 #[test]
 fn the_checked_out_branch_leads_followed_by_its_upstream() {
     let repo = repo(
@@ -152,17 +160,15 @@ fn the_checked_out_branch_leads_followed_by_its_upstream() {
         groups,
         vec![
             paired("main", "main"),
-            alone("alpha"),
-            alone("beta"),
-            alone("feature"),
+            no_upstream("alpha"),
+            no_upstream("beta"),
+            no_upstream("feature"),
         ]
     );
     assert_eq!(
         fit_ref_groups(groups),
-        (
-            vec![paired("main", "main"), alone("alpha"), alone("beta")],
-            1
-        )
+        (vec![paired("main", "main"), no_upstream("alpha")], 2),
+        "beta and feature hide, not their No upstream chips"
     );
 }
 
@@ -182,7 +188,11 @@ fn a_remotes_default_branch_comes_right_after_the_checked_out_branch() {
     );
     assert_eq!(
         commit_ref_groups(&repo, &CommitId(ON.into())),
-        vec![alone("topic"), paired("dev", "dev"), alone("alpha")]
+        vec![
+            no_upstream("topic"),
+            paired("dev", "dev"),
+            no_upstream("alpha")
+        ]
     );
 }
 
@@ -205,8 +215,8 @@ fn unpaired_remote_branches_stand_alone_by_rank() {
         commit_ref_groups(&repo, &CommitId(ON.into())),
         vec![
             RefGroup::Remote(BranchMenuTarget::remote("origin", "main")),
-            alone("a"),
-            alone("b"),
+            no_upstream("a"),
+            no_upstream("b"),
             RefGroup::Remote(BranchMenuTarget::remote("origin", "zzz")),
             RefGroup::Tag("v1".into()),
         ]
@@ -214,7 +224,8 @@ fn unpaired_remote_branches_stand_alone_by_rank() {
 }
 
 /// An upstream on another commit is not a ref on this one, and an upstream
-/// already shown after the checked-out branch is not shown twice.
+/// already shown after the checked-out branch is not shown twice; neither
+/// branch is without an upstream.
 #[test]
 fn a_branch_shows_its_upstream_only_when_it_is_here_and_not_yet_shown() {
     let repo = repo(
@@ -234,15 +245,34 @@ fn a_branch_shows_its_upstream_only_when_it_is_here_and_not_yet_shown() {
 }
 
 /// Groups show whole and in order: the first that does not fit hides with
-/// everything after it, and "+N" counts the refs they name.
+/// everything after it, and "+N" counts the refs they name, which a
+/// "No upstream" chip is not.
 #[test]
 fn the_cap_stops_at_the_first_group_that_does_not_fit() {
     let (shown, hidden) = fit_ref_groups(vec![
         alone("a"),
         paired("b", "b"),
-        paired("c", "c"),
+        no_upstream("c"),
+        paired("d", "d"),
         RefGroup::Tag("t".into()),
     ]);
     assert_eq!(shown, vec![alone("a"), paired("b", "b")]);
-    assert_eq!(hidden, 3, "c, origin/c and t");
+    assert_eq!(hidden, 4, "c, d, origin/d and t");
+}
+
+/// A gone upstream reads as none, as the action bar's badge reads it: the
+/// backend reports it as no upstream. With no remote to pick one from, a
+/// branch gets no "No upstream" chip.
+#[test]
+fn a_branch_without_an_upstream_gets_the_chip_only_while_a_remote_exists() {
+    let mut gone = local("gone", None, ON);
+    gone.publication = gitcomet_core::domain::BranchPublication::UpstreamGone;
+    let mut repo = repo("main", vec![gone], Vec::new(), None);
+    let groups = |repo: &RepoState| commit_ref_groups(repo, &CommitId(ON.into()));
+    assert_eq!(groups(&repo), vec![no_upstream("gone")]);
+
+    repo.remotes = Loadable::Ready(Arc::new(Vec::new()));
+    assert_eq!(groups(&repo), vec![alone("gone")]);
+    repo.remotes = Loadable::Loading;
+    assert_eq!(groups(&repo), vec![alone("gone")]);
 }
