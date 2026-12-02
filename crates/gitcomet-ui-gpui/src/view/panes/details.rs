@@ -87,6 +87,7 @@ pub(in super::super) struct DetailsPaneView {
     /// The history find bar's query, highlighted in the commit details. It
     /// lives on the history view, so this copy is what repaints the pane.
     pub(in super::super) history_find_query: Option<HistoryFindQuery>,
+    pub(in super::super) commit_step_availability: (bool, bool),
     root_view: WeakEntity<GitCometView>,
     diff_renderer: WeakEntity<DiffRenderer>,
     pub(in crate::view) tooltip_host: WeakEntity<TooltipHost>,
@@ -508,10 +509,17 @@ impl DetailsPaneView {
         });
 
         let history_find_query = history_view.read(cx).history_find_query().cloned();
+        let commit_step_availability =
+            history_view.update(cx, |history, _| history.commit_step_availability());
         let history_find_subscription = cx.observe(&history_view, |this, history, cx| {
             let query = history.read(cx).history_find_query();
             if this.history_find_query.as_ref() != query {
                 this.history_find_query = query.cloned();
+                cx.notify();
+            }
+            let steps = history.update(cx, |history, _| history.commit_step_availability());
+            if steps != this.commit_step_availability {
+                this.commit_step_availability = steps;
                 cx.notify();
             }
         });
@@ -575,6 +583,7 @@ impl DetailsPaneView {
             _commit_reword_input_subscription: commit_reword_subscription,
             _history_find_subscription: history_find_subscription,
             history_find_query,
+            commit_step_availability,
             root_view,
             diff_renderer,
             tooltip_host,

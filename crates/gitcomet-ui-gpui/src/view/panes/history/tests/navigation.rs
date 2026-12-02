@@ -506,6 +506,17 @@ impl NavigationFixture {
             .clone()
     }
 
+    fn step_buttons(&self, cx: &mut gpui::VisualTestContext) -> (bool, bool) {
+        sync_view_with_store(cx, &self.root);
+        cx.update(|_, app| {
+            self.root
+                .read(app)
+                .details_pane
+                .read(app)
+                .commit_step_availability
+        })
+    }
+
     fn focus_diff(&self, cx: &mut gpui::VisualTestContext) {
         cx.update(|window, app| {
             let focus = self
@@ -573,18 +584,39 @@ fn indexed_history_commit_keys_step_from_history_and_the_diff(cx: &mut gpui::Tes
     commit_keys_step_from_history_and_the_diff(cx, true);
 }
 
-#[gpui::test]
-fn commit_arrows_stop_at_either_end(cx: &mut gpui::TestAppContext) {
-    let (fixture, cx) = mount_navigation(cx, false, 3);
+fn commit_arrows_dim_and_stop_at_either_end(cx: &mut gpui::TestAppContext, indexed: bool) {
+    let (fixture, cx) = mount_navigation(cx, indexed, 3);
     fixture.open_diff_of(cx, 0);
+    assert_eq!(
+        fixture.step_buttons(cx),
+        (false, true),
+        "nothing above the newest"
+    );
     fixture.click(cx, "commit_details_previous_commit");
     assert_eq!(fixture.selected(), Some(fixture.commits[0].id.clone()));
 
     fixture.click(cx, "commit_details_next_commit");
+    fixture.assert_commit(cx, 1);
+    assert_eq!(fixture.step_buttons(cx), (true, true));
     fixture.click(cx, "commit_details_next_commit");
     fixture.assert_commit(cx, 2);
+    assert_eq!(
+        fixture.step_buttons(cx),
+        (true, false),
+        "nothing below the oldest"
+    );
     fixture.click(cx, "commit_details_next_commit");
     assert_eq!(fixture.selected(), Some(fixture.commits[2].id.clone()));
+}
+
+#[gpui::test]
+fn cached_history_commit_arrows_dim_and_stop_at_either_end(cx: &mut gpui::TestAppContext) {
+    commit_arrows_dim_and_stop_at_either_end(cx, false);
+}
+
+#[gpui::test]
+fn indexed_history_commit_arrows_dim_and_stop_at_either_end(cx: &mut gpui::TestAppContext) {
+    commit_arrows_dim_and_stop_at_either_end(cx, true);
 }
 
 #[gpui::test]
@@ -695,4 +727,32 @@ fn cached_history_commit_steps_pass_over_working_tree_rows(cx: &mut gpui::TestAp
 #[gpui::test]
 fn indexed_history_commit_steps_pass_over_working_tree_rows(cx: &mut gpui::TestAppContext) {
     commit_steps_pass_over_working_tree_rows(cx, true);
+}
+
+#[gpui::test]
+fn installing_the_index_wakes_the_commit_arrows(cx: &mut gpui::TestAppContext) {
+    let (index, commits) = super::refresh::indexed_fixture(8);
+    let (root, cx, mut state, store) =
+        super::refresh::mount(cx, Arc::new(log_page(commits[..4].to_vec(), None)));
+    state.repos[0].history_state.selected_commit = Some(commits[3].id.clone());
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    set_history_view_state_for_tests(cx, &root, Arc::new(state.clone()));
+    let arrows = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            root.read(app)
+                .details_pane
+                .read(app)
+                .commit_step_availability
+        })
+    };
+    wait_until(cx, "the last loaded row has no next commit", |cx| {
+        arrows(cx) == (true, false)
+    });
+
+    install_index(&mut state, index.clone());
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    set_history_view_state_for_tests(cx, &root, Arc::new(state));
+    wait_until(cx, "the index reaches the commits past the page", |cx| {
+        arrows(cx) == (true, true)
+    });
 }

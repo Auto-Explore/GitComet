@@ -84,19 +84,15 @@ impl DetailsPaneView {
         }
         .into();
 
+        let (can_step_previous, can_step_next) = self.commit_step_availability;
         let step_button = |id: &'static str,
                            icon: &'static str,
                            direction: i8,
+                           enabled: bool,
                            tooltip: &'static str,
                            command: crate::view::commands::Command,
                            cx: &mut gpui::Context<Self>| {
-            components::Button::new(id, "")
-                .start_slot(svg_icon(
-                    icon,
-                    theme.colors.foreground.secondary,
-                    ui_scale.px(14.0),
-                ))
-                .style(components::ButtonStyle::Transparent)
+            components::nav_arrow_button(id, icon, theme, ui_scale, enabled)
                 .on_click(theme, cx, move |this, _e, _window, cx| {
                     this.select_adjacent_commit(direction, cx);
                 })
@@ -131,6 +127,7 @@ impl DetailsPaneView {
                 "commit_details_previous_commit",
                 "icons/chevron_up.svg",
                 -1,
+                can_step_previous,
                 "Previous commit",
                 crate::view::commands::Command::PreviousCommit,
                 cx,
@@ -139,6 +136,7 @@ impl DetailsPaneView {
                 "commit_details_next_commit",
                 "icons/chevron_down.svg",
                 1,
+                can_step_next,
                 "Next commit",
                 crate::view::commands::Command::NextCommit,
                 cx,
