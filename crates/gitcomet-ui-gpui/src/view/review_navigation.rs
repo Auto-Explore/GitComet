@@ -54,7 +54,7 @@ impl GitCometView {
             MainPaneContent::Diff => {
                 Some(self.diff_renderer.read(cx).diff_panel_focus_handle.clone())
             }
-            MainPaneContent::Stream | MainPaneContent::InteractiveRebase => None,
+            MainPaneContent::InteractiveRebase => None,
         }
     }
 

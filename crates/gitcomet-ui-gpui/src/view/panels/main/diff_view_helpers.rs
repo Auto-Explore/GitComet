@@ -1,6 +1,18 @@
 use super::*;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 
+/// The header title while the stream is the body: its list and file count.
+pub(super) fn stream_panel_title(text: SharedString, theme: AppTheme) -> AnyElement {
+    div()
+        .debug_selector(|| "diff_stream_title".to_string())
+        .min_w(px(0.0))
+        .text_size(theme.ui_text(14.0))
+        .font_weight(FontWeight::BOLD)
+        .truncate()
+        .child(text)
+        .into_any_element()
+}
+
 impl DiffRenderer {
     /// The worktree chip for the diff currently on screen, when that diff comes
     /// from a linked worktree rather than this tab. `None` for everything else,

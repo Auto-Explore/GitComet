@@ -120,7 +120,8 @@ impl DiffRenderer {
             DiffBody::SubmoduleSummary
             | DiffBody::DirectoryNotice
             | DiffBody::FileEditor
-            | DiffBody::Conflict => true,
+            | DiffBody::Conflict
+            | DiffBody::Stream => true,
         }
     }
 }

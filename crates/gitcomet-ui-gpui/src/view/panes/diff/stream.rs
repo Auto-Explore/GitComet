@@ -8,7 +8,7 @@ use super::input::DiffPaneInput;
 use super::scroll::{StreamScrollRequest, paged_offset_y};
 use super::services::DiffNavigation;
 use super::*;
-use crate::kit::variable_height_list::variable_height_list;
+use crate::kit::variable_height_list::{VariableHeightListDecoration, variable_height_list};
 use crate::view::hosted::environment::DiffPaneEnvironment;
 use crate::view::pane_store::DiffBinding;
 use gitcomet_extension_api::{DiffPaneOptions, DiffPanePolicy};
@@ -49,6 +49,8 @@ pub(crate) struct DiffStreamView {
     scroll: UniformListScrollHandle,
     key: Option<StreamKey>,
     sections: Vec<StreamSection>,
+    /// Each section's top as last drawn, and the end of the last one.
+    tops: Rc<[Pixels]>,
 }
 
 impl DiffStreamView {
@@ -68,6 +70,7 @@ impl DiffStreamView {
             scroll: UniformListScrollHandle::new(),
             key: None,
             sections: Vec::new(),
+            tops: Rc::from([px(0.0)]),
         }
     }
 
@@ -109,6 +112,25 @@ impl DiffStreamView {
             });
         }
         cx.notify();
+    }
+
+    /// The header's title: the list the stream walks and how many files it has.
+    pub(in crate::view) fn title(&self) -> SharedString {
+        let list = match self.key.as_ref().map(|key| key.list) {
+            Some(StreamList::Status(StatusSection::Staged)) => "Staged",
+            Some(StreamList::Status(StatusSection::Untracked)) => "Untracked",
+            Some(StreamList::Status(StatusSection::Unstaged | StatusSection::CombinedUnstaged)) => {
+                "Unstaged"
+            }
+            Some(StreamList::Files { range: true }) => "Commit range",
+            Some(StreamList::Files { range: false }) => "Commit",
+            None => return "Changes".into(),
+        };
+        let files = match self.sections.len() {
+            1 => "1 file".to_string(),
+            count => format!("{count} files"),
+        };
+        format!("{list} · {files}").into()
     }
 
     fn binding(&self, view: DiffViewId) -> Option<DiffBinding> {
@@ -263,6 +285,7 @@ impl DiffStreamView {
             focused_mergetool_labels: None,
             focused_mergetool_exit_code: None,
         };
+        // The list's own width: its box already leaves the scrollbar's gutter.
         let width = self.scroll.0.borrow().base_handle.bounds().size.width;
         let width = if width > px(0.0) {
             width
@@ -375,6 +398,48 @@ impl DiffStreamView {
     }
 }
 
+/// The heading of the file at the viewport's top, held there until the next
+/// file's heading pushes it out.
+struct PinnedHeading {
+    theme: AppTheme,
+    tops: Rc<[Pixels]>,
+    paths: Rc<[SharedString]>,
+    height: Pixels,
+}
+
+impl VariableHeightListDecoration for PinnedHeading {
+    fn compute(
+        &self,
+        _visible_range: Range<usize>,
+        _bounds: Bounds<Pixels>,
+        scroll_offset: Point<Pixels>,
+        _window: &mut Window,
+        _cx: &mut App,
+    ) -> AnyElement {
+        let scrolled = -scroll_offset.y;
+        let first = self
+            .tops
+            .partition_point(|top| *top <= scrolled)
+            .saturating_sub(1);
+        let Some(path) = self.paths.get(first).filter(|_| scrolled > px(0.0)) else {
+            return div().into_any_element();
+        };
+        // The decoration scrolls with the rows; `scrolled` is the viewport's
+        // top in its coordinates.
+        let until_next = self.tops[first + 1] - scrolled;
+        let top = scrolled - (self.height - until_next).max(px(0.0));
+        div()
+            .absolute()
+            .top(top)
+            .left_0()
+            .right_0()
+            .occlude()
+            .debug_selector(|| "diff_stream_pinned_heading".to_string())
+            .child(section_header(self.theme, path.clone(), self.height))
+            .into_any_element()
+    }
+}
+
 /// A section's header: the file's path.
 fn section_header(theme: AppTheme, path: SharedString, height: Pixels) -> impl IntoElement {
     div()
@@ -406,6 +471,8 @@ impl Render for DiffStreamView {
             top += *height;
             tops.push(top);
         }
+        let tops: Rc<[Pixels]> = tops.into();
+        self.tops = tops.clone();
         let handle = self.scroll.0.borrow().base_handle.clone();
         let view_top = -handle.offset().y;
         let view_bottom = view_top
@@ -431,43 +498,56 @@ impl Render for DiffStreamView {
             })
             .collect();
         let theme = self.theme;
-        let list = variable_height_list(
-            "diff_stream",
-            tops.into(),
-            &self.scroll,
-            move |range, _, _| {
-                range
-                    .map(|ix| {
-                        let (path, renderer, height) = &rows[ix];
-                        // Keyed by path, so a section keeps its element state
-                        // when files above it come and go.
-                        div()
-                            .id(ElementId::Name(path.clone()))
-                            .h(*height)
-                            .w_full()
-                            .flex()
-                            .flex_col()
-                            .child(section_header(theme, path.clone(), header))
-                            .child(match renderer {
-                                Some(renderer) => renderer.clone().into_any_element(),
-                                None => div()
-                                    .w_full()
-                                    .flex_1()
-                                    .bg(theme.colors.surface.canvas)
-                                    .into_any_element(),
-                            })
-                    })
-                    .collect()
-            },
-        )
+        let pinned = PinnedHeading {
+            theme,
+            tops: tops.clone(),
+            paths: rows.iter().map(|(path, ..)| path.clone()).collect(),
+            height: header,
+        };
+        let list = variable_height_list("diff_stream", tops, &self.scroll, move |range, _, _| {
+            range
+                .map(|ix| {
+                    let (path, renderer, height) = &rows[ix];
+                    // Keyed by path, so a section keeps its element state
+                    // when files above it come and go.
+                    div()
+                        .id(ElementId::Name(path.clone()))
+                        .h(*height)
+                        .w_full()
+                        .flex()
+                        .flex_col()
+                        .child(section_header(theme, path.clone(), header))
+                        .child(match renderer {
+                            Some(renderer) => renderer.clone().into_any_element(),
+                            None => div()
+                                .w_full()
+                                .flex_1()
+                                .bg(theme.colors.surface.canvas)
+                                .into_any_element(),
+                        })
+                })
+                .collect()
+        })
+        .with_decoration(pinned)
         .restrict_scroll_to_axis()
         .size_full();
+        let gutter = components::Scrollbar::visible_gutter(
+            self.scroll.clone(),
+            components::ScrollbarAxis::Vertical,
+        );
         div()
             .id("diff_stream")
             .debug_selector(|| "diff_stream".to_string())
+            .relative()
             .size_full()
             .bg(theme.colors.surface.canvas)
-            .child(list)
+            .child(div().size_full().pr(gutter).child(list))
+            .child(
+                components::Scrollbar::new("diff_stream_scrollbar", self.scroll.clone())
+                    .always_visible()
+                    .debug_selector("diff_stream_scrollbar")
+                    .render(theme),
+            )
     }
 }
 
@@ -479,6 +559,18 @@ impl DiffStreamView {
             .iter()
             .map(|section| section.entry.key.clone())
             .collect()
+    }
+
+    /// Each section's top, and the end of the last one.
+    pub(in crate::view) fn section_tops(&self) -> Rc<[Pixels]> {
+        self.tops.clone()
+    }
+
+    /// Scrolls so `top` is the first pixel shown.
+    pub(in crate::view) fn scroll_to(&mut self, top: Pixels, cx: &mut Context<Self>) {
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        handle.set_offset(point(handle.offset().x, -top));
+        cx.notify();
     }
 
     /// The sections with a live renderer, and the sessions they read.

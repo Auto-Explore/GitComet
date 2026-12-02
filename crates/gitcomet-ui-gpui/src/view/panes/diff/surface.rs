@@ -31,6 +31,8 @@ pub(in crate::view) enum DiffBody {
     /// The file's diff: text, image, or rendered markdown.
     FileDiff,
     Patch,
+    /// Every file of the selection's list, drawn by the stream.
+    Stream,
 }
 
 /// What the main pane shows, resolved in one place so the body, the toolbar,
@@ -92,9 +94,35 @@ impl DiffRenderer {
         surface
     }
 
+    /// The stream, while it stands in for this pane's body.
+    pub(in crate::view) fn stream_body(&self) -> Option<&Entity<stream::DiffStreamView>> {
+        let stream = self.stream.as_ref()?;
+        self.input
+            .repository_state()
+            .is_some_and(|state| stream::DiffStreamView::shows(state))
+            .then_some(stream)
+    }
+
     fn resolve_diff_surface(&self) -> DiffSurface {
         #[cfg(test)]
         SURFACE_RESOLUTIONS.with(|checks| checks.set(checks.get() + 1));
+        if self.stream_body().is_some() {
+            // No one file is on screen, so nothing about the selected one applies.
+            return DiffSurface {
+                body: DiffBody::Stream,
+                submodule_summary: false,
+                inline_submodule_diff: false,
+                directory_notice: false,
+                file_preview_target: false,
+                file_preview: false,
+                file_editor: false,
+                supports_diff_content_toggle: true,
+                wants_file_diff: false,
+                wants_collapsed_diff: false,
+                toggle_kind: None,
+                markdown_preview: false,
+            };
+        }
         let file_preview_target = self.file_preview_target();
         let inline_submodule_diff = self.is_inline_submodule_diff_active();
         let submodule_summary = self.active_repo().is_some_and(|repo| {

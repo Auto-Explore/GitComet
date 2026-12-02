@@ -11,8 +11,6 @@ use state::{ICommitEditorMode, IRebaseDragState, IRebaseViewState};
 pub(in crate::view) enum MainPaneContent {
     History,
     Diff,
-    /// Every file of the selection's list, stacked.
-    Stream,
     InteractiveRebase,
 }
 
@@ -108,6 +106,7 @@ impl MainPaneView {
                 view_mode,
             )
         });
+        diff_renderer.update(cx, |pane, _| pane.stream = Some(diff_stream.clone()));
         Self {
             diff_renderer,
             diff_stream,
@@ -185,9 +184,10 @@ impl MainPaneView {
         self.active_repo_index.get(&self.state)
     }
     pub(in crate::view) fn active_content(&self, cx: &App) -> MainPaneContent {
-        if super::diff::stream::DiffStreamView::shows(&self.state) {
-            MainPaneContent::Stream
-        } else if self.diff_renderer.read(cx).rendered_diff_target().is_some() {
+        // The stream is the diff pane's body, and outlives a cleared selection.
+        if super::diff::stream::DiffStreamView::shows(&self.state)
+            || self.diff_renderer.read(cx).rendered_diff_target().is_some()
+        {
             MainPaneContent::Diff
         } else if self.active_repo().is_some_and(|repo| {
             repo.interactive_rebase_setup.is_some() || repo.interactive_cherry_pick_setup.is_some()
@@ -553,7 +553,6 @@ impl Render for MainPaneView {
         match self.active_content(cx) {
             MainPaneContent::History => self.history_view.clone().into_any_element(),
             MainPaneContent::Diff => self.diff_renderer.clone().into_any_element(),
-            MainPaneContent::Stream => self.diff_stream.clone().into_any_element(),
             MainPaneContent::InteractiveRebase => {
                 self.interactive_rebase_view(window, cx).into_any_element()
             }

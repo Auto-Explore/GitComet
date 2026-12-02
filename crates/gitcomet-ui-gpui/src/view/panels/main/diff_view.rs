@@ -1,3 +1,4 @@
+use super::diff_view_helpers::stream_panel_title;
 use super::*;
 use crate::kit::interaction as controls;
 use crate::view::components::{ControlInteractionExt, InteractionState, InteractionStyle};
@@ -1477,7 +1478,10 @@ impl DiffRenderer {
     /// Whether Cmd/Ctrl-F opens the diff search: a diff is shown and this
     /// window's policy allows searching it.
     fn diff_search_available(&self) -> bool {
-        self.rendered_diff_target().is_some() && self.store.policy.search
+        // The stream has no search yet.
+        self.rendered_diff_target().is_some()
+            && self.store.policy.search
+            && self.stream_body().is_none()
     }
 
     pub(in crate::view) fn open_search_for_active_view(
@@ -1632,10 +1636,16 @@ impl DiffRenderer {
         // Intentionally no outer panel header; keep diff controls in the inner header.
 
         self.begin_image_preview_frame(cx);
-        let title = self.diff_panel_title(theme, cx);
         self.ensure_diagram_search_source(cx);
         // What the pane shows, as every other question about it answers it.
         let surface = self.diff_surface();
+        let stream = (surface.body == DiffBody::Stream)
+            .then(|| self.stream_body().cloned())
+            .flatten();
+        let title = match &stream {
+            Some(stream) => stream_panel_title(stream.read(cx).title(), theme),
+            None => self.diff_panel_title(theme, cx),
+        };
         let inline_submodule_diff_active = surface.inline_submodule_diff;
         let has_submodule_summary = surface.submodule_summary;
         let untracked_directory_notice = surface
@@ -2175,11 +2185,13 @@ impl DiffRenderer {
             old_large.as_ref(),
             new_large.as_ref(),
         );
-        let disk_notice = (!section)
+        let disk_notice = (!section && stream.is_none())
             .then(|| self.render_file_disk_notice(theme, cx))
             .flatten();
 
-        let body: AnyElement = if has_large_file && !show_large_file_content {
+        let body: AnyElement = if let Some(stream) = stream {
+            stream.into_any_element()
+        } else if has_large_file && !show_large_file_content {
             let action = self.large_file_card_actions(
                 theme,
                 old_large.as_ref(),

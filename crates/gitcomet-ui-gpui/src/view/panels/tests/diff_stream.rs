@@ -145,3 +145,86 @@ fn the_menu_toggle_turns_the_stream_on_and_remembers_it(cx: &mut gpui::TestAppCo
         "the toggle is saved with the window's preferences"
     );
 }
+
+#[gpui::test]
+fn the_stream_scrolls_between_the_panes_header_and_bottom_bar(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+
+    let bounds = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
+        cx.debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} is drawn with the stream on"))
+    };
+    let header = bounds(cx, "diff_file_header");
+    let bar = bounds(cx, "diff_bottom_bar");
+    let stream = bounds(cx, "diff_stream");
+    assert!(
+        header.bottom() <= stream.top() && stream.bottom() <= bar.top(),
+        "only the content area streams: header {header:?}, stream {stream:?}, bar {bar:?}"
+    );
+    for control in ["diff_inline", "diff_split", "diff_action_menu"] {
+        bounds(cx, control);
+    }
+    bounds(cx, "diff_stream_title");
+    let scrollbar = bounds(cx, "diff_stream_scrollbar");
+    assert!(
+        scrollbar.right() <= stream.right() && scrollbar.size.height > gpui::px(0.0),
+        "the stream shows its scrollbar: {scrollbar:?}"
+    );
+    assert_eq!(
+        diff_bar_position(cx, &view).as_deref(),
+        Some("1 of 40 files")
+    );
+}
+
+#[gpui::test]
+fn the_top_files_heading_stays_pinned_until_the_next_one_pushes_it_out(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+    let scroll_to = |cx: &mut gpui::VisualTestContext, top: gpui::Pixels| {
+        cx.update(|_, app| {
+            let stream = view.read(app).main_pane.read(app).diff_stream.clone();
+            stream.update(app, |stream, cx| stream.scroll_to(top, cx));
+        });
+        draw_and_drain_test_window(cx);
+    };
+    let second_top = cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+        stream.section_tops()[1]
+    });
+    let stream = cx.debug_bounds("diff_stream").expect("the stream");
+
+    // Inside the first file: its heading sits at the top of the stream.
+    scroll_to(cx, gpui::px(10.0));
+    let pinned = cx
+        .debug_bounds("diff_stream_pinned_heading")
+        .expect("a pinned heading while scrolled into a file");
+    assert_eq!(pinned.top(), stream.top());
+
+    // The second file's heading has arrived: it pushes the first one up.
+    let overlap = pinned.size.height / 2.0;
+    scroll_to(cx, second_top - overlap);
+    let pushed = cx
+        .debug_bounds("diff_stream_pinned_heading")
+        .expect("the heading on its way out");
+    assert_eq!(pushed.bottom(), stream.top() + overlap);
+
+    // Past the boundary the second file's heading is the pinned one.
+    scroll_to(cx, second_top + gpui::px(10.0));
+    let next = cx
+        .debug_bounds("diff_stream_pinned_heading")
+        .expect("the next file's heading");
+    assert_eq!(next.top(), stream.top());
+}

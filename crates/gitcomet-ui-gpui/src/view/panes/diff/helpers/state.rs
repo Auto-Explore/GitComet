@@ -529,6 +529,8 @@ pub(crate) struct DiffRenderer {
 
     pub(in crate::view) hosted_decor: Option<super::super::hosted_binding::HostedDiffDecor>,
     pub(in crate::view) hosted_content_width: Option<Pixels>,
+    /// The main pane's stream, which stands in for this pane's body while it shows.
+    pub(in crate::view) stream: Option<Entity<super::super::stream::DiffStreamView>>,
 
     // Surrounding pane layout, as last rendered.
     pub(in crate::view) last_window_size: Size<Pixels>,
