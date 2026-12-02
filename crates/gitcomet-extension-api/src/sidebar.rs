@@ -634,7 +634,8 @@ pub struct SidebarDecorator {
 }
 
 /// Entries for a built-in row's own menu, asked for when it is right-clicked;
-/// they follow the row's entries.
+/// they follow the row's entries, above a destructive last one such as a
+/// worktree's Remove.
 pub type SidebarRowMenuProvider =
     Rc<dyn Fn(&RepositoryViewContext, &BuiltinRowKey, &App) -> Vec<HostedMenuItem>>;
 

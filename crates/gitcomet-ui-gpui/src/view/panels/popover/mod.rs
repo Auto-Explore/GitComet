@@ -33,6 +33,7 @@ mod discard_folder_changes_confirm;
 mod error_details;
 mod extension_dialog;
 pub(in crate::view) use extension_dialog::OnClosed;
+pub(super) use extension_dialog::hosted_menu_entries;
 mod file_history_file_picker;
 mod filesystem_conflict_prompt;
 mod filesystem_unsaved_edits_confirm;
@@ -266,7 +267,7 @@ pub(in super::super) struct PopoverHost {
     menu_invoker_focus: Option<FocusHandle>,
     focus_return: Option<FocusHandle>,
     markdown_image_approval: Option<crate::view::markdown_interaction::MarkdownInteraction>,
-    /// An extension's entries for the open menu, after its own.
+    /// An extension's entries for the open menu.
     extension_menu_items: Vec<gitcomet_extension_api::HostedMenuItem>,
     active_invoker: Option<SharedString>,
     /// Whether the open popover was invoked from inside the diff panel.
