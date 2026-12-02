@@ -6,6 +6,7 @@ use std::rc::Rc;
 struct Deploys {
     clicks: Rc<Cell<usize>>,
     double_clicks: Rc<Cell<usize>>,
+    plain_clicks: Rc<Cell<usize>>,
 }
 
 impl Extension for Deploys {
@@ -16,11 +17,13 @@ impl Extension for Deploys {
     fn register(&self, r: &mut Registrar) {
         let clicks = self.clicks.clone();
         let double_clicks = self.double_clicks.clone();
+        let plain_clicks = self.plain_clicks.clone();
         r.sidebar_provider(
             "deploys",
             SidebarProvider::new(SlotSignal::default(), move |_, _| {
                 let clicks = clicks.clone();
                 let double_clicks = double_clicks.clone();
+                let plain_clicks = plain_clicks.clone();
                 let preview = SidebarRow::new(
                     "preview",
                     "preview",
@@ -38,7 +41,12 @@ impl Extension for Deploys {
                             std::time::SystemTime::now() - std::time::Duration::from_secs(120),
                         )),
                 );
-                let plain = SidebarRow::new("plain", "plain", HostedAction::new("Open", |_| {}));
+                let plain_clicks = plain_clicks.clone();
+                let plain = SidebarRow::new(
+                    "plain",
+                    "plain",
+                    HostedAction::new("Open", move |_| plain_clicks.set(plain_clicks.get() + 1)),
+                );
                 vec![
                     SidebarSectionRows::new("deploys", "Deploys", vec![preview, plain])
                         .with_placement(SidebarPlacement::Before(BuiltinSection::LocalBranches)),
@@ -52,11 +60,13 @@ impl Extension for Deploys {
 fn contributed_rows_draw_two_lines_and_run_their_click_actions(cx: &mut gpui::TestAppContext) {
     let clicks = Rc::new(Cell::new(0));
     let double_clicks = Rc::new(Cell::new(0));
+    let plain_clicks = Rc::new(Cell::new(0));
     cx.update(|cx| {
         super::super::extension_host::install(
             Registry::build(vec![Box::new(Deploys {
                 clicks: clicks.clone(),
                 double_clicks: double_clicks.clone(),
+                plain_clicks: plain_clicks.clone(),
             })])
             .unwrap(),
             cx,
@@ -134,25 +144,33 @@ fn contributed_rows_draw_two_lines_and_run_their_click_actions(cx: &mut gpui::Te
     );
 
     // A double click is a click, then a second press with a click count of
-    // two: the first runs the action, the second the secondary one.
-    cx.simulate_click(two_line.center(), gpui::Modifiers::default());
-    cx.run_until_parked();
-    assert_eq!((clicks.get(), double_clicks.get()), (1, 0));
-    let at = two_line.center();
-    cx.simulate_event(MouseDownEvent {
-        position: at,
-        button: MouseButton::Left,
-        click_count: 2,
-        ..Default::default()
-    });
-    cx.simulate_event(gpui::MouseUpEvent {
-        position: at,
-        button: MouseButton::Left,
-        click_count: 2,
-        ..Default::default()
-    });
-    cx.run_until_parked();
+    // two: the first runs the action, the second the secondary one, and a
+    // third press runs neither.
+    let press = |cx: &mut gpui::VisualTestContext, at: gpui::Point<Pixels>, count: usize| {
+        cx.simulate_event(MouseDownEvent {
+            position: at,
+            button: MouseButton::Left,
+            click_count: count,
+            ..Default::default()
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            position: at,
+            button: MouseButton::Left,
+            click_count: count,
+            ..Default::default()
+        });
+        cx.run_until_parked();
+    };
+    for count in 1..=3 {
+        press(cx, two_line.center(), count);
+    }
     assert_eq!((clicks.get(), double_clicks.get()), (1, 1));
+
+    // A row without a secondary action runs its action once for a double
+    // click.
+    press(cx, one_line.center(), 1);
+    press(cx, one_line.center(), 2);
+    assert_eq!(plain_clicks.get(), 1);
 }
 
 struct Decorations {
@@ -569,6 +587,7 @@ fn row_buttons_menus_and_decorator_menus_reach_their_rows(cx: &mut gpui::TestApp
         test_support::redraw(cx);
     };
     let row = cx.debug_bounds("sidebar_contribution_0_0").unwrap();
+    assert!(cx.debug_bounds("sidebar_contribution_0_0_open").is_none());
     right_click(cx, row.center());
     assert!(
         cx.update(|_, app| matches!(
@@ -576,6 +595,10 @@ fn row_buttons_menus_and_decorator_menus_reach_their_rows(cx: &mut gpui::TestApp
             Some(PopoverKind::Hosted { menu: true, .. })
         )),
         "the row's own menu"
+    );
+    assert!(
+        cx.debug_bounds("sidebar_contribution_0_0_open").is_some(),
+        "the row draws open while its menu is"
     );
 
     let worktree = cx.update(|_, app| {

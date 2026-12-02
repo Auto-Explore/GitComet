@@ -81,6 +81,8 @@ pub(in crate::view) struct SidebarRowContext {
     timezone: date_time::Timezone,
     /// Extensions' changes to built-in rows, looked up for visible rows only.
     overrides: Option<std::rc::Rc<gitcomet_extension_api::SidebarOverrides>>,
+    /// The row whose context menu is open, which draws as open.
+    active_menu: Option<SharedString>,
 }
 
 /// The worktree whose changes the history has selected: a linked worktree's
@@ -204,6 +206,7 @@ impl SidebarRowContext {
             now: std::time::SystemTime::now(),
             timezone: this.timezone,
             overrides: this.sidebar_overrides(),
+            active_menu: this.active_context_menu_invoker.clone(),
         }
     }
 
@@ -383,6 +386,11 @@ impl SidebarRowContext {
     /// The icon slot for an icon path an extension names at runtime.
     pub(in crate::view) fn named_icon_slot(&self, path: SharedString) -> gpui::Div {
         self.tinted_icon_slot(path, self.icon_primary)
+    }
+
+    /// The invoker of the context menu open now, if any.
+    pub(in crate::view) fn active_menu(&self) -> Option<&SharedString> {
+        self.active_menu.as_ref()
     }
 
     /// An extension's change to a built-in row other than a branch.
