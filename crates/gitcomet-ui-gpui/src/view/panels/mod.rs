@@ -762,10 +762,26 @@ struct ContextMenuModel {
     /// Item ranges painted as one tinted block: an inline submenu's header
     /// plus the rows it expands to. Sparse and ordered.
     groups: Vec<std::ops::Range<usize>>,
+    /// The item an extension's entries go before, so a menu's destructive
+    /// tail stays last. `None` is the end of the menu.
+    extension_slot: Option<usize>,
 }
 
 #[cfg(test)]
 impl ContextMenuModel {
+    /// The labels of the entries once an extension adds one called `label`.
+    fn entry_labels_with_extension_entry(self, label: &'static str) -> Vec<String> {
+        use gitcomet_extension_api::{HostedAction, HostedMenuItem};
+        self.with_extension_entries(vec![HostedMenuItem::action(HostedAction::new(
+            label,
+            |_| {},
+        ))])
+        .entry_labels()
+        .into_iter()
+        .map(ToOwned::to_owned)
+        .collect()
+    }
+
     /// The labels of the model's entries, in order.
     fn entry_labels(&self) -> Vec<&str> {
         self.items
@@ -786,7 +802,47 @@ impl ContextMenuModel {
             entry_tooltips: FxHashMap::default(),
             entry_debug_selectors: FxHashMap::default(),
             groups: Vec::new(),
+            extension_slot: None,
         }
+    }
+
+    fn with_extension_slot(mut self, index: usize) -> Self {
+        self.extension_slot = Some(index);
+        self
+    }
+
+    /// Adds an extension's entries under a separator, at the menu's slot for
+    /// them. What the menu keys by item index moves with its items.
+    fn with_extension_entries(
+        mut self,
+        items: Vec<gitcomet_extension_api::HostedMenuItem>,
+    ) -> Self {
+        if items.is_empty() {
+            return self;
+        }
+        let at = self
+            .extension_slot
+            .map_or(self.items.len(), |slot| slot.min(self.items.len()));
+        let (entries, tooltips) = popover::hosted_menu_entries(items, at + 1);
+        let added = entries.len() + 1;
+        let moved = |index: usize| if index >= at { index + added } else { index };
+        self.entry_tooltips = std::mem::take(&mut self.entry_tooltips)
+            .into_iter()
+            .map(|(index, tooltip)| (moved(index), tooltip))
+            .collect();
+        self.entry_debug_selectors = std::mem::take(&mut self.entry_debug_selectors)
+            .into_iter()
+            .map(|(index, selector)| (moved(index), selector))
+            .collect();
+        for group in &mut self.groups {
+            *group = moved(group.start)..moved(group.end);
+        }
+        self.items.splice(
+            at..at,
+            std::iter::once(ContextMenuItem::Separator).chain(entries),
+        );
+        self.entry_tooltips.extend(tooltips);
+        self
     }
 
     fn with_shortcut_keycaps(mut self) -> Self {

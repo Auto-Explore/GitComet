@@ -59,7 +59,8 @@ pub(in crate::view) struct PopoverRequest {
     focus_return: Option<FocusHandle>,
     new_source: bool,
     markdown_image_approval: Option<markdown_interaction::MarkdownInteraction>,
-    /// An extension's entries after the menu's own.
+    /// An extension's entries, after the menu's own and above a destructive
+    /// last entry.
     extension_items: Vec<gitcomet_extension_api::HostedMenuItem>,
 }
 
@@ -82,7 +83,7 @@ impl PopoverRequest {
         self
     }
 
-    /// Adds an extension's entries after the menu's own, e.g. a sidebar
+    /// Adds an extension's entries to the menu's own, e.g. a sidebar
     /// decorator's for the row the menu is on.
     pub(in crate::view) fn with_extension_items(
         mut self,

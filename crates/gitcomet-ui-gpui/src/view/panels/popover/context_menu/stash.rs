@@ -99,6 +99,7 @@ pub(super) fn model(
             text: message.to_owned(),
         }),
     });
+    let extension_slot = items.len();
     items.push(ContextMenuItem::Separator);
     items.push(ContextMenuItem::Entry {
         label: "Drop stash…".into(),
@@ -112,5 +113,5 @@ pub(super) fn model(
         }),
     });
 
-    ContextMenuModel::new(items)
+    ContextMenuModel::new(items).with_extension_slot(extension_slot)
 }

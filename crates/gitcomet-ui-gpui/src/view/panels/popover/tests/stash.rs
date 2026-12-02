@@ -68,6 +68,13 @@ fn stash_menu_has_apply_pop_and_drop_entries(cx: &mut gpui::TestAppContext) {
                 message: ref msg
             }) if rid == repo_id && ix == index && msg == &message
         ));
+
+        let labels = model.entry_labels_with_extension_entry("Extension entry");
+        assert_eq!(
+            labels[labels.len() - 2..],
+            ["Extension entry", "Drop stash…"],
+            "an extension's entries sit above Drop"
+        );
     });
 }
 
