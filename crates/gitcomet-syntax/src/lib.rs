@@ -97,7 +97,6 @@ const PERL_HIGHLIGHTS_QUERY: &str = include_str!("queries/perl_highlights.scm");
 const PHP_INJECTIONS_QUERY: &str = include_str!("queries/php_injections.scm");
 const PHP_SUPPLEMENT_QUERY: &str = include_str!("queries/php_supplement.scm");
 const POWERSHELL_SUPPLEMENT_QUERY: &str = include_str!("queries/powershell_supplement.scm");
-const SQL_SUPPLEMENT_QUERY: &str = include_str!("queries/sql_supplement.scm");
 const ZIG_HIGHLIGHTS_QUERY: &str = include_str!("queries/zig_highlights.scm");
 const XML_SUPPLEMENT_QUERY: &str = include_str!("queries/xml_supplement.scm");
 const HTML_HIGHLIGHTS_QUERY: &str = include_str!("queries/html_highlights.scm");

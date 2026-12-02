@@ -746,10 +746,7 @@ pub(super) fn tree_sitter_grammar(
         )),
         DiffSyntaxLanguage::Sql => Some((
             tree_sitter_sequel::LANGUAGE.into(),
-            TreesitterQueryAsset::with_supplement(
-                tree_sitter_sequel::HIGHLIGHTS_QUERY,
-                SQL_SUPPLEMENT_QUERY,
-            ),
+            TreesitterQueryAsset::highlights(tree_sitter_sequel::HIGHLIGHTS_QUERY),
         )),
         DiffSyntaxLanguage::Diff => Some((
             tree_sitter_diff::LANGUAGE.into(),

@@ -9340,7 +9340,7 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-sequel"
-version = "0.3.11"
+version = "0.3.13"
 dependencies = [
  "tree-sitter-build",
  "tree-sitter-language",

@@ -1,28 +1,29 @@
-# Vendored from https://github.com/derekstride/tree-sitter-sql at b7057b7
-# (MIT -- see the note below), to regenerate `src/parser.c` with a larger
-# small-state threshold and to drop three T-SQL rules.
+# Vendored from https://github.com/derekstride/tree-sitter-sql at the v0.3.13
+# tag, 4cd7224bfcf1fee23227c4d626760341c9b26772 (MIT -- see the note below), to
+# regenerate `src/parser.c` with a larger small-state threshold and to drop
+# three T-SQL rules.
 #
-# src/scanner.c is updated to 97614d051eebfd3bc5d97c0bdb5a1638719ca811 in the
-# 2026-10-08 sweep (upstream PR #361, merged 2026-09-18). Serialization no longer
-# frees the active dollar-quote tag; deserialization frees the previous tag before
-# restoring it, and allocation failure is checked. This fixes scanner state loss
-# and a leak during incremental parsing. The grammar and its three local T-SQL
-# exclusions stay at b7057b7, so parser regeneration is unnecessary.
+# Updated in the 2026-12-02 upstream sweep from b7057b7 (grammar) and 97614d0
+# (scanner, PR #361): 28 grammar and query commits of new dialect syntax and
+# fixes -- QUALIFY, WITHIN GROUP, IGNORE/RESPECT NULLS, PIVOT/UNPIVOT, LATERAL
+# in the FROM list, `SELECT * EXCLUDE/RENAME`, named arguments, colon path
+# access, VALUES without parentheses in FROM, ESCAPE after LIKE, GROUP BY ALL,
+# UNION ALL/DISTINCT, PostgreSQL GRANT/REVOKE, Hive array types and storage
+# formats, unary minus on any expression, NATURAL JOIN without a condition,
+# schema-qualified DROP INDEX, and dollar-containing identifiers. No node is
+# removed or renamed. The scanner is unchanged since PR #361.
 #
-# Past the 0.3.11 release for two fixes and a pile of new statements, none of
-# them released: backtick-quoted identifiers (`` `my col` ``, 2 ERRORs -> 0) and
-# HAVING without GROUP BY (2 -> 0), plus CREATE/ALTER POLICY, row level
-# security, CREATE PROCEDURE, RLIKE/REGEXP, MATERIALIZED VIEW and index
-# options. The MySQL corpus sample goes from 24 ERROR nodes to 18.
-#
-# `grammar.js` is upstream's post-224f3a4 split: the rules now live in
-# `grammar/`, which is vendored with it.
+# Upstream's highlights query moves with the grammar. Its number patterns now
+# use regex digits rather than Lua's `%d` (42289bc), so GitComet's
+# `sql_supplement.scm`, which stood in for them, is gone; `@float` maps to the
+# same colour as `@number`.
 #
 # **Three T-SQL rules are removed here**, marked `GitComet:` in
 # `grammar/statements/index.js`, `create-function.js` and `create-procedure.js`.
-# They are `repeat($.statement)` with no separator, which costs 11,800 parse
-# states (STATE_COUNT 29,311 against the 18,810 here; `.rodata` 3.87 MB against
-# 2.11 MB) for syntax that only parses when the body has no semicolons. A T-SQL
+# They are `repeat($.statement)` with no separator, which costs 12,939 parse
+# states at 0.3.13 (STATE_COUNT 32,966 against the 20,027 here; a 40.9 MB
+# parser.c against 21.2 MB) for syntax that only parses when the body has no
+# semicolons. The three local edits merged into 0.3.13 without conflict. A T-SQL
 # `CREATE PROCEDURE p AS SELECT 1;` errors, exactly as it does on 0.3.11, so
 # this gives up a gain rather than causing a regression; simple `WHILE cond
 # stmt` and Postgres dollar-quoted bodies parse.
@@ -33,12 +34,16 @@
 # `threshold = min(64, symbol_count / 2)`. That 64 is only the break-even for a
 # grammar with <= 128 symbols; every large grammar has far more, so thousands of
 # states get a dense row costing several times the compact form. Regenerating
-# with `TS_SMALL_STATE_THRESHOLD=128` leaves 6 dense rows here.
+# with `TS_SMALL_STATE_THRESHOLD=128` leaves 10 dense rows here (2.21 MiB of
+# tables).
 #
 # It is a representation change only -- the automaton, and so every parse tree, is
 # byte-identical. `vendor/README.md` has the procedure and the proof. Upstream
 # commits no `parser.c`, so there is no upstream build to compare counts with;
-# STATE_COUNT 18810 / SYMBOL_COUNT 763 is what this grammar generates.
+# STATE_COUNT 20027 / SYMBOL_COUNT 813 is what this grammar generates, and
+# tree-sitter-cli 0.26.13 and 0.27.2 generate identical files. Upstream's corpus
+# passes (571 parses) except the 9 T-SQL body tests these exclusions cost. The
+# fixtures go from 6 failing files to 5 (`sql-ansi/queries.sql` is now clean).
 #
 # Generated with tree-sitter-cli 0.26.13 at ABI 14, the ABI upstream ships,
 # and the `tree_sitter/` headers come from vendor/tree-sitter-headers -- see the
@@ -58,7 +63,7 @@
 [package]
 name = "tree-sitter-sequel"
 description = "Tree-sitter Grammar for SQL"
-version = "0.3.11"
+version = "0.3.13"
 repository = "https://github.com/derekstride/tree-sitter-sql.git"
 edition = "2021"
 license = "MIT"

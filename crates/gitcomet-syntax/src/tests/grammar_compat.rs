@@ -1402,6 +1402,24 @@ fn xml_treesitter_captures_comment() {
     );
 }
 
+/// SQL 0.3.13's own query colours integer and decimal literals; before it, its
+/// Lua `%d` pattern never matched under tree-sitter's regex engine and a local
+/// supplement stood in.
+#[test]
+fn sql_treesitter_colours_integer_and_decimal_literals() {
+    let text = "SELECT 1, 2.5, '3' FROM t;";
+    let tokens = syntax_tokens_for_line(text, DiffSyntaxLanguage::Sql, DiffSyntaxMode::Auto);
+    let kind_of = |literal: &str| {
+        tokens
+            .iter()
+            .find(|t| &text[t.range.clone()] == literal)
+            .map(|t| t.kind)
+    };
+    assert_eq!(kind_of("1"), Some(SyntaxTokenKind::Number), "{tokens:?}");
+    assert_eq!(kind_of("2.5"), Some(SyntaxTokenKind::Number), "{tokens:?}");
+    assert_eq!(kind_of("'3'"), Some(SyntaxTokenKind::String), "{tokens:?}");
+}
+
 #[test]
 fn javascript_treesitter_captures_function_and_keyword() {
     let text = "function foo() { return 42; }";

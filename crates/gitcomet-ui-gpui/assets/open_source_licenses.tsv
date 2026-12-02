@@ -835,7 +835,7 @@ tree-sitter-ruby	0.23.1	MIT
 tree-sitter-rust	0.24.2	MIT
 tree-sitter-scala	0.26.14	MIT
 tree-sitter-scheme	0.25.0	MIT
-tree-sitter-sequel	0.3.11	MIT
+tree-sitter-sequel	0.3.13	MIT
 tree-sitter-sfapex	3.0.2	MIT
 tree-sitter-smali	1.0.0	MIT
 tree-sitter-solidity	1.2.13	MIT
