@@ -471,10 +471,7 @@ Corpus revisions: [scala/scala3 `0ec026018`](https://github.com/scala/scala3/com
 
 ### The rest of the waiting list
 
-The other grammars on the 2026-11-20 list, by the same routine. They land as a
-stack of pull requests, because one with all of them was too large for GitHub to
-diff: janet-simple, powershell and cue first, then php, v, sequel and kotlin-sg
-one at a time. Where upstream
+The other grammars on the 2026-11-20 list, by the same routine. Where upstream
 commits a `parser.c`, the chosen CLI reproduces it byte for byte at the default
 threshold before the retune is applied; each updated `Cargo.toml` header has
 the fixes, counts and corpus results.
