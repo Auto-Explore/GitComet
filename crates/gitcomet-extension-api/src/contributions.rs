@@ -61,7 +61,9 @@ pub struct RepositoryViewDescriptor {
     pub build: ViewBuilder<RepositoryViewContext>,
     /// Focused by the host when the user switches to this view.
     pub focus: Option<ViewFocus>,
-    /// Navigation belongs to the selected view, including mouse side buttons.
+    /// Back and Forward inside the selected view, including mouse side
+    /// buttons. A view without one is a single place: Back and Forward cross
+    /// any jump that left it or landed on it.
     pub navigation: Option<ViewNavigation>,
     /// The action bar's context while the view is selected: shown after
     /// Back/Forward in place of History's branch, tracking and merge
@@ -144,6 +146,9 @@ pub struct ViewNavigation {
     pub can_forward: NavigationAvailability,
     pub back: Navigate,
     pub forward: Navigate,
+    /// How the view's own trail takes part in jumps between views; `None`
+    /// keeps Back and Forward inside the view.
+    pub jump_ends: Option<JumpEnds>,
 }
 
 impl ViewNavigation {
@@ -158,8 +163,61 @@ impl ViewNavigation {
             can_forward: Rc::new(can_forward),
             back: Rc::new(back),
             forward: Rc::new(forward),
+            jump_ends: None,
         }
     }
+
+    /// Lets Back and Forward cross a jump at the place of the view's trail
+    /// it left from or landed on. `mark` remembers an end on the place the
+    /// view shows; `at` says whether the place it shows now carries it.
+    pub fn with_jump_ends(
+        mut self,
+        at: impl Fn(&RepositoryViewContext, JumpId, JumpEnd, &App) -> bool + 'static,
+        mark: impl Fn(RepositoryViewContext, JumpId, JumpEnd, &mut App) + 'static,
+    ) -> Self {
+        self.jump_ends = Some(JumpEnds {
+            at: Rc::new(at),
+            mark: Rc::new(mark),
+        });
+        self
+    }
+}
+
+/// One switch of a repository's view made through
+/// [`WindowHost::navigate`](crate::WindowHost::navigate). The host keeps the
+/// jumps and crosses them on Back and Forward; choosing a view's tab is not
+/// one.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub struct JumpId(u64);
+
+impl JumpId {
+    #[doc(hidden)]
+    pub fn new(raw: u64) -> Self {
+        Self(raw)
+    }
+}
+
+/// The two places a jump joins: where the source view was left, and where
+/// the destination view was when it was shown.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Hash)]
+pub enum JumpEnd {
+    Exit,
+    Entry,
+}
+
+pub type AtJumpEnd = Rc<dyn Fn(&RepositoryViewContext, JumpId, JumpEnd, &App) -> bool>;
+pub type MarkJumpEnd = Rc<dyn Fn(RepositoryViewContext, JumpId, JumpEnd, &mut App)>;
+
+/// A view's part in jumps. The host reports each end once, after the jump's
+/// view is showing: `Exit` to the view left and `Entry` to the view shown.
+/// A view moves an `Entry` mark only with the place the jump's own request
+/// opens; a place opened later leaves the mark where the jump landed, and a
+/// place recorded past an `Exit` mark drops it with the forward trail.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct JumpEnds {
+    pub at: AtJumpEnd,
+    pub mark: MarkJumpEnd,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]

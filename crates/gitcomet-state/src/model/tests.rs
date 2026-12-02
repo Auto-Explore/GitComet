@@ -1756,3 +1756,51 @@ fn a_bare_repository_lists_no_uncommitted_changes_row() {
     repo.repository_mode = Some(RepositoryMode::Bare);
     assert!(!repo.shows_uncommitted_changes_row());
 }
+
+#[test]
+fn nav_stack_entry_id_names_one_entry_until_it_is_dropped() {
+    let mut stack = NavStack::<u32>::default();
+    assert_eq!(stack.current_id(), None);
+
+    stack.record(1);
+    let first = stack.current_id().expect("an entry has an id");
+    stack.record(2);
+    let second = stack.current_id().expect("an entry has an id");
+    assert_ne!(first, second);
+
+    // A background rewrite of the live tail is still that entry.
+    stack.reconcile(3, false);
+    assert_eq!(stack.current_id(), Some(second));
+
+    // Stepping moves between the same entries.
+    stack.step(ViewNavDir::Back);
+    assert_eq!(stack.current_id(), Some(first));
+
+    // A new entry after stepping back is neither of the two it replaces.
+    stack.record(4);
+    let third = stack.current_id().expect("an entry has an id");
+    assert!(third != first && third != second);
+
+    // The same stack shape after a clear is a different place.
+    stack.clear();
+    stack.record(1);
+    let after_clear = stack.current_id().expect("an entry has an id");
+    assert!(![first, second, third].contains(&after_clear));
+}
+
+#[test]
+fn nav_stack_entry_ids_survive_the_cap() {
+    let mut stack = NavStack::<usize>::default();
+    for entry in 0..NAV_HISTORY_CAP {
+        stack.record(entry);
+    }
+    let last = stack.current_id();
+    stack.record(NAV_HISTORY_CAP);
+    assert_ne!(
+        stack.current_id(),
+        last,
+        "the stack shape repeats; the id does not"
+    );
+    stack.step(ViewNavDir::Back);
+    assert_eq!(stack.current_id(), last);
+}
