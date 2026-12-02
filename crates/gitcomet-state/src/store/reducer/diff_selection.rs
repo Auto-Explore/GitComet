@@ -8,9 +8,9 @@ use super::util::{
     diff_target_preview_flags, error_loadable, selected_conflict_target, selected_diff_load_plan,
 };
 use crate::model::{
-    AppState, ComparisonSource, ConflictFileLoadMode, DiagnosticKind, FileEditReturnView,
-    InlineSubmoduleDiffEntry, InlineSubmoduleDiffState, Loadable, RangeSelection, RepoId,
-    RepoState, ViewHistoryEntry, submodule_inline_diff_entries,
+    AppState, ComparisonSource, ConflictFileLoadMode, DiagnosticKind, DiffSelectionMode,
+    FileEditReturnView, InlineSubmoduleDiffEntry, InlineSubmoduleDiffState, Loadable,
+    RangeSelection, RepoId, RepoState, ViewHistoryEntry, submodule_inline_diff_entries,
 };
 use crate::msg::Effect;
 use crate::msg::RepoCommandEffect;
@@ -137,6 +137,14 @@ impl ContentViewMode {
     }
 }
 
+/// Who put a target on screen: the user asking for it, or the diff stream
+/// reporting the file now at its top.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum SelectionOrigin {
+    Request,
+    StreamTop,
+}
+
 pub(super) fn select_diff(
     inputs: &ReducerInputs,
     state: &mut AppState,
@@ -153,6 +161,75 @@ pub(super) fn select_diff(
         &mut effects,
     );
     effects.into_vec()
+}
+
+/// Selects the stream's top file without a history step or a scroll request.
+/// A file the stream does not own is refused, so scrolling past a conflict
+/// never opens the resolver.
+pub(super) fn stream_top_changed(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_id: RepoId,
+    target: DiffTarget,
+) -> Vec<Effect> {
+    let mut effects = SelectDiffEffects::new();
+    admit_selection(
+        inputs,
+        state,
+        repo_id,
+        target,
+        ContentViewMode::Diff,
+        SelectionOrigin::StreamTop,
+        &mut effects,
+    );
+    effects.into_vec()
+}
+
+/// Switches between one file at a time and the stream. Entering hands each
+/// selection the stream owns to it; leaving loads the active selection again,
+/// and other tabs reload theirs when activated.
+pub(super) fn set_diff_selection_mode(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    mode: DiffSelectionMode,
+) -> Vec<Effect> {
+    if state.diff_selection_mode == mode {
+        return Vec::new();
+    }
+    state.diff_selection_mode = mode;
+    let mut reload = None;
+    for repo in &mut state.repos {
+        match mode {
+            DiffSelectionMode::Stream => {
+                let scope = repo
+                    .diff_state
+                    .diff_target
+                    .as_ref()
+                    .filter(|_| !repo.diff_state.content_preview)
+                    .and_then(|target| repo.stream_scope(target));
+                if scope.is_some() {
+                    repo.diff_state.selection_request_rev =
+                        repo.diff_state.selection_request_rev.wrapping_add(1);
+                }
+                repo.diff_state.stream_scope = scope;
+            }
+            DiffSelectionMode::Single => {
+                if repo.diff_state.stream_scope.take().is_some()
+                    && state.active_repo == Some(repo.id)
+                {
+                    reload = repo
+                        .diff_state
+                        .diff_target
+                        .clone()
+                        .map(|target| (repo.id, target));
+                }
+            }
+        }
+    }
+    let Some((repo_id, target)) = reload else {
+        return Vec::new();
+    };
+    select_diff(inputs, state, repo_id, target)
 }
 
 /// Open `source`/`path` as a full-content file preview in the main pane,
@@ -561,6 +638,41 @@ pub(super) fn fill_select_diff_inline(
     mode: ContentViewMode,
     effects: &mut SelectDiffEffects,
 ) {
+    admit_selection(
+        inputs,
+        state,
+        repo_id,
+        target,
+        mode,
+        SelectionOrigin::Request,
+        effects,
+    );
+}
+
+fn admit_selection(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_id: RepoId,
+    target: DiffTarget,
+    mode: ContentViewMode,
+    origin: SelectionOrigin,
+    effects: &mut SelectDiffEffects,
+) {
+    let content_preview = mode.is_content_view();
+    // The stream loads what it owns; `withhold_stream_owned_loads` drops the
+    // loads this selection plans below.
+    let stream_scope = (state.diff_selection_mode == DiffSelectionMode::Stream && !content_preview)
+        .then(|| {
+            state
+                .repos
+                .iter()
+                .find(|repo| repo.id == repo_id)?
+                .stream_scope(&target)
+        })
+        .flatten();
+    if origin == SelectionOrigin::StreamTop && stream_scope.is_none() {
+        return;
+    }
     let working_tree = match &target {
         DiffTarget::WorkingTree { worktree: None, .. }
         | DiffTarget::CommitRange {
@@ -594,13 +706,17 @@ pub(super) fn fill_select_diff_inline(
         return;
     };
 
-    let content_preview = mode.is_content_view();
     clear_inline_submodule_diff_state(repo_state);
     repo_state.diff_state.content_preview = content_preview;
     repo_state.diff_state.edit_mode = mode == ContentViewMode::Edit;
     if mode != ContentViewMode::Edit {
         repo_state.diff_state.edit_return_view = None;
     }
+    if stream_scope.is_some() && origin == SelectionOrigin::Request {
+        repo_state.diff_state.selection_request_rev =
+            repo_state.diff_state.selection_request_rev.wrapping_add(1);
+    }
+    repo_state.diff_state.stream_scope = stream_scope;
 
     if !content_preview && let Some(conflict_target) = selected_conflict_target(repo_state, &target)
     {
@@ -809,12 +925,15 @@ pub(super) fn clear_diff_selection_for_status_action(
             .as_ref()
             .is_some_and(matches_target);
     if should_close {
-        clear_diff_selection(state, repo_id);
+        // A stream keeps its scope and selects the file that moves to its top.
+        repo.close_diff();
     }
 }
 
+/// Closes the selected diff and ends any stream showing it.
 pub(super) fn clear_diff_selection(state: &mut AppState, repo_id: RepoId) -> Vec<Effect> {
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
+        repo_state.diff_state.stream_scope = None;
         repo_state.close_diff();
     }
     Vec::new()

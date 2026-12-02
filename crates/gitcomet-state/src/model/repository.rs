@@ -1113,6 +1113,28 @@ impl RepoState {
             .find(|entry| entry.path == path)
     }
 
+    /// `target`'s path when it opens as a conflict: the conflict already open,
+    /// or an unstaged file whose status is conflicted.
+    pub fn conflict_target_path<'a>(&self, target: &'a DiffTarget) -> Option<&'a std::path::Path> {
+        let DiffTarget::WorkingTree { path, area, .. } = target else {
+            return None;
+        };
+        if *area != DiffArea::Unstaged {
+            return None;
+        }
+        if self.conflict_state.conflict_file_path.as_deref() == Some(path.as_path()) {
+            return Some(path);
+        }
+        // Fast path: skip the full scan when status has no unstaged conflicts.
+        if !self.has_unstaged_conflicts {
+            return None;
+        }
+        self.worktree_status_entries()?
+            .iter()
+            .any(|entry| entry.path == *path && entry.kind == FileStatusKind::Conflicted)
+            .then_some(path.as_path())
+    }
+
     pub fn worktree_status_cache_rev(&self) -> u64 {
         if self.worktree_status_rev != 0 || !matches!(self.worktree_status, Loadable::NotLoaded) {
             self.worktree_status_rev

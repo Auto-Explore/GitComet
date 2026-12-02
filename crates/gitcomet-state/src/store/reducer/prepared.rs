@@ -650,9 +650,21 @@ fn capture_queries(
                 inputs.activation(state, repos, next);
             }
         }
-        Msg::SelectDiff { repo_id, target } => {
+        Msg::SelectDiff { repo_id, target } | Msg::StreamTopChanged { repo_id, target } => {
             if target.worktree().is_none() {
                 inputs.selection(state, repos, *repo_id, target, false);
+            }
+        }
+        // Leaving the stream loads the active selection it owned.
+        Msg::SetDiffSelectionMode { mode } => {
+            if *mode == crate::model::DiffSelectionMode::Single
+                && let Some(repo) = state
+                    .active_repo
+                    .and_then(|id| state.repos.iter().find(|repo| repo.id == id))
+                && repo.diff_state.stream_scope.is_some()
+                && let Some(target) = &repo.diff_state.diff_target
+            {
+                inputs.selection(state, repos, repo.id, target, false);
             }
         }
         Msg::OpenFileContent {

@@ -9,9 +9,7 @@ use crate::msg::{ReferenceEffect, StatusEffect};
 use crate::store::reducer::prepared::ReducerInputs;
 #[cfg(test)]
 use gitcomet_core::domain::Upstream;
-use gitcomet_core::domain::{
-    CommitId, DiffArea, DiffTarget, FileStatus, FileStatusKind, SignatureFormats,
-};
+use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, FileStatus, SignatureFormats};
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use gitcomet_core::services::{CommandOutput, UPSTREAM_CONFIG_WRITE_FAILED};
 use rustc_hash::FxHashSet;
@@ -564,27 +562,14 @@ pub(super) fn selected_conflict_target<'a>(
     repo_state: &RepoState,
     target: &'a DiffTarget,
 ) -> Option<SelectedConflictTarget<'a>> {
-    let DiffTarget::WorkingTree { path, area, .. } = target else {
-        return None;
-    };
-    if *area != DiffArea::Unstaged {
-        return None;
-    }
-
-    if repo_state.conflict_state.conflict_file_path.as_deref() == Some(path.as_path()) {
-        return Some(SelectedConflictTarget::Current);
-    }
-
-    // Fast path: skip the full scan when status has no unstaged conflicts.
-    if !repo_state.has_unstaged_conflicts {
-        return None;
-    }
-
-    repo_state
-        .worktree_status_entries()?
-        .iter()
-        .find(|entry| entry.path == *path && entry.kind == FileStatusKind::Conflicted)
-        .map(|_| SelectedConflictTarget::Path(path.as_path()))
+    let path = repo_state.conflict_target_path(target)?;
+    Some(
+        if repo_state.conflict_state.conflict_file_path.as_deref() == Some(path) {
+            SelectedConflictTarget::Current
+        } else {
+            SelectedConflictTarget::Path(path)
+        },
+    )
 }
 
 pub(super) fn diff_reload_effect_count(

@@ -490,6 +490,7 @@ pub(super) fn reduce_prepared(
     track_sequencer_effects(state, &effects);
     effects::follow_head_in_working_tree_selections(state, working_tree_inputs, &mut effects);
     effects::follow_history_selection(state, &mut effects);
+    withhold_stream_owned_loads(state, &mut effects);
 
     finalize_reduced_state(state, reconcile.then_some(push));
     // Acknowledge processing, including no-ops and rejected stale projections.
@@ -645,6 +646,51 @@ impl ViewNavigation {
                 navigation.view_history.peek_step(dir).is_some()
             }
             Self::Resolved => false,
+        }
+    }
+}
+
+/// The repository whose selected diff `effect` loads content into.
+fn selected_diff_content_repo(effect: &Effect) -> Option<RepoId> {
+    match effect {
+        Effect::LoadSelectedDiff { repo_id, .. }
+        | Effect::LoadDiff { repo_id, .. }
+        | Effect::LoadDiffFile { repo_id, .. }
+        | Effect::LoadDiffPreviewTextFile { repo_id, .. }
+        | Effect::LoadSubmoduleSummary { repo_id, .. }
+        | Effect::LoadDiffFileImage { repo_id, .. } => Some(*repo_id),
+        _ => None,
+    }
+}
+
+/// While a stream owns a repository's selection, the stream loads the content
+/// and the selection holds none. Every reducer path plans its loads as usual;
+/// this one place drops them and resets what they marked loading.
+fn withhold_stream_owned_loads(state: &mut AppState, effects: &mut Vec<Effect>) {
+    let owned = |repo_id: RepoId| {
+        state
+            .repos
+            .iter()
+            .any(|repo| repo.id == repo_id && repo.diff_state.stream_scope.is_some())
+    };
+    let mut withheld = SmallVec::<[RepoId; 1]>::new();
+    effects.retain(|effect| {
+        let Some(repo_id) = selected_diff_content_repo(effect).filter(|id| owned(*id)) else {
+            return true;
+        };
+        if !withheld.contains(&repo_id) {
+            withheld.push(repo_id);
+        }
+        false
+    });
+    for repo in state
+        .repos
+        .iter_mut()
+        .filter(|repo| withheld.contains(&repo.id))
+    {
+        repo.diff_state.clear_loads();
+        if matches!(repo.diff_state.text_attributes, Loadable::Loading) {
+            repo.diff_state.text_attributes = Loadable::NotLoaded;
         }
     }
 }
@@ -1014,6 +1060,12 @@ fn reduce_inner(
         Msg::ClearComparisonMark { repo_id } => effects::clear_comparison_mark(state, repo_id),
         Msg::SelectDiff { repo_id, target } => {
             diff_selection::select_diff(inputs, state, repo_id, target)
+        }
+        Msg::SetDiffSelectionMode { mode } => {
+            diff_selection::set_diff_selection_mode(inputs, state, mode)
+        }
+        Msg::StreamTopChanged { repo_id, target } => {
+            diff_selection::stream_top_changed(inputs, state, repo_id, target)
         }
         Msg::SetTextOverride {
             repo_id,

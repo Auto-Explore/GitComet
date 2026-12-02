@@ -20,6 +20,14 @@ pub struct DiffState {
     /// the annotation column does not blank out on every refresh.
     pub retained_blame_while_loading: Option<Shared<Vec<BlameLine>>>,
     pub diff_target: Option<DiffTarget>,
+    /// The stream showing the selection, set when a selection is admitted in
+    /// stream mode. While set, the stream loads the content and the selection
+    /// loads none. A cleared selection keeps it, so staging the top file does
+    /// not close the stream; an explicit dismissal drops it.
+    pub stream_scope: Option<super::StreamScope>,
+    /// Bumped by each selection the user asked for, never by the stream
+    /// reporting its top file, so the stream scrolls only on a request.
+    pub selection_request_rev: u64,
     /// When true, the selected `diff_target` is rendered as a full-content file
     /// preview (the same renderer used for added/removed files — syntax
     /// highlighted, no green/red) rather than a diff. Set by `OpenFileContent`.
@@ -120,6 +128,8 @@ impl Default for DiffState {
             blame: Loadable::NotLoaded,
             retained_blame_while_loading: None,
             diff_target: None,
+            stream_scope: None,
+            selection_request_rev: 0,
             content_preview: false,
             edit_mode: false,
             edit_return_view: None,

@@ -567,6 +567,17 @@ pub enum Msg {
         repo_id: RepoId,
         target: DiffTarget,
     },
+    /// Shows History's selected diff one file at a time or as a stream of
+    /// every file in its list.
+    SetDiffSelectionMode {
+        mode: crate::model::DiffSelectionMode,
+    },
+    /// The diff stream's top file changed. It is selected without a history
+    /// step or a scroll request, and only when the stream owns it.
+    StreamTopChanged {
+        repo_id: RepoId,
+        target: DiffTarget,
+    },
     /// Read the open file `path` with the user's encoding, line ending or tab
     /// size; an empty value restores the attribute/detected defaults.
     SetTextOverride {
