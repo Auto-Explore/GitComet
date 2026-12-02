@@ -3,7 +3,7 @@
     { "name": "cue", "camelcase": "Cue", "scope": "source.cue", "path": ".", "file-types": ["cue"] }
   ],
   "metadata": {
-    "version": "0.1.0",
+    "version": "0.2.0",
     "license": "MIT",
     "description": "Cue grammar for tree-sitter",
     "links": { "repository": "https://github.com/amaanq/tree-sitter-cue" }

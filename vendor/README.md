@@ -152,8 +152,9 @@ Changes against the baseline (`git log -- vendor/difftastic`):
   Verilog was already gone. Its delimiter and trailing-punctuation settings
   apply to GitComet's grammar for each language, Java's to tree-sitter-java.
   Its terminal-width change has no counterpart here, and its
-  `vendored_parsers/` changes are deletions only, so the Janet, LaTeX and Smali
-  crates still match 0.71.0's copies.
+  `vendored_parsers/` changes are deletions only, so the LaTeX and Smali
+  crates still match 0.71.0's copies. Janet moved past it to upstream's own
+  revision in the 2026-12-02 grammar sweep.
 
 To upgrade, rebuild the baseline for the new tag by the recipe, diff it against
 this import's tree, and apply that upstream diff to `difftastic/`. Then
@@ -177,8 +178,8 @@ own `Cargo.toml` header. There are three reasons in play:
   grammar has a bug GitComet patches (`tree-sitter-asm`'s `mnemonic` token,
   `tree-sitter-ruby`'s `=begin` rule, `tree-sitter-properties`' process-global
   scanner flag, `tree-sitter-solidity`'s highlight query, which tree-sitter
-  0.26.11+ rejects), or its published build wiring is not
-  portable (`tree-sitter-v` hard-codes GNU object and archiver conventions).
+  0.26.11+ rejects), or the fix is unreleased (`tree-sitter-v` 0.0.5, whose
+  latest release, 0.0.4, shipped a mismatched parser and GNU-only build wiring).
 - **The small-state retune.** Fifteen grammars are upstream's own source,
   regenerated only to make the parse tables smaller. That is what the rest of
   this file is about.
@@ -275,7 +276,14 @@ upstream's parsers exactly; 0.26.13 does not. Their `Cargo.toml` headers say so,
 and `vendored_csharp_grammar_parses_a_when_clause_on_a_type_pattern` guards the
 C# case.
 
-So: pick the CLI by what reproduces upstream's counts, not by what is newest.
+Matching counts are necessary but not sufficient: two CLIs can agree on every
+count and still resolve one action differently. So when upstream commits a
+`parser.c`, run the chosen CLI once *without* `TS_SMALL_STATE_THRESHOLD` and
+`cmp` the output with upstream's file -- it should be byte-identical -- then
+regenerate at 128. For PHP 0.25.2 that rules out 0.27.0, the CLI in upstream's
+lockfile; 0.27.2 is the one that reproduces it.
+
+So: pick the CLI by what reproduces upstream's output, not by what is newest.
 Upstream's `package.json` `devDependencies.tree-sitter-cli` is the first thing
 to try. One caveat — a CLI older than 0.26 emits pre-0.26 parser source
 (`.version`, `TSLexMode`), which does not compile against the shared headers in
@@ -394,7 +402,7 @@ should still pass — `vendored_grammars_keep_the_small_state_retune` holds the
 The grammars here are pinned, so nothing tells you when upstream fixes a bug.
 The last full sweep was 2026-10-08. A check on 2026-11-20 took only fixes that
 need no regeneration and lists what is waiting for the next one, and a sweep on
-2026-12-02 took F#, Scala and Swift from that list. All three are below, and
+2026-12-02 took that list, F#, Scala and Swift first. All three are below, and
 each updated `Cargo.toml` header has the details.
 The routine that worked:
 
@@ -407,7 +415,11 @@ The routine that worked:
 3. **Prove each fix**: build the pinned and the new grammar, parse the samples in
    `fixtures/syntax_test` plus a real corpus, and compare ERROR/MISSING counts
    and trees. Several "fixes" are tree-shape changes that cost more than they
-   give — `cpp` and `ocaml` were declined on that basis.
+   give — `cpp`, `ocaml` and `latex` were declined on that basis. Count the
+   bytes under ERROR nodes as well as the nodes, and when the root itself is an
+   ERROR count what is under it rather than the whole file: better recovery
+   often means more, smaller ERROR nodes. Upstream's own `tree-sitter test`
+   corpus, run on the regenerated parser, is a cheap second check.
 4. Check the query. A grammar that renames or removes a node breaks the `.scm`
    that names it, and `language.rs` `.expect()`s that compile, so the app panics
    rather than losing a colour. `swift`, `cue` and `kdl` all needed their query
@@ -457,6 +469,84 @@ Corpus revisions: [scala/scala3 `0ec026018`](https://github.com/scala/scala3/com
 [dotnet/fsharp `c82fbeb7f`](https://github.com/dotnet/fsharp/commit/c82fbeb7f075af7656309bfa9a78d193491cd698),
 [apple/swift-collections `1fafba020`](https://github.com/apple/swift-collections/commit/1fafba0208bc3daf47ecd707fc41d2f40c4337e7).
 
+### The rest of the waiting list
+
+The other grammars on the 2026-11-20 list, by the same routine. They land as a
+stack of pull requests, because one with all of them was too large for GitHub to
+diff: janet-simple, powershell and cue first, then php, v, sequel and kotlin-sg
+one at a time. Where upstream
+commits a `parser.c`, the chosen CLI reproduces it byte for byte at the default
+threshold before the retune is applied; each updated `Cargo.toml` header has
+the fixes, counts and corpus results.
+
+| Crate | From | To | CLI (ABI) | Upstream parser.c at default threshold | LARGE_STATE_COUNT |
+|---|---|---|---|---|---:|
+| php, php_only | 0.25.1 `58d5643` | [0.25.2 + 1 `c1e1349`](https://github.com/tree-sitter/tree-sitter-php/commit/c1e13490bd656b8869cd47e6f74997ed46750a08) | 0.27.2 (15) | byte-identical (0.27.0 is not) | 838 → 331, 827 → 287 |
+| powershell | 0.26.4 | [v0.26.6 `65ea691`](https://github.com/airbus-cert/tree-sitter-powershell/commit/65ea6919e816a7ac142acec7ee72757f89db8439) | 0.26.13 (15) | byte-identical | 510 → 83 |
+| kotlin-sg | fwcd `1852ea1` + 2 | [fwcd `d6af96d`](https://github.com/fwcd/tree-sitter-kotlin/commit/d6af96d2e23ef0a8ff5ab512864378cf08fba311) | 0.27.2 (14) | made by 0.24.7; counts match, trees identical on 1,085 files | 7159 → 1468 |
+| sequel | `b7057b7` + scanner | [v0.3.13 `4cd7224`](https://github.com/derekstride/tree-sitter-sql/commit/4cd7224bfcf1fee23227c4d626760341c9b26772) + T-SQL exclusions | 0.26.13 (14) | none committed; 0.27.2 output identical | 10 |
+| cue | `dd7b90e` | [0.2.0 `eefee1c`](https://github.com/eonpatapon/tree-sitter-cue/commit/eefee1c1ee76ccf0d7880814155b67c1738d5f89) | upstream's (15) | upstream's file; 0.26.8 rebuilds it byte for byte | not retuned |
+| v | 0.0.4 `ca35516` | [0.0.5 `91ed9d2`](https://github.com/undivisible/tree-sitter-v/commit/91ed9d2b70372def8a286a2510dd21f20a87f450) | upstream's 0.25.10 (15) | upstream's file; 0.26.13 matches its counts | not retuned |
+| janet-simple | `e6c04e4` (difftastic's copy) | [`3c1bdcf`](https://github.com/sogaiu/tree-sitter-janet-simple/commit/3c1bdcfff374138da03a1db25c75efce623910fe) | upstream's 0.25.1 (14) | upstream's file, with its own header | not retuned |
+
+Upstream's own test corpus passes on every parser shipped here: PHP 163,
+PowerShell 165, Kotlin 1,462, CUE 119 and V 135. SQL passes 571 and fails
+exactly the 9 T-SQL body tests that the local exclusions give up; those
+exclusions still save 12,939 states at 0.3.13.
+
+| Parser | Corpus and fixtures | Files | Files with errors before → after | Newly failing | Bytes under ERROR before → after |
+|---|---|---:|---:|---:|---:|
+| PHP | WordPress | 2,077 | 2 → 1 | 0 | 219 → 199 |
+| PowerShell | PowerShell repository | 558 | 186 → 149 | 0 | 821,679 → 262,324 |
+| Kotlin | kotlinx.coroutines | 1,085 | 16 → 0 | 0 | 153 → 0 |
+| SQL | project SQL fixtures | 6 | 6 → 5 | 0 | 7,114 → 6,989 |
+| CUE | cue-lang/cue | 292 | 79 → 10 | 2 | 1,664 → 17 |
+| V | vlang/v vlib, cmd, examples | 10,170 | 7,634 → 6,900 | 302 | 7.69 MB → 5.52 MB |
+| Janet | janet, spork | 215 | 1 → 1 | 0 | 27 → 27 |
+
+The newly failing files are expected or accepted. CUE's two are CUE's own parser
+tests whose expected outcome is a syntax error. V's 302 sit beside 1,036 newly
+clean files; they fail mostly on `uint`/`u128`, generic calls such as
+`f[T](x)`, `import x as _` and `:08x` format specifiers, and 0.0.4's parser
+could not be regenerated from its own grammar.js anyway.
+
+Queries:
+
+- **CUE**: GitComet's query is rebased on upstream's 0.2.0 one. Its additions
+  (`foo?:`/`foo!:` fields, labels as types) stay. Upstream moved
+  `(identifier) @variable` ahead of the field and call patterns because the
+  later pattern wins, which is also GitComet's rule; in the old order it
+  overrode them.
+- **SQL**: upstream fixed its Lua `%d` number pattern (42289bc), so
+  `sql_supplement.scm` is removed; `@float` maps to Number.
+- **V**: upstream's highlights.scm now compiles against its parser, so GitComet
+  uses `tree_sitter_v::HIGHLIGHTS_QUERY` and its patched copy is removed.
+- PHP, PowerShell, Kotlin and Janet remove or rename no named node, and every
+  query compiles (`cargo test -p gitcomet-syntax -p difftastic`).
+
+Declined:
+
+- **latex** (`fa8df44`): label and counter commands become typed nodes, and
+  labels may hold `_`, `/` and `:`. But the counter rules accept only unsigned
+  digits or `\value{...}`, so `\addtocounter{footnote}{-1}` and
+  `\setcounter{x}{\textheight}` become ERRORs. On latex3 (71 .tex files) 4 files
+  newly fail and none become clean. The gains reshape trees the old parser
+  already read without errors. Also, `TS_SMALL_STATE_THRESHOLD=128` leaves this
+  grammar's 2,531 dense rows unchanged, so a regeneration would not shrink it.
+- **c-sharp** and **razor-modern**: master's last change, and v0.24.0, predate
+  the 2026-11-20 check, and the new work is on the `dev` branch, so they still
+  wait together.
+
+Corpus revisions checked:
+
+- [WordPress/WordPress `9d0582e3b`](https://github.com/WordPress/WordPress/commit/9d0582e3b3bd6c9fc88de77a7a9832880bd181cf)
+- [PowerShell/PowerShell `a3b84e764`](https://github.com/PowerShell/PowerShell/commit/a3b84e764a9487c665594c4132de1553bed44bf8)
+- [Kotlin/kotlinx.coroutines `8de702c6c`](https://github.com/Kotlin/kotlinx.coroutines/commit/8de702c6c9d4767607f43e6228825c60ae1c6841)
+- [cue-lang/cue `807589727`](https://github.com/cue-lang/cue/commit/807589727185dfcea72a20faee79dbe50bef236b)
+- [vlang/v `26dcf9e47`](https://github.com/vlang/v/commit/26dcf9e474007a845354d4c428431639796864dd)
+- [janet-lang/janet `2a0fbe5d7`](https://github.com/janet-lang/janet/commit/2a0fbe5d7123ae39823c7e47b092d98bb53acd1d), [janet-lang/spork `c55a6f242`](https://github.com/janet-lang/spork/commit/c55a6f242bee5d22e8d8448905ef2d166bdfa913)
+- [latex3/latex3 `ed66dddb1`](https://github.com/latex3/latex3/commit/ed66dddb1199ea9b69728f57e4c224fe50aa1c6a)
+
 ## Upstream check: 2026-11-20
 
 Every externally sourced grammar was compared with its upstream history since
@@ -476,8 +566,9 @@ add no external token, and leave `parser.c` alone.
 | ocaml | a1c562e (query) | OxCaml's SIMD types are builtin types. |
 
 Waiting for the next full sweep. Each needs `parser.c` regenerated, its counts
-checked against upstream, and its fixes proved on a corpus. fsharp, scala and
-swift were on this list and are taken in the 2026-12-02 sweep above.
+checked against upstream, and its fixes proved on a corpus. The 2026-12-02
+sweep above takes all of it except c-sharp and razor-modern, which still wait,
+and latex, which was declined.
 
 - **c-sharp**: 14 commits, almost all fixes for valid C#. They cover generic
   names against comparisons, `?.` before logical operators, list patterns,

@@ -8796,7 +8796,7 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-cue"
-version = "0.0.1"
+version = "0.2.0"
 dependencies = [
  "tree-sitter-build",
  "tree-sitter-language",
@@ -9214,7 +9214,7 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-powershell"
-version = "0.26.4"
+version = "0.26.6"
 dependencies = [
  "tree-sitter-build",
  "tree-sitter-language",

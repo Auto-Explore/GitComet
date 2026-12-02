@@ -1,15 +1,16 @@
 ; CUE.
 ;
 ; Upstream's queries/highlights.scm from https://github.com/eonpatapon/tree-sitter-cue (MIT),
-; the release vendor/tree-sitter-cue is vendored from. Kept here rather than in
+; at the revision vendor/tree-sitter-cue is vendored from. Kept here rather than in
 ; the vendored crate for the reason vendor/tree-sitter-vue gives: the grammar
-; tracks upstream, the query is ours.
+; tracks upstream, the query is ours. GitComet's additions: `foo?:`/`foo!:`
+; fields, struct-valued and top-level labels as types, and `!` left an operator.
 
 ; Includes
 
 [
   "package"
-	"import"
+  "import"
 ] @include
 
 ; Namespaces
@@ -32,6 +33,8 @@
 [
   "if"
   "else"
+  "otherwise"
+  "fallback"
 ] @conditional
 
 ; Repeats
@@ -49,6 +52,8 @@
   "try"
 ] @keyword
 
+"func" @keyword.function
+
 [
   "in"
 ] @keyword.operator
@@ -57,74 +62,93 @@
 
 [
   "+"
-	"-"
-	"*"
-	"/"
-	"|"
-	"&"
+  "-"
+  "*"
+  "/"
+  "|"
+  "&"
   "||"
   "&&"
-	"=="
-	"!="
+  "=="
+  "!="
   "<"
   "<="
   ">"
   ">="
   "=~"
   "!~"
-	"!"
-	"="
-	"~"
+  "!"
+  "="
+  "~"
+  "->"
 ] @operator
+
+; Variables, which the more specific patterns below override, since a
+; later pattern takes precedence
+
+(identifier) @variable
 
 ; Fields & Properties
 
 (field
-	 (label
-		 (identifier) @field))
+  (label
+  (identifier) @field))
 
 ; `foo?:` and `foo!:` wrap the name in an `optional`/`required` node, so the
 ; pattern above stops matching them. Upstream's query has the same hole.
 
 (field
-	 (label
-		 (optional (identifier) @field)))
+  (label
+    (optional (identifier) @field)))
 
 (field
-	 (label
-		 (required (identifier) @field)))
+  (label
+    (required (identifier) @field)))
 
 (selector_expression
-	  (_)
-		(identifier) @property)
+  (_)
+  (identifier) @property)
 
 ; Functions
 
 (call_expression
-	function: (identifier) @function.call)
+  function: (identifier) @function.call)
 (call_expression
-	function: (selector_expression
-	  (_)
-		(identifier) @function.call))
+  function: (selector_expression
+  (_)
+  (identifier) @function.call))
 (call_expression
-	function: (builtin_function) @function.call)
+  function: (builtin_function) @function.call)
 
 (builtin_function) @function.builtin
 
-; Variables
+; Parameters
 
-(identifier) @variable
+(parameter
+  name: (identifier) @parameter)
+
+(labeled_argument
+  label: (identifier) @parameter)
+
+; Builtin variables
+
+((identifier) @variable.builtin
+  (#any-of? @variable.builtin "self" "__self"))
+
+(call_expression
+  function: (identifier) @function.builtin
+  (#eq? @function.builtin "validator"))
 
 ; Types
 
 (primitive_type) @type.builtin
 
 (field
-	(label (identifier) @type)
-	(value (struct_lit)))
+  (label (identifier) @type)
+  (value (struct_lit)))
 
 ((identifier) @type
- (#match? @type "^(#|_#)"))
+  (#match? @type "^(#|_#)"))
 
 (source_file
   (field
@@ -133,7 +157,7 @@
 
 [
   (slice_type)
-	(pointer_type)
+  (pointer_type)
 ] @type ;; In attributes
 
 ; Punctuation
@@ -153,8 +177,14 @@
 
 [
   (ellipsis)
-	"?"
+  "?"
 ] @punctuation.special
+
+(list_lit "#" @punctuation.special)
+
+(struct_lit "#" @punctuation.special)
+
+(spread_expression "..." @operator)
 
 ; Literals
 
@@ -162,23 +192,21 @@
 
 [
   (escape_char)
-	(escape_unicode)
+  (escape_unicode)
 ] @string.escape
 
 (number) @number
 
 (float) @float
 
-(si_unit
-	(float)
-  (_) @symbol)
+(multiplier) @symbol
 
 (boolean) @boolean
 
 [
   (null)
-	(top)
-	(bottom)
+  (top)
+  (bottom)
 ] @constant.builtin
 
 ; Interpolations
@@ -187,7 +215,7 @@
 
 (interpolation "\\(" (identifier) @variable ")")
 
-; Commments
+; Comments
 
 (comment) @comment @spell
 

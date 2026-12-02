@@ -310,18 +310,18 @@ fn vendored_grammars_keep_the_small_state_retune() {
         ("tree-sitter-fsharp/fsharp_signature", 2),
         ("tree-sitter-haskell", 117),
         ("tree-sitter-julia", 2069),
-        ("tree-sitter-kotlin-sg", 1431),
+        ("tree-sitter-kotlin-sg", 1468),
         ("tree-sitter-objc", 2356),
         ("tree-sitter-ocaml/grammars/interface", 102),
         ("tree-sitter-ocaml/grammars/ocaml", 132),
         ("tree-sitter-ocaml/grammars/type", 100),
-        ("tree-sitter-php/php", 214),
-        ("tree-sitter-php/php_only", 213),
+        ("tree-sitter-php/php", 331),
+        ("tree-sitter-php/php_only", 287),
         ("tree-sitter-powershell", 83),
         ("tree-sitter-ruby", 741),
         ("tree-sitter-rust", 67),
         ("tree-sitter-scala", 556),
-        ("tree-sitter-sequel", 6),
+        ("tree-sitter-sequel", 10),
         ("tree-sitter-swift", 935),
         ("tree-sitter-typescript/tsx", 176),
         ("tree-sitter-typescript/typescript", 166),
@@ -599,16 +599,25 @@ fn vendored_csharp_grammar_reads_parenthesized_operand_before_logical_and() {
 ///
 /// None of them produced an ERROR: `-2.5` split into `number` and a stray
 /// `.5`, `b =~ "x"` became a field plus a unary, and `b[2]` became a field plus
-/// a list. See vendor/tree-sitter-cue.
+/// a list. dd7b90e also split `2Ki` into a number and a stray identifier.
+/// See vendor/tree-sitter-cue.
 #[test]
 fn vendored_cue_grammar_reads_negative_floats_regex_match_and_indexing() {
     let tree = parse_vendored(
         tree_sitter_cue::LANGUAGE.into(),
-        "a: -2.5\nb: c =~ \"x\"\nd: e[2]\ntls?: string\nport!: int\n",
+        "a: -2.5\nb: c =~ \"x\"\nd: e[2]\ntls?: string\nport!: int\nf: 2Ki\n",
     );
     let sexp = tree.root_node().to_sexp();
     assert!(!tree.root_node().has_error(), "{sexp}");
-    assert!(sexp.contains("(float"), "`-2.5` is one float: {sexp}");
+    // Since eefee1c, as in CUE's own parser, `-2.5` is a unary minus on one float.
+    assert!(
+        sexp.contains("(unary_expression argument: (float))"),
+        "`-2.5` keeps its float whole: {sexp}"
+    );
+    assert!(
+        sexp.contains("(si_unit (number) unit: (multiplier))"),
+        "`2Ki` is one number with a multiplier: {sexp}"
+    );
     assert!(sexp.contains("index_expression"), "{sexp}");
     assert!(
         sexp.contains("optional") && sexp.contains("required"),

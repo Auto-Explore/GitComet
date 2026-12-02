@@ -775,7 +775,7 @@ tree-sitter-cpp	0.23.4	MIT
 tree-sitter-crontab	0.1.0	MIT
 tree-sitter-css	0.25.0	MIT
 tree-sitter-csv	1.2.0	MIT
-tree-sitter-cue	0.0.1	MIT
+tree-sitter-cue	0.2.0	MIT
 tree-sitter-dart	0.3.0	MIT
 tree-sitter-devicetree	0.15.0	MIT
 tree-sitter-dhall	0.1.0	MIT
@@ -821,7 +821,7 @@ tree-sitter-ocaml	0.26.0	MIT
 tree-sitter-pascal	0.10.2	MIT
 tree-sitter-perl	1.1.2	MIT
 tree-sitter-php	0.25.1	MIT
-tree-sitter-powershell	0.26.4	MIT
+tree-sitter-powershell	0.26.6	MIT
 tree-sitter-properties	0.3.0	MIT
 tree-sitter-proto	0.6.1	MIT
 tree-sitter-python	0.25.0	MIT

@@ -1,42 +1,61 @@
+function regex(patt) {
+  return RegExp(patt);
+}
+
 // numbers
 const SIGN =
-      choice('-', '+');
+  choice('-', '+');
 const DIGIT =
-      /[0-9]/;
-const HEX_DIGIT =
-      /[0-9A-Fa-f]/;
+  regex("[0-9]");
+const DEC_CHUNK =
+  regex("[0-9][0-9_]*");
+
+const HEX_CHUNK =
+  regex("[a-fA-F0-9][a-fA-F0-9_]*");
+
 const RADIX =
-      choice('2', '3', '4', '5', '6', '7', '8', '9', '10',
-             '11', '12', '13', '14', '15', '16', '17', '18', '19', '20',
-             '21', '22', '23', '24', '25', '26', '27', '28', '29', '30',
-             '31', '32', '33', '34', '35', '36');
+  choice('2', '3', '4', '5', '6', '7', '8', '9', '10',
+         '11', '12', '13', '14', '15', '16', '17', '18', '19', '20',
+         '21', '22', '23', '24', '25', '26', '27', '28', '29', '30',
+         '31', '32', '33', '34', '35', '36');
+const ALPHA =
+  regex("[a-zA-Z]");
 const ALPHA_NUM =
-      /[a-zA-Z0-9]/;
+  regex("[a-zA-Z0-9]");
+const RADIX_CHUNK =
+  regex("[a-zA-Z0-9][a-zA-Z0-9_]*");
 
 // symbols and keywords
-// janet/tools/symcharsgen.c
 const SYM_CHAR_NO_DIGIT_NO_COLON =
-      /[a-zA-Z!$%&*+\-./<?=>@^_]/;
+  regex("[" +
+        "a-zA-Z" +
+        "!$%&*+\\-./<=>?@^_" +
+        "]");
+// see is_symbol_char_gen in janet's tools/symcharsgen.c
 const SYM_CHAR =
-      /[0-9:a-zA-Z!$%&*+\-./<?=>@^_]/;
+  regex("[" +
+        "0-9:" +
+        "a-zA-Z" +
+        "!$%&*+\\-./<=>?@^_" +
+        "]");
 
 // strings
 const STRING_DOUBLE_QUOTE_CONTENT =
-      repeat(choice(/[^\\"]/,
-                    /\\(.|\n)/)); // thanks to tree-sitter-haskell
+  repeat(choice(regex("[^" +
+                      "\\\\" +
+                      "\"" +
+                      "]"),
+                regex("\\\\" +
+                      "(.|\\n)"))); // thanks to tree-sitter-haskell
 
 module.exports = grammar({
   name: 'janet_simple',
 
-  // mdn says \s is:
-  //
-  //   [ \f\n\r\t\v\u00a0\u1680\u2000-\u200a\u2028\u2029\u202f\u205f\u3000\ufeff]
-  //
-  // but that doesn't seem to match what tree-sitter thinks as it appears that
-  // for example, leaving out \x0b, \x0c, or \x00 from the following yields
-  // different behavior (other stuff may also differ)
   extras: $ => [
-    /\s|\x0b|\x0c|\x00/,
+    // see is_whitespace in janet's parser.c
+    regex("\x00|" +
+          "\x09|\x0a|\x0b|\x0c|\x0d|" +
+          "\x20"),
     $.comment
   ],
 
@@ -51,7 +70,7 @@ module.exports = grammar({
       repeat($._lit),
 
     comment: $ =>
-      /#.*/,
+      regex("#.*"),
 
     _lit: $ =>
       choice($.bool_lit,
@@ -80,69 +99,52 @@ module.exports = grammar({
     // simplest things
 
     bool_lit: $ =>
-      // XXX: without the token here, false and true are exposed as
-      //      anonymous nodes it seems...
-      //      yet, the same does not happen for nil...strange
-      token(choice('false',
-                   'true')),
+      choice('false',
+             'true'),
 
     kwd_lit: $ =>
-      prec(2, token(seq(':',
-                        repeat(SYM_CHAR)))),
+      prec(2,
+           token(seq(':',
+                     repeat(SYM_CHAR)))),
 
     nil_lit: $ =>
       'nil',
 
     num_lit: $ =>
-      prec(5, choice($._dec,
-                     $._hex,
-                     $._radix)),
-
-    _dec: $ =>
-      token(seq(optional(SIGN),
-                choice(seq(repeat1(DIGIT),
-                           repeat('_'),
-                           optional('.'),
-                           repeat('_'),
-                           repeat(DIGIT),
-                           repeat('_')),
-                       seq(repeat(DIGIT),
-                           repeat('_'),
-                           optional('.'),
-                           repeat('_'),
-                           repeat1(DIGIT),
-                           repeat('_'))),
-                optional(seq(choice('e', 'E'),
-                             optional(SIGN),
-                             repeat1(DIGIT))))),
-
-    _hex: $ =>
-      token(seq(optional(SIGN),
-                '0',
-                'x',
-                choice(seq(repeat1(HEX_DIGIT),
-                           repeat('_'),
-                           optional('.'),
-                           repeat('_'),
-                           repeat(HEX_DIGIT),
-                           repeat('_')),
-                       seq(repeat(HEX_DIGIT),
-                           repeat('_'),
-                           optional('.'),
-                           repeat('_'),
-                           repeat1(HEX_DIGIT),
-                           repeat('_'))))),
+      prec(5,
+           choice($._radix,
+                  $._hex,
+		  $._dec)),
 
     _radix: $ =>
       token(seq(optional(SIGN),
-                seq(RADIX,
-                    choice('r', 'R'),
-                    ALPHA_NUM,
-                    repeat(choice(repeat(ALPHA_NUM),
-                                  repeat('_'))),
-                    optional(seq('&',
-                                 optional(SIGN),
-                                 repeat1(DIGIT)))))),
+                RADIX,
+                'r',
+                choice(seq(optional('.'), RADIX_CHUNK),
+                       seq(RADIX_CHUNK, '.', optional(RADIX_CHUNK))),
+                optional(seq('&',
+                             optional(SIGN),
+                             repeat1(ALPHA_NUM))),
+                optional(seq(':', ALPHA)))),
+
+    _hex: $ =>
+      token(seq(optional(SIGN),
+                '0x',
+                choice(seq(optional('.'), HEX_CHUNK),
+                       seq(HEX_CHUNK, '.', optional(HEX_CHUNK))),
+                optional(seq(choice('p', 'P'),
+                             optional(SIGN),
+                             repeat1(DIGIT))),
+                optional(seq(':', ALPHA)))),
+
+    _dec: $ =>
+      token(seq(optional(SIGN),
+                choice(seq(optional('.'), DEC_CHUNK),
+                       seq(DEC_CHUNK, '.', optional(DEC_CHUNK))),
+                optional(seq(choice('e', 'E'),
+                             optional(SIGN),
+                             repeat1(DIGIT))),
+                optional(seq(':', ALPHA)))),
 
     str_lit: $ =>
       token(seq('"',
@@ -201,16 +203,25 @@ module.exports = grammar({
           $._lit),
 
     // following all work at the repl..
-    //   |8, ||8, |||8, etc.
-    //   |~(:x)
-    //   |{:a 1}
-    //   |[1 2]
-    //   |"a"
-    //   |:w
-    //   |a-sym
-    //   |@[8 9]
     //   |(= $ 1)
-    // XXX: |() doesn't work...but don't bother disallowing
+    //   |[1 2]
+    //   |@[8 9]
+    //   |@(:fun :time)
+    //   |{:a 1}
+    //   |@{:pose :sit}
+    //   |'(0)
+    //   |~(:x)
+    //   |:kwd
+    //   |a-sym
+    //   |"a-str"
+    //   |@"buffer"
+    //   |``long-string``
+    //   |@``long-buffer``
+    //   |false
+    //   |nil
+    //   |8
+    //   ||8, |||8, etc.
+    //   |()
     short_fn_lit: $ =>
       seq('|',
           $._lit),
