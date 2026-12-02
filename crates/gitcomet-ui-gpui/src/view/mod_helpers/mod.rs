@@ -251,7 +251,7 @@ pub(in crate::view) fn remote_web_request(repo: &RepoState) -> RemoteWebRequest 
     if remotes.is_empty() {
         return RemoteWebRequest::NoRemotes;
     }
-    let mut pages = permalink::remote_web_pages(remotes);
+    let mut pages = permalink::remote_web_pages(remotes, &repo.ssh_config);
     match pages.len() {
         0 => RemoteWebRequest::NoWebPage,
         1 => RemoteWebRequest::Open(pages.remove(0)),

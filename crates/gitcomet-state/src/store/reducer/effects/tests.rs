@@ -272,7 +272,10 @@ fn unknown_repo_handlers_are_noops() {
             &crate::store::reducer::test_inputs::clock(),
             &mut state,
             repo_id,
-            Ok(Vec::new())
+            Ok(crate::msg::LoadedRemotes {
+                remotes: Vec::new(),
+                ssh_config: Default::default(),
+            })
         )
         .is_empty()
     );
@@ -1804,6 +1807,50 @@ fn clearing_selection_dissolves_multi_selection() {
 }
 
 #[test]
+fn remotes_keep_the_ssh_config_they_were_read_with() {
+    use gitcomet_core::ssh_config::SshConfig;
+
+    let repo_id = RepoId(1);
+    let mut state = new_state_with_repo(repo_id);
+    let work = Arc::new(SshConfig::from_text("Host work\n HostName github.com\n"));
+    let load = |state: &mut AppState, result| {
+        remotes_loaded(
+            &crate::store::reducer::test_inputs::clock(),
+            state,
+            repo_id,
+            result,
+        );
+        let repo = repo_mut(state, repo_id);
+        (Arc::clone(&repo.ssh_config), repo.remotes_rev)
+    };
+    let loaded = |ssh_config: &Arc<SshConfig>| {
+        Ok(crate::msg::LoadedRemotes {
+            remotes: Vec::new(),
+            ssh_config: Arc::clone(ssh_config),
+        })
+    };
+
+    let (_, first_rev) = load(&mut state, loaded(&Arc::default()));
+    let (stored, rev) = load(&mut state, loaded(&work));
+    assert_eq!(stored.host_name("work").as_deref(), Some("github.com"));
+    assert_ne!(rev, first_rev, "a changed config changes the remotes");
+
+    let same = Arc::new(SshConfig::from_text("Host work\n HostName github.com\n"));
+    let (_, same_rev) = load(&mut state, loaded(&same));
+    assert_eq!(same_rev, rev, "an equal config is no change");
+
+    let (kept, _) = load(
+        &mut state,
+        Err(Error::new(ErrorKind::Backend("config unreadable".into()))),
+    );
+    assert_eq!(
+        kept.host_name("work").as_deref(),
+        Some("github.com"),
+        "a failed load keeps the config"
+    );
+}
+
+#[test]
 fn loaded_handlers_reschedule_when_pending() {
     let repo_id = RepoId(1);
     let mut state = new_state_with_repo(repo_id);
@@ -1830,7 +1877,10 @@ fn loaded_handlers_reschedule_when_pending() {
         &crate::store::reducer::test_inputs::clock(),
         &mut state,
         repo_id,
-        Ok(Vec::new()),
+        Ok(crate::msg::LoadedRemotes {
+            remotes: Vec::new(),
+            ssh_config: Default::default(),
+        }),
     );
     assert_eq!(effects.len(), 1);
     assert!(matches!(

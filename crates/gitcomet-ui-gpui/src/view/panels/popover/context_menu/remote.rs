@@ -8,7 +8,9 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId, name: &str) -> ContextM
         .and_then(|repo| repo.remotes.ready())
         .and_then(|remotes| remotes.iter().find(|remote| remote.name == name))
         .and_then(|remote| remote.url.as_deref());
-    let web_url = remote_url.and_then(permalink::remote_web_url);
+    let web_url = remote_url
+        .zip(repo)
+        .and_then(|(url, repo)| permalink::remote_web_url(url, &repo.ssh_config));
 
     let mut items = vec![ContextMenuItem::Header("Remote".into())];
     items.push(ContextMenuItem::Label(name.to_owned().into()));

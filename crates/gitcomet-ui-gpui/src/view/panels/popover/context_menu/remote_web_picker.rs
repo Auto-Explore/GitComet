@@ -9,8 +9,10 @@ pub(super) fn model(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
         .repos
         .iter()
         .find(|repo| repo.id == repo_id)
-        .and_then(|repo| repo.remotes.ready())
-        .map(|remotes| permalink::remote_web_pages(remotes))
+        .and_then(|repo| {
+            let remotes = repo.remotes.ready()?;
+            Some(permalink::remote_web_pages(remotes, &repo.ssh_config))
+        })
         .unwrap_or_default();
 
     let mut items = vec![

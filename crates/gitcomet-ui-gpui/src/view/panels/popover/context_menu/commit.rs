@@ -384,7 +384,9 @@ fn model_with_header(
         .iter()
         .find(|repo| repo.id == repo_id)
         .and_then(|repo| match &repo.remotes {
-            Loadable::Ready(remotes) => permalink::commit_permalink(remotes, &sha),
+            Loadable::Ready(remotes) => {
+                permalink::commit_permalink(remotes, &repo.ssh_config, &sha)
+            }
             _ => None,
         })
     {

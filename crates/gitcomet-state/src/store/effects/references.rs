@@ -1,5 +1,5 @@
 use crate::model::AppState;
-use crate::msg::{InternalMsg, Msg, ReferenceEffect};
+use crate::msg::{InternalMsg, LoadedRemotes, Msg, ReferenceEffect};
 use crate::store::repository_runtime::RepositoryRuntimes;
 use crate::store::{
     executor::{StoreExecutorPool, TaskExecutor},
@@ -116,7 +116,12 @@ fn run(
         },
         ReferenceEffect::LoadRemotes { repo_id } => InternalMsg::RemotesLoaded {
             repo_id,
-            result: repo.list_remotes(cancellation),
+            result: repo
+                .list_remotes(cancellation)
+                .map(|remotes| LoadedRemotes {
+                    remotes,
+                    ssh_config: Arc::new(gitcomet_core::ssh_config::read_user_config()),
+                }),
         },
         ReferenceEffect::LoadRemoteBranches { repo_id } => InternalMsg::RemoteBranchesLoaded {
             repo_id,
