@@ -9206,7 +9206,7 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-php"
-version = "0.25.1"
+version = "0.25.2"
 dependencies = [
  "tree-sitter-build",
  "tree-sitter-language",
