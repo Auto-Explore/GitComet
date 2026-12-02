@@ -14,10 +14,10 @@
 use super::extension_panels::{RepoKey, repo_key};
 use super::view_jumps::{Jump, JumpProbe, JumpSide};
 use super::*;
-use gitcomet_extension_api::JumpEnd;
 use gitcomet_extension_api::{
-    ContributionId, DetailsTabDescriptor, PanelArea, PanelContentPolicy, PanelTabDescriptor,
-    RepositoryViewContext, RepositoryViewDescriptor, SidebarTabDescriptor, ViewBuilder, ViewTarget,
+    ContributionId, DetailsTabDescriptor, JumpEnd, JumpId, PanelArea, PanelContentPolicy,
+    PanelTabDescriptor, RepositoryViewContext, RepositoryViewDescriptor, SidebarTabDescriptor,
+    ViewBuilder, ViewTarget,
 };
 use gitcomet_state::model::ViewNavDir;
 use std::rc::Rc;
@@ -672,7 +672,7 @@ impl GitCometView {
         if from.selection() == to.selection() {
             return;
         }
-        let id = gitcomet_extension_api::JumpId::new(self.next_jump);
+        let id = JumpId::new(self.next_jump);
         self.next_jump += 1;
         self.view_jumps
             .entry(repo.spec.workdir.clone())
@@ -713,7 +713,7 @@ impl GitCometView {
         &self,
         repo: &RepoState,
         side: JumpSide,
-        jump: gitcomet_extension_api::JumpId,
+        jump: JumpId,
         end: JumpEnd,
         cx: &mut gpui::Context<Self>,
     ) {
