@@ -421,3 +421,146 @@ fn commit_file_click_opens_a_renamed_file_from_its_old_path(cx: &mut gpui::TestA
     assert_eq!(target.file_path(), Some(Path::new("src/new.rs")));
     assert_eq!(target.old_file_path(), Some(Path::new("src/old.rs")));
 }
+
+/// Seeds a diff of `SHA_A:z.rs` waiting to follow `SHA_B`, whose files in
+/// Git's order are `z.rs`, `src/b.rs` (added) and `a.rs`, and returns the
+/// diff the store moves to.
+fn first_row_follow(
+    cx: &mut gpui::TestAppContext,
+    layout: crate::view::FileListLayout,
+    details_collapsed: bool,
+) -> DiffTarget {
+    first_row_follow_after(cx, layout, details_collapsed, false)
+}
+
+/// With `settled_first`, the same state is drawn once without the follow, so
+/// only the follow changes when it arrives.
+fn first_row_follow_after(
+    cx: &mut gpui::TestAppContext,
+    layout: crate::view::FileListLayout,
+    details_collapsed: bool,
+    settled_first: bool,
+) -> DiffTarget {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let repo_id = RepoId(163);
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.details_pane
+                .update(cx, |pane, _cx| pane.file_list_layout = layout);
+            this.set_details_collapsed(details_collapsed, cx);
+        });
+    });
+    let shown = DiffTarget::commit(CommitId(SHA_A.into()), "z.rs".into());
+    let push = |cx: &mut gpui::VisualTestContext, follow: bool| {
+        cx.update(|_window, app| {
+            view.update(app, |this, cx| {
+                let mut repo = opening_repo_state(repo_id, Path::new("/tmp/repo-first-row-follow"));
+                repo.open = Loadable::Ready(());
+                let selected = CommitId(SHA_B.into());
+                repo.history_state.selected_commit = Some(selected.clone());
+                repo.history_state.selected_commit_rev = 1;
+                repo.history_state.commit_details_rev = 1;
+                repo.history_state.commit_details = Loadable::Ready(Arc::new(CommitDetails {
+                    id: selected.clone(),
+                    message: "subject".to_string(),
+                    author_name: String::new(),
+                    author_email: String::new(),
+                    authored_at_unix: 0,
+                    committed_at: "2026-03-08 12:34:56 +0200".to_string(),
+                    committed_at_unix: 0,
+                    parent_ids: vec![],
+                    files: vec![
+                        file("z.rs"),
+                        CommitFileChange::new("src/b.rs".into(), FileStatusKind::Added),
+                        file("a.rs"),
+                    ],
+                }));
+                repo.diff_state.diff_target = Some(shown.clone());
+                repo.diff_state.diff_target_rev = 7;
+                repo.history_state.pending_diff_follow =
+                    follow.then_some(gitcomet_state::model::PendingDiffFollow {
+                        commit_id: selected,
+                        diff_target_rev: 7,
+                        stage: gitcomet_state::model::DiffFollowStage::AwaitingFirstRow,
+                    });
+                push_test_state(this, app_state_with_repo(repo, repo_id), cx);
+            });
+        });
+        cx.update(|window, app| {
+            let _ = window.draw(app);
+        });
+        cx.run_until_parked();
+    };
+    if settled_first {
+        push(cx, false);
+    }
+    push(cx, true);
+    let mut followed = None;
+    for _ in 0..300 {
+        cx.update(|window, app| {
+            let _ = window.draw(app);
+        });
+        cx.run_until_parked();
+        let target = cx.update(|_window, app| {
+            view.read(app).store.snapshot().repos[0]
+                .diff_state
+                .diff_target
+                .clone()
+        });
+        if target.as_ref() != Some(&shown) {
+            followed = target;
+            break;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    followed.expect("the details pane answers the follow with its first drawn row")
+}
+
+#[gpui::test]
+fn a_follow_without_the_open_file_opens_the_first_flat_row(cx: &mut gpui::TestAppContext) {
+    assert_eq!(
+        first_row_follow(cx, crate::view::FileListLayout::Flat, false),
+        DiffTarget::commit(CommitId(SHA_B.into()), "a.rs".into()),
+        "the flat list sorts by path, unlike Git's order"
+    );
+}
+
+#[gpui::test]
+fn a_follow_without_the_open_file_opens_the_first_tree_row(cx: &mut gpui::TestAppContext) {
+    assert_eq!(
+        first_row_follow(cx, crate::view::FileListLayout::Tree, false),
+        DiffTarget::commit(CommitId(SHA_B.into()), "src/b.rs".into()),
+        "folders come first in a tree"
+    );
+}
+
+#[gpui::test]
+fn a_follow_without_the_open_file_opens_the_first_grouped_row(cx: &mut gpui::TestAppContext) {
+    assert_eq!(
+        first_row_follow(cx, crate::view::FileListLayout::Groups, false),
+        DiffTarget::commit(CommitId(SHA_B.into()), "src/b.rs".into()),
+        "the Added group comes before Modified"
+    );
+}
+
+#[gpui::test]
+fn a_follow_without_the_open_file_answers_with_the_details_pane_collapsed(
+    cx: &mut gpui::TestAppContext,
+) {
+    assert_eq!(
+        first_row_follow(cx, crate::view::FileListLayout::Flat, true),
+        DiffTarget::commit(CommitId(SHA_B.into()), "a.rs".into()),
+    );
+}
+
+#[gpui::test]
+fn a_follow_arriving_alone_still_reaches_the_details_pane(cx: &mut gpui::TestAppContext) {
+    assert_eq!(
+        first_row_follow_after(cx, crate::view::FileListLayout::Flat, false, true),
+        DiffTarget::commit(CommitId(SHA_B.into()), "a.rs".into()),
+        "a pending follow is part of the pane's fingerprint"
+    );
+}

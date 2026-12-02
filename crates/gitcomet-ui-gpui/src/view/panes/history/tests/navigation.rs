@@ -465,3 +465,234 @@ fn cached_history_paging_at_a_boundary_keeps_the_selection(cx: &mut gpui::TestAp
 fn indexed_history_paging_at_a_boundary_keeps_the_selection(cx: &mut gpui::TestAppContext) {
     paging_at_a_boundary_keeps_the_selection(cx, true);
 }
+
+impl NavigationFixture {
+    fn open_diff_of(&self, cx: &mut gpui::VisualTestContext, index: usize) {
+        let target = DiffTarget::commit(self.commits[index].id.clone(), PathBuf::from("a.rs"));
+        self.store.dispatch(Msg::SelectDiff {
+            repo_id: RepoId(1),
+            target: target.clone(),
+        });
+        wait_for_store(cx, &self.root, "diff opened", || {
+            self.store.snapshot().repos[0]
+                .diff_state
+                .diff_target
+                .as_ref()
+                == Some(&target)
+        });
+        assert!(self.history_hidden(cx), "the diff takes the main pane");
+    }
+
+    fn history_hidden(&self, cx: &mut gpui::VisualTestContext) -> bool {
+        cx.update(|_, app| {
+            self.root.read(app).main_pane.read(app).active_content(app)
+                == crate::view::panes::main::MainPaneContent::Diff
+        })
+    }
+
+    fn click(&self, cx: &mut gpui::VisualTestContext, selector: &'static str) {
+        let center = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("{selector} should render"))
+            .center();
+        cx.simulate_click(center, gpui::Modifiers::default());
+        sync_view_with_store(cx, &self.root);
+    }
+
+    fn selected(&self) -> Option<CommitId> {
+        self.store.snapshot().repos[0]
+            .history_state
+            .selected_commit
+            .clone()
+    }
+
+    fn focus_diff(&self, cx: &mut gpui::VisualTestContext) {
+        cx.update(|window, app| {
+            let focus = self
+                .root
+                .read(app)
+                .diff_renderer
+                .read(app)
+                .diff_panel_focus_handle
+                .clone();
+            window.focus(&focus, app);
+            let _ = window.draw(app);
+        });
+        cx.run_until_parked();
+    }
+}
+
+fn arrows_step_while_a_diff_hides_history(cx: &mut gpui::TestAppContext, indexed: bool) {
+    let (fixture, cx) = mount_navigation(cx, indexed, 8);
+    // Indexed history loaded rows 0..4; row 4 has only its projection.
+    cx.simulate_keystrokes("down down down");
+    fixture.assert_commit(cx, 3);
+    fixture.open_diff_of(cx, 3);
+
+    fixture.click(cx, "commit_details_next_commit");
+    fixture.assert_commit(cx, 4);
+    assert!(fixture.history_hidden(cx), "stepping keeps the diff open");
+    fixture.click(cx, "commit_details_next_commit");
+    fixture.assert_commit(cx, 5);
+    fixture.click(cx, "commit_details_previous_commit");
+    fixture.assert_commit(cx, 4);
+    assert!(fixture.history_hidden(cx));
+}
+
+#[gpui::test]
+fn cached_history_arrows_step_while_a_diff_hides_history(cx: &mut gpui::TestAppContext) {
+    arrows_step_while_a_diff_hides_history(cx, false);
+}
+
+#[gpui::test]
+fn indexed_history_arrows_step_while_a_diff_hides_history(cx: &mut gpui::TestAppContext) {
+    arrows_step_while_a_diff_hides_history(cx, true);
+}
+
+fn commit_keys_step_from_history_and_the_diff(cx: &mut gpui::TestAppContext, indexed: bool) {
+    let (fixture, cx) = mount_navigation(cx, indexed, 6);
+    cx.simulate_keystrokes("alt-shift-down");
+    fixture.assert_commit(cx, 1);
+
+    fixture.open_diff_of(cx, 1);
+    fixture.focus_diff(cx);
+    cx.simulate_keystrokes("alt-shift-down");
+    fixture.assert_commit(cx, 2);
+    cx.simulate_keystrokes("alt-shift-up alt-shift-up");
+    fixture.assert_commit(cx, 0);
+    assert!(fixture.history_hidden(cx));
+}
+
+#[gpui::test]
+fn cached_history_commit_keys_step_from_history_and_the_diff(cx: &mut gpui::TestAppContext) {
+    commit_keys_step_from_history_and_the_diff(cx, false);
+}
+
+#[gpui::test]
+fn indexed_history_commit_keys_step_from_history_and_the_diff(cx: &mut gpui::TestAppContext) {
+    commit_keys_step_from_history_and_the_diff(cx, true);
+}
+
+#[gpui::test]
+fn commit_arrows_stop_at_either_end(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 3);
+    fixture.open_diff_of(cx, 0);
+    fixture.click(cx, "commit_details_previous_commit");
+    assert_eq!(fixture.selected(), Some(fixture.commits[0].id.clone()));
+
+    fixture.click(cx, "commit_details_next_commit");
+    fixture.click(cx, "commit_details_next_commit");
+    fixture.assert_commit(cx, 2);
+    fixture.click(cx, "commit_details_next_commit");
+    assert_eq!(fixture.selected(), Some(fixture.commits[2].id.clone()));
+}
+
+#[gpui::test]
+fn the_diff_badge_marks_and_selects_a_commit_other_than_the_selection(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (fixture, cx) = mount_navigation(cx, false, 4);
+    fixture.open_diff_of(cx, 0);
+    assert!(
+        cx.debug_bounds("diff_unselected_commit_badge").is_none(),
+        "no badge while the diff shows the selected commit"
+    );
+
+    fixture.click(cx, "commit_details_next_commit");
+    fixture.assert_commit(cx, 1);
+    assert!(
+        cx.debug_bounds("diff_unselected_commit_badge").is_none(),
+        "no badge while the diff waits to follow"
+    );
+    cx.update(|_, app| {
+        fixture.root.update(app, |root, cx| {
+            let mut state = (*root.store.snapshot()).clone();
+            state.repos[0].history_state.pending_diff_follow = None;
+            root.store.replace_snapshot_for_test(Arc::new(state));
+            crate::view::test_support::sync_store_snapshot(root, cx);
+        });
+    });
+    sync_view_with_store(cx, &fixture.root);
+
+    fixture.click(cx, "diff_unselected_commit_badge");
+    fixture.assert_commit(cx, 0);
+    assert!(
+        fixture.history_hidden(cx),
+        "selecting the diff's commit keeps it open"
+    );
+    assert!(cx.debug_bounds("diff_unselected_commit_badge").is_none());
+}
+
+fn commit_steps_pass_over_working_tree_rows(cx: &mut gpui::TestAppContext, indexed: bool) {
+    use gitcomet_core::domain::{FileStatus, FileStatusKind, WorktreeDirtySummary};
+
+    let (fixture, cx) = mount_navigation(cx, indexed, 6);
+    let path = PathBuf::from("/tmp/history-step-linked-worktree");
+    let mut state = (*fixture.store.snapshot()).clone();
+    let repo = &mut state.repos[0];
+    repo.worktree_status = Loadable::Ready(Arc::new(vec![FileStatus {
+        path: "README.md".into(),
+        kind: FileStatusKind::Modified,
+        conflict: None,
+    }]));
+    repo.worktree_status_rev += 1;
+    repo.worktree_dirty = Loadable::Ready(Arc::new(vec![WorktreeDirtySummary {
+        path: path.clone(),
+        head: Some(fixture.commits[2].id.clone()),
+        branch: Some("linked".into()),
+        detached: false,
+        added: 1,
+        modified: 0,
+        deleted: 0,
+        staged: Vec::new(),
+        unstaged: Vec::new(),
+        line_stats: Default::default(),
+    }]));
+    repo.worktree_dirty_rev += 1;
+    fixture
+        .store
+        .replace_snapshot_for_test(Arc::new(state.clone()));
+    set_history_view_state_for_tests(cx, &fixture.root, Arc::new(state));
+
+    // Rows: working tree, commit 0, commit 1, linked worktree, commit 2.
+    cx.simulate_keystrokes("alt-shift-up");
+    sync_view_with_store(cx, &fixture.root);
+    assert_eq!(
+        fixture.selected(),
+        Some(fixture.commits[0].id.clone()),
+        "no commit above the newest one; the working tree row is not a commit"
+    );
+    cx.simulate_keystrokes("alt-shift-down alt-shift-down");
+    fixture.assert_commit(cx, 2);
+    assert_eq!(
+        fixture.store.snapshot().repos[0]
+            .history_state
+            .worktree_selection,
+        None,
+        "the linked worktree row is passed over"
+    );
+
+    cx.simulate_keystrokes("up");
+    wait_for_store(
+        cx,
+        &fixture.root,
+        "plain Up still lands on the worktree row",
+        || {
+            fixture.store.snapshot().repos[0]
+                .history_state
+                .worktree_selection
+                .as_ref()
+                == Some(&path)
+        },
+    );
+}
+
+#[gpui::test]
+fn cached_history_commit_steps_pass_over_working_tree_rows(cx: &mut gpui::TestAppContext) {
+    commit_steps_pass_over_working_tree_rows(cx, false);
+}
+
+#[gpui::test]
+fn indexed_history_commit_steps_pass_over_working_tree_rows(cx: &mut gpui::TestAppContext) {
+    commit_steps_pass_over_working_tree_rows(cx, true);
+}

@@ -5,7 +5,7 @@ use crate::view::{
     ChangeTrackingView, DiffContentMode, DiffViewMode, DiffWhitespaceMode, ErrorReport,
     PopoverRequest, StatusSection, components,
 };
-use gitcomet_core::domain::{DiffArea, DiffTarget};
+use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget};
 use gitcomet_state::model::RepoId;
 use gpui::{AnyWindowHandle, App, Bounds, Entity, Pixels, Point, SharedString, WeakEntity};
 use std::path::{Path, PathBuf};
@@ -52,6 +52,10 @@ pub(in crate::view) enum DiffCommand {
     OpenFileHistory {
         repo: RepoId,
         path: PathBuf,
+    },
+    SelectShownCommit {
+        repo: RepoId,
+        commit: CommitId,
     },
     FocusReviewFiles {
         window: AnyWindowHandle,

@@ -307,6 +307,26 @@ impl HistoryListPlan {
         self.show_working_tree_summary_row
     }
 
+    pub(in crate::view) fn commit_row_from(
+        &self,
+        list_ix: usize,
+        direction: i8,
+        len: usize,
+    ) -> Option<usize> {
+        let mut ix = list_ix;
+        while ix < len {
+            if matches!(self.row_at(ix), Some(HistoryListRow::Commit { .. })) {
+                return Some(ix);
+            }
+            ix = if direction.is_negative() {
+                ix.checked_sub(1)?
+            } else {
+                ix + 1
+            };
+        }
+        None
+    }
+
     /// Identity of the interleaving, for caches that store a `list_ix`.
     /// Two plans that place the same rows at the same indices hash equal.
     pub(in crate::view) fn fingerprint(&self) -> u64 {

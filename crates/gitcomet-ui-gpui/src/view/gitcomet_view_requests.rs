@@ -69,6 +69,7 @@ pub(in crate::view) enum RootRequest {
     CancelFilesystemOperations,
     FocusDiffPanel,
     FocusHistoryPanel,
+    SelectAdjacentCommit(i8),
     RebuildDiffCache,
     DiscardFileEdits {
         repo_id: RepoId,
@@ -326,6 +327,9 @@ impl GitCometView {
             RootRequest::ToggleDetails => self.set_details_collapsed(!self.details_collapsed, cx),
             RootRequest::NavigateBack => self.dispatch_global_nav(false, cx),
             RootRequest::NavigateForward => self.dispatch_global_nav(true, cx),
+            RootRequest::SelectAdjacentCommit(direction) => {
+                self.select_adjacent_commit(direction, cx)
+            }
             RootRequest::CancelFilesystemOperations => self.cancel_filesystem_operations(cx),
             RootRequest::RebuildDiffCache => self.diff_renderer.update(cx, |pane, cx| {
                 pane.rebuild_diff_cache(cx);

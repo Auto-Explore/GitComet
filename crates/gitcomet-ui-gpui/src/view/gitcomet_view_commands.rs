@@ -288,6 +288,8 @@ impl GitCometView {
                     self.store.dispatch(Msg::LoadLfsLocks { repo_id });
                 }
             }
+            Command::PreviousCommit => self.select_adjacent_commit(-1, cx),
+            Command::NextCommit => self.select_adjacent_commit(1, cx),
             Command::PreviousRepoTab => {
                 self.activate_previous_repo_tab(cx);
             }

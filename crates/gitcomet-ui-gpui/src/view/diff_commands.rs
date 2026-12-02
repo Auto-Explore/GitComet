@@ -171,6 +171,11 @@ pub(super) fn for_window(root: WeakEntity<GitCometView>) -> DiffCommands {
                         cx.notify();
                     })
                 }
+                DiffCommand::SelectShownCommit { repo, commit } => {
+                    root.main_pane.update(cx, |pane, cx| {
+                        pane.select_shown_diff_commit(repo, commit, cx)
+                    })
+                }
                 DiffCommand::OpenPopover { .. }
                 | DiffCommand::FocusReviewFiles { .. }
                 | DiffCommand::OpenHostedMenu { .. }

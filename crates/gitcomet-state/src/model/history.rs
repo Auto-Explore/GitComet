@@ -85,14 +85,14 @@ impl HistoryState {
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub struct PendingDiffFollow {
     pub commit_id: CommitId,
     pub diff_target_rev: u64,
     pub stage: DiffFollowStage,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub enum DiffFollowStage {
     AwaitingDetails,
     AwaitingFirstRow,

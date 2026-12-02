@@ -2503,6 +2503,17 @@ impl GitCometView {
             .diff_pane_for_keys(scope, window, cx)
     }
 
+    pub(in crate::view) fn select_adjacent_commit(
+        &mut self,
+        direction: i8,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let history = self.main_pane.read(cx).history_view.clone();
+        history.update(cx, |history, cx| {
+            history.history_select_neighbor_commit(direction, cx);
+        });
+    }
+
     /// Cmd/Ctrl+F outside the side panes opens the search of the diff the
     /// diff keys act on ([`Self::diff_shortcut_target`]): History's find or
     /// diff search, or the hosted diff pane in the extension view or overlay
