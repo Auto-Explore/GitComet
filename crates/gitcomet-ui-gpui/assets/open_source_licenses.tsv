@@ -28,7 +28,7 @@ addr2line	0.27.1	Apache-2.0 OR MIT
 adler2	2.0.1	0BSD OR MIT OR Apache-2.0
 adler32furious	0.1.2	MIT OR Apache-2.0
 aes	0.9.4	MIT OR Apache-2.0
-ahash	0.8.14	MIT OR Apache-2.0
+ahash	0.8.15	MIT OR Apache-2.0
 aho-corasick	1.1.5	Unlicense OR MIT
 alacritty_terminal	0.26.0	Apache-2.0
 aligned	0.4.3	MIT OR Apache-2.0
@@ -49,7 +49,7 @@ arc-swap	1.9.5	MIT OR Apache-2.0
 arg_enum_proc_macro	0.3.4	MIT
 arraydeque	0.5.1	MIT/Apache-2.0
 arrayref	0.3.9	BSD-2-Clause
-arrayvec	0.7.8	MIT OR Apache-2.0
+arrayvec	0.7.9	MIT OR Apache-2.0
 as-raw-xcb-connection	1.0.1	MIT OR Apache-2.0
 as-slice	0.2.1	MIT OR Apache-2.0
 ash	0.38.0+1.3.281	MIT OR Apache-2.0
@@ -106,7 +106,7 @@ bumpalo	3.20.4	MIT OR Apache-2.0
 by_address	1.2.1	MIT OR Apache-2.0
 bytemuck	1.25.2	Zlib OR Apache-2.0 OR MIT
 bytemuck_derive	1.12.1	Zlib OR Apache-2.0 OR MIT
-byteorder	1.5.0	Unlicense OR MIT
+byteorder	1.5.1	Unlicense OR MIT
 byteorder-lite	0.1.0	Unlicense OR MIT
 bytes	1.12.2	MIT
 bytesize	2.7.0	Apache-2.0
@@ -114,7 +114,7 @@ calloop	0.14.5	MIT
 calloop-wayland-source	0.4.1	MIT
 cast	0.3.0	MIT OR Apache-2.0
 cbc	0.2.1	MIT OR Apache-2.0
-cc	1.11.3	MIT OR Apache-2.0
+cc	1.12.0	MIT OR Apache-2.0
 cexpr	0.6.0	Apache-2.0/MIT
 cfg-if	1.0.5	MIT OR Apache-2.0
 cfg_aliases	0.2.2	MIT
@@ -180,7 +180,7 @@ defmt	0.3.101	MIT OR Apache-2.0
 defmt	1.2.0	MIT OR Apache-2.0
 defmt-macros	1.2.0	MIT OR Apache-2.0
 defmt-parser	1.1.0	MIT OR Apache-2.0
-dekobon-tree-sitter-groovy	0.6.0	Apache-2.0 OR MIT
+dekobon-tree-sitter-groovy	0.7.0	Apache-2.0 OR MIT
 deranged	0.5.9	MIT OR Apache-2.0
 derive_more	2.1.1	MIT
 derive_more-impl	2.1.1	MIT
@@ -210,19 +210,19 @@ equator-macro	0.4.2	MIT
 equivalent	1.0.3	Apache-2.0 OR MIT
 erased-serde	0.4.11	MIT OR Apache-2.0
 errno	0.3.15	MIT OR Apache-2.0
-etagere	0.3.0	MIT OR Apache-2.0
+etagere	0.3.1	MIT OR Apache-2.0
 euclid	0.22.14	MIT OR Apache-2.0
 event-listener	5.4.2	Apache-2.0 OR MIT
 event-listener-strategy	0.5.4	Apache-2.0 OR MIT
 exr	1.74.3	BSD-3-Clause
 fast_image_resize	6.2.0	MIT OR Apache-2.0
-faster-hex	2.0.0	MIT
+faster-hex	2.1.0	MIT
 fastrand	2.5.0	Apache-2.0 OR MIT
 fax	0.2.7	MIT
 fdeflate	0.3.7	MIT OR Apache-2.0
 filedescriptor	0.8.3	MIT
 filetime	0.2.30	MIT/Apache-2.0
-find-msvc-tools	0.1.15	MIT OR Apache-2.0
+find-msvc-tools	0.1.16	MIT OR Apache-2.0
 fixedbitset	0.5.9	MIT OR Apache-2.0
 flate2	1.1.11	MIT OR Apache-2.0
 float-cmp	0.9.0	MIT
@@ -358,7 +358,7 @@ hexf-parse	0.2.1	CC0-1.0
 hkdf	0.13.0	MIT OR Apache-2.0
 hmac	0.13.0	MIT OR Apache-2.0
 home	0.5.12	MIT OR Apache-2.0
-http	1.5.0	MIT OR Apache-2.0
+http	1.6.0	MIT OR Apache-2.0
 http-body	1.1.0	MIT
 http-body-util	0.1.5	MIT
 httparse	1.10.1	MIT OR Apache-2.0
@@ -385,7 +385,7 @@ ident_case	1.0.1	MIT/Apache-2.0
 idna	1.1.0	MIT OR Apache-2.0
 idna_adapter	1.2.2	Apache-2.0 OR MIT
 image	0.25.10	MIT OR Apache-2.0
-image-webp	0.2.4	MIT OR Apache-2.0
+image-webp	0.2.5	MIT OR Apache-2.0
 imagesize	0.15.0	MIT
 imara-diff	0.2.0	Apache-2.0
 imgref	1.12.3	CC0-1.0 OR Apache-2.0
@@ -403,9 +403,9 @@ itertools	0.13.0	MIT OR Apache-2.0
 itertools	0.14.0	MIT OR Apache-2.0
 itertools	0.15.0	MIT OR Apache-2.0
 itoa	1.0.19	MIT OR Apache-2.0
-jiff	1.0.3	Unlicense OR MIT
-jiff-core	1.0.2	Unlicense OR MIT
-jiff-static	1.0.3	Unlicense OR MIT
+jiff	1.1.0	Unlicense OR MIT
+jiff-core	1.1.0	Unlicense OR MIT
+jiff-static	1.1.0	Unlicense OR MIT
 jiff-tzdb	1.0.0	Unlicense OR MIT
 jiff-tzdb-platform	1.0.0	Unlicense OR MIT
 jni	0.22.4	MIT OR Apache-2.0
@@ -635,8 +635,8 @@ rustc-demangle	0.1.28	MIT/Apache-2.0
 rustc-hash	1.1.0	Apache-2.0/MIT
 rustc-hash	2.1.3	Apache-2.0 OR MIT
 rustc_version	0.4.1	MIT OR Apache-2.0
-rustfs-mimalloc	0.7.4	Apache-2.0
-rustfs-mimalloc-sys	0.7.4	Apache-2.0
+rustfs-mimalloc	0.7.6	Apache-2.0
+rustfs-mimalloc-sys	0.7.6	Apache-2.0
 rustix	1.1.6	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
 rustix-openpty	0.2.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
 rustls	0.23.46	Apache-2.0 OR ISC OR MIT
@@ -669,7 +669,7 @@ serde_repr	0.1.21	MIT OR Apache-2.0
 serde_spanned	1.1.3	MIT OR Apache-2.0
 sha1_smol	1.0.1	BSD-3-Clause
 sha1dc	0.1.5	MIT OR Apache-2.0
-sha2	0.11.2	MIT OR Apache-2.0
+sha2	0.11.3	MIT OR Apache-2.0
 shlex	2.0.1	MIT OR Apache-2.0
 signal-hook	0.4.6	MIT OR Apache-2.0
 signal-hook-registry	1.4.8	MIT OR Apache-2.0
@@ -720,7 +720,7 @@ syn	3.0.10	MIT OR Apache-2.0
 sync_wrapper	1.0.2	Apache-2.0
 synstructure	0.14.0	MIT
 sys-locale	0.3.2	MIT OR Apache-2.0
-sysinfo	0.40.4	MIT
+sysinfo	0.40.5	MIT
 system-configuration	0.7.0	MIT OR Apache-2.0
 system-configuration-sys	0.6.0	MIT OR Apache-2.0
 taffy	0.16.0	MIT
@@ -786,7 +786,7 @@ tree-sitter-elixir	0.3.5	Apache-2.0
 tree-sitter-elm	5.9.4	MIT
 tree-sitter-erlang	0.22.0	MIT
 tree-sitter-fish	3.6.0	MIT
-tree-sitter-fsharp	0.3.12	MIT
+tree-sitter-fsharp	0.3.13	MIT
 tree-sitter-gitcommit	0.0.1	MIT
 tree-sitter-gitignore	0.1.0	MIT
 tree-sitter-gleam	1.0.0	Apache-2.0
@@ -833,7 +833,7 @@ tree-sitter-regex	0.25.0	MIT
 tree-sitter-ron	0.2.0	MIT
 tree-sitter-ruby	0.23.1	MIT
 tree-sitter-rust	0.24.2	MIT
-tree-sitter-scala	0.26.2	MIT
+tree-sitter-scala	0.26.14	MIT
 tree-sitter-scheme	0.25.0	MIT
 tree-sitter-sequel	0.3.11	MIT
 tree-sitter-sfapex	3.0.2	MIT
@@ -926,33 +926,39 @@ winapi	0.3.9	MIT/Apache-2.0
 winapi-i686-pc-windows-gnu	0.4.0	MIT/Apache-2.0
 winapi-util	0.1.11	Unlicense OR MIT
 winapi-x86_64-pc-windows-gnu	0.4.0	MIT/Apache-2.0
+windows	0.101.0	MIT OR Apache-2.0
 windows	0.62.2	MIT OR Apache-2.0
-windows-collections	0.100.0	MIT OR Apache-2.0
+windows-collections	0.101.0	MIT OR Apache-2.0
 windows-collections	0.3.2	MIT OR Apache-2.0
-windows-core	0.100.0	MIT OR Apache-2.0
+windows-core	0.101.0	MIT OR Apache-2.0
 windows-core	0.62.2	MIT OR Apache-2.0
+windows-future	0.101.0	MIT OR Apache-2.0
 windows-future	0.3.2	MIT OR Apache-2.0
-windows-implement	0.100.0	MIT OR Apache-2.0
+windows-implement	0.101.0	MIT OR Apache-2.0
 windows-implement	0.60.2	MIT OR Apache-2.0
-windows-interface	0.100.0	MIT OR Apache-2.0
+windows-interface	0.101.0	MIT OR Apache-2.0
 windows-interface	0.59.3	MIT OR Apache-2.0
-windows-link	0.100.0	MIT OR Apache-2.0
+windows-link	0.101.0	MIT OR Apache-2.0
 windows-link	0.2.1	MIT OR Apache-2.0
-windows-numerics	0.100.0	MIT OR Apache-2.0
+windows-numerics	0.101.0	MIT OR Apache-2.0
 windows-numerics	0.3.1	MIT OR Apache-2.0
-windows-registry	0.100.0	MIT OR Apache-2.0
+windows-reference	0.101.0	MIT OR Apache-2.0
+windows-registry	0.101.0	MIT OR Apache-2.0
 windows-registry	0.6.1	MIT OR Apache-2.0
-windows-result	0.100.0	MIT OR Apache-2.0
+windows-result	0.101.0	MIT OR Apache-2.0
 windows-result	0.4.1	MIT OR Apache-2.0
-windows-strings	0.100.0	MIT OR Apache-2.0
+windows-strings	0.101.0	MIT OR Apache-2.0
 windows-strings	0.5.1	MIT OR Apache-2.0
+windows-sys	0.101.0	MIT OR Apache-2.0
 windows-sys	0.52.0	MIT OR Apache-2.0
 windows-sys	0.59.0	MIT OR Apache-2.0
 windows-sys	0.61.2	MIT OR Apache-2.0
 windows-targets	0.52.6	MIT OR Apache-2.0
+windows-threading	0.101.0	MIT OR Apache-2.0
 windows-threading	0.2.1	MIT OR Apache-2.0
+windows-time	0.101.0	MIT OR Apache-2.0
 windows-version	0.1.7	MIT OR Apache-2.0
-windows-version	0.100.0	MIT OR Apache-2.0
+windows-version	0.101.0	MIT OR Apache-2.0
 windows_aarch64_gnullvm	0.52.6	MIT OR Apache-2.0
 windows_aarch64_msvc	0.52.6	MIT OR Apache-2.0
 windows_i686_gnu	0.52.6	MIT OR Apache-2.0
@@ -983,17 +989,17 @@ y4m	0.8.0	MIT
 yaml-rust2	0.13.2	MIT OR Apache-2.0
 yansi	1.0.1	MIT OR Apache-2.0
 yazi	0.2.2	Apache-2.0 OR MIT
-yeslogic-fontconfig-sys	6.0.1	MIT
+yeslogic-fontconfig-sys	6.0.2	MIT
 yoke	0.8.4	Unicode-3.0
 yoke-derive	0.8.4	Unicode-3.0
 zbus	5.19.0	MIT
-zbus	6.5.0	MIT
+zbus	6.6.0	MIT
 zbus-lockstep	0.5.2	MIT
 zbus-lockstep-macros	0.5.2	MIT
 zbus_macros	5.19.0	MIT
-zbus_macros	6.5.0	MIT
+zbus_macros	6.6.0	MIT
 zbus_names	4.3.5	MIT
-zbus_utils	6.1.0	MIT
+zbus_utils	6.2.0	MIT
 zbus_xml	5.2.1	MIT
 zcheapstr	1.4.0	MIT
 zeno	0.3.3	Apache-2.0 OR MIT
@@ -1011,7 +1017,7 @@ zgvariant_derive	2.0.0	MIT
 zlib-rs	0.6.9	Zlib
 zmij	1.0.23	MIT
 zruntime	0.2.4	MIT
-zune-core	0.5.3	MIT OR Apache-2.0 OR Zlib
+zune-core	0.5.4	MIT OR Apache-2.0 OR Zlib
 zune-inflate	0.2.54	MIT OR Apache-2.0 OR Zlib
 zune-jpeg	0.5.15	MIT OR Apache-2.0 OR Zlib
 zvariant	5.15.1	MIT

@@ -52,7 +52,7 @@ pub(super) fn model(
     }
     items.push(ContextMenuItem::Separator);
     items.push(ContextMenuItem::Entry {
-        label: "Remove…".into(),
+        label: "Remove worktree".into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
         disabled: false,
@@ -214,7 +214,9 @@ mod tests {
             .items
             .iter()
             .find_map(|item| match item {
-                ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Remove…" => {
+                ContextMenuItem::Entry { label, action, .. }
+                    if label.as_ref() == "Remove worktree" =>
+                {
                     Some((**action).clone())
                 }
                 _ => None,

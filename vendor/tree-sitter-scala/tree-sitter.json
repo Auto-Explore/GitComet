@@ -15,7 +15,7 @@
     }
   ],
   "metadata": {
-    "version": "0.26.2",
+    "version": "0.26.14",
     "license": "MIT",
     "description": "Scala grammar for tree-sitter",
     "authors": [
