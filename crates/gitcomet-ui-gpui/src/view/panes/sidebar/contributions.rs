@@ -17,7 +17,7 @@ pub(super) struct SidebarContributions {
     sections: Vec<SidebarSectionRows>,
     /// Sections drawn in a built-in section's place, by index into `sections`.
     replacing: Vec<(BuiltinSection, usize)>,
-    /// Every decorator's changes, later registrations over earlier ones.
+    /// Every decorator's changes, combined as `SidebarOverrides::extend` says.
     overrides: Rc<SidebarOverrides>,
     /// Bumped on every rebuild of the above; the presentation splices them
     /// into the sidebar again only when it moves.

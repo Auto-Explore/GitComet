@@ -460,6 +460,30 @@ impl SidebarRowPatch {
         self.tooltip = Some(tooltip.into());
         self
     }
+
+    fn followed_by(mut self, then: Self) -> Self {
+        self.trailing.extend(then.trailing);
+        self.detail = match (self.detail, then.detail) {
+            (Some(mut first), Some(second)) => {
+                first.spans.extend(second.spans);
+                Some(first)
+            }
+            (first, second) => first.or(second),
+        };
+        self.tooltip = joined_tooltip(self.tooltip, then.tooltip);
+        self
+    }
+}
+
+/// Two decorations' tooltips, one line each.
+fn joined_tooltip(
+    first: Option<SharedString>,
+    second: Option<SharedString>,
+) -> Option<SharedString> {
+    match (first, second) {
+        (Some(first), Some(second)) => Some(format!("{first}\n{second}").into()),
+        (first, second) => first.or(second),
+    }
 }
 
 #[derive(Clone)]
@@ -496,6 +520,12 @@ impl BranchRowPatch {
         self.tooltip = Some(tooltip.into());
         self
     }
+
+    fn followed_by(mut self, then: Self) -> Self {
+        self.trailing.extend(then.trailing);
+        self.tooltip = joined_tooltip(self.tooltip, then.tooltip);
+        self
+    }
 }
 
 #[derive(Clone)]
@@ -518,7 +548,9 @@ pub enum SectionOverride {
 }
 
 /// One decorator's changes to the built-in sidebar for one repository.
-/// Where two decorators touch the same row, the later registration wins.
+/// Where two decorators decorate the same row, both decorations show, in
+/// registration order; any other change to a row or a section is the later
+/// registration's.
 #[derive(Clone, Default)]
 #[non_exhaustive]
 pub struct SidebarOverrides {
@@ -547,10 +579,27 @@ impl SidebarOverrides {
         self
     }
 
-    /// Adds `other`'s changes over this one's.
+    /// Adds `other`'s changes over this one's: a decoration follows this
+    /// one's decoration of the same row, and any other change replaces it.
     pub fn extend(&mut self, other: SidebarOverrides) {
-        self.rows.extend(other.rows);
-        self.branches.extend(other.branches);
+        for (key, change) in other.rows {
+            let change = match (self.rows.remove(&key), change) {
+                (Some(SidebarRowOverride::Decorate(first)), SidebarRowOverride::Decorate(then)) => {
+                    SidebarRowOverride::Decorate(first.followed_by(then))
+                }
+                (_, change) => change,
+            };
+            self.rows.insert(key, change);
+        }
+        for (key, change) in other.branches {
+            let change = match (self.branches.remove(&key), change) {
+                (Some(BranchRowOverride::Decorate(first)), BranchRowOverride::Decorate(then)) => {
+                    BranchRowOverride::Decorate(first.followed_by(then))
+                }
+                (_, change) => change,
+            };
+            self.branches.insert(key, change);
+        }
         self.sections.extend(other.sections);
     }
 
@@ -596,3 +645,6 @@ impl SidebarDecorator {
         self
     }
 }
+
+#[cfg(test)]
+mod tests;

@@ -458,6 +458,40 @@ fn the_later_decorator_wins_a_row_and_a_section(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn two_decorators_decorating_a_worktree_both_show(cx: &mut gpui::TestAppContext) {
+    let (_view, cx, pane) = open_decorated(
+        cx,
+        vec![
+            Box::new(Layer {
+                id: "com.example.first",
+                clicks: Rc::default(),
+            }),
+            Box::new(Layer {
+                id: "com.example.second",
+                clicks: Rc::default(),
+            }),
+        ],
+    );
+    let overrides = cx.update(|_, app| pane.read(app).sidebar_overrides().unwrap());
+    let Some(SidebarRowOverride::Decorate(patch)) = overrides
+        .rows
+        .get(&BuiltinRowKey::Worktree(LINKED_WORKTREE.into()))
+    else {
+        panic!("the worktree row is decorated");
+    };
+    let labels: Vec<_> = patch
+        .detail
+        .iter()
+        .flat_map(|detail| &detail.spans)
+        .map(|span| match span {
+            SidebarSpan::Text { text, .. } => text.to_string(),
+            _ => String::new(),
+        })
+        .collect();
+    assert_eq!(labels, ["com.example.first", "com.example.second"]);
+}
+
+#[gpui::test]
 fn a_worktree_decoration_follows_the_time_on_the_second_line(cx: &mut gpui::TestAppContext) {
     let clicks = Rc::new(Cell::new(0));
     let (_view, cx, pane) = open_decorated(
