@@ -1748,7 +1748,10 @@ impl GitCometView {
             let path = relative_path;
             if display {
                 self.documents_active = false;
-                self.store.dispatch(Msg::SetActiveRepo { repo_id: repo.id });
+                self.store.dispatch(Msg::SetActiveRepo {
+                    repo_id: repo.id,
+                    at: None,
+                });
                 self.store.dispatch(Msg::SetSidebarMode {
                     mode: SidebarMode::Files,
                 });

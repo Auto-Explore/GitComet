@@ -468,7 +468,7 @@ impl RepoTabsBarView {
     }
 
     fn repo_tab_click_message(active_repo: Option<RepoId>, repo_id: RepoId) -> Option<Msg> {
-        (active_repo != Some(repo_id)).then_some(Msg::SetActiveRepo { repo_id })
+        (active_repo != Some(repo_id)).then_some(Msg::SetActiveRepo { repo_id, at: None })
     }
 
     fn close_repo_tab(&mut self, repo_id: RepoId, cx: &mut gpui::Context<Self>) {
@@ -1929,7 +1929,10 @@ mod tests {
     fn repo_tab_click_message_activates_inactive_repo() {
         assert!(matches!(
             RepoTabsBarView::repo_tab_click_message(Some(RepoId(5)), RepoId(6)),
-            Some(Msg::SetActiveRepo { repo_id: RepoId(6) })
+            Some(Msg::SetActiveRepo {
+                repo_id: RepoId(6),
+                at: None
+            })
         ));
     }
 }

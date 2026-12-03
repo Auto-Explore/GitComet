@@ -204,7 +204,8 @@ impl GitCometView {
             return was_document;
         }
 
-        self.store.dispatch(Msg::SetActiveRepo { repo_id });
+        self.store
+            .dispatch(Msg::SetActiveRepo { repo_id, at: None });
         cx.notify();
         true
     }
@@ -234,7 +235,10 @@ impl GitCometView {
         {
             self.show_repository_canvas(cx);
             if snapshot.active_repo != Some(repo.id) {
-                self.store.dispatch(Msg::SetActiveRepo { repo_id: repo.id });
+                self.store.dispatch(Msg::SetActiveRepo {
+                    repo_id: repo.id,
+                    at: None,
+                });
             }
             cx.notify();
             return;

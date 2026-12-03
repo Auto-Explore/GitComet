@@ -8,8 +8,8 @@
 
 use super::{diff_selection, util};
 use crate::model::{
-    AppState, AuthRetryOperation, GitOperationOuterOutcome, Loadable, RepoId, RepoLifetime,
-    RepoState, ViewNavDir,
+    AppState, AuthRetryOperation, GitOperationOuterOutcome, Loadable, NavEntryId, RepoId,
+    RepoLifetime, RepoState, ViewNavDir,
 };
 use crate::msg::{InternalMsg, Msg, RepoActionKind, RepoCommandKind, RepoExternalChange};
 use crate::session::RepoSessionPreferences;
@@ -233,6 +233,42 @@ impl InputQueries {
         }
     }
 
+    /// What restoring `entry` of the global navigation history selects.
+    fn seek(
+        &mut self,
+        state: &AppState,
+        repos: &RepositoryRuntimes,
+        repo_id: RepoId,
+        entry: NavEntryId,
+    ) {
+        if let Some(repo) = state.repos.iter().find(|repo| repo.id == repo_id)
+            && let Some(destination) = repo.navigation.main_history.get(entry)
+            && let Some(target) = &destination.diff_target
+        {
+            self.selection(state, repos, repo_id, target, destination.content_preview);
+        }
+    }
+
+    /// As [`Self::seek`] for a tab being entered at `entry`. Entering resets
+    /// the selection before the entry is restored, so which classifications
+    /// the restore reads cannot be told from the state it is prepared on:
+    /// both are resolved.
+    fn seek_on_activation(
+        &mut self,
+        state: &AppState,
+        repos: &RepositoryRuntimes,
+        repo_id: RepoId,
+        entry: NavEntryId,
+    ) {
+        if let Some(repo) = state.repos.iter().find(|repo| repo.id == repo_id)
+            && let Some(destination) = repo.navigation.main_history.get(entry)
+            && let Some(DiffTarget::WorkingTree { path, .. }) = &destination.diff_target
+        {
+            self.queue_head(repos, repo, path);
+            self.queue_marker(repo, path);
+        }
+    }
+
     fn activation(&mut self, state: &AppState, repos: &RepositoryRuntimes, repo_id: RepoId) {
         if state.active_repo == Some(repo_id) {
             return;
@@ -290,22 +326,26 @@ impl InputQueries {
 impl PreparedReduction {
     pub(in crate::store) fn for_repo_switch(
         repo_id: RepoId,
+        at: Option<NavEntryId>,
         state: &RwLock<Arc<AppState>>,
         repos: &RepositoryRuntimes,
         unchanged: bool,
     ) -> Self {
         let now = SystemTime::now();
+        let message = Msg::SetActiveRepo { repo_id, at };
         let queries = {
             let state = state.read().unwrap_or_else(|error| error.into_inner());
             let mut queries = InputQueries::default();
             if !super::repo_management::repo_switch_reuses_selected_diff(&state, repo_id, unchanged)
             {
-                capture_message(&Msg::SetActiveRepo { repo_id }, &state, repos, &mut queries);
+                capture_message(&message, &state, repos, &mut queries);
+            } else if let Some(entry) = at {
+                queries.seek_on_activation(&state, repos, repo_id, entry);
             }
             queries
         };
         Self {
-            message: Msg::SetActiveRepo { repo_id },
+            message,
             inputs: queries.resolve(now),
         }
     }
@@ -626,7 +666,12 @@ fn capture_queries(
             }
         }
         Msg::RestoreSession { .. } => inputs.load_preferences(),
-        Msg::SetActiveRepo { repo_id } => inputs.activation(state, repos, *repo_id),
+        Msg::SetActiveRepo { repo_id, at } => {
+            inputs.activation(state, repos, *repo_id);
+            if let Some(entry) = at {
+                inputs.seek_on_activation(state, repos, *repo_id, *entry);
+            }
+        }
         Msg::CloseRepo { repo_id } | Msg::MoveRepoOut { repo_id } => {
             if state.active_repo == Some(*repo_id)
                 && let Some(next) = adjacent_after_close(state, *repo_id)
@@ -699,19 +744,7 @@ fn capture_queries(
                 inputs.selection(state, repos, *repo_id, &target, true);
             }
         }
-        Msg::GlobalNavBack { repo_id } | Msg::GlobalNavForward { repo_id } => {
-            let direction = if matches!(message, Msg::GlobalNavBack { .. }) {
-                ViewNavDir::Back
-            } else {
-                ViewNavDir::Forward
-            };
-            if let Some(repo) = state.repos.iter().find(|repo| repo.id == *repo_id)
-                && let Some(destination) = repo.navigation.main_history.peek_step(direction)
-                && let Some(target) = &destination.diff_target
-            {
-                inputs.selection(state, repos, *repo_id, target, destination.content_preview);
-            }
-        }
+        Msg::GlobalNavSeek { repo_id, entry } => inputs.seek(state, repos, *repo_id, *entry),
         Msg::ReloadRepo { repo_id } => {
             if let Some(repo) = state.repos.iter().find(|repo| repo.id == *repo_id)
                 && let Some(target) = &repo.diff_state.diff_target

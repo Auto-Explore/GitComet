@@ -1023,7 +1023,7 @@ impl AppStore {
                 };
 
                 match msg {
-                    Msg::SetActiveRepo { repo_id } => {
+                    Msg::SetActiveRepo { repo_id, at } => {
                         let (previous, switching) = {
                             let state = worker_ctx
                                 .thread_state
@@ -1044,7 +1044,7 @@ impl AppStore {
                         let unchanged = switching
                             && worker_ctx.repo_monitors.unchanged_since_inactive(repo_id);
                         let (_, inputs) = PreparedReduction::for_repo_switch(
-                            repo_id, worker_ctx.thread_state, &repos, unchanged,
+                            repo_id, at, worker_ctx.thread_state, &repos, unchanged,
                         ).into_parts();
                         worker_ctx.reduce_and_handle(
                             &mut repos,
@@ -1055,6 +1055,7 @@ impl AppStore {
                                     &inputs,
                                     app_state,
                                     repo_id,
+                                    at,
                                     unchanged,
                                     &mut effects,
                                 );
@@ -1398,8 +1399,9 @@ pub(crate) fn with_set_active_repo_inline_for_bench<T>(
     let repos = RepositoryRuntimes::default();
     let mut effects = reducer::SetActiveRepoEffects::new();
     let (_, inputs) =
-        PreparedReduction::new(Msg::SetActiveRepo { repo_id }, state, &repos).into_parts();
-    fill_set_active_repo_inline(&inputs, state, repo_id, false, &mut effects);
+        PreparedReduction::new(Msg::SetActiveRepo { repo_id, at: None }, state, &repos)
+            .into_parts();
+    fill_set_active_repo_inline(&inputs, state, repo_id, None, false, &mut effects);
     f(state, &effects)
 }
 

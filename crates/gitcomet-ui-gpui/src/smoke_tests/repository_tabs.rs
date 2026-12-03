@@ -1116,7 +1116,10 @@ fn activating_a_repo_scrolls_its_tab_into_view(cx: &mut gpui::TestAppContext) {
     assert_eq!(scrolled, px(0.0), "expected the strip to start unscrolled");
 
     let last = *repo_ids.last().expect("repo ids");
-    store_for_test.dispatch(Msg::SetActiveRepo { repo_id: last });
+    store_for_test.dispatch(Msg::SetActiveRepo {
+        repo_id: last,
+        at: None,
+    });
     // The store reduces on its own thread; syncing before it has would draw
     // the old active tab.
     wait_until("the store to activate the last repository", || {

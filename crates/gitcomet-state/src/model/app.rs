@@ -1,6 +1,6 @@
 //! App-wide state: settings, prompts, and notifications.
 
-use super::{CloneOpState, CommitRequest, RepoId, RepoState};
+use super::{CloneOpState, CommitRequest, NavRequestId, RepoId, RepoState};
 use crate::msg::RepoCommandKind;
 use gitcomet_core::domain::SignatureFormats;
 use gitcomet_core::process::GitRuntimeState;
@@ -152,6 +152,9 @@ pub struct AppState {
         std::collections::BTreeMap<PathBuf, (gitcomet_core::filesystem::OperationId, String)>,
     pub repos: Vec<RepoState>,
     pub active_repo: Option<RepoId>,
+    /// The newest [`Msg::AcknowledgeNavigation`](crate::msg::Msg) handled:
+    /// every message the window dispatched before it has been reduced.
+    pub nav_ack: Option<NavRequestId>,
     /// Unacknowledged open failures, shared by snapshots until they change.
     /// Window routing releases its reservations before acknowledging these.
     pub repo_open_failures: Arc<FxHashMap<PathBuf, u64>>,

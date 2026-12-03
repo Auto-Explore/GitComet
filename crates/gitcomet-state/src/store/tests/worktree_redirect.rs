@@ -317,7 +317,7 @@ fn a_linked_worktrees_changes_and_diff_load_from_its_own_checkout() {
     let lifetime = before.lifetime();
     let history = (
         before.diff_state.diff_target_rev,
-        before.navigation.main_history.entries.len(),
+        before.navigation.main_history.len(),
     );
 
     let (list, pane) = (DiffViewId::next(), DiffViewId::next());
@@ -379,7 +379,7 @@ fn a_linked_worktrees_changes_and_diff_load_from_its_own_checkout() {
     assert_eq!(
         (
             after.diff_state.diff_target_rev,
-            after.navigation.main_history.entries.len(),
+            after.navigation.main_history.len(),
         ),
         history
     );
@@ -411,7 +411,10 @@ fn rapid_linked_worktree_switches_and_reopening_finish_with_the_correct_checkout
     };
     wait_until("initial linked foreground loads", || settled(linked_id));
     for id in [main_id, linked_id, main_id, linked_id] {
-        store.dispatch(Msg::SetActiveRepo { repo_id: id });
+        store.dispatch(Msg::SetActiveRepo {
+            repo_id: id,
+            at: None,
+        });
         wait_until("settled linked checkout switch", || settled(id));
         let snapshot = store.snapshot();
         let repo = snapshot.repos.iter().find(|repo| repo.id == id).unwrap();
@@ -427,8 +430,14 @@ fn rapid_linked_worktree_switches_and_reopening_finish_with_the_correct_checkout
         }
     }
     for _ in 0..20 {
-        store.dispatch(Msg::SetActiveRepo { repo_id: main_id });
-        store.dispatch(Msg::SetActiveRepo { repo_id: linked_id });
+        store.dispatch(Msg::SetActiveRepo {
+            repo_id: main_id,
+            at: None,
+        });
+        store.dispatch(Msg::SetActiveRepo {
+            repo_id: linked_id,
+            at: None,
+        });
     }
     store.dispatch(Msg::CloseRepo { repo_id: main_id });
     wait_until("old checkout to close", || {

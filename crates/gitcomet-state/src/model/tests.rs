@@ -139,7 +139,7 @@ fn nav_stack_reconcile_seeds_origin_pushes_and_updates_in_place() {
     h.reconcile(commit_view.clone(), true);
     h.reconcile(file_view.clone(), true);
     assert_eq!(
-        h.entries,
+        h.entries().cloned().collect::<Vec<_>>(),
         vec![history_view.clone(), commit_view.clone(), file_view.clone()]
     );
     assert_eq!(h.cursor, 2);
@@ -160,8 +160,8 @@ fn nav_stack_reconcile_seeds_origin_pushes_and_updates_in_place() {
         ..file_view.clone()
     };
     h.reconcile(reloaded_file_view.clone(), false);
-    assert_eq!(h.entries.len(), 3, "in-place update must not add a step");
-    assert_eq!(h.entries[2], reloaded_file_view);
+    assert_eq!(h.len(), 3, "in-place update must not add a step");
+    assert_eq!(*h.entries().nth(2).unwrap(), reloaded_file_view);
     assert_eq!(h.cursor, 2);
 }
 
@@ -201,7 +201,7 @@ fn view_history_new_open_truncates_forward() {
     h.step(ViewNavDir::Back);
     h.record(entry("d"));
     assert_eq!(
-        h.entries,
+        h.entries().cloned().collect::<Vec<_>>(),
         vec![entry("a"), entry("d")],
         "forward history past the cursor is truncated on a new open"
     );
@@ -218,7 +218,10 @@ fn seek_or_record_moves_cursor_to_existing_entry_without_mutating() {
     // Realign onto an entry already present: only the cursor moves.
     h.seek_or_record(entry("a"));
     assert_eq!(h.cursor, 0);
-    assert_eq!(h.entries, vec![entry("a"), entry("b"), entry("c")]);
+    assert_eq!(
+        h.entries().cloned().collect::<Vec<_>>(),
+        vec![entry("a"), entry("b"), entry("c")]
+    );
     assert!(h.can_forward());
 }
 
@@ -229,7 +232,10 @@ fn seek_or_record_appends_when_entry_absent() {
     h.record(entry("b"));
     // An entry not in the stack is recorded as a fresh destination.
     h.seek_or_record(entry("z"));
-    assert_eq!(h.entries, vec![entry("a"), entry("b"), entry("z")]);
+    assert_eq!(
+        h.entries().cloned().collect::<Vec<_>>(),
+        vec![entry("a"), entry("b"), entry("z")]
+    );
     assert_eq!(h.cursor, 2);
 }
 
@@ -238,7 +244,7 @@ fn view_history_dedupes_repeat_of_current() {
     let mut h: NavStack<ViewHistoryEntry> = NavStack::default();
     h.record(entry("a"));
     h.record(entry("a"));
-    assert_eq!(h.entries, vec![entry("a")]);
+    assert_eq!(h.entries().cloned().collect::<Vec<_>>(), vec![entry("a")]);
     assert_eq!(h.cursor, 0);
 }
 
@@ -248,11 +254,11 @@ fn view_history_caps_length() {
     for i in 0..(NAV_HISTORY_CAP + 5) {
         h.record(entry(&format!("c{i}")));
     }
-    assert_eq!(h.entries.len(), NAV_HISTORY_CAP);
+    assert_eq!(h.len(), NAV_HISTORY_CAP);
     assert_eq!(h.cursor, NAV_HISTORY_CAP - 1);
     // Oldest entries were evicted; newest is current.
     assert_eq!(
-        h.entries.last(),
+        h.entries().next_back(),
         Some(&entry(&format!("c{}", NAV_HISTORY_CAP + 4)))
     );
 }
@@ -271,7 +277,7 @@ fn reconcile_leaves_history_intact_when_parked_mid_stack() {
     // the historical entry nor drop the forward entry "c".
     h.reconcile(entry("x"), false);
     assert_eq!(
-        h.entries,
+        h.entries().cloned().collect::<Vec<_>>(),
         vec![entry("a"), entry("b"), entry("c")],
         "background change while parked mid-stack must not mutate saved history"
     );
@@ -287,7 +293,10 @@ fn reconcile_folds_background_change_into_live_tail() {
     h.record(entry("b"));
     // At the live tail a background change still folds in place (no new step).
     h.reconcile(entry("b2"), false);
-    assert_eq!(h.entries, vec![entry("a"), entry("b2")]);
+    assert_eq!(
+        h.entries().cloned().collect::<Vec<_>>(),
+        vec![entry("a"), entry("b2")]
+    );
     assert_eq!(h.cursor, 1);
 }
 
@@ -297,7 +306,7 @@ fn clear_resets_stack() {
     h.record(entry("a"));
     h.record(entry("b"));
     h.clear();
-    assert!(h.entries.is_empty());
+    assert!(h.is_empty());
     assert_eq!(h.cursor, 0);
     assert!(!h.can_back());
     assert!(!h.can_forward());
@@ -338,19 +347,15 @@ fn reconcile_fold_collapses_consecutive_duplicate() {
     h.reconcile(commit_view.clone(), true);
     h.reconcile(file_diff.clone(), true);
     assert_eq!(h.cursor, 2);
-    assert_eq!(h.entries.len(), 3);
+    assert_eq!(h.len(), 3);
 
     // Folding the cleared-diff state in-place makes it match the
     // previous entry (commit details), so the stack collapses back
     // to that entry instead of creating a consecutive duplicate.
     h.reconcile(commit_view.clone(), false);
-    assert_eq!(
-        h.entries.len(),
-        2,
-        "duplicate entries collapsed into original"
-    );
+    assert_eq!(h.len(), 2, "duplicate entries collapsed into original");
     assert_eq!(h.cursor, 1);
-    assert_eq!(h.entries[1], commit_view);
+    assert_eq!(*h.entries().nth(1).unwrap(), commit_view);
 }
 
 #[test]
@@ -390,7 +395,7 @@ fn reconcile_fold_no_collapse_when_not_adjacent_duplicate() {
     h.reconcile(empty.clone(), false);
     h.reconcile(view_a.clone(), true);
     h.reconcile(view_b.clone(), true);
-    assert_eq!(h.entries.len(), 3);
+    assert_eq!(h.len(), 3);
 
     // Folding into an adjacent entry that is *different* does not
     // collapse — it overwrites in place.
@@ -400,8 +405,8 @@ fn reconcile_fold_no_collapse_when_not_adjacent_duplicate() {
         ..view_b.clone()
     };
     h.reconcile(changed.clone(), false);
-    assert_eq!(h.entries.len(), 3, "no collapse when adjacent differs");
-    assert_eq!(h.entries[2], changed);
+    assert_eq!(h.len(), 3, "no collapse when adjacent differs");
+    assert_eq!(*h.entries().nth(2).unwrap(), changed);
     assert_eq!(h.cursor, 2);
 }
 
@@ -1755,4 +1760,52 @@ fn a_bare_repository_lists_no_uncommitted_changes_row() {
     )]));
     repo.repository_mode = Some(RepositoryMode::Bare);
     assert!(!repo.shows_uncommitted_changes_row());
+}
+
+#[test]
+fn nav_stack_entry_id_names_one_entry_until_it_is_dropped() {
+    let mut stack = NavStack::<u32>::default();
+    assert_eq!(stack.current_id(), None);
+
+    stack.record(1);
+    let first = stack.current_id().expect("an entry has an id");
+    stack.record(2);
+    let second = stack.current_id().expect("an entry has an id");
+    assert_ne!(first, second);
+
+    // A background rewrite of the live tail is still that entry.
+    stack.reconcile(3, false);
+    assert_eq!(stack.current_id(), Some(second));
+
+    // Stepping moves between the same entries.
+    stack.step(ViewNavDir::Back);
+    assert_eq!(stack.current_id(), Some(first));
+
+    // A new entry after stepping back is neither of the two it replaces.
+    stack.record(4);
+    let third = stack.current_id().expect("an entry has an id");
+    assert!(third != first && third != second);
+
+    // The same stack shape after a clear is a different place.
+    stack.clear();
+    stack.record(1);
+    let after_clear = stack.current_id().expect("an entry has an id");
+    assert!(![first, second, third].contains(&after_clear));
+}
+
+#[test]
+fn nav_stack_entry_ids_survive_the_cap() {
+    let mut stack = NavStack::<usize>::default();
+    for entry in 0..NAV_HISTORY_CAP {
+        stack.record(entry);
+    }
+    let last = stack.current_id();
+    stack.record(NAV_HISTORY_CAP);
+    assert_ne!(
+        stack.current_id(),
+        last,
+        "the stack shape repeats; the id does not"
+    );
+    stack.step(ViewNavDir::Back);
+    assert_eq!(stack.current_id(), last);
 }

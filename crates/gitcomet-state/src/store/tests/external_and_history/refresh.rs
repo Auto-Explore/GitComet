@@ -154,7 +154,13 @@ fn unchanged_focus_keeps_the_entire_page_selection_and_revisions() {
     });
     let selection = state.repos[0].history_state.multi_selection.clone();
     for _ in 0..5 {
-        let effects = history_message(&mut state, Msg::SetActiveRepo { repo_id: RepoId(1) });
+        let effects = history_message(
+            &mut state,
+            Msg::SetActiveRepo {
+                repo_id: RepoId(1),
+                at: None,
+            },
+        );
         reply(
             &mut state,
             log_effect(&effects).0,

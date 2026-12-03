@@ -17,7 +17,7 @@ mod stage;
 mod status;
 mod store_event;
 
-pub(crate) use class::{NavHistory, ViewNavigation};
+pub(crate) use class::ViewNavigation;
 pub use conflict_plan_origin::ConflictPlanOrigin;
 pub use conflict_region_origin::ConflictRegionOrigin;
 pub use control::ControlEffect;

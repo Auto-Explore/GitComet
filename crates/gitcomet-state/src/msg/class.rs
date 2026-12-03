@@ -3,10 +3,9 @@
 
 use super::{FetchMsg, InternalMsg, Msg};
 use crate::indexed_history::IndexedHistoryMsg;
-use crate::model::RepoId;
 use crate::model::ViewNavDir::{self, Back, Forward};
-use NavHistory::{Main, Viewer};
-use ViewNavigation::{Replay, Request, Resolved, Step};
+use crate::model::{NavEntryId, RepoId};
+use ViewNavigation::{Replay, Request, Resolved, Seek, Step};
 use gitcomet_core::domain::RepositoryRequirement;
 
 /// How the store treats a message.
@@ -119,16 +118,6 @@ const PATHS_AND_QUERIES: PreparedFacts = PreparedFacts {
     queries: true,
 };
 
-/// A back/forward history the user steps through.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum NavHistory {
-    /// The global history across the main view.
-    Main,
-    /// The file viewer's own history of versions, kept apart so it does not
-    /// pollute the global one.
-    Viewer,
-}
-
 /// How a message moves its repository's main view.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(crate) enum ViewNavigation {
@@ -138,8 +127,11 @@ pub(crate) enum ViewNavigation {
     /// The user asks for the canvas, and the selection folds into the current
     /// step.
     Request,
-    /// The user's Back or Forward through a history.
-    Replay(NavHistory, ViewNavDir),
+    /// The user's Back or Forward through the file viewer's own history of
+    /// versions, kept apart so it does not pollute the global one.
+    Replay(ViewNavDir),
+    /// The user goes to an entry of the global history across the main view.
+    Seek(NavEntryId),
     /// A view asked for earlier arrives: its step, but the ask already
     /// counted.
     Resolved,
@@ -299,18 +291,16 @@ fn msg_class(message: &Msg) -> MsgClass {
         Msg::FinishCommitReveal { .. } => PLAIN,
         Msg::ResolveCommitLookup { .. } => GIT,
         Msg::ResetBrowseToLive { repo_id, .. } => GIT.navigates(*repo_id, Step),
-        Msg::ViewerNavBack { repo_id, .. } => GIT
-            .navigates(*repo_id, Replay(Viewer, Back))
-            .prepares(QUERIES),
-        Msg::ViewerNavForward { repo_id, .. } => GIT
-            .navigates(*repo_id, Replay(Viewer, Forward))
-            .prepares(QUERIES),
-        Msg::GlobalNavBack { repo_id, .. } => GIT
-            .navigates(*repo_id, Replay(Main, Back))
-            .prepares(QUERIES),
-        Msg::GlobalNavForward { repo_id, .. } => GIT
-            .navigates(*repo_id, Replay(Main, Forward))
-            .prepares(QUERIES),
+        Msg::ViewerNavBack { repo_id, .. } => {
+            GIT.navigates(*repo_id, Replay(Back)).prepares(QUERIES)
+        }
+        Msg::ViewerNavForward { repo_id, .. } => {
+            GIT.navigates(*repo_id, Replay(Forward)).prepares(QUERIES)
+        }
+        Msg::GlobalNavSeek { repo_id, entry } => {
+            GIT.navigates(*repo_id, Seek(*entry)).prepares(QUERIES)
+        }
+        Msg::AcknowledgeNavigation { .. } => PLAIN,
         Msg::SetSidebarMode { .. } => PLAIN,
         Msg::StageHunk { .. } => GIT,
         Msg::ApplyPreparedDiffPatch { .. } => GIT,

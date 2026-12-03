@@ -436,7 +436,8 @@ impl PopoverHost {
                 let _ = self
                     .root_view
                     .request(RootRequest::ShowRepositoryCanvas, None, cx);
-                self.store.dispatch(Msg::SetActiveRepo { repo_id });
+                self.store
+                    .dispatch(Msg::SetActiveRepo { repo_id, at: None });
             }
             ContextMenuAction::CloseRepo { repo_id } if !self.repo_is_open(repo_id) => {
                 // The row this came from went stale — a concurrent close from a

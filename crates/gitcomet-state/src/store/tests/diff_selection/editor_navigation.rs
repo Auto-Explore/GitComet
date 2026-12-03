@@ -445,24 +445,28 @@ fn global_nav_realigns_viewer_history_onto_restored_file_view() {
     );
 
     // Mouse-back twice: lands on c's content view, then b's content view.
-    reduce(
+    reducer::test_support::reduce_global_nav_step(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::GlobalNavBack { repo_id },
+        repo_id,
+        crate::model::ViewNavDir::Back,
     );
-    reduce(
+    reducer::test_support::reduce_global_nav_step(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::GlobalNavBack { repo_id },
+        repo_id,
+        crate::model::ViewNavDir::Back,
     );
 
     // The viewer-history cursor now points at b (the file shown), not stale c, so
     // "previous version" would step to a and "next version" to c.
     let view_history = &state.repos[0].navigation.view_history;
     assert_eq!(view_history.cursor, 1);
-    let current = &view_history.entries[view_history.cursor];
+    let current = view_history
+        .current()
+        .expect("the viewer history has an entry");
     assert_eq!(current.source, FileSource::Commit(CommitId("c1".into())));
     assert_eq!(current.path, PathBuf::from("b.rs"));
     assert!(view_history.can_back());
@@ -517,11 +521,12 @@ fn global_nav_reloads_commit_details_when_a_stale_load_is_in_flight() {
     state.repos[0].set_selected_commit(Some(commit_y.clone()));
     state.repos[0].set_commit_details(Loadable::Loading);
 
-    let effects = reduce(
+    let effects = reducer::test_support::reduce_global_nav_step(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::GlobalNavBack { repo_id },
+        repo_id,
+        crate::model::ViewNavDir::Back,
     );
 
     assert!(
@@ -578,13 +583,14 @@ fn viewer_history_replays_a_renamed_file_with_its_source() {
     state.repos[0].set_selected_commit(Some(commit.clone()));
 
     // Global back lands on the preview and aligns the viewer's history to it.
-    reduce(
+    reducer::test_support::reduce_global_nav_step(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::GlobalNavBack { repo_id },
+        repo_id,
+        crate::model::ViewNavDir::Back,
     );
-    assert_eq!(state.repos[0].navigation.view_history.entries.len(), 1);
+    assert_eq!(state.repos[0].navigation.view_history.len(), 1);
     // Another file is opened, then the viewer steps back to the renamed one.
     reduce(
         &mut repos,
@@ -673,11 +679,12 @@ fn global_nav_enters_and_leaves_a_range_comparison() {
     state.repos[0].set_range_selection(Some(range.clone()));
 
     // Back to the history log: the comparison must dissolve, not linger.
-    reduce(
+    reducer::test_support::reduce_global_nav_step(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::GlobalNavBack { repo_id },
+        repo_id,
+        crate::model::ViewNavDir::Back,
     );
     assert!(
         state.repos[0].history_state.range_selection.is_none(),
@@ -686,11 +693,12 @@ fn global_nav_enters_and_leaves_a_range_comparison() {
 
     // Forward into it again: restored, and its file list re-requested because
     // leaving dropped it.
-    let effects = reduce(
+    let effects = reducer::test_support::reduce_global_nav_step(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::GlobalNavForward { repo_id },
+        repo_id,
+        crate::model::ViewNavDir::Forward,
     );
     assert_eq!(
         state.repos[0].history_state.range_selection,
@@ -744,7 +752,13 @@ fn global_nav_reuses_a_comparison_whose_base_loaded_after_the_snapshot() {
     repo.set_range_files(Loadable::Ready(Arc::new(Vec::new())));
     let mut state = AppState::test_default();
     state.repos.push(repo);
-    let effects = reduce(&mut repos, &ids, &mut state, Msg::GlobalNavBack { repo_id });
+    let effects = reducer::test_support::reduce_global_nav_step(
+        &mut repos,
+        &ids,
+        &mut state,
+        repo_id,
+        crate::model::ViewNavDir::Back,
+    );
     assert!(
         !effects
             .iter()
@@ -863,11 +877,12 @@ fn global_nav_steps_into_and_out_of_edit_mode() {
     assert!(!state.repos[0].diff_state.edit_mode);
 
     // Back returns to the editor rather than skipping over it.
-    reduce(
+    reducer::test_support::reduce_global_nav_step(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::GlobalNavBack { repo_id },
+        repo_id,
+        crate::model::ViewNavDir::Back,
     );
     assert!(
         state.repos[0].diff_state.edit_mode,
@@ -875,11 +890,12 @@ fn global_nav_steps_into_and_out_of_edit_mode() {
     );
 
     // Back again leaves the editor for the read-only view it was entered from.
-    reduce(
+    reducer::test_support::reduce_global_nav_step(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::GlobalNavBack { repo_id },
+        repo_id,
+        crate::model::ViewNavDir::Back,
     );
     assert!(
         !state.repos[0].diff_state.edit_mode,
@@ -891,11 +907,12 @@ fn global_nav_steps_into_and_out_of_edit_mode() {
     );
 
     // Forward walks the same boundary in the other direction.
-    reduce(
+    reducer::test_support::reduce_global_nav_step(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::GlobalNavForward { repo_id },
+        repo_id,
+        crate::model::ViewNavDir::Forward,
     );
     assert!(
         state.repos[0].diff_state.edit_mode,

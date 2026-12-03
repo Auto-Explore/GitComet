@@ -97,7 +97,7 @@ pub(super) fn paths_changed(
             ] {
                 *paths = paths.iter().filter_map(|p| retarget(p)).collect();
             }
-            for entry in &mut repo.navigation.view_history.entries {
+            for entry in repo.navigation.view_history.entries_mut() {
                 if entry.source == FileSource::WorkingDirectory
                     && let Some(next) = retarget(&entry.path)
                 {
@@ -112,8 +112,7 @@ pub(super) fn paths_changed(
                 .chain(
                     repo.navigation
                         .main_history
-                        .entries
-                        .iter_mut()
+                        .entries_mut()
                         .filter_map(|entry| entry.diff_target.as_mut()),
                 )
             {
@@ -272,10 +271,10 @@ mod tests {
                         }],
                     );
                     let repo = &state.repos[0];
-                    assert_eq!(repo.navigation.view_history.entries[0].path, new);
-                    assert_eq!(repo.navigation.view_history.entries[1].path, old);
-                    for (entry, target) in repo.navigation.main_history.entries.iter().zip(&targets)
-                    {
+                    let viewed: Vec<_> = repo.navigation.view_history.entries().collect();
+                    assert_eq!(viewed[0].path, new);
+                    assert_eq!(viewed[1].path, old);
+                    for (entry, target) in repo.navigation.main_history.entries().zip(&targets) {
                         assert_eq!(
                             entry.diff_target.as_ref(),
                             Some(if target == &live { &new_live } else { target })

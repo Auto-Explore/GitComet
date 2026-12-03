@@ -513,7 +513,10 @@ fn hosted_parent_saves_keep_their_binding_when_a_nested_repository_is_open(
     drop(renderer);
     cx.run_until_parked();
 
-    store.dispatch(Msg::SetActiveRepo { repo_id: RepoId(2) });
+    store.dispatch(Msg::SetActiveRepo {
+        repo_id: RepoId(2),
+        at: None,
+    });
     store.dispatch(Msg::OpenFileEditor {
         repo_id: RepoId(2),
         path: "child.rs".into(),

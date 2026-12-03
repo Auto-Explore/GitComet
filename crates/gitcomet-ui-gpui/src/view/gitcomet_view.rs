@@ -1907,7 +1907,8 @@ impl GitCometView {
                 self.store.dispatch(Msg::OpenRepo(path))
             }
             FocusedMergetoolBootstrapAction::SetActiveRepo(repo_id) => {
-                self.store.dispatch(Msg::SetActiveRepo { repo_id });
+                self.store
+                    .dispatch(Msg::SetActiveRepo { repo_id, at: None });
             }
             FocusedMergetoolBootstrapAction::SelectConflictDiff { repo_id, path } => {
                 self.store
@@ -1943,7 +1944,8 @@ impl GitCometView {
                 self.store.dispatch(Msg::OpenRepo(path))
             }
             SubmoduleDiffBootstrapAction::SetActiveRepo(repo_id) => {
-                self.store.dispatch(Msg::SetActiveRepo { repo_id });
+                self.store
+                    .dispatch(Msg::SetActiveRepo { repo_id, at: None });
             }
             SubmoduleDiffBootstrapAction::SelectDiff { repo_id, target } => {
                 self.store.dispatch(Msg::SelectDiff { repo_id, target });
@@ -2652,15 +2654,18 @@ impl GitCometView {
         if self.route_extension_navigation(forward, cx) {
             return;
         }
-        let Some(repo_id) = self.diff_renderer.read(cx).active_repo_id() else {
+        let dir = if forward {
+            gitcomet_state::model::ViewNavDir::Forward
+        } else {
+            gitcomet_state::model::ViewNavDir::Back
+        };
+        let Some((repo_id, entry)) = self
+            .active_repo()
+            .and_then(|repo| Some((repo.id, repo.navigation.main_history.step_id(dir)?)))
+        else {
             return;
         };
-        let msg = if forward {
-            Msg::GlobalNavForward { repo_id }
-        } else {
-            Msg::GlobalNavBack { repo_id }
-        };
-        self.store.dispatch(msg);
+        self.store.dispatch(Msg::GlobalNavSeek { repo_id, entry });
         cx.notify();
     }
 

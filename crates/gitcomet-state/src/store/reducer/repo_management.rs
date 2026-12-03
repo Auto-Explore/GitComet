@@ -11,8 +11,8 @@ use super::util::{
 };
 use crate::model::{
     AppNotificationKind, AppState, CloneOpState, CloneOpStatus, CloneProgressMeter,
-    CloneProgressStage, DiagnosticKind, GitLogSettings, LoadKind, Loadable, RepoId, RepoState,
-    SidebarMode,
+    CloneProgressStage, DiagnosticKind, GitLogSettings, LoadKind, Loadable, NavEntryId, RepoId,
+    RepoState, SidebarMode,
 };
 use crate::msg::Effect;
 use crate::msg::{ControlEffect, PersistenceEffect, ReferenceEffect};
@@ -606,7 +606,7 @@ fn open_repo_with_mode(
         }
         // Re-opening an already open repository should still refresh primary state, so stale
         // status/diff data gets reconciled immediately.
-        let mut effects = set_active_repo(inputs, state, repo_id);
+        let mut effects = set_active_repo(inputs, state, repo_id, None);
         if mode == OpenRepoMode::Standard || !existing_is_provisional_drop {
             effects.push(persist_recent_repo_effect(Some(repo_id), path));
         }
@@ -883,6 +883,7 @@ fn remove_repo(
                 inputs,
                 state,
                 active_repo_id,
+                None,
                 &mut activation_effects,
                 false,
                 false,
@@ -1006,6 +1007,7 @@ pub(super) fn close_repos(
                 inputs,
                 state,
                 active_repo_id,
+                None,
                 &mut activation_effects,
                 false,
                 false,
@@ -1030,9 +1032,10 @@ pub(super) fn set_active_repo(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
+    at: Option<NavEntryId>,
 ) -> Vec<Effect> {
     let mut effects = SetActiveRepoEffects::new();
-    fill_set_active_repo_inline(inputs, state, repo_id, false, &mut effects);
+    fill_set_active_repo_inline(inputs, state, repo_id, at, false, &mut effects);
     effects.into_vec()
 }
 
@@ -1054,10 +1057,11 @@ pub(super) fn fill_set_active_repo_inline(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
+    at: Option<NavEntryId>,
     unchanged: bool,
     effects: &mut SetActiveRepoEffects,
 ) {
-    fill_set_active_repo_inline_impl(inputs, state, repo_id, effects, true, unchanged);
+    fill_set_active_repo_inline_impl(inputs, state, repo_id, at, effects, true, unchanged);
 }
 
 /// Everything a switch would reload is loaded, nothing for the repository is
@@ -1101,6 +1105,7 @@ fn fill_set_active_repo_inline_impl(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
+    at: Option<NavEntryId>,
     effects: &mut SetActiveRepoEffects,
     persist_on_change: bool,
     unchanged: bool,
@@ -1154,49 +1159,77 @@ fn fill_set_active_repo_inline_impl(
     let sidebar_mode = state.sidebar_mode;
     let follow_selection = state.file_browser_settings.follow_selected_commit;
 
+    // Entering at an entry restores it in place of the reset to the live tip
+    // below, and before the retained diff's reload is captured: the restore
+    // loads the diff it selects. An entry the history dropped, or a tab whose
+    // backend is not ready to load for it, is entered at the tip.
+    let restore = at.and_then(|entry| {
+        let repo_state = &mut state.repos[repo_ix];
+        (!repo_state.backend_parked && matches!(repo_state.open, Loadable::Ready(())))
+            .then(|| repo_state.navigation.main_history.seek(entry))
+            .flatten()
+    });
+    let restore_effects = restore.map(|snapshot| {
+        if changed {
+            // From the selection a tab is entered with, so nothing the tab
+            // was left with, or left loading, counts as already restored.
+            let repo_state = &mut state.repos[repo_ix];
+            repo_state.set_selected_commit(None);
+            repo_state.set_commit_details(Loadable::NotLoaded);
+        }
+        super::diff_selection::restore_main_view(inputs, state, repo_id, snapshot)
+    });
+    let restored = restore_effects.is_some();
+
     let repo_state = &mut state.repos[repo_ix];
 
     // Capture the retained diff's reload shape before resetting the history
     // selection below. Commit file metadata distinguishes submodules and
     // added/deleted preview-only files, but the selection reset deliberately
     // clears that metadata from the details pane.
-    let selected_diff_reload =
-        if changed && !reuse_selected_diff && matches!(repo_state.open, Loadable::Ready(())) {
-            repo_state.diff_state.diff_target.as_ref().map(|target| {
-                if let Some(conflict_target) = selected_conflict_target(repo_state, target) {
-                    match conflict_target {
-                        SelectedConflictTarget::Current => SelectedDiffReload::ConflictCurrent,
-                        SelectedConflictTarget::Path(path) => {
-                            SelectedDiffReload::Conflict(path.to_path_buf())
-                        }
+    let selected_diff_reload = if changed
+        && !restored
+        && !reuse_selected_diff
+        && matches!(repo_state.open, Loadable::Ready(()))
+    {
+        repo_state.diff_state.diff_target.as_ref().map(|target| {
+            if let Some(conflict_target) = selected_conflict_target(repo_state, target) {
+                match conflict_target {
+                    SelectedConflictTarget::Current => SelectedDiffReload::ConflictCurrent,
+                    SelectedConflictTarget::Path(path) => {
+                        SelectedDiffReload::Conflict(path.to_path_buf())
                     }
-                } else {
-                    SelectedDiffReload::Diff(selected_diff_load_plan(inputs, repo_state, target))
                 }
-            })
-        } else {
-            None
-        };
+            } else {
+                SelectedDiffReload::Diff(selected_diff_load_plan(inputs, repo_state, target))
+            }
+        })
+    } else {
+        None
+    };
 
     if changed {
-        // A repository tab is a workspace context, not a suspended history
-        // selection. Enter it at that workspace's live tip: the history view
-        // interprets no explicit commit as the uncommitted row when it exists,
-        // and as HEAD when the worktree is clean. `set_selected_commit` also
-        // retires multi/range and linked-worktree selections.
-        repo_state.set_selected_commit(None);
+        if !restored {
+            // A repository tab is a workspace context, not a suspended history
+            // selection. Enter it at that workspace's live tip: the history
+            // view interprets no explicit commit as the uncommitted row when
+            // it exists, and as HEAD when the worktree is clean.
+            // `set_selected_commit` also retires multi/range and
+            // linked-worktree selections.
+            repo_state.set_selected_commit(None);
+            repo_state.set_commit_details(Loadable::NotLoaded);
+        }
         repo_state.descriptor_retry_epoch = None;
-        repo_state.set_commit_details(Loadable::NotLoaded);
         // Before `file_browser_load_for_active_files_mode` below reads the
         // source, so the one load it emits already carries the live tree.
         super::effects::sync_file_browser_to_selection(repo_state, follow_selection, sidebar_mode);
 
-        // Activation is not a user navigation step, so replace the snapshot at
-        // the cursor rather than pushing one. This explicit replacement is
-        // required when the tab was parked mid-stack: ordinary non-push
-        // reconciliation intentionally leaves such entries untouched.
-        let snapshot = repo_state.main_view_snapshot();
-        repo_state.navigation.main_history.replace_current(snapshot);
+        if !restored {
+            // Entering a tab is a step of its own: the entry the tab was left
+            // on stays in its history, where Back finds it again.
+            let snapshot = repo_state.main_view_snapshot();
+            repo_state.navigation.record_main_entered(snapshot);
+        }
     }
 
     // Session-restore placeholders and repos still opening do not have a backend handle yet.
@@ -1307,6 +1340,9 @@ fn fill_set_active_repo_inline_impl(
         }
     }
     append_selected_history_reload_effects(repo_id, repo_state, selected_history_reloads, effects);
+    // The restored entry's own loads; unbounded, so not in the inline
+    // capacity above.
+    effects.extend(restore_effects.into_iter().flatten());
     if changed {
         // Hosted panes whose loads the deactivation cancelled; unbounded, so
         // not in the inline capacity above.
@@ -1799,6 +1835,7 @@ fn discard_failed_repo_open(
                     inputs,
                     state,
                     active_repo_id,
+                    None,
                     &mut activation_effects,
                     false,
                     false,

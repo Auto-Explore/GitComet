@@ -728,7 +728,10 @@ fn history_update_retires_inactive_walks_until_activation() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo { repo_id: id },
+        Msg::SetActiveRepo {
+            repo_id: id,
+            at: None,
+        },
     );
     assert!(effects.iter().any(|effect| matches!(
         effect,

@@ -675,7 +675,12 @@ fn a_cancelled_session_load_keeps_its_content_until_the_repository_is_active_aga
     ));
 
     // Back on the tab, both load again.
-    let effects = reduce(&mut repos, &ids, &mut state, Msg::SetActiveRepo { repo_id });
+    let effects = reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::SetActiveRepo { repo_id, at: None },
+    );
     let resumed: Vec<_> = effects
         .iter()
         .filter_map(|effect| match effect {
@@ -1238,7 +1243,7 @@ fn linked_worktree_sessions_reload_on_their_own_worktree_and_leave_history_alone
         (DiffViewId::next(), DiffViewId::next(), DiffViewId::next());
     let history_before = (
         state.repos[0].diff_state.diff_target_rev,
-        state.repos[0].navigation.main_history.entries.len(),
+        state.repos[0].navigation.main_history.len(),
     );
     let mut open = |view, target| {
         reduce(
@@ -1340,7 +1345,7 @@ fn linked_worktree_sessions_reload_on_their_own_worktree_and_leave_history_alone
     assert_eq!(
         (
             state.repos[0].diff_state.diff_target_rev,
-            state.repos[0].navigation.main_history.entries.len(),
+            state.repos[0].navigation.main_history.len(),
         ),
         history_before
     );
