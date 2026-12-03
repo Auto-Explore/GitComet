@@ -620,6 +620,8 @@ pub(in super::super) struct HistoryView {
     pub(in super::super) history_branch_names: HistoryBranchNamesMode,
     pub(in super::super) history_show_graph: bool,
     pub(in super::super) history_show_graph_gradient: bool,
+    /// Rows paint the rest of each commit's message after its summary.
+    pub(in super::super) history_show_message_body: bool,
     pub(in super::super) history_show_author: bool,
     pub(in super::super) history_show_date: bool,
     pub(in super::super) history_show_sha: bool,
@@ -979,6 +981,7 @@ impl HistoryView {
         history_highlight_commit_chain: bool,
         history_show_graph: bool,
         history_show_graph_gradient: bool,
+        history_show_message_body: bool,
         history_show_author: bool,
         history_show_date: bool,
         history_show_sha: bool,
@@ -1044,6 +1047,7 @@ impl HistoryView {
             history_branch_names,
             history_show_graph,
             history_show_graph_gradient,
+            history_show_message_body,
             history_show_author,
             history_show_date,
             history_show_sha,
@@ -1597,6 +1601,18 @@ impl HistoryView {
             return;
         }
         self.history_show_graph_gradient = enabled;
+        cx.notify();
+    }
+
+    pub(in super::super) fn set_history_show_message_body(
+        &mut self,
+        enabled: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.history_show_message_body == enabled {
+            return;
+        }
+        self.history_show_message_body = enabled;
         cx.notify();
     }
 

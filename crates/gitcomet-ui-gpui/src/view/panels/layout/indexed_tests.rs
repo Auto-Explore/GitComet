@@ -45,6 +45,7 @@ fn fixture_with_count(selected: &[usize], count: u32) -> (RepoState, Vec<Commit>
     repo.history_state.indexed.ranges.insert(
         256,
         Arc::new(HistoryRange {
+            body_previews: None,
             snapshot: index.snapshot.clone(),
             start: 256,
             commits: commits[256..512].to_vec(),
@@ -130,6 +131,7 @@ fn indexed_regression_comparison_handoff_keeps_order_when_range_rows_move() {
     indexed.ranges.insert(
         0,
         Arc::new(HistoryRange {
+            body_previews: None,
             snapshot: replacement.snapshot.clone(),
             start: 0,
             commits: vec![commits[301].clone(), commits[300].clone()],
@@ -201,6 +203,7 @@ fn indexed_history_comparison_ignores_progress_and_unrelated_blocks(cx: &mut gpu
         repo.history_state.indexed.ranges.insert(
             0,
             Arc::new(HistoryRange {
+                body_previews: None,
                 snapshot: repo
                     .history_state
                     .indexed

@@ -568,6 +568,8 @@ pub(super) struct HistoryBaseRowVm {
     /// Only the interior of a known, uninterrupted same-author lane run collapses.
     pub(super) author_run_interior: bool,
     pub(super) summary: HistoryTextVm,
+    /// The rest of the commit's message, painted after the summary.
+    pub(super) body_preview: Option<HistoryTextVm>,
     pub(super) when: HistoryWhenVm,
     pub(super) short_sha: HistoryShortShaVm,
     pub(super) is_head: bool,

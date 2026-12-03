@@ -1289,6 +1289,65 @@ fn signature_verification_is_discoverable_in_settings_search() {
 }
 
 #[gpui::test]
+fn message_body_toggle_updates_the_history_and_saved_preferences(cx: &mut gpui::TestAppContext) {
+    for query in ["message body", "description", "preview"] {
+        assert!(SettingsCategory::GitLog.matches_query(query));
+    }
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (main, main_cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    main_cx.update(|_, app| open_settings_window(app));
+    main_cx.run_until_parked();
+    let settings_window = main_cx.update(|_, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .unwrap()
+    });
+    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), main_cx);
+    settings_cx.simulate_resize(size(px(720.0), px(1200.0)));
+    settings_window
+        .update(&mut settings_cx, |settings, _, cx| {
+            settings.select_category(SettingsCategory::GitLog, cx);
+            assert!(settings.history_show_message_body, "on by default");
+        })
+        .unwrap();
+    settings_cx.run_until_parked();
+    for enabled in [false, true] {
+        settings_cx.update(|window, app| {
+            let _ = window.draw(app);
+        });
+        let toggle = settings_cx
+            .debug_bounds("settings_window_git_log_show_message_body")
+            .expect("message body toggle");
+        settings_cx.simulate_click(toggle.center(), Modifiers::default());
+        settings_cx.run_until_parked();
+        settings_window
+            .update(&mut settings_cx, |settings, _, _| {
+                assert_eq!(settings.history_show_message_body, enabled);
+                assert_eq!(
+                    settings.preference_settings().history_show_message_body,
+                    Some(enabled)
+                );
+            })
+            .unwrap();
+        settings_cx.update(|_, app| {
+            let root = main.read(app);
+            assert_eq!(
+                root.ui_model
+                    .read(app)
+                    .preferences
+                    .history
+                    .show_message_body,
+                enabled
+            );
+            let history = root.main_pane.read(app).history_view.read(app);
+            assert_eq!(history.history_show_message_body, enabled);
+        });
+    }
+}
+
+#[gpui::test]
 fn graph_gradient_toggle_updates_every_main_window(cx: &mut gpui::TestAppContext) {
     for query in ["graph gradient", "fade", "glow"] {
         assert!(SettingsCategory::GitLog.matches_query(query));

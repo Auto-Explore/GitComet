@@ -79,6 +79,7 @@ impl SettingsWindowView {
             history_branch_names: Some(self.history_branch_names.key().to_string()),
             history_show_graph: Some(self.history_show_graph),
             history_show_graph_gradient: Some(self.history_show_graph_gradient),
+            history_show_message_body: Some(self.history_show_message_body),
             history_show_author: Some(self.history_show_author),
             history_show_date: Some(self.history_show_date),
             history_show_sha: Some(self.history_show_sha),
@@ -1028,6 +1029,20 @@ impl SettingsWindowView {
         self.history_show_graph_gradient = enabled;
         self.persist_preferences(cx);
         self.broadcast_preference(PreferenceChange::HistoryShowGraphGradient(enabled), cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_history_show_message_body(
+        &mut self,
+        enabled: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.history_show_message_body == enabled {
+            return;
+        }
+        self.history_show_message_body = enabled;
+        self.persist_preferences(cx);
+        self.broadcast_preference(PreferenceChange::HistoryShowMessageBody(enabled), cx);
         cx.notify();
     }
 

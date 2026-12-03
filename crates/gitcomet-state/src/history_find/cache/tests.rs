@@ -150,6 +150,7 @@ fn search(
             |range| {
                 reads += range.len();
                 Ok(HistoryRange {
+                    body_previews: None,
                     snapshot: index.snapshot.clone(),
                     start: range.start,
                     commits: commits[range].to_vec(),
@@ -288,6 +289,7 @@ fn history_find_matches_stash_rows_on_what_they_show() {
                 &CancellationToken::new(),
                 |range| {
                     Ok(HistoryRange {
+                        body_previews: None,
                         snapshot: index.snapshot.clone(),
                         start: range.start,
                         commits: commits[range].to_vec(),
@@ -487,6 +489,7 @@ fn history_find_failed_reads_retry_without_losing_or_duplicating_cached_rows() {
                 return Err(Error::new(ErrorKind::Backend("transient".into())));
             }
             Ok(HistoryRange {
+                body_previews: None,
                 snapshot: index.snapshot.clone(),
                 start: range.start,
                 commits: commits[range].to_vec(),
@@ -516,6 +519,7 @@ fn history_find_cancelled_scans_do_not_cache_incomplete_results() {
         |range| {
             cancellation.cancel();
             Ok(HistoryRange {
+                body_previews: None,
                 snapshot: index.snapshot.clone(),
                 start: range.start,
                 commits: commits[range].to_vec(),
