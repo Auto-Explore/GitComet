@@ -756,3 +756,62 @@ fn installing_the_index_wakes_the_commit_arrows(cx: &mut gpui::TestAppContext) {
         arrows(cx) == (true, true)
     });
 }
+
+impl NavigationFixture {
+    fn content(
+        &self,
+        cx: &mut gpui::VisualTestContext,
+    ) -> crate::view::panes::main::MainPaneContent {
+        cx.update(|_, app| self.root.read(app).main_pane.read(app).active_content(app))
+    }
+
+    fn shown_diff(&self) -> Option<DiffTarget> {
+        self.store.snapshot().repos[0]
+            .diff_state
+            .diff_target
+            .clone()
+    }
+}
+
+#[gpui::test]
+fn the_split_keeps_history_above_the_open_diff(cx: &mut gpui::TestAppContext) {
+    use crate::view::panes::main::MainPaneContent;
+
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    fixture.open_diff_of(cx, 0);
+    fixture.click(cx, "diff_history_above");
+    assert_eq!(fixture.content(cx), MainPaneContent::HistoryAboveDiff);
+    let history = cx.debug_bounds("main_split_history").expect("history band");
+    let divider = cx.debug_bounds("main_split_divider").expect("divider");
+    let diff = cx.debug_bounds("main_split_diff").expect("diff band");
+    assert!(history.bottom() <= divider.top() && divider.bottom() <= diff.top());
+    wait_until(cx, "history rows draw in the band", |cx| {
+        cx.debug_bounds("history_row_2").is_some()
+    });
+
+    let opened = fixture.shown_diff();
+    fixture.click(cx, "history_row_2");
+    fixture.assert_commit(cx, 2);
+    assert_eq!(fixture.content(cx), MainPaneContent::HistoryAboveDiff);
+    assert!(
+        fixture.shown_diff().is_some(),
+        "clicking a commit keeps the diff open"
+    );
+    assert_ne!(opened, None);
+
+    fixture.click(cx, "diff_close");
+    assert_eq!(fixture.content(cx), MainPaneContent::History);
+    assert!(cx.debug_bounds("main_split_divider").is_none());
+
+    cx.update(|_, app| {
+        fixture
+            .root
+            .update(app, |root, cx| root.toggle_history_above_diffs(cx));
+    });
+    fixture.open_diff_of(cx, 1);
+    assert_eq!(
+        fixture.content(cx),
+        MainPaneContent::Diff,
+        "toggled off again"
+    );
+}

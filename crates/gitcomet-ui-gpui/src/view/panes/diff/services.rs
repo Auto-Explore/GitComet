@@ -57,6 +57,7 @@ pub(in crate::view) enum DiffCommand {
         repo: RepoId,
         commit: CommitId,
     },
+    ToggleHistoryAboveDiffs,
     FocusReviewFiles {
         window: AnyWindowHandle,
     },

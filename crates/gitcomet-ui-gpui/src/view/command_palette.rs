@@ -527,6 +527,15 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         needs: Needs::Nothing,
     },
     CommandEntry {
+        id: Command::ToggleHistoryAboveDiffs.id(),
+        label: "Toggle History Above Diffs",
+        shortcut: Shortcut::None,
+        category: "View",
+        keywords: "split panel history log graph diff above below layout",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
         id: Command::ToggleDiffView.id(),
         label: "Toggle Diff View (Split/Inline)",
         shortcut: Shortcut::None,

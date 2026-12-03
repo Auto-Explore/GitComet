@@ -586,6 +586,8 @@ pub(super) enum HistoryStep {
 }
 
 pub(in super::super) struct HistoryView {
+    #[cfg(any(test, feature = "benchmarks"))]
+    pub(in crate::view) render_count: usize,
     pub(in super::super) store: crate::view::pane_store::PaneStore,
     state: Arc<AppState>,
     active_repo_index: ActiveRepoIndex,
@@ -1014,6 +1016,8 @@ impl HistoryView {
             .filter(|registry| !registry.history_annotators().is_empty())
             .map(|registry| annotations::HistoryAnnotations::new(registry.history_annotators()));
         Self {
+            #[cfg(any(test, feature = "benchmarks"))]
+            render_count: 0,
             history_annotations,
             store: store.into(),
             state,

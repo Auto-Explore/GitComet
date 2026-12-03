@@ -1133,6 +1133,44 @@ impl DiffRenderer {
         });
     }
 
+    fn history_above_toggle_button(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<impl IntoElement> {
+        if self.store.binding.is_some() || self.view_mode != GitCometViewMode::Normal {
+            return None;
+        }
+        let shown = self.history_above_diff;
+        let scale = crate::ui_scale::UiScale::current(cx);
+        Some(
+            components::Button::new("diff_history_above", "")
+                .start_slot(svg_icon(
+                    "icons/panel_top.svg",
+                    theme.colors.foreground.secondary,
+                    scale.px(14.0),
+                ))
+                .style(components::ButtonStyle::Transparent)
+                .selected(shown)
+                .selected_bg(theme.colors.interaction.pressed_background)
+                .on_click(theme, cx, |this, _e, window, cx| {
+                    this.commands
+                        .defer(DiffCommand::ToggleHistoryAboveDiffs, cx);
+                    this.restore_diff_panel_focus_after_toolbar_action(window, cx);
+                })
+                .debug_selector(|| "diff_history_above".to_string())
+                .gitcomet_tooltip(
+                    theme,
+                    if shown {
+                        "Hide history above the diff"
+                    } else {
+                        "Show history above the diff"
+                    }
+                    .into(),
+                ),
+        )
+    }
+
     /// The "Blame" toggle button, shared by the diff toolbar and the file
     /// content view so annotations can be toggled in either.
     fn diff_annotate_toggle_button(
@@ -2060,6 +2098,7 @@ impl DiffRenderer {
                         "Diff actions",
                     )
                 };
+            controls = controls.children(self.history_above_toggle_button(theme, cx));
             let diff_action_invoker: SharedString = cog_id.into();
             let diff_action_active = self
                 .active_context_menu_invoker

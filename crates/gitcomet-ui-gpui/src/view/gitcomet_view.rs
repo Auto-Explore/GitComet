@@ -2503,6 +2503,13 @@ impl GitCometView {
             .diff_pane_for_keys(scope, window, cx)
     }
 
+    pub(in crate::view) fn toggle_history_above_diffs(&mut self, cx: &mut gpui::Context<Self>) {
+        self.main_pane.update(cx, |pane, cx| {
+            let enabled = !pane.history_above_diff(cx);
+            pane.set_history_above_diff(enabled, cx);
+        });
+    }
+
     pub(in crate::view) fn select_adjacent_commit(
         &mut self,
         direction: i8,

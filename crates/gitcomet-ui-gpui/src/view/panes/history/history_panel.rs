@@ -69,6 +69,10 @@ const HISTORY_HEADER_CHIP_COMFORTABLE_HEIGHT_PX: f32 = 26.0;
 
 impl Render for HistoryView {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        #[cfg(any(test, feature = "benchmarks"))]
+        {
+            self.render_count += 1;
+        }
         self.last_window_size = window.viewport_size();
         let headers = self.sync_history_annotations(window, cx);
         let content = self.history_view_inner(window, cx);
@@ -280,6 +284,7 @@ impl HistoryView {
             .h_full()
             .min_h(px(0.0))
             .bg(bg)
+            .key_context("HistoryList")
             .track_focus(&self.history_panel_focus_handle)
             .on_mouse_down(
                 MouseButton::Left,

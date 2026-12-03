@@ -67,6 +67,7 @@ commands! {
     OpenExternalTerminal => "open-external-terminal",
     ToggleSidebar => "toggle-sidebar",
     ToggleDetails => "toggle-details",
+    ToggleHistoryAboveDiffs => "toggle-history-above-diffs",
     ToggleDiffView => "toggle-diff-view",
     ToggleDiffWordWrap => "toggle-diff-word-wrap",
     ToggleLineNumbers => "toggle-line-numbers",
@@ -171,6 +172,7 @@ impl Command {
             | Self::OpenExternalTerminal
             | Self::ToggleSidebar
             | Self::ToggleDetails
+            | Self::ToggleHistoryAboveDiffs
             | Self::ToggleDiffView
             | Self::ToggleDiffWordWrap
             | Self::ToggleLineNumbers

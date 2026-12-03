@@ -933,7 +933,7 @@ impl GitCometView {
     }
 
     /// The main area for the active repository, as [`Self::main_slot`] says.
-    pub(in crate::view) fn repository_main_content(&mut self) -> AnyElement {
+    pub(in crate::view) fn repository_main_content(&mut self, cx: &App) -> AnyElement {
         match self.main_slot() {
             // Review cycling lands keyboard focus on this scope.
             MainSlot::Document => div()
@@ -963,10 +963,10 @@ impl GitCometView {
                         .track_focus(&self.repository_view_focus)
                         .child(view)
                         .into_any_element(),
-                    None => stable_cached_fill_view(self.main_pane.clone()),
+                    None => MainPaneView::mount(&self.main_pane, cx),
                 }
             }
-            MainSlot::History => stable_cached_fill_view(self.main_pane.clone()),
+            MainSlot::History => MainPaneView::mount(&self.main_pane, cx),
         }
     }
 

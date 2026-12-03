@@ -276,6 +276,8 @@ impl DiffRenderer {
         let editor_documents =
             crate::view::documents::repository::RepositoryDocuments::new(services.documents);
         let mut pane = Self {
+            #[cfg(any(test, feature = "benchmarks"))]
+            render_count: 0,
             store: services.store,
             commands: services.commands,
             tooltip_host: services.tooltip,
@@ -305,6 +307,7 @@ impl DiffRenderer {
             mergetool_view_three_way: preferences.merge_tool.view_three_way,
             diff_view: diff_view_mode,
             annotate_enabled,
+            history_above_diff: false,
             annotate_column_width: rows::DIFF_ANNOTATION_COLUMN_WIDTH_PX,
             annotate_resize: None,
             blame_annot_hover: None,
