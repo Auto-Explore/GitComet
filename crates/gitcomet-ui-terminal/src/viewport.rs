@@ -14,6 +14,7 @@ use crate::painting::{
 use alacritty_terminal::grid::{Dimensions, Grid, Scroll};
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::{Cell as AlacCell, Flags};
+use gitcomet_ui_kit::text_selection::{SelectionUnit, UnitAnchor};
 use gitcomet_ui_kit::theme::{AppTheme, ThemeGeneration};
 use gitcomet_ui_kit::{Scrollbar, ScrollbarAxis, ScrollbarDriver};
 use gpui::prelude::*;
@@ -126,10 +127,14 @@ pub struct TerminalViewportView {
     /// re-reads it every frame so scrolling continues while the pointer is held
     /// still outside the viewport.
     pub(crate) selection_last_mouse_pos: Point<Pixels>,
+    /// The word or line a double or triple click picked, while its press is
+    /// still held: the drag keeps it selected and grows by that unit. `None`
+    /// for a plain drag, whose fixed end is `selection_start`.
+    pub(crate) selection_drag_unit: Option<UnitAnchor<TerminalGridPoint>>,
     /// Whether the current drag has actually moved (pointer motion, a wheel
     /// scroll, or an autoscroll step). The ticker refuses to re-resolve the free
-    /// end until it has: otherwise the first tick after a double- or
-    /// triple-click would drag that word/line selection back to the press cell.
+    /// end until it has: otherwise output scrolling under a still pointer
+    /// would turn a plain press into a selection.
     pub(crate) selection_drag_moved: bool,
     /// Bumped whenever a drag starts or ends so a stale autoscroll ticker exits.
     pub selection_autoscroll_seq: u64,
@@ -417,6 +422,7 @@ impl TerminalViewportView {
             select_all_active: false,
             selecting: false,
             selection_last_mouse_pos: point(px(0.0), px(0.0)),
+            selection_drag_unit: None,
             selection_drag_moved: false,
             selection_autoscroll_seq: 0,
             selection_owner: Default::default(),
@@ -886,6 +892,7 @@ impl TerminalViewportView {
     /// Clears drag state and invalidates any running autoscroll ticker.
     fn end_selection_drag_state(&mut self) {
         self.selecting = false;
+        self.selection_drag_unit = None;
         self.selection_autoscroll_seq = self.selection_autoscroll_seq.wrapping_add(1);
     }
 
@@ -1044,40 +1051,22 @@ impl TerminalViewportView {
             self.selection_last_mouse_pos = event.position;
             self.selection_drag_moved = false;
             let anchor = self.selection_grid_point(event.position);
-            match event.click_count {
-                2 => {
-                    // Double click: select the word under the cursor.
-                    match anchor.and_then(|p| self.word_range_at(p)) {
-                        Some((start, end)) => {
-                            self.selection_start = Some(start);
-                            self.selection_end = Some(end);
-                        }
-                        None => {
-                            self.selection_start = anchor;
-                            self.selection_end = None;
-                        }
-                    }
+            let unit = SelectionUnit::from_click_count(event.click_count);
+            // A plain press sets the anchor but leaves the selection "pending"
+            // (end = None) so nothing is painted until a drag occurs. A click
+            // without a drag clears any prior selection on mouse up (the
+            // painter requires both endpoints to be set). A double or triple
+            // click that lands on no word or line does the same.
+            self.selection_drag_unit = anchor
+                .filter(|_| unit != SelectionUnit::Char)
+                .and_then(|point| self.selection_unit_at(unit, point))
+                .map(|(start, end)| UnitAnchor { unit, start, end });
+            match self.selection_drag_unit {
+                Some(picked) => {
+                    self.selection_start = Some(picked.start);
+                    self.selection_end = Some(picked.end);
                 }
-                n if n >= 3 => {
-                    // Triple (or more) click: select the whole line.
-                    let cols = self.grid_geometry().map(|g| g.columns).unwrap_or(0);
-                    match anchor {
-                        Some(p) if cols > 0 => {
-                            self.selection_start = Some(TerminalGridPoint::new(p.row, 0));
-                            self.selection_end =
-                                Some(TerminalGridPoint::new(p.row, cols as u16 - 1));
-                        }
-                        _ => {
-                            self.selection_start = anchor;
-                            self.selection_end = None;
-                        }
-                    }
-                }
-                _ => {
-                    // Single click: set the anchor but leave the selection
-                    // "pending" (end = None) so nothing is painted until a drag
-                    // occurs. A click without a drag clears any prior selection
-                    // on mouse up (the painter requires both endpoints to be set).
+                None => {
                     self.selection_start = anchor;
                     self.selection_end = None;
                 }
@@ -1217,6 +1206,16 @@ impl TerminalViewportView {
         let Some(point) = self.selection_grid_point(position) else {
             return false;
         };
+        if let Some(picked) = self.selection_drag_unit {
+            let under_pointer = self
+                .selection_unit_at(picked.unit, point)
+                .unwrap_or((point, point));
+            let (start, end) = picked.extend(under_pointer);
+            let span = (Some(start), Some(end));
+            let changed = (self.selection_start, self.selection_end) != span;
+            (self.selection_start, self.selection_end) = span;
+            return changed;
+        }
         // A press that never moved must stay "pending" (end == None) so mouse-up
         // still clears it. Without this the autoscroll ticker would materialise a
         // one-cell selection after every click, leaving a stray highlight and
@@ -1229,6 +1228,27 @@ impl TerminalViewportView {
         }
         self.selection_end = Some(point);
         true
+    }
+
+    /// The `unit` holding `point`, as its first and last cell: the word under
+    /// it, or its whole line. `None` where there is no such unit, as on
+    /// whitespace.
+    fn selection_unit_at(
+        &self,
+        unit: SelectionUnit,
+        point: TerminalGridPoint,
+    ) -> Option<(TerminalGridPoint, TerminalGridPoint)> {
+        match unit {
+            SelectionUnit::Char => Some((point, point)),
+            SelectionUnit::Word => self.word_range_at(point),
+            SelectionUnit::Line => {
+                let last_col = self.grid_geometry()?.columns.checked_sub(1)?;
+                Some((
+                    TerminalGridPoint::new(point.row, 0),
+                    TerminalGridPoint::new(point.row, last_col as u16),
+                ))
+            }
+        }
     }
 
     /// Starts the loop that scrolls the viewport while a selection drag sits
