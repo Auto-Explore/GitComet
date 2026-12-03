@@ -125,14 +125,15 @@ impl TextInput {
             return false;
         };
         if self.interaction.mouse_selection_anchor.is_none() {
-            let Some(anchor_position) = self.interaction.pending_mouse_selection_anchor else {
+            let Some(pending) = self.interaction.pending_mouse_selection_anchor else {
                 return false;
             };
-            let Some(anchor) = self.try_index_for_mouse_position(anchor_position) else {
+            let Some(index) = self.try_index_for_mouse_position(pending.position) else {
                 self.interaction.drag_resolve_pending = true;
                 return false;
             };
-            self.interaction.mouse_selection_anchor = Some(anchor);
+            self.interaction.mouse_selection_anchor =
+                Some(self.unit_anchor_at(pending.unit, index));
             self.interaction.pending_mouse_selection_anchor = None;
         }
         let Some(index) = self.drag_index_for_pointer(pointer) else {

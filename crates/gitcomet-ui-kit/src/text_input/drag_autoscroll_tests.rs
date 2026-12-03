@@ -505,3 +505,39 @@ fn a_second_tick_before_the_next_paint_does_not_step_again(cx: &mut gpui::TestAp
     assert!(scroll.offset().y < one_step, "after a paint it steps again");
     cx.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
 }
+
+/// A double click that lands while the layout is gone cannot be hit-tested
+/// yet. Once it can, it still anchors its word, not a bare caret.
+#[gpui::test]
+fn a_pending_double_click_resolves_to_its_word(cx: &mut gpui::TestAppContext) {
+    use crate::text_selection::SelectionUnit;
+
+    let text = numbered_rows(5);
+    let (input, _scroll, cx) = open(Host::Plain, &text, cx);
+    let y = row_top(&input, cx, 1) + line_height(&input, cx) / 2.0;
+    let number = point_for_offset(&input, cx, ROW_LEN + 6, y);
+    let lorem = point_for_offset(&input, cx, ROW_LEN + 11, y);
+
+    let selected = |cx: &mut gpui::VisualTestContext, pointer: Point<Pixels>| {
+        cx.update(|_window, app| {
+            input.update(app, |input, cx| {
+                input.update_mouse_selection(pointer, cx);
+                input.selected_text()
+            })
+        })
+    };
+
+    cx.update(|_window, app| {
+        input.update(app, |input, _cx| {
+            input.interaction.is_selecting = true;
+            input.interaction.mouse_selection_anchor = None;
+            input.interaction.pending_mouse_selection_anchor = Some(PendingMouseAnchor {
+                position: number,
+                unit: SelectionUnit::Word,
+            });
+        });
+    });
+
+    assert_eq!(selected(cx, number).as_deref(), Some("001"));
+    assert_eq!(selected(cx, lorem).as_deref(), Some("001 lorem"));
+}
