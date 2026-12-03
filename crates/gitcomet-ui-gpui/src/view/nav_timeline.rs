@@ -9,7 +9,9 @@
 
 use super::extension_panels::RepoKey;
 use gitcomet_extension_api::ContributionId;
+use gitcomet_extension_api::navigation::{Place, PlaceRestoreWatch};
 use gitcomet_state::model::{NAV_HISTORY_CAP, NavEntryId, NavRequestId, ViewNavDir};
+use gpui::SharedString;
 
 /// Where an entry leads inside its repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -17,8 +19,29 @@ pub(in crate::view) enum Destination {
     /// An entry of the repository's global history; `None` is the tab as it
     /// is, which is also what an entry the history dropped opens.
     History(Option<NavEntryId>),
-    /// An extension's repository view.
-    View { id: ContributionId },
+    /// An extension's repository view, at the place it last recorded; `None`
+    /// is the view as it is, for one that has recorded no place.
+    View {
+        id: ContributionId,
+        place: Option<Place>,
+    },
+}
+
+impl Destination {
+    /// Whether `self` is a view shown before it recorded a place, and
+    /// `other` that view's first place: the same visit, now named.
+    fn awaits_place_of(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::View { id, place: None },
+                Self::View {
+                    id: named,
+                    place: Some(_),
+                },
+            ) => id == named,
+            _ => false,
+        }
+    }
 }
 
 /// One place of the timeline.
@@ -38,6 +61,8 @@ pub(in crate::view) enum Opens {
     View {
         repo: RepoKey,
         id: ContributionId,
+        /// The key of the place shown.
+        place: Option<SharedString>,
     },
 }
 
@@ -47,8 +72,21 @@ pub(in crate::view) enum Opens {
 #[derive(Debug)]
 struct Act {
     repo: RepoKey,
-    /// Acknowledged by the store once it has handled the move's messages.
-    request: NavRequestId,
+    /// Acknowledged by the store once it has handled the move's messages;
+    /// `None` once it has.
+    request: Option<NavRequestId>,
+    /// A view still showing the place the move asked it for.
+    restore: Option<PlaceRestoreWatch>,
+}
+
+impl Act {
+    fn open(&self) -> bool {
+        self.request.is_some()
+            || self
+                .restore
+                .as_ref()
+                .is_some_and(PlaceRestoreWatch::pending)
+    }
 }
 
 #[derive(Debug, Default)]
@@ -60,15 +98,40 @@ pub(in crate::view) struct NavTimeline {
 }
 
 impl NavTimeline {
+    pub(in crate::view) fn entry(&self, index: usize) -> Option<&Entry> {
+        self.entries.get(index)
+    }
+
     pub(in crate::view) fn current(&self) -> Option<&Entry> {
         self.entries.get(self.cursor)
+    }
+
+    /// Closes an act nothing holds open any more, joining the entry it
+    /// landed on with an equal one before it.
+    fn settle(&mut self) {
+        if self.act.as_ref().is_none_or(Act::open) {
+            return;
+        }
+        self.act = None;
+        if self.cursor > 0 && self.entries[self.cursor - 1] == self.entries[self.cursor] {
+            self.entries.remove(self.cursor);
+            self.cursor -= 1;
+        }
     }
 
     /// The user is at `entry`: a new step that drops what was ahead, unless
     /// it is the place already current or a move is still landing.
     pub(in crate::view) fn record(&mut self, entry: Entry) {
+        self.settle();
         match self.entries.get_mut(self.cursor) {
-            Some(current) if self.act.is_some() || *current == entry => *current = entry,
+            Some(current)
+                if self.act.is_some()
+                    || *current == entry
+                    || (current.repo == entry.repo
+                        && current.destination.awaits_place_of(&entry.destination)) =>
+            {
+                *current = entry
+            }
             _ => self.push(entry),
         }
     }
@@ -116,24 +179,30 @@ impl NavTimeline {
     fn open_act(&mut self, repo: RepoKey) -> NavRequestId {
         self.next_request += 1;
         let request = NavRequestId(self.next_request);
-        self.act = Some(Act { repo, request });
+        self.act = Some(Act {
+            repo,
+            request: Some(request),
+            restore: None,
+        });
         request
+    }
+
+    /// Keeps the open act open while a view shows the place it was asked
+    /// for.
+    pub(in crate::view) fn hold(&mut self, restore: PlaceRestoreWatch) {
+        if let Some(act) = &mut self.act {
+            act.restore = Some(restore);
+        }
     }
 
     /// The store has handled every message sent before `handled`.
     pub(in crate::view) fn acknowledge(&mut self, handled: Option<NavRequestId>) {
-        if self
-            .act
-            .as_ref()
-            .is_none_or(|act| handled < Some(act.request))
+        if let Some(act) = &mut self.act
+            && act.request.is_some_and(|request| handled >= Some(request))
         {
-            return;
+            act.request = None;
         }
-        self.act = None;
-        if self.cursor > 0 && self.entries[self.cursor - 1] == self.entries[self.cursor] {
-            self.entries.remove(self.cursor);
-            self.cursor -= 1;
-        }
+        self.settle();
     }
 
     /// Drops the entries of repositories no longer open. The cursor stays on
@@ -220,8 +289,17 @@ mod tests {
                     .unwrap()
                     .contribution(local)
                     .unwrap(),
+                place: None,
             },
         }
+    }
+
+    fn view_at(repo: RepoKey, local: &'static str, place: &'static str) -> Entry {
+        let mut entry = view(repo, local);
+        if let Destination::View { place: at, .. } = &mut entry.destination {
+            *at = Some(Place::new(place, place));
+        }
+        entry
     }
 
     /// Every entry opens, as itself.
@@ -231,9 +309,10 @@ mod tests {
                 repo: entry.repo,
                 entry: *id,
             },
-            Destination::View { id } => Opens::View {
+            Destination::View { id, place } => Opens::View {
                 repo: entry.repo,
                 id: id.clone(),
+                place: place.as_ref().map(|place| place.key.clone()),
             },
         })
     }
@@ -346,6 +425,51 @@ mod tests {
         timeline.acknowledge(Some(request));
         assert_eq!(back(&timeline), [1, 0]);
         assert_eq!(timeline.current(), Some(&history(A, ids[1])));
+    }
+
+    #[test]
+    fn test_a_views_first_place_names_the_visit_and_later_ones_are_steps() {
+        let ids = history_ids(1);
+        let mut timeline = timeline_of([history(A, ids[0]), view(A, "review")]);
+        timeline.record(view_at(A, "review", "pull/7"));
+        assert_eq!(
+            back(&timeline),
+            [0],
+            "the visit and its first place are one"
+        );
+
+        timeline.record(view_at(A, "review", "pull/7"));
+        assert_eq!(back(&timeline), [0], "the same key is the same place");
+        timeline.record(view_at(A, "review", "pull/8"));
+        assert_eq!(back(&timeline), [1, 0]);
+
+        // Another view's place does not name this visit.
+        timeline.record(view(A, "explore"));
+        timeline.record(view_at(A, "review", "pull/9"));
+        assert_eq!(back(&timeline), [3, 2, 1, 0]);
+    }
+
+    #[test]
+    fn test_places_recorded_during_a_restore_replace_the_place_restored() {
+        let mut timeline = timeline_of([
+            view_at(A, "review", "pull/7"),
+            view_at(A, "review", "pull/8"),
+            view_at(A, "review", "pull/9"),
+        ]);
+        let request = timeline.go_to(1).expect("the entry exists");
+        let (restore, watch) = gitcomet_extension_api::PlaceRestore::begin();
+        timeline.hold(watch);
+        timeline.acknowledge(Some(request));
+
+        // The view loads, then lands beside the place asked for.
+        timeline.record(view_at(A, "review", "pull/8b"));
+        assert_eq!(timeline.current(), Some(&view_at(A, "review", "pull/8b")));
+        assert_eq!(forward(&timeline), [2], "Forward survives the restore");
+
+        drop(restore);
+        timeline.record(view_at(A, "review", "pull/10"));
+        assert_eq!(forward(&timeline), [] as [usize; 0]);
+        assert_eq!(back(&timeline), [1, 0]);
     }
 
     #[test]

@@ -7,6 +7,8 @@ use crate::view::extension_panels::repo_key;
 use crate::view::repository_views::RoutedArea;
 use gitcomet_extension_api::*;
 use gitcomet_state::model::ViewNavDir;
+use std::cell::{Cell, RefCell};
+use std::rc::Rc;
 
 const STORE_WAIT: Duration = Duration::from_secs(10);
 
@@ -18,19 +20,64 @@ impl gpui::Render for Blank {
     }
 }
 
-/// One repository view beside History, with no places of its own.
-struct Plain;
+/// A place the trail view was asked to show: its key and the number it was
+/// recorded with.
+type Shown = (String, Option<u32>);
 
-impl Extension for Plain {
+/// Two repository views beside History: `plain` has no places of its own,
+/// and `trail` restores the places recorded for it.
+#[derive(Clone, Default)]
+struct Views {
+    /// Each place `trail` was asked to show.
+    restored: Rc<RefCell<Vec<Shown>>>,
+    /// Keys of places `trail` can no longer show.
+    gone: Rc<RefCell<Vec<&'static str>>>,
+    /// Set to keep the restore handle here instead of ending the restore
+    /// as soon as it is asked for.
+    slow: Rc<Cell<bool>>,
+    held: Rc<RefCell<Option<PlaceRestore>>>,
+}
+
+impl Views {
+    const ID: &str = "com.example.timeline";
+
+    fn trail() -> ContributionId {
+        ExtensionId::new(Self::ID)
+            .unwrap()
+            .contribution("trail")
+            .unwrap()
+    }
+}
+
+impl Extension for Views {
     fn id(&self) -> ExtensionId {
-        ExtensionId::new("com.example.timeline").unwrap()
+        ExtensionId::new(Self::ID).unwrap()
     }
 
     fn register(&self, registrar: &mut Registrar) {
-        registrar.repository_view(
-            "plain",
-            RepositoryViewDescriptor::new("Plain", "", |_, _, cx| cx.new(|_| Blank).into()),
-        );
+        let blank = |_: RepositoryViewContext, _: &mut Window, cx: &mut App| {
+            gpui::AnyView::from(cx.new(|_| Blank))
+        };
+        let (restored, gone) = (self.restored.clone(), self.gone.clone());
+        let (slow, held) = (self.slow.clone(), self.held.clone());
+        registrar
+            .repository_view("plain", RepositoryViewDescriptor::new("Plain", "", blank))
+            .repository_view(
+                "trail",
+                RepositoryViewDescriptor::new("Trail", "", blank).with_places(
+                    PlaceHandler::new(move |_, place, restore, _, _| {
+                        restored
+                            .borrow_mut()
+                            .push((place.key.to_string(), place.data::<u32>().copied()));
+                        if slow.get() {
+                            *held.borrow_mut() = Some(restore);
+                        }
+                    })
+                    .with_availability(move |_, place, _| {
+                        !gone.borrow().iter().any(|key| *key == place.key.as_ref())
+                    }),
+                ),
+            );
     }
 }
 
@@ -52,7 +99,21 @@ fn open_window(
     cx: &mut gpui::TestAppContext,
     repo_count: u64,
 ) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
-    cx.update(|app| extension_host::install(Registry::build(vec![Box::new(Plain)]).unwrap(), app));
+    let (_, view, cx) = open_window_with_views(cx, repo_count);
+    (view, cx)
+}
+
+fn open_window_with_views(
+    cx: &mut gpui::TestAppContext,
+    repo_count: u64,
+) -> (
+    Views,
+    gpui::Entity<GitCometView>,
+    &mut gpui::VisualTestContext,
+) {
+    let views = Views::default();
+    let registry = Registry::build(vec![Box::new(views.clone())]).unwrap();
+    cx.update(|app| extension_host::install(registry, app));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.disable_repo_monitors_for_test();
     store.replace_snapshot_for_test(Arc::new(AppState {
@@ -64,8 +125,9 @@ fn open_window(
     test_support::install_working_tree_repositories(&store);
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|_, app| extension_host::window_opened(&view, app));
     settle(&view, cx);
-    (view, cx)
+    (views, view, cx)
 }
 
 /// Lets the store reduce what the window dispatched and the window take the
@@ -160,7 +222,7 @@ fn shown(
 fn can_step(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> [bool; 2] {
     cx.update(|_, app| {
         let view = view.read(app);
-        [ViewNavDir::Back, ViewNavDir::Forward].map(|dir| view.timeline_step(dir).is_some())
+        [ViewNavDir::Back, ViewNavDir::Forward].map(|dir| view.timeline_step(dir, app).is_some())
     })
 }
 
@@ -339,4 +401,199 @@ fn the_current_place_follows_what_is_shown(cx: &mut gpui::TestAppContext) {
         assert_eq!(recorded, shown, "after act {act}");
         assert_eq!(recorded.map(|entry| entry.repo), active, "after act {act}");
     }
+}
+
+const TRAIL: usize = 1;
+
+fn place(key: &'static str, number: u32) -> Place {
+    Place::new(key, format!("Place {number}")).with_data(number)
+}
+
+/// The repository `repo` as an extension names it, with the window's host.
+fn host_and_repository(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    repo: u64,
+) -> (WindowHost, RepositoryHandle) {
+    cx.update(|_, app| {
+        let view = view.read(app);
+        let host = view.extension_window.as_ref().unwrap().host();
+        let repo = view
+            .state
+            .repos
+            .iter()
+            .find(|candidate| candidate.id == RepoId(repo))
+            .expect("the repository is open");
+        let handle = extension_host::repository_handle(view.window_handle.window_id(), repo);
+        (host, handle)
+    })
+}
+
+/// The trail view says the user is at `place` in repository `repo`.
+fn record_place(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    repo: u64,
+    place: Place,
+) {
+    let (host, repository) = host_and_repository(view, cx, repo);
+    cx.update(|_, app| {
+        host.record_place(&repository, &Views::trail(), place, app)
+            .unwrap()
+    });
+    settle(view, cx);
+}
+
+fn restored(views: &Views) -> Vec<Shown> {
+    std::mem::take(&mut *views.restored.borrow_mut())
+}
+
+fn side_button(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    direction: gpui::NavigationDirection,
+) {
+    let inside = gpui::point(px(200.0), px(200.0));
+    cx.simulate_mouse_down(
+        inside,
+        gpui::MouseButton::Navigate(direction),
+        gpui::Modifiers::default(),
+    );
+    cx.simulate_mouse_up(
+        inside,
+        gpui::MouseButton::Navigate(direction),
+        gpui::Modifiers::default(),
+    );
+    settle(view, cx);
+}
+
+/// A view's places are steps, and Back asks the view to show the place
+/// before with the data it was recorded with. The mouse side buttons step
+/// the same timeline.
+#[gpui::test]
+fn back_restores_an_extension_place_with_its_data(cx: &mut gpui::TestAppContext) {
+    let (views, view, cx) = open_window_with_views(cx, 1);
+    select_view(&view, cx, Some(TRAIL));
+    record_place(&view, cx, 1, place("first", 1));
+    record_place(&view, cx, 1, place("second", 2));
+    assert_eq!(restored(&views), [], "recording asks nothing of the view");
+
+    side_button(&view, cx, gpui::NavigationDirection::Back);
+    assert_eq!(restored(&views), [("first".to_string(), Some(1))]);
+    assert_eq!(shown(&view, cx).1, Some(TRAIL));
+
+    side_button(&view, cx, gpui::NavigationDirection::Forward);
+    assert_eq!(restored(&views), [("second".to_string(), Some(2))]);
+
+    // The view's first place named the visit: one more Back is History.
+    step(&view, cx, false);
+    step(&view, cx, false);
+    assert_eq!(shown(&view, cx).1, None);
+    assert_eq!(can_step(&view, cx), [false, true]);
+}
+
+#[gpui::test]
+fn back_passes_a_place_the_view_cannot_show(cx: &mut gpui::TestAppContext) {
+    let (views, view, cx) = open_window_with_views(cx, 1);
+    select_view(&view, cx, Some(TRAIL));
+    for (key, number) in [("first", 1), ("second", 2), ("third", 3)] {
+        record_place(&view, cx, 1, place(key, number));
+    }
+    views.gone.borrow_mut().push("second");
+
+    step(&view, cx, false);
+    assert_eq!(
+        restored(&views),
+        [("first".to_string(), Some(1))],
+        "the place that is gone is passed"
+    );
+    step(&view, cx, true);
+    assert_eq!(restored(&views), [("third".to_string(), Some(3))]);
+}
+
+/// A view that takes time to show a place, and lands beside it, records
+/// where it landed without dropping what Forward leads to.
+#[gpui::test]
+fn places_recorded_during_a_restore_keep_forward(cx: &mut gpui::TestAppContext) {
+    let (views, view, cx) = open_window_with_views(cx, 1);
+    select_view(&view, cx, Some(TRAIL));
+    for (key, number) in [("first", 1), ("second", 2), ("third", 3)] {
+        record_place(&view, cx, 1, place(key, number));
+    }
+
+    views.slow.set(true);
+    step(&view, cx, false);
+    assert_eq!(restored(&views), [("second".to_string(), Some(2))]);
+    record_place(&view, cx, 1, place("beside second", 22));
+    assert_eq!(can_step(&view, cx), [true, true], "Forward is kept");
+
+    // Once the restore ends, a place is a step again.
+    views.held.borrow_mut().take();
+    views.slow.set(false);
+    step(&view, cx, true);
+    assert_eq!(restored(&views), [("third".to_string(), Some(3))]);
+    step(&view, cx, false);
+    assert_eq!(
+        restored(&views),
+        [("beside second".to_string(), Some(22))],
+        "the place the restore landed on took the entry"
+    );
+    record_place(&view, cx, 1, place("fourth", 4));
+    assert_eq!(can_step(&view, cx), [true, false]);
+}
+
+/// An extension's navigate to a place is one step: the host selects the
+/// view, asks it for the place and records it, whatever the view records
+/// on its way there.
+#[gpui::test]
+fn navigating_to_a_place_is_one_step(cx: &mut gpui::TestAppContext) {
+    let (views, view, cx) = open_window_with_views(cx, 1);
+    select_commit(&view, cx, 1, "here");
+    views.slow.set(true);
+    let (host, repository) = host_and_repository(&view, cx, 1);
+    cx.update(|_, app| {
+        host.navigate(
+            &repository,
+            ViewTarget::Extension(Views::trail()),
+            Some(place("pull", 7)),
+            app,
+        )
+        .unwrap()
+    });
+    settle(&view, cx);
+    assert_eq!(shown(&view, cx).1, Some(TRAIL));
+    assert_eq!(restored(&views), [("pull".to_string(), Some(7))]);
+    // The view shows its list while the pull request loads, then the pull
+    // request, and only then ends the restore.
+    record_place(&view, cx, 1, place("list", 0));
+    record_place(&view, cx, 1, place("pull", 7));
+    views.held.borrow_mut().take();
+    views.slow.set(false);
+
+    step(&view, cx, false);
+    assert_eq!(shown(&view, cx), (1, None, Some("here".into())));
+    assert_eq!(can_step(&view, cx), [true, true]);
+    step(&view, cx, true);
+    assert_eq!(shown(&view, cx).1, Some(TRAIL));
+    assert_eq!(restored(&views), [("pull".to_string(), Some(7))]);
+    assert_eq!(can_step(&view, cx), [true, false]);
+}
+
+/// A place recorded while its view is not what the window shows is no
+/// step; it is where the view is when it is shown next.
+#[gpui::test]
+fn a_place_recorded_off_screen_is_only_remembered(cx: &mut gpui::TestAppContext) {
+    let (views, view, cx) = open_window_with_views(cx, 2);
+    record_place(&view, cx, 1, place("unseen", 1));
+    record_place(&view, cx, 2, place("other tab", 2));
+    assert_eq!(can_step(&view, cx), [false, false]);
+
+    select_view(&view, cx, Some(TRAIL));
+    select_view(&view, cx, None);
+    step(&view, cx, false);
+    assert_eq!(
+        restored(&views),
+        [("unseen".to_string(), Some(1))],
+        "the view's tab was entered at the place it had recorded"
+    );
 }

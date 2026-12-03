@@ -279,84 +279,66 @@ pub(in crate::view) enum MainSlot {
 pub(in crate::view) const MORE_VIEWS_INVOKER: &str = "repository_view_more";
 
 impl GitCometView {
-    pub(in crate::view) fn extension_navigation_context(
+    /// The context extensions get for `repo` in this window.
+    pub(in crate::view) fn repository_view_context(
         &self,
-    ) -> Option<(
-        RepositoryViewContext,
-        Option<gitcomet_extension_api::ViewNavigation>,
-    )> {
-        let repo = self.active_repo()?;
-        let router = self.repository_views.as_ref()?;
-        let selected = router.selected(repo)?;
-        let host = self.extension_window.as_ref()?.host();
-        Some((
-            RepositoryViewContext {
-                window: host,
-                repository: super::extension_host::repository_handle(
-                    self.window_handle.window_id(),
-                    repo,
-                ),
-            },
-            router.views.get(selected)?.1.navigation.clone(),
-        ))
+        repo: &RepoState,
+    ) -> Option<RepositoryViewContext> {
+        Some(RepositoryViewContext {
+            window: self.extension_window.as_ref()?.host(),
+            repository: super::extension_host::repository_handle(
+                self.window_handle.window_id(),
+                repo,
+            ),
+        })
+    }
+
+    /// How repository view `index` shows its places again, if it does.
+    pub(in crate::view) fn place_handler(
+        &self,
+        index: usize,
+    ) -> Option<gitcomet_extension_api::PlaceHandler> {
+        self.repository_views
+            .as_ref()?
+            .views
+            .get(index)?
+            .1
+            .places
+            .clone()
+    }
+
+    pub(in crate::view) fn repository_view_id(&self, index: usize) -> Option<&ContributionId> {
+        self.repository_views
+            .as_ref()?
+            .views
+            .get(index)
+            .map(|(id, _)| id)
     }
 
     pub(in crate::view) fn sync_extension_navigation(&self, cx: &mut gpui::Context<Self>) {
-        let navigation = self.extension_navigation_context();
         let active_view = self
             .active_repo()
-            .and_then(|repo| {
-                self.repository_views.as_ref().and_then(|router| {
-                    router.selected(repo).and_then(|index| {
-                        router.views.get(index).map(|(id, _)| {
-                            gitcomet_extension_api::ViewTarget::Extension(id.clone())
-                        })
-                    })
-                })
-            })
-            .unwrap_or(gitcomet_extension_api::ViewTarget::History);
+            .map_or(ViewTarget::History, |repo| self.active_view_target(repo));
+        let view_selected = active_view != ViewTarget::History;
         self.bottom_status_bar
             .update(cx, |bar, cx| bar.set_active_view(active_view.clone(), cx));
         let covered = match self.main_slot() {
             MainSlot::Overlay(_) => true,
             MainSlot::Document | MainSlot::View(_) | MainSlot::History => false,
         };
-        let enabled = !self.window_gated && navigation.is_none() && !covered;
-        let slot = navigation.as_ref().and_then(|_| {
-            let repo = self.active_repo()?;
-            self.repository_views.as_ref()?.active_action_bar(repo)
-        });
+        let enabled = !self.window_gated && !view_selected && !covered;
+        let slot = self
+            .active_repo()
+            .zip(self.repository_views.as_ref())
+            .and_then(|(repo, router)| router.active_action_bar(repo));
         let tabs = self.repository_view_tabs();
         self.action_bar.update(cx, |bar, cx| {
-            bar.set_active_view(active_view, cx);
-            bar.set_extension_navigation(navigation, slot, cx);
+            bar.set_active_view(active_view, slot, cx);
             bar.set_view_tabs(tabs, cx);
             bar.set_canvas_covered(covered, cx);
         });
         crate::app::set_diff_fallback_enabled(self.window_handle.window_id(), enabled, cx);
         self.sync_timeline_navigation(cx);
-    }
-
-    /// Steps the selected view's own trail, when it has one with a step that
-    /// way. `false` leaves Back or Forward to the window's timeline.
-    pub(in crate::view) fn route_extension_navigation(
-        &self,
-        forward: bool,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        let Some((context, Some(navigation))) = self.extension_navigation_context() else {
-            return false;
-        };
-        let (allowed, run) = if forward {
-            (&navigation.can_forward, navigation.forward.clone())
-        } else {
-            (&navigation.can_back, navigation.back.clone())
-        };
-        if !allowed(&context, cx) {
-            return false;
-        }
-        cx.defer(move |cx| run(context, cx));
-        true
     }
 
     /// The action bar's view tabs for the active repository: `None` when no

@@ -116,7 +116,10 @@ impl GitCometView {
             });
             crate::app::set_diff_fallback_enabled(
                 window.window_handle().window_id(),
-                !gated && self.extension_navigation_context().is_none(),
+                !gated
+                    && self.active_repo().is_none_or(|repo| {
+                        self.active_view_target(repo) == gitcomet_extension_api::ViewTarget::History
+                    }),
                 cx,
             );
             if gated {

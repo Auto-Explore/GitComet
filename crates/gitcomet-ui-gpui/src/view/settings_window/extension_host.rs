@@ -233,7 +233,13 @@ impl WindowHostImpl for SettingsHost {
         Ok(0)
     }
     fn unobserve_state(&self, _: u64) {}
-    fn navigate(&self, _: &RepositoryHandle, _: ViewTarget, _: &mut App) -> Result<(), HostError> {
+    fn navigate(
+        &self,
+        _: &RepositoryHandle,
+        _: ViewTarget,
+        _: Option<Place>,
+        _: &mut App,
+    ) -> Result<(), HostError> {
         self.unsupported()
     }
     fn open_settings_at(&self, target: SettingsTarget, cx: &mut App) -> Result<(), HostError> {
