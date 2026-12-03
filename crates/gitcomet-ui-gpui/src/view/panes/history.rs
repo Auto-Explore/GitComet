@@ -1391,7 +1391,7 @@ impl HistoryView {
         let shown_beside_diff = self
             .diff_renderer
             .upgrade()
-            .is_some_and(|diff| diff.read(cx).shown_below_history());
+            .is_some_and(|diff| diff.read(cx).effective_placement() != DiffPlacement::FullScreen);
         if !keep_file_view && !shown_beside_diff {
             self.store.dispatch(Msg::ClearDiffSelection { repo_id });
         }

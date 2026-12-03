@@ -779,8 +779,9 @@ fn the_split_keeps_history_above_the_open_diff(cx: &mut gpui::TestAppContext) {
 
     let (fixture, cx) = mount_navigation(cx, false, 6);
     fixture.open_diff_of(cx, 0);
-    fixture.click(cx, "diff_history_above");
-    assert_eq!(fixture.content(cx), MainPaneContent::HistoryAboveDiff);
+    fixture.click(cx, "diff_placement");
+    fixture.click(cx, "context_menu_split_below");
+    assert_eq!(fixture.content(cx), MainPaneContent::Split);
     let history = cx.debug_bounds("main_split_history").expect("history band");
     let divider = cx.debug_bounds("main_split_divider").expect("divider");
     let diff = cx.debug_bounds("main_split_diff").expect("diff band");
@@ -792,7 +793,7 @@ fn the_split_keeps_history_above_the_open_diff(cx: &mut gpui::TestAppContext) {
     let opened = fixture.shown_diff();
     fixture.click(cx, "history_row_2");
     fixture.assert_commit(cx, 2);
-    assert_eq!(fixture.content(cx), MainPaneContent::HistoryAboveDiff);
+    assert_eq!(fixture.content(cx), MainPaneContent::Split);
     assert!(
         fixture.shown_diff().is_some(),
         "clicking a commit keeps the diff open"
@@ -803,16 +804,12 @@ fn the_split_keeps_history_above_the_open_diff(cx: &mut gpui::TestAppContext) {
     assert_eq!(fixture.content(cx), MainPaneContent::History);
     assert!(cx.debug_bounds("main_split_divider").is_none());
 
-    cx.update(|_, app| {
-        fixture
-            .root
-            .update(app, |root, cx| root.toggle_history_above_diffs(cx));
-    });
+    fixture.place_diff(cx, DiffPlacement::FullScreen);
     fixture.open_diff_of(cx, 1);
     assert_eq!(
         fixture.content(cx),
         MainPaneContent::Diff,
-        "toggled off again"
+        "full screen again"
     );
 }
 
@@ -824,16 +821,29 @@ enum MainStop {
 }
 
 impl NavigationFixture {
-    fn open_split_on(&self, cx: &mut gpui::VisualTestContext, index: usize) -> DiffTarget {
-        self.open_diff_of(cx, index);
+    fn place_diff(&self, cx: &mut gpui::VisualTestContext, placement: DiffPlacement) {
         cx.update(|_, app| {
             self.root
-                .update(app, |root, cx| root.toggle_history_above_diffs(cx));
+                .update(app, |root, cx| root.set_diff_placement(placement, cx));
         });
         sync_view_with_store(cx, &self.root);
+    }
+
+    fn open_split_on(&self, cx: &mut gpui::VisualTestContext, index: usize) -> DiffTarget {
+        self.open_split_at(cx, index, DiffPlacement::SplitBelow)
+    }
+
+    fn open_split_at(
+        &self,
+        cx: &mut gpui::VisualTestContext,
+        index: usize,
+        placement: DiffPlacement,
+    ) -> DiffTarget {
+        self.open_diff_of(cx, index);
+        self.place_diff(cx, placement);
         assert_eq!(
             self.content(cx),
-            crate::view::panes::main::MainPaneContent::HistoryAboveDiff
+            crate::view::panes::main::MainPaneContent::Split
         );
         self.shown_diff().expect("the diff is open")
     }
@@ -903,7 +913,7 @@ fn f6_stops_at_history_then_the_diff_in_the_split(cx: &mut gpui::TestAppContext)
 }
 
 /// Going back to the graph, as Escape from the file list does, focuses
-/// History and leaves the diff below it open.
+/// History and leaves the diff open beside it.
 #[gpui::test]
 fn going_to_the_graph_keeps_the_diff_in_the_split(cx: &mut gpui::TestAppContext) {
     use crate::view::review_navigation::ReviewNavigation;
@@ -951,7 +961,7 @@ fn reveal_keeps_the_diff_in_the_split(cx: &mut gpui::TestAppContext) {
     assert!(fixture.shown_diff().is_some(), "the diff stays open");
     assert_eq!(
         fixture.content(cx),
-        crate::view::panes::main::MainPaneContent::HistoryAboveDiff
+        crate::view::panes::main::MainPaneContent::Split
     );
 }
 
@@ -1167,4 +1177,134 @@ fn cached_outline_follows_the_cursor_onto_a_linked_worktree_row(cx: &mut gpui::T
 #[gpui::test]
 fn indexed_outline_follows_the_cursor_onto_a_linked_worktree_row(cx: &mut gpui::TestAppContext) {
     the_outline_follows_the_cursor_onto_a_linked_worktree_row(cx, true);
+}
+
+/// The header button opens the placement menu with the choice ticked,
+/// stays lit while it is open, and gives focus back to the diff on Escape.
+#[gpui::test]
+fn the_diff_panel_button_opens_its_placement_menu(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    fixture.open_diff_of(cx, 0);
+    let menu = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let root = fixture.root.read(app);
+            (
+                root.popover_host.read(app).popover_kind_for_tests(),
+                root.active_context_menu_invoker.clone(),
+            )
+        })
+    };
+    assert!(
+        fixture.drawn(cx, "diff_placement_full_screen").is_some(),
+        "the icon shows the default placement"
+    );
+
+    fixture.click(cx, "diff_placement");
+    assert_eq!(
+        menu(cx),
+        (
+            Some(PopoverKind::DiffPlacementMenu),
+            Some("diff_placement".into())
+        ),
+        "the menu is open and its button lit"
+    );
+    for entry in [
+        "context_menu_full_screen",
+        "context_menu_split_above",
+        "context_menu_split_below",
+    ] {
+        assert!(cx.debug_bounds(entry).is_some(), "{entry}");
+    }
+
+    cx.simulate_keystrokes("escape");
+    sync_view_with_store(cx, &fixture.root);
+    assert_eq!(menu(cx), (None, None), "Escape closes the menu");
+    assert_eq!(fixture.focused_stop(cx), MainStop::Diff);
+    assert!(
+        fixture.shown_diff().is_some(),
+        "Escape closed the menu, not the diff"
+    );
+}
+
+/// Split above draws the diff over History, shows its icon, and keeps the
+/// diff when a commit is clicked.
+#[gpui::test]
+fn split_above_puts_the_diff_over_history(cx: &mut gpui::TestAppContext) {
+    use crate::view::panes::main::MainPaneContent;
+
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    fixture.open_diff_of(cx, 0);
+    fixture.click(cx, "diff_placement");
+    fixture.click(cx, "context_menu_split_above");
+    assert!(
+        cx.debug_bounds("context_menu_split_above").is_none(),
+        "choosing closes the menu"
+    );
+    assert_eq!(fixture.content(cx), MainPaneContent::Split);
+    let diff = cx.debug_bounds("main_split_diff").expect("diff band");
+    let divider = cx.debug_bounds("main_split_divider").expect("divider");
+    let history = cx.debug_bounds("main_split_history").expect("history band");
+    assert!(diff.bottom() <= divider.top() && divider.bottom() <= history.top());
+    assert!(fixture.drawn(cx, "diff_placement_split_above").is_some());
+
+    wait_until(cx, "history rows draw in the band", |cx| {
+        cx.debug_bounds("history_row_2").is_some()
+    });
+    fixture.click(cx, "history_row_2");
+    fixture.assert_commit(cx, 2);
+    assert!(
+        fixture.shown_diff().is_some(),
+        "clicking a commit keeps the diff open"
+    );
+}
+
+/// F6 visits the split's panes in drawn order: the diff, then History.
+#[gpui::test]
+fn f6_stops_at_the_diff_then_history_in_split_above(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    fixture.open_split_at(cx, 0, DiffPlacement::SplitAbove);
+    fixture.focus_stop(cx, MainStop::Diff);
+
+    cx.simulate_keystrokes("f6");
+    cx.run_until_parked();
+    assert_eq!(fixture.focused_stop(cx), MainStop::History);
+    cx.simulate_keystrokes("shift-f6");
+    cx.run_until_parked();
+    assert_eq!(fixture.focused_stop(cx), MainStop::Diff);
+}
+
+/// The review fallbacks land on History wherever the split draws it.
+#[gpui::test]
+fn review_fallbacks_land_on_history_in_split_above(cx: &mut gpui::TestAppContext) {
+    use crate::view::review_navigation::ReviewNavigation;
+
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    fixture.open_split_at(cx, 0, DiffPlacement::SplitAbove);
+    for navigation in [
+        ReviewNavigation::Files { from_graph: true },
+        ReviewNavigation::WorkingCopy,
+    ] {
+        fixture.focus_stop(cx, MainStop::Diff);
+        fixture.navigate(cx, navigation);
+        assert_eq!(fixture.focused_stop(cx), MainStop::History);
+    }
+}
+
+/// Each palette command sets its placement.
+#[gpui::test]
+fn the_diff_panel_commands_place_the_diff(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    for (command, placement) in [
+        ("diff-panel-split-above", DiffPlacement::SplitAbove),
+        ("diff-panel-split-below", DiffPlacement::SplitBelow),
+        ("diff-panel-full-screen", DiffPlacement::FullScreen),
+    ] {
+        let placed = cx.update(|window, app| {
+            fixture.root.update(app, |root, cx| {
+                root.execute_command(command, Some(window), cx);
+                root.main_pane.read(cx).diff_placement(cx)
+            })
+        });
+        assert_eq!(placed, placement, "{command}");
+    }
 }

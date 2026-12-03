@@ -23,6 +23,7 @@ mod diff_actions;
 mod diff_content_mode_settings;
 mod diff_editor;
 mod diff_hunk;
+mod diff_placement;
 mod explorer_operations;
 mod explorer_settings;
 mod file_browser_file;
@@ -989,6 +990,7 @@ impl PopoverHost {
             }
             PopoverKind::MergetoolSettingsMenu => Some(mergetool_settings::model(self, cx)),
             PopoverKind::DiffContentModeSettings => Some(diff_content_mode_settings::model(self)),
+            PopoverKind::DiffPlacementMenu => Some(diff_placement::model(self, cx)),
             PopoverKind::TextFormatMenu { section } => {
                 Some(text_format_menu::model(self, *section, cx))
             }

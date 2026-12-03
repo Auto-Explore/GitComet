@@ -21,7 +21,7 @@ impl GitCometView {
             sidebar_collapsed: self.sidebar_collapsed,
             change_tracking_height,
             untracked_height,
-            history_above_diff: main.history_above_diff(cx),
+            diff_placement: Some(main.diff_placement(cx).key().to_string()),
             history_split_height,
         }
     }

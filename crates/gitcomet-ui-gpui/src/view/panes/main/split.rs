@@ -53,12 +53,20 @@ impl HistoryDiffSplit {
             });
     }
 
-    fn drag_to(&mut self, y: Pixels, scale: crate::ui_scale::UiScale) -> bool {
+    /// History grows as the divider moves away from it: down when History
+    /// is on top, up when it is at the bottom.
+    fn drag_to(
+        &mut self,
+        y: Pixels,
+        history_on_top: bool,
+        scale: crate::ui_scale::UiScale,
+    ) -> bool {
         let Some(resize) = self.resize else {
             return false;
         };
+        let moved = y - resize.start_y;
         let next = scale.design_units_from_pixels(clamp_vertical_split_height(
-            resize.start_height + (y - resize.start_y),
+            resize.start_height + if history_on_top { moved } else { -moved },
             self.measured - px(DIVIDER_HEIGHT_PX),
             scale.px(HISTORY_MIN_HEIGHT_PX),
             scale.px(DIFF_MIN_HEIGHT_PX),
@@ -74,7 +82,9 @@ impl HistoryDiffSplit {
 }
 
 impl MainPaneView {
-    pub(super) fn history_above_diff_view(&mut self, cx: &mut gpui::Context<Self>) -> AnyElement {
+    pub(super) fn split_view(&mut self, cx: &mut gpui::Context<Self>) -> AnyElement {
+        let history_on_top =
+            self.diff_renderer.read(cx).effective_placement() != DiffPlacement::SplitAbove;
         let theme = AppTheme::current(cx);
         let scale = crate::ui_scale::UiScale::current(cx);
         let history_height: gpui::Length = match self.split.shown_history_height(scale) {
@@ -82,6 +92,21 @@ impl MainPaneView {
             None => relative(DEFAULT_HISTORY_SHARE).into(),
         };
         let measured = cx.weak_entity();
+        let history = div()
+            .debug_selector(|| "main_split_history".to_string())
+            .w_full()
+            .h(history_height)
+            .flex_none()
+            .child(stable_cached_fill_view(self.history_view.clone()))
+            .into_any_element();
+        let divider = self.split_divider(history_on_top, theme, scale, cx);
+        let diff = div()
+            .debug_selector(|| "main_split_diff".to_string())
+            .w_full()
+            .flex_1()
+            .min_h(px(0.0))
+            .child(stable_cached_fill_view(self.diff_renderer.clone()))
+            .into_any_element();
         div()
             .id("main_split")
             .relative()
@@ -89,23 +114,11 @@ impl MainPaneView {
             .flex_col()
             .size_full()
             .min_h(px(0.0))
-            .child(
-                div()
-                    .debug_selector(|| "main_split_history".to_string())
-                    .w_full()
-                    .h(history_height)
-                    .flex_none()
-                    .child(stable_cached_fill_view(self.history_view.clone())),
-            )
-            .child(self.split_divider(theme, scale, cx))
-            .child(
-                div()
-                    .debug_selector(|| "main_split_diff".to_string())
-                    .w_full()
-                    .flex_1()
-                    .min_h(px(0.0))
-                    .child(stable_cached_fill_view(self.diff_renderer.clone())),
-            )
+            .children(if history_on_top {
+                [history, divider, diff]
+            } else {
+                [diff, divider, history]
+            })
             .child(
                 gpui::canvas(
                     move |bounds, _, cx| {
@@ -135,6 +148,7 @@ impl MainPaneView {
 
     fn split_divider(
         &mut self,
+        history_on_top: bool,
         theme: AppTheme,
         scale: crate::ui_scale::UiScale,
         cx: &mut gpui::Context<Self>,
@@ -168,7 +182,10 @@ impl MainPaneView {
             )
             .on_drag_move(cx.listener(
                 move |this, e: &gpui::DragMoveEvent<HistoryDiffSplitDrag>, _window, cx| {
-                    if this.split.drag_to(e.event.position.y, scale) {
+                    if this
+                        .split
+                        .drag_to(e.event.position.y, history_on_top, scale)
+                    {
                         cx.notify();
                     }
                 },
@@ -207,7 +224,7 @@ mod tests {
         let mut split = split(1206.0, Some(240.0));
         assert_eq!(split.shown_history_height(doubled), Some(px(480.0)));
         split.begin_resize(px(500.0), doubled);
-        assert!(split.drag_to(px(600.0), doubled));
+        assert!(split.drag_to(px(600.0), true, doubled));
         assert_eq!(
             split.history_height(),
             Some(290.0),
@@ -245,14 +262,30 @@ mod tests {
     fn a_drag_moves_the_divider_by_the_pointer_delta_within_the_minimums() {
         let mut split = split(606.0, Some(240.0));
         split.begin_resize(px(300.0), scale());
-        assert!(split.drag_to(px(350.0), scale()));
+        assert!(split.drag_to(px(350.0), true, scale()));
         assert_eq!(split.shown_history_height(scale()), Some(px(290.0)));
-        assert!(split.drag_to(px(-900.0), scale()));
+        assert!(split.drag_to(px(-900.0), true, scale()));
         assert_eq!(
             split.shown_history_height(scale()),
             Some(px(HISTORY_MIN_HEIGHT_PX))
         );
         assert!(split.end_resize());
-        assert!(!split.drag_to(px(500.0), scale()), "no drag once released");
+        assert!(
+            !split.drag_to(px(500.0), true, scale()),
+            "no drag once released"
+        );
+    }
+
+    #[test]
+    fn history_at_the_bottom_grows_as_the_divider_moves_up() {
+        let mut split = split(606.0, Some(240.0));
+        split.begin_resize(px(360.0), scale());
+        assert!(split.drag_to(px(310.0), false, scale()));
+        assert_eq!(split.shown_history_height(scale()), Some(px(290.0)));
+        assert!(split.drag_to(px(900.0), false, scale()));
+        assert_eq!(
+            split.shown_history_height(scale()),
+            Some(px(HISTORY_MIN_HEIGHT_PX))
+        );
     }
 }

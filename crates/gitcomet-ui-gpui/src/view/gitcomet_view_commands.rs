@@ -3,10 +3,11 @@
 use super::commands::Command;
 use super::{
     AnnexPopoverKind, AnnexPrompt, BranchPickerPurpose, CloseWindow, DecreaseUiScale, DiffArea,
-    DiffViewMode, GitCometView, IncreaseUiScale, Loadable, Msg, NewWindow, OpenRepository,
-    PopoverKind, PullMode, PushRequest, RemotePopoverKind, RepoPopoverKind, ResetUiScale,
-    StashPickerPurpose, SubmodulePopoverKind, ToggleRevealCommit, Window, WorktreePopoverKind,
-    command_palette, components, head_branch_has_live_upstream, head_is_detached, push_request,
+    DiffPlacement, DiffViewMode, GitCometView, IncreaseUiScale, Loadable, Msg, NewWindow,
+    OpenRepository, PopoverKind, PullMode, PushRequest, RemotePopoverKind, RepoPopoverKind,
+    ResetUiScale, StashPickerPurpose, SubmodulePopoverKind, ToggleRevealCommit, Window,
+    WorktreePopoverKind, command_palette, components, head_branch_has_live_upstream,
+    head_is_detached, push_request,
 };
 use crate::kit::search_keys::OpenActiveViewSearch;
 
@@ -377,7 +378,15 @@ impl GitCometView {
             Command::ToggleDetails => {
                 self.set_details_collapsed(!self.details_collapsed, cx);
             }
-            Command::ToggleHistoryAboveDiffs => self.toggle_history_above_diffs(cx),
+            Command::DiffPanelFullScreen => {
+                self.set_diff_placement(DiffPlacement::FullScreen, cx);
+            }
+            Command::DiffPanelSplitAbove => {
+                self.set_diff_placement(DiffPlacement::SplitAbove, cx);
+            }
+            Command::DiffPanelSplitBelow => {
+                self.set_diff_placement(DiffPlacement::SplitBelow, cx);
+            }
             Command::ToggleDiffView => {
                 let next = match self.diff_view_mode {
                     DiffViewMode::Split => DiffViewMode::Inline,

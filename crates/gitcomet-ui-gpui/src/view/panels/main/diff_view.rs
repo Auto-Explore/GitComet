@@ -1133,7 +1133,8 @@ impl DiffRenderer {
         });
     }
 
-    fn history_above_toggle_button(
+    /// Opens the menu that places the diff; its icon shows the placement.
+    fn diff_placement_button(
         &self,
         theme: AppTheme,
         cx: &mut gpui::Context<Self>,
@@ -1141,33 +1142,33 @@ impl DiffRenderer {
         if self.store.binding.is_some() || self.view_mode != GitCometViewMode::Normal {
             return None;
         }
-        let shown = self.history_above_diff;
+        let placement = self.placement;
         let scale = crate::ui_scale::UiScale::current(cx);
+        let invoker: SharedString = "diff_placement".into();
+        let menu_open = self.active_context_menu_invoker.as_ref() == Some(&invoker);
         Some(
-            components::Button::new("diff_history_above", "")
-                .start_slot(svg_icon(
-                    "icons/panel_top.svg",
-                    theme.colors.foreground.secondary,
-                    scale.px(14.0),
-                ))
+            components::Button::new("diff_placement", "")
+                .start_slot(
+                    svg_icon(
+                        placement.icon(),
+                        theme.colors.foreground.secondary,
+                        scale.px(14.0),
+                    )
+                    .debug_selector(move || format!("diff_placement_{}", placement.key())),
+                )
                 .style(components::ButtonStyle::Transparent)
-                .selected(shown)
+                .open(menu_open)
                 .selected_bg(theme.colors.interaction.pressed_background)
-                .on_click(theme, cx, |this, _e, window, cx| {
-                    this.commands
-                        .defer(DiffCommand::ToggleHistoryAboveDiffs, cx);
-                    this.restore_diff_panel_focus_after_toolbar_action(window, cx);
+                .on_click(theme, cx, move |this, e, window, cx| {
+                    this.open_popover_at(
+                        PopoverKind::DiffPlacementMenu.invoked_by(invoker.clone()),
+                        e.position(),
+                        window,
+                        cx,
+                    );
                 })
-                .debug_selector(|| "diff_history_above".to_string())
-                .gitcomet_tooltip(
-                    theme,
-                    if shown {
-                        "Hide history above the diff"
-                    } else {
-                        "Show history above the diff"
-                    }
-                    .into(),
-                ),
+                .debug_selector(|| "diff_placement".to_string())
+                .gitcomet_tooltip(theme, format!("Diff panel: {}", placement.label()).into()),
         )
     }
 
@@ -2098,7 +2099,7 @@ impl DiffRenderer {
                         "Diff actions",
                     )
                 };
-            controls = controls.children(self.history_above_toggle_button(theme, cx));
+            controls = controls.children(self.diff_placement_button(theme, cx));
             let diff_action_invoker: SharedString = cog_id.into();
             let diff_action_active = self
                 .active_context_menu_invoker

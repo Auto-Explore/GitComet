@@ -12,7 +12,8 @@ use state::{ICommitEditorMode, IRebaseDragState, IRebaseViewState};
 pub(in crate::view) enum MainPaneContent {
     History,
     Diff,
-    HistoryAboveDiff,
+    /// History and the diff share the pane, in the placement's order.
+    Split,
     InteractiveRebase,
 }
 
@@ -176,7 +177,7 @@ impl MainPaneView {
     /// re-renders every cache inside it, so the split, whose halves are
     /// cached on their own, mounts the pane uncached.
     pub(in crate::view) fn mount(pane: &Entity<Self>, cx: &App) -> AnyElement {
-        if pane.read(cx).active_content(cx) == MainPaneContent::HistoryAboveDiff {
+        if pane.read(cx).active_content(cx) == MainPaneContent::Split {
             pane.clone().into_any_element()
         } else {
             stable_cached_fill_view(pane.clone())
@@ -185,8 +186,8 @@ impl MainPaneView {
 
     pub(in crate::view) fn active_content(&self, cx: &App) -> MainPaneContent {
         let diff = self.diff_renderer.read(cx);
-        if diff.shown_below_history() {
-            MainPaneContent::HistoryAboveDiff
+        if diff.effective_placement() != DiffPlacement::FullScreen {
+            MainPaneContent::Split
         } else if diff.rendered_diff_target().is_some() {
             MainPaneContent::Diff
         } else if self.active_repo().is_some_and(|repo| {
@@ -197,9 +198,9 @@ impl MainPaneView {
             MainPaneContent::History
         }
     }
-    /// The diff renderer owns the toggle, as it does its other view modes.
-    pub(in crate::view) fn history_above_diff(&self, cx: &App) -> bool {
-        self.diff_renderer.read(cx).history_above_diff
+    /// The diff renderer owns the placement, as it does its other view modes.
+    pub(in crate::view) fn diff_placement(&self, cx: &App) -> DiffPlacement {
+        self.diff_renderer.read(cx).placement()
     }
 
     /// Design units.
@@ -207,24 +208,24 @@ impl MainPaneView {
         self.split.history_height()
     }
 
-    /// Takes a workspace's saved split.
-    pub(in crate::view) fn restore_history_split(
+    /// Takes a workspace's saved placement and split height.
+    pub(in crate::view) fn restore_diff_placement(
         &mut self,
-        enabled: bool,
+        placement: DiffPlacement,
         history_height: Option<f32>,
         cx: &mut gpui::Context<Self>,
     ) {
         self.split.set_history_height(history_height);
-        self.set_history_above_diff(enabled, cx);
+        self.set_diff_placement(placement, cx);
     }
 
-    pub(in crate::view) fn set_history_above_diff(
+    pub(in crate::view) fn set_diff_placement(
         &mut self,
-        enabled: bool,
+        placement: DiffPlacement,
         cx: &mut gpui::Context<Self>,
     ) {
         self.diff_renderer
-            .update(cx, |pane, cx| pane.set_history_above_diff(enabled, cx));
+            .update(cx, |pane, cx| pane.set_placement(placement, cx));
         cx.notify();
     }
 
@@ -234,7 +235,7 @@ impl MainPaneView {
         self.active_repo().is_some()
             && match self.active_content(cx) {
                 MainPaneContent::History => true,
-                MainPaneContent::HistoryAboveDiff => self
+                MainPaneContent::Split => self
                     .history_view
                     .read(cx)
                     .history_panel_focus_handle
@@ -416,7 +417,7 @@ impl MainPaneView {
             return;
         }
 
-        if self.active_content(cx) != MainPaneContent::HistoryAboveDiff {
+        if self.active_content(cx) != MainPaneContent::Split {
             self.diff_renderer.update(cx, |pane, cx| {
                 pane.clear_diff_selection_or_exit(repo_id, cx)
             });
@@ -618,7 +619,7 @@ impl Render for MainPaneView {
         match self.active_content(cx) {
             MainPaneContent::History => self.history_view.clone().into_any_element(),
             MainPaneContent::Diff => self.diff_renderer.clone().into_any_element(),
-            MainPaneContent::HistoryAboveDiff => self.history_above_diff_view(cx),
+            MainPaneContent::Split => self.split_view(cx),
             MainPaneContent::InteractiveRebase => {
                 self.interactive_rebase_view(window, cx).into_any_element()
             }

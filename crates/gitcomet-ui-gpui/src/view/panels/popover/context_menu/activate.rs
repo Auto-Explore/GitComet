@@ -777,6 +777,14 @@ impl PopoverHost {
                     });
                 });
             }
+            ContextMenuAction::SetDiffPlacement { placement } => {
+                self.primary_diff_renderer.update(cx, |pane, cx| {
+                    pane.commands.defer(
+                        crate::view::panes::diff::services::DiffCommand::SetPlacement(placement),
+                        cx,
+                    )
+                });
+            }
             ContextMenuAction::SetDiffWhitespaceMode { mode } => {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
