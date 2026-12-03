@@ -40,6 +40,16 @@ pub(in crate::view) fn conflict_line_no_width(scale: impl Into<ui_scale::UiScale
     )
 }
 
+/// The outline a focused list draws over its cursor row.
+pub(in crate::view) fn row_focus_outline(selector: &'static str, theme: AppTheme) -> gpui::Div {
+    div()
+        .debug_selector(move || selector.to_owned())
+        .absolute()
+        .inset_0()
+        .border_1()
+        .border_color(theme.colors.interaction.focus_ring)
+}
+
 #[cfg(test)]
 pub(in crate::view) use gitcomet_text::cache::LruCacheMetrics;
 pub(in crate::view) use gitcomet_text::cache::{

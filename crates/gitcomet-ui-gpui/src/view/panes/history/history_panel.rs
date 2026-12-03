@@ -198,7 +198,8 @@ impl HistoryView {
                 }
             }
         } else if self.indexed.presentation.is_some() {
-            self.indexed_history_body(cx).into_any_element()
+            self.indexed_history_body(self.history_panel_focus_handle.is_focused(window), cx)
+                .into_any_element()
         } else {
             let list = uniform_list(
                 "history_main",
