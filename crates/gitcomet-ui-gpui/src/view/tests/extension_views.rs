@@ -655,3 +655,258 @@ fn an_extension_view_answers_the_search_keys_first(cx: &mut gpui::TestAppContext
         "the host had the key the view left"
     );
 }
+
+/// Two views for jumps: `plain` has no navigation of its own, and `trail`
+/// has a trail that remembers the ends the host reports.
+#[derive(Clone, Default)]
+struct Jumping {
+    marks: Rc<std::cell::RefCell<Vec<(JumpId, JumpEnd)>>>,
+    /// Whether the trail view has moved off the place it was marked on.
+    moved_on: Rc<Cell<bool>>,
+    own_back: Rc<Cell<u32>>,
+}
+
+impl Jumping {
+    const ID: &str = "com.example.jumping";
+
+    fn target(view: &'static str) -> ViewTarget {
+        ViewTarget::Extension(
+            ExtensionId::new(Self::ID)
+                .unwrap()
+                .contribution(view)
+                .unwrap(),
+        )
+    }
+
+    /// Navigate as an extension does, and let the jump settle.
+    fn jump(
+        target: ViewTarget,
+        view: &gpui::Entity<GitCometView>,
+        cx: &mut gpui::VisualTestContext,
+    ) {
+        cx.update(|_, app| {
+            let host = view.read(app).extension_window.as_ref().unwrap().host();
+            let repository = host.active_repository(app).unwrap().unwrap();
+            host.navigate(&repository, target, app).unwrap();
+        });
+        cx.run_until_parked();
+        test_support::redraw(cx);
+    }
+}
+
+impl Extension for Jumping {
+    fn id(&self) -> ExtensionId {
+        ExtensionId::new(Self::ID).unwrap()
+    }
+
+    fn register(&self, registrar: &mut Registrar) {
+        let view = |selector: &'static str| {
+            move |_: RepositoryViewContext, _: &mut Window, cx: &mut App| {
+                cx.new(|_| Labelled(selector)).into()
+            }
+        };
+        let own_back = self.own_back.clone();
+        let (marks, moved_on) = (self.marks.clone(), self.moved_on.clone());
+        let marked = self.marks.clone();
+        registrar
+            .repository_view(
+                "plain",
+                RepositoryViewDescriptor::new("Plain", "", view("plain_view")),
+            )
+            .repository_view(
+                "trail",
+                RepositoryViewDescriptor::new("Trail", "", view("trail_view")).with_navigation(
+                    ViewNavigation::new(
+                        |_, _| true,
+                        |_, _| false,
+                        move |_, _| own_back.set(own_back.get() + 1),
+                        |_, _| {},
+                    )
+                    .with_jump_ends(
+                        move |_, jump, end, _| {
+                            !moved_on.get() && marks.borrow().contains(&(jump, end))
+                        },
+                        move |_, jump, end, _| marked.borrow_mut().push((jump, end)),
+                    ),
+                ),
+            );
+    }
+}
+
+fn selected_view(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+) -> Option<usize> {
+    cx.update(|_, app| {
+        view.read(app)
+            .repository_view_tabs()
+            .expect("views are registered")
+            .selected
+    })
+}
+
+fn step(view: &gpui::Entity<GitCometView>, forward: bool, cx: &mut gpui::VisualTestContext) {
+    cx.update(|_, app| view.update(app, |this, cx| this.dispatch_global_nav(forward, cx)));
+    cx.run_until_parked();
+    test_support::redraw(cx);
+}
+
+fn open_jumping<'a>(
+    cx: &'a mut gpui::TestAppContext,
+    workdir: &str,
+) -> (
+    Jumping,
+    gpui::Entity<GitCometView>,
+    &'a mut gpui::VisualTestContext,
+) {
+    let jumping = Jumping::default();
+    let registry = Registry::build(vec![Box::new(jumping.clone())]).unwrap();
+    let (view, cx) = open_view(cx, registry, Path::new(workdir));
+    (jumping, view, cx)
+}
+
+/// An extension's navigation is a jump: Back returns to the view it left,
+/// and Forward crosses it again. The action bar's buttons say so.
+#[gpui::test]
+fn back_and_forward_cross_a_jump_between_views(cx: &mut gpui::TestAppContext) {
+    let (jumping, view, cx) = open_jumping(cx, "/tmp/extension-jump");
+    Jumping::jump(Jumping::target("plain"), &view, cx);
+    assert_eq!(selected_view(&view, cx), Some(0));
+
+    click_debug_selector(cx, "global_nav_back");
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    assert_eq!(selected_view(&view, cx), None, "Back returns to History");
+
+    click_debug_selector(cx, "global_nav_forward");
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    assert_eq!(selected_view(&view, cx), Some(0), "Forward jumps again");
+
+    // A second jump stacks on the first, and each Back undoes one.
+    Jumping::jump(Jumping::target("trail"), &view, cx);
+    assert_eq!(selected_view(&view, cx), Some(1));
+    step(&view, false, cx);
+    assert_eq!(selected_view(&view, cx), Some(0));
+    step(&view, false, cx);
+    assert_eq!(selected_view(&view, cx), None);
+    assert_eq!(jumping.own_back.get(), 0, "no view stepped its own trail");
+}
+
+/// Choosing a view's tab is not a jump, so Back has nothing to cross.
+#[gpui::test]
+fn a_tab_click_is_not_a_jump(cx: &mut gpui::TestAppContext) {
+    let (_jumping, view, cx) = open_jumping(cx, "/tmp/extension-tab-click");
+    click_debug_selector(cx, "repository_view_0");
+    test_support::redraw(cx);
+    assert_eq!(selected_view(&view, cx), Some(0));
+
+    step(&view, false, cx);
+    assert_eq!(selected_view(&view, cx), Some(0));
+}
+
+/// A view with a trail is told both ends, and crosses only from the place
+/// that carries the jump's end; elsewhere Back is its own.
+#[gpui::test]
+fn a_view_with_a_trail_crosses_only_from_the_jumps_end(cx: &mut gpui::TestAppContext) {
+    let (jumping, view, cx) = open_jumping(cx, "/tmp/extension-jump-ends");
+    Jumping::jump(Jumping::target("trail"), &view, cx);
+    assert_eq!(selected_view(&view, cx), Some(1));
+    let entered = jumping.marks.borrow().clone();
+    let [(first, JumpEnd::Entry)] = entered[..] else {
+        panic!("the view shown is told it was entered: {entered:?}");
+    };
+
+    jumping.moved_on.set(true);
+    step(&view, false, cx);
+    assert_eq!(selected_view(&view, cx), Some(1));
+    assert_eq!(
+        jumping.own_back.get(),
+        1,
+        "Back stepped the view's own trail"
+    );
+
+    jumping.moved_on.set(false);
+    step(&view, false, cx);
+    assert_eq!(selected_view(&view, cx), None, "Back crossed to History");
+    assert_eq!(jumping.own_back.get(), 1);
+    step(&view, true, cx);
+    assert_eq!(selected_view(&view, cx), Some(1), "Forward crossed again");
+
+    // Leaving it by a jump tells it the exit, under a new jump's id.
+    Jumping::jump(Jumping::target("plain"), &view, cx);
+    let marks = jumping.marks.borrow().clone();
+    let [_, (second, JumpEnd::Exit)] = marks[..] else {
+        panic!("the view left is told it was left: {marks:?}");
+    };
+    assert_ne!(first, second);
+    step(&view, false, cx);
+    assert_eq!(selected_view(&view, cx), Some(1));
+    step(&view, true, cx);
+    assert_eq!(selected_view(&view, cx), Some(0), "Forward from the exit");
+}
+
+/// History crosses only from the entry of its own trail the jump left:
+/// once it has moved on, Forward is History's.
+#[gpui::test]
+fn history_that_moved_on_does_not_cross(cx: &mut gpui::TestAppContext) {
+    let workdir = "/tmp/extension-jump-history";
+    let (_jumping, view, cx) = open_jumping(cx, workdir);
+    Jumping::jump(Jumping::target("plain"), &view, cx);
+    step(&view, false, cx);
+    assert_eq!(selected_view(&view, cx), None);
+
+    let mut state = (*merging_repo(Path::new(workdir))).clone();
+    state.repos[0]
+        .navigation
+        .main_history
+        .record(gitcomet_state::model::MainViewSnapshot {
+            diff_target: None,
+            content_preview: false,
+            edit_mode: false,
+            selected_commit: None,
+            range_selection: None,
+            worktree_selection: None,
+        });
+    cx.update(|_, app| {
+        view.update(app, |this, cx| {
+            test_support::push_test_state(this, Arc::new(state), cx)
+        });
+    });
+    test_support::redraw(cx);
+
+    step(&view, true, cx);
+    assert_eq!(
+        selected_view(&view, cx),
+        None,
+        "History is somewhere else now"
+    );
+}
+
+/// The action bar is told once a jump's end has landed on a view with a
+/// trail, so its Back and Forward read the marked place: in the app the bar
+/// redraws only when told.
+#[gpui::test]
+fn the_action_bar_is_told_after_the_jump_end_lands(cx: &mut gpui::TestAppContext) {
+    let (jumping, view, cx) = open_jumping(cx, "/tmp/extension-jump-bar");
+    let told_after_mark = Rc::new(Cell::new(false));
+    let _observation = cx.update(|_, app| {
+        let bar = view.read(app).action_bar.clone();
+        let (marks, told) = (jumping.marks.clone(), told_after_mark.clone());
+        app.observe(&bar, move |_, _| {
+            if !marks.borrow().is_empty() {
+                told.set(true);
+            }
+        })
+    });
+    Jumping::jump(Jumping::target("trail"), &view, cx);
+    assert_eq!(selected_view(&view, cx), Some(1));
+    assert!(
+        !jumping.marks.borrow().is_empty(),
+        "the view was told its end"
+    );
+    assert!(
+        told_after_mark.get(),
+        "the bar was told after the end landed"
+    );
+}

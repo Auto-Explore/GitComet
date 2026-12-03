@@ -12,11 +12,14 @@
 //! pane is not rendered but keeps its state.
 
 use super::extension_panels::{RepoKey, repo_key};
+use super::view_jumps::{Jump, JumpProbe, JumpSide};
 use super::*;
 use gitcomet_extension_api::{
-    ContributionId, DetailsTabDescriptor, PanelArea, PanelContentPolicy, PanelTabDescriptor,
-    RepositoryViewContext, RepositoryViewDescriptor, SidebarTabDescriptor, ViewBuilder, ViewTarget,
+    ContributionId, DetailsTabDescriptor, JumpEnd, JumpId, PanelArea, PanelContentPolicy,
+    PanelTabDescriptor, RepositoryViewContext, RepositoryViewDescriptor, SidebarTabDescriptor,
+    ViewBuilder, ViewTarget,
 };
+use gitcomet_state::model::ViewNavDir;
 use std::rc::Rc;
 
 /// The details pane's own tab.
@@ -327,6 +330,11 @@ impl GitCometView {
             bar.set_extension_navigation(navigation, slot, cx);
             bar.set_view_tabs(tabs, cx);
             bar.set_canvas_covered(covered, cx);
+            bar.set_jump_probes(
+                [ViewNavDir::Back, ViewNavDir::Forward]
+                    .map(|dir| self.jump_crossing(dir).map(|(probe, _)| probe)),
+                cx,
+            );
         });
         crate::app::set_diff_fallback_enabled(self.window_handle.window_id(), enabled, cx);
     }
@@ -456,6 +464,9 @@ impl GitCometView {
         if let Some(router) = self.sidebar_tabs.as_mut() {
             router.retain_open(&self.state);
         }
+        let state = &self.state;
+        self.view_jumps
+            .retain(|path, _| state.repos.iter().any(|repo| &repo.spec.workdir == path));
     }
 
     /// Builds `build` for `repo` with a context naming this window.
@@ -653,7 +664,150 @@ impl GitCometView {
         let Some(repo) = self.repository_state(repository).cloned() else {
             return;
         };
-        self.select_routed_for_repo(repo, RoutedArea::Main, index, window, cx);
+        let from = self.shown_jump_side(&repo);
+        self.select_routed_for_repo(repo.clone(), RoutedArea::Main, index, window, cx);
+        let (Some(from), Some(to)) = (from, self.shown_jump_side(&repo)) else {
+            return;
+        };
+        if from.selection() == to.selection() {
+            return;
+        }
+        let id = JumpId::new(self.next_jump);
+        self.next_jump += 1;
+        self.view_jumps
+            .entry(repo.spec.workdir.clone())
+            .or_default()
+            .record(Jump { id, from, to });
+        self.report_jump_end(&repo, from, id, JumpEnd::Exit, cx);
+        self.report_jump_end(&repo, to, id, JumpEnd::Entry, cx);
+        self.sync_extension_navigation(cx);
+    }
+
+    /// What the window shows of `repo` as a jump's end: `None` unless `repo`
+    /// is the active repository with History or a view in the main slot.
+    fn shown_jump_side(&self, repo: &RepoState) -> Option<JumpSide> {
+        if self.active_repo().map(|active| active.id) != Some(repo.id) {
+            return None;
+        }
+        match self.main_slot() {
+            MainSlot::History => Some(JumpSide::History(repo.navigation.main_history.current_id())),
+            MainSlot::View(index) => Some(JumpSide::View(index)),
+            MainSlot::Document | MainSlot::Overlay(_) => None,
+        }
+    }
+
+    fn jump_context(&self, repo: &RepoState) -> Option<RepositoryViewContext> {
+        Some(RepositoryViewContext {
+            window: self.extension_window.as_ref()?.host(),
+            repository: super::extension_host::repository_handle(
+                self.window_handle.window_id(),
+                repo,
+            ),
+        })
+    }
+
+    /// Tells a view with a trail of its own that the place it shows is `end`
+    /// of `jump`. History's end is on the jump, and a view without navigation
+    /// has one place.
+    fn report_jump_end(
+        &self,
+        repo: &RepoState,
+        side: JumpSide,
+        jump: JumpId,
+        end: JumpEnd,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let JumpSide::View(index) = side else {
+            return;
+        };
+        let Some(mark) = self
+            .repository_views
+            .as_ref()
+            .and_then(|router| router.views.get(index))
+            .and_then(|(_, view)| view.navigation.as_ref())
+            .and_then(|navigation| navigation.jump_ends.as_ref())
+            .map(|ends| Rc::clone(&ends.mark))
+        else {
+            return;
+        };
+        let Some(context) = self.jump_context(repo) else {
+            return;
+        };
+        // The bar reads the mark through the view, so it looks again after.
+        let root = cx.weak_entity();
+        cx.defer(move |cx| {
+            mark(context, jump, end, cx);
+            let _ = root.update(cx, |root, cx| root.sync_extension_navigation(cx));
+        });
+    }
+
+    /// The jump Back or Forward would cross from what the window shows: how
+    /// to tell that the place shown is the jump's end, and the view to show.
+    pub(in crate::view) fn jump_crossing(&self, dir: ViewNavDir) -> Option<(JumpProbe, JumpSide)> {
+        let repo = self.active_repo()?;
+        let crossing = self.view_jumps.get(&repo.spec.workdir)?.crossing(dir)?;
+        if self.shown_jump_side(repo)?.selection() != crossing.here.selection() {
+            return None;
+        }
+        let probe = match crossing.here {
+            JumpSide::History(entry) => JumpProbe::History(entry),
+            JumpSide::View(index) => {
+                let (_, view) = self.repository_views.as_ref()?.views.get(index)?;
+                match &view.navigation {
+                    None => JumpProbe::OnePlace,
+                    Some(navigation) => JumpProbe::View {
+                        context: self.jump_context(repo)?,
+                        at: Rc::clone(&navigation.jump_ends.as_ref()?.at),
+                        jump: crossing.jump,
+                        end: crossing.end,
+                    },
+                }
+            }
+        };
+        Some((probe, crossing.there))
+    }
+
+    /// Crosses the jump [`Self::jump_crossing`] gives for `dir`, if the place
+    /// shown is still its end: only the selected view changes.
+    fn cross_jump(&mut self, dir: ViewNavDir, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        let Some((probe, there)) = self.jump_crossing(dir) else {
+            return;
+        };
+        let Some(repo) = self.active_repo().cloned() else {
+            return;
+        };
+        if !probe.holds(&repo, cx) {
+            return;
+        }
+        if let Some(jumps) = self.view_jumps.get_mut(&repo.spec.workdir) {
+            jumps.crossed(dir);
+        }
+        self.select_routed_for_repo(repo, RoutedArea::Main, there.selection(), window, cx);
+        self.sync_extension_navigation(cx);
+    }
+
+    /// Back or Forward across a jump, when the place shown is its end.
+    /// `false` leaves the step to the view shown.
+    pub(in crate::view) fn route_jump(&self, forward: bool, cx: &mut gpui::Context<Self>) -> bool {
+        let dir = if forward {
+            ViewNavDir::Forward
+        } else {
+            ViewNavDir::Back
+        };
+        let Some((probe, _)) = self.jump_crossing(dir) else {
+            return false;
+        };
+        if !self.active_repo().is_some_and(|repo| probe.holds(repo, cx)) {
+            return false;
+        }
+        let root = cx.weak_entity();
+        let window = self.window_handle;
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                let _ = root.update(cx, |root, cx| root.cross_jump(dir, window, cx));
+            });
+        });
+        true
     }
 
     pub(in crate::view) fn review_local_changes(

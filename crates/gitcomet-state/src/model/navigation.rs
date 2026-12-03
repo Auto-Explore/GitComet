@@ -163,12 +163,20 @@ impl PartialEq for MainViewSnapshot {
     }
 }
 
+/// Names one entry of a [`NavStack`] for as long as the stack holds it: kept
+/// when the entry is rewritten in place, and never given to another entry.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct NavEntryId(u64);
+
 /// Browser-style back/forward stack. `cursor` indexes the currently shown entry
 /// within `entries`.
 #[derive(Clone, Debug)]
 pub struct NavStack<T> {
     pub entries: Vec<T>,
     pub cursor: usize,
+    /// Each entry's id, beside it.
+    ids: Vec<NavEntryId>,
+    next_id: u64,
 }
 
 impl<T> Default for NavStack<T> {
@@ -176,7 +184,37 @@ impl<T> Default for NavStack<T> {
         Self {
             entries: Vec::new(),
             cursor: 0,
+            ids: Vec::new(),
+            next_id: 0,
         }
+    }
+}
+
+impl<T> NavStack<T> {
+    /// The id of the entry at the cursor; `None` while the stack is empty.
+    pub fn current_id(&self) -> Option<NavEntryId> {
+        self.ids.get(self.cursor).copied()
+    }
+
+    fn push(&mut self, entry: T) {
+        self.entries.push(entry);
+        self.ids.push(NavEntryId(self.next_id));
+        self.next_id += 1;
+    }
+
+    /// Drops the forward history, appends `entry`, caps the length and parks
+    /// the cursor on it.
+    fn branch(&mut self, entry: T) {
+        let keep = self.cursor.saturating_add(1);
+        self.entries.truncate(keep);
+        self.ids.truncate(keep);
+        self.push(entry);
+        if self.entries.len() > NAV_HISTORY_CAP {
+            let overflow = self.entries.len() - NAV_HISTORY_CAP;
+            self.entries.drain(0..overflow);
+            self.ids.drain(0..overflow);
+        }
+        self.cursor = self.entries.len() - 1;
     }
 }
 
@@ -187,13 +225,7 @@ impl<T: Clone + PartialEq> NavStack<T> {
         if self.entries.get(self.cursor) == Some(&entry) {
             return;
         }
-        self.entries.truncate(self.cursor.saturating_add(1));
-        self.entries.push(entry);
-        if self.entries.len() > NAV_HISTORY_CAP {
-            let overflow = self.entries.len() - NAV_HISTORY_CAP;
-            self.entries.drain(0..overflow);
-        }
-        self.cursor = self.entries.len() - 1;
+        self.branch(entry);
     }
 
     /// Keep the stack in sync with the currently displayed `cur` view.
@@ -214,18 +246,12 @@ impl<T: Clone + PartialEq> NavStack<T> {
             return;
         }
         if self.entries.is_empty() {
-            self.entries.push(cur);
+            self.push(cur);
             self.cursor = 0;
             return;
         }
         if push {
-            self.entries.truncate(self.cursor.saturating_add(1));
-            self.entries.push(cur);
-            if self.entries.len() > NAV_HISTORY_CAP {
-                let overflow = self.entries.len() - NAV_HISTORY_CAP;
-                self.entries.drain(0..overflow);
-            }
-            self.cursor = self.entries.len() - 1;
+            self.branch(cur);
             return;
         }
         // Non-`push` (background) change. Only fold it into the live tail; when
@@ -247,7 +273,7 @@ impl<T: Clone + PartialEq> NavStack<T> {
             return;
         }
         if self.entries.is_empty() {
-            self.entries.push(entry);
+            self.push(entry);
             self.cursor = 0;
             return;
         }
@@ -255,6 +281,7 @@ impl<T: Clone + PartialEq> NavStack<T> {
             // Replacing this entry made it match the previous one. Remove only
             // the duplicate current entry so any forward history survives.
             self.entries.remove(self.cursor);
+            self.ids.remove(self.cursor);
             self.cursor -= 1;
         } else {
             self.entries[self.cursor] = entry;
@@ -266,6 +293,7 @@ impl<T: Clone + PartialEq> NavStack<T> {
     /// revisions that no longer resolve, so back/forward must start fresh.
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.ids.clear();
         self.cursor = 0;
     }
 

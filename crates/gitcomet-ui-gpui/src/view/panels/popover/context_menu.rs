@@ -1013,22 +1013,10 @@ impl PopoverHost {
             } => Some(terminal::model(*repo_id, *session_seq, *context, cx)),
             _ => None,
         }?;
-        Some(self.with_extension_menu_items(self.gate_bare_menu(model)))
-    }
-
-    /// The open menu with an extension's entries after its own.
-    fn with_extension_menu_items(&self, mut model: ContextMenuModel) -> ContextMenuModel {
-        if self.extension_menu_items.is_empty() {
-            return model;
-        }
-        model.items.push(ContextMenuItem::Separator);
-        let (entries, tooltips) = super::extension_dialog::hosted_menu_entries(
-            self.extension_menu_items.clone(),
-            model.items.len(),
-        );
-        model.items.extend(entries);
-        model.entry_tooltips.extend(tooltips);
-        model
+        Some(
+            self.gate_bare_menu(model)
+                .with_extension_entries(self.extension_menu_items.clone()),
+        )
     }
 
     /// What an "Add to .gitignore" action on `path` would cover, or `None` when
