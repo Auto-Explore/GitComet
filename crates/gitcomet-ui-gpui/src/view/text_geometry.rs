@@ -73,10 +73,10 @@ impl TextGeometry<'_> {
         }
 
         if let Some(anchor) = self.anchor {
-            if anchor.cmp_key() >= target.end.cmp_key() {
+            if anchor >= target.end {
                 return target.start;
             }
-            if anchor.cmp_key() <= target.start.cmp_key() {
+            if anchor <= target.start {
                 return target.end;
             }
         }
@@ -348,7 +348,7 @@ pub(in crate::view) fn normalized_selection(
     head: Option<DiffTextPos>,
 ) -> Option<(DiffTextPos, DiffTextPos)> {
     let (anchor, head) = (anchor?, head?);
-    Some(if anchor.cmp_key() <= head.cmp_key() {
+    Some(if anchor <= head {
         (anchor, head)
     } else {
         (head, anchor)

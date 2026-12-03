@@ -688,6 +688,11 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) diff_text_selecting: bool,
     pub(in crate::view) diff_text_anchor: Option<DiffTextPos>,
     pub(in crate::view) diff_text_head: Option<DiffTextPos>,
+    /// The word or line a double or triple click picked, while its press is
+    /// still held: the drag keeps it selected and grows by that unit. `None`
+    /// for a plain drag, whose fixed end is `diff_text_anchor`.
+    pub(in crate::view::panes::diff) diff_text_drag_unit:
+        Option<crate::text_selection::UnitAnchor<DiffTextPos>>,
     /// Which window's text selection the diff/preview character selection owns.
     /// See [`crate::text_selection_owner`].
     pub(in crate::view) diff_text_selection_owner: crate::text_selection_owner::SelectionOwnerToken,

@@ -391,6 +391,7 @@ impl DiffRenderer {
             diff_text_selection_owner: Default::default(),
             diff_text_anchor: None,
             diff_text_head: None,
+            diff_text_drag_unit: None,
             diff_text_autoscroll_seq: 0,
             diff_text_autoscroll_target: None,
             diff_text_last_mouse_pos: point(px(0.0), px(0.0)),
