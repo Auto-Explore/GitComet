@@ -191,16 +191,15 @@ impl SidebarPaneView {
                 controls::ControlActivation::Composite,
                 cx.listener({
                     let id = id.clone();
-                    move |this, e: &ClickEvent, _w, cx| {
-                        if !e.standard_click() {
-                            return;
-                        }
-                        if e.click_count() == 1 {
+                    move |this, e: &ClickEvent, _w, cx| match controls::RowClick::from_event(e) {
+                        Some(controls::RowClick::Single) => {
                             this.reveal_ref_commit(repo_id, id.clone(), cx);
-                            return;
                         }
-                        this.store.dispatch(Msg::ApplyStash { repo_id, index });
-                        cx.notify();
+                        Some(controls::RowClick::Double) => {
+                            this.store.dispatch(Msg::ApplyStash { repo_id, index });
+                            cx.notify();
+                        }
+                        None => {}
                     }
                 }),
             )

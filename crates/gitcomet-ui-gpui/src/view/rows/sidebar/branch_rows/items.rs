@@ -576,23 +576,29 @@ impl SidebarPaneView {
                 false,
                 controls::ControlActivation::Composite,
                 cx.listener(move |this, e: &ClickEvent, window, cx| {
-                    if !e.standard_click() {
-                        return;
+                    match controls::RowClick::from_event(e) {
+                        // Single click mirrors a branch row: scroll the log
+                        // to this worktree and select its row, without
+                        // leaving the tab.
+                        Some(controls::RowClick::Single) => {
+                            this.reveal_worktree_in_history(
+                                repo_id,
+                                path_for_open.clone(),
+                                is_active,
+                                cx,
+                            );
+                            cx.notify();
+                        }
+                        Some(controls::RowClick::Double) => {
+                            crate::app::open_repository_from_view(
+                                cx,
+                                window.window_handle().window_id(),
+                                path_for_open.clone(),
+                            );
+                            cx.notify();
+                        }
+                        None => {}
                     }
-                    if e.click_count() >= 2 {
-                        crate::app::open_repository_from_view(
-                            cx,
-                            window.window_handle().window_id(),
-                            path_for_open.clone(),
-                        );
-                        cx.notify();
-                        return;
-                    }
-                    // Single click mirrors a branch row: scroll the log
-                    // to this worktree and select its row, without
-                    // leaving the tab.
-                    this.reveal_worktree_in_history(repo_id, path_for_open.clone(), is_active, cx);
-                    cx.notify();
                 }),
             )
             .on_pointer_click(

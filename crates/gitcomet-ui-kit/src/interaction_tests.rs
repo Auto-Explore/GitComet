@@ -1320,3 +1320,45 @@ fn idle_pointer_moves_leave_the_press_state_alone(cx: &mut TestAppContext) {
     cx.simulate_click(subject.center(), Modifiers::default());
     cx.update(|_, app| assert_eq!(view.read(app).clicks, 1, "a click still completes"));
 }
+
+fn mouse_click(button: MouseButton, click_count: usize) -> gpui::ClickEvent {
+    gpui::ClickEvent::Mouse(gpui::MouseClickEvent {
+        down: MouseDownEvent {
+            button,
+            position: Point::default(),
+            modifiers: Modifiers::default(),
+            click_count,
+            first_mouse: false,
+        },
+        up: gpui::MouseUpEvent {
+            button,
+            position: Point::default(),
+            modifiers: Modifiers::default(),
+            click_count,
+        },
+    })
+}
+
+/// A triple click arrives as a second click and then a third. Only the second
+/// is the double click, so its action cannot run twice.
+#[test]
+fn row_click_ignores_a_third_click() {
+    let left = |click_count| RowClick::from_event(&mouse_click(MouseButton::Left, click_count));
+    assert_eq!(left(1), Some(RowClick::Single));
+    assert_eq!(left(2), Some(RowClick::Double));
+    assert_eq!(left(3), None);
+    assert_eq!(left(4), None);
+}
+
+#[test]
+fn row_click_ignores_other_buttons_and_counts_the_keyboard_as_single() {
+    assert_eq!(
+        RowClick::from_event(&mouse_click(MouseButton::Right, 2)),
+        None
+    );
+    let keyboard = gpui::ClickEvent::Keyboard(gpui::KeyboardClickEvent {
+        button: gpui::KeyboardButton::Enter,
+        bounds: gpui::Bounds::default(),
+    });
+    assert_eq!(RowClick::from_event(&keyboard), Some(RowClick::Single));
+}
