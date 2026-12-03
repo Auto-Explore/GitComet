@@ -615,8 +615,8 @@ impl DetailsPaneView {
     /// opens the sidebar's branch menu; a "No upstream" chip's opens the
     /// upstream picker; a tag is a plain pill.
     ///
-    /// Badges pack onto a line at [`REF_PILL_MIN_WIDTH_PX`], so as many share
-    /// it as fit, and then grow into the space the line has left, each up to
+    /// Badges pack onto a line at [`REF_PILL_MIN_WIDTH_PX`], a "No upstream"
+    /// chip at its whole width, so as many share it as fit, and then grow into the space the line has left, each up to
     /// its whole name. A name that still does not fit keeps the part after
     /// its last `/`, as the history graph's ref chips do, and shows in full
     /// in a tooltip.
@@ -672,21 +672,30 @@ impl DetailsPaneView {
             + ui_scale.px(REF_ICON_PX)
             + px(REF_LABEL_GAP_PX)
             + text_width;
-        // Basis and minimum at the packing width; grown at most to the whole
-        // name, with a pixel to spare so rounding never cuts its last glyph.
+        // Basis at the packing width; grown at most to the whole name, with a
+        // pixel to spare so rounding never cuts its last glyph. Only a group
+        // alone on a line too narrow for it shrinks a badge below its basis,
+        // down to the badge without its name. "No upstream" cut short says
+        // nothing, so it packs whole and never shrinks.
+        let gives_way = !matches!(kind, RefPillKind::NoUpstream { .. });
         let badge_selector = format!("commit_card_ref_badge_{key}");
         let sized = move |badge: Div, natural: Pixels| {
             let natural = natural.ceil() + px(1.0);
-            let width = BadgeWidth {
-                packed: natural.min(ui_scale.px(REF_PILL_MIN_WIDTH_PX)),
-                natural,
+            let (packed, floor) = if gives_way {
+                (
+                    natural.min(ui_scale.px(REF_PILL_MIN_WIDTH_PX)),
+                    natural - text_width,
+                )
+            } else {
+                (natural, natural)
             };
+            let width = BadgeWidth { packed, natural };
             let badge = badge
                 .debug_selector(move || badge_selector)
                 .flex_grow(1.0)
-                .flex_shrink(1.0)
+                .flex_shrink(if gives_way { 1.0 } else { 0.0 })
                 .flex_basis(width.packed)
-                .min_w(width.packed)
+                .min_w(floor)
                 .max_w(width.natural);
             (badge, width)
         };
@@ -808,10 +817,12 @@ impl DetailsPaneView {
             };
             row = row.child(badge);
         }
+        // No minimum of its own: lines break at the basis, and alone on a
+        // line too narrow the group shrinks as far as its badges allow.
         row.flex_grow(1.0)
             .flex_shrink(1.0)
             .flex_basis(width.packed)
-            .min_w(width.packed)
+            .min_w(px(0.0))
             .max_w(width.natural)
     }
 

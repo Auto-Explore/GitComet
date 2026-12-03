@@ -2699,6 +2699,7 @@ fn commit_card_branch_and_its_upstream_wrap_as_one(cx: &mut gpui::TestAppContext
     };
     let branches = vec![branch("feature", None), branch("main", Some("main"))];
     let (mut beside_parents, mut starting_a_line) = (0, 0);
+    let mut no_upstream_widths = Vec::new();
     for width in (280..=460).step_by(10) {
         cx.update(|_window, app| {
             view.update(app, |this, cx| {
@@ -2736,6 +2737,20 @@ fn commit_card_branch_and_its_upstream_wrap_as_one(cx: &mut gpui::TestAppContext
             );
         }
 
+        // Cut to "No upst…" the chip says nothing, so it keeps its whole
+        // width and its pair moves to the next line instead.
+        // Alone on a line too narrow for both, the branch gives way.
+        let (left, right, _) = branch_badge_bounds(cx, "feature:no-upstream");
+        no_upstream_widths.push((width, right - left));
+        let row_right = cx
+            .debug_bounds("commit_card_ref_row")
+            .expect("ref row")
+            .right();
+        assert!(
+            right <= row_right + px(0.5),
+            "{width}px pane: No upstream ends at {right:?}, inside the row ending at {row_right:?}"
+        );
+
         // The rule before the refs sits in the gap between the parents and
         // the first group when they share a line; when the group starts a
         // line, it falls outside the ref row, which clips it, so no rule
@@ -2767,6 +2782,16 @@ fn commit_card_branch_and_its_upstream_wrap_as_one(cx: &mut gpui::TestAppContext
         beside_parents > 0 && starting_a_line > 0,
         "the widths cover both layouts: {beside_parents} beside the parent, \
          {starting_a_line} starting a line"
+    );
+    let whole = no_upstream_widths
+        .iter()
+        .map(|(_, width)| *width)
+        .fold(px(0.0), Pixels::max);
+    assert!(
+        no_upstream_widths
+            .iter()
+            .all(|(_, width)| (*width - whole).abs() < px(1.0)),
+        "No upstream keeps its whole width in every pane: {no_upstream_widths:?}"
     );
 }
 
