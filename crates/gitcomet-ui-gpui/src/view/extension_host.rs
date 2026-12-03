@@ -574,6 +574,7 @@ impl WindowHostImpl for HostWindow {
         &self,
         repository: &RepositoryHandle,
         target: gitcomet_extension_api::ViewTarget,
+        place: Option<gitcomet_extension_api::Place>,
         cx: &mut App,
     ) -> Result<(), HostError> {
         self.live()?;
@@ -596,8 +597,27 @@ impl WindowHostImpl for HostWindow {
                         }
                         _ => return,
                     };
-                    root.select_repository_view(&repository, index, window, cx);
+                    root.navigate_to_view(&repository, index, place, window, cx);
                 });
+            });
+        });
+        Ok(())
+    }
+
+    fn record_place(
+        &self,
+        repository: &RepositoryHandle,
+        view: &gitcomet_extension_api::ContributionId,
+        place: gitcomet_extension_api::Place,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.live()?;
+        let root = self.view.clone();
+        let repository = repository.clone();
+        let view = view.clone();
+        cx.defer(move |cx| {
+            let _ = root.update(cx, |root, cx| {
+                root.record_place(&repository, &view, place, cx)
             });
         });
         Ok(())

@@ -10,6 +10,7 @@ use crate::host::{
     RepositoryHandle, RepositoryWatch, StateObserver, WindowContent, WindowHost, WindowHostImpl,
 };
 use crate::id::{ContributionId, ExtensionId};
+use crate::navigation::Place;
 use crate::storage::StorageError;
 use crate::{HostNotifier, HostedAction, HostedMenuItem, NotificationKind, RepositoryReader};
 use crate::{SettingsTarget, ViewTarget};
@@ -32,6 +33,12 @@ pub enum HostRequest {
     Navigate {
         repository: RepositoryHandle,
         target: ViewTarget,
+        place: Option<Place>,
+    },
+    RecordPlace {
+        repository: RepositoryHandle,
+        view: ContributionId,
+        place: Place,
     },
     OpenSettings(SettingsTarget),
     SetCommitMessage {
@@ -307,11 +314,28 @@ impl WindowHostImpl for FakeWindowHost {
         &self,
         repository: &RepositoryHandle,
         target: ViewTarget,
+        place: Option<Place>,
         _cx: &mut App,
     ) -> Result<(), HostError> {
         self.record(HostRequest::Navigate {
             repository: repository.clone(),
             target,
+            place,
+        });
+        Ok(())
+    }
+
+    fn record_place(
+        &self,
+        repository: &RepositoryHandle,
+        view: &ContributionId,
+        place: Place,
+        _cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.record(HostRequest::RecordPlace {
+            repository: repository.clone(),
+            view: view.clone(),
+            place,
         });
         Ok(())
     }

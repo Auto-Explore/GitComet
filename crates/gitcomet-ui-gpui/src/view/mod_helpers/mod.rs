@@ -1042,6 +1042,15 @@ pub struct GitCometView {
         Option<super::repository_views::ViewRouter<gitcomet_extension_api::SidebarTabDescriptor>>,
     /// Every place the user has been in this window, for Back and Forward.
     pub(super) nav_timeline: super::nav_timeline::NavTimeline,
+    /// The place each repository view last recorded, per repository: where
+    /// the view is, for when it is shown again.
+    pub(super) nav_places: FxHashMap<
+        (
+            super::extension_panels::RepoKey,
+            gitcomet_extension_api::ContributionId,
+        ),
+        gitcomet_extension_api::Place,
+    >,
     pub(super) tooltip_host: Entity<TooltipHost>,
     pub(super) toast_host: Entity<ToastHost>,
     pub(super) history_refs_hover_host: Entity<HistoryRefsHoverHost>,

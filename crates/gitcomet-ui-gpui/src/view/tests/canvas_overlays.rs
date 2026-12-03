@@ -411,7 +411,7 @@ fn asking_for_the_main_canvas_hides_the_overlay(cx: &mut gpui::TestAppContext) {
     opened.show();
     let (host, repository) = (opened.host.clone(), opened.repository.clone());
     opened.cx.update(|_, app| {
-        host.navigate(&repository, ViewTarget::History, app)
+        host.navigate(&repository, ViewTarget::History, None, app)
             .unwrap()
     });
     settle(opened.cx);

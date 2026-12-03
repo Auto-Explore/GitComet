@@ -1234,6 +1234,7 @@ impl GitCometView {
             details_tabs: Self::details_tab_router(cx),
             sidebar_tabs: Self::sidebar_tab_router(cx),
             nav_timeline: Default::default(),
+            nav_places: FxHashMap::default(),
             tooltip_host,
             toast_host,
             history_refs_hover_host,
@@ -2685,9 +2686,6 @@ impl GitCometView {
                 return;
             }
             MainSlot::Document | MainSlot::View(_) | MainSlot::History => {}
-        }
-        if self.route_extension_navigation(forward, cx) {
-            return;
         }
         let dir = if forward {
             gitcomet_state::model::ViewNavDir::Forward

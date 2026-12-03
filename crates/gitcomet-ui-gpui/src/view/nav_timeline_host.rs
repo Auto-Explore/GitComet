@@ -6,6 +6,7 @@ use super::extension_panels::repo_key;
 use super::nav_timeline::{Destination, Entry, Opens};
 use super::repository_views::RoutedArea;
 use super::*;
+use gitcomet_extension_api::Place;
 use gitcomet_state::model::ViewNavDir;
 
 impl GitCometView {
@@ -18,10 +19,14 @@ impl GitCometView {
             .repository_views
             .as_ref()
             .and_then(|router| router.selected_id(repo));
+        let key = repo_key(repo);
         Some(Entry {
-            repo: repo_key(repo),
+            repo: key,
             destination: match view {
-                Some(id) => Destination::View { id: id.clone() },
+                Some(id) => Destination::View {
+                    id: id.clone(),
+                    place: self.nav_places.get(&(key, id.clone())).cloned(),
+                },
                 None => Destination::History(repo.navigation.main_history.current_id()),
             },
         })
@@ -43,8 +48,9 @@ impl GitCometView {
         cx: &mut gpui::Context<Self>,
     ) {
         let state = &self.state;
-        self.nav_timeline
-            .retain_repos(|key| state.repos.iter().any(|repo| repo_key(repo) == key));
+        let open = |key| state.repos.iter().any(|repo| repo_key(repo) == key);
+        self.nav_timeline.retain_repos(open);
+        self.nav_places.retain(|(key, _), _| open(*key));
         if let Some(place) = self.shown_place() {
             let before = previous
                 .active_repo
@@ -71,9 +77,10 @@ impl GitCometView {
         self.sync_timeline_navigation(cx);
     }
 
-    /// What `entry` opens today; `None` when its repository's tab is closed
-    /// or its view is no longer registered.
-    fn place_opens(&self, entry: &Entry) -> Option<Opens> {
+    /// What `entry` opens today; `None` when its repository's tab is closed,
+    /// its view is no longer registered, or the view says its place cannot
+    /// be shown.
+    fn place_opens(&self, entry: &Entry, cx: &App) -> Option<Opens> {
         let repo = self
             .state
             .repos
@@ -89,27 +96,38 @@ impl GitCometView {
                         .or(history.current_id()),
                 }
             }
-            Destination::View { id } => {
-                self.repository_view_index(id)?;
+            Destination::View { id, place } => {
+                let view = self.repository_view_index(id)?;
+                if let Some(place) = place
+                    && let Some(handler) = self.place_handler(view)
+                    && !(handler.available)(&self.repository_view_context(repo)?, place, cx)
+                {
+                    return None;
+                }
                 Opens::View {
                     repo: entry.repo,
                     id: id.clone(),
+                    place: place.as_ref().map(|place| place.key.clone()),
                 }
             }
         })
     }
 
     /// The entry Back or Forward leads to, and what it opens.
-    pub(in crate::view) fn timeline_step(&self, dir: ViewNavDir) -> Option<(usize, Opens)> {
+    pub(in crate::view) fn timeline_step(
+        &self,
+        dir: ViewNavDir,
+        cx: &App,
+    ) -> Option<(usize, Opens)> {
         self.nav_timeline
-            .steps(dir, |entry| self.place_opens(entry))
+            .steps(dir, |entry| self.place_opens(entry, cx))
             .next()
     }
 
     /// Tells the action bar which of Back and Forward lead somewhere.
     pub(in crate::view) fn sync_timeline_navigation(&self, cx: &mut gpui::Context<Self>) {
-        let available =
-            [ViewNavDir::Back, ViewNavDir::Forward].map(|dir| self.timeline_step(dir).is_some());
+        let available = [ViewNavDir::Back, ViewNavDir::Forward]
+            .map(|dir| self.timeline_step(dir, cx).is_some());
         self.action_bar
             .update(cx, |bar, cx| bar.set_timeline_navigation(available, cx));
     }
@@ -120,15 +138,15 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if let Some((index, opens)) = self.timeline_step(dir) {
+        if let Some((index, opens)) = self.timeline_step(dir, cx) {
             self.open_timeline_entry(index, opens, window, cx);
         }
     }
 
     /// Moves the timeline to entry `index` and shows what it opens: the
-    /// repository's tab, its view, and for History the entry itself. The
-    /// store acknowledges once it has handled the messages, and what they
-    /// change until then is this entry's place.
+    /// repository's tab, its view at its place, and for History the entry
+    /// itself. What changes until the store has acknowledged the messages,
+    /// and until the view has shown its place, is this entry's place.
     fn open_timeline_entry(
         &mut self,
         index: usize,
@@ -138,7 +156,7 @@ impl GitCometView {
     ) {
         let (key, view, entry) = match opens {
             Opens::History { repo, entry } => (repo, None, entry),
-            Opens::View { repo, id } => match self.repository_view_index(&id) {
+            Opens::View { repo, id, .. } => match self.repository_view_index(&id) {
                 Some(view) => (repo, Some(view), None),
                 None => return,
             },
@@ -152,6 +170,14 @@ impl GitCometView {
         else {
             return;
         };
+        let place = match self
+            .nav_timeline
+            .entry(index)
+            .map(|entry| &entry.destination)
+        {
+            Some(Destination::View { place, .. }) => place.clone(),
+            _ => None,
+        };
         let Some(request) = self.nav_timeline.go_to(index) else {
             return;
         };
@@ -163,7 +189,7 @@ impl GitCometView {
             .active_repo()
             .is_some_and(|active| repo_key(active) == key);
         let shown = repo.navigation.main_history.current_id();
-        self.select_routed_for_repo(repo, RoutedArea::Main, view, window, cx);
+        self.show_view_at(&repo, view, place, window, cx);
         if !active {
             // A tab shown for its view keeps its History as it was left.
             self.store.dispatch(Msg::SetActiveRepo {
@@ -176,6 +202,99 @@ impl GitCometView {
         self.store.dispatch(Msg::AcknowledgeNavigation { request });
         self.sync_timeline_navigation(cx);
         cx.notify();
+    }
+
+    /// Selects `view` for `repo` and, for a view that restores places, asks
+    /// it to show `place`. The place is the view's from here on, and the
+    /// timeline's open act waits for the view to have shown it.
+    fn show_view_at(
+        &mut self,
+        repo: &RepoState,
+        view: Option<usize>,
+        place: Option<Place>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let restore = view
+            .zip(place)
+            .and_then(|(view, place)| Some((view, place, self.place_handler(view)?)))
+            .and_then(|(view, place, handler)| {
+                let id = self.repository_view_id(view)?.clone();
+                let context = self.repository_view_context(repo)?;
+                self.nav_places.insert((repo_key(repo), id), place.clone());
+                Some((place, handler, context))
+            });
+        self.select_routed_for_repo(repo.clone(), RoutedArea::Main, view, window, cx);
+        let Some((place, handler, context)) = restore else {
+            return;
+        };
+        let (held, watch) = gitcomet_extension_api::PlaceRestore::begin();
+        self.nav_timeline.hold(watch);
+        super::perf::extension_dispatch();
+        window.defer(cx, move |window, cx| {
+            (handler.restore)(context, &place, held, window, cx);
+        });
+    }
+
+    /// An extension's jump to `view` of `repository`, at `place` when the
+    /// view restores places: one step while the repository is the one shown,
+    /// whatever the view records on the way there.
+    pub(in crate::view) fn navigate_to_view(
+        &mut self,
+        repository: &gitcomet_extension_api::RepositoryHandle,
+        view: Option<usize>,
+        place: Option<Place>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(repo) = self.repository_state(repository).cloned() else {
+            return;
+        };
+        let key = repo_key(&repo);
+        let jump = view
+            .zip(place.as_ref())
+            .filter(|(view, _)| self.place_handler(*view).is_some())
+            .filter(|_| {
+                self.active_repo()
+                    .is_some_and(|active| repo_key(active) == key)
+            })
+            .and_then(|(view, place)| {
+                Some(Entry {
+                    repo: key,
+                    destination: Destination::View {
+                        id: self.repository_view_id(view)?.clone(),
+                        place: Some(place.clone()),
+                    },
+                })
+            })
+            .map(|entry| self.nav_timeline.jump_to(entry));
+        self.show_view_at(&repo, view, place, window, cx);
+        if let Some(request) = jump {
+            self.store.dispatch(Msg::AcknowledgeNavigation { request });
+        }
+        self.sync_timeline_navigation(cx);
+    }
+
+    /// An extension says the user is at `place` in `view` of `repository`:
+    /// where that view is from here on, and so a step when the view is what
+    /// the window shows.
+    pub(in crate::view) fn record_place(
+        &mut self,
+        repository: &gitcomet_extension_api::RepositoryHandle,
+        view: &gitcomet_extension_api::ContributionId,
+        place: Place,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(key) = self.repository_state(repository).map(repo_key) else {
+            return;
+        };
+        if self.repository_view_index(view).is_none() {
+            return;
+        }
+        self.nav_places.insert((key, view.clone()), place);
+        // The place shown changes only when it was that view's.
+        self.record_shown_place();
+        self.sync_timeline_navigation(cx);
     }
 
     /// Opens an act for a move the host makes to `repo_id`'s History through

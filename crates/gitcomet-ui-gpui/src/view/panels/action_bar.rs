@@ -243,11 +243,6 @@ pub(in super::super) struct ActionBarView {
     pub(super) relocated_items: RelocatedBarItems,
     extension_items: Vec<ExtensionBarItem>,
     active_view: gitcomet_extension_api::ViewTarget,
-    /// Set while an extension's repository view is selected.
-    extension_navigation: Option<(
-        gitcomet_extension_api::RepositoryViewContext,
-        Option<gitcomet_extension_api::ViewNavigation>,
-    )>,
     /// That view's action-bar context.
     extension_slot: Option<gpui::AnyView>,
     /// The repository's views as tabs, while an extension registers any.
@@ -326,7 +321,6 @@ impl ActionBarView {
             relocated_items: Vec::new(),
             extension_items: Vec::new(),
             active_view: gitcomet_extension_api::ViewTarget::History,
-            extension_navigation: None,
             extension_slot: None,
             view_tabs: None,
             canvas_covered: false,
@@ -352,15 +346,23 @@ impl ActionBarView {
         cx.notify();
     }
 
+    /// The view the active repository shows, and that view's action-bar
+    /// context when it brings one.
     pub(in crate::view) fn set_active_view(
         &mut self,
         view: gitcomet_extension_api::ViewTarget,
+        slot: Option<gpui::AnyView>,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.active_view != view {
+        if self.active_view != view || self.extension_slot != slot {
             self.active_view = view;
+            self.extension_slot = slot;
             cx.notify();
         }
+    }
+
+    fn extension_view_selected(&self) -> bool {
+        self.active_view != gitcomet_extension_api::ViewTarget::History
     }
 
     pub(in crate::view) fn set_open_terminal_repo_ids(
@@ -383,23 +385,6 @@ impl ActionBarView {
             self.terminal_button_target = target;
             cx.notify();
         }
-    }
-
-    pub(in crate::view) fn set_extension_navigation(
-        &mut self,
-        navigation: Option<(
-            gitcomet_extension_api::RepositoryViewContext,
-            Option<gitcomet_extension_api::ViewNavigation>,
-        )>,
-        slot: Option<gpui::AnyView>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.extension_navigation.is_none() && navigation.is_none() {
-            return;
-        }
-        self.extension_navigation = navigation;
-        self.extension_slot = slot;
-        cx.notify();
     }
 
     pub(in crate::view) fn set_view_tabs(
@@ -772,16 +757,6 @@ impl BarItemOwner for ActionBarView {
         // Global back/forward navigation, mirroring the mouse side-buttons and
         // Alt+Left / Alt+Right (Option on macOS). Sits at the very start of the action bar.
         let [nav_can_back, nav_can_forward] = self.timeline_navigation;
-        // The selected view's own trail steps first, where it has one.
-        let (own_back, own_forward) = match &self.extension_navigation {
-            Some((context, Some(navigation))) => (
-                (navigation.can_back)(context, cx),
-                (navigation.can_forward)(context, cx),
-            ),
-            _ => (false, false),
-        };
-        let (nav_can_back, nav_can_forward) =
-            (nav_can_back || own_back, nav_can_forward || own_forward);
         let (nav_can_back, nav_can_forward) = if self.canvas_covered {
             (true, false)
         } else {
@@ -1254,7 +1229,7 @@ impl BarItemOwner for ActionBarView {
             .child(push);
 
         items.push(BuiltinBarItem::Navigation, global_nav);
-        if (self.extension_navigation.is_none() || is_bare)
+        if (!self.extension_view_selected() || is_bare)
             && let Some(badge) = worktree_badge
         {
             items.push(BuiltinBarItem::Worktree, badge);
@@ -1299,7 +1274,7 @@ impl BarItemOwner for ActionBarView {
             );
         }
         // The selected view owns its context and visibility, in either bar.
-        if self.extension_navigation.is_some() {
+        if self.extension_view_selected() {
             if let Some(slot) = self.extension_slot.clone() {
                 items.push(
                     BuiltinBarItem::ViewContext,
