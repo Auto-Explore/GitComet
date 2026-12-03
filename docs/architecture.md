@@ -94,6 +94,8 @@ A section keeps the row count it last drew after its renderer goes, and one that
 
 The pane's change and file keys drive the stream: a change step runs in the file last pressed or stepped in, or the top one, and past its last change selects the neighbouring file and lands on its first or last change once it has loaded. A focused section leaves those keys to the pane. As the pane draws, it gives every live section the window's layout, content mode, wrap, line-number, engine, tab size and whitespace settings; a split section draws its two columns as flow lists. It also keeps each live section as wide as the list and at the stream's one split ratio: a divider dragged in any file sets it for all of them, and a file that loads later starts there.
 
+Two kinds of file show a card in place of a diff and open no session: a conflicted file, whose Resolve selects it for the merge tool (`Msg::SelectConflictDiff` ends the stream's scope), and a diff past `STREAM_DEFERRED_CHANGED_LINES`, until its Show diff is pressed. Change steps pass over cards. A loaded file whose body is not rows (a notice, a submodule's summary) gets a fixed height.
+
 Staging in the stream only stages: the pane draws the stream with no selection too, a status list being refreshed keeps the sections it had, and the file that takes a departed file's place becomes the viewed one, so the place holds. A status list left with no files ends the stream.
 
 When the stream moves the selection (a scroll's report or a step into the next file), `DiffCommand::FollowStreamFile` has the file list show that file and drop a single selected row, which would otherwise keep the highlight; a selection of several files stays.

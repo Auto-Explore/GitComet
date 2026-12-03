@@ -20,6 +20,40 @@ pub(in crate::view) enum StreamList {
 pub(in crate::view) struct StreamEntry {
     pub key: PathBuf,
     pub target: DiffTarget,
+    pub body: StreamBody,
+}
+
+/// What a file's section draws.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum StreamBody {
+    Diff,
+    /// A conflicted file: resolved in the merge tool, not read as a diff.
+    Conflict,
+    /// A diff too long to load unasked.
+    Deferred,
+}
+
+/// Changed lines past which a file's diff waits to be asked for. A diff
+/// this long is rarely read line by line, and its rows would be most of
+/// the stream.
+pub(in crate::view) const STREAM_DEFERRED_CHANGED_LINES: u32 = 5_000;
+
+/// The body for a file of `kind` with `stats`.
+pub(in crate::view) fn stream_body(
+    kind: gitcomet_core::domain::FileStatusKind,
+    stats: Option<&gitcomet_core::domain::LineStats>,
+) -> StreamBody {
+    if kind == gitcomet_core::domain::FileStatusKind::Conflicted {
+        return StreamBody::Conflict;
+    }
+    let changed = stats
+        .map(|stats| stats.additions.unwrap_or(0) + stats.deletions.unwrap_or(0))
+        .unwrap_or(0);
+    if changed > STREAM_DEFERRED_CHANGED_LINES {
+        StreamBody::Deferred
+    } else {
+        StreamBody::Diff
+    }
 }
 
 /// The list `selected` sits in within `scope`: its status section as the
@@ -54,6 +88,7 @@ pub(in crate::view) fn stream_entries(
                 Some(order) => StatusSectionEntries::from_repo_with_order(repo, section, order),
                 None => StatusSectionEntries::from_repo(repo, section),
             };
+            let stats = repo.line_stats_for_area(*area);
             entries
                 .map(|entries| {
                     entries
@@ -61,6 +96,10 @@ pub(in crate::view) fn stream_entries(
                         .map(|entry| StreamEntry {
                             key: entry.path.clone(),
                             target: DiffTarget::working_tree(entry.path.clone(), *area),
+                            body: stream_body(
+                                entry.kind,
+                                stats.and_then(|stats| stats.get(&entry.path)),
+                            ),
                         })
                         .collect()
                 })
@@ -94,6 +133,7 @@ fn listed_in_order(
     let entry = |change: &gitcomet_core::domain::CommitFileChange| StreamEntry {
         key: change.path.clone(),
         target: target(change),
+        body: StreamBody::Diff,
     };
     match order {
         Some(order) => order

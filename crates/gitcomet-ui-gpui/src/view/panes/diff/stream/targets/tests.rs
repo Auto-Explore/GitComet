@@ -104,3 +104,35 @@ fn a_commit_stream_walks_the_commit_file_list() {
     );
     assert_eq!(entries[0].target, selected);
 }
+
+#[test]
+fn a_conflict_and_a_very_long_diff_are_not_loaded_as_diffs() {
+    let stats = |changed: u32| gitcomet_core::domain::LineStats {
+        additions: Some(changed),
+        deletions: Some(0),
+        edit: None,
+    };
+    assert_eq!(
+        stream_body(FileStatusKind::Conflicted, Some(&stats(2))),
+        StreamBody::Conflict
+    );
+    assert_eq!(
+        stream_body(
+            FileStatusKind::Modified,
+            Some(&stats(STREAM_DEFERRED_CHANGED_LINES + 1))
+        ),
+        StreamBody::Deferred
+    );
+    assert_eq!(
+        stream_body(
+            FileStatusKind::Modified,
+            Some(&stats(STREAM_DEFERRED_CHANGED_LINES))
+        ),
+        StreamBody::Diff
+    );
+    // Unknown counts (a binary, stats not loaded) load as usual.
+    assert_eq!(
+        stream_body(FileStatusKind::Modified, None),
+        StreamBody::Diff
+    );
+}

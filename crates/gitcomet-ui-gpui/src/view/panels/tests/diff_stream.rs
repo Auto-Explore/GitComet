@@ -807,3 +807,55 @@ fn renderers_of(
         .read(app)
         .loaded_renderers()
 }
+
+#[gpui::test]
+fn a_conflicted_file_is_a_card_with_resolve_not_a_loaded_diff(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..6).map(|ix| format!("file_{ix:02}.rs")).collect();
+    let mut state = (*stream_state(&paths, "file_00.rs")).clone();
+    state.repos[0].status = Loadable::Ready(
+        RepoStatus {
+            staged: Arc::default(),
+            unstaged: Arc::new(
+                paths
+                    .iter()
+                    .map(|path| FileStatus {
+                        path: path.into(),
+                        kind: if path == "file_01.rs" {
+                            FileStatusKind::Conflicted
+                        } else {
+                            FileStatusKind::Modified
+                        },
+                        conflict: None,
+                    })
+                    .collect(),
+            ),
+        }
+        .into(),
+    );
+    apply_state(cx, &view, Arc::new(state));
+    draw_and_drain_test_window(cx);
+
+    let conflicted = DiffTarget::working_tree("file_01.rs".into(), DiffArea::Unstaged);
+    let loads_it = cx.update(|_, app| {
+        view.read(app).store.snapshot().repos[0]
+            .diff_sessions
+            .values()
+            .any(|session| session.target == conflicted)
+    });
+    assert!(!loads_it, "the conflicted file opens no diff session");
+    assert!(cx.debug_bounds("diff_stream_card").is_some());
+
+    let resolve = cx
+        .debug_bounds("diff_stream_card_action")
+        .expect("the card offers Resolve");
+    cx.simulate_click(resolve.center(), gpui::Modifiers::default());
+    wait_until(cx, "the merge tool takes the conflicted file", |cx| {
+        let state = cx.update(|_, app| view.read(app).store.snapshot());
+        let diff = &state.repos[0].diff_state;
+        diff.diff_target.as_ref() == Some(&conflicted) && diff.stream_scope.is_none()
+    });
+}

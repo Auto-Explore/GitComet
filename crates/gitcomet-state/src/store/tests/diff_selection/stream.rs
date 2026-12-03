@@ -340,3 +340,30 @@ fn entering_stream_mode_takes_over_the_selection_and_requests_its_scroll() {
     assert!(diff.stream_scope.is_some());
     assert_ne!(diff.selection_request_rev, requested);
 }
+
+#[test]
+fn selecting_a_conflict_ends_the_stream_and_loads_it() {
+    let mut state = stream_state(DiffSelectionMode::Stream);
+    select(&mut state, unstaged("a.rs"));
+    assert!(repo(&state).diff_state.stream_scope.is_some());
+
+    // From the stream's Resolve card: the merge tool takes the file.
+    let effects = dispatch(
+        &mut state,
+        Msg::SelectConflictDiff {
+            repo_id: REPO,
+            path: PathBuf::from("b.rs"),
+        },
+    );
+
+    assert_eq!(repo(&state).diff_state.diff_target, Some(unstaged("b.rs")));
+    assert_eq!(
+        repo(&state).diff_state.stream_scope,
+        None,
+        "a conflict is never the stream's"
+    );
+    assert!(
+        !effects.is_empty(),
+        "the conflict's own loads are not withheld"
+    );
+}

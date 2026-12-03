@@ -781,6 +781,8 @@ pub(super) fn select_conflict_diff(
     repo_state.diff_state.content_preview = false;
     repo_state.diff_state.edit_mode = false;
     repo_state.diff_state.edit_return_view = None;
+    // The merge tool takes a conflict: no stream owns it or withholds its loads.
+    repo_state.diff_state.stream_scope = None;
 
     let target = DiffTarget::working_tree(path.clone(), DiffArea::Unstaged);
     repo_state.set_diff_target(Some(target));
