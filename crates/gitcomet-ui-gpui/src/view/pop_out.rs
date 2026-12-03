@@ -1,10 +1,11 @@
-//! Windows extensions open for their own content, such as a popped-out
-//! pane. They take native decorations like the focused difftool, share the
-//! main window's app id, and close with the window that opened them.
+//! Windows a main or settings window opens for one piece of content, such
+//! as an extension's popped-out pane. They take native decorations like the
+//! focused difftool, share the main window's app id, and close with the
+//! window that opened them.
 
 use super::*;
 use gitcomet_extension_api::{
-    HostError, OnWindowClosed, PopOutWindow, WindowContent, WindowHost, host::PopOutImpl,
+    HostError, OnWindowClosed, PopOutWindow, WindowContent, host::PopOutImpl,
 };
 use gpui::{TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions};
 use std::rc::Rc;
@@ -15,7 +16,6 @@ const POP_OUT_MIN_WIDTH_PX: f32 = 360.0;
 const POP_OUT_MIN_HEIGHT_PX: f32 = 240.0;
 
 pub(crate) struct PopOutView {
-    host: WindowHost,
     content: gpui::AnyView,
     on_closed: Option<OnWindowClosed>,
     _main_closed: gpui::Subscription,
@@ -24,7 +24,8 @@ pub(crate) struct PopOutView {
 
 impl Render for PopOutView {
     fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
-        let theme = self.host.theme(cx);
+        // The window follows its opener's theme.
+        let theme = AppTheme::current(cx);
         div()
             .id("extension_pop_out")
             .debug_selector(|| "extension_pop_out".to_string())
@@ -35,16 +36,27 @@ impl Render for PopOutView {
     }
 }
 
-/// Opens `content` in a window of its own for the extension host of window
-/// `main`.
+/// Opens `content` in a window of its own for an extension of window `main`.
 pub(in crate::view) fn open(
-    host: WindowHost,
     main: gpui::WindowId,
     title: SharedString,
     content: WindowContent,
     on_closed: OnWindowClosed,
     cx: &mut App,
 ) -> Result<PopOutWindow, HostError> {
+    let handle = open_window(main, title, content, on_closed, cx).ok_or(HostError::Unsupported)?;
+    Ok(PopOutWindow::new(Rc::new(HostedPopOut { handle })))
+}
+
+/// Opens `content` in a window of its own that follows window `main`'s zoom
+/// and theme and closes with it. `on_closed` runs once, however it closes.
+pub(in crate::view) fn open_window(
+    main: gpui::WindowId,
+    title: SharedString,
+    content: WindowContent,
+    on_closed: OnWindowClosed,
+    cx: &mut App,
+) -> Option<gpui::AnyWindowHandle> {
     let percent = crate::ui_scale::percent_for_window(cx, main);
     let bounds = Bounds::centered(
         None,
@@ -84,7 +96,6 @@ pub(in crate::view) fn open(
             let popped = window.window_handle();
             let content = content(window, cx);
             cx.new(|cx| PopOutView {
-                host,
                 content,
                 on_closed: Some(on_closed),
                 _main_closed: cx.on_window_closed(move |cx, closed| {
@@ -99,10 +110,8 @@ pub(in crate::view) fn open(
                 }),
             })
         })
-        .map_err(|_| HostError::Unsupported)?;
-    Ok(PopOutWindow::new(Rc::new(HostedPopOut {
-        handle: handle.into(),
-    })))
+        .ok()?;
+    Some(handle.into())
 }
 
 struct HostedPopOut {

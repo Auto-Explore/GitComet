@@ -1494,7 +1494,7 @@ impl WindowHostImpl for HostWindow {
         cx: &mut App,
     ) -> Result<gitcomet_extension_api::PopOutWindow, HostError> {
         self.live()?;
-        super::pop_out::open(self.host()?, self.window_id, title, content, on_closed, cx)
+        super::pop_out::open(self.window_id, title, content, on_closed, cx)
     }
 
     fn open_url(&self, url: &str, cx: &mut App) -> Result<(), HostError> {
