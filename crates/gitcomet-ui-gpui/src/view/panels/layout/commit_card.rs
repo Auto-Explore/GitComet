@@ -254,7 +254,8 @@ enum Companion {
     /// repository has a remote to pick one from.
     NoUpstream,
     /// It has none and the repository has no remote, or its remotes have
-    /// not loaded.
+    /// not loaded; or what it tracks is no remote branch the repository
+    /// lists, as a local branch or a bare URL is not.
     Nothing,
 }
 
@@ -347,9 +348,9 @@ enum RefRank {
 }
 
 /// The branches and tags on `commit`, grouped and ranked. Each local
-/// branch is followed by the upstream it tracks, wherever that points and
-/// however many branches share it, or by a "No upstream" chip when it has
-/// none. The checked-out branch's group comes first, then any remote's
+/// branch is followed by the remote branch it tracks, wherever that points
+/// and however many branches share it, or by a "No upstream" chip when it
+/// has none. The checked-out branch's group comes first, then any remote's
 /// default branch, so neither hides behind other local branches. A remote
 /// branch stands alone only when no local branch here tracks it.
 fn commit_ref_groups(repo: &RepoState, commit: &CommitId) -> Vec<RefGroup> {
@@ -361,11 +362,13 @@ fn commit_ref_groups(repo: &RepoState, commit: &CommitId) -> Vec<RefGroup> {
         .into_iter()
         .flat_map(|branches| branches.iter())
         .filter(|branch| on_commit(&branch.target));
-    let remotes: Vec<&gitcomet_core::domain::RemoteBranch> = repo
-        .remote_branches
-        .ready()
-        .into_iter()
-        .flat_map(|branches| branches.iter())
+    let listed_remotes = || {
+        repo.remote_branches
+            .ready()
+            .into_iter()
+            .flat_map(|branches| branches.iter())
+    };
+    let remotes: Vec<&gitcomet_core::domain::RemoteBranch> = listed_remotes()
         .filter(|branch| on_commit(&branch.target))
         .collect();
     let is_default = |remote: &str, branch: &str| {
@@ -400,18 +403,23 @@ fn commit_ref_groups(repo: &RepoState, commit: &CommitId) -> Vec<RefGroup> {
         let companion = match &local.upstream {
             Some(upstream) => {
                 let target = BranchMenuTarget::remote(&upstream.remote, &upstream.branch);
-                let here = remotes.iter().position(|remote| {
+                let is_upstream = |remote: &&gitcomet_core::domain::RemoteBranch| {
                     remote.remote == upstream.remote && remote.name == upstream.branch
-                });
-                match here {
+                };
+                match remotes.iter().position(is_upstream) {
                     Some(ix) => {
                         tracked[ix] = true;
                         Companion::Upstream(target)
                     }
-                    None => Companion::Elsewhere {
-                        target,
-                        divergence: local.divergence,
-                    },
+                    None if listed_remotes().any(|remote| is_upstream(&remote)) => {
+                        Companion::Elsewhere {
+                            target,
+                            divergence: local.divergence,
+                        }
+                    }
+                    // A local branch (remote `.`) or a bare URL: the badge's
+                    // menu acts on a remote branch, and this is none.
+                    None => Companion::Nothing,
                 }
             }
             None if has_remote => Companion::NoUpstream,

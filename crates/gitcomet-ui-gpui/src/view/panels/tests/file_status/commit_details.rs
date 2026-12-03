@@ -2828,12 +2828,18 @@ fn commit_card_points_each_branch_at_its_upstream(cx: &mut gpui::TestAppContext)
                     .find(|repo| repo.id == repo_id)
                     .expect("fixture repo");
                 repo.branches = Loadable::Ready(Arc::new(branches));
-                repo.remote_branches =
-                    Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
+                repo.remote_branches = Loadable::Ready(Arc::new(vec![
+                    gitcomet_core::domain::RemoteBranch {
+                        remote: "origin".into(),
+                        name: "ahead".into(),
+                        target: gitcomet_core::domain::CommitId("e".repeat(40).into()),
+                    },
+                    gitcomet_core::domain::RemoteBranch {
                         remote: "origin".into(),
                         name: "dev".into(),
                         target: target.clone(),
-                    }]));
+                    },
+                ]));
                 repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
                     name: "origin".into(),
                     url: None,

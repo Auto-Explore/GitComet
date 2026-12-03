@@ -353,6 +353,33 @@ fn branches_sharing_an_upstream_each_show_it() {
     );
 }
 
+/// A branch may track another local branch (`branch.<name>.remote = .`) or
+/// a bare URL. Neither is a remote branch the repository lists, so it gets
+/// no upstream badge: that badge's menu acts on a remote branch, and
+/// "Delete remote branch" on `./main` would delete the local `main`.
+#[test]
+fn an_upstream_that_is_no_listed_remote_branch_gets_no_badge() {
+    let tracking = |name: &str, remote: &str| {
+        let mut branch = local(name, Some("main"), ON);
+        branch.upstream.as_mut().expect("upstream").remote = remote.into();
+        branch
+    };
+    let repo = repo(
+        "main",
+        vec![
+            tracking("by-url", "https://example.com/repo.git"),
+            local("main", Some("main"), ON),
+            tracking("on-local", "."),
+        ],
+        vec![remote("main", ON)],
+        None,
+    );
+    assert_eq!(
+        commit_ref_groups(&repo, &CommitId(ON.into())),
+        vec![paired("main", "main"), alone("by-url"), alone("on-local")]
+    );
+}
+
 /// Groups show whole and in order: the first that does not fit hides with
 /// everything after it, and "+N" counts the refs they name on this commit,
 /// which a "No upstream" chip and an upstream elsewhere are not.
