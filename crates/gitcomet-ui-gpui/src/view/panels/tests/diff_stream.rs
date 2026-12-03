@@ -523,3 +523,37 @@ fn edit_is_on_each_files_heading_and_blame_reaches_every_live_file(cx: &mut gpui
         "every live file shows blame: {annotated:?}"
     );
 }
+
+#[gpui::test]
+fn pressing_in_a_file_below_the_top_selects_that_file(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+    let (_, tops) = stream_scroll(cx, &view);
+    let stream = cx.debug_bounds("diff_stream").expect("the stream");
+
+    // Inside the second file, with the first still at the top: the bottom
+    // bar's Stage must act on the file being worked in.
+    let inside_second = gpui::point(
+        stream.left() + gpui::px(200.0),
+        stream.top() + (tops[1] + tops[2]) / 2.0,
+    );
+    cx.simulate_mouse_down(
+        inside_second,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    cx.simulate_mouse_up(
+        inside_second,
+        gpui::MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    wait_until(cx, "the pressed file is selected", |cx| {
+        selected_path(cx, &view).as_deref() == Some(Path::new("file_01.rs"))
+    });
+    assert_eq!(stream_scroll(cx, &view).0, gpui::px(0.0), "nothing scrolls");
+}

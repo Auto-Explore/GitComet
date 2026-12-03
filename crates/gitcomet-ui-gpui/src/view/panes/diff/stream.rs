@@ -64,7 +64,7 @@ pub(crate) struct DiffStreamView {
     /// A revealed file may sit below the top at the list's end; the
     /// selection stays on it until the user scrolls.
     selection_held: bool,
-    /// The top file last reported to the store.
+    /// The viewed file last reported to the store.
     reported: Option<DiffTarget>,
     /// The file last pressed or stepped in: where change steps start while
     /// it is on screen.
@@ -346,7 +346,8 @@ impl DiffStreamView {
     }
 
     /// A scroll the stream did not make (wheel, scrollbar, a section's
-    /// request) moves the anchor and frees the selection to follow the top.
+    /// request) moves the anchor and frees the selection to follow the
+    /// viewed file.
     fn note_outside_scroll(&mut self) {
         let current = -self.scroll.0.borrow().base_handle.offset().y;
         if current == self.placed {
@@ -372,6 +373,8 @@ impl DiffStreamView {
             && let Some(key) = self.reveal.take()
             && self.sections.iter().any(|section| section.entry.key == key)
         {
+            // The requested file is the one being worked in now.
+            self.active = Some(key.clone());
             self.anchor = Some((key, px(0.0)));
             self.selection_held = true;
         }
@@ -415,10 +418,10 @@ impl DiffStreamView {
         );
     }
 
-    /// Tells the store which file is at the top, so the file list, the
-    /// header and the bottom bar follow the scroll.
-    fn report_top(&mut self, top: usize, cx: &mut App) {
-        let Some(section) = self.sections.get(top) else {
+    /// Tells the store which file is being viewed, so the file list, the
+    /// header and the bottom bar's Stage act on it.
+    fn report_viewed(&mut self, viewed: usize, cx: &mut App) {
+        let Some(section) = self.sections.get(viewed) else {
             return;
         };
         let target = &section.entry.target;
@@ -443,9 +446,10 @@ impl DiffStreamView {
         });
     }
 
-    /// Where change steps start: the active file while any of it shows,
-    /// else the file at the top.
-    fn step_origin(&self) -> usize {
+    /// The file being viewed: the active one while any of it shows, else
+    /// the file at the top. Change steps start in it and the selection
+    /// follows it.
+    fn viewed_section(&self) -> usize {
         let handle = self.scroll.0.borrow().base_handle.clone();
         let bottom = self.placed + handle.bounds().size.height;
         self.active
@@ -466,7 +470,7 @@ impl DiffStreamView {
     /// Steps to the next or previous change, on into the neighbouring file
     /// past a file's last one.
     pub(in crate::view) fn step_change(&mut self, previous: bool, cx: &mut Context<Self>) -> bool {
-        let origin = self.step_origin();
+        let origin = self.viewed_section();
         let Some(section) = self.sections.get(origin) else {
             return false;
         };
@@ -841,7 +845,9 @@ fn section_header(
         .justify_between()
         .gap_2()
         .px_2()
-        .bg(crate::theme::content_header_bg(theme))
+        // The chrome band, so a pinned heading stands apart from the rows
+        // sliding under it; the pane's own header is the canvas in dark.
+        .bg(theme.colors.surface.chrome)
         .border_b_1()
         .border_color(theme.colors.stroke.default)
         .text_color(theme.colors.foreground.primary)
@@ -890,7 +896,7 @@ impl Render for DiffStreamView {
             // No size yet: place the requested file once the list has one.
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         } else {
-            self.report_top(first, cx);
+            self.report_viewed(self.viewed_section(), cx);
         }
         self.plan_loaded_sections(first..end.max(first), window, cx);
         self.land_step(cx);
@@ -966,11 +972,14 @@ impl Render for DiffStreamView {
                         .on_mouse_down(MouseButton::Left, {
                             let this = this.clone();
                             move |_, _, cx| {
-                                let _ = this.update(cx, |this, _| {
+                                let _ = this.update(cx, |this, cx| {
                                     this.active = this
                                         .sections
                                         .get(ix)
                                         .map(|section| section.entry.key.clone());
+                                    // The pressed file takes the selection.
+                                    this.selection_held = false;
+                                    cx.notify();
                                 });
                             }
                         })
