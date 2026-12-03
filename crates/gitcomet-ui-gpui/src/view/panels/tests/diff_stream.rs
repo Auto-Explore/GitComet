@@ -734,3 +734,76 @@ fn the_selected_files_heading_wears_the_file_lists_selected_fill(cx: &mut gpui::
             .is_some_and(|heading| heading.top() == stream.top() + tops[1])
     });
 }
+
+#[gpui::test]
+fn a_dragged_divider_and_the_tab_size_reach_every_live_file(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+    let live = cx.update(|_, app| renderers_of(&view, app));
+    assert!(live.len() > 1, "several files are live");
+
+    // One file's divider is dragged: the stream gives its ratio to the rest.
+    cx.update(|_, app| {
+        live[1].update(app, |pane, cx| {
+            pane.diff_split_ratio = 0.3;
+            cx.notify();
+        })
+    });
+    draw_and_drain_test_window(cx);
+    draw_and_drain_test_window(cx);
+    let ratios: Vec<f32> = cx.update(|_, app| {
+        renderers_of(&view, app)
+            .iter()
+            .map(|renderer| renderer.read(app).diff_split_ratio)
+            .collect()
+    });
+    assert!(
+        ratios.iter().all(|ratio| *ratio == 0.3),
+        "every live file splits where the dragged one does: {ratios:?}"
+    );
+
+    // Files that load later split there too, and do not reset the rest.
+    let (_, tops) = stream_scroll(cx, &view);
+    scroll_stream_to(cx, &view, tops[25]);
+    draw_and_drain_test_window(cx);
+    let ratios: Vec<f32> = cx.update(|_, app| {
+        renderers_of(&view, app)
+            .iter()
+            .map(|renderer| renderer.read(app).diff_split_ratio)
+            .collect()
+    });
+    assert!(
+        !ratios.is_empty() && ratios.iter().all(|ratio| *ratio == 0.3),
+        "a newly loaded file keeps the dragged ratio: {ratios:?}"
+    );
+
+    cx.update(|_, app| view.update(app, |this, cx| this.set_diff_tab_size(2, cx)));
+    draw_and_drain_test_window(cx);
+    let tabs: Vec<u8> = cx.update(|_, app| {
+        renderers_of(&view, app)
+            .iter()
+            .map(|renderer| renderer.read(app).default_tab_size)
+            .collect()
+    });
+    assert!(
+        !tabs.is_empty() && tabs.iter().all(|size| *size == 2),
+        "every live file takes the new tab size: {tabs:?}"
+    );
+}
+
+fn renderers_of(
+    view: &gpui::Entity<super::super::GitCometView>,
+    app: &gpui::App,
+) -> Vec<gpui::Entity<crate::view::panes::diff::DiffRenderer>> {
+    view.read(app)
+        .main_pane
+        .read(app)
+        .diff_stream
+        .read(app)
+        .loaded_renderers()
+}

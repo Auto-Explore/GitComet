@@ -350,6 +350,9 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn set_default_tab_size(&mut self, size: u8, cx: &mut gpui::Context<Self>) {
+        if self.default_tab_size == size {
+            return;
+        }
         self.default_tab_size = size;
         cx.notify();
     }

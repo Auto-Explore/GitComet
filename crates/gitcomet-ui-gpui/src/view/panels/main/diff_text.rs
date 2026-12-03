@@ -200,7 +200,7 @@ impl DiffRenderer {
                         .into_any_element()
                 }
                 // A stream section's two columns, at their full height like
-                // its inline rows. The split is the window's; no divider drag.
+                // its inline rows.
                 DiffViewMode::Split if self.is_stream_section() => {
                     let rows = self.diff_list_len();
                     self.note_diff_list_built(rows, window, cx);
@@ -252,14 +252,15 @@ impl DiffRenderer {
                         .bg(theme.colors.surface.canvas)
                         .font_family(editor_font_family.clone())
                         .child(left)
+                        // The stream gives a dragged ratio to its other files.
                         .child(
-                            div()
-                                .w(px(PANE_RESIZE_HANDLE_PX))
-                                .flex_none()
-                                .h(pitch * rows as f32)
-                                .flex()
-                                .justify_center()
-                                .child(div().w(px(1.0)).h_full().bg(theme.colors.stroke.default)),
+                            self.diff_split_resize_handle(
+                                "diff_split_resize_handle_body",
+                                ui_scale_percent,
+                                cx,
+                            )
+                            .flex_none()
+                            .h(pitch * rows as f32),
                         )
                         .child(right)
                         .into_any_element()
@@ -281,8 +282,6 @@ impl DiffRenderer {
                     } else {
                         horizontal_scrollbar_gutter
                     };
-                    let handle_w = px(PANE_RESIZE_HANDLE_PX);
-                    let (_, min_col_w) = diff_split_drag_params(columns.split);
                     let left = uniform_list(
                         "diff_split_left",
                         count,
@@ -336,94 +335,6 @@ impl DiffRenderer {
                     let split_annotate_handle = self
                         .annotation_active()
                         .then(|| self.annotate_resize_handle(ui_scale_percent, theme, cx));
-
-                    let split_dragging = self.diff_split_resize.is_some();
-                    let resize_handle = |id: &'static str| {
-                        div()
-                            .id(id)
-                            .group(id)
-                            .w(handle_w)
-                            .h_full()
-                            .cursor(CursorStyle::ResizeLeftRight)
-                            .child(components::resize_grip(
-                                theme,
-                                ui_scale_percent,
-                                id,
-                                components::ResizeGripAxis::Vertical,
-                                split_dragging,
-                                Some(theme.colors.stroke.default),
-                            ))
-                            .on_resize_drag(DiffSplitResizeHandle::Divider)
-                            .on_mouse_down(
-                                MouseButton::Left,
-                                cx.listener(move |this, e: &MouseDownEvent, _w, cx| {
-                                    cx.stop_propagation();
-                                    crate::press_gesture::claim_press(cx);
-                                    crate::text_selection_owner::preserve(cx);
-                                    this.diff_split_resize = Some(DiffSplitResizeState {
-                                        handle: DiffSplitResizeHandle::Divider,
-                                        start_x: e.position.x,
-                                        start_ratio: this.diff_split_ratio,
-                                    });
-                                    cx.notify();
-                                }),
-                            )
-                            .on_drag_move(cx.listener(
-                                move |this,
-                                      e: &gpui::DragMoveEvent<DiffSplitResizeHandle>,
-                                      _w,
-                                      cx| {
-                                    let Some(state) = this.diff_split_resize else {
-                                        return;
-                                    };
-                                    if state.handle != *e.drag(cx) {
-                                        return;
-                                    }
-
-                                    // The width the layout divides.
-                                    let available =
-                                        (this.diff_columns().split - handle_w).max(px(0.0));
-                                    let dx = e.event.position.x - state.start_x;
-                                    match next_diff_split_drag_ratio(
-                                        available,
-                                        min_col_w,
-                                        state.start_ratio,
-                                        dx,
-                                    ) {
-                                        None => {
-                                            if (this.diff_split_ratio - 0.5).abs() > f32::EPSILON {
-                                                this.diff_split_ratio = 0.5;
-                                                cx.notify();
-                                            }
-                                        }
-                                        Some(next_ratio) => {
-                                            if (this.diff_split_ratio - next_ratio).abs()
-                                                > f32::EPSILON
-                                            {
-                                                this.diff_split_ratio = next_ratio;
-                                                cx.notify();
-                                            }
-                                        }
-                                    }
-                                },
-                            ))
-                            .on_mouse_up(
-                                MouseButton::Left,
-                                cx.listener(|this, _e, _w, cx| {
-                                    if this.diff_split_resize.take().is_some() {
-                                        cx.notify();
-                                    }
-                                }),
-                            )
-                            .on_mouse_up_out(
-                                MouseButton::Left,
-                                cx.listener(|this, _e, _w, cx| {
-                                    if this.diff_split_resize.take().is_some() {
-                                        cx.notify();
-                                    }
-                                }),
-                            )
-                    };
 
                     div()
                         .id("diff_split_scroll_container")
@@ -485,7 +396,11 @@ impl DiffRenderer {
                                                     d.child(handle)
                                                 }),
                                         )
-                                        .child(resize_handle("diff_split_resize_handle_body"))
+                                        .child(self.diff_split_resize_handle(
+                                            "diff_split_resize_handle_body",
+                                            ui_scale_percent,
+                                            cx,
+                                        ))
                                         .child(
                                             div()
                                                 .relative()
@@ -538,5 +453,93 @@ impl DiffRenderer {
                 }
             }
         }
+    }
+
+    /// The divider between the split columns: a drag sets this renderer's
+    /// split ratio, back to the middle when the pane is too narrow to split
+    /// elsewhere.
+    fn diff_split_resize_handle(
+        &self,
+        id: &'static str,
+        ui_scale_percent: u32,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let theme = self.theme;
+        let handle_w = px(PANE_RESIZE_HANDLE_PX);
+        let (_, min_col_w) = diff_split_drag_params(self.diff_columns().split);
+        let split_dragging = self.diff_split_resize.is_some();
+        div()
+            .id(id)
+            .group(id)
+            .w(handle_w)
+            .h_full()
+            .cursor(CursorStyle::ResizeLeftRight)
+            .child(components::resize_grip(
+                theme,
+                ui_scale_percent,
+                id,
+                components::ResizeGripAxis::Vertical,
+                split_dragging,
+                Some(theme.colors.stroke.default),
+            ))
+            .on_resize_drag(DiffSplitResizeHandle::Divider)
+            .on_mouse_down(
+                MouseButton::Left,
+                cx.listener(move |this, e: &MouseDownEvent, _w, cx| {
+                    cx.stop_propagation();
+                    crate::press_gesture::claim_press(cx);
+                    crate::text_selection_owner::preserve(cx);
+                    this.diff_split_resize = Some(DiffSplitResizeState {
+                        handle: DiffSplitResizeHandle::Divider,
+                        start_x: e.position.x,
+                        start_ratio: this.diff_split_ratio,
+                    });
+                    cx.notify();
+                }),
+            )
+            .on_drag_move(cx.listener(
+                move |this, e: &gpui::DragMoveEvent<DiffSplitResizeHandle>, _w, cx| {
+                    let Some(state) = this.diff_split_resize else {
+                        return;
+                    };
+                    if state.handle != *e.drag(cx) {
+                        return;
+                    }
+
+                    // The width the layout divides.
+                    let available = (this.diff_columns().split - handle_w).max(px(0.0));
+                    let dx = e.event.position.x - state.start_x;
+                    match next_diff_split_drag_ratio(available, min_col_w, state.start_ratio, dx) {
+                        None => {
+                            if (this.diff_split_ratio - 0.5).abs() > f32::EPSILON {
+                                this.diff_split_ratio = 0.5;
+                                cx.notify();
+                            }
+                        }
+                        Some(next_ratio) => {
+                            if (this.diff_split_ratio - next_ratio).abs() > f32::EPSILON {
+                                this.diff_split_ratio = next_ratio;
+                                cx.notify();
+                            }
+                        }
+                    }
+                },
+            ))
+            .on_mouse_up(
+                MouseButton::Left,
+                cx.listener(|this, _e, _w, cx| {
+                    if this.diff_split_resize.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
+            .on_mouse_up_out(
+                MouseButton::Left,
+                cx.listener(|this, _e, _w, cx| {
+                    if this.diff_split_resize.take().is_some() {
+                        cx.notify();
+                    }
+                }),
+            )
     }
 }

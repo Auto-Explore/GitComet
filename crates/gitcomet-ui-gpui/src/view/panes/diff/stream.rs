@@ -71,6 +71,9 @@ pub(crate) struct DiffStreamView {
     selection_held: bool,
     /// The viewed file last reported to the store.
     reported: Option<DiffTarget>,
+    /// The split columns' ratio, one for every file: a drag in any file
+    /// moves them all.
+    split_ratio: f32,
     /// The layout, content mode and wrap the sections' rows were counted
     /// under; a change makes them estimates again.
     measured_under: Option<(DiffViewMode, DiffContentMode, bool)>,
@@ -109,6 +112,7 @@ impl DiffStreamView {
             placed: px(0.0),
             selection_held: false,
             reported: None,
+            split_ratio: 0.5,
             measured_under: None,
             active: None,
             focus_step: None,
@@ -203,6 +207,8 @@ impl DiffStreamView {
         pane.set_diff_show_line_numbers(preferences.show_line_numbers, cx);
         pane.set_diff_engine_default(preferences.engine, cx);
         pane.set_annotate_enabled(preferences.annotate_enabled, cx);
+        pane.set_diff_whitespace_mode(preferences.whitespace_mode, cx);
+        pane.set_default_tab_size(preferences.tab_size, cx);
     }
 
     fn binding(&self, view: DiffViewId) -> Option<DiffBinding> {
@@ -573,26 +579,35 @@ impl DiffStreamView {
         }
     }
 
-    /// Keeps every live file as wide as the list: a file made before the
-    /// first layout guessed, and a resize moves the split's columns.
+    /// Keeps every live file as wide as the list, and at one split ratio: a
+    /// file made before the first layout guessed its width, and a resize or
+    /// a divider drag moves the split's columns.
     fn sync_section_width(&mut self, window: &mut Window, cx: &mut Context<Self>) {
         let width = self.scroll.0.borrow().base_handle.bounds().size.width;
         if width <= px(0.0) {
             cx.on_next_frame(window, |_, _, cx| cx.notify());
             return;
         }
-        for renderer in self
-            .sections
-            .iter()
-            .filter_map(|section| section.renderer.as_ref())
-        {
+        let live = || {
+            self.sections
+                .iter()
+                .filter_map(|section| section.renderer.as_ref())
+        };
+        // A file whose divider was dragged sets the ratio for the rest.
+        let ratio = live()
+            .map(|renderer| renderer.read(cx).diff_split_ratio)
+            .find(|ratio| *ratio != self.split_ratio)
+            .unwrap_or(self.split_ratio);
+        for renderer in live() {
             renderer.update(cx, |pane, cx| {
-                if pane.hosted_content_width != Some(width) {
+                if pane.hosted_content_width != Some(width) || pane.diff_split_ratio != ratio {
                     pane.hosted_content_width = Some(width);
+                    pane.diff_split_ratio = ratio;
                     cx.notify();
                 }
             });
         }
+        self.split_ratio = ratio;
     }
 
     /// Focuses the file a step outlined a change in: a file draws its
@@ -687,6 +702,8 @@ impl DiffStreamView {
         } else {
             window.viewport_size().width
         };
+        // A new file splits where the others do; only a drag differs.
+        let split_ratio = self.split_ratio;
         Some(cx.new(|cx| {
             let mut pane = DiffRenderer::new(input, &preferences, services, init, window, cx);
             pane.set_hosted_decor(
@@ -701,6 +718,7 @@ impl DiffStreamView {
             }
             Self::apply_display(&mut pane, &preferences.diff, cx);
             pane.hosted_content_width = Some(width);
+            pane.diff_split_ratio = split_ratio;
             pane.ensure_file_diff_cache(cx);
             pane
         }))
