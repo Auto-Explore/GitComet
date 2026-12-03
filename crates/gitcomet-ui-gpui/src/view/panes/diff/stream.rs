@@ -871,6 +871,8 @@ struct PinnedHeading {
     scale: ui_scale::UiScale,
     tops: Rc<[Pixels]>,
     headings: Rc<[(SharedString, Option<EditFile>)]>,
+    /// The selected file's section, whose heading wears the selected fill.
+    selected: Option<usize>,
     height: Pixels,
 }
 
@@ -908,6 +910,7 @@ impl VariableHeightListDecoration for PinnedHeading {
                 format!("diff_stream_pinned_edit_{first}").into(),
                 path.clone(),
                 edit.clone(),
+                self.selected == Some(first),
                 self.height,
             ))
             .into_any_element()
@@ -922,8 +925,17 @@ fn section_header(
     edit_id: SharedString,
     path: SharedString,
     edit: Option<EditFile>,
+    selected: bool,
     height: Pixels,
 ) -> impl IntoElement {
+    // The chrome band, so a pinned heading stands apart from the rows
+    // sliding under it; the selected file's wears the file list's
+    // selected-row fill.
+    let background = if selected {
+        crate::view::rows::selected_file_row_bg(theme, theme.colors.surface.canvas)
+    } else {
+        theme.colors.surface.chrome
+    };
     div()
         .h(height)
         .w_full()
@@ -932,9 +944,10 @@ fn section_header(
         .justify_between()
         .gap_2()
         .px_2()
-        // The chrome band, so a pinned heading stands apart from the rows
-        // sliding under it; the pane's own header is the canvas in dark.
-        .bg(theme.colors.surface.chrome)
+        .bg(background)
+        .when(selected, |heading| {
+            heading.debug_selector(|| "diff_stream_selected_heading".to_string())
+        })
         .border_b_1()
         .border_color(theme.colors.stroke.default)
         .text_color(theme.colors.foreground.primary)
@@ -1029,6 +1042,13 @@ impl Render for DiffStreamView {
             })
             .collect();
         let theme = self.theme;
+        // The heading of the file the pane's bar and keys act on.
+        let selected = self.selected_repo().and_then(|repo| {
+            let target = repo.diff_state.diff_target.as_ref()?;
+            self.sections
+                .iter()
+                .position(|section| section.entry.target == *target)
+        });
         let this = cx.entity().downgrade();
         let pinned = PinnedHeading {
             theme,
@@ -1038,6 +1058,7 @@ impl Render for DiffStreamView {
                 .iter()
                 .map(|row| (row.path.clone(), row.edit.clone()))
                 .collect(),
+            selected,
             height: header,
         };
         let list = variable_height_list("diff_stream", tops, &self.scroll, move |range, _, _| {
@@ -1077,6 +1098,7 @@ impl Render for DiffStreamView {
                             format!("diff_stream_edit_{ix}").into(),
                             path.clone(),
                             edit.clone(),
+                            selected == Some(ix),
                             header,
                         ))
                         .child(match renderer {

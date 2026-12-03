@@ -1277,6 +1277,102 @@ impl DiffRenderer {
             .gitcomet_tooltip_keyed(theme, tooltip, shortcuts)
     }
 
+    /// The header's Diff mode menu: Full or Collapsed, and the stream's toggle.
+    fn diff_content_mode_menu(
+        &self,
+        theme: AppTheme,
+        ui_scale_percent: u32,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::AnyElement {
+        let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
+        let diff_mode_invoker: SharedString = "diff_content_mode_header".into();
+        let diff_mode_active = self
+            .active_context_menu_invoker
+            .as_ref()
+            .is_some_and(|id| id == &diff_mode_invoker);
+        div()
+            .id("diff_content_mode_header")
+            .debug_selector(|| "diff_content_mode_header".to_string())
+            .flex()
+            .items_center()
+            .gap_1()
+            .px_1()
+            .h(components::control_height(
+                ui_scale::UiScale::from_percent(ui_scale_percent).with_appearance(theme.metrics),
+            ))
+            .rounded(px(theme.radii.row))
+            .tab_index(0)
+            .control_interaction(
+                InteractionStyle::header(theme),
+                InteractionState::default().open(diff_mode_active),
+            )
+            .child(
+                div()
+                    .min_w(px(0.0))
+                    .line_clamp(1)
+                    .whitespace_nowrap()
+                    .text_size(theme.ui_text(14.0))
+                    .child(self.diff_content_mode.label()),
+            )
+            .child(svg_icon(
+                "icons/chevron_down.svg",
+                theme.colors.foreground.secondary,
+                scaled_px(12.0),
+            ))
+            .gitcomet_tooltip(theme, "Diff content".into())
+            .on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(move |this, e: &ClickEvent, window, cx| {
+                    this.open_popover_at(
+                        PopoverKind::DiffContentModeSettings.invoked_by(diff_mode_invoker.clone()),
+                        e.position(),
+                        window,
+                        cx,
+                    );
+                }),
+            )
+            .into_any_element()
+    }
+
+    /// The header's Inline/Split toggle, which sets the window's layout.
+    fn diff_view_toggle(
+        &self,
+        theme: AppTheme,
+        scale: ui_scale::UiScale,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::AnyElement {
+        let alt = crate::kit::components::alt_shortcut;
+        components::SegmentedControl::new("diff_view_toggle")
+            .segment(
+                components::Segment::new("diff_inline", "Inline")
+                    .icon("icons/diff_inline.svg")
+                    .selected(self.diff_view == DiffViewMode::Inline)
+                    .tooltip("Inline diff view", vec![alt("I").into()]),
+            )
+            .segment(
+                components::Segment::new("diff_split", "Split")
+                    .icon("icons/diff_split.svg")
+                    .selected(self.diff_view == DiffViewMode::Split)
+                    .tooltip("Split diff view", vec![alt("S").into()]),
+            )
+            .render(theme, scale, cx, |this, index, window, cx| {
+                let mode = if index == 0 {
+                    DiffViewMode::Inline
+                } else {
+                    DiffViewMode::Split
+                };
+                this.set_diff_view_mode(mode, cx);
+                this.restore_diff_panel_focus_after_toolbar_action(window, cx);
+                if this.hosted_decor.is_none() {
+                    this.commands
+                        .defer(DiffCommand::Preference(DiffPreference::Layout(mode)), cx);
+                }
+                cx.notify();
+            })
+            .into_any_element()
+    }
+
     /// Whether the file on screen has text the editor can open.
     ///
     /// Pictures have none — but an SVG showing its Code *is* source, and editing
@@ -1852,58 +1948,7 @@ impl DiffRenderer {
             );
 
             if supports_diff_content_toggle {
-                let diff_mode_invoker: SharedString = "diff_content_mode_header".into();
-                let diff_mode_active = self
-                    .active_context_menu_invoker
-                    .as_ref()
-                    .is_some_and(|id| id == &diff_mode_invoker);
-                let diff_mode_label = self.diff_content_mode.label();
-
-                controls = controls.child(
-                    div()
-                        .id("diff_content_mode_header")
-                        .flex()
-                        .items_center()
-                        .gap_1()
-                        .px_1()
-                        .h(components::control_height(
-                            ui_scale::UiScale::from_percent(ui_scale_percent)
-                                .with_appearance(theme.metrics),
-                        ))
-                        .rounded(px(theme.radii.row))
-                        .tab_index(0)
-                        .control_interaction(
-                            InteractionStyle::header(theme),
-                            InteractionState::default().open(diff_mode_active),
-                        )
-                        .child(
-                            div()
-                                .min_w(px(0.0))
-                                .line_clamp(1)
-                                .whitespace_nowrap()
-                                .text_size(theme.ui_text(14.0))
-                                .child(diff_mode_label),
-                        )
-                        .child(svg_icon(
-                            "icons/chevron_down.svg",
-                            theme.colors.foreground.secondary,
-                            scaled_px(12.0),
-                        ))
-                        .gitcomet_tooltip(theme, "Diff content".into())
-                        .on_activate(
-                            false,
-                            controls::ControlActivation::Action,
-                            cx.listener(move |this, e: &ClickEvent, window, cx| {
-                                this.open_popover_at(
-                                    PopoverKind::DiffContentModeSettings
-                                        .invoked_by(diff_mode_invoker.clone()),
-                                    e.position(),
-                                    window,
-                                    cx,
-                                );
-                            }),
-                        ),
-                );
+                controls = controls.child(self.diff_content_mode_menu(theme, ui_scale_percent, cx));
             }
 
             if !is_image_diff_view && !is_diagram_preview_view {
@@ -1962,34 +2007,7 @@ impl DiffRenderer {
                         .child(next_hunk_btn),
                 );
 
-                let alt = crate::kit::components::alt_shortcut;
-                let view_toggle = components::SegmentedControl::new("diff_view_toggle")
-                    .segment(
-                        components::Segment::new("diff_inline", "Inline")
-                            .icon("icons/diff_inline.svg")
-                            .selected(self.diff_view == DiffViewMode::Inline)
-                            .tooltip("Inline diff view", vec![alt("I").into()]),
-                    )
-                    .segment(
-                        components::Segment::new("diff_split", "Split")
-                            .icon("icons/diff_split.svg")
-                            .selected(self.diff_view == DiffViewMode::Split)
-                            .tooltip("Split diff view", vec![alt("S").into()]),
-                    )
-                    .render(theme, scale, cx, |this, index, window, cx| {
-                        let mode = if index == 0 {
-                            DiffViewMode::Inline
-                        } else {
-                            DiffViewMode::Split
-                        };
-                        this.set_diff_view_mode(mode, cx);
-                        this.restore_diff_panel_focus_after_toolbar_action(window, cx);
-                        if this.hosted_decor.is_none() {
-                            this.commands
-                                .defer(DiffCommand::Preference(DiffPreference::Layout(mode)), cx);
-                        }
-                        cx.notify();
-                    });
+                let view_toggle = self.diff_view_toggle(theme, scale, cx);
 
                 controls = controls
                     .when(!surface.markdown_preview, |d| {
@@ -2019,6 +2037,20 @@ impl DiffRenderer {
             // for a file the preview declines: an editable buffer must never sit
             // under Inline/Split and hunk arrows that navigate a diff which is
             // not on screen.
+            //
+            // An added or removed file, out of the editor, is a diff too: it
+            // keeps the mode menu, where the stream's toggle lives, and
+            // Inline/Split, which set the window's layout while the file
+            // itself stays one canvas.
+            let one_sided_diff = is_file_preview
+                && !is_file_editor
+                && self.hosted_decor.is_none()
+                && !self
+                    .active_repo()
+                    .is_some_and(|repo| self.bound_diff_state(repo).content_preview);
+            if one_sided_diff {
+                controls = controls.child(self.diff_content_mode_menu(theme, ui_scale_percent, cx));
+            }
             controls =
                 controls.when(!surface.markdown_preview, |d| {
                     d.child(self.file_edit_toggle_button(
@@ -2029,6 +2061,11 @@ impl DiffRenderer {
                     ))
                     .child(self.diff_annotate_toggle_button(theme, annotate_selected_bg, cx))
                 });
+            if one_sided_diff {
+                let scale = ui_scale::UiScale::from_percent(ui_scale_percent)
+                    .with_appearance(theme.metrics);
+                controls = controls.child(self.diff_view_toggle(theme, scale, cx));
+            }
         }
 
         if !is_conflict_resolver && let Some(preview_kind) = rendered_view_toggle_kind {

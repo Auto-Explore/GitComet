@@ -145,8 +145,10 @@ fn assert_single_canvas(
         assert_eq!(pane.diff_view, DiffViewMode::Split);
         assert_eq!(pane.diff_surface().body, DiffBody::FilePreview);
     });
-    assert!(cx.debug_bounds("diff_view_toggle").is_none());
-    assert!(cx.debug_bounds("diff_inline").is_none());
+    // The layout toggle is offered, for the window's other files; this one
+    // stays a single canvas whichever side it is on.
+    assert!(cx.debug_bounds("diff_view_toggle").is_some());
+    assert!(cx.debug_bounds("diff_inline").is_some());
 }
 
 fn set_split(

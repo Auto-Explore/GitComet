@@ -703,3 +703,34 @@ fn a_file_keeps_its_height_after_it_unloads(cx: &mut gpui::TestAppContext) {
         "an unloaded file stays as tall as it was drawn"
     );
 }
+
+#[gpui::test]
+fn the_selected_files_heading_wears_the_file_lists_selected_fill(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+    let stream = cx.debug_bounds("diff_stream").expect("the stream");
+    let (_, tops) = stream_scroll(cx, &view);
+
+    let first = cx
+        .debug_bounds("diff_stream_selected_heading")
+        .expect("the selected file's heading is marked");
+    assert_eq!(first.top(), stream.top(), "file_00 is selected and first");
+
+    // The selection moves to the file pressed; so does the marked heading.
+    let inside_second = gpui::point(
+        stream.left() + gpui::px(200.0),
+        stream.top() + (tops[1] + tops[2]) / 2.0,
+    );
+    cx.simulate_click(inside_second, gpui::Modifiers::default());
+    wait_until(cx, "the second file's heading is the selected one", |cx| {
+        sync_store_snapshot(cx, &view);
+        let (_, tops) = stream_scroll(cx, &view);
+        cx.debug_bounds("diff_stream_selected_heading")
+            .is_some_and(|heading| heading.top() == stream.top() + tops[1])
+    });
+}
