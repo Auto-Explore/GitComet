@@ -27,10 +27,12 @@ pub(in crate::view) fn defer(
 }
 
 impl GitCometView {
-    fn mounted_main_focus(&self, cx: &App) -> Option<FocusHandle> {
+    /// The main slot's focus stops in order: History before the diff in
+    /// the split, else the one pane shown.
+    fn mounted_main_focus(&self, cx: &App) -> Vec<FocusHandle> {
         match self.main_slot() {
-            MainSlot::Document => return Some(self.repository_view_focus.clone()),
-            MainSlot::Overlay(_) => return Some(self.canvas_overlay_focus.clone()),
+            MainSlot::Document => return vec![self.repository_view_focus.clone()],
+            MainSlot::Overlay(_) => return vec![self.canvas_overlay_focus.clone()],
             // An unbuilt view falls back to History's panes.
             MainSlot::View(index)
                 if self
@@ -39,22 +41,23 @@ impl GitCometView {
                     .zip(self.active_repo())
                     .is_some_and(|(router, repo)| router.built(repo, index).is_some()) =>
             {
-                return Some(self.repository_view_focus.clone());
+                return vec![self.repository_view_focus.clone()];
             }
             MainSlot::View(_) | MainSlot::History => {}
         }
         let main = self.main_pane.read(cx);
+        let history = || {
+            main.history_view
+                .read(cx)
+                .history_panel_focus_handle
+                .clone()
+        };
+        let diff = || self.diff_renderer.read(cx).diff_panel_focus_handle.clone();
         match main.active_content(cx) {
-            MainPaneContent::History => Some(
-                main.history_view
-                    .read(cx)
-                    .history_panel_focus_handle
-                    .clone(),
-            ),
-            MainPaneContent::Diff | MainPaneContent::HistoryAboveDiff => {
-                Some(self.diff_renderer.read(cx).diff_panel_focus_handle.clone())
-            }
-            MainPaneContent::InteractiveRebase => None,
+            MainPaneContent::History => vec![history()],
+            MainPaneContent::Diff => vec![diff()],
+            MainPaneContent::HistoryAboveDiff => vec![history(), diff()],
+            MainPaneContent::InteractiveRebase => Vec::new(),
         }
     }
 
@@ -71,12 +74,15 @@ impl GitCometView {
     }
 
     fn focus_review_graph(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        self.diff_renderer.update(cx, |pane, cx| {
-            if let Some(repo_id) = pane.active_repo_id() {
-                pane.remember_review_position();
-                pane.clear_diff_selection_or_exit(repo_id, cx);
-            }
-        });
+        // The split shows History beside the diff, so the diff stays open.
+        if self.main_pane.read(cx).active_content(cx) != MainPaneContent::HistoryAboveDiff {
+            self.diff_renderer.update(cx, |pane, cx| {
+                if let Some(repo_id) = pane.active_repo_id() {
+                    pane.remember_review_position();
+                    pane.clear_diff_selection_or_exit(repo_id, cx);
+                }
+            });
+        }
         let history = &self.main_pane.read(cx).history_view;
         let focus = history.read(cx).history_panel_focus_handle.clone();
         window.focus(&focus, cx);
@@ -111,8 +117,8 @@ impl GitCometView {
                     self.set_details_collapsed(false, cx);
                 } else if !from_graph {
                     self.focus_review_graph(window, cx);
-                } else if let Some(focus) = self.mounted_main_focus(cx) {
-                    window.focus(&focus, cx);
+                } else if let Some(focus) = self.mounted_main_focus(cx).first() {
+                    window.focus(focus, cx);
                 }
             }
             ReviewNavigation::Diff => {
@@ -131,7 +137,9 @@ impl GitCometView {
                     cx.notify();
                     pane.visible_review_focus_handles().into_iter().next()
                 });
-                if let Some(focus) = focus.or_else(|| self.mounted_main_focus(cx)) {
+                if let Some(focus) =
+                    focus.or_else(|| self.mounted_main_focus(cx).into_iter().next())
+                {
                     window.focus(&focus, cx);
                 }
             }
@@ -141,7 +149,7 @@ impl GitCometView {
                 if !self.sidebar_collapsed {
                     handles.push(self.sidebar_pane.read(cx).sidebar_focus.clone());
                 }
-                let fallback = if main.is_some() { handles.len() } else { 0 };
+                let fallback = if main.is_empty() { 0 } else { handles.len() };
                 handles.extend(main);
                 if !self.details_collapsed && self.active_details_view().is_none() {
                     handles.extend(self.details_pane.read(cx).visible_review_focus_handles());

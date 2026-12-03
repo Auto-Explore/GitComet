@@ -66,6 +66,7 @@ impl MainPaneView {
                     gitcomet_state::model::GitLogTagFetchMode::OnRepositoryActivation
                 ),
                 root_view.clone(),
+                diff_renderer.downgrade(),
                 tooltip_host,
                 window.viewport_size(),
                 window,
@@ -183,12 +184,11 @@ impl MainPaneView {
     }
 
     pub(in crate::view) fn active_content(&self, cx: &App) -> MainPaneContent {
-        if self.diff_renderer.read(cx).rendered_diff_target().is_some() {
-            if self.history_above_diff(cx) && self.view_mode == GitCometViewMode::Normal {
-                MainPaneContent::HistoryAboveDiff
-            } else {
-                MainPaneContent::Diff
-            }
+        let diff = self.diff_renderer.read(cx);
+        if diff.shown_below_history() {
+            MainPaneContent::HistoryAboveDiff
+        } else if diff.rendered_diff_target().is_some() {
+            MainPaneContent::Diff
         } else if self.active_repo().is_some_and(|repo| {
             repo.interactive_rebase_setup.is_some() || repo.interactive_cherry_pick_setup.is_some()
         }) {
@@ -217,15 +217,26 @@ impl MainPaneView {
         cx.notify();
     }
 
-    pub(in crate::view) fn history_is_active_surface(&self, cx: &App) -> bool {
-        self.active_repo().is_some() && self.active_content(cx) == MainPaneContent::History
+    /// Search and F2/F3 go to History when it fills the pane, or when it
+    /// holds focus in the split.
+    pub(in crate::view) fn history_takes_search(&self, window: &Window, cx: &App) -> bool {
+        self.active_repo().is_some()
+            && match self.active_content(cx) {
+                MainPaneContent::History => true,
+                MainPaneContent::HistoryAboveDiff => self
+                    .history_view
+                    .read(cx)
+                    .history_panel_focus_handle
+                    .contains_focused(window, cx),
+                MainPaneContent::Diff | MainPaneContent::InteractiveRebase => false,
+            }
     }
     pub(in crate::view) fn open_search_for_active_view(
         &mut self,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if self.history_is_active_surface(cx) {
+        if self.history_takes_search(window, cx) {
             self.history_view
                 .update(cx, |history, cx| history.open_history_find(window, cx));
             return true;
@@ -236,9 +247,10 @@ impl MainPaneView {
     pub(in crate::view) fn navigate_search_match(
         &mut self,
         forward: bool,
+        window: &Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if self.history_is_active_surface(cx) {
+        if self.history_takes_search(window, cx) {
             return self.history_view.update(cx, |history, cx| {
                 history.history_find_is_open() && history.history_find_step(forward, cx)
             });
@@ -393,9 +405,11 @@ impl MainPaneView {
             return;
         }
 
-        self.diff_renderer.update(cx, |pane, cx| {
-            pane.clear_diff_selection_or_exit(repo_id, cx)
-        });
+        if self.active_content(cx) != MainPaneContent::HistoryAboveDiff {
+            self.diff_renderer.update(cx, |pane, cx| {
+                pane.clear_diff_selection_or_exit(repo_id, cx)
+            });
+        }
         self.select_and_walk_to_commit(repo_id, commit_id, fallback_scope, tag, cx);
     }
 

@@ -815,3 +815,187 @@ fn the_split_keeps_history_above_the_open_diff(cx: &mut gpui::TestAppContext) {
         "toggled off again"
     );
 }
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum MainStop {
+    History,
+    Diff,
+    Other,
+}
+
+impl NavigationFixture {
+    fn open_split_on(&self, cx: &mut gpui::VisualTestContext, index: usize) -> DiffTarget {
+        self.open_diff_of(cx, index);
+        cx.update(|_, app| {
+            self.root
+                .update(app, |root, cx| root.toggle_history_above_diffs(cx));
+        });
+        sync_view_with_store(cx, &self.root);
+        assert_eq!(
+            self.content(cx),
+            crate::view::panes::main::MainPaneContent::HistoryAboveDiff
+        );
+        self.shown_diff().expect("the diff is open")
+    }
+
+    fn focus_stop(&self, cx: &mut gpui::VisualTestContext, stop: MainStop) {
+        cx.update(|window, app| {
+            let main = self.root.read(app).main_pane.read(app);
+            let focus = match stop {
+                MainStop::History => self.history.read(app).history_panel_focus_handle.clone(),
+                MainStop::Diff => main.diff_renderer.read(app).diff_panel_focus_handle.clone(),
+                MainStop::Other => unreachable!("no handle to focus"),
+            };
+            window.focus(&focus, app);
+        });
+        cx.run_until_parked();
+    }
+
+    fn focused_stop(&self, cx: &mut gpui::VisualTestContext) -> MainStop {
+        cx.update(|window, app| {
+            let main = self.root.read(app).main_pane.read(app);
+            if self
+                .history
+                .read(app)
+                .history_panel_focus_handle
+                .contains_focused(window, app)
+            {
+                MainStop::History
+            } else if main
+                .diff_renderer
+                .read(app)
+                .diff_panel_focus_handle
+                .contains_focused(window, app)
+            {
+                MainStop::Diff
+            } else {
+                MainStop::Other
+            }
+        })
+    }
+
+    fn navigate(
+        &self,
+        cx: &mut gpui::VisualTestContext,
+        navigation: crate::view::review_navigation::ReviewNavigation,
+    ) {
+        cx.update(|window, app| {
+            self.root
+                .update(app, |root, cx| root.navigate_review(navigation, window, cx));
+        });
+        sync_view_with_store(cx, &self.root);
+    }
+}
+
+/// F6 stops at History and then the diff, and Shift-F6 walks back.
+#[gpui::test]
+fn f6_stops_at_history_then_the_diff_in_the_split(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    fixture.open_split_on(cx, 0);
+    fixture.focus_stop(cx, MainStop::History);
+
+    cx.simulate_keystrokes("f6");
+    cx.run_until_parked();
+    assert_eq!(fixture.focused_stop(cx), MainStop::Diff);
+    cx.simulate_keystrokes("shift-f6");
+    cx.run_until_parked();
+    assert_eq!(fixture.focused_stop(cx), MainStop::History);
+}
+
+/// Going back to the graph, as Escape from the file list does, focuses
+/// History and leaves the diff below it open.
+#[gpui::test]
+fn going_to_the_graph_keeps_the_diff_in_the_split(cx: &mut gpui::TestAppContext) {
+    use crate::view::review_navigation::ReviewNavigation;
+
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let opened = fixture.open_split_on(cx, 0);
+    fixture.focus_stop(cx, MainStop::Diff);
+    fixture.navigate(cx, ReviewNavigation::Graph);
+    assert_eq!(fixture.focused_stop(cx), MainStop::History);
+    assert_eq!(fixture.shown_diff(), Some(opened));
+}
+
+/// With no file to land on, the Files and Working copy moves fall back to
+/// the first main stop: History in the split.
+#[gpui::test]
+fn review_fallbacks_land_on_history_in_the_split(cx: &mut gpui::TestAppContext) {
+    use crate::view::review_navigation::ReviewNavigation;
+
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    fixture.open_split_on(cx, 0);
+    for navigation in [
+        ReviewNavigation::Files { from_graph: true },
+        ReviewNavigation::WorkingCopy,
+    ] {
+        fixture.focus_stop(cx, MainStop::Diff);
+        fixture.navigate(cx, navigation);
+        assert_eq!(fixture.focused_stop(cx), MainStop::History);
+    }
+}
+
+/// Revealing a commit selects it in History beside the diff, which stays.
+#[gpui::test]
+fn reveal_keeps_the_diff_in_the_split(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    fixture.open_split_on(cx, 0);
+    let commit = fixture.commits[3].id.clone();
+    cx.update(|_, app| {
+        let main = fixture.root.read(app).main_pane.clone();
+        main.update(app, |main, cx| {
+            main.reveal_history_commit(RepoId(1), commit, None, cx)
+        });
+    });
+    sync_view_with_store(cx, &fixture.root);
+    fixture.assert_commit(cx, 3);
+    assert!(fixture.shown_diff().is_some(), "the diff stays open");
+    assert_eq!(
+        fixture.content(cx),
+        crate::view::panes::main::MainPaneContent::HistoryAboveDiff
+    );
+}
+
+/// Selecting the uncommitted-changes row keeps the commit's diff below.
+#[gpui::test]
+fn the_working_tree_row_keeps_the_diff_in_the_split(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let opened = fixture.open_split_on(cx, 0);
+    cx.update(|_, app| {
+        fixture.history.update(app, |history, cx| {
+            history.select_working_tree_summary_row(RepoId(1), cx)
+        });
+    });
+    sync_view_with_store(cx, &fixture.root);
+    assert_eq!(fixture.shown_diff(), Some(opened));
+}
+
+/// Cmd-F opens the search of the stop holding focus: History's find in
+/// History, the diff's search in the diff.
+#[gpui::test]
+fn search_opens_in_the_split_stop_holding_focus(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    fixture.open_split_on(cx, 0);
+    let history_find = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| fixture.history.read(app).history_find_is_open())
+    };
+    let diff_search = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            fixture
+                .root
+                .read(app)
+                .diff_renderer
+                .read(app)
+                .diff_search_active
+        })
+    };
+
+    fixture.focus_stop(cx, MainStop::Diff);
+    cx.simulate_keystrokes("secondary-f");
+    cx.run_until_parked();
+    assert!(diff_search(cx) && !history_find(cx), "the diff's search");
+
+    fixture.focus_stop(cx, MainStop::History);
+    cx.simulate_keystrokes("secondary-f");
+    cx.run_until_parked();
+    assert!(history_find(cx), "History's find");
+}
