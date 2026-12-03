@@ -888,7 +888,6 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
             let Some((label, is_path)) = label else {
                 continue;
             };
-            let tone = crate::view::menu_presentation::context_menu_tone(label.as_ref(), None);
             let entry = entry.clone();
             menu = menu.child(
                 components::ContextMenuEntry::new(
@@ -901,7 +900,6 @@ pub(super) fn panel(this: &mut PopoverHost, cx: &mut gpui::Context<PopoverHost>)
                             .tooltip_mode(components::TruncatedTextTooltipMode::FullTextIfTruncated)
                     },
                 )
-                .tone(tone)
                 .tooltip_host(this.tooltip_host.clone())
                 .on_select(theme, ui_scale_percent, cx, move |this, _e, _w, cx| {
                     activate(this, entry.clone(), cx);

@@ -1,29 +1,142 @@
 use super::*;
+use crate::view::RepoId;
+
+const REPO: RepoId = RepoId(1);
+
+fn fetch() -> ContextMenuAction {
+    ContextMenuAction::FetchAll { repo_id: REPO }
+}
+
+fn hosted(label: &str) -> ContextMenuAction {
+    ContextMenuAction::Hosted(gitcomet_extension_api::HostedAction::new(
+        label.to_owned(),
+        |_| {},
+    ))
+}
 
 #[test]
-fn host_menu_presentation_preserves_assets_tones_and_empty_icon_slots() {
-    let path = "extensions/com.example.review/icons/review.svg";
-    assert_eq!(
-        entry_presentation("Remove review", Some(path.into()), false),
+fn a_host_entry_looks_the_same_whatever_its_label_says() {
+    // What a translation of "Delete", "Push" or "Discard" would do to an
+    // entry: nothing. Colour and icon come from the icon and the action.
+    let entries = [
+        (Some("icons/trash.svg"), fetch()),
+        (Some("icons/arrow_up.svg"), fetch()),
+        (Some("icons/arrow_down.svg"), fetch()),
+        (Some("icons/warning.svg"), fetch()),
+        (Some("icons/copy.svg"), fetch()),
+        (None, fetch()),
         (
-            ContextMenuIconSlot::Icon(path.into()),
-            ContextMenuTone::Danger
+            Some("icons/warning.svg"),
+            ContextMenuAction::OpenPopover {
+                kind: PopoverKind::ForcePushConfirm { repo_id: REPO },
+            },
         ),
-    );
-    assert_eq!(
-        entry_presentation("Push review", None, false),
-        (ContextMenuIconSlot::None, ContextMenuTone::Success),
-    );
-    assert_eq!(
-        entry_presentation("Copy review", None, true),
-        (ContextMenuIconSlot::Reserved, ContextMenuTone::Accent),
-    );
-    assert_eq!(
-        entry_presentation("Pull review", Some("↓".into()), false),
         (
-            ContextMenuIconSlot::Icon("icons/arrow_down.svg".into()),
+            Some("icons/undo.svg"),
+            ContextMenuAction::DiscardFileEdits {
+                repo_id: REPO,
+                path: "a.txt".into(),
+            },
+        ),
+        (
+            Some("icons/repo_tab_close.svg"),
+            ContextMenuAction::CloseRepo { repo_id: REPO },
+        ),
+    ];
+    for (icon, action) in entries {
+        let english = [
+            "Delete",
+            "Force push",
+            "Push",
+            "Pull",
+            "Discard",
+            "Stage",
+            "Copy",
+        ]
+        .map(|label| entry_presentation(label, icon.map(Into::into), &action, false));
+        let translated = ["حذف", "Löschen", "削除", "Удалить", ""]
+            .map(|label| entry_presentation(label, icon.map(Into::into), &action, false));
+        for presentation in english.iter().chain(&translated) {
+            assert_eq!(presentation, &english[0], "{icon:?}");
+        }
+    }
+}
+
+#[test]
+fn icons_imply_their_tones() {
+    for (icon, tone) in [
+        ("icons/trash.svg", ContextMenuTone::Danger),
+        ("icons/repo_tab_close.svg", ContextMenuTone::Danger),
+        ("icons/warning.svg", ContextMenuTone::Warning),
+        ("icons/arrow_down.svg", ContextMenuTone::Warning),
+        ("icons/minus.svg", ContextMenuTone::Warning),
+        ("icons/arrow_up.svg", ContextMenuTone::Success),
+        ("icons/plus.svg", ContextMenuTone::Success),
+        ("icons/copy.svg", ContextMenuTone::Accent),
+        ("icons/cloud.svg", ContextMenuTone::Accent),
+    ] {
+        assert_eq!(icon_tone(Some(icon)), tone, "{icon}");
+        assert_eq!(
+            entry_presentation("", Some(icon.into()), &fetch(), false),
+            (ContextMenuIconSlot::Icon(icon.into()), tone),
+            "{icon}"
+        );
+    }
+    assert_eq!(icon_tone(None), ContextMenuTone::Accent);
+}
+
+#[test]
+fn actions_whose_colour_is_not_their_icons_say_so() {
+    let cases = [
+        (
+            "icons/warning.svg",
+            ContextMenuAction::OpenPopover {
+                kind: PopoverKind::ForcePushConfirm { repo_id: REPO },
+            },
+            ContextMenuTone::Danger,
+        ),
+        (
+            "icons/undo.svg",
+            ContextMenuAction::DiscardFileEdits {
+                repo_id: REPO,
+                path: "a.txt".into(),
+            },
             ContextMenuTone::Warning,
         ),
+        (
+            "icons/trash.svg",
+            ContextMenuAction::Explorer {
+                repo_id: REPO,
+                path: "a.txt".into(),
+                action: ExplorerAction::Trash,
+            },
+            ContextMenuTone::Accent,
+        ),
+    ];
+    for (icon, action, tone) in cases {
+        assert_eq!(
+            entry_presentation("", Some(icon.into()), &action, false).1,
+            tone,
+            "{icon}"
+        );
+    }
+}
+
+#[test]
+fn icon_slots_come_from_the_icon_alone() {
+    assert_eq!(
+        entry_presentation("Copy", None, &fetch(), false),
+        (ContextMenuIconSlot::None, ContextMenuTone::Accent),
+    );
+    assert_eq!(
+        entry_presentation("Copy", None, &fetch(), true),
+        (ContextMenuIconSlot::Reserved, ContextMenuTone::Accent),
+    );
+    // An icon that is not an asset path keeps the column but draws nothing;
+    // the label no longer picks one.
+    assert_eq!(
+        entry_presentation("Pull", Some("↓".into()), &fetch(), false),
+        (ContextMenuIconSlot::Reserved, ContextMenuTone::Accent),
     );
 }
 
@@ -33,90 +146,51 @@ fn context_menu_icon_path_trims_and_keeps_paths_without_checking_assets() {
     for (icon, path) in [
         ("  icons/trash.svg ", "icons/trash.svg"),
         ("icons/not_an_asset.svg", "icons/not_an_asset.svg"),
+        (
+            "extensions/com.example.review/icons/review.svg",
+            "extensions/com.example.review/icons/review.svg",
+        ),
+        ("link", "icons/link.svg"),
+        ("unlink", "icons/unlink.svg"),
     ] {
-        assert_eq!(context_menu_icon_path(icon, "Copy"), Some(path), "{icon}");
+        assert_eq!(context_menu_icon_path(icon), Some(path), "{icon}");
     }
+    assert_eq!(context_menu_icon_path("↓"), None);
 }
+
 #[test]
-fn context_menu_icon_path_maps_named_link_icons() {
+fn extension_entries_keep_their_label_colours_until_the_api_can_say() {
+    let path = "extensions/com.example.review/icons/review.svg";
     assert_eq!(
-        context_menu_icon_path("link", "test"),
-        Some("icons/link.svg")
+        entry_presentation(
+            "Remove review",
+            Some(path.into()),
+            &hosted("Remove review"),
+            false
+        ),
+        (
+            ContextMenuIconSlot::Icon(path.into()),
+            ContextMenuTone::Danger
+        ),
     );
     assert_eq!(
-        context_menu_icon_path("unlink", "test"),
-        Some("icons/unlink.svg")
-    );
-}
-#[test]
-fn explicit_menu_assets_take_precedence_over_english_label_inference() {
-    for path in [
-        "extensions/com.example.review/icons/review.svg",
-        "icons/terminal.svg",
-    ] {
-        for label in ["Remove review", "Pull review", "Copy review", "Open review"] {
-            assert_eq!(context_menu_icon_path(path, label), Some(path));
-        }
-    }
-}
-#[test]
-fn context_menu_icon_path_uses_label_fallbacks() {
-    assert_eq!(
-        context_menu_icon_path("", "Pull (merge)"),
-        Some("icons/arrow_down.svg")
+        entry_presentation("Push review", None, &hosted("Push review"), false),
+        (ContextMenuIconSlot::None, ContextMenuTone::Success),
     );
     assert_eq!(
-        context_menu_icon_path("", "Remove remote"),
-        Some("icons/trash.svg")
+        entry_presentation(
+            "Pull review",
+            Some("↓".into()),
+            &hosted("Pull review"),
+            false
+        ),
+        (
+            ContextMenuIconSlot::Icon("icons/arrow_down.svg".into()),
+            ContextMenuTone::Warning,
+        ),
     );
     assert_eq!(
-        context_menu_icon_path("", "Squash into current"),
-        Some("icons/arrow_right.svg")
-    );
-}
-#[test]
-fn context_menu_icon_color_preserves_destructive_and_warning_semantics() {
-    assert_eq!(
-        context_menu_tone("Delete branch", Some("icons/trash.svg")),
-        ContextMenuTone::Danger
-    );
-    assert_eq!(
-        context_menu_tone("Close", Some("icons/repo_tab_close.svg")),
-        ContextMenuTone::Accent
-    );
-    assert_eq!(
-        context_menu_tone("Force push (with lease)…", Some("icons/warning.svg")),
-        ContextMenuTone::Danger
-    );
-    assert_eq!(
-        context_menu_tone("Discard changes", Some("icons/warning.svg")),
-        ContextMenuTone::Warning
-    );
-    // Creating a worktree reads like the green "Create branch" beside it;
-    // opening an existing one stays neutral.
-    assert_eq!(
-        context_menu_tone("Open in new worktree", Some("icons/git_worktree.svg")),
-        ContextMenuTone::Success
-    );
-    assert_eq!(
-        context_menu_tone("Open worktree", Some("icons/git_worktree.svg")),
-        ContextMenuTone::Accent
-    );
-    // The explorer's reversible Trash stays neutral; permanent deletion is red.
-    assert_eq!(
-        context_menu_tone("Trash", Some("icons/trash.svg")),
-        ContextMenuTone::Accent
-    );
-    assert_eq!(
-        context_menu_tone("Delete permanently…", Some("icons/trash.svg")),
-        ContextMenuTone::Danger
-    );
-    assert_eq!(
-        context_menu_tone("Cut", Some("icons/scissors.svg")),
-        ContextMenuTone::Accent
-    );
-    assert_eq!(
-        context_menu_tone("Add to .gitignore", Some("icons/eye_off.svg")),
-        ContextMenuTone::Accent
+        entry_presentation("Copy review", None, &hosted("Copy review"), true),
+        (ContextMenuIconSlot::Reserved, ContextMenuTone::Accent),
     );
 }
