@@ -127,7 +127,8 @@ impl Render for DiffRenderer {
             )
             .debug_selector(|| "bare_mode_diff".to_owned())
             .into_any_element()
-        } else if self.rendered_diff_target().is_some() {
+        // The stream outlives a cleared selection, as after staging its file.
+        } else if self.rendered_diff_target().is_some() || self.stream_body().is_some() {
             let body = self.diff_view(window, cx).into_any_element();
             self.report_hosted_change_stops(cx);
             body

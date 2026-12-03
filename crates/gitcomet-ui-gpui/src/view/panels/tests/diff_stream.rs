@@ -557,3 +557,109 @@ fn pressing_in_a_file_below_the_top_selects_that_file(cx: &mut gpui::TestAppCont
     });
     assert_eq!(stream_scroll(cx, &view).0, gpui::px(0.0), "nothing scrolls");
 }
+
+#[gpui::test]
+fn space_in_a_focused_file_stages_without_closing_or_retargeting_the_stream(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+    let (_, tops) = stream_scroll(cx, &view);
+    let stream = cx.debug_bounds("diff_stream").expect("the stream");
+    let session_targets = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let state = view.read(app).store.snapshot();
+            let mut targets: Vec<_> = state.repos[0]
+                .diff_sessions
+                .values()
+                .map(|session| session.target.clone())
+                .collect();
+            targets.sort_by_key(|target| target.file_path().map(std::path::PathBuf::from));
+            targets
+        })
+    };
+    let before = session_targets(cx);
+
+    // Keyboard focus inside the second file, then Space.
+    let inside_second = gpui::point(
+        stream.left() + gpui::px(200.0),
+        stream.top() + (tops[1] + tops[2]) / 2.0,
+    );
+    cx.simulate_click(inside_second, gpui::Modifiers::default());
+    wait_until(cx, "the pressed file is selected", |cx| {
+        sync_store_snapshot(cx, &view);
+        selected_path(cx, &view).as_deref() == Some(Path::new("file_01.rs"))
+    });
+    press_key(cx, "space");
+    sync_store_snapshot(cx, &view);
+
+    let state = cx.update(|_, app| view.read(app).store.snapshot());
+    assert!(
+        state.repos[0].diff_state.stream_scope.is_some(),
+        "staging does not end the stream"
+    );
+    assert_eq!(
+        session_targets(cx),
+        before,
+        "no file of the stream turns into its neighbour"
+    );
+    assert!(
+        cx.debug_bounds("diff_stream").is_some() && cx.debug_bounds("diff_bottom_bar").is_some(),
+        "the stream and its bar are still drawn"
+    );
+}
+
+#[gpui::test]
+fn the_file_that_takes_a_staged_files_place_becomes_the_viewed_one(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+    let (_, tops) = stream_scroll(cx, &view);
+    let stream = cx.debug_bounds("diff_stream").expect("the stream");
+    let inside_second = gpui::point(
+        stream.left() + gpui::px(200.0),
+        stream.top() + (tops[1] + tops[2]) / 2.0,
+    );
+    cx.simulate_click(inside_second, gpui::Modifiers::default());
+    wait_until(cx, "the pressed file is selected", |cx| {
+        sync_store_snapshot(cx, &view);
+        selected_path(cx, &view).as_deref() == Some(Path::new("file_01.rs"))
+    });
+
+    // file_01 is staged: it leaves the list and the selection is cleared.
+    let mut staged = (*cx.update(|_, app| view.read(app).store.snapshot())).clone();
+    let Loadable::Ready(status) = &staged.repos[0].status else {
+        panic!("the stream's repository has a status");
+    };
+    let status = RepoStatus::clone(status);
+    staged.repos[0].status = Loadable::Ready(
+        RepoStatus {
+            unstaged: Arc::new(
+                status
+                    .unstaged
+                    .iter()
+                    .filter(|file| file.path != Path::new("file_01.rs"))
+                    .cloned()
+                    .collect(),
+            ),
+            ..status
+        }
+        .into(),
+    );
+    staged.repos[0].diff_state.diff_target = None;
+    apply_state(cx, &view, Arc::new(staged));
+    wait_until(cx, "the file now in its place is selected", |cx| {
+        sync_store_snapshot(cx, &view);
+        selected_path(cx, &view).as_deref() == Some(Path::new("file_02.rs"))
+    });
+    assert_eq!(stream_scroll(cx, &view).0, gpui::px(0.0), "the place holds");
+}

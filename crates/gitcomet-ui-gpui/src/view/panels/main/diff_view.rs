@@ -84,7 +84,19 @@ impl Focusable for DiffRenderer {
 fn is_stream_pane_key(key: &str) -> bool {
     matches!(
         key,
-        "f1" | "f2" | "f3" | "f4" | "f7" | "up" | "down" | "pageup" | "pagedown" | "home" | "end"
+        "f1" | "f2"
+            | "f3"
+            | "f4"
+            | "f7"
+            | "up"
+            | "down"
+            | "pageup"
+            | "pagedown"
+            | "home"
+            | "end"
+            // Staging a file: the pane stages the viewed one, and the stream
+            // closes the gap. A section's own flow would retarget itself.
+            | "space"
     )
 }
 
@@ -277,7 +289,8 @@ impl DiffRenderer {
                 selection,
                 guard,
             );
-            if !multi && status_ready {
+            // In the stream the next file takes the staged one's place.
+            if !multi && status_ready && this.stream_body().is_none() {
                 if let Some(next_path) = next_path {
                     this.store.dispatch(Msg::SelectDiff {
                         repo_id,

@@ -261,11 +261,22 @@ impl DiffStreamView {
         let Some(repo) = self.state.repos.iter().find(|repo| repo.id == key.repo_id) else {
             return;
         };
+        // A status list being refreshed keeps the files it had.
+        if matches!(key.list, StreamList::Status(_)) && !matches!(repo.status, Loadable::Ready(_)) {
+            return;
+        }
         let order = self.navigation().and_then(|navigation| match key.list {
             StreamList::Status(section) => navigation.status_order(key.repo_id, section, cx),
             StreamList::Files { range } => navigation.file_order(key.repo_id, range, cx),
         });
         let entries = stream_entries(repo, &key.scope, key.list, order);
+        // Where the active file sits, for the file that takes its place.
+        let active_ix = self.active.as_ref().and_then(|key| {
+            self.sections
+                .iter()
+                .position(|section| section.entry.key == *key)
+        });
+        let had_files = !self.sections.is_empty();
         let mut previous: FxHashMap<PathBuf, StreamSection> = self
             .sections
             .drain(..)
@@ -292,17 +303,33 @@ impl DiffStreamView {
             self.sections.push(section);
         }
         // A file that left hands its place to the one now where it was.
+        let key_at = |sections: &[StreamSection], ix: usize| {
+            sections
+                .get(ix.min(sections.len().saturating_sub(1)))
+                .map(|section| section.entry.key.clone())
+        };
+        let present = |sections: &[StreamSection], key: &PathBuf| {
+            sections.iter().any(|section| section.entry.key == *key)
+        };
         if let Some((gone, _)) = &self.anchor
-            && !self
-                .sections
-                .iter()
-                .any(|section| section.entry.key == *gone)
+            && !present(&self.sections, gone)
         {
             let ix = self.top_section(self.placed);
-            self.anchor = self
-                .sections
-                .get(ix.min(self.sections.len().saturating_sub(1)))
-                .map(|section| (section.entry.key.clone(), px(0.0)));
+            self.anchor = key_at(&self.sections, ix).map(|key| (key, px(0.0)));
+        }
+        if let Some(ix) = active_ix
+            && !self
+                .active
+                .as_ref()
+                .is_some_and(|key| present(&self.sections, key))
+        {
+            self.active = key_at(&self.sections, ix);
+        }
+        // The last file left a status list (staged, say): nothing to stream.
+        if had_files && self.sections.is_empty() && matches!(key.list, StreamList::Status(_)) {
+            self.store.dispatch(Msg::ClearDiffSelection {
+                repo_id: key.repo_id,
+            });
         }
         close.extend(
             previous

@@ -92,6 +92,8 @@ A selection the user asks for (a moved `selection_request_rev`) scrolls its file
 
 The pane's change and file keys drive the stream: a change step runs in the file last pressed or stepped in, or the top one, and past its last change selects the neighbouring file and lands on its first or last change once it has loaded. A focused section leaves those keys to the pane. As the pane draws, it gives every live section the window's layout, content mode, wrap, line-number and engine settings; a split section draws its two columns as flow lists at the window's split. It also keeps each live section as wide as the list.
 
+Staging in the stream only stages: the pane draws the stream with no selection too, a status list being refreshed keeps the sections it had, and the file that takes a departed file's place becomes the viewed one, so the place holds. A status list left with no files ends the stream.
+
 When the stream moves the selection (a scroll's report or a step into the next file), `DiffCommand::FollowStreamFile` has the file list show that file and drop a single selected row, which would otherwise keep the highlight; a selection of several files stays.
 
 A step gives keyboard focus to the section it lands in, because a section draws its change outline only while focused.
