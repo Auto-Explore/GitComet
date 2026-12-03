@@ -138,7 +138,7 @@ impl ContentViewMode {
 }
 
 /// Who put a target on screen: the user asking for it, or the diff stream
-/// reporting the file now at its top.
+/// reporting the file being viewed.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SelectionOrigin {
     Request,
@@ -670,8 +670,17 @@ fn admit_selection(
                 .stream_scope(&target)
         })
         .flatten();
-    if origin == SelectionOrigin::StreamViewed && stream_scope.is_none() {
-        return;
+    // A report is the current stream's: one drawn before the stream was
+    // dismissed, or moved to another list, selects nothing.
+    if origin == SelectionOrigin::StreamViewed {
+        let current = state
+            .repos
+            .iter()
+            .find(|repo| repo.id == repo_id)
+            .and_then(|repo| repo.diff_state.stream_scope.as_ref());
+        if stream_scope.is_none() || current != stream_scope.as_ref() {
+            return;
+        }
     }
     let working_tree = match &target {
         DiffTarget::WorkingTree { worktree: None, .. }

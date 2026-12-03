@@ -20,6 +20,10 @@ pub(in crate::view) enum StreamList {
 pub(in crate::view) struct StreamEntry {
     pub key: PathBuf,
     pub target: DiffTarget,
+    /// How the file changed, for its heading's icon.
+    pub kind: gitcomet_core::domain::FileStatusKind,
+    /// Its added and removed lines, when its list has them.
+    pub stats: Option<gitcomet_core::domain::LineStats>,
     pub body: StreamBody,
 }
 
@@ -93,13 +97,15 @@ pub(in crate::view) fn stream_entries(
                 .map(|entries| {
                     entries
                         .iter()
-                        .map(|entry| StreamEntry {
-                            key: entry.path.clone(),
-                            target: DiffTarget::working_tree(entry.path.clone(), *area),
-                            body: stream_body(
-                                entry.kind,
-                                stats.and_then(|stats| stats.get(&entry.path)),
-                            ),
+                        .map(|entry| {
+                            let stats = stats.and_then(|stats| stats.get(&entry.path)).copied();
+                            StreamEntry {
+                                key: entry.path.clone(),
+                                target: DiffTarget::working_tree(entry.path.clone(), *area),
+                                kind: entry.kind,
+                                stats,
+                                body: stream_body(entry.kind, stats.as_ref()),
+                            }
                         })
                         .collect()
                 })
@@ -133,7 +139,9 @@ fn listed_in_order(
     let entry = |change: &gitcomet_core::domain::CommitFileChange| StreamEntry {
         key: change.path.clone(),
         target: target(change),
-        body: StreamBody::Diff,
+        kind: change.kind,
+        stats: Some(change.line_stats),
+        body: stream_body(change.kind, Some(&change.line_stats)),
     };
     match order {
         Some(order) => order

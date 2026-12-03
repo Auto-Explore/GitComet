@@ -367,3 +367,34 @@ fn selecting_a_conflict_ends_the_stream_and_loads_it() {
         "the conflict's own loads are not withheld"
     );
 }
+
+#[test]
+fn a_late_viewed_report_is_refused_once_the_stream_is_dismissed_or_elsewhere() {
+    // Dismissed: the report was drawn before the stream closed.
+    let mut state = stream_state(DiffSelectionMode::Stream);
+    select(&mut state, unstaged("a.rs"));
+    dispatch(&mut state, Msg::ClearDiffSelection { repo_id: REPO });
+    let effects = dispatch(
+        &mut state,
+        Msg::StreamViewedChanged {
+            repo_id: REPO,
+            target: unstaged("b.rs"),
+        },
+    );
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(repo(&state).diff_state.diff_target, None);
+    assert_eq!(repo(&state).diff_state.stream_scope, None);
+
+    // Elsewhere: the stream moved to the staged list meanwhile.
+    let mut state = stream_state(DiffSelectionMode::Stream);
+    let staged = DiffTarget::working_tree(PathBuf::from("c.rs"), DiffArea::Staged);
+    select(&mut state, staged.clone());
+    dispatch(
+        &mut state,
+        Msg::StreamViewedChanged {
+            repo_id: REPO,
+            target: unstaged("b.rs"),
+        },
+    );
+    assert_eq!(repo(&state).diff_state.diff_target, Some(staged));
+}

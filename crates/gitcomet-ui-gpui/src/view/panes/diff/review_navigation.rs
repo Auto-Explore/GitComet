@@ -185,6 +185,20 @@ impl DiffRenderer {
         answered && !self.review_diff_is_loading()
     }
 
+    /// Whether this stream file can be searched: its load failed, so it has
+    /// nothing to find, or its rows are built from what loaded.
+    pub(in crate::view) fn stream_file_searchable(&self) -> bool {
+        if !self.stream_file_loaded() {
+            return false;
+        }
+        let failed = matches!(self.rendered_file_diff_loadable(), Some(Loadable::Error(_)))
+            || matches!(
+                self.rendered_patch_diff_loadable(),
+                Some(Loadable::Error(_))
+            );
+        failed || self.change_stops_ready()
+    }
+
     /// One step for the stream, from this section's focus or, `from_edge`,
     /// from its first or last change.
     pub(in crate::view) fn step_stream_change(

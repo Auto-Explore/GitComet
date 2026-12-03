@@ -312,8 +312,14 @@ impl DiffStreamView {
         for entry in entries {
             let section = match previous.remove(&entry.key) {
                 Some(mut section) => {
-                    if section.entry.target != entry.target && section.renderer.is_some() {
-                        open.push((section.view, entry.target.clone()));
+                    if section.entry.target != entry.target {
+                        // Another file's content now: its matches are not these.
+                        if let Some(search) = &mut self.search {
+                            search.counts.remove(&entry.key);
+                        }
+                        if section.renderer.is_some() {
+                            open.push((section.view, entry.target.clone()));
+                        }
                     }
                     section.entry = entry;
                     section
@@ -327,6 +333,22 @@ impl DiffStreamView {
                 },
             };
             self.sections.push(section);
+        }
+        // The search counts the files the stream shows.
+        if let Some(search) = &mut self.search {
+            let listed: FxHashSet<&PathBuf> = self
+                .sections
+                .iter()
+                .map(|section| &section.entry.key)
+                .collect();
+            search.counts.retain(|key, _| listed.contains(key));
+            if search
+                .landing
+                .as_ref()
+                .is_some_and(|(key, _)| !listed.contains(key))
+            {
+                search.landing = None;
+            }
         }
         // A file that left hands its place to the one now where it was.
         let key_at = |sections: &[StreamSection], ix: usize| {
@@ -776,8 +798,11 @@ impl DiffStreamView {
     /// The first file the search has not read, which is loaded for it.
     fn search_scan_target(&self) -> Option<usize> {
         let search = self.search.as_ref()?;
+        // A long diff behind its card is read too; a conflict is the merge
+        // tool's and is not.
         self.sections.iter().position(|section| {
-            self.placeholder(section).is_none() && !search.counts.contains_key(&section.entry.key)
+            self.placeholder(section) != Some(Placeholder::Conflict)
+                && !search.counts.contains_key(&section.entry.key)
         })
     }
 
@@ -792,8 +817,11 @@ impl DiffStreamView {
             let Some(renderer) = &section.renderer else {
                 continue;
             };
-            let matches = renderer.update(cx, |pane, _| {
-                pane.stream_file_loaded()
+            let matches = renderer.update(cx, |pane, cx| {
+                // A file read off screen is never drawn, and drawing is what
+                // builds an added or removed file's rows.
+                pane.ensure_file_diff_cache(cx);
+                pane.stream_file_searchable()
                     .then(|| pane.stream_search_apply(&search.query, search.options))
                     .flatten()
             });
@@ -909,6 +937,10 @@ impl DiffStreamView {
             return;
         };
         let (key, target) = (next.entry.key.clone(), next.entry.target.clone());
+        // A match behind a long diff's card: the step asks for the diff.
+        if next.entry.body == StreamBody::Deferred {
+            self.shown.insert(key.clone());
+        }
         let Some(stream) = &self.key else {
             return;
         };
@@ -953,9 +985,9 @@ impl DiffStreamView {
         let scan = self.search_scan_target();
         for ix in 0..self.sections.len() {
             let loaded = self.sections[ix].renderer.is_some();
-            // A card loads nothing.
-            let wanted = (wanted.contains(&ix) || scan == Some(ix))
-                && self.placeholder(&self.sections[ix]).is_none();
+            // A card loads nothing, unless the search is reading its file.
+            let wanted = scan == Some(ix)
+                || (wanted.contains(&ix) && self.placeholder(&self.sections[ix]).is_none());
             if wanted && !loaded {
                 let view = self.sections[ix].view;
                 let Some(renderer) = self.section_renderer(view, window, cx) else {
@@ -1012,14 +1044,8 @@ impl DiffStreamView {
     /// expected to draw.
     fn section_heights(&self, pitch: Pixels, header: Pixels, cx: &App) -> Vec<Pixels> {
         let preferences = self.environment.preferences.read(cx).diff;
-        let stats = self.key.as_ref().and_then(|key| {
-            let StreamScope::Worktree { area } = &key.scope else {
-                return None;
-            };
-            self.selected_repo()?.line_stats_for_area(*area)
-        });
         let changed = |section: &StreamSection| {
-            let stats = stats?.get(&section.entry.key)?;
+            let stats = section.entry.stats?;
             Some((stats.additions? + stats.deletions?) as usize)
         };
         // What a Full diff draws beyond its changes, from the files seen.
@@ -1042,7 +1068,7 @@ impl DiffStreamView {
                 }
                 let rows = section.rows.unwrap_or_else(|| {
                     geometry::estimated_rows(
-                        stats.and_then(|stats| stats.get(&section.entry.key)),
+                        section.entry.stats.as_ref(),
                         preferences.content_mode,
                         split,
                         unchanged_rows,
@@ -1116,26 +1142,11 @@ enum Placeholder {
     Deferred,
 }
 
-/// A card's message, its button's label and what the button does.
-type SectionCard = (SharedString, &'static str, SectionAction);
-
-/// What one section draws this frame.
-struct SectionRow {
-    path: SharedString,
-    /// Opens the file alone in the editor.
-    edit: Option<SectionAction>,
-    card: Option<SectionCard>,
-    renderer: Option<Entity<DiffRenderer>>,
-    height: Pixels,
-}
-
 /// The heading of the file at the viewport's top, held there until the next
 /// file's heading pushes it out.
 struct PinnedHeading {
-    theme: AppTheme,
-    scale: ui_scale::UiScale,
+    stream: WeakEntity<DiffStreamView>,
     tops: Rc<[Pixels]>,
-    headings: Rc<[(SharedString, Option<SectionAction>)]>,
     /// The selected file's section, whose heading wears the selected fill.
     selected: Option<usize>,
     height: Pixels,
@@ -1148,14 +1159,28 @@ impl VariableHeightListDecoration for PinnedHeading {
         _bounds: Bounds<Pixels>,
         scroll_offset: Point<Pixels>,
         _window: &mut Window,
-        _cx: &mut App,
+        cx: &mut App,
     ) -> AnyElement {
         let scrolled = -scroll_offset.y;
         let first = self
             .tops
             .partition_point(|top| *top <= scrolled)
             .saturating_sub(1);
-        let Some((path, edit)) = self.headings.get(first).filter(|_| scrolled > px(0.0)) else {
+        if scrolled <= px(0.0) || first + 1 >= self.tops.len() {
+            return div().into_any_element();
+        }
+        let heading = self.stream.update(cx, |stream, cx| {
+            (first < stream.sections.len()).then(|| {
+                stream.section_heading(
+                    first,
+                    "diff_stream_pinned",
+                    self.selected == Some(first),
+                    self.height,
+                    cx,
+                )
+            })
+        });
+        let Ok(Some(heading)) = heading else {
             return div().into_any_element();
         };
         // The decoration scrolls with the rows; `scrolled` is the viewport's
@@ -1169,62 +1194,219 @@ impl VariableHeightListDecoration for PinnedHeading {
             .right_0()
             .occlude()
             .debug_selector(|| "diff_stream_pinned_heading".to_string())
-            .child(section_header(
-                self.theme,
-                self.scale,
-                format!("diff_stream_pinned_edit_{first}").into(),
-                path.clone(),
-                edit.clone(),
-                self.selected == Some(first),
-                self.height,
-            ))
+            .child(heading)
             .into_any_element()
     }
 }
 
-/// A section's heading: the file's path, and Edit for a file that has a
-/// working-tree copy.
-fn section_header(
-    theme: AppTheme,
-    scale: ui_scale::UiScale,
-    edit_id: SharedString,
-    path: SharedString,
-    edit: Option<SectionAction>,
-    selected: bool,
-    height: Pixels,
-) -> impl IntoElement {
-    // The chrome band, so a pinned heading stands apart from the rows
-    // sliding under it; the selected file's wears the file list's
-    // selected-row fill.
-    let background = if selected {
-        crate::view::rows::selected_file_row_bg(theme, theme.colors.surface.canvas)
-    } else {
-        theme.colors.surface.chrome
-    };
-    div()
-        .h(height)
-        .w_full()
-        .flex()
-        .items_center()
-        .justify_between()
-        .gap_2()
-        .px_2()
-        .bg(background)
-        .when(selected, |heading| {
-            heading.debug_selector(|| "diff_stream_selected_heading".to_string())
-        })
-        .border_b_1()
-        .border_color(theme.colors.stroke.default)
-        .text_color(theme.colors.foreground.primary)
-        .child(div().min_w(px(0.0)).line_clamp(1).child(path))
-        .children(edit.map(|edit| {
-            components::Button::new(edit_id, "Edit")
-                .borderless()
-                .style(components::ButtonStyle::Subtle)
-                .on_click_handler(theme, scale, move |_, _, cx| edit(cx))
-                .flex_none()
-                .debug_selector(|| "diff_stream_file_edit".to_string())
-        }))
+impl DiffStreamView {
+    /// Section `ix`'s heading: the file's icon and path as the single-file
+    /// header shows them, and Edit for a file with a working-tree copy.
+    fn section_heading(
+        &self,
+        ix: usize,
+        id: &'static str,
+        selected: bool,
+        height: Pixels,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = self.theme;
+        let scale = ui_scale::UiScale::current(cx).with_appearance(theme.metrics);
+        let entry = &self.sections[ix].entry;
+        // The chrome band, so a pinned heading stands apart from the rows
+        // sliding under it; the selected file's wears the file list's
+        // selected-row fill.
+        let background = if selected {
+            crate::view::rows::selected_file_row_bg(theme, theme.colors.surface.canvas)
+        } else {
+            theme.colors.surface.chrome
+        };
+        let (icon, color) = crate::view::rows::file_row_icon(&entry.key, entry.kind, &theme);
+        let icon = crate::view::rows::file_row_icon_slot(
+            icon,
+            color,
+            None,
+            crate::view::rows::file_row_kind_badge(entry.kind, &theme),
+            crate::view::rows::FileRowBadgeDisc::still(background),
+            14.0,
+            16.0,
+            scale.percent(),
+        )
+        .h(scale.px(20.0))
+        // Centre the glyph against the path text, as the pane's title does.
+        .pt(scale.px(4.0));
+        // The folder in grey, the name in full contrast and kept in view
+        // when the path is cut short.
+        let text: SharedString = entry.key.display().to_string().into();
+        let name_start = text.rfind(['/', '\\']).map_or(0, |at| at + 1);
+        let folder = gpui::HighlightStyle {
+            color: Some(palette::IntoColor::into_color(
+                theme.colors.foreground.secondary,
+            )),
+            font_weight: Some(FontWeight::NORMAL),
+            ..gpui::HighlightStyle::default()
+        };
+        let name = (name_start < text.len()).then(|| name_start..text.len());
+        let path = components::TruncatedText::path(text, theme.ui_text(14.0))
+            .text_color(theme.colors.foreground.primary)
+            .highlights((name_start > 0).then_some((0..name_start, folder)))
+            .focus_range(name)
+            .id((id, ix))
+            .full_text_tooltip(self.environment.services.tooltip.clone())
+            .render(cx);
+        // Edit opens the working-tree file alone; the stream returns when
+        // the editor closes.
+        let edit = self
+            .key
+            .as_ref()
+            .filter(|key| matches!(key.list, StreamList::Status(_)))
+            .map(|key| {
+                let store = self.store.clone();
+                let repo_id = key.repo_id;
+                let (target, file) = (entry.target.clone(), entry.key.clone());
+                components::Button::new(format!("{id}_edit_{ix}"), "Edit")
+                    .borderless()
+                    .style(components::ButtonStyle::Subtle)
+                    .on_click_handler(theme, scale, move |_, _, _| {
+                        store.dispatch(Msg::SelectDiff {
+                            repo_id,
+                            target: target.clone(),
+                        });
+                        store.dispatch(Msg::OpenFileEditor {
+                            repo_id,
+                            path: file.clone(),
+                        });
+                    })
+                    .flex_none()
+                    .debug_selector(|| "diff_stream_file_edit".to_string())
+            });
+        div()
+            .h(height)
+            .w_full()
+            .flex()
+            .items_center()
+            .gap_2()
+            .px_2()
+            .bg(background)
+            .when(selected, |heading| {
+                heading.debug_selector(|| "diff_stream_selected_heading".to_string())
+            })
+            .border_b_1()
+            .border_color(theme.colors.stroke.default)
+            .child(icon)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .font_weight(FontWeight::BOLD)
+                    .child(path),
+            )
+            .children(edit)
+            .into_any_element()
+    }
+
+    /// Section `ix`: its heading over its diff, its card, or the space its
+    /// diff will take.
+    fn section_element(
+        &self,
+        ix: usize,
+        height: Pixels,
+        header: Pixels,
+        selected: bool,
+        cx: &mut Context<Self>,
+    ) -> AnyElement {
+        let theme = self.theme;
+        let section = &self.sections[ix];
+        let file = section.entry.key.clone();
+        let this = cx.entity().downgrade();
+        let body = match (self.placeholder(section), &section.renderer) {
+            (None, Some(renderer)) => renderer.clone().into_any_element(),
+            (None, None) => div()
+                .w_full()
+                .flex_1()
+                .bg(theme.colors.surface.canvas)
+                .into_any_element(),
+            (Some(placeholder), _) => {
+                let (message, label, act): (&'static str, &'static str, SectionAction) =
+                    match placeholder {
+                        Placeholder::Conflict => {
+                            let store = self.store.clone();
+                            let repo_id = self.key.as_ref().map(|key| key.repo_id);
+                            let file = file.clone();
+                            (
+                                "This file has conflicts.",
+                                "Resolve",
+                                Rc::new(move |_: &mut App| {
+                                    if let Some(repo_id) = repo_id {
+                                        store.dispatch(Msg::SelectConflictDiff {
+                                            repo_id,
+                                            path: file.clone(),
+                                        });
+                                    }
+                                }),
+                            )
+                        }
+                        Placeholder::Deferred => {
+                            let file = file.clone();
+                            (
+                                "This diff is long, so it was not loaded.",
+                                "Show diff",
+                                Rc::new(move |cx: &mut App| {
+                                    let _ = this.update(cx, |this, cx| {
+                                        this.shown.insert(file.clone());
+                                        cx.notify();
+                                    });
+                                }),
+                            )
+                        }
+                    };
+                let scale = ui_scale::UiScale::current(cx).with_appearance(theme.metrics);
+                div()
+                    .debug_selector(|| "diff_stream_card".to_string())
+                    .w_full()
+                    .flex_1()
+                    .flex()
+                    .items_center()
+                    .gap_3()
+                    // The heading's inset: the message starts under the
+                    // file's icon.
+                    .px_2()
+                    .bg(theme.colors.surface.canvas)
+                    .text_color(theme.colors.foreground.secondary)
+                    .child(message)
+                    .child(
+                        components::Button::new(format!("diff_stream_card_{ix}"), label)
+                            .style(components::ButtonStyle::Outlined)
+                            .on_click_handler(theme, scale, move |_, _, cx| act(cx))
+                            .debug_selector(|| "diff_stream_card_action".to_string()),
+                    )
+                    .into_any_element()
+            }
+        };
+        let pressed = cx.entity().downgrade();
+        // Keyed by path, so a section keeps its element state when files
+        // above it come and go.
+        div()
+            .id(ElementId::Name(file.display().to_string().into()))
+            .h(height)
+            .w_full()
+            .flex()
+            .flex_col()
+            .on_mouse_down(MouseButton::Left, move |_, _, cx| {
+                let _ = pressed.update(cx, |this, cx| {
+                    this.active = this
+                        .sections
+                        .get(ix)
+                        .map(|section| section.entry.key.clone());
+                    // The pressed file takes the selection.
+                    this.selection_held = false;
+                    cx.notify();
+                });
+            })
+            .child(self.section_heading(ix, "diff_stream_section", selected, header, cx))
+            .child(body)
+            .into_any_element()
+    }
 }
 
 impl Render for DiffStreamView {
@@ -1276,74 +1458,6 @@ impl Render for DiffStreamView {
 
         let theme = self.theme;
         let this = cx.entity().downgrade();
-        // Edit opens the working-tree file alone; the stream returns when
-        // the editor closes.
-        let editable = self
-            .key
-            .as_ref()
-            .filter(|key| matches!(key.list, StreamList::Status(_)))
-            .map(|key| key.repo_id);
-        let rows: Vec<SectionRow> = self
-            .sections
-            .iter()
-            .zip(&heights)
-            .map(|(section, height)| {
-                let path = SharedString::from(section.entry.key.display().to_string());
-                let edit = editable.map(|repo_id| {
-                    let store = self.store.clone();
-                    let target = section.entry.target.clone();
-                    let file = section.entry.key.clone();
-                    Rc::new(move |_: &mut App| {
-                        store.dispatch(Msg::SelectDiff {
-                            repo_id,
-                            target: target.clone(),
-                        });
-                        store.dispatch(Msg::OpenFileEditor {
-                            repo_id,
-                            path: file.clone(),
-                        });
-                    }) as SectionAction
-                });
-                let file = section.entry.key.clone();
-                let card = match self.placeholder(section) {
-                    None => None,
-                    Some(Placeholder::Conflict) => self.key.as_ref().map(|key| {
-                        let store = self.store.clone();
-                        let repo_id = key.repo_id;
-                        (
-                            "This file has conflicts.".into(),
-                            "Resolve",
-                            Rc::new(move |_: &mut App| {
-                                store.dispatch(Msg::SelectConflictDiff {
-                                    repo_id,
-                                    path: file.clone(),
-                                });
-                            }) as SectionAction,
-                        )
-                    }),
-                    Some(Placeholder::Deferred) => {
-                        let this = this.clone();
-                        Some((
-                            "This diff is long, so it was not loaded.".into(),
-                            "Show diff",
-                            Rc::new(move |cx: &mut App| {
-                                let _ = this.update(cx, |this, cx| {
-                                    this.shown.insert(file.clone());
-                                    cx.notify();
-                                });
-                            }) as SectionAction,
-                        ))
-                    }
-                };
-                SectionRow {
-                    path,
-                    edit,
-                    card,
-                    renderer: section.renderer.clone(),
-                    height: *height,
-                }
-            })
-            .collect();
         // The heading of the file the pane's bar and keys act on.
         let selected = self.selected_repo().and_then(|repo| {
             let target = repo.diff_state.diff_target.as_ref()?;
@@ -1352,91 +1466,23 @@ impl Render for DiffStreamView {
                 .position(|section| section.entry.target == *target)
         });
         let pinned = PinnedHeading {
-            theme,
+            stream: this.clone(),
             tops: tops.clone(),
-            scale,
-            headings: rows
-                .iter()
-                .map(|row| (row.path.clone(), row.edit.clone()))
-                .collect(),
             selected,
             height: header,
         };
-        let list = variable_height_list("diff_stream", tops, &self.scroll, move |range, _, _| {
-            range
-                .map(|ix| {
-                    let SectionRow {
-                        path,
-                        edit,
-                        card,
-                        renderer,
-                        height,
-                    } = &rows[ix];
-                    // Keyed by path, so a section keeps its element state
-                    // when files above it come and go.
-                    div()
-                        .id(ElementId::Name(path.clone()))
-                        .h(*height)
-                        .w_full()
-                        .flex()
-                        .flex_col()
-                        .on_mouse_down(MouseButton::Left, {
-                            let this = this.clone();
-                            move |_, _, cx| {
-                                let _ = this.update(cx, |this, cx| {
-                                    this.active = this
-                                        .sections
-                                        .get(ix)
-                                        .map(|section| section.entry.key.clone());
-                                    // The pressed file takes the selection.
-                                    this.selection_held = false;
-                                    cx.notify();
-                                });
-                            }
-                        })
-                        .child(section_header(
-                            theme,
-                            scale,
-                            format!("diff_stream_edit_{ix}").into(),
-                            path.clone(),
-                            edit.clone(),
-                            selected == Some(ix),
-                            header,
-                        ))
-                        .child(match (renderer, card) {
-                            (Some(renderer), _) => renderer.clone().into_any_element(),
-                            (None, Some((message, label, act))) => {
-                                let act = act.clone();
-                                div()
-                                    .debug_selector(|| "diff_stream_card".to_string())
-                                    .w_full()
-                                    .flex_1()
-                                    .flex()
-                                    .items_center()
-                                    .gap_3()
-                                    .px_3()
-                                    .bg(theme.colors.surface.canvas)
-                                    .text_color(theme.colors.foreground.secondary)
-                                    .child(message.clone())
-                                    .child(
-                                        components::Button::new(
-                                            format!("diff_stream_card_{ix}"),
-                                            *label,
-                                        )
-                                        .style(components::ButtonStyle::Outlined)
-                                        .on_click_handler(theme, scale, move |_, _, cx| act(cx))
-                                        .debug_selector(|| "diff_stream_card_action".to_string()),
-                                    )
-                                    .into_any_element()
-                            }
-                            (None, None) => div()
-                                .w_full()
-                                .flex_1()
-                                .bg(theme.colors.surface.canvas)
-                                .into_any_element(),
-                        })
-                })
-                .collect()
+        // Built for the rows the list shows, not for every file of it.
+        let heights: Rc<[Pixels]> = heights.into();
+        let list = variable_height_list("diff_stream", tops, &self.scroll, move |range, _, cx| {
+            this.update(cx, |stream, cx| {
+                range
+                    .filter(|ix| *ix < stream.sections.len())
+                    .map(|ix| {
+                        stream.section_element(ix, heights[ix], header, selected == Some(ix), cx)
+                    })
+                    .collect::<Vec<_>>()
+            })
+            .unwrap_or_default()
         })
         .with_decoration(pinned)
         .restrict_scroll_to_axis()
