@@ -999,3 +999,172 @@ fn search_opens_in_the_split_stop_holding_focus(cx: &mut gpui::TestAppContext) {
     cx.run_until_parked();
     assert!(history_find(cx), "History's find");
 }
+
+impl NavigationFixture {
+    fn drawn(
+        &self,
+        cx: &mut gpui::VisualTestContext,
+        selector: &'static str,
+    ) -> Option<Bounds<Pixels>> {
+        sync_view_with_store(cx, &self.root);
+        cx.debug_bounds(selector)
+    }
+}
+
+/// The focused log outlines its cursor row and no other selected row, and
+/// drops the outline with its focus.
+fn focused_history_outlines_only_its_cursor_row(cx: &mut gpui::TestAppContext, indexed: bool) {
+    let (fixture, cx) = mount_navigation(cx, indexed, 6);
+    let row = |cx: &mut gpui::VisualTestContext, selector| {
+        fixture
+            .drawn(cx, selector)
+            .unwrap_or_else(|| panic!("{selector} should render"))
+    };
+    assert_eq!(
+        fixture.drawn(cx, "history_row_focus"),
+        Some(row(cx, "history_row_0"))
+    );
+
+    cx.simulate_keystrokes("down down");
+    fixture.assert_commit(cx, 2);
+    assert_eq!(
+        fixture.drawn(cx, "history_row_focus"),
+        Some(row(cx, "history_row_2")),
+        "the outline moves with the selection"
+    );
+
+    // A range up from row 2: three rows selected, the clicked one is the cursor.
+    let first = row(cx, "history_row_0").center();
+    cx.simulate_click(first, gpui::Modifiers::shift());
+    wait_for_store(cx, &fixture.root, "range selected", || {
+        fixture.store.snapshot().repos[0]
+            .history_state
+            .multi_selection
+            .row_count()
+            == 3
+    });
+    assert_eq!(
+        fixture.drawn(cx, "history_row_focus"),
+        Some(row(cx, "history_row_0")),
+        "the last selected row drawn is not the cursor"
+    );
+
+    cx.update(|window, app| window.blur(app));
+    assert_eq!(
+        fixture.drawn(cx, "history_row_focus"),
+        None,
+        "no outline without focus"
+    );
+}
+
+#[gpui::test]
+fn cached_focused_history_outlines_only_its_cursor_row(cx: &mut gpui::TestAppContext) {
+    focused_history_outlines_only_its_cursor_row(cx, false);
+}
+
+#[gpui::test]
+fn indexed_focused_history_outlines_only_its_cursor_row(cx: &mut gpui::TestAppContext) {
+    focused_history_outlines_only_its_cursor_row(cx, true);
+}
+
+/// The Uncommitted changes row takes the outline when the cursor is on it.
+fn the_outline_follows_the_cursor_onto_the_working_tree_row(
+    cx: &mut gpui::TestAppContext,
+    indexed: bool,
+) {
+    use gitcomet_core::domain::{FileStatus, FileStatusKind};
+
+    let (fixture, cx) = mount_navigation(cx, indexed, 6);
+    let mut state = (*fixture.store.snapshot()).clone();
+    let repo = &mut state.repos[0];
+    repo.worktree_status = Loadable::Ready(Arc::new(vec![FileStatus {
+        path: "README.md".into(),
+        kind: FileStatusKind::Modified,
+        conflict: None,
+    }]));
+    repo.worktree_status_rev += 1;
+    fixture
+        .store
+        .replace_snapshot_for_test(Arc::new(state.clone()));
+    set_history_view_state_for_tests(cx, &fixture.root, Arc::new(state));
+
+    cx.simulate_keystrokes("up");
+    wait_for_store(cx, &fixture.root, "working tree row selected", || {
+        fixture.store.snapshot().repos[0]
+            .history_state
+            .selected_commit
+            .is_none()
+    });
+    let summary = fixture.drawn(cx, "history_working_tree_summary_row");
+    assert!(summary.is_some(), "the Uncommitted changes row is drawn");
+    assert_eq!(fixture.drawn(cx, "history_row_focus"), summary);
+}
+
+#[gpui::test]
+fn cached_outline_follows_the_cursor_onto_the_working_tree_row(cx: &mut gpui::TestAppContext) {
+    the_outline_follows_the_cursor_onto_the_working_tree_row(cx, false);
+}
+
+#[gpui::test]
+fn indexed_outline_follows_the_cursor_onto_the_working_tree_row(cx: &mut gpui::TestAppContext) {
+    the_outline_follows_the_cursor_onto_the_working_tree_row(cx, true);
+}
+
+/// A linked worktree's row takes the outline when the cursor is on it.
+fn the_outline_follows_the_cursor_onto_a_linked_worktree_row(
+    cx: &mut gpui::TestAppContext,
+    indexed: bool,
+) {
+    use gitcomet_core::domain::WorktreeDirtySummary;
+
+    let (fixture, cx) = mount_navigation(cx, indexed, 6);
+    let path = PathBuf::from("/tmp/history-outline-linked-worktree");
+    let mut state = (*fixture.store.snapshot()).clone();
+    let repo = &mut state.repos[0];
+    repo.worktree_dirty = Loadable::Ready(Arc::new(vec![WorktreeDirtySummary {
+        path: path.clone(),
+        head: Some(fixture.commits[1].id.clone()),
+        branch: Some("linked".into()),
+        detached: false,
+        added: 1,
+        modified: 0,
+        deleted: 0,
+        staged: Vec::new(),
+        unstaged: Vec::new(),
+        line_stats: Default::default(),
+    }]));
+    repo.worktree_dirty_rev += 1;
+    fixture
+        .store
+        .replace_snapshot_for_test(Arc::new(state.clone()));
+    set_history_view_state_for_tests(cx, &fixture.root, Arc::new(state));
+
+    // Rows: commit 0, linked worktree, commit 1.
+    cx.simulate_keystrokes("down");
+    wait_for_store(cx, &fixture.root, "worktree row selected", || {
+        fixture.store.snapshot().repos[0]
+            .history_state
+            .worktree_selection
+            .as_ref()
+            == Some(&path)
+    });
+    let outline = fixture
+        .drawn(cx, "history_row_focus")
+        .expect("the worktree row is outlined");
+    let badge = fixture
+        .drawn(cx, "history_worktree_badge_1")
+        .expect("the worktree row's badge is drawn");
+    let commit = fixture.drawn(cx, "history_row_0").expect("commit 0");
+    assert!(outline.contains(&badge.center()));
+    assert_eq!(outline.size, commit.size, "the outline spans the whole row");
+}
+
+#[gpui::test]
+fn cached_outline_follows_the_cursor_onto_a_linked_worktree_row(cx: &mut gpui::TestAppContext) {
+    the_outline_follows_the_cursor_onto_a_linked_worktree_row(cx, false);
+}
+
+#[gpui::test]
+fn indexed_outline_follows_the_cursor_onto_a_linked_worktree_row(cx: &mut gpui::TestAppContext) {
+    the_outline_follows_the_cursor_onto_a_linked_worktree_row(cx, true);
+}

@@ -1367,6 +1367,7 @@ impl HistoryView {
 impl HistoryView {
     pub(super) fn indexed_history_body(
         &mut self,
+        focused: bool,
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement {
         let logical = self
@@ -1383,6 +1384,7 @@ impl HistoryView {
             self,
             range.clone(),
             Some((logical.height, logical.within)),
+            focused,
             cx,
         );
         let interaction = self.scroll_interaction.clone();

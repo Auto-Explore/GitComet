@@ -22,19 +22,21 @@ impl HistoryView {
     pub(in super::super) fn render_history_table_rows(
         this: &mut Self,
         range: Range<usize>,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Vec<AnyElement> {
-        Self::render_history_rows(this, range, None, cx)
+        let focused = this.history_panel_focus_handle.is_focused(window);
+        Self::render_history_rows(this, range, None, focused, cx)
     }
 
     /// `placement` is the indexed viewport's (row height, sub-row offset): rows
     /// then position themselves absolutely instead of each sitting in a wrapper
-    /// layout node of its own.
+    /// layout node of its own. `focused` outlines the cursor row.
     pub(in crate::view) fn render_history_rows(
         this: &mut Self,
         range: Range<usize>,
         placement: Option<(f64, f64)>,
+        focused: bool,
         cx: &mut gpui::Context<Self>,
     ) -> Vec<AnyElement> {
         this.sync_history_loading_rows(range.clone(), cx);
@@ -161,6 +163,7 @@ impl HistoryView {
                             repo.id,
                             list_ix,
                             selected,
+                            focused && selected,
                             find_query.is_some() && !selected,
                             (summary.added, summary.modified, summary.deleted),
                             summary,
@@ -192,6 +195,9 @@ impl HistoryView {
                             graph_fade_opacity,
                             repo.id,
                             selected,
+                            focused
+                                && primary_selection
+                                    == Some(super::HistoryPrimarySelection::WorkingTree),
                             find_query.is_some() && !selected,
                             worktree_counts,
                             cx,
@@ -319,6 +325,12 @@ impl HistoryView {
                         when,
                         short_sha,
                         selected,
+                        focused
+                            && matches!(
+                                &primary_selection,
+                                Some(super::HistoryPrimarySelection::Commit(commit_id))
+                                    if commit_id == &commit.id
+                            ),
                         base_row_vm.is_head,
                         is_stash_node,
                         find_dimmed,
@@ -461,6 +473,18 @@ impl HistoryView {
     }
 }
 
+/// The focused log outlines its cursor row, as the file lists do.
+fn outline_cursor_row<E: ParentElement>(row: E, cursor: bool, theme: AppTheme) -> E {
+    if cursor {
+        row.child(crate::view::rows::row_focus_outline(
+            "history_row_focus",
+            theme,
+        ))
+    } else {
+        row
+    }
+}
+
 /// Rows in the indexed viewport position themselves; a wrapper node per row
 /// would double the list's layout work.
 fn place_history_row<E: Styled>(row: E, top: Option<Pixels>) -> E {
@@ -585,6 +609,7 @@ fn history_table_row(
     when: HistoryTextVm,
     short_sha: HistoryTextVm,
     selected: bool,
+    cursor: bool,
     is_head: bool,
     is_stash_node: bool,
     // A known miss while the find bar has a query.
@@ -828,7 +853,7 @@ fn history_table_row(
         );
     }
 
-    place_history_row(row, row_top).into_any_element()
+    place_history_row(outline_cursor_row(row, cursor, theme), row_top).into_any_element()
 }
 
 /// A worktree's chip in the log, naming its branch and folder. Clicking it opens
@@ -927,6 +952,7 @@ fn worktree_uncommitted_history_row(
     repo_id: RepoId,
     list_ix: usize,
     selected: bool,
+    cursor: bool,
     find_dimmed: bool,
     counts: (usize, usize, usize),
     summary: &gitcomet_core::domain::WorktreeDirtySummary,
@@ -1152,7 +1178,7 @@ fn worktree_uncommitted_history_row(
         .when(show_date, |row| row.child(div().w(col_date).flex_none()))
         .when(show_sha, |row| row.child(div().w(col_sha).flex_none()));
 
-    place_history_row(row, row_top).into_any_element()
+    place_history_row(outline_cursor_row(row, cursor, theme), row_top).into_any_element()
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1175,6 +1201,7 @@ fn working_tree_summary_history_row(
     graph_fade_opacity: f32,
     repo_id: RepoId,
     selected: bool,
+    cursor: bool,
     find_dimmed: bool,
     counts: (usize, usize, usize),
     cx: &mut gpui::Context<HistoryView>,
@@ -1389,7 +1416,7 @@ fn working_tree_summary_history_row(
             }),
         );
 
-    place_history_row(row, row_top).into_any_element()
+    place_history_row(outline_cursor_row(row, cursor, theme), row_top).into_any_element()
 }
 
 fn toggles_history_selection(modifiers: gpui::Modifiers) -> bool {
