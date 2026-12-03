@@ -109,8 +109,11 @@ fn indexed_dotted_rows(
 pub(in crate::view) struct IndexedGraph {
     pub projection: HistoryProjection,
     checkpoints: Vec<Checkpoint>,
-    /// Each branch tip's row and the colour its lane takes.
-    branch_heads: FxHashMap<usize, history_graph::LaneColorIx>,
+    /// Each branch tip's row and the colour its lane takes, in every scope.
+    tip_colors: FxHashMap<usize, history_graph::LaneColorIx>,
+    /// The rows of the branch heads the scope draws, each starting a lane
+    /// of its own.
+    branch_heads: FxHashSet<usize>,
     main: Option<usize>,
     line_tips: FxHashSet<usize>,
     dotted_rows: Arc<[bool]>,
@@ -264,8 +267,13 @@ impl IndexedGraph {
         let tip_colors =
             crate::view::lane_colors::BranchLaneColors::new(branches, remotes, head_branch)
                 .tip_colors(branches, remotes, head_branch);
-        let branch_heads = graph_branch_heads(projection.index.mode, branches, remotes)
-            .filter_map(|id| Some((projection.position(id)?, *tip_colors.get(id)?)))
+        let branch_heads: FxHashSet<usize> =
+            graph_branch_heads(projection.index.mode, branches, remotes)
+                .filter_map(|id| projection.position(id))
+                .collect();
+        let tip_colors: FxHashMap<usize, history_graph::LaneColorIx> = tip_colors
+            .iter()
+            .filter_map(|(id, color)| Some((projection.position(id)?, *color)))
             .collect();
         let (mut refs, head_refs) =
             build_history_branch_ref_items_by_target(branches, remotes, head_branch, head_id);
@@ -321,6 +329,7 @@ impl IndexedGraph {
             Arc::ptr_eq(&old.projection.index, &projection.index)
                 && old.projection == projection
                 && old.branch_heads == branch_heads
+                && old.tip_colors == tip_colors
                 && old.main == main
         });
         // Attribution is a function of the geometry inputs plus these three, so
@@ -346,6 +355,7 @@ impl IndexedGraph {
         let mut graph = Self {
             projection,
             checkpoints: Vec::new(),
+            tip_colors,
             branch_heads,
             main,
             line_tips,
@@ -460,12 +470,12 @@ impl IndexedGraph {
         materialize: bool,
     ) -> (history_graph::GraphTransition, Option<u16>) {
         let (raw, parents, merge) = self.parents(row);
-        let tip_color = self.branch_heads.get(&row).copied();
+        let tip_color = self.tip_colors.get(&row).copied();
         let transition = state.walk.styled_transition(
             row,
             &parents,
             merge,
-            tip_color.is_some(),
+            self.branch_heads.contains(&row),
             materialize,
             self.dotted_rows[raw],
             tip_color,
@@ -487,7 +497,7 @@ impl IndexedGraph {
     /// [`history_graph::GraphWalk::plain_step`] takes: `Some` with the row's
     /// label. The row's lane keeps its span and its label.
     fn plain_step(&self, row: usize, state: &mut WalkState) -> Option<Option<u16>> {
-        if self.branch_heads.contains_key(&row) {
+        if self.tip_colors.contains_key(&row) || self.branch_heads.contains(&row) {
             return None;
         }
         let (raw, parents, _) = self.parents(row);
