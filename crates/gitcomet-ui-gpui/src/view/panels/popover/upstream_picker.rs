@@ -1,4 +1,5 @@
-//! Picker opened by the action bar's upstream badge.
+//! Picker opened by the action bar's upstream badge for the checked-out
+//! branch, and by the commit card's "No upstream" chip for any local branch.
 
 use super::*;
 use gitcomet_core::domain::Upstream;
@@ -48,11 +49,11 @@ fn current_upstream<'a>(repo: &'a RepoState, branch: &str) -> Option<&'a Upstrea
 }
 
 fn can_unlink(repo: &RepoState, branch: &str) -> bool {
-    captured_branch_is_current(repo, branch) && current_upstream(repo, branch).is_some()
+    local_branch_exists(repo, branch) && current_upstream(repo, branch).is_some()
 }
 
 fn can_create_new(repo: &RepoState, branch: &str) -> bool {
-    captured_branch_is_current(repo, branch) && current_upstream(repo, branch).is_none()
+    local_branch_exists(repo, branch) && current_upstream(repo, branch).is_none()
 }
 
 fn rows_signature(repo: &RepoState, branch: &str) -> u64 {
@@ -215,12 +216,13 @@ pub(super) fn initial_selected_index(
     }
 }
 
-fn captured_branch_is_current(repo: &RepoState, branch: &str) -> bool {
-    matches!(&repo.head_branch, Loadable::Ready(head) if head == branch)
-        && repo
-            .branches
-            .ready()
-            .is_some_and(|branches| branches.iter().any(|candidate| candidate.name == branch))
+/// Whether the local branch the picker names still exists, so its upstream
+/// can be set or unlinked; it need not be checked out, and the picker shows
+/// which branch it changes.
+pub(super) fn local_branch_exists(repo: &RepoState, branch: &str) -> bool {
+    repo.branches
+        .ready()
+        .is_some_and(|branches| branches.iter().any(|candidate| candidate.name == branch))
 }
 
 fn activate_branch(
@@ -243,7 +245,7 @@ fn activate_branch(
                 candidate.remote == target.remote && candidate.name == target.branch
             })
         });
-    if !captured_branch_is_current(repo, branch) || !target_is_live {
+    if !local_branch_exists(repo, branch) || !target_is_live {
         this.close_popover(cx);
         return;
     }

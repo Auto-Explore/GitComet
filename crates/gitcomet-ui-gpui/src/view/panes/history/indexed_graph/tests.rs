@@ -405,3 +405,56 @@ fn plain_rows_build_the_graph_the_general_path_builds() {
         assert!(taken > 250, "seed={seed} width={width}: {taken}");
     }
 }
+
+/// The lane through a branch tip takes the tip's colour from there on, in
+/// every scope. A current-branch scope forks nothing at the tip; with all
+/// branches shown the checked-out branch's lane does the same.
+#[test]
+fn the_lane_through_a_branch_tip_takes_its_colour_in_every_scope() {
+    let cancel = CancellationToken::new();
+    for scope in [LogScope::FullReachable, LogScope::AllBranches] {
+        let mut builder =
+            HistoryIndexBuilder::new(HistorySnapshot("tip-colours".into()), scope, 20).unwrap();
+        let count = 6;
+        for row in 0..count {
+            let parent = (row + 1 < count).then(|| raw(row + 1));
+            builder
+                .push(&raw(row), parent.iter().map(|id| id.as_slice()), false)
+                .unwrap();
+        }
+        let index = builder.finish(&cancel).unwrap();
+        let branch = |name: &str, row: usize| Branch {
+            name: name.into(),
+            target: index.commit_id(row).unwrap(),
+            upstream: None,
+            divergence: None,
+            publication: Default::default(),
+            committed_at: None,
+        };
+        let branches = [branch("feature", 0), branch("dev", 2)];
+        let head = index.commit_id(0).unwrap();
+        let dev = crate::view::lane_colors::BranchLaneColors::new(&branches, &[], Some("feature"))
+            .local("dev")
+            .unwrap();
+        let graph = IndexedGraph::build(
+            index,
+            &branches,
+            &[],
+            &[],
+            Some("feature"),
+            Some(head.as_ref()),
+            &cancel,
+        )
+        .unwrap();
+        let window = graph.window(0..count, &cancel).unwrap();
+        let colours: Vec<_> = window.rows.iter().map(|row| row.node_color_ix).collect();
+        assert_eq!(colours, [0, 0, dev, dev, dev, dev], "{scope:?}");
+        assert!(
+            window
+                .rows
+                .iter()
+                .all(|row| row.node_col == 0 && row.joins_in.is_empty()),
+            "{scope:?}: one lane, nothing forked beside it"
+        );
+    }
+}
