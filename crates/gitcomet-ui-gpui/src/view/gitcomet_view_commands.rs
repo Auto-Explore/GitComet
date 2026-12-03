@@ -377,6 +377,7 @@ impl GitCometView {
             Command::ToggleDetails => {
                 self.set_details_collapsed(!self.details_collapsed, cx);
             }
+            Command::ToggleHistoryAboveDiffs => self.toggle_history_above_diffs(cx),
             Command::ToggleDiffView => {
                 let next = match self.diff_view_mode {
                     DiffViewMode::Split => DiffViewMode::Inline,

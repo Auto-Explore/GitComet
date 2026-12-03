@@ -4,6 +4,7 @@ use gitcomet_core::domain::LogScope;
 use rustc_hash::FxHashMap;
 
 mod interactive_rebase;
+mod split;
 mod state;
 use state::{ICommitEditorMode, IRebaseDragState, IRebaseViewState};
 
@@ -11,6 +12,7 @@ use state::{ICommitEditorMode, IRebaseDragState, IRebaseViewState};
 pub(in crate::view) enum MainPaneContent {
     History,
     Diff,
+    HistoryAboveDiff,
     InteractiveRebase,
 }
 
@@ -24,6 +26,7 @@ pub(crate) struct MainPaneView {
     view_mode: GitCometViewMode,
     active_context_menu_invoker: Option<SharedString>,
     pub(in crate::view) interactive_rebase_states: FxHashMap<RepoId, IRebaseViewState>,
+    split: split::HistoryDiffSplit,
     _subscription: gpui::Subscription,
     #[cfg(any(test, feature = "benchmarks"))]
     pub(in crate::view) render_count: usize,
@@ -102,6 +105,7 @@ impl MainPaneView {
             view_mode,
             active_context_menu_invoker: None,
             interactive_rebase_states: FxHashMap::default(),
+            split: split::HistoryDiffSplit::default(),
             _subscription: subscription,
             #[cfg(any(test, feature = "benchmarks"))]
             render_count: 0,
@@ -167,9 +171,24 @@ impl MainPaneView {
     pub(in crate::view) fn active_repo(&self) -> Option<&RepoState> {
         self.active_repo_index.get(&self.state)
     }
+    /// The pane's mount in its parent. A cached view that re-renders
+    /// re-renders every cache inside it, so the split, whose halves are
+    /// cached on their own, mounts the pane uncached.
+    pub(in crate::view) fn mount(pane: &Entity<Self>, cx: &App) -> AnyElement {
+        if pane.read(cx).active_content(cx) == MainPaneContent::HistoryAboveDiff {
+            pane.clone().into_any_element()
+        } else {
+            stable_cached_fill_view(pane.clone())
+        }
+    }
+
     pub(in crate::view) fn active_content(&self, cx: &App) -> MainPaneContent {
         if self.diff_renderer.read(cx).rendered_diff_target().is_some() {
-            MainPaneContent::Diff
+            if self.history_above_diff(cx) && self.view_mode == GitCometViewMode::Normal {
+                MainPaneContent::HistoryAboveDiff
+            } else {
+                MainPaneContent::Diff
+            }
         } else if self.active_repo().is_some_and(|repo| {
             repo.interactive_rebase_setup.is_some() || repo.interactive_cherry_pick_setup.is_some()
         }) {
@@ -178,6 +197,26 @@ impl MainPaneView {
             MainPaneContent::History
         }
     }
+    /// The diff renderer owns the toggle, as it does its other view modes.
+    pub(in crate::view) fn history_above_diff(&self, cx: &App) -> bool {
+        self.diff_renderer.read(cx).history_above_diff
+    }
+
+    #[cfg(test)]
+    pub(in crate::view) fn history_split_height(&self) -> Option<Pixels> {
+        self.split.history_height()
+    }
+
+    pub(in crate::view) fn set_history_above_diff(
+        &mut self,
+        enabled: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.diff_renderer
+            .update(cx, |pane, cx| pane.set_history_above_diff(enabled, cx));
+        cx.notify();
+    }
+
     pub(in crate::view) fn history_is_active_surface(&self, cx: &App) -> bool {
         self.active_repo().is_some() && self.active_content(cx) == MainPaneContent::History
     }
@@ -554,6 +593,7 @@ impl Render for MainPaneView {
         match self.active_content(cx) {
             MainPaneContent::History => self.history_view.clone().into_any_element(),
             MainPaneContent::Diff => self.diff_renderer.clone().into_any_element(),
+            MainPaneContent::HistoryAboveDiff => self.history_above_diff_view(cx),
             MainPaneContent::InteractiveRebase => {
                 self.interactive_rebase_view(window, cx).into_any_element()
             }

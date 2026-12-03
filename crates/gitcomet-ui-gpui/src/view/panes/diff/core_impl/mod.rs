@@ -947,6 +947,17 @@ impl DiffRenderer {
         cx.notify();
     }
 
+    pub(in crate::view) fn set_history_above_diff(
+        &mut self,
+        enabled: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.history_above_diff != enabled {
+            self.history_above_diff = enabled;
+            cx.notify();
+        }
+    }
+
     pub(in crate::view) fn set_annotate_enabled(
         &mut self,
         next: bool,
