@@ -508,10 +508,9 @@ pub(super) struct TopReveal {
     pub(super) line: usize,
     /// How far past the line's top the viewport starts.
     pub(super) past: Pixels,
-    /// A sideways offset to take with it, as a scroll handle holds it.
+    /// The sideways offset to take with it, as a scroll handle holds it,
+    /// until it is applied.
     pub(super) x: Option<Pixels>,
-    /// Move a caret left out of view onto the first line in view.
-    pub(super) brings_caret: bool,
     pub(super) retries_remaining: u8,
     pub(super) layout_waits_remaining: u8,
 }

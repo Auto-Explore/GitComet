@@ -537,32 +537,16 @@ impl TextInput {
     }
 
     /// Scrolls the container so `line` is its first row, `past` pixels of it
-    /// already scrolled away. Applied on the next paint that has a layout, and
-    /// dropped by any later caret reveal, drag or text replacement.
-    pub fn scroll_line_to_top(&mut self, line: usize, past: Pixels, cx: &mut Context<Self>) {
-        self.queue_top_reveal(line, past, None, false, cx);
-    }
-
-    /// [`Self::scroll_line_to_top`] for a view the user is about to type in:
-    /// a caret that ends up out of view moves to the first place in view, so
-    /// the first keystroke does not scroll back to it. `x` is a sideways
-    /// offset to take with it, as a scroll handle holds it.
-    pub fn scroll_line_to_top_with_caret(
+    /// already scrolled away, at sideways offset `x` as a scroll handle holds
+    /// it. A caret that ends up out of view moves to the first place in view,
+    /// so the next keystroke does not scroll back to it. Applied on the next
+    /// paint that has a layout, and dropped by any later caret reveal, drag or
+    /// text replacement.
+    pub fn scroll_line_to_top(
         &mut self,
         line: usize,
         past: Pixels,
-        x: Option<Pixels>,
-        cx: &mut Context<Self>,
-    ) {
-        self.queue_top_reveal(line, past, x, true, cx);
-    }
-
-    fn queue_top_reveal(
-        &mut self,
-        line: usize,
-        past: Pixels,
-        x: Option<Pixels>,
-        brings_caret: bool,
+        x: Pixels,
         cx: &mut Context<Self>,
     ) {
         self.interaction.pending_cursor_autoscroll = false;
@@ -570,8 +554,7 @@ impl TextInput {
         self.interaction.pending_top_reveal = Some(TopReveal {
             line,
             past: past.max(px(0.0)),
-            x: x.map(|x| x.min(px(0.0))),
-            brings_caret,
+            x: Some(x.min(px(0.0))),
             retries_remaining: TEXT_INPUT_CURSOR_AUTOSCROLL_RETRIES,
             layout_waits_remaining: TEXT_INPUT_CURSOR_AUTOSCROLL_RETRIES,
         });
@@ -633,9 +616,8 @@ impl TextInput {
         }
         // On every pass, not only the last: a key typed between two of them
         // must already find the caret in view.
-        let caret_moved = !waiting_for_layout
-            && reveal.brings_caret
-            && self.bring_caret_into_view(&frame, target_x, target, cx);
+        let caret_moved =
+            !waiting_for_layout && self.bring_caret_into_view(&frame, target_x, target, cx);
         let needs_another_frame =
             moved || caret_moved || self.interaction.pending_top_reveal.is_some();
         if needs_another_frame {

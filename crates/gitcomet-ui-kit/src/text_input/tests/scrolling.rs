@@ -202,7 +202,9 @@ fn a_line_asked_for_lands_at_the_top_of_the_viewport(cx: &mut gpui::TestAppConte
     for soft_wrap in [false, true] {
         let (input, scroll, cx) = tall_fixture(cx, soft_wrap);
         cx.update(|_, app| {
-            input.update(app, |input, cx| input.scroll_line_to_top(120, px(0.0), cx))
+            input.update(app, |input, cx| {
+                input.scroll_line_to_top(120, px(0.0), px(0.0), cx)
+            })
         });
         settle(cx);
         assert_eq!(
@@ -212,7 +214,9 @@ fn a_line_asked_for_lands_at_the_top_of_the_viewport(cx: &mut gpui::TestAppConte
         );
 
         cx.update(|_, app| {
-            input.update(app, |input, cx| input.scroll_line_to_top(40, px(5.0), cx))
+            input.update(app, |input, cx| {
+                input.scroll_line_to_top(40, px(5.0), px(0.0), cx)
+            })
         });
         settle(cx);
         assert_eq!(
@@ -221,9 +225,9 @@ fn a_line_asked_for_lands_at_the_top_of_the_viewport(cx: &mut gpui::TestAppConte
             "soft_wrap={soft_wrap}: the part already scrolled past stays past"
         );
         assert_eq!(
-            cx.update(|_, app| input.read(app).cursor_offset()),
-            0,
-            "the reveal moves the view, not the caret"
+            caret_line(&input, cx),
+            41,
+            "soft_wrap={soft_wrap}: the caret comes along, clear of the top edge"
         );
     }
 }
@@ -233,7 +237,9 @@ fn a_line_asked_for_lands_at_the_top_of_the_viewport(cx: &mut gpui::TestAppConte
 fn a_top_reveal_survives_losing_focus(cx: &mut gpui::TestAppContext) {
     let (input, scroll, cx) = tall_fixture(cx, true);
     cx.update(|window, app| {
-        input.update(app, |input, cx| input.scroll_line_to_top(90, px(0.0), cx));
+        input.update(app, |input, cx| {
+            input.scroll_line_to_top(90, px(0.0), px(0.0), cx)
+        });
         window.blur(app);
     });
     settle(cx);
@@ -245,7 +251,7 @@ fn a_later_caret_reveal_replaces_a_top_reveal(cx: &mut gpui::TestAppContext) {
     let (input, scroll, cx) = tall_fixture(cx, true);
     cx.update(|_, app| {
         input.update(app, |input, cx| {
-            input.scroll_line_to_top(90, px(0.0), cx);
+            input.scroll_line_to_top(90, px(0.0), px(0.0), cx);
             input.set_cursor_offset(0, cx);
         })
     });
@@ -261,7 +267,7 @@ fn replacing_the_text_drops_a_top_reveal(cx: &mut gpui::TestAppContext) {
     let (input, scroll, cx) = tall_fixture(cx, true);
     cx.update(|_, app| {
         input.update(app, |input, cx| {
-            input.scroll_line_to_top(90, px(0.0), cx);
+            input.scroll_line_to_top(90, px(0.0), px(0.0), cx);
             input.set_text(tall_text().replace("line", "row"), cx);
             input.set_caret(0, cx);
         })
@@ -285,7 +291,7 @@ fn a_top_reveal_can_bring_the_caret_into_view(cx: &mut gpui::TestAppContext) {
         let (input, scroll, cx) = tall_fixture(cx, soft_wrap);
         cx.update(|_, app| {
             input.update(app, |input, cx| {
-                input.scroll_line_to_top_with_caret(121, px(0.0), None, cx)
+                input.scroll_line_to_top(121, px(0.0), px(0.0), cx)
             })
         });
         settle(cx);
@@ -308,7 +314,7 @@ fn a_top_reveal_can_bring_the_caret_into_view(cx: &mut gpui::TestAppContext) {
         cx.update(|_, app| {
             input.update(app, |input, cx| {
                 input.set_caret(0, cx);
-                input.scroll_line_to_top_with_caret(121, nearly_a_line, None, cx);
+                input.scroll_line_to_top(121, nearly_a_line, px(0.0), cx);
             })
         });
         settle(cx);
@@ -323,7 +329,7 @@ fn a_top_reveal_can_bring_the_caret_into_view(cx: &mut gpui::TestAppContext) {
             input.update(app, |input, cx| {
                 let line_123 = input.text().match_indices('\n').nth(122).unwrap().0 + 1;
                 input.set_caret(line_123, cx);
-                input.scroll_line_to_top_with_caret(121, px(0.0), None, cx);
+                input.scroll_line_to_top(121, px(0.0), px(0.0), cx);
             })
         });
         settle(cx);
@@ -382,7 +388,7 @@ fn a_top_reveal_brings_the_caret_onto_a_row_of_a_line_that_fills_the_view(
     let three_rows = cx.update(|_, app| input.read(app).layout.line_height) * 3.0;
     cx.update(|_, app| {
         input.update(app, |input, cx| {
-            input.scroll_line_to_top_with_caret(50, three_rows, None, cx)
+            input.scroll_line_to_top(50, three_rows, px(0.0), cx)
         })
     });
     settle(cx);
@@ -400,7 +406,7 @@ fn a_top_reveal_brings_the_caret_on_its_first_pass(cx: &mut gpui::TestAppContext
     let (input, _scroll, cx) = tall_fixture(cx, false);
     let (still_settling, caret_line) = cx.update(|_, app| {
         input.update(app, |input, cx| {
-            input.scroll_line_to_top_with_caret(121, px(0.0), None, cx);
+            input.scroll_line_to_top(121, px(0.0), px(0.0), cx);
             input.reveal_pending_line_at_top(cx);
             (
                 input.interaction.pending_top_reveal.is_some(),
@@ -419,7 +425,7 @@ fn a_top_reveal_stays_inside_the_line_it_names(cx: &mut gpui::TestAppContext) {
     let line_height = cx.update(|_, app| input.read(app).layout.line_height);
     cx.update(|_, app| {
         input.update(app, |input, cx| {
-            input.scroll_line_to_top(120, line_height * 3.0 + px(5.0), cx)
+            input.scroll_line_to_top(120, line_height * 3.0 + px(5.0), px(0.0), cx)
         })
     });
     settle(cx);
@@ -458,7 +464,7 @@ fn a_top_reveal_is_asked_again_when_a_wrap_estimate_lands(cx: &mut gpui::TestApp
     cx.update(|_, app| {
         input.update(app, |input, cx| {
             input.wrap.pending_job = Some(job);
-            input.scroll_line_to_top(120, px(0.0), cx);
+            input.scroll_line_to_top(120, px(0.0), px(0.0), cx);
         })
     });
     settle(cx);
@@ -471,7 +477,7 @@ fn a_top_reveal_is_asked_again_when_a_wrap_estimate_lands(cx: &mut gpui::TestApp
     cx.update(|_, app| {
         input.update(app, |input, cx| {
             input.wrap.pending_job = Some(job);
-            input.scroll_line_to_top(120, px(0.0), cx);
+            input.scroll_line_to_top(120, px(0.0), px(0.0), cx);
         })
     });
     settle(cx);
