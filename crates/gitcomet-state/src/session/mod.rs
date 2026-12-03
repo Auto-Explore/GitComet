@@ -37,8 +37,8 @@ pub struct UiSession {
     pub sidebar_width: Option<u32>,
     pub details_width: Option<u32>,
     pub sidebar_collapsed: Option<bool>,
-    /// The restored workspace's split; off without one.
-    pub history_above_diff: bool,
+    /// The restored workspace's diff placement and split height.
+    pub diff_placement: Option<String>,
     pub history_split_height: Option<u32>,
     pub theme_mode: Option<String>,
     pub ui_scale_percent: Option<u32>,
@@ -521,9 +521,9 @@ pub fn load_from_path(path: &Path) -> UiSession {
             .as_ref()
             .map(|layout| layout.sidebar_collapsed)
             .or(file.sidebar_collapsed),
-        history_above_diff: restored_layout
+        diff_placement: restored_layout
             .as_ref()
-            .is_some_and(|layout| layout.history_above_diff),
+            .and_then(|layout| layout.diff_placement.clone()),
         history_split_height: restored_layout
             .as_ref()
             .and_then(|layout| layout.history_split_height),

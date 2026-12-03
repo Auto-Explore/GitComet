@@ -467,8 +467,12 @@ impl GitCometView {
             }
         });
         self.main_pane.update(cx, |pane, cx| {
-            pane.restore_history_split(
-                layout.history_above_diff,
+            pane.restore_diff_placement(
+                layout
+                    .diff_placement
+                    .as_deref()
+                    .and_then(DiffPlacement::from_key)
+                    .unwrap_or_default(),
                 ui_scale::design_units_from_stored(layout.history_split_height),
                 cx,
             )

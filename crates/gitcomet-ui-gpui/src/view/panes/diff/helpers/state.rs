@@ -560,7 +560,7 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) mergetool_view_three_way: bool,
     pub(in crate::view) diff_view: DiffViewMode,
     pub(in crate::view) annotate_enabled: bool,
-    pub(in crate::view) history_above_diff: bool,
+    pub(in crate::view) placement: DiffPlacement,
     /// Width (design px) of the annotate column; user-resizable, session-local.
     pub(in crate::view) annotate_column_width: f32,
     /// Active annotate-column resize drag, if any.

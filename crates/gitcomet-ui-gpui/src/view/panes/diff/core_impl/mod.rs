@@ -947,20 +947,28 @@ impl DiffRenderer {
         cx.notify();
     }
 
-    /// The open diff sits below History in the split.
-    pub(in crate::view) fn shown_below_history(&self) -> bool {
-        self.history_above_diff
-            && self.view_mode == GitCometViewMode::Normal
-            && self.rendered_diff_target().is_some()
+    /// The chosen placement, whether or not a diff is open.
+    pub(in crate::view) fn placement(&self) -> DiffPlacement {
+        self.placement
     }
 
-    pub(in crate::view) fn set_history_above_diff(
+    /// The placement in effect: full screen unless a diff is open in the
+    /// normal view.
+    pub(in crate::view) fn effective_placement(&self) -> DiffPlacement {
+        if self.view_mode == GitCometViewMode::Normal && self.rendered_diff_target().is_some() {
+            self.placement
+        } else {
+            DiffPlacement::FullScreen
+        }
+    }
+
+    pub(in crate::view) fn set_placement(
         &mut self,
-        enabled: bool,
+        placement: DiffPlacement,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.history_above_diff != enabled {
-            self.history_above_diff = enabled;
+        if self.placement != placement {
+            self.placement = placement;
             cx.notify();
         }
     }

@@ -171,7 +171,7 @@ pub(super) fn for_window(root: WeakEntity<GitCometView>) -> DiffCommands {
                         cx.notify();
                     })
                 }
-                DiffCommand::ToggleHistoryAboveDiffs => root.toggle_history_above_diffs(cx),
+                DiffCommand::SetPlacement(placement) => root.set_diff_placement(placement, cx),
                 DiffCommand::SelectShownCommit { repo, commit } => {
                     root.main_pane.update(cx, |pane, cx| {
                         pane.select_shown_diff_commit(repo, commit, cx)

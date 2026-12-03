@@ -307,7 +307,7 @@ impl DiffRenderer {
             mergetool_view_three_way: preferences.merge_tool.view_three_way,
             diff_view: diff_view_mode,
             annotate_enabled,
-            history_above_diff: false,
+            placement: DiffPlacement::default(),
             annotate_column_width: rows::DIFF_ANNOTATION_COLUMN_WIDTH_PX,
             annotate_resize: None,
             blame_annot_hover: None,

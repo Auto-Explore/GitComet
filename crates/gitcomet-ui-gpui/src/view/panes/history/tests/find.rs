@@ -3166,7 +3166,7 @@ fn indexed_history_find_range_then_toggle_predicts_the_store_focus(cx: &mut gpui
     wait_for_selection(cx, &view, &store, &indexed_find_id(5));
 }
 
-/// With History above an open diff, F3 steps History's find while History
+/// With History split beside an open diff, F3 steps History's find while History
 /// holds focus and leaves focus there; from the diff, F3 is the diff's and
 /// History's selection stays.
 #[gpui::test]
@@ -3200,12 +3200,14 @@ fn f3_steps_the_split_stop_holding_focus(cx: &mut gpui::TestAppContext) {
     cx.update(|_window, app| {
         let ui_model = view.read(app).ui_model.clone();
         ui_model.update(app, |model, cx| model.set_state(state, cx));
-        view.update(app, |root, cx| root.toggle_history_above_diffs(cx));
+        view.update(app, |root, cx| {
+            root.set_diff_placement(DiffPlacement::SplitBelow, cx)
+        });
     });
     draw_and_park(cx);
     assert_eq!(
         cx.update(|_window, app| view.read(app).main_pane.read(app).active_content(app)),
-        crate::view::panes::main::MainPaneContent::HistoryAboveDiff
+        crate::view::panes::main::MainPaneContent::Split
     );
     assert!(find_is_open(cx, &view), "the find stays open in the split");
 

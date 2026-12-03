@@ -2,8 +2,8 @@ use super::DiffRenderer;
 use crate::view::documents::buffers::DocumentOwner;
 use crate::view::tooltip_host::TooltipHost;
 use crate::view::{
-    ChangeTrackingView, DiffContentMode, DiffViewMode, DiffWhitespaceMode, ErrorReport,
-    PopoverRequest, StatusSection, components,
+    ChangeTrackingView, DiffContentMode, DiffPlacement, DiffViewMode, DiffWhitespaceMode,
+    ErrorReport, PopoverRequest, StatusSection, components,
 };
 use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget};
 use gitcomet_state::model::RepoId;
@@ -57,7 +57,7 @@ pub(in crate::view) enum DiffCommand {
         repo: RepoId,
         commit: CommitId,
     },
-    ToggleHistoryAboveDiffs,
+    SetPlacement(DiffPlacement),
     FocusReviewFiles {
         window: AnyWindowHandle,
     },

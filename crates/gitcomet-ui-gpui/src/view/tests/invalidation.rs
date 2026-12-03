@@ -797,7 +797,11 @@ fn split_test_shell(
         .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     store.replace_snapshot_for_test(Arc::new(state));
     sync_view_snapshot(cx, &view);
-    cx.update(|_window, app| view.update(app, |root, cx| root.toggle_history_above_diffs(cx)));
+    cx.update(|_window, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_placement(DiffPlacement::SplitBelow, cx)
+        })
+    });
     cx.simulate_resize(gpui::size(px(1400.0), px(900.0)));
     test_support::redraw(cx);
     test_support::redraw(cx);

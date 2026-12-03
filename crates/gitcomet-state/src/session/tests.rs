@@ -4397,11 +4397,11 @@ fn split_workspace(layout: WorkspaceLayout) -> WorkspaceFile {
 }
 
 #[test]
-fn a_workspace_keeps_its_history_above_diff_split() {
+fn a_workspace_keeps_its_diff_placement() {
     let dir_guard = tempfile::tempdir().expect("create tempdir");
     let path = dir_guard.path().join("session.json");
     let layout = WorkspaceLayout {
-        history_above_diff: true,
+        diff_placement: Some("split_below".into()),
         history_split_height: Some(300),
         ..WorkspaceLayout::default()
     };
@@ -4417,18 +4417,18 @@ fn a_workspace_keeps_its_history_above_diff_split() {
 
     let loaded = load_from_path(&path);
     assert_eq!(loaded.workspaces[0].layout, layout);
-    assert!(loaded.history_above_diff);
+    assert_eq!(loaded.diff_placement.as_deref(), Some("split_below"));
     assert_eq!(loaded.history_split_height, Some(300));
 }
 
 #[test]
-fn a_workspace_saved_before_the_split_opens_without_it() {
+fn a_workspace_saved_before_the_placement_opens_without_it() {
     let dir_guard = tempfile::tempdir().expect("create tempdir");
     let path = dir_guard.path().join("session.json");
     let mut workspace =
         serde_json::to_value(split_workspace(WorkspaceLayout::default())).expect("serialize");
     let layout = workspace["layout"].as_object_mut().expect("layout object");
-    layout.remove("history_above_diff");
+    layout.remove("diff_placement");
     layout.remove("history_split_height");
     persist_to_path(
         &path,
@@ -4441,6 +4441,31 @@ fn a_workspace_saved_before_the_split_opens_without_it() {
 
     let loaded = load_from_path(&path);
     assert_eq!(loaded.workspaces.len(), 1, "the old workspace still loads");
-    assert!(!loaded.history_above_diff);
+    assert_eq!(loaded.diff_placement, None);
     assert_eq!(loaded.history_split_height, None);
+}
+
+/// A placement of the wrong type resets only itself, not the layout.
+#[test]
+fn a_malformed_diff_placement_keeps_the_rest_of_the_layout() {
+    let dir_guard = tempfile::tempdir().expect("create tempdir");
+    let path = dir_guard.path().join("session.json");
+    let mut workspace = serde_json::to_value(split_workspace(WorkspaceLayout {
+        history_split_height: Some(300),
+        ..WorkspaceLayout::default()
+    }))
+    .expect("serialize");
+    workspace["layout"]["diff_placement"] = serde_json::json!(7);
+    persist_to_path(
+        &path,
+        &serde_json::json!({
+            "version": CURRENT_SESSION_FILE_VERSION,
+            "workspaces": [workspace],
+        }),
+    )
+    .expect("seed session");
+
+    let loaded = load_from_path(&path);
+    assert_eq!(loaded.diff_placement, None);
+    assert_eq!(loaded.history_split_height, Some(300));
 }

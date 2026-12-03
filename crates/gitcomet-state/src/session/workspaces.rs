@@ -103,9 +103,11 @@ pub struct WorkspaceLayout {
     pub sidebar_collapsed: bool,
     pub change_tracking_height: Option<u32>,
     pub untracked_height: Option<u32>,
-    /// History shows above an open diff.
-    pub history_above_diff: bool,
-    /// History's share of that split, in design units.
+    /// Where an open diff sits: the UI's placement key. `None` and
+    /// unknown keys mean full screen.
+    #[serde(deserialize_with = "lenient")]
+    pub diff_placement: Option<String>,
+    /// History's height in a split, in design units.
     pub history_split_height: Option<u32>,
 }
 
@@ -415,7 +417,7 @@ pub(super) fn legacy_workspace_from_projection(file: &UiSessionFile) -> Option<W
             sidebar_collapsed: file.sidebar_collapsed.unwrap_or(false),
             change_tracking_height: file.change_tracking_height,
             untracked_height: file.untracked_height,
-            history_above_diff: false,
+            diff_placement: None,
             history_split_height: None,
         },
         placement: PortableWindowPlacement::default(),

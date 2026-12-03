@@ -57,8 +57,8 @@ enum Focus {
     StatusList,
     /// The commit message field: its own text input.
     CommitMessage,
-    /// History, shown above the diff in the split.
-    HistoryAboveDiff,
+    /// History, shown beside the diff in a split.
+    HistoryBesideDiff,
 }
 
 /// Draws until the diff reloaded after S and the next block is outlined.
@@ -327,8 +327,10 @@ fn press_in(
                     .focus_handle();
                 window.focus(&handle, app);
             }
-            Focus::HistoryAboveDiff => {
-                view.update(app, |root, cx| root.toggle_history_above_diffs(cx));
+            Focus::HistoryBesideDiff => {
+                view.update(app, |root, cx| {
+                    root.set_diff_placement(DiffPlacement::SplitBelow, cx)
+                });
                 let handle = view
                     .read(app)
                     .main_pane
@@ -782,7 +784,7 @@ fn line_keys_act_on_the_block_f3_outlined(cx: &mut gpui::TestAppContext) {
     }
 }
 
-/// Keys pressed in History, split above the diff, belong to History: S and
+/// Keys pressed in History, split beside the diff, belong to History: S and
 /// U never act on the diff's outlined block below it.
 #[gpui::test]
 fn line_keys_pressed_in_history_above_the_diff_act_on_nothing(cx: &mut gpui::TestAppContext) {
@@ -792,7 +794,7 @@ fn line_keys_pressed_in_history_above_the_diff_act_on_nothing(cx: &mut gpui::Tes
             DiffArea::Unstaged,
             DiffViewMode::Inline,
             Select::Navigated(0),
-            Focus::HistoryAboveDiff,
+            Focus::HistoryBesideDiff,
             key,
         );
         assert!(!pressed.acted, "{key} in History must not act on the diff");
