@@ -202,9 +202,20 @@ impl MainPaneView {
         self.diff_renderer.read(cx).history_above_diff
     }
 
-    #[cfg(test)]
-    pub(in crate::view) fn history_split_height(&self) -> Option<Pixels> {
+    /// Design units.
+    pub(in crate::view) fn history_split_height(&self) -> Option<f32> {
         self.split.history_height()
+    }
+
+    /// Takes a workspace's saved split.
+    pub(in crate::view) fn restore_history_split(
+        &mut self,
+        enabled: bool,
+        history_height: Option<f32>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.split.set_history_height(history_height);
+        self.set_history_above_diff(enabled, cx);
     }
 
     pub(in crate::view) fn set_history_above_diff(

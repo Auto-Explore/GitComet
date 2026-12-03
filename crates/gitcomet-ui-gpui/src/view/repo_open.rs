@@ -466,6 +466,13 @@ impl GitCometView {
                 pane.set_untracked_height_from_pixels(Some(scale.px(height as f32)));
             }
         });
+        self.main_pane.update(cx, |pane, cx| {
+            pane.restore_history_split(
+                layout.history_above_diff,
+                ui_scale::design_units_from_stored(layout.history_split_height),
+                cx,
+            )
+        });
         self.set_sidebar_collapsed(layout.sidebar_collapsed, cx);
         self.clamp_pane_widths_to_window();
 

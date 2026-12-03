@@ -672,6 +672,8 @@ impl GitCometView {
         let restored_sidebar_width = ui_preferences.window.sidebar_width;
         let restored_details_width = ui_preferences.window.details_width;
         let restored_sidebar_collapsed = ui_preferences.window.sidebar_collapsed;
+        let restored_history_above_diff = ui_preferences.window.history_above_diff;
+        let restored_history_split_height = ui_preferences.window.history_split_height;
         let _ = crate::theme::ensure_user_themes_dir_exists();
         let theme_mode = ui_preferences.appearance.theme_mode.clone();
         let workspace_theme_mode = workspace_theme_key.as_deref().and_then(ThemeMode::from_key);
@@ -1161,6 +1163,13 @@ impl GitCometView {
             ui_scale::design_units_from_stored(restored_details_width)
                 .unwrap_or(420.0)
                 .max(DETAILS_MIN_PX);
+        main_pane.update(cx, |pane, cx| {
+            pane.restore_history_split(
+                restored_history_above_diff,
+                ui_scale::design_units_from_stored(restored_history_split_height),
+                cx,
+            )
+        });
         let initial_sidebar_width = scale.px(initial_sidebar_width_design);
         let initial_details_width = scale.px(initial_details_width_design);
         // Reopen collapsed if the user quit while collapsed: the render width must
@@ -2508,6 +2517,7 @@ impl GitCometView {
             let enabled = !pane.history_above_diff(cx);
             pane.set_history_above_diff(enabled, cx);
         });
+        self.schedule_ui_settings_persist(cx);
     }
 
     pub(in crate::view) fn select_adjacent_commit(

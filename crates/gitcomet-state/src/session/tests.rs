@@ -4377,3 +4377,70 @@ fn a_session_written_under_the_solo_key_still_restores_its_focus() {
         )])),
     );
 }
+
+fn split_workspace(layout: WorkspaceLayout) -> WorkspaceFile {
+    WorkspaceFile {
+        id: WorkspaceId::from_u128(7),
+        custom_name: None,
+        color: None,
+        repositories: vec!["/work/alpha".to_string()],
+        active_repository: Some("/work/alpha".to_string()),
+        restore_on_launch: true,
+        last_activation_order: 1,
+        layout,
+        placement: PortableWindowPlacement::default(),
+        theme_mode: None,
+        created_at: None,
+        last_opened_at: None,
+        extensions: ExtensionNamespaces::default(),
+    }
+}
+
+#[test]
+fn a_workspace_keeps_its_history_above_diff_split() {
+    let dir_guard = tempfile::tempdir().expect("create tempdir");
+    let path = dir_guard.path().join("session.json");
+    let layout = WorkspaceLayout {
+        history_above_diff: true,
+        history_split_height: Some(300),
+        ..WorkspaceLayout::default()
+    };
+    persist_to_path(
+        &path,
+        &UiSessionFile {
+            version: CURRENT_SESSION_FILE_VERSION,
+            workspaces: Some(vec![split_workspace(layout.clone())]),
+            ..UiSessionFile::default()
+        },
+    )
+    .expect("seed session");
+
+    let loaded = load_from_path(&path);
+    assert_eq!(loaded.workspaces[0].layout, layout);
+    assert!(loaded.history_above_diff);
+    assert_eq!(loaded.history_split_height, Some(300));
+}
+
+#[test]
+fn a_workspace_saved_before_the_split_opens_without_it() {
+    let dir_guard = tempfile::tempdir().expect("create tempdir");
+    let path = dir_guard.path().join("session.json");
+    let mut workspace =
+        serde_json::to_value(split_workspace(WorkspaceLayout::default())).expect("serialize");
+    let layout = workspace["layout"].as_object_mut().expect("layout object");
+    layout.remove("history_above_diff");
+    layout.remove("history_split_height");
+    persist_to_path(
+        &path,
+        &serde_json::json!({
+            "version": CURRENT_SESSION_FILE_VERSION,
+            "workspaces": [workspace],
+        }),
+    )
+    .expect("seed session");
+
+    let loaded = load_from_path(&path);
+    assert_eq!(loaded.workspaces.len(), 1, "the old workspace still loads");
+    assert!(!loaded.history_above_diff);
+    assert_eq!(loaded.history_split_height, None);
+}

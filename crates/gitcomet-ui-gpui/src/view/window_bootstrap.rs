@@ -176,6 +176,8 @@ impl PreparedWindowBootstrap {
                 ui_session.sidebar_collapsed = Some(false);
                 ui_session.change_tracking_height = None;
                 ui_session.untracked_height = None;
+                ui_session.history_above_diff = false;
+                ui_session.history_split_height = None;
                 (None, Vec::new(), None, None, None)
             }
             WorkspaceBootstrap::Saved(workspace) => {
@@ -189,6 +191,8 @@ impl PreparedWindowBootstrap {
                 ui_session.sidebar_collapsed = Some(workspace.layout.sidebar_collapsed);
                 ui_session.change_tracking_height = workspace.layout.change_tracking_height;
                 ui_session.untracked_height = workspace.layout.untracked_height;
+                ui_session.history_above_diff = workspace.layout.history_above_diff;
+                ui_session.history_split_height = workspace.layout.history_split_height;
                 (
                     Some(workspace.id),
                     workspace.repositories,
