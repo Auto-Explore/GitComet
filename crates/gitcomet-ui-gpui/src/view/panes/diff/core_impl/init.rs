@@ -499,6 +499,7 @@ impl DiffRenderer {
             diff_surface_frame: 0,
             diff_surface_memo: std::cell::RefCell::new(None),
             stream: None,
+            stream_search_step: None,
             image_preview_group,
             image_preview_active: false,
             file_image_sources: Default::default(),

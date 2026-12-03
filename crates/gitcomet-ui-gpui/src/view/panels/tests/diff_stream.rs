@@ -859,3 +859,52 @@ fn a_conflicted_file_is_a_card_with_resolve_not_a_loaded_diff(cx: &mut gpui::Tes
         diff.diff_target.as_ref() == Some(&conflicted) && diff.stream_scope.is_none()
     });
 }
+
+#[gpui::test]
+fn search_opens_over_the_stream_and_reads_every_file_a_few_at_a_time(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..16).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+    // Ctrl/Cmd+F's route: the pane's search, over the stream.
+    let opened = cx.update(|window, app| {
+        let main_pane = view.read(app).main_pane.clone();
+        main_pane.update(app, |pane, cx| pane.open_search_for_active_view(window, cx))
+    });
+    assert!(opened, "the stream can be searched");
+    cx.update(|_, app| {
+        let renderer = view.read(app).diff_renderer.clone();
+        renderer.update(app, |pane, cx| {
+            pane.diff_search_query = "needle".into();
+            cx.notify();
+        });
+    });
+
+    // Every file is read, though only the ones near the viewport stay loaded.
+    let most_live = std::cell::Cell::new(0);
+    wait_until(cx, "the search reads every file", |cx| {
+        sync_store_snapshot(cx, &view);
+        cx.update(|_, app| {
+            let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+            most_live.set(most_live.get().max(stream.loaded_renderers().len()));
+            stream.search_progress() == Some((paths.len(), true))
+        })
+    });
+    // The window plus the one file being read, never the whole list.
+    let most_live = most_live.get();
+    assert!(
+        most_live < paths.len(),
+        "the files are read a few at a time: {most_live} live of {}",
+        paths.len()
+    );
+    let label = cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+        stream.search_status(app).label().to_string()
+    });
+    assert_eq!(label, "No matches", "nothing in this fixture has content");
+}

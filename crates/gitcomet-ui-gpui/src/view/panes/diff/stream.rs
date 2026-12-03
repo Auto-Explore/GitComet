@@ -4,6 +4,7 @@
 mod geometry;
 pub(in crate::view) mod targets;
 
+use super::diff_search::DiffSearchOptions;
 use super::hosted_binding::HostedLayout;
 use super::input::DiffPaneInput;
 use super::review_navigation::StreamStep;
@@ -74,6 +75,8 @@ pub(crate) struct DiffStreamView {
     selection_held: bool,
     /// The viewed file last reported to the store.
     reported: Option<DiffTarget>,
+    /// The pane's search over every file of the stream.
+    search: Option<StreamSearch>,
     /// Long diffs the user asked to see; the rest wait behind a card.
     shown: FxHashSet<PathBuf>,
     /// The split columns' ratio, one for every file: a drag in any file
@@ -117,6 +120,7 @@ impl DiffStreamView {
             placed: px(0.0),
             selection_held: false,
             reported: None,
+            search: None,
             shown: FxHashSet::default(),
             split_ratio: 0.5,
             measured_under: None,
@@ -732,6 +736,196 @@ impl DiffStreamView {
         }))
     }
 
+    /// Starts, changes or ends the search the pane's bar asks for.
+    pub(in crate::view) fn set_search(
+        &mut self,
+        search: Option<(SharedString, DiffSearchOptions)>,
+        cx: &mut Context<Self>,
+    ) {
+        let unchanged = match (&self.search, &search) {
+            (None, None) => true,
+            (Some(current), Some((query, options))) => {
+                current.query == *query && current.options == *options
+            }
+            _ => false,
+        };
+        if unchanged {
+            return;
+        }
+        self.search = search.map(|(query, options)| StreamSearch {
+            query,
+            options,
+            counts: FxHashMap::default(),
+            landing: None,
+        });
+        if self.search.is_none() {
+            for renderer in self
+                .sections
+                .iter()
+                .filter_map(|section| section.renderer.as_ref())
+            {
+                renderer.update(cx, |pane, cx| {
+                    pane.stream_search_clear();
+                    cx.notify();
+                });
+            }
+        }
+        cx.notify();
+    }
+
+    /// The first file the search has not read, which is loaded for it.
+    fn search_scan_target(&self) -> Option<usize> {
+        let search = self.search.as_ref()?;
+        self.sections.iter().position(|section| {
+            self.placeholder(section).is_none() && !search.counts.contains_key(&section.entry.key)
+        })
+    }
+
+    /// Searches every loaded file for the query and records its matches.
+    /// True when a file was read for the first time, so the next one can be.
+    fn search_live_sections(&mut self, cx: &mut Context<Self>) -> bool {
+        let Some(search) = &mut self.search else {
+            return false;
+        };
+        let read_before = search.counts.len();
+        for section in &self.sections {
+            let Some(renderer) = &section.renderer else {
+                continue;
+            };
+            let matches = renderer.update(cx, |pane, _| {
+                pane.stream_file_loaded()
+                    .then(|| pane.stream_search_apply(&search.query, search.options))
+                    .flatten()
+            });
+            if let Some(matches) = matches {
+                search.counts.insert(section.entry.key.clone(), matches);
+            }
+        }
+        // A file stepped into shows its first or last match once searched.
+        if let Some((key, last)) = search.landing.clone()
+            && let Some(&matches) = search.counts.get(&key)
+        {
+            search.landing = None;
+            if matches > 0
+                && let Some(renderer) = self
+                    .sections
+                    .iter()
+                    .find(|section| section.entry.key == key)
+                    .and_then(|section| section.renderer.as_ref())
+            {
+                let ix = if last { matches - 1 } else { 0 };
+                renderer.update(cx, |pane, cx| {
+                    pane.stream_search_select(ix);
+                    cx.notify();
+                });
+            }
+        }
+        search.counts.len() > read_before
+    }
+
+    /// The bar's label: the focused match over all files, how many there
+    /// are, and in how many files.
+    pub(in crate::view) fn search_status(&self, cx: &App) -> components::QuickSearchStatus {
+        use components::QuickSearchStatus;
+        let Some(search) = &self.search else {
+            return QuickSearchStatus::Empty;
+        };
+        let complete = self.search_scan_target().is_none();
+        let total: usize = search.counts.values().sum();
+        if total == 0 {
+            return if complete {
+                QuickSearchStatus::NoMatches
+            } else {
+                QuickSearchStatus::Searching
+            };
+        }
+        // The focused match is the viewed file's; those before it count first.
+        let viewed = self.viewed_section();
+        let current = self
+            .sections
+            .get(viewed)
+            .and_then(|section| section.renderer.as_ref())
+            .and_then(|renderer| renderer.read(cx).diff_search_match_ix)
+            .map(|ix| {
+                let before: usize = self.sections[..viewed]
+                    .iter()
+                    .filter_map(|section| search.counts.get(&section.entry.key))
+                    .sum();
+                before + ix
+            });
+        QuickSearchStatus::Stream {
+            current,
+            total,
+            files: search.counts.values().filter(|count| **count > 0).count(),
+            complete,
+        }
+    }
+
+    /// Steps to the next or previous match, on into the next file that has
+    /// one, wrapping at the ends.
+    pub(in crate::view) fn step_search(&mut self, forward: bool, cx: &mut Context<Self>) {
+        let Some(search) = &self.search else {
+            return;
+        };
+        let viewed = self.viewed_section();
+        let Some(section) = self.sections.get(viewed) else {
+            return;
+        };
+        // Inside the viewed file while it has a match that way.
+        let within = section.renderer.as_ref().and_then(|renderer| {
+            let pane = renderer.read(cx);
+            let matches = pane.diff_search_matches.len();
+            match pane.diff_search_match_ix {
+                _ if matches == 0 => None,
+                None => Some(if forward { 0 } else { matches - 1 }),
+                Some(ix) if forward => (ix + 1 < matches).then_some(ix + 1),
+                Some(ix) => ix.checked_sub(1),
+            }
+        });
+        if let (Some(ix), Some(renderer)) = (within, &section.renderer) {
+            renderer.update(cx, |pane, cx| {
+                pane.stream_search_select(ix);
+                cx.notify();
+            });
+            self.active = Some(section.entry.key.clone());
+            cx.notify();
+            return;
+        }
+        // The next file with a match, around the ends and back to this one.
+        let files = self.sections.len();
+        let order = (1..=files).map(|step| {
+            if forward {
+                (viewed + step) % files
+            } else {
+                (viewed + files - step) % files
+            }
+        });
+        let Some(next) = order.map(|ix| &self.sections[ix]).find(|section| {
+            search
+                .counts
+                .get(&section.entry.key)
+                .is_some_and(|n| *n > 0)
+        }) else {
+            return;
+        };
+        let (key, target) = (next.entry.key.clone(), next.entry.target.clone());
+        let Some(stream) = &self.key else {
+            return;
+        };
+        self.store.dispatch(Msg::SelectDiff {
+            repo_id: stream.repo_id,
+            target,
+        });
+        self.follow_in_file_list(&key, cx);
+        self.active = Some(key.clone());
+        if let Some(search) = &mut self.search {
+            // The file may have unloaded since it was read: search it again.
+            search.counts.remove(&key);
+            search.landing = Some((key, !forward));
+        }
+        cx.notify();
+    }
+
     /// The card a section shows in place of its diff, if it does.
     fn placeholder(&self, section: &StreamSection) -> Option<Placeholder> {
         match section.entry.body {
@@ -754,10 +948,14 @@ impl DiffStreamView {
             ..(visible.end + LOADED_MARGIN).min(self.sections.len());
         let mut open = Vec::new();
         let mut close = Vec::new();
+        // One file beyond the window at a time, while a search still has
+        // files to read.
+        let scan = self.search_scan_target();
         for ix in 0..self.sections.len() {
             let loaded = self.sections[ix].renderer.is_some();
             // A card loads nothing.
-            let wanted = wanted.contains(&ix) && self.placeholder(&self.sections[ix]).is_none();
+            let wanted = (wanted.contains(&ix) || scan == Some(ix))
+                && self.placeholder(&self.sections[ix]).is_none();
             if wanted && !loaded {
                 let view = self.sections[ix].view;
                 let Some(renderer) = self.section_renderer(view, window, cx) else {
@@ -893,6 +1091,17 @@ impl DiffStreamView {
             cx.notify();
         }
     }
+}
+
+/// A query over every file of the stream.
+struct StreamSearch {
+    query: SharedString,
+    options: DiffSearchOptions,
+    /// Matches per file, for each file searched so far.
+    counts: FxHashMap<PathBuf, usize>,
+    /// A file stepped into for its first match, or its last, once it has
+    /// loaded and been searched.
+    landing: Option<(PathBuf, bool)>,
 }
 
 /// What a section's button does: its heading's Edit, or its card's action.
@@ -1057,6 +1266,10 @@ impl Render for DiffStreamView {
         }
         self.plan_loaded_sections(first..end.max(first), window, cx);
         self.land_step(cx);
+        if self.search_live_sections(cx) {
+            // Draw again to load the next file the search has not read.
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+        }
         self.focus_stepped_file(window, cx);
         self.sync_section_width(window, cx);
         self.take_scroll_requests(&tops, header, pitch, cx);
@@ -1272,6 +1485,12 @@ impl DiffStreamView {
         let handle = self.scroll.0.borrow().base_handle.clone();
         handle.set_offset(point(handle.offset().x, -top));
         cx.notify();
+    }
+
+    /// How many files the search has read, and whether it has read them all.
+    pub(in crate::view) fn search_progress(&self) -> Option<(usize, bool)> {
+        let search = self.search.as_ref()?;
+        Some((search.counts.len(), self.search_scan_target().is_none()))
     }
 
     /// The live sections' renderers.

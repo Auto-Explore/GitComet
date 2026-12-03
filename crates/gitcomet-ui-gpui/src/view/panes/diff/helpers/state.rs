@@ -529,6 +529,9 @@ pub(crate) struct DiffRenderer {
 
     pub(in crate::view) hosted_decor: Option<super::super::hosted_binding::HostedDiffDecor>,
     pub(in crate::view) hosted_content_width: Option<Pixels>,
+    /// A search step (forward?) the pane owes its stream: asked for where no
+    /// context is at hand, carried out when the pane next draws.
+    pub(in crate::view) stream_search_step: Option<bool>,
     /// The main pane's stream, which stands in for this pane's body while it shows.
     pub(in crate::view) stream: Option<Entity<super::super::stream::DiffStreamView>>,
 

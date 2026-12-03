@@ -2347,8 +2347,60 @@ impl DiffRenderer {
         }
     }
 
+    /// Searches this stream file for the stream's query. Returns its
+    /// matches once they are in; `None` while a worker still has them.
+    pub(in crate::view) fn stream_search_apply(
+        &mut self,
+        query: &SharedString,
+        options: DiffSearchOptions,
+    ) -> Option<usize> {
+        if !self.diff_search_active
+            || self.diff_search_query != *query
+            || self.diff_search_options != options
+        {
+            self.diff_search_query = query.clone();
+            self.diff_search_options = options;
+            self.diff_search_active = true;
+            self.clear_diff_text_query_overlay_cache();
+            self.diff_search_recompute_matches();
+            // Reading a file for the stream's count moves nothing: no match
+            // is focused, and the stream is not asked to scroll to one.
+            self.diff_search_match_ix = None;
+            self.stream_scroll_request = None;
+        }
+        (!self.diff_search_result_pending()).then_some(self.diff_search_matches.len())
+    }
+
+    /// Drops the stream's query from this file.
+    pub(in crate::view) fn stream_search_clear(&mut self) {
+        if !self.diff_search_active {
+            return;
+        }
+        self.diff_search_cancel_pending_query_recompute();
+        self.diff_search_active = false;
+        self.diff_search_document = None;
+        self.diff_search_query = SharedString::default();
+        self.diff_search_matches.clear();
+        self.diff_search_match_ix = None;
+        self.clear_diff_text_query_overlay_cache();
+    }
+
+    /// Focuses match `ix` of this file and asks for it to be shown.
+    pub(in crate::view) fn stream_search_select(&mut self, ix: usize) {
+        let Some(&target) = self.diff_search_matches.get(ix) else {
+            return;
+        };
+        self.diff_search_match_ix = Some(ix);
+        self.diff_search_scroll_to_visible_ix(target);
+    }
+
     pub(in super::super::super) fn diff_search_prev_match(&mut self) {
         if !self.diff_search_active {
+            return;
+        }
+        // The stream steps over all of its files; the pane hands it on.
+        if self.stream_body().is_some() {
+            self.stream_search_step = Some(false);
             return;
         }
 
@@ -2378,6 +2430,10 @@ impl DiffRenderer {
 
     pub(in super::super::super) fn diff_search_next_match(&mut self) {
         if !self.diff_search_active {
+            return;
+        }
+        if self.stream_body().is_some() {
+            self.stream_search_step = Some(true);
             return;
         }
 

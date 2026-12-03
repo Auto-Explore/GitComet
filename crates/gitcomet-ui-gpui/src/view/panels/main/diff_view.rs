@@ -1601,10 +1601,9 @@ impl DiffRenderer {
     /// Whether Cmd/Ctrl-F opens the diff search: a diff is shown and this
     /// window's policy allows searching it.
     fn diff_search_available(&self) -> bool {
-        // The stream has no search yet.
-        self.rendered_diff_target().is_some()
+        // The stream is searched with or without a selected file.
+        (self.rendered_diff_target().is_some() || self.stream_body().is_some())
             && self.store.policy.search
-            && self.stream_body().is_none()
     }
 
     pub(in crate::view) fn open_search_for_active_view(
@@ -1659,7 +1658,10 @@ impl DiffRenderer {
         let panel = components::QuickSearchBar::<Self>::new(
             "diff_search",
             &self.diff_search_bar,
-            self.diff_search_status(),
+            match self.stream_body() {
+                Some(stream) => stream.read(cx).search_status(cx),
+                None => self.diff_search_status(),
+            },
         )
         .floating()
         .input(
@@ -1766,7 +1768,17 @@ impl DiffRenderer {
             .then(|| self.stream_body().cloned())
             .flatten();
         if let Some(stream) = &stream {
-            stream.update(cx, |stream, cx| stream.apply_display_settings(cx));
+            // The pane's search bar drives the stream's search.
+            let search = (self.diff_search_active && !self.diff_search_query.is_empty())
+                .then(|| (self.diff_search_query.clone(), self.diff_search_options));
+            let step = self.stream_search_step.take();
+            stream.update(cx, |stream, cx| {
+                stream.apply_display_settings(cx);
+                stream.set_search(search, cx);
+                if let Some(forward) = step {
+                    stream.step_search(forward, cx);
+                }
+            });
         }
         let title = match &stream {
             Some(stream) => stream_panel_title(stream.read(cx).title(), theme),
