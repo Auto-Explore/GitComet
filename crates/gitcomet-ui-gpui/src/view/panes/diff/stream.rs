@@ -493,7 +493,7 @@ impl DiffStreamView {
         };
         self.follow_in_file_list(&section.entry.key, cx);
         self.reported = Some(target.clone());
-        self.store.dispatch(Msg::StreamTopChanged {
+        self.store.dispatch(Msg::StreamViewedChanged {
             repo_id: key.repo_id,
             target: target.clone(),
         });

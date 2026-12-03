@@ -142,7 +142,7 @@ impl ContentViewMode {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SelectionOrigin {
     Request,
-    StreamTop,
+    StreamViewed,
 }
 
 pub(super) fn select_diff(
@@ -163,10 +163,10 @@ pub(super) fn select_diff(
     effects.into_vec()
 }
 
-/// Selects the stream's top file without a history step or a scroll request.
+/// Selects the stream's viewed file without a history step or a scroll request.
 /// A file the stream does not own is refused, so scrolling past a conflict
 /// never opens the resolver.
-pub(super) fn stream_top_changed(
+pub(super) fn stream_viewed_changed(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
@@ -179,7 +179,7 @@ pub(super) fn stream_top_changed(
         repo_id,
         target,
         ContentViewMode::Diff,
-        SelectionOrigin::StreamTop,
+        SelectionOrigin::StreamViewed,
         &mut effects,
     );
     effects.into_vec()
@@ -670,7 +670,7 @@ fn admit_selection(
                 .stream_scope(&target)
         })
         .flatten();
-    if origin == SelectionOrigin::StreamTop && stream_scope.is_none() {
+    if origin == SelectionOrigin::StreamViewed && stream_scope.is_none() {
         return;
     }
     let working_tree = match &target {

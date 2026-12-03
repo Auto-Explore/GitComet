@@ -88,7 +88,7 @@ The [row dispatcher](../crates/gitcomet-ui-gpui/src/view/rows/diff.rs) prepares 
 
 In stream mode the [diff stream](../crates/gitcomet-ui-gpui/src/view/panes/diff/stream.rs) is the diff renderer's body (`DiffBody::Stream`), so the pane keeps its header and bottom bar. Each file of the selection's list is a section: a heading over a session-bound renderer whose hosted layout is a stream section. The heading of the file at the top stays pinned until the next one pushes it out. The selected file's heading wears the file list's selected-row fill.
 
-A selection the user asks for (a moved `selection_request_rev`) scrolls its file to the top, and the stream reports the file being viewed with `Msg::StreamTopChanged`: the file last pressed or stepped in while any of it shows, else the file at the top. The stream anchors on the file at the top and its offset into it, so its place holds while files above load or leave.
+A selection the user asks for (a moved `selection_request_rev`) scrolls its file to the top, and the stream reports the file being viewed with `Msg::StreamViewedChanged`: the file last pressed or stepped in while any of it shows, else the file at the top. The stream anchors on the file at the top and its offset into it, so its place holds while files above load or leave.
 
 A section keeps the row count it last drew after its renderer goes, and one that never loaded is [estimated](../crates/gitcomet-ui-gpui/src/view/panes/diff/stream/geometry.rs) from its line counts, so the stream's length and its scrollbar hold still as files load and unload.
 

@@ -202,25 +202,24 @@ impl Msg {
                 },
             )),
             Self::SetDiffSelectionMode { .. } => None,
-            Self::SelectDiff { repo_id, target } | Self::StreamTopChanged { repo_id, target } => {
-                Some((
-                    *repo_id,
-                    match target {
-                        DiffTarget::WorkingTree { worktree: None, .. }
-                        | DiffTarget::CommitRange {
-                            to_commit_id: None, ..
-                        } => WorkingTree,
-                        DiffTarget::WorkingTree {
-                            worktree: Some(_), ..
-                        }
-                        | DiffTarget::Commit { .. }
-                        | DiffTarget::CommitRange {
-                            to_commit_id: Some(_),
-                            ..
-                        } => Repository,
-                    },
-                ))
-            }
+            Self::SelectDiff { repo_id, target }
+            | Self::StreamViewedChanged { repo_id, target } => Some((
+                *repo_id,
+                match target {
+                    DiffTarget::WorkingTree { worktree: None, .. }
+                    | DiffTarget::CommitRange {
+                        to_commit_id: None, ..
+                    } => WorkingTree,
+                    DiffTarget::WorkingTree {
+                        worktree: Some(_), ..
+                    }
+                    | DiffTarget::Commit { .. }
+                    | DiffTarget::CommitRange {
+                        to_commit_id: Some(_),
+                        ..
+                    } => Repository,
+                },
+            )),
             Self::LoadBlame {
                 repo_id, source, ..
             } => Some((

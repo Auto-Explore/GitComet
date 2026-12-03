@@ -22,11 +22,11 @@ pub struct DiffState {
     pub diff_target: Option<DiffTarget>,
     /// The stream showing the selection, set when a selection is admitted in
     /// stream mode. While set, the stream loads the content and the selection
-    /// loads none. A cleared selection keeps it, so staging the top file does
+    /// loads none. A cleared selection keeps it, so staging the viewed file does
     /// not close the stream; an explicit dismissal drops it.
     pub stream_scope: Option<super::StreamScope>,
     /// Bumped by each selection the user asked for, never by the stream
-    /// reporting its top file, so the stream scrolls only on a request.
+    /// reporting its viewed file, so the stream scrolls only on a request.
     pub selection_request_rev: u64,
     /// When true, the selected `diff_target` is rendered as a full-content file
     /// preview (the same renderer used for added/removed files — syntax

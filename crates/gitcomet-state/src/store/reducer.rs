@@ -1064,8 +1064,8 @@ fn reduce_inner(
         Msg::SetDiffSelectionMode { mode } => {
             diff_selection::set_diff_selection_mode(inputs, state, mode)
         }
-        Msg::StreamTopChanged { repo_id, target } => {
-            diff_selection::stream_top_changed(inputs, state, repo_id, target)
+        Msg::StreamViewedChanged { repo_id, target } => {
+            diff_selection::stream_viewed_changed(inputs, state, repo_id, target)
         }
         Msg::SetTextOverride {
             repo_id,

@@ -257,7 +257,7 @@ fn msg_class(message: &Msg) -> MsgClass {
         Msg::ClearComparisonMark { .. } => PLAIN,
         Msg::SelectDiff { repo_id, .. } => GIT.navigates(*repo_id, Step).prepares(QUERIES),
         Msg::SetDiffSelectionMode { .. } => GIT.prepares(QUERIES),
-        Msg::StreamTopChanged { .. } => GIT.prepares(QUERIES),
+        Msg::StreamViewedChanged { .. } => GIT.prepares(QUERIES),
         Msg::SetTextOverride { .. } => GIT.prepares(QUERIES),
         Msg::OpenInlineSubmoduleDiff { repo_id, .. } => PLAIN.navigates(*repo_id, Step),
         Msg::SelectInlineSubmoduleDiff { repo_id, .. } => PLAIN.navigates(*repo_id, Step),

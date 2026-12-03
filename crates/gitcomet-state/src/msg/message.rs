@@ -580,9 +580,9 @@ pub enum Msg {
     SetDiffSelectionMode {
         mode: crate::model::DiffSelectionMode,
     },
-    /// The diff stream's top file changed. It is selected without a history
+    /// The diff stream's viewed file changed. It is selected without a history
     /// step or a scroll request, and only when the stream owns it.
-    StreamTopChanged {
+    StreamViewedChanged {
         repo_id: RepoId,
         target: DiffTarget,
     },

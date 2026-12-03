@@ -148,7 +148,7 @@ fn a_selection_replacing_a_loaded_file_leaves_none_of_its_content() {
 }
 
 #[test]
-fn a_click_requests_a_scroll_and_the_top_report_does_not() {
+fn a_click_requests_a_scroll_and_the_viewed_report_does_not() {
     let mut state = stream_state(DiffSelectionMode::Stream);
     select(&mut state, unstaged("a.rs"));
     let requested = repo(&state).diff_state.selection_request_rev;
@@ -156,7 +156,7 @@ fn a_click_requests_a_scroll_and_the_top_report_does_not() {
 
     let effects = dispatch(
         &mut state,
-        Msg::StreamTopChanged {
+        Msg::StreamViewedChanged {
             repo_id: REPO,
             target: unstaged("b.rs"),
         },
@@ -177,7 +177,7 @@ fn a_click_requests_a_scroll_and_the_top_report_does_not() {
 }
 
 #[test]
-fn the_top_report_is_refused_for_a_file_the_stream_does_not_own() {
+fn the_viewed_report_is_refused_for_a_file_the_stream_does_not_own() {
     let mut state = stream_state(DiffSelectionMode::Stream);
     state.repos[0].set_status(Loadable::Ready(Arc::new(RepoStatus {
         staged: Arc::default(),
@@ -195,7 +195,7 @@ fn the_top_report_is_refused_for_a_file_the_stream_does_not_own() {
 
     let effects = dispatch(
         &mut state,
-        Msg::StreamTopChanged {
+        Msg::StreamViewedChanged {
             repo_id: REPO,
             target: unstaged("conflicted.rs"),
         },
@@ -207,13 +207,13 @@ fn the_top_report_is_refused_for_a_file_the_stream_does_not_own() {
 }
 
 #[test]
-fn the_top_report_is_refused_outside_stream_mode() {
+fn the_viewed_report_is_refused_outside_stream_mode() {
     let mut state = stream_state(DiffSelectionMode::Single);
     select(&mut state, unstaged("a.rs"));
 
     let effects = dispatch(
         &mut state,
-        Msg::StreamTopChanged {
+        Msg::StreamViewedChanged {
             repo_id: REPO,
             target: unstaged("b.rs"),
         },
@@ -280,7 +280,7 @@ fn staging_the_selected_file_keeps_the_stream_and_dismissing_it_ends_it() {
     assert_eq!(repo(&state).diff_state.diff_target, None);
     assert!(
         repo(&state).diff_state.stream_scope.is_some(),
-        "staging the top file must not close the stream"
+        "staging the viewed file must not close the stream"
     );
 
     select(&mut state, unstaged("b.rs"));
