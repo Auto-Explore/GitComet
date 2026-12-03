@@ -356,6 +356,8 @@ pub(crate) mod window_bootstrap;
 mod window_gates;
 use gitcomet_ui_kit::zoom_wheel;
 pub(crate) use gitcomet_ui_kit::{file_icons, icons, tooltip, tooltip_host};
+mod nav_timeline;
+mod nav_timeline_host;
 mod update_check;
 mod workspace_picker;
 pub(crate) use update_check::{

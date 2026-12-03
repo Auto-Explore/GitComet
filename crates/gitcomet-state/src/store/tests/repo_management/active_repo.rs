@@ -1583,10 +1583,11 @@ fn entering_a_tab_at_an_entry_restores_it_in_place_of_the_tip() {
         .navigation
         .main_history
         .current_id();
-    let older_entry = repo_ref(&state, target_repo)
-        .navigation
-        .main_history
-        .step_id(crate::model::ViewNavDir::Back);
+    let older_entry = reducer::test_support::global_nav_neighbour(
+        &state,
+        target_repo,
+        crate::model::ViewNavDir::Back,
+    );
     let steps = repo_ref(&state, target_repo).navigation.steps;
 
     let effects = reduce(
@@ -1682,16 +1683,17 @@ fn entering_a_tab_at_an_entry_its_history_dropped_enters_at_the_tip() {
 }
 
 #[test]
-fn entering_a_parked_tab_at_an_entry_enters_at_the_tip() {
+fn entering_a_parked_tab_at_an_entry_selects_it_and_leaves_the_loads_to_the_reopen() {
     let mut repos: RepositoryRuntimes = Default::default();
     let id_alloc = AtomicU64::new(1);
     let mut state = AppState::test_default();
     let (older, left) = (CommitId("older".into()), CommitId("left".into()));
     let target_repo = left_tab(&mut repos, &id_alloc, &mut state, &older, &left);
-    let older_entry = repo_ref(&state, target_repo)
-        .navigation
-        .main_history
-        .step_id(crate::model::ViewNavDir::Back);
+    let older_entry = reducer::test_support::global_nav_neighbour(
+        &state,
+        target_repo,
+        crate::model::ViewNavDir::Back,
+    );
     repo_mut(&mut state, target_repo).backend_parked = true;
 
     let effects = reduce(
@@ -1705,15 +1707,23 @@ fn entering_a_parked_tab_at_an_entry_enters_at_the_tip() {
     );
 
     let target = repo_ref(&state, target_repo);
+    assert_eq!(target.history_state.selected_commit.as_ref(), Some(&older));
+    assert_eq!(target.navigation.main_history.current_id(), older_entry);
     assert!(
-        target.history_state.selected_commit.is_none(),
-        "nothing can load for the entry until the backend reopens"
+        matches!(target.history_state.commit_details, Loadable::NotLoaded),
+        "the reopen loads the details of the commit it finds selected"
+    );
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::OpenRepo { .. })),
+        "{effects:?}"
     );
     assert!(
         !effects
             .iter()
             .any(|effect| matches!(effect, Effect::LoadCommitDetails { .. })),
-        "{effects:?}"
+        "nothing loads before the backend reopens: {effects:?}"
     );
 }
 

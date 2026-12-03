@@ -1040,6 +1040,8 @@ pub struct GitCometView {
     /// Present only when an extension registers a sidebar tab.
     pub(super) sidebar_tabs:
         Option<super::repository_views::ViewRouter<gitcomet_extension_api::SidebarTabDescriptor>>,
+    /// Every place the user has been in this window, for Back and Forward.
+    pub(super) nav_timeline: super::nav_timeline::NavTimeline,
     pub(super) tooltip_host: Entity<TooltipHost>,
     pub(super) toast_host: Entity<ToastHost>,
     pub(super) history_refs_hover_host: Entity<HistoryRefsHoverHost>,

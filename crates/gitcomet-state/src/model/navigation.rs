@@ -276,11 +276,6 @@ impl<T> NavStack<T> {
         self.at(self.step_index(dir)?)
     }
 
-    /// The id of the entry one step in `dir`, or `None` at that end.
-    pub fn step_id(&self, dir: ViewNavDir) -> Option<NavEntryId> {
-        self.id_at(self.step_index(dir)?)
-    }
-
     pub fn can_back(&self) -> bool {
         self.cursor > 0
     }

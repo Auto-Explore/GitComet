@@ -1,8 +1,26 @@
 use super::reduce;
-use crate::model::{AppState, RepoId, ViewNavDir};
+use crate::model::{AppState, NavEntryId, RepoId, ViewNavDir};
 use crate::msg::{Effect, Msg};
 use crate::store::repository_runtime::RepositoryRuntimes;
 use std::sync::atomic::AtomicU64;
+
+/// The entry one step in `dir` from the cursor of `repo_id`'s global history,
+/// or `None` at that end.
+pub(in crate::store) fn global_nav_neighbour(
+    state: &AppState,
+    repo_id: RepoId,
+    dir: ViewNavDir,
+) -> Option<NavEntryId> {
+    let mut history = state
+        .repos
+        .iter()
+        .find(|repo| repo.id == repo_id)?
+        .navigation
+        .main_history
+        .clone();
+    history.step(dir)?;
+    history.current_id()
+}
 
 /// Back or Forward within `repo_id`'s global history as the window sends
 /// it: a seek to the entry beside the cursor, and nothing at either end.
@@ -13,12 +31,7 @@ pub(in crate::store) fn reduce_global_nav_step(
     repo_id: RepoId,
     dir: ViewNavDir,
 ) -> Vec<Effect> {
-    let entry = state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(|repo| repo.navigation.main_history.step_id(dir));
-    match entry {
+    match global_nav_neighbour(state, repo_id, dir) {
         Some(entry) => reduce(
             repos,
             id_alloc,

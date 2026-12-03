@@ -61,7 +61,9 @@ pub struct RepositoryViewDescriptor {
     pub build: ViewBuilder<RepositoryViewContext>,
     /// Focused by the host when the user switches to this view.
     pub focus: Option<ViewFocus>,
-    /// Navigation belongs to the selected view, including mouse side buttons.
+    /// The selected view's own Back and Forward, mouse side buttons included,
+    /// stepped while they have a step that way; past either end Back and
+    /// Forward follow the window's places.
     pub navigation: Option<ViewNavigation>,
     /// The action bar's context while the view is selected: shown after
     /// Back/Forward in place of History's branch, tracking and merge

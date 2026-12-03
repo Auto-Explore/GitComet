@@ -1170,6 +1170,16 @@ impl WindowHostImpl for HostWindow {
                     if root.repository_state(&repository).is_none() {
                         return;
                     }
+                    // From another view of the active repository this is
+                    // one move: History, then the commit in it.
+                    let leaves_view = root.active_repo().is_some_and(|active| {
+                        active.id == repository.repo_id()
+                            && root.active_view_target(active)
+                                != gitcomet_extension_api::ViewTarget::History
+                    });
+                    let jump = leaves_view
+                        .then(|| root.begin_history_jump(repository.repo_id()))
+                        .flatten();
                     root.select_repository_view(&repository, None, window, cx);
                     root.main_pane.update(cx, |pane, cx| {
                         pane.reveal_history_commit(
@@ -1179,6 +1189,7 @@ impl WindowHostImpl for HostWindow {
                             cx,
                         );
                     });
+                    root.finish_history_jump(jump);
                 });
             });
         });

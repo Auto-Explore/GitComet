@@ -1233,6 +1233,7 @@ impl GitCometView {
             repository_views: Self::repository_view_router(cx),
             details_tabs: Self::details_tab_router(cx),
             sidebar_tabs: Self::sidebar_tab_router(cx),
+            nav_timeline: Default::default(),
             tooltip_host,
             toast_host,
             history_refs_hover_host,
@@ -2667,8 +2668,8 @@ impl GitCometView {
         });
     }
 
-    /// Mouse back/forward side buttons: step the active repo's global navigation
-    /// history (diffs, file content, commit selections). Active anywhere in the
+    /// Back and Forward, from the action bar, the commands and the mouse side
+    /// buttons: step the window's timeline of places. Active anywhere in the
     /// window.
     pub(super) fn dispatch_global_nav(&self, forward: bool, cx: &mut gpui::Context<Self>) {
         if !self.shell_action_allowed(super::shell_policy::ShellAction::Repository) {
@@ -2693,14 +2694,14 @@ impl GitCometView {
         } else {
             gitcomet_state::model::ViewNavDir::Back
         };
-        let Some((repo_id, entry)) = self
-            .active_repo()
-            .and_then(|repo| Some((repo.id, repo.navigation.main_history.step_id(dir)?)))
-        else {
-            return;
-        };
-        self.store.dispatch(Msg::GlobalNavSeek { repo_id, entry });
-        cx.notify();
+        // Showing a view takes the window, which a command does not carry.
+        let root = cx.weak_entity();
+        let window = self.window_handle;
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                let _ = root.update(cx, |root, cx| root.step_timeline(dir, window, cx));
+            });
+        });
     }
 
     #[cfg(test)]
