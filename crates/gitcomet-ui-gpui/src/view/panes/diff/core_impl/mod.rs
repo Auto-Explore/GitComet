@@ -1980,6 +1980,7 @@ impl DiffRenderer {
             return false;
         }
         self.notify_fingerprint = fingerprint;
+        let leaving_file_view = self.leaving_file_view();
         let prev_active_repo_id = self.active_repo_id();
         let prev_diff_target = self.rendered_diff_target().cloned();
         let next_repo_id = next.repository().map(|repo| repo.id);
@@ -2005,6 +2006,8 @@ impl DiffRenderer {
             self.diff_autoscroll_pending = next_diff_target.is_some();
             self.worktree_preview_path = None;
             self.worktree_preview = Loadable::NotLoaded;
+            // A place kept for a reload belongs to the file being left.
+            self.worktree_preview_restore_scroll_offset = None;
             // Never back to 0: the rev keys cached parses, and a repeat would
             // hand a returning file the parse of its old contents.
             self.worktree_preview_content_rev = self.worktree_preview_content_rev.wrapping_add(1);
@@ -2016,6 +2019,7 @@ impl DiffRenderer {
         }
 
         self.input = next;
+        self.hand_over_file_view(leaving_file_view);
         if prev_diff_target != next_diff_target {
             self.end_override_of_closed_viewer(cx);
         }
