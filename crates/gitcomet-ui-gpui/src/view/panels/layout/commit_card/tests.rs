@@ -60,6 +60,24 @@ fn commit_card_branch_badges_take_their_lane_colours() {
             bg: chip_surface(theme),
             border: theme.colors.stroke.default,
         };
+
+        // An upstream wears the colours of the branch it follows, not those
+        // its own name would give it, so the pair reads as one.
+        let upstream = |place| {
+            style(RefPillKind::Upstream {
+                branch: "main".into(),
+                target: BranchMenuTarget::remote("origin", "feature"),
+                place,
+            })
+        };
+        let here = upstream(UpstreamPlace::Here);
+        assert_eq!((here.icon_color, here.chip), lane_chip(HEAD_LANE_COLOR));
+        assert_eq!(here.icon, "icons/cloud.svg");
+        assert_eq!(
+            upstream(UpstreamPlace::Elsewhere(None)).chip,
+            neutral,
+            "an upstream on another commit is not one of this commit's coloured refs"
+        );
         let unknown = style(RefPillKind::Branch(BranchMenuTarget::local("unlisted")));
         assert_eq!(
             unknown.chip, neutral,
@@ -161,6 +179,17 @@ fn paired(name: &str, upstream: &str) -> RefGroup {
     RefGroup::Local {
         name: name.into(),
         companion: Companion::Upstream(BranchMenuTarget::remote("origin", upstream)),
+    }
+}
+
+/// `name` tracking `origin/<upstream>`, which points at another commit.
+fn elsewhere(name: &str, upstream: &str, divergence: Option<UpstreamDivergence>) -> RefGroup {
+    RefGroup::Local {
+        name: name.into(),
+        companion: Companion::Elsewhere {
+            target: BranchMenuTarget::remote("origin", upstream),
+            divergence,
+        },
     }
 }
 
@@ -266,30 +295,67 @@ fn unpaired_remote_branches_stand_alone_by_rank() {
     );
 }
 
-/// An upstream on another commit is not a ref on this one, and an upstream
-/// already shown after the checked-out branch is not shown twice; neither
-/// branch is without an upstream.
+/// Every branch names the upstream it tracks: one on another commit
+/// follows it too, with how far the two diverged, and an upstream several
+/// branches share follows each of them, so none looks untracked.
 #[test]
-fn a_branch_shows_its_upstream_only_when_it_is_here_and_not_yet_shown() {
+fn every_branch_is_followed_by_its_upstream_here_or_elsewhere() {
+    let mut feature = local("feature", Some("feature"), ON);
+    let ahead = UpstreamDivergence {
+        ahead: 2,
+        behind: 0,
+    };
+    feature.divergence = Some(ahead);
     let repo = repo(
         "main",
         vec![
-            local("feature", Some("feature"), ON),
+            feature,
             local("main", Some("main"), ON),
             local("mirror", Some("main"), ON),
         ],
         vec![remote("feature", ELSEWHERE), remote("main", ON)],
         None,
     );
+    let groups = commit_ref_groups(&repo, &CommitId(ON.into()));
+    assert_eq!(
+        groups,
+        vec![
+            paired("main", "main"),
+            elsewhere("feature", "feature", Some(ahead)),
+            paired("mirror", "main"),
+        ]
+    );
+    assert_eq!(
+        ref_count(&groups),
+        5,
+        "main, feature and mirror, and origin/main after two of them; \
+         origin/feature is not on this commit"
+    );
+}
+
+/// The owner's report: `fix/edit-keeps-scroll`, checked out, and `dev` both
+/// track `origin/dev`, the default branch. Each is followed by it, and it
+/// does not stand alone as well.
+#[test]
+fn branches_sharing_an_upstream_each_show_it() {
+    let repo = repo(
+        "fix/edit-keeps-scroll",
+        vec![
+            local("dev", Some("dev"), ON),
+            local("fix/edit-keeps-scroll", Some("dev"), ON),
+        ],
+        vec![remote("dev", ON)],
+        Some("dev"),
+    );
     assert_eq!(
         commit_ref_groups(&repo, &CommitId(ON.into())),
-        vec![paired("main", "main"), alone("feature"), alone("mirror")]
+        vec![paired("fix/edit-keeps-scroll", "dev"), paired("dev", "dev")]
     );
 }
 
 /// Groups show whole and in order: the first that does not fit hides with
-/// everything after it, and "+N" counts the refs they name, which a
-/// "No upstream" chip is not.
+/// everything after it, and "+N" counts the refs they name on this commit,
+/// which a "No upstream" chip and an upstream elsewhere are not.
 #[test]
 fn the_cap_stops_at_the_first_group_that_does_not_fit() {
     let (shown, hidden) = fit_ref_groups(vec![
@@ -297,6 +363,7 @@ fn the_cap_stops_at_the_first_group_that_does_not_fit() {
         paired("b", "b"),
         no_upstream("c"),
         paired("d", "d"),
+        elsewhere("e", "e", None),
         RefGroup::Tag("t".into()),
     ]);
     assert_eq!(shown, vec![alone("a"), paired("b", "b")]);
@@ -305,10 +372,11 @@ fn the_cap_stops_at_the_first_group_that_does_not_fit() {
         vec![
             no_upstream("c"),
             paired("d", "d"),
+            elsewhere("e", "e", None),
             RefGroup::Tag("t".into())
         ]
     );
-    assert_eq!(ref_count(&hidden), 4, "c, d, origin/d and t");
+    assert_eq!(ref_count(&hidden), 5, "c, d, origin/d, e and t");
 }
 
 /// A gone upstream reads as none, as the action bar's badge reads it: the

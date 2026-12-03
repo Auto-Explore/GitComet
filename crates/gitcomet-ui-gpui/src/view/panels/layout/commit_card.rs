@@ -7,7 +7,7 @@ use crate::view::branch_sidebar::BranchMenuTarget;
 use crate::view::lane_colors::{
     BranchLaneColors, LaneChipColors, LaneTone, chip_surface, lane_rgba,
 };
-use gitcomet_core::domain::CommitDetails;
+use gitcomet_core::domain::{CommitDetails, UpstreamDivergence};
 use std::cell::Cell;
 use std::rc::Rc;
 
@@ -27,9 +27,18 @@ const CHIP_BORDER_PX: f32 = 1.0;
 const CHIP_DIVIDER_PX: f32 = 1.0;
 const CHIP_CHEVRON_PAD_X: gpui::Rems = gpui::rems(0.25);
 const CHIP_CHEVRON_ICON_PX: f32 = 12.0;
-/// Between the parent row's items and between a group's badges, so a group
-/// spaces its badges as the row spaces groups.
+/// Between the parent row's items, a group being one of them.
 const REF_GROUP_GAP: gpui::Rems = gpui::rems(0.5);
+/// On each side of the arrow from a branch to what follows it: tighter
+/// than between groups, so the two read as one.
+const REF_PAIR_GAP: gpui::Rems = gpui::rems(0.25);
+const REF_PAIR_ARROW_PX: f32 = 12.0;
+/// An upstream's share of a pair's shortfall beside its branch's 1: next
+/// to nothing, so the branch's name is cut first.
+const REF_UPSTREAM_SHRINK: f32 = 0.01;
+/// How far a branch is ahead of and behind an upstream on another commit.
+const REF_DIVERGENCE_ICON_PX: f32 = 10.0;
+const REF_DIVERGENCE_GAP_PX: f32 = 2.0;
 /// The rule between the parents and the refs.
 const REF_DIVIDER_WIDTH_PX: f32 = 1.0;
 const REF_DIVIDER_HEIGHT_PX: f32 = 14.0;
@@ -115,6 +124,35 @@ enum RefPillKind {
     NoUpstream {
         branch: String,
     },
+    /// After the local branch `branch`: the upstream it tracks. Its chevron
+    /// opens the remote branch's menu.
+    Upstream {
+        branch: String,
+        target: BranchMenuTarget,
+        place: UpstreamPlace,
+    },
+}
+
+/// How a ref badge packs onto a line and gives way on one too narrow.
+#[derive(Clone, Copy)]
+enum RefPillSizing {
+    /// Packs at [`REF_PILL_MIN_WIDTH_PX`] and narrows to the badge without
+    /// its name.
+    GivesWay,
+    /// An upstream: packs whole, and narrows only once its branch's name
+    /// is gone.
+    AfterItsBranch,
+    /// "No upstream": cut short it says nothing, so it never narrows.
+    Whole,
+}
+
+/// Where a branch's upstream points.
+#[derive(Clone, Copy, Debug, PartialEq)]
+enum UpstreamPlace {
+    /// At this commit too.
+    Here,
+    /// At another commit, with how far the branch and it have diverged.
+    Elsewhere(Option<UpstreamDivergence>),
 }
 
 /// A chip's fill, and the colour of its border and the divider before its
@@ -137,6 +175,8 @@ struct RefPillStyle {
 impl RefPillStyle {
     /// A branch takes its lane's colours, as the log's chips and the
     /// sidebar's worktree badges do; a remote one the log's cloud icon.
+    /// An upstream after its branch takes that branch's colours, so the
+    /// two read as one, and stays neutral when it points at another commit.
     /// Without a lane (lists still loading), a branch is a neutral chip.
     fn of(kind: &RefPillKind, lanes: &BranchLaneColors, theme: AppTheme) -> Self {
         let primary = theme.colors.foreground.primary;
@@ -148,6 +188,15 @@ impl RefPillStyle {
             RefPillKind::Branch(BranchMenuTarget::Remote { branch, .. }) => {
                 ("icons/cloud.svg", secondary, lanes.remote(branch))
             }
+            RefPillKind::Upstream {
+                branch,
+                place: UpstreamPlace::Here,
+                ..
+            } => ("icons/cloud.svg", secondary, lanes.local(branch)),
+            RefPillKind::Upstream {
+                place: UpstreamPlace::Elsewhere(_),
+                ..
+            } => ("icons/cloud.svg", secondary, None),
             RefPillKind::Tag(_) => ("icons/tag.svg", secondary, None),
             RefPillKind::Stash { .. } => (crate::view::icons::STASH_ICON_PATH, primary, None),
             RefPillKind::NoUpstream { .. } => (
@@ -196,12 +245,16 @@ struct ChipMenu {
 enum Companion {
     /// Its upstream, which points at this commit too.
     Upstream(BranchMenuTarget),
+    /// Its upstream, which points at another commit.
+    Elsewhere {
+        target: BranchMenuTarget,
+        divergence: Option<UpstreamDivergence>,
+    },
     /// It has none, as the action bar's "No upstream" badge reads, and the
     /// repository has a remote to pick one from.
     NoUpstream,
-    /// Its upstream points at another commit, or another local branch's
-    /// badge already shows it; or it has none and the repository has no
-    /// remote, or its remotes have not loaded.
+    /// It has none and the repository has no remote, or its remotes have
+    /// not loaded.
     Nothing,
 }
 
@@ -219,7 +272,8 @@ impl RefGroup {
     fn chips(&self) -> usize {
         match self {
             Self::Local {
-                companion: Companion::Upstream(_) | Companion::NoUpstream,
+                companion:
+                    Companion::Upstream(_) | Companion::Elsewhere { .. } | Companion::NoUpstream,
                 ..
             } => 2,
             Self::Local {
@@ -232,8 +286,9 @@ impl RefGroup {
         }
     }
 
-    /// How many refs the group names, for the "+N" of hidden ones; the
-    /// "No upstream" chip names none.
+    /// How many refs on this commit the group names, for the "+N" of
+    /// hidden ones; a "No upstream" chip names none, and neither does an
+    /// upstream on another commit.
     fn refs(&self) -> usize {
         match self {
             Self::Local {
@@ -241,7 +296,7 @@ impl RefGroup {
                 ..
             } => 2,
             Self::Local {
-                companion: Companion::NoUpstream | Companion::Nothing,
+                companion: Companion::Elsewhere { .. } | Companion::NoUpstream | Companion::Nothing,
                 ..
             }
             | Self::Stash { .. }
@@ -257,7 +312,16 @@ impl RefGroup {
             Self::Local { name, companion } => (
                 RefPillKind::Branch(BranchMenuTarget::local(name.clone())),
                 match companion {
-                    Companion::Upstream(target) => Some(RefPillKind::Branch(target)),
+                    Companion::Upstream(target) => Some(RefPillKind::Upstream {
+                        branch: name,
+                        target,
+                        place: UpstreamPlace::Here,
+                    }),
+                    Companion::Elsewhere { target, divergence } => Some(RefPillKind::Upstream {
+                        branch: name,
+                        target,
+                        place: UpstreamPlace::Elsewhere(divergence),
+                    }),
                     Companion::NoUpstream => Some(RefPillKind::NoUpstream { branch: name }),
                     Companion::Nothing => None,
                 },
@@ -282,41 +346,32 @@ enum RefRank {
     Tag,
 }
 
-/// The branches and tags on `commit`, grouped and ranked: each local
-/// branch is followed by its upstream when that points here too, or by a
-/// "No upstream" chip when it has none, and the checked-out branch's group
-/// comes first, then any remote's default branch, so neither hides behind
-/// other local branches.
+/// The branches and tags on `commit`, grouped and ranked. Each local
+/// branch is followed by the upstream it tracks, wherever that points and
+/// however many branches share it, or by a "No upstream" chip when it has
+/// none. The checked-out branch's group comes first, then any remote's
+/// default branch, so neither hides behind other local branches. A remote
+/// branch stands alone only when no local branch here tracks it.
 fn commit_ref_groups(repo: &RepoState, commit: &CommitId) -> Vec<RefGroup> {
     let head = repo.head_branch.ready().map(String::as_str);
-    let mut locals: Vec<&gitcomet_core::domain::Branch> = repo
+    let on_commit = |target: &CommitId| target == commit;
+    let locals = repo
         .branches
         .ready()
-        .map(|branches| {
-            branches
-                .iter()
-                .filter(|branch| &branch.target == commit)
-                .collect()
-        })
-        .unwrap_or_default();
-    // The checked-out branch claims its upstream before any other local
-    // branch that tracks the same one.
-    locals.sort_by_key(|branch| head != Some(branch.name.as_str()));
+        .into_iter()
+        .flat_map(|branches| branches.iter())
+        .filter(|branch| on_commit(&branch.target));
     let remotes: Vec<&gitcomet_core::domain::RemoteBranch> = repo
         .remote_branches
         .ready()
-        .map(|branches| {
-            branches
-                .iter()
-                .filter(|branch| &branch.target == commit)
-                .collect()
-        })
-        .unwrap_or_default();
-    let is_default = |branch: &gitcomet_core::domain::RemoteBranch| {
+        .into_iter()
+        .flat_map(|branches| branches.iter())
+        .filter(|branch| on_commit(&branch.target))
+        .collect();
+    let is_default = |remote: &str, branch: &str| {
         repo.remotes.ready().is_some_and(|known| {
-            known.iter().any(|remote| {
-                remote.name == branch.remote
-                    && remote.default_branch.as_deref() == Some(branch.name.as_str())
+            known.iter().any(|known| {
+                known.name == remote && known.default_branch.as_deref() == Some(branch)
             })
         })
     };
@@ -328,32 +383,38 @@ fn commit_ref_groups(repo: &RepoState, commit: &CommitId) -> Vec<RefGroup> {
         .ready()
         .is_some_and(|remotes| !remotes.is_empty());
 
-    let mut paired = vec![false; remotes.len()];
+    let mut tracked = vec![false; remotes.len()];
     let mut ranked = Vec::new();
     for local in locals {
-        let upstream = local.upstream.as_ref().and_then(|upstream| {
-            (0..remotes.len()).find(|&ix| {
-                !paired[ix]
-                    && remotes[ix].remote == upstream.remote
-                    && remotes[ix].name == upstream.branch
-            })
-        });
         let rank = if head == Some(local.name.as_str()) {
             RefRank::Head
-        } else if upstream.is_some_and(|ix| is_default(remotes[ix])) {
+        } else if local
+            .upstream
+            .as_ref()
+            .is_some_and(|upstream| is_default(&upstream.remote, &upstream.branch))
+        {
             RefRank::DefaultBranch
         } else {
             RefRank::Local
         };
-        let companion = match upstream {
-            Some(ix) => {
-                paired[ix] = true;
-                Companion::Upstream(BranchMenuTarget::remote(
-                    &remotes[ix].remote,
-                    &remotes[ix].name,
-                ))
+        let companion = match &local.upstream {
+            Some(upstream) => {
+                let target = BranchMenuTarget::remote(&upstream.remote, &upstream.branch);
+                let here = remotes.iter().position(|remote| {
+                    remote.remote == upstream.remote && remote.name == upstream.branch
+                });
+                match here {
+                    Some(ix) => {
+                        tracked[ix] = true;
+                        Companion::Upstream(target)
+                    }
+                    None => Companion::Elsewhere {
+                        target,
+                        divergence: local.divergence,
+                    },
+                }
             }
-            None if local.upstream.is_none() && has_remote => Companion::NoUpstream,
+            None if has_remote => Companion::NoUpstream,
             None => Companion::Nothing,
         };
         ranked.push((
@@ -364,8 +425,12 @@ fn commit_ref_groups(repo: &RepoState, commit: &CommitId) -> Vec<RefGroup> {
             },
         ));
     }
-    for (remote, _) in remotes.iter().zip(&paired).filter(|(_, paired)| !**paired) {
-        let rank = if is_default(remote) {
+    for (remote, _) in remotes
+        .iter()
+        .zip(&tracked)
+        .filter(|(_, tracked)| !**tracked)
+    {
+        let rank = if is_default(&remote.remote, &remote.name) {
             RefRank::DefaultBranch
         } else {
             RefRank::Remote
@@ -378,7 +443,7 @@ fn commit_ref_groups(repo: &RepoState, commit: &CommitId) -> Vec<RefGroup> {
     if let Some(tags) = repo.tags.ready() {
         ranked.extend(
             tags.iter()
-                .filter(|tag| &tag.target == commit)
+                .filter(|tag| on_commit(&tag.target))
                 .map(|tag| (RefRank::Tag, RefGroup::Tag(tag.name.clone()))),
         );
     }
@@ -638,17 +703,21 @@ impl DetailsPaneView {
             chip,
         } = RefPillStyle::of(&kind, lanes, theme);
         let name: SharedString = match &kind {
-            RefPillKind::Branch(target) => target.display_name(),
+            RefPillKind::Branch(target) | RefPillKind::Upstream { target, .. } => {
+                target.display_name()
+            }
             RefPillKind::Tag(name) => name.clone(),
             // The chevron's menu names which stash; the pill says what it is.
             RefPillKind::Stash { .. } => "Stash".to_owned(),
             RefPillKind::NoUpstream { .. } => "No upstream".to_owned(),
         }
         .into();
-        // Names the badge's elements; each branch has its own "No upstream"
-        // chip, and `:` never appears in a ref name.
+        // Names the badge's elements. Each branch has its own "No upstream"
+        // chip and its own upstream badge, which several branches may
+        // share; `:` never appears in a ref name.
         let key: SharedString = match &kind {
             RefPillKind::NoUpstream { branch } => format!("{branch}:no-upstream").into(),
+            RefPillKind::Upstream { branch, .. } => format!("{branch}:upstream").into(),
             RefPillKind::Branch(_) | RefPillKind::Tag(_) | RefPillKind::Stash { .. } => {
                 name.clone()
             }
@@ -656,44 +725,81 @@ impl DetailsPaneView {
         let font = crate::font_preferences::current_ui_font(cx);
         let font_family = font.family.clone();
         let text_size = theme.ui_text(REF_TEXT_PX);
-        let text_width = {
+        let shape_width = |text: SharedString, window: &mut Window| {
             let font_size = text_size.to_pixels(window.rem_size());
             let run = gpui::TextRun {
-                len: name.len(),
-                font,
+                len: text.len(),
+                font: font.clone(),
                 ..Default::default()
             };
             window
                 .text_system()
-                .shape_line(name.clone(), font_size, &[run])
+                .shape_line(text, font_size, &[run])
                 .width
         };
+        let text_width = shape_width(name.clone(), window);
+        // Ahead then behind, each an arrow and a count, after the name of an
+        // upstream on another commit; they never give way to the name.
+        let divergence: Vec<(&'static str, SharedString, Pixels)> = match &kind {
+            RefPillKind::Upstream {
+                place: UpstreamPlace::Elsewhere(Some(divergence)),
+                ..
+            } => [
+                ("icons/arrow_up.svg", divergence.ahead),
+                ("icons/arrow_down.svg", divergence.behind),
+            ]
+            .into_iter()
+            .filter(|(_, count)| *count > 0)
+            .map(|(icon, count)| {
+                let count: SharedString = count.to_string().into();
+                let width = shape_width(count.clone(), window);
+                (icon, count, width)
+            })
+            .collect(),
+            _ => Vec::new(),
+        };
+        let divergence_width = divergence
+            .iter()
+            .map(|(_, _, count_width)| {
+                px(REF_LABEL_GAP_PX)
+                    + ui_scale.px(REF_DIVERGENCE_ICON_PX)
+                    + px(REF_DIVERGENCE_GAP_PX)
+                    + *count_width
+            })
+            .sum::<Pixels>();
         let label_width = REF_LABEL_PAD_X.to_pixels(window.rem_size()) * 2.0
             + ui_scale.px(REF_ICON_PX)
             + px(REF_LABEL_GAP_PX)
-            + text_width;
+            + text_width
+            + divergence_width;
         // Basis at the packing width; grown at most to the whole name, with a
         // pixel to spare so rounding never cuts its last glyph. Only a group
-        // alone on a line too narrow for it shrinks a badge below its basis,
-        // down to the badge without its name. "No upstream" cut short says
-        // nothing, so it packs whole and never shrinks.
-        let gives_way = !matches!(kind, RefPillKind::NoUpstream { .. });
+        // alone on a line too narrow for it shrinks a badge below its basis.
+        let sizing = match &kind {
+            RefPillKind::NoUpstream { .. } => RefPillSizing::Whole,
+            RefPillKind::Upstream { .. } => RefPillSizing::AfterItsBranch,
+            RefPillKind::Branch(_) | RefPillKind::Tag(_) | RefPillKind::Stash { .. } => {
+                RefPillSizing::GivesWay
+            }
+        };
         let badge_selector = format!("commit_card_ref_badge_{key}");
         let sized = move |badge: Div, natural: Pixels| {
             let natural = natural.ceil() + px(1.0);
-            let (packed, floor) = if gives_way {
-                (
+            let without_name = natural - text_width;
+            let (packed, shrink, floor) = match sizing {
+                RefPillSizing::GivesWay => (
                     natural.min(ui_scale.px(REF_PILL_MIN_WIDTH_PX)),
-                    natural - text_width,
-                )
-            } else {
-                (natural, natural)
+                    1.0,
+                    without_name,
+                ),
+                RefPillSizing::AfterItsBranch => (natural, REF_UPSTREAM_SHRINK, without_name),
+                RefPillSizing::Whole => (natural, 0.0, natural),
             };
             let width = BadgeWidth { packed, natural };
             let badge = badge
                 .debug_selector(move || badge_selector)
                 .flex_grow(1.0)
-                .flex_shrink(if gives_way { 1.0 } else { 0.0 })
+                .flex_shrink(shrink)
                 .flex_basis(width.packed)
                 .min_w(floor)
                 .max_w(width.natural);
@@ -725,10 +831,27 @@ impl DetailsPaneView {
                     .flex(components::TruncatedTextFlex::Shrink)
                     .full_text_tooltip(self.tooltip_host.clone())
                     .render(cx),
-            );
+            )
+            .children(divergence.into_iter().map(|(icon, count, _)| {
+                div()
+                    .debug_selector({
+                        let key = key.clone();
+                        move || format!("commit_card_ref_divergence_{key}_{icon}")
+                    })
+                    .flex()
+                    .flex_none()
+                    .items_center()
+                    .gap(px(REF_DIVERGENCE_GAP_PX))
+                    .child(svg_icon(
+                        icon,
+                        label_color,
+                        ui_scale.px(REF_DIVERGENCE_ICON_PX),
+                    ))
+                    .child(count)
+            }));
         let menu = match kind {
-            RefPillKind::Branch(target) => ChipMenu {
-                invoker: format!("commit_card_ref_menu_{}", target.display_name()).into(),
+            RefPillKind::Branch(target) | RefPillKind::Upstream { target, .. } => ChipMenu {
+                invoker: format!("commit_card_ref_menu_{key}").into(),
                 kind: PopoverKind::BranchMenu { repo_id, target },
                 tooltip: "Branch actions",
                 enabled: current,
@@ -767,7 +890,9 @@ impl DetailsPaneView {
 
     /// A group's badges side by side, wrapping as one, so a branch never
     /// sits on another line than the upstream or "No upstream" chip after
-    /// it. The group packs and grows like one badge as wide as its badges.
+    /// it; an arrow points from the branch to it, as in the action bar.
+    /// A lone badge packs and grows as [`Self::commit_card_ref_pill`] says;
+    /// a pair packs whole, so it wraps before its names are cut.
     /// The first group carries the rule from the parents in the gap before
     /// it, out of the flow: beside the parents it divides them from the
     /// refs, and when the group starts a line the ref row clips it, so no
@@ -783,11 +908,18 @@ impl DetailsPaneView {
         cx: &mut gpui::Context<Self>,
     ) -> Div {
         let theme = AppTheme::current(cx);
+        let ui_scale = self.ui_scale();
         let gap = REF_GROUP_GAP.to_pixels(window.rem_size());
+        let pair_gap = REF_PAIR_GAP.to_pixels(window.rem_size());
+        let arrow_width = ui_scale.px(REF_PAIR_ARROW_PX);
+        let branch = match &group {
+            RefGroup::Local { name, .. } => Some(name.clone()),
+            RefGroup::Stash { .. } | RefGroup::Remote(_) | RefGroup::Tag(_) => None,
+        };
         let (first, second) = group.into_pills();
         let (badge, mut width) =
             self.commit_card_ref_pill(first, lanes, repo_id, current, window, cx);
-        let mut row = div().flex().items_center().gap(REF_GROUP_GAP);
+        let mut row = div().flex().items_center().gap(REF_PAIR_GAP);
         if after_parents {
             row = row.relative().child(
                 div()
@@ -811,11 +943,32 @@ impl DetailsPaneView {
         if let Some(second) = second {
             let (badge, second_width) =
                 self.commit_card_ref_pill(second, lanes, repo_id, current, window, cx);
+            // A pair packs at its whole width: it takes a line of its own
+            // before either name is cut.
+            let natural = width.natural + pair_gap * 2.0 + arrow_width + second_width.natural;
             width = BadgeWidth {
-                packed: width.packed + gap + second_width.packed,
-                natural: width.natural + gap + second_width.natural,
+                packed: natural,
+                natural,
             };
-            row = row.child(badge);
+            row = row
+                .child(
+                    div()
+                        .debug_selector(move || {
+                            format!(
+                                "commit_card_upstream_arrow_{}",
+                                branch.as_deref().unwrap_or_default()
+                            )
+                        })
+                        .flex()
+                        .flex_none()
+                        .items_center()
+                        .child(svg_icon(
+                            "icons/arrow_right.svg",
+                            theme.colors.foreground.secondary,
+                            arrow_width,
+                        )),
+                )
+                .child(badge);
         }
         // No minimum of its own: lines break at the basis, and alone on a
         // line too narrow the group shrinks as far as its badges allow.

@@ -2662,7 +2662,7 @@ fn commit_card_shows_the_checked_out_branch_with_its_upstream_first(cx: &mut gpu
     draw_and_drain_test_window(cx);
 
     let (main_left, main_right, main_top) = branch_badge_bounds(cx, "main");
-    let (upstream_left, _, upstream_top) = branch_badge_bounds(cx, "origin/main");
+    let (upstream_left, _, upstream_top) = branch_badge_bounds(cx, "main:upstream");
     let (alpha_left, _, alpha_top) = branch_badge_bounds(cx, "alpha");
     assert!(
         (main_top - upstream_top).abs() < px(1.0) && upstream_left >= main_right,
@@ -2727,7 +2727,10 @@ fn commit_card_branch_and_its_upstream_wrap_as_one(cx: &mut gpui::TestAppContext
         });
         draw_and_drain_test_window(cx);
 
-        for (first, second) in [("main", "origin/main"), ("feature", "feature:no-upstream")] {
+        for (first, second) in [
+            ("main", "main:upstream"),
+            ("feature", "feature:no-upstream"),
+        ] {
             let (_, first_right, first_top) = branch_badge_bounds(cx, first);
             let (second_left, _, second_top) = branch_badge_bounds(cx, second);
             assert!(
@@ -2792,6 +2795,183 @@ fn commit_card_branch_and_its_upstream_wrap_as_one(cx: &mut gpui::TestAppContext
             .iter()
             .all(|(_, width)| (*width - whole).abs() < px(1.0)),
         "No upstream keeps its whole width in every pane: {no_upstream_widths:?}"
+    );
+}
+
+/// An arrow points from each branch to its upstream. Branches that share one
+/// each get their own badge for it, and an upstream on another commit says
+/// how far the branch is ahead of and behind it.
+#[gpui::test]
+fn commit_card_points_each_branch_at_its_upstream(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = commit_card_chip_fixture(cx);
+    let repo_id = gitcomet_state::model::RepoId(41);
+    let target = gitcomet_core::domain::CommitId(CHIP_COMMIT_SHA.into());
+    let branch = |name: &str, upstream: &str| gitcomet_core::domain::Branch {
+        name: name.into(),
+        target: target.clone(),
+        upstream: Some(gitcomet_core::domain::Upstream {
+            remote: "origin".into(),
+            branch: upstream.into(),
+        }),
+        divergence: None,
+        publication: Default::default(),
+        committed_at: None,
+    };
+    let show = |cx: &mut gpui::VisualTestContext, branches: Vec<gitcomet_core::domain::Branch>| {
+        cx.update(|_window, app| {
+            view.update(app, |this, cx| {
+                this.details_width = px(700.0);
+                let mut state = (*this.state).clone();
+                let repo = state
+                    .repos
+                    .iter_mut()
+                    .find(|repo| repo.id == repo_id)
+                    .expect("fixture repo");
+                repo.branches = Loadable::Ready(Arc::new(branches));
+                repo.remote_branches =
+                    Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
+                        remote: "origin".into(),
+                        name: "dev".into(),
+                        target: target.clone(),
+                    }]));
+                repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
+                    name: "origin".into(),
+                    url: None,
+                    default_branch: None,
+                }]));
+                push_test_state(this, Arc::new(state), cx);
+            });
+        });
+        draw_and_drain_test_window(cx);
+    };
+
+    show(cx, vec![branch("dev", "dev"), branch("work", "dev")]);
+    for name in ["dev", "work"] {
+        let (_, branch_right, branch_top) = branch_badge_bounds(cx, name);
+        let (upstream_left, _, upstream_top) = branch_badge_bounds(cx, &format!("{name}:upstream"));
+        let arrow: &'static str =
+            Box::leak(format!("commit_card_upstream_arrow_{name}").into_boxed_str());
+        let arrow = cx.debug_bounds(arrow).expect("arrow");
+        assert!(
+            (branch_top - upstream_top).abs() < px(1.0)
+                && arrow.left() >= branch_right
+                && arrow.right() <= upstream_left,
+            "the arrow sits between {name} and its upstream: \
+             {name} ends {branch_right:?}, arrow {arrow:?}, upstream starts {upstream_left:?}"
+        );
+    }
+    assert!(
+        cx.debug_bounds("commit_card_ref_badge_origin/dev")
+            .is_none(),
+        "origin/dev follows the branches that track it and does not stand alone as well"
+    );
+
+    let mut ahead = branch("ahead", "ahead");
+    ahead.divergence = Some(gitcomet_core::domain::UpstreamDivergence {
+        ahead: 2,
+        behind: 1,
+    });
+    show(cx, vec![ahead]);
+    let (_, upstream_right, _) = branch_badge_bounds(cx, "ahead:upstream");
+    let name = cx
+        .debug_bounds("commit_card_ref_label_ahead:upstream")
+        .map(|bounds| bounds.right());
+    for icon in ["icons/arrow_up.svg", "icons/arrow_down.svg"] {
+        let selector: &'static str =
+            Box::leak(format!("commit_card_ref_divergence_ahead:upstream_{icon}").into_boxed_str());
+        let count = cx.debug_bounds(selector).expect(selector);
+        assert!(
+            count.right() <= upstream_right && name.is_none_or(|name| count.left() >= name),
+            "{icon} count sits inside the badge after the name: {count:?}"
+        );
+    }
+}
+
+/// A pair takes a line of its own before either name is cut, and on a line
+/// too narrow for it the branch's name gives way before its upstream's.
+#[gpui::test]
+fn commit_card_pair_wraps_before_its_names_are_cut(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = commit_card_chip_fixture(cx);
+    let repo_id = gitcomet_state::model::RepoId(41);
+    let target = gitcomet_core::domain::CommitId(CHIP_COMMIT_SHA.into());
+    let widths = |cx: &mut gpui::VisualTestContext, pane: f32| {
+        cx.update(|_window, app| {
+            view.update(app, |this, cx| {
+                this.details_width = px(pane);
+                let mut state = (*this.state).clone();
+                let repo = state
+                    .repos
+                    .iter_mut()
+                    .find(|repo| repo.id == repo_id)
+                    .expect("fixture repo");
+                repo.branches = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Branch {
+                    name: "fix/edit-keeps-scroll".into(),
+                    target: target.clone(),
+                    upstream: Some(gitcomet_core::domain::Upstream {
+                        remote: "origin".into(),
+                        branch: "release/long-lived-maintenance".into(),
+                    }),
+                    divergence: None,
+                    publication: Default::default(),
+                    committed_at: None,
+                }]));
+                repo.remote_branches =
+                    Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
+                        remote: "origin".into(),
+                        name: "release/long-lived-maintenance".into(),
+                        target: target.clone(),
+                    }]));
+                repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
+                    name: "origin".into(),
+                    url: None,
+                    default_branch: None,
+                }]));
+                push_test_state(this, Arc::new(state), cx);
+            });
+        });
+        draw_and_drain_test_window(cx);
+        let (left, right, _) = branch_badge_bounds(cx, "fix/edit-keeps-scroll");
+        let (upstream_left, upstream_right, _) =
+            branch_badge_bounds(cx, "fix/edit-keeps-scroll:upstream");
+        let row = cx.debug_bounds("commit_card_ref_row").expect("ref row");
+        (
+            right - left,
+            upstream_right - upstream_left,
+            left - row.left(),
+        )
+    };
+    let (whole_branch, whole_upstream, _) = widths(cx, 1200.0);
+    let (mut beside_parent, mut branch_cut) = (0, 0);
+    let mut branch_when_upstream_cut = Vec::new();
+    let mut narrowest_branch = whole_branch;
+    for pane in (200..=1000).step_by(10) {
+        let (branch, upstream, indent) = widths(cx, pane as f32);
+        let branch_is_cut = branch < whole_branch - px(1.0);
+        let upstream_is_cut = upstream < whole_upstream - px(1.0);
+        beside_parent += usize::from(indent > px(1.0));
+        branch_cut += usize::from(branch_is_cut);
+        narrowest_branch = narrowest_branch.min(branch);
+        if upstream_is_cut {
+            branch_when_upstream_cut.push((pane, branch));
+        }
+        assert!(
+            !branch_is_cut || indent <= px(1.0),
+            "{pane}px pane: the branch is cut to {branch:?} of {whole_branch:?} \
+             only on a line of its own, not {indent:?} into one"
+        );
+    }
+    assert!(
+        beside_parent > 0 && branch_cut > branch_when_upstream_cut.len(),
+        "the panes cover a pair beside the parent ({beside_parent}) and a branch cut \
+         with its upstream whole ({branch_cut} cut, {branch_when_upstream_cut:?})"
+    );
+    assert!(
+        !branch_when_upstream_cut.is_empty()
+            && branch_when_upstream_cut
+                .iter()
+                .all(|(_, branch)| *branch <= narrowest_branch + px(1.0)),
+        "the upstream is cut only once the branch's name is gone, at \
+         {narrowest_branch:?}: {branch_when_upstream_cut:?}"
     );
 }
 
