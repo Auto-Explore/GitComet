@@ -690,62 +690,6 @@ impl Render for GitCometView {
                     }
                 }),
             )
-            .on_action(cx.listener(|this, _: &TextInputDiffPrevFile, _window, cx| {
-                if !this.shell_action_allowed(super::shell_policy::ShellAction::Repository) {
-                    cx.stop_propagation();
-                    return;
-                }
-                if !show_diff_file_navigation(this.view_mode) {
-                    cx.stop_propagation();
-                    return;
-                }
-                this.defer_text_input_adjacent_diff_file_navigation(-1, cx);
-                cx.stop_propagation();
-            }))
-            .on_action(cx.listener(|this, _: &TextInputDiffNextFile, _window, cx| {
-                if !this.shell_action_allowed(super::shell_policy::ShellAction::Repository) {
-                    cx.stop_propagation();
-                    return;
-                }
-                if !show_diff_file_navigation(this.view_mode) {
-                    cx.stop_propagation();
-                    return;
-                }
-                this.defer_text_input_adjacent_diff_file_navigation(1, cx);
-                cx.stop_propagation();
-            }))
-            .on_action(cx.listener(
-                |this, _: &TextInputDiffPrevSearchMatchOrChange, window, cx| {
-                    if this.step_focused_pane_search(false, window, cx) {
-                        cx.stop_propagation();
-                        return;
-                    }
-                    this.defer_search_match_navigation(false, NavKeyFocus::TextInput, cx);
-                    cx.stop_propagation();
-                },
-            ))
-            .on_action(cx.listener(
-                |this, _: &TextInputDiffNextSearchMatchOrChange, window, cx| {
-                    if this.step_focused_pane_search(true, window, cx) {
-                        cx.stop_propagation();
-                        return;
-                    }
-                    this.defer_search_match_navigation(true, NavKeyFocus::TextInput, cx);
-                    cx.stop_propagation();
-                },
-            ))
-            .on_action(cx.listener(|this, _: &DiffPrevFile, _window, cx| {
-                if !this.shell_action_allowed(super::shell_policy::ShellAction::Repository) {
-                    cx.stop_propagation();
-                    return;
-                }
-                if !show_diff_file_navigation(this.view_mode) {
-                    cx.stop_propagation();
-                    return;
-                }
-                this.defer_adjacent_diff_file_navigation(-1, cx);
-                cx.stop_propagation();
-            }))
             .on_action(cx.listener(|this, _: &FocusNextReviewPane, _window, cx| {
                 this.defer_review_cycle(false, cx);
                 cx.stop_propagation();
@@ -755,63 +699,9 @@ impl Render for GitCometView {
                     this.defer_review_cycle(true, cx);
                     cx.stop_propagation();
                 }),
-            )
-            .on_action(cx.listener(|this, _: &DiffNextFile, _window, cx| {
-                if !this.shell_action_allowed(super::shell_policy::ShellAction::Repository) {
-                    cx.stop_propagation();
-                    return;
-                }
-                if !show_diff_file_navigation(this.view_mode) {
-                    cx.stop_propagation();
-                    return;
-                }
-                this.defer_adjacent_diff_file_navigation(1, cx);
-                cx.stop_propagation();
-            }))
-            .on_action(
-                cx.listener(|this, _: &DiffPrevSearchMatchOrChange, window, cx| {
-                    if this.step_focused_pane_search(false, window, cx) {
-                        cx.stop_propagation();
-                        return;
-                    }
-                    this.defer_search_match_navigation(false, NavKeyFocus::Elsewhere, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &DiffNextSearchMatchOrChange, window, cx| {
-                    if this.step_focused_pane_search(true, window, cx) {
-                        cx.stop_propagation();
-                        return;
-                    }
-                    this.defer_search_match_navigation(true, NavKeyFocus::Elsewhere, cx);
-                    cx.stop_propagation();
-                }),
-            )
-            .on_action(cx.listener(|this, _: &DiffPrevChange, _window, cx| {
-                this.defer_diff_change_navigation(true, cx);
-                cx.stop_propagation();
-            }))
-            .on_action(cx.listener(|this, _: &DiffNextChange, _window, cx| {
-                this.defer_diff_change_navigation(false, cx);
-                cx.stop_propagation();
-            }))
-            .on_action(
-                cx.listener(|this, _: &TextInputDiffPrevChange, _window, cx| {
-                    this.defer_text_input_main_pane_action(cx, |pane, _window, cx| {
-                        pane.navigate_prev_diff_change(cx)
-                    });
-                    cx.stop_propagation();
-                }),
-            )
-            .on_action(
-                cx.listener(|this, _: &TextInputDiffNextChange, _window, cx| {
-                    this.defer_text_input_main_pane_action(cx, |pane, _window, cx| {
-                        pane.navigate_next_diff_change(cx)
-                    });
-                    cx.stop_propagation();
-                }),
             );
+
+        root = with_diff_actions(root, &cx.weak_entity());
 
         root = root.on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
             this.last_mouse_pos = e.position;
@@ -1272,4 +1162,97 @@ impl GitCometView {
         );
         Some(prompt_banner(theme, form))
     }
+}
+
+/// The diff's key actions, on the root of every window that can show this
+/// window's diff: the main window and the diff's own.
+pub(super) fn with_diff_actions<E: gpui::InteractiveElement>(
+    element: E,
+    root: &WeakEntity<GitCometView>,
+) -> E {
+    fn listener<A: gpui::Action>(
+        root: &WeakEntity<GitCometView>,
+        handle: impl Fn(&mut GitCometView, &mut Window, &mut gpui::Context<GitCometView>) + 'static,
+    ) -> impl Fn(&A, &mut Window, &mut App) + 'static {
+        let root = root.clone();
+        move |_, window, cx| {
+            let _ = root.update(cx, |this, cx| {
+                handle(this, window, cx);
+                cx.stop_propagation();
+            });
+        }
+    }
+    fn adjacent_file(
+        this: &mut GitCometView,
+        direction: i8,
+        from_text_input: bool,
+        cx: &mut gpui::Context<GitCometView>,
+    ) {
+        if !this.shell_action_allowed(super::shell_policy::ShellAction::Repository)
+            || !show_diff_file_navigation(this.view_mode)
+        {
+            return;
+        }
+        if from_text_input {
+            this.defer_text_input_adjacent_diff_file_navigation(direction, cx);
+        } else {
+            this.defer_adjacent_diff_file_navigation(direction, cx);
+        }
+    }
+    fn search_match(
+        this: &mut GitCometView,
+        forward: bool,
+        pressed_in: NavKeyFocus,
+        window: &mut Window,
+        cx: &mut gpui::Context<GitCometView>,
+    ) {
+        if !this.step_focused_pane_search(forward, window, cx) {
+            this.defer_search_match_navigation(forward, pressed_in, window, cx);
+        }
+    }
+    element
+        .on_action(listener::<TextInputDiffPrevFile>(root, |this, _, cx| {
+            adjacent_file(this, -1, true, cx)
+        }))
+        .on_action(listener::<TextInputDiffNextFile>(root, |this, _, cx| {
+            adjacent_file(this, 1, true, cx)
+        }))
+        .on_action(listener::<DiffPrevFile>(root, |this, _, cx| {
+            adjacent_file(this, -1, false, cx)
+        }))
+        .on_action(listener::<DiffNextFile>(root, |this, _, cx| {
+            adjacent_file(this, 1, false, cx)
+        }))
+        .on_action(listener::<TextInputDiffPrevSearchMatchOrChange>(
+            root,
+            |this, window, cx| search_match(this, false, NavKeyFocus::TextInput, window, cx),
+        ))
+        .on_action(listener::<TextInputDiffNextSearchMatchOrChange>(
+            root,
+            |this, window, cx| search_match(this, true, NavKeyFocus::TextInput, window, cx),
+        ))
+        .on_action(listener::<DiffPrevSearchMatchOrChange>(
+            root,
+            |this, window, cx| search_match(this, false, NavKeyFocus::Elsewhere, window, cx),
+        ))
+        .on_action(listener::<DiffNextSearchMatchOrChange>(
+            root,
+            |this, window, cx| search_match(this, true, NavKeyFocus::Elsewhere, window, cx),
+        ))
+        .on_action(listener::<DiffPrevChange>(root, |this, _, cx| {
+            this.defer_diff_change_navigation(true, cx)
+        }))
+        .on_action(listener::<DiffNextChange>(root, |this, _, cx| {
+            this.defer_diff_change_navigation(false, cx)
+        }))
+        .on_action(listener::<TextInputDiffPrevChange>(root, |this, _, cx| {
+            this.defer_text_input_main_pane_action(cx, |pane, _window, cx| {
+                pane.navigate_prev_diff_change(cx)
+            })
+        }))
+        .on_action(listener::<TextInputDiffNextChange>(root, |this, _, cx| {
+            this.defer_text_input_main_pane_action(cx, |pane, _window, cx| {
+                pane.navigate_next_diff_change(cx)
+            })
+        }))
 }

@@ -387,6 +387,9 @@ impl GitCometView {
             Command::DiffPanelSplitBelow => {
                 self.set_diff_placement(DiffPlacement::SplitBelow, cx);
             }
+            Command::DiffPanelExternalWindow => {
+                self.set_diff_placement(DiffPlacement::ExternalWindow, cx);
+            }
             Command::ToggleDiffView => {
                 let next = match self.diff_view_mode {
                     DiffViewMode::Split => DiffViewMode::Inline,

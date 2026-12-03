@@ -253,12 +253,17 @@ pub(super) fn install_global_diff_shortcut_fallback(cx: &mut App) {
             return;
         }
 
+        // In the diff's own window the keys are still its main window's diff's.
         let window_id = window.window_handle().window_id();
-        let Some(entry) = cx
-            .try_global::<GitCometWindowRegistry>()
-            .and_then(|registry| registry.windows.get(&window_id))
-            .filter(|entry| entry.diff_fallback_enabled)
-            .cloned()
+        let Some((entry, in_diff_window)) =
+            cx.try_global::<GitCometWindowRegistry>()
+                .and_then(|registry| {
+                    let main = registry.external_diff_windows.get(&window_id);
+                    let entry = registry.windows.get(main.unwrap_or(&window_id))?;
+                    entry
+                        .diff_fallback_enabled
+                        .then(|| (entry.clone(), main.is_some()))
+                })
         else {
             return;
         };
@@ -283,7 +288,11 @@ pub(super) fn install_global_diff_shortcut_fallback(cx: &mut App) {
         let handled = entry
             .diff_renderer
             .update(cx, |pane, cx| {
-                let handled = pane.handle_diff_shortcut_from_outside(&event.keystroke, window, cx);
+                let handled = if in_diff_window {
+                    pane.handle_diff_shortcut(&event.keystroke, window, cx)
+                } else {
+                    pane.handle_diff_shortcut_from_outside(&event.keystroke, window, cx)
+                };
                 if handled {
                     cx.notify();
                 }

@@ -2445,6 +2445,10 @@ impl GitCometView {
         window: &Window,
         cx: &App,
     ) -> Option<Entity<DiffRenderer>> {
+        // A key pressed in the diff's own window is that diff's.
+        if window.window_handle() != self.window_handle {
+            return Some(self.diff_renderer.clone());
+        }
         let scope = match self.main_slot() {
             MainSlot::Document | MainSlot::History => return Some(self.diff_renderer.clone()),
             MainSlot::Overlay(_) => &self.canvas_overlay_focus,
@@ -2453,6 +2457,31 @@ impl GitCometView {
         self.extension_window
             .as_ref()?
             .diff_pane_for_keys(scope, window, cx)
+    }
+
+    /// The window that draws this window's diff: its own under the
+    /// External window placement.
+    pub(super) fn diff_window(&self, cx: &App) -> gpui::AnyWindowHandle {
+        self.main_pane
+            .read(cx)
+            .external_diff_window()
+            .unwrap_or(self.window_handle)
+    }
+
+    /// Focuses the diff where it is drawn, bringing its own window forward.
+    pub(super) fn focus_diff_panel(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        let focus = self.diff_renderer.read(cx).diff_panel_focus_handle.clone();
+        let diff_window = self.diff_window(cx);
+        if diff_window == window.window_handle() {
+            window.focus(&focus, cx);
+            return;
+        }
+        cx.defer(move |cx| {
+            let _ = diff_window.update(cx, |_, window, cx| {
+                window.focus(&focus, cx);
+                window.activate();
+            });
+        });
     }
 
     pub(in crate::view) fn set_diff_placement(
@@ -2537,14 +2566,16 @@ impl GitCometView {
         })
     }
 
+    /// Steps the search, or the diff's changes, for a key pressed in `window`.
     pub(super) fn defer_search_match_navigation(
         &self,
         forward: bool,
         pressed_in: NavKeyFocus,
+        window: &Window,
         cx: &mut gpui::Context<Self>,
     ) {
         let view = cx.weak_entity();
-        let window_handle = self.window_handle;
+        let window_handle = window.window_handle();
         cx.defer(move |cx| {
             let _ = window_handle.update(cx, |_, window, cx| {
                 let Ok((Some(target), main, primary)) = view.read_with(cx, |view, cx| {
@@ -2597,12 +2628,22 @@ impl GitCometView {
         let view = cx.weak_entity();
         let window_handle = self.window_handle;
         cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let Ok(Some(pane)) =
-                    view.read_with(cx, |view, cx| view.diff_shortcut_target(window, cx))
-                else {
-                    return;
-                };
+            // The action runs in the window that draws its pane.
+            let target = window_handle.update(cx, |_, window, cx| {
+                view.read_with(cx, |view, cx| {
+                    let pane = view.diff_shortcut_target(window, cx)?;
+                    let drawn_in = if pane.entity_id() == view.diff_renderer.entity_id() {
+                        view.diff_window(cx)
+                    } else {
+                        view.window_handle
+                    };
+                    Some((pane, drawn_in))
+                })
+            });
+            let Ok(Ok(Some((pane, drawn_in)))) = target else {
+                return;
+            };
+            let _ = drawn_in.update(cx, |_, window, cx| {
                 pane.update(cx, |pane, cx| {
                     if action(pane, window, cx) {
                         cx.notify();

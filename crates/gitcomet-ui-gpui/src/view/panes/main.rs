@@ -247,7 +247,9 @@ impl MainPaneView {
     pub(in crate::view) fn history_takes_search(&self, window: &Window, cx: &App) -> bool {
         self.active_repo().is_some()
             && match self.active_content(cx) {
-                MainPaneContent::History => true,
+                // History has the main window; a key from the diff's own
+                // window is the diff's.
+                MainPaneContent::History => !self.is_external_diff_window(window),
                 MainPaneContent::Split => self
                     .history_view
                     .read(cx)

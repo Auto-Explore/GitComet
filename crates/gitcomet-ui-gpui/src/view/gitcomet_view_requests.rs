@@ -394,10 +394,7 @@ impl GitCometView {
                 self.toggle_document_picker(bounds, window, cx)
             }
             RootRequest::ToggleShortcutHelp => self.toggle_shortcut_help(window, cx),
-            RootRequest::FocusDiffPanel => {
-                let handle = self.diff_renderer.read(cx).diff_panel_focus_handle.clone();
-                window.focus(&handle, cx);
-            }
+            RootRequest::FocusDiffPanel => self.focus_diff_panel(window, cx),
             RootRequest::FocusHistoryPanel => {
                 let history = self.main_pane.read(cx).history_view.clone();
                 let handle = history.read(cx).history_panel_focus_handle.clone();

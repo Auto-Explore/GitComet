@@ -51,6 +51,7 @@ pub(in crate::view) fn open(
     let handle = open_window(
         main,
         title,
+        true,
         content,
         Box::new(move |_, cx| on_closed(cx)),
         cx,
@@ -60,10 +61,13 @@ pub(in crate::view) fn open(
 }
 
 /// Opens `content` in a window of its own that follows window `main`'s zoom
-/// and theme and closes with it. `on_closed` runs once, however it closes.
+/// and theme and closes with it. `focus` gives it the keyboard where the
+/// platform lets a window open without it. `on_closed` runs once, however
+/// it closes.
 pub(in crate::view) fn open_window(
     main: gpui::WindowId,
     title: SharedString,
+    focus: bool,
     content: WindowContent,
     on_closed: OnPopOutClosed,
     cx: &mut App,
@@ -96,6 +100,7 @@ pub(in crate::view) fn open_window(
         icon: crate::assets::window_icon(),
         is_movable: true,
         is_resizable: true,
+        focus,
         ..Default::default()
     };
     let handle = cx

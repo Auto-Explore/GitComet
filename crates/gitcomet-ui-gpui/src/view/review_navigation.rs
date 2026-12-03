@@ -143,8 +143,7 @@ impl GitCometView {
             ReviewNavigation::Diff => {
                 // The selected file may still be arriving from the store.
                 // Its focus handle is stable across loading and loaded views.
-                let focus = self.diff_renderer.read(cx).diff_panel_focus_handle.clone();
-                window.focus(&focus, cx);
+                self.focus_diff_panel(window, cx);
             }
             ReviewNavigation::Graph => {
                 self.focus_review_graph(window, cx);
