@@ -55,6 +55,8 @@ impl TextInput {
     }
 
     pub(super) fn queue_cursor_autoscroll(&mut self) {
+        // The latest request owns the scroll.
+        self.interaction.drop_top_reveal();
         self.interaction.pending_cursor_autoscroll = true;
         self.interaction.cursor_autoscroll_retries_remaining = TEXT_INPUT_CURSOR_AUTOSCROLL_RETRIES;
         self.interaction.cursor_autoscroll_layout_waits_remaining =
@@ -368,6 +370,16 @@ impl TextInput {
         self.wrap.pending_job = None;
         self.wrap.last_rows = Some(total_wrap_rows(self.wrap.row_counts.as_slice()));
         self.wrap.cache = None;
+        // The rows above a revealed line may just have changed height.
+        if let Some((reveal, offset)) = self.interaction.settled_top_reveal.take()
+            && self
+                .interaction
+                .vertical_scroll_handle
+                .as_ref()
+                .is_some_and(|handle| handle.offset() == offset)
+        {
+            self.interaction.pending_top_reveal = Some(reveal);
+        }
         cx.notify();
     }
 }

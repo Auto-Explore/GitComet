@@ -32,6 +32,7 @@ pub(in crate::view) use preview::{
 pub(in crate::view) mod submodule_summary;
 mod surface;
 mod text_format;
+mod view_anchor;
 pub(in crate::view) use text_format::TextEncodingMenuState;
 
 // The editor's free functions are exercised directly by the panel tests; the

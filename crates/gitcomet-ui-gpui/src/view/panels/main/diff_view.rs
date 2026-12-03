@@ -3,7 +3,7 @@ use crate::kit::interaction as controls;
 use crate::view::components::{ControlInteractionExt, InteractionState, InteractionStyle};
 use crate::view::panes::diff::diff_search::DiffSearchOptions;
 use crate::view::panes::diff::services::{DiffCommand, DiffPreference};
-use crate::view::panes::diff::{DiffBody, DiskSurface, EngineNotice};
+use crate::view::panes::diff::{DiffBody, DiskSurface, EngineNotice, device_snapped};
 use gpui::Focusable;
 
 /// The search input's line height; it grows to three lines as newlines are
@@ -1324,10 +1324,13 @@ impl DiffRenderer {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        // Discarding blanks the buffer, and with it the place it was at.
+        let leaving = self.editor_view_anchor();
         self.discard_file_editor_buffer(cx);
         let Some(repo_id) = self.active_repo_id() else {
             return;
         };
+        self.file_editor_leaving_view_anchor = leaving;
         self.store.dispatch(Msg::ExitDiffEditMode { repo_id });
         self.restore_diff_panel_focus_after_toolbar_action(window, cx);
         cx.notify();
@@ -2382,6 +2385,10 @@ impl DiffRenderer {
                                 .worktree_preview_visible_len()
                                 .unwrap_or(line_count)
                                 .max(1);
+                            self.worktree_preview_row_pitch = device_snapped(
+                                self.file_editor_gutter_row_height,
+                                window.scale_factor(),
+                            );
                             let wrapped = self.worktree_preview_wrap_active();
                             let list = uniform_list(
                                 "worktree_preview_list",

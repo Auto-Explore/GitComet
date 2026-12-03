@@ -1980,6 +1980,7 @@ impl DiffRenderer {
             return false;
         }
         self.notify_fingerprint = fingerprint;
+        let leaving_file_view = self.leaving_file_view();
         let prev_active_repo_id = self.active_repo_id();
         let prev_diff_target = self.rendered_diff_target().cloned();
         let next_repo_id = next.repository().map(|repo| repo.id);
@@ -1998,6 +1999,9 @@ impl DiffRenderer {
                 .wrapping_add(1);
             // Another repository's file at the same path is another file.
             self.rendered_preview_modes.end_markdown_budget_fallback();
+            // So is a place kept for a reload: targets compare equal across
+            // repositories.
+            self.worktree_preview_restore_scroll_offset = None;
         }
         if prev_diff_target != next_diff_target {
             self.clear_diff_selection_state();
@@ -2016,6 +2020,7 @@ impl DiffRenderer {
         }
 
         self.input = next;
+        self.hand_over_file_view(leaving_file_view);
         if prev_diff_target != next_diff_target {
             self.end_override_of_closed_viewer(cx);
         }

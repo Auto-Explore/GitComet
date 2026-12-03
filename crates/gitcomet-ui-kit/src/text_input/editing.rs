@@ -204,6 +204,8 @@ impl TextInput {
         self.selection.redo_stack.clear();
         self.show_cursor();
         self.invalidate_layout_caches();
+        // Its line index belongs to the text just replaced.
+        self.interaction.drop_top_reveal();
         if self.multiline && self.soft_wrap {
             self.request_wrap_recompute();
         }

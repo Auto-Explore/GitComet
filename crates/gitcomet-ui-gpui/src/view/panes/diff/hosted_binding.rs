@@ -289,7 +289,7 @@ impl DiffRenderer {
             })
     }
 
-    fn hosted_source_line_numbers(&self, source: usize) -> (Option<u32>, Option<u32>) {
+    pub(super) fn hosted_source_line_numbers(&self, source: usize) -> (Option<u32>, Option<u32>) {
         if self
             .rendered_diff_target()
             .and_then(DiffTarget::file_path)
@@ -641,6 +641,20 @@ impl DiffRenderer {
         self.prepare_hosted_projection();
         self.hosted_projection()
             .map_or_else(|| self.diff_visible_len(), |d| d.display.len())
+    }
+
+    /// The document row at list row `list`, or the next one below a row that
+    /// is not the document's.
+    pub(in crate::view) fn diff_document_index_for_list_index(&self, list: usize) -> usize {
+        self.hosted_projection()
+            .and_then(|d| d.display.get(list..))
+            .and_then(|rows| {
+                rows.iter().find_map(|row| match row {
+                    DisplayRow::Document(ix) => Some(*ix),
+                    _ => None,
+                })
+            })
+            .unwrap_or(list)
     }
 
     pub(in crate::view) fn diff_list_index(&self, document: usize) -> usize {
