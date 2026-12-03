@@ -391,15 +391,21 @@ impl DiffRenderer {
 }
 
 impl DiffRenderer {
-    pub(in crate::view) fn sync_layout_snapshot(&mut self, cx: &mut gpui::Context<Self>) {
+    /// The main window's side panes as they are now: widths, then whether
+    /// each is collapsed. A hosted pane has none.
+    pub(super) fn side_pane_layout(&self, cx: &App) -> Option<(Pixels, Pixels, bool, bool)> {
         if self.hosted_decor.is_some() {
-            return;
+            return None;
         }
-        let Some((sidebar, details, sidebar_collapsed, details_collapsed)) = self
-            .commands
+        self.commands
             .navigation
             .as_ref()
             .and_then(|nav| nav.layout(cx))
+    }
+
+    pub(in crate::view) fn sync_layout_snapshot(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some((sidebar, details, sidebar_collapsed, details_collapsed)) =
+            self.side_pane_layout(cx)
         else {
             return;
         };
@@ -960,6 +966,18 @@ impl DiffRenderer {
         } else {
             DiffPlacement::FullScreen
         }
+    }
+
+    /// A diff key pressed elsewhere in the main window. In a window of its
+    /// own the diff takes its keys there.
+    pub(crate) fn handle_diff_shortcut_from_outside(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        self.effective_placement() != DiffPlacement::ExternalWindow
+            && self.handle_diff_shortcut(keystroke, window, cx)
     }
 
     pub(in crate::view) fn set_placement(

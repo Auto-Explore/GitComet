@@ -3,6 +3,7 @@ use super::diff::input::DiffPaneInput;
 use gitcomet_core::domain::LogScope;
 use rustc_hash::FxHashMap;
 
+mod external;
 mod interactive_rebase;
 mod split;
 mod state;
@@ -28,7 +29,9 @@ pub(crate) struct MainPaneView {
     active_context_menu_invoker: Option<SharedString>,
     pub(in crate::view) interactive_rebase_states: FxHashMap<RepoId, IRebaseViewState>,
     split: split::HistoryDiffSplit,
+    external: external::ExternalDiff,
     _subscription: gpui::Subscription,
+    _diff_observer: gpui::Subscription,
     #[cfg(any(test, feature = "benchmarks"))]
     pub(in crate::view) render_count: usize,
 }
@@ -74,6 +77,7 @@ impl MainPaneView {
                 cx,
             )
         });
+        let diff_observed = diff_renderer.clone();
         let subscription = cx.observe(&ui_model, |this, model, cx| {
             let next = model.read(cx).state.clone();
             let changed = Self::fingerprint_with_repo(&this.state, this.active_repo())
@@ -108,7 +112,12 @@ impl MainPaneView {
             active_context_menu_invoker: None,
             interactive_rebase_states: FxHashMap::default(),
             split: split::HistoryDiffSplit::default(),
+            external: external::ExternalDiff::new(window.window_handle()),
             _subscription: subscription,
+            // The placement, the mode and the target each notify the renderer.
+            _diff_observer: cx.observe(&diff_observed, |this, _, cx| {
+                this.schedule_external_diff_sync(cx)
+            }),
             #[cfg(any(test, feature = "benchmarks"))]
             render_count: 0,
         }
@@ -186,9 +195,13 @@ impl MainPaneView {
 
     pub(in crate::view) fn active_content(&self, cx: &App) -> MainPaneContent {
         let diff = self.diff_renderer.read(cx);
-        if diff.effective_placement() != DiffPlacement::FullScreen {
+        let placement = diff.effective_placement();
+        if matches!(
+            placement,
+            DiffPlacement::SplitAbove | DiffPlacement::SplitBelow
+        ) {
             MainPaneContent::Split
-        } else if diff.rendered_diff_target().is_some() {
+        } else if placement == DiffPlacement::FullScreen && diff.rendered_diff_target().is_some() {
             MainPaneContent::Diff
         } else if self.active_repo().is_some_and(|repo| {
             repo.interactive_rebase_setup.is_some() || repo.interactive_cherry_pick_setup.is_some()
@@ -417,7 +430,8 @@ impl MainPaneView {
             return;
         }
 
-        if self.active_content(cx) != MainPaneContent::Split {
+        // History is already beside the diff unless the diff fills the pane.
+        if self.diff_renderer.read(cx).effective_placement() == DiffPlacement::FullScreen {
             self.diff_renderer.update(cx, |pane, cx| {
                 pane.clear_diff_selection_or_exit(repo_id, cx)
             });
@@ -607,11 +621,12 @@ impl Render for MainPaneView {
         {
             self.render_count += 1;
         }
-        let width = self.diff_renderer.update(cx, |pane, cx| {
-            pane.last_window_size = window.viewport_size();
-            pane.sync_layout_snapshot(cx);
-            pane.main_pane_content_width()
-        });
+        // The renderer measures itself where it draws, which may be another
+        // window; History's width comes from this one.
+        let width = self
+            .diff_renderer
+            .read(cx)
+            .layout_content_width(window.viewport_size().width, cx);
         self.history_view.update(cx, |history, _| {
             history.set_last_window_size(window.viewport_size());
             history.set_history_content_width(width);

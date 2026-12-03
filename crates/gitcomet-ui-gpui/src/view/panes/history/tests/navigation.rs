@@ -1,5 +1,7 @@
 use super::*;
 
+mod external_diff;
+
 struct NavigationFixture {
     root: Entity<GitCometView>,
     history: Entity<HistoryView>,
@@ -468,6 +470,11 @@ fn indexed_history_paging_at_a_boundary_keeps_the_selection(cx: &mut gpui::TestA
 
 impl NavigationFixture {
     fn open_diff_of(&self, cx: &mut gpui::VisualTestContext, index: usize) {
+        self.select_diff(cx, index);
+        assert!(self.history_hidden(cx), "the diff takes the main pane");
+    }
+
+    fn select_diff(&self, cx: &mut gpui::VisualTestContext, index: usize) {
         let target = DiffTarget::commit(self.commits[index].id.clone(), PathBuf::from("a.rs"));
         self.store.dispatch(Msg::SelectDiff {
             repo_id: RepoId(1),
@@ -480,7 +487,6 @@ impl NavigationFixture {
                 .as_ref()
                 == Some(&target)
         });
-        assert!(self.history_hidden(cx), "the diff takes the main pane");
     }
 
     fn history_hidden(&self, cx: &mut gpui::VisualTestContext) -> bool {

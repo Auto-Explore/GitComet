@@ -494,6 +494,10 @@ impl DiffRenderer {
         if let Some(width) = self.hosted_content_width {
             return width;
         }
+        // Its own window gives the diff the whole viewport.
+        if self.effective_placement() == DiffPlacement::ExternalWindow {
+            return self.last_window_size.width;
+        }
 
         super::pane_content_width_for_layout(
             self.last_window_size.width,
@@ -501,6 +505,25 @@ impl DiffRenderer {
             self.layout_details_render_width,
             self.layout_sidebar_collapsed,
             self.layout_details_collapsed,
+        )
+    }
+
+    /// The main pane's width in a main window `total` wide, from the side
+    /// panes as they are now.
+    pub(in crate::view) fn layout_content_width(&self, total: Pixels, cx: &App) -> Pixels {
+        let (sidebar, details, sidebar_collapsed, details_collapsed) =
+            self.side_pane_layout(cx).unwrap_or((
+                self.layout_sidebar_render_width,
+                self.layout_details_render_width,
+                self.layout_sidebar_collapsed,
+                self.layout_details_collapsed,
+            ));
+        super::pane_content_width_for_layout(
+            total,
+            sidebar,
+            details,
+            sidebar_collapsed,
+            details_collapsed,
         )
     }
 
