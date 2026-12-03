@@ -193,6 +193,7 @@ impl DiffStreamView {
         pane.set_diff_word_wrap(preferences.word_wrap, cx);
         pane.set_diff_show_line_numbers(preferences.show_line_numbers, cx);
         pane.set_diff_engine_default(preferences.engine, cx);
+        pane.set_annotate_enabled(preferences.annotate_enabled, cx);
     }
 
     fn binding(&self, view: DiffViewId) -> Option<DiffBinding> {
@@ -761,12 +762,24 @@ impl DiffStreamView {
     }
 }
 
+/// Opens a file of the stream alone in the editor.
+type EditFile = Rc<dyn Fn(&mut App)>;
+
+/// What one section draws this frame.
+struct SectionRow {
+    path: SharedString,
+    edit: Option<EditFile>,
+    renderer: Option<Entity<DiffRenderer>>,
+    height: Pixels,
+}
+
 /// The heading of the file at the viewport's top, held there until the next
 /// file's heading pushes it out.
 struct PinnedHeading {
     theme: AppTheme,
+    scale: ui_scale::UiScale,
     tops: Rc<[Pixels]>,
-    paths: Rc<[SharedString]>,
+    headings: Rc<[(SharedString, Option<EditFile>)]>,
     height: Pixels,
 }
 
@@ -784,7 +797,7 @@ impl VariableHeightListDecoration for PinnedHeading {
             .tops
             .partition_point(|top| *top <= scrolled)
             .saturating_sub(1);
-        let Some(path) = self.paths.get(first).filter(|_| scrolled > px(0.0)) else {
+        let Some((path, edit)) = self.headings.get(first).filter(|_| scrolled > px(0.0)) else {
             return div().into_any_element();
         };
         // The decoration scrolls with the rows; `scrolled` is the viewport's
@@ -798,24 +811,49 @@ impl VariableHeightListDecoration for PinnedHeading {
             .right_0()
             .occlude()
             .debug_selector(|| "diff_stream_pinned_heading".to_string())
-            .child(section_header(self.theme, path.clone(), self.height))
+            .child(section_header(
+                self.theme,
+                self.scale,
+                format!("diff_stream_pinned_edit_{first}").into(),
+                path.clone(),
+                edit.clone(),
+                self.height,
+            ))
             .into_any_element()
     }
 }
 
-/// A section's header: the file's path.
-fn section_header(theme: AppTheme, path: SharedString, height: Pixels) -> impl IntoElement {
+/// A section's heading: the file's path, and Edit for a file that has a
+/// working-tree copy.
+fn section_header(
+    theme: AppTheme,
+    scale: ui_scale::UiScale,
+    edit_id: SharedString,
+    path: SharedString,
+    edit: Option<EditFile>,
+    height: Pixels,
+) -> impl IntoElement {
     div()
         .h(height)
         .w_full()
         .flex()
         .items_center()
+        .justify_between()
+        .gap_2()
         .px_2()
         .bg(crate::theme::content_header_bg(theme))
         .border_b_1()
         .border_color(theme.colors.stroke.default)
         .text_color(theme.colors.foreground.primary)
         .child(div().min_w(px(0.0)).line_clamp(1).child(path))
+        .children(edit.map(|edit| {
+            components::Button::new(edit_id, "Edit")
+                .borderless()
+                .style(components::ButtonStyle::Subtle)
+                .on_click_handler(theme, scale, move |_, _, cx| edit(cx))
+                .flex_none()
+                .debug_selector(|| "diff_stream_file_edit".to_string())
+        }))
 }
 
 impl Render for DiffStreamView {
@@ -860,13 +898,40 @@ impl Render for DiffStreamView {
         self.sync_section_width(window, cx);
         self.take_scroll_requests(&tops, header, pitch, cx);
 
-        let rows: Vec<(SharedString, Option<Entity<DiffRenderer>>, Pixels)> = self
+        // Edit opens the working-tree file alone; the stream returns when
+        // the editor closes.
+        let editable = self
+            .key
+            .as_ref()
+            .filter(|key| matches!(key.list, StreamList::Status(_)))
+            .map(|key| key.repo_id);
+        let rows: Vec<SectionRow> = self
             .sections
             .iter()
             .zip(&heights)
             .map(|(section, height)| {
                 let path = SharedString::from(section.entry.key.display().to_string());
-                (path, section.renderer.clone(), *height)
+                let edit = editable.map(|repo_id| {
+                    let store = self.store.clone();
+                    let target = section.entry.target.clone();
+                    let file = section.entry.key.clone();
+                    Rc::new(move |_: &mut App| {
+                        store.dispatch(Msg::SelectDiff {
+                            repo_id,
+                            target: target.clone(),
+                        });
+                        store.dispatch(Msg::OpenFileEditor {
+                            repo_id,
+                            path: file.clone(),
+                        });
+                    }) as EditFile
+                });
+                SectionRow {
+                    path,
+                    edit,
+                    renderer: section.renderer.clone(),
+                    height: *height,
+                }
             })
             .collect();
         let theme = self.theme;
@@ -874,13 +939,22 @@ impl Render for DiffStreamView {
         let pinned = PinnedHeading {
             theme,
             tops: tops.clone(),
-            paths: rows.iter().map(|(path, ..)| path.clone()).collect(),
+            scale,
+            headings: rows
+                .iter()
+                .map(|row| (row.path.clone(), row.edit.clone()))
+                .collect(),
             height: header,
         };
         let list = variable_height_list("diff_stream", tops, &self.scroll, move |range, _, _| {
             range
                 .map(|ix| {
-                    let (path, renderer, height) = &rows[ix];
+                    let SectionRow {
+                        path,
+                        edit,
+                        renderer,
+                        height,
+                    } = &rows[ix];
                     // Keyed by path, so a section keeps its element state
                     // when files above it come and go.
                     div()
@@ -900,7 +974,14 @@ impl Render for DiffStreamView {
                                 });
                             }
                         })
-                        .child(section_header(theme, path.clone(), header))
+                        .child(section_header(
+                            theme,
+                            scale,
+                            format!("diff_stream_edit_{ix}").into(),
+                            path.clone(),
+                            edit.clone(),
+                            header,
+                        ))
                         .child(match renderer {
                             Some(renderer) => renderer.clone().into_any_element(),
                             None => div()

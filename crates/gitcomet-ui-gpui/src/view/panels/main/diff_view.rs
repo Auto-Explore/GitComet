@@ -1980,12 +1980,15 @@ impl DiffRenderer {
 
                 controls = controls
                     .when(!surface.markdown_preview, |d| {
-                        d.child(self.file_edit_toggle_button(
-                            theme,
-                            view_toggle_selected_bg,
-                            is_file_editor,
-                            cx,
-                        ))
+                        // The stream edits per file, from each file's heading.
+                        d.when(stream.is_none(), |d| {
+                            d.child(self.file_edit_toggle_button(
+                                theme,
+                                view_toggle_selected_bg,
+                                is_file_editor,
+                                cx,
+                            ))
+                        })
                         .child(self.diff_annotate_toggle_button(theme, view_toggle_selected_bg, cx))
                     })
                     // Keep the view mode near the action menu so it stays

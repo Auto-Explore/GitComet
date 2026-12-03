@@ -480,3 +480,46 @@ fn the_headers_layout_toggle_reaches_every_live_file(cx: &mut gpui::TestAppConte
         );
     }
 }
+
+#[gpui::test]
+fn edit_is_on_each_files_heading_and_blame_reaches_every_live_file(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+
+    // One file is edited at a time, so the shared header offers no Edit.
+    assert!(cx.debug_bounds("diff_edit").is_none());
+    let edit = cx
+        .debug_bounds("diff_stream_file_edit")
+        .expect("a file's heading has its own Edit");
+    cx.simulate_click(edit.center(), gpui::Modifiers::default());
+    wait_until(cx, "the file opens in the editor", |cx| {
+        cx.update(|_, app| {
+            view.read(app).store.snapshot().repos[0]
+                .diff_state
+                .edit_mode
+        })
+    });
+
+    // Blame in the header is every live file's annotation column.
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+    cx.update(|_, app| view.update(app, |this, cx| this.set_annotate_enabled(true, cx)));
+    draw_and_drain_test_window(cx);
+    let annotated = cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+        stream
+            .loaded_renderers()
+            .iter()
+            .map(|renderer| renderer.read(app).annotate_enabled)
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        !annotated.is_empty() && annotated.iter().all(|on| *on),
+        "every live file shows blame: {annotated:?}"
+    );
+}

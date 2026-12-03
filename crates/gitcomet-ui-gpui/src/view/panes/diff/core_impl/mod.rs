@@ -997,6 +997,10 @@ impl DiffRenderer {
         force: bool,
         _cx: &mut gpui::Context<Self>,
     ) {
+        // The stream's files load their own blame; the pane shows none.
+        if self.stream_body().is_some() {
+            return;
+        }
         let Some(repo_id) = self.active_repo_id() else {
             return;
         };
