@@ -502,6 +502,54 @@ pub(super) struct TextInputStyle {
     pub(super) selection: Rgba,
 }
 
+/// A request to put a line at the top of the vertical scroll container.
+#[derive(Clone, Copy, Debug)]
+pub(super) struct TopReveal {
+    pub(super) line: usize,
+    /// How far past the line's top the viewport starts.
+    pub(super) past: Pixels,
+    /// Move a caret left out of view onto the first line in view.
+    pub(super) brings_caret: bool,
+    pub(super) retries_remaining: u8,
+    pub(super) layout_waits_remaining: u8,
+}
+
+/// Where the text sits in its vertical scroll container on this frame.
+pub(super) struct VerticalScrollFrame {
+    pub(super) handle: ScrollHandle,
+    pub(super) current: Point<Pixels>,
+    pub(super) viewport_height: Pixels,
+    pub(super) text_origin_in_child: Pixels,
+    pub(super) max_offset: Pixels,
+    pub(super) scroll_y: Pixels,
+    /// The parent's scroll extent has not caught up with the wrapped rows.
+    pub(super) extent_stale: bool,
+}
+
+impl VerticalScrollFrame {
+    /// Where a caret reveal scrolls to from `scroll_y`, for a caret spanning
+    /// `top..bottom` of the text: unchanged when the caret needs no scroll.
+    pub(super) fn caret_reveal_target(
+        &self,
+        scroll_y: Pixels,
+        (top, bottom): (Pixels, Pixels),
+        line_height: Pixels,
+    ) -> Pixels {
+        let margin = px(10.0).min(((self.viewport_height - line_height) / 2.0).max(px(0.0)));
+        let top = self.text_origin_in_child + top;
+        let bottom = self.text_origin_in_child + bottom;
+        if top < scroll_y + margin {
+            top - margin
+        } else if bottom > scroll_y + self.viewport_height - margin {
+            bottom - self.viewport_height + margin
+        } else {
+            scroll_y
+        }
+        .max(px(0.0))
+        .min(self.max_offset)
+    }
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct TextInputContextMenuState {
     pub(super) can_paste: bool,
@@ -861,6 +909,8 @@ pub(super) struct InteractionState {
     pub(super) cursor_autoscroll_retries_remaining: u8,
     /// Waiting for a new parent extent must not spend destination reveals.
     pub(super) cursor_autoscroll_layout_waits_remaining: u8,
+    /// A line the host asked to see at the top of the scroll container.
+    pub(super) pending_top_reveal: Option<TopReveal>,
     pub(super) has_focus: bool,
     pub(super) cursor_blink_visible: bool,
     pub(super) cursor_blink_task: Option<gpui::Task<()>>,
@@ -904,6 +954,7 @@ impl InteractionState {
             pending_cursor_autoscroll: false,
             cursor_autoscroll_retries_remaining: 0,
             cursor_autoscroll_layout_waits_remaining: 0,
+            pending_top_reveal: None,
             has_focus: false,
             cursor_blink_visible: true,
             cursor_blink_task: None,

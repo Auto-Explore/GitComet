@@ -944,6 +944,12 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) worktree_preview_disk: DiskIdentity,
     /// Scroll offset to restore after a reload that must not jump to the top.
     pub(in crate::view) worktree_preview_restore_scroll_offset: Option<gpui::Point<Pixels>>,
+    /// The place the editor left, for the preview that replaces it.
+    pub(in crate::view) worktree_preview_pending_view_anchor:
+        Option<super::super::view_anchor::FileViewAnchor>,
+    /// The place the preview left, for the editor that replaces it.
+    pub(in crate::view) file_editor_pending_view_anchor:
+        Option<super::super::view_anchor::FileViewAnchor>,
 
     // Editable working-tree buffer: disk sync, saves, syntax, search.
     /// The editable working-tree buffer. See `super::super::file_editor`.

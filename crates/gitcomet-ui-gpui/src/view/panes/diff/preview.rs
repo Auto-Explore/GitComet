@@ -733,6 +733,14 @@ impl DiffRenderer {
         if !matches_preview {
             return;
         }
+        // The same file, re-read after our own write: on screen it keeps its place.
+        if !self.is_file_editor_active()
+            && self.preview_shows_source_text()
+            && self.worktree_preview_pending_view_anchor.is_none()
+        {
+            self.worktree_preview_restore_scroll_offset =
+                Some(self.worktree_preview_scroll.0.borrow().base_handle.offset());
+        }
         self.worktree_preview_path = None;
         self.worktree_preview = Loadable::NotLoaded;
         self.worktree_preview_content_rev = self.worktree_preview_content_rev.wrapping_add(1);
@@ -2104,10 +2112,11 @@ impl DiffRenderer {
         self.reset_worktree_preview_source_state();
         self.worktree_preview_source_path = Some(source_path.clone());
         self.worktree_preview_decode_key = Some(decode_key);
-        // A reload asked for by the disk notice keeps the reader's place;
-        // everything else starts at the top.
+        // A reload asked for by the disk notice or by a save keeps the
+        // reader's place, as does coming back from the editor; everything
+        // else starts at the top.
         let restore_scroll_offset = self.worktree_preview_restore_scroll_offset.take();
-        if restore_scroll_offset.is_none() {
+        if restore_scroll_offset.is_none() && self.worktree_preview_pending_view_anchor.is_none() {
             self.reset_diff_horizontal_scroll_state();
             self.worktree_preview_scroll
                 .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
@@ -2131,7 +2140,9 @@ impl DiffRenderer {
                 {
                     return;
                 }
-                if restore_scroll_offset.is_none() {
+                if restore_scroll_offset.is_none()
+                    && this.worktree_preview_pending_view_anchor.is_none()
+                {
                     this.worktree_preview_scroll
                         .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
                 }

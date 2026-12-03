@@ -539,6 +539,8 @@ impl DiffRenderer {
             diff_preview_is_new_file: false,
             worktree_preview_disk: DiskIdentity::default(),
             worktree_preview_restore_scroll_offset: None,
+            worktree_preview_pending_view_anchor: None,
+            file_editor_pending_view_anchor: None,
             file_editor_input,
             _file_editor_input_subscription: file_editor_subscription,
             editor_documents,

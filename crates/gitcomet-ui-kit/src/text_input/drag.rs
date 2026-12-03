@@ -187,6 +187,7 @@ impl TextInput {
         handle.set_offset(next);
         // The drag owns the scroll now; a queued caret reveal would fight it.
         self.interaction.pending_cursor_autoscroll = false;
+        self.interaction.pending_top_reveal = None;
         true
     }
 

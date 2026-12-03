@@ -55,6 +55,8 @@ impl TextInput {
     }
 
     pub(super) fn queue_cursor_autoscroll(&mut self) {
+        // The latest request owns the scroll.
+        self.interaction.pending_top_reveal = None;
         self.interaction.pending_cursor_autoscroll = true;
         self.interaction.cursor_autoscroll_retries_remaining = TEXT_INPUT_CURSOR_AUTOSCROLL_RETRIES;
         self.interaction.cursor_autoscroll_layout_waits_remaining =
