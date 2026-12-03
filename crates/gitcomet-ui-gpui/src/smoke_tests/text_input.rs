@@ -709,6 +709,57 @@ fn text_input_double_click_selects_word(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn text_input_triple_click_selects_the_line(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = cx.add_window_view(TextInputCursorScrollView::new);
+
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.input.update(cx, |input, cx| {
+                input.set_text("first line\nalpha beta gamma\nlast line", cx)
+            });
+        });
+        let _ = window.draw(app);
+    });
+
+    let beta = 17..=20;
+    let click = cx.update(|_window, app| {
+        let input = view.read(app).input.clone();
+        (0..140usize)
+            .flat_map(|y| (0..300usize).map(move |x| (x, y)))
+            .find_map(|(x, y)| {
+                let pos = gpui::point(px(x as f32), px(y as f32));
+                let offset = input.read(app).offset_for_position(pos);
+                beta.contains(&offset).then_some(pos)
+            })
+            .expect("expected a point over the word `beta`")
+    });
+
+    cx.simulate_mouse_move(click, None, Modifiers::default());
+    for click_count in 1..=3 {
+        cx.simulate_event(MouseDownEvent {
+            position: click,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(MouseUpEvent {
+            position: click,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count,
+        });
+        if click_count == 2 {
+            let word = cx.update(|_window, app| view.read(app).input.read(app).selected_text());
+            assert_eq!(word, Some("beta".into()));
+        }
+    }
+
+    let selection = cx.update(|_window, app| view.read(app).input.read(app).selected_text());
+    assert_eq!(selection, Some("alpha beta gamma".into()));
+}
+
+#[gpui::test]
 fn text_input_supports_shift_home_end_row_selection(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(SmokeView::new);
 

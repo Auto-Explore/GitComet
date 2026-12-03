@@ -79,6 +79,25 @@ pub fn token_range_for_offset(text: &str, offset: usize) -> Range<usize> {
     start..end
 }
 
+/// How much one press selects: a caret, the word under it, or its line.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SelectionUnit {
+    Char,
+    Word,
+    Line,
+}
+
+impl SelectionUnit {
+    /// A fourth click and beyond stays on the line.
+    pub fn from_click_count(click_count: usize) -> Self {
+        match click_count {
+            0 | 1 => Self::Char,
+            2 => Self::Word,
+            _ => Self::Line,
+        }
+    }
+}
+
 fn is_ascii_hex(byte: u8) -> bool {
     byte.is_ascii_hexdigit()
 }
@@ -391,6 +410,13 @@ Reviewed-on: https://chromium-review.googlesource.com/c/chromium/src/+/8186904";
             .filter(|link| link.kind == kind)
             .map(|link| &text[link.range])
             .collect()
+    }
+
+    #[test]
+    fn selection_unit_follows_the_click_count() {
+        use super::SelectionUnit::{Char, Line, Word};
+        let units = [1, 2, 3, 4].map(super::SelectionUnit::from_click_count);
+        assert_eq!(units, [Char, Word, Line, Line]);
     }
 
     #[test]

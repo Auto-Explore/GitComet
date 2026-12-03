@@ -2,7 +2,7 @@ use super::shaping::*;
 use super::state::*;
 use super::wrap::*;
 use super::*;
-use crate::text_selection::is_word_char;
+use crate::text_selection::{SelectionUnit, is_word_char};
 use gitcomet_text::rope::Rope;
 use gpui::sum_tree::Bias;
 use unicode_segmentation::{GraphemeCursor, GraphemeIncomplete};
@@ -1100,32 +1100,49 @@ impl TextInput {
             return;
         }
 
-        if event.click_count >= 2 {
-            self.end_mouse_drag();
-            let index = index.unwrap_or_else(|| self.cursor_offset());
-            let range = self.token_range_for_offset(index);
-            if range.is_empty() {
-                self.move_to(index, cx);
-            } else {
-                self.selection.range = range;
-                self.selection.reversed = false;
-                cx.notify();
+        match SelectionUnit::from_click_count(event.click_count) {
+            SelectionUnit::Char => {
+                self.interaction.is_selecting = true;
+                self.interaction.mouse_selection_anchor = index;
+                self.interaction.pending_mouse_selection_anchor =
+                    index.is_none().then_some(event.position);
+                self.interaction.drag_pointer = Some(event.position);
+                self.interaction.drag_resolve_pending = index.is_none();
+                self.start_drag_autoscroll(cx);
+                match index {
+                    Some(index) => self.move_to(index, cx),
+                    // Clear any old highlight without inventing byte zero as the
+                    // new anchor. The initiating pointer position is resolved by
+                    // the first move after the next layout has painted.
+                    None => self.move_to(self.cursor_offset(), cx),
+                }
             }
+            SelectionUnit::Word => {
+                let index = index.unwrap_or_else(|| self.cursor_offset());
+                self.select_multi_click_range(index, self.token_range_for_offset(index), cx);
+            }
+            SelectionUnit::Line => {
+                let index = index.unwrap_or_else(|| self.cursor_offset());
+                let (start, end) = self.logical_row_boundaries(index);
+                self.select_multi_click_range(index, start..end, cx);
+            }
+        }
+    }
+
+    /// An empty unit (a blank line, an empty input) just takes the caret.
+    fn select_multi_click_range(
+        &mut self,
+        index: usize,
+        range: Range<usize>,
+        cx: &mut Context<Self>,
+    ) {
+        self.end_mouse_drag();
+        if range.is_empty() {
+            self.move_to(index, cx);
         } else {
-            self.interaction.is_selecting = true;
-            self.interaction.mouse_selection_anchor = index;
-            self.interaction.pending_mouse_selection_anchor =
-                index.is_none().then_some(event.position);
-            self.interaction.drag_pointer = Some(event.position);
-            self.interaction.drag_resolve_pending = index.is_none();
-            self.start_drag_autoscroll(cx);
-            match index {
-                Some(index) => self.move_to(index, cx),
-                // Clear any old highlight without inventing byte zero as the
-                // new anchor. The initiating pointer position is resolved by
-                // the first move after the next layout has painted.
-                None => self.move_to(self.cursor_offset(), cx),
-            }
+            self.selection.range = range;
+            self.selection.reversed = false;
+            cx.notify();
         }
     }
 
