@@ -1349,7 +1349,10 @@ fn repo_opened_ok_loads_file_browser_for_active_repo_in_files_mode() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo { repo_id: repo1 },
+        Msg::SetActiveRepo {
+            repo_id: repo1,
+            at: None,
+        },
     );
     let effects = reduce(
         &mut repos,

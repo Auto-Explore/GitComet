@@ -1606,7 +1606,7 @@ fn reload_repo_clears_stale_navigation_history() {
         PathBuf::from("src/lib.rs"),
     ));
     state.repos[0].set_selected_commit(Some(commit_b.clone()));
-    assert_eq!(state.repos[0].navigation.main_history.entries.len(), 2);
+    assert_eq!(state.repos[0].navigation.main_history.len(), 2);
 
     reduce(
         &mut repos,
@@ -1621,17 +1621,16 @@ fn reload_repo_clears_stale_navigation_history() {
         !state.repos[0]
             .navigation
             .main_history
-            .entries
-            .iter()
+            .entries()
             .any(|s| s.selected_commit.as_ref() == Some(&commit_a)),
         "stale nav back-stack entry must be cleared on reload"
     );
     assert!(
-        state.repos[0].navigation.main_history.entries.len() <= 1,
+        state.repos[0].navigation.main_history.len() <= 1,
         "only the post-reload current view may remain in nav_history"
     );
     assert!(
-        state.repos[0].navigation.view_history.entries.is_empty(),
+        state.repos[0].navigation.view_history.is_empty(),
         "view_history must be cleared on reload"
     );
 }

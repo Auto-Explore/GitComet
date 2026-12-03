@@ -149,8 +149,7 @@ impl Msg {
             | Self::ResetBrowseToLive { repo_id, .. }
             | Self::ViewerNavBack { repo_id, .. }
             | Self::ViewerNavForward { repo_id, .. }
-            | Self::GlobalNavBack { repo_id, .. }
-            | Self::GlobalNavForward { repo_id, .. }
+            | Self::GlobalNavSeek { repo_id, .. }
             | Self::CreateBranch { repo_id, .. }
             | Self::RenameBranch { repo_id, .. }
             | Self::DeleteBranch { repo_id, .. }
@@ -277,6 +276,7 @@ impl Msg {
             | Self::OpenRepoFromExternalDrop(..)
             | Self::AcknowledgeRepoOpenFailures { .. }
             | Self::AcknowledgeNotifications { .. }
+            | Self::AcknowledgeNavigation { .. }
             | Self::RestoreSession { .. }
             | Self::CloseRepos { .. }
             | Self::ReportError { .. }

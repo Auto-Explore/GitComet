@@ -425,8 +425,12 @@ pub enum Msg {
     /// The resolved hidden-refs setting; every all-branches walk leaves these out.
     SetHistoryHiddenRefs(gitcomet_core::services::HistoryRefFilter),
     SetDefaultTagType(DefaultTagType),
+    /// Switches to a repository's tab. Without `at` the tab is entered at
+    /// its live tip; with it, at that entry of its global navigation history
+    /// while the history still holds it and the repository can show it.
     SetActiveRepo {
         repo_id: RepoId,
+        at: Option<crate::model::NavEntryId>,
     },
     ReorderRepoTabs {
         repo_id: RepoId,
@@ -778,14 +782,18 @@ pub enum Msg {
     ViewerNavForward {
         repo_id: RepoId,
     },
-    /// Step back through the broad global navigation history (mouse back
-    /// button): diffs, file-content views, and commit selections.
-    GlobalNavBack {
+    /// Go to an entry of the broad global navigation history (diffs,
+    /// file-content views, and commit selections) without recording a step.
+    /// Dropped when the history no longer holds the entry.
+    GlobalNavSeek {
         repo_id: RepoId,
+        entry: crate::model::NavEntryId,
     },
-    /// Step forward through the global navigation history (mouse forward button).
-    GlobalNavForward {
-        repo_id: RepoId,
+    /// Echoed as [`AppState::nav_ack`](crate::model::AppState::nav_ack) once
+    /// every message dispatched before it has been handled, whatever became
+    /// of them.
+    AcknowledgeNavigation {
+        request: crate::model::NavRequestId,
     },
     SetSidebarMode {
         mode: SidebarMode,

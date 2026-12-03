@@ -384,25 +384,34 @@ pub(super) fn viewer_nav(
     effects.into_vec()
 }
 
-/// Step the broad global navigation history and restore the resulting main-view
-/// snapshot (diff/file content, history log, and/or commit selection) without
-/// recording it as a new destination.
-pub(super) fn global_nav(
+/// Move the broad global navigation history onto `entry` and restore its
+/// main-view snapshot without recording it as a new destination.
+pub(super) fn global_nav_seek(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
-    dir: crate::model::ViewNavDir,
+    entry: crate::model::NavEntryId,
 ) -> Vec<Effect> {
     let snapshot = {
         let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) else {
             return Vec::new();
         };
-        repo_state.navigation.main_history.step(dir)
+        repo_state.navigation.main_history.seek(entry)
     };
     let Some(snapshot) = snapshot else {
         return Vec::new();
     };
+    restore_main_view(inputs, state, repo_id, snapshot)
+}
 
+/// Shows what `snapshot` recorded of the main view: diff/file content or the
+/// history log, the commit selection, a comparison and a worktree row.
+pub(super) fn restore_main_view(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_id: RepoId,
+    snapshot: crate::model::MainViewSnapshot,
+) -> Vec<Effect> {
     let mut effects: Vec<Effect> = Vec::new();
 
     let Some(repo) = state.repos.iter().find(|r| r.id == repo_id) else {

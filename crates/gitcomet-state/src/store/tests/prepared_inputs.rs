@@ -344,14 +344,14 @@ fn unchanged_tab_switch_skips_retained_selection_inputs() {
         let retained = state.repos[0].diff_state.diff.clone();
         let shared = std::sync::RwLock::new(Arc::new(state));
 
-        let prepared = PreparedReduction::for_repo_switch(RepoId(1), &shared, &repos, true);
+        let prepared = PreparedReduction::for_repo_switch(RepoId(1), None, &shared, &repos, true);
         assert_eq!(prepared.selected_input_counts(), (0, 0));
         assert!(queries.try_iter().next().is_none());
         let (_, inputs) = prepared.into_parts();
         let mut state = shared.into_inner().unwrap();
         let state = Arc::make_mut(&mut state);
         let mut effects = reducer::SetActiveRepoEffects::new();
-        reducer::fill_set_active_repo_inline(&inputs, state, RepoId(1), true, &mut effects);
+        reducer::fill_set_active_repo_inline(&inputs, state, RepoId(1), None, true, &mut effects);
 
         assert_eq!(state.active_repo, Some(RepoId(1)));
         assert_eq!(
@@ -427,7 +427,7 @@ fn changed_or_incomplete_tab_switch_prepares_retained_selection_inputs() {
                 usize::from(kind == FileStatusKind::Deleted || case == "missing status");
             let shared = std::sync::RwLock::new(Arc::new(state));
             let prepared =
-                PreparedReduction::for_repo_switch(RepoId(1), &shared, &repos, unchanged);
+                PreparedReduction::for_repo_switch(RepoId(1), None, &shared, &repos, unchanged);
             assert_eq!(
                 prepared.selected_input_counts(),
                 (
@@ -449,6 +449,7 @@ fn changed_or_incomplete_tab_switch_prepares_retained_selection_inputs() {
                 &inputs,
                 state,
                 RepoId(1),
+                None,
                 unchanged,
                 &mut effects,
             );
@@ -595,7 +596,10 @@ fn activation_head_lookup_distinguishes_unavailable_absent_and_first_matching_st
             &mut repos,
             &AtomicU64::new(2),
             &mut state,
-            Msg::SetActiveRepo { repo_id: RepoId(1) },
+            Msg::SetActiveRepo {
+                repo_id: RepoId(1),
+                at: None,
+            },
         );
         assert_eq!(
             queries.try_iter().collect::<Vec<_>>(),
@@ -634,7 +638,10 @@ fn activation_applies_head_answer_before_planning_a_retained_deletion() {
             &mut repos,
             &AtomicU64::new(2),
             &mut state,
-            Msg::SetActiveRepo { repo_id: RepoId(1) },
+            Msg::SetActiveRepo {
+                repo_id: RepoId(1),
+                at: None,
+            },
         );
         assert_eq!(queries.try_iter().collect::<Vec<_>>(), vec![path.clone()]);
         assert_eq!(

@@ -45,12 +45,14 @@ mod settings;
 mod submodule_trust;
 #[cfg(test)]
 pub(super) mod test_inputs;
+#[cfg(test)]
+pub(super) mod test_support;
 mod util;
 mod worktree_removal;
 
 use crate::model::{AppState, ComparisonSource, Loadable, RepoId};
 use crate::msg::{
-    ConflictRegionChoice, Effect, Msg, NavHistory, RepoPath, ViewNavigation, WorktreeSaveBaseline,
+    ConflictRegionChoice, Effect, Msg, RepoPath, ViewNavigation, WorktreeSaveBaseline,
 };
 use auth::{annex_adjusted_refusal, annex_takeover};
 use rustc_hash::FxHashMap;
@@ -293,13 +295,16 @@ fn report_error(
     }
 }
 
-/// Switches the active tab. `unchanged` reports that the target's file monitor
-/// kept running while it was inactive and saw no change, so its retained state
-/// is current and the refresh a switch normally starts can be skipped.
+/// Switches the active tab, entering it at `at` when its global navigation
+/// history still holds that entry. `unchanged` reports that the target's file
+/// monitor kept running while it was inactive and saw no change, so its
+/// retained state is current and the refresh a switch normally starts can be
+/// skipped.
 pub(crate) fn fill_set_active_repo_inline(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
+    at: Option<crate::model::NavEntryId>,
     unchanged: bool,
     effects: &mut SetActiveRepoEffects,
 ) {
@@ -307,7 +312,7 @@ pub(crate) fn fill_set_active_repo_inline(
     // `reduce`, so bracket the mutation with the same navigation reconciliation
     // and state finalizers the ordinary reducer wrapper applies.
     reconcile_active_nav_history(state, false);
-    repo_management::fill_set_active_repo_inline(inputs, state, repo_id, unchanged, effects);
+    repo_management::fill_set_active_repo_inline(inputs, state, repo_id, at, unchanged, effects);
     effects::follow_history_selection(state, effects);
     finalize_reduced_state(state, Some(false));
 }
@@ -629,10 +634,10 @@ impl ViewNavigation {
         matches!(self, Self::Step | Self::Resolved)
     }
 
-    /// Replaying the global history moves its cursor, so it is not synced to
-    /// the view around the step.
+    /// Seeking the global history moves its cursor, so it is not synced to
+    /// the view around the move.
     fn reconciles(self) -> bool {
-        !matches!(self, Self::Replay(NavHistory::Main, _))
+        !matches!(self, Self::Seek(_))
     }
 
     /// Back and Forward ask only when their history has a step that way;
@@ -640,10 +645,8 @@ impl ViewNavigation {
     fn requests_canvas(self, navigation: &crate::model::RepoNavigationState) -> bool {
         match self {
             Self::Step | Self::Request => true,
-            Self::Replay(NavHistory::Main, dir) => navigation.main_history.peek_step(dir).is_some(),
-            Self::Replay(NavHistory::Viewer, dir) => {
-                navigation.view_history.peek_step(dir).is_some()
-            }
+            Self::Seek(entry) => navigation.main_history.get(entry).is_some(),
+            Self::Replay(dir) => navigation.view_history.peek_step(dir).is_some(),
             Self::Resolved => false,
         }
     }
@@ -668,14 +671,13 @@ fn reconcile_active_nav_history(state: &mut AppState, push: bool) {
     // matches the current entry and `reconcile` would no-op. Compare by borrow
     // first and bail before cloning a `MainViewSnapshot` (which owns a `PathBuf`)
     // — this runs twice per dispatched message.
-    let cursor = repo.navigation.main_history.cursor;
-    if let Some(current) = repo.navigation.main_history.entries.get(cursor)
+    if let Some(current) = repo.navigation.main_history.current()
         && repo.main_view_snapshot_matches(current)
     {
         return;
     }
     let cur = repo.main_view_snapshot();
-    repo.navigation.main_history.reconcile(cur, push);
+    repo.navigation.reconcile_main(cur, push);
 }
 
 fn reduce_inner(
@@ -900,7 +902,9 @@ fn reduce_inner(
             effects::set_file_browser_settings(state, settings)
         }
         Msg::SetDefaultTagType(tag_type) => settings::set_default_tag_type(state, tag_type),
-        Msg::SetActiveRepo { repo_id } => repo_management::set_active_repo(inputs, state, repo_id),
+        Msg::SetActiveRepo { repo_id, at } => {
+            repo_management::set_active_repo(inputs, state, repo_id, at)
+        }
         Msg::ReorderRepoTabs {
             repo_id,
             insert_before,
@@ -1162,11 +1166,12 @@ fn reduce_inner(
         Msg::ViewerNavForward { repo_id } => {
             diff_selection::viewer_nav(inputs, state, repo_id, crate::model::ViewNavDir::Forward)
         }
-        Msg::GlobalNavBack { repo_id } => {
-            diff_selection::global_nav(inputs, state, repo_id, crate::model::ViewNavDir::Back)
+        Msg::GlobalNavSeek { repo_id, entry } => {
+            diff_selection::global_nav_seek(inputs, state, repo_id, entry)
         }
-        Msg::GlobalNavForward { repo_id } => {
-            diff_selection::global_nav(inputs, state, repo_id, crate::model::ViewNavDir::Forward)
+        Msg::AcknowledgeNavigation { request } => {
+            state.nav_ack = Some(request);
+            Vec::new()
         }
         Msg::SetSidebarMode { mode } => effects::set_sidebar_mode(state, mode),
         Msg::StageHunk { repo_id, patch } => {

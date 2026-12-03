@@ -106,7 +106,7 @@ fn selecting_a_worktree_row_is_a_navigation_step_of_its_own() {
         "the worktree row displaces the commit selection"
     );
 
-    dispatch(&mut state, Msg::GlobalNavBack { repo_id });
+    test_support::global_nav_step(&mut state, repo_id, crate::model::ViewNavDir::Back);
     assert_eq!(
         repo(&state, repo_id).history_state.selected_commit.as_ref(),
         Some(&commit),
@@ -114,7 +114,7 @@ fn selecting_a_worktree_row_is_a_navigation_step_of_its_own() {
     );
     assert_eq!(repo(&state, repo_id).history_state.worktree_selection, None);
 
-    dispatch(&mut state, Msg::GlobalNavForward { repo_id });
+    test_support::global_nav_step(&mut state, repo_id, crate::model::ViewNavDir::Forward);
     assert_eq!(
         repo(&state, repo_id)
             .history_state
@@ -141,19 +141,16 @@ fn opening_a_file_diff_is_recorded_and_back_restores_the_log() {
     );
     assert_eq!(repo(&state, repo_id).diff_state.diff_target, Some(target));
     // Origin (history log) seeded + the diff.
-    assert_eq!(
-        repo(&state, repo_id).navigation.main_history.entries.len(),
-        2
-    );
+    assert_eq!(repo(&state, repo_id).navigation.main_history.len(), 2);
 
-    dispatch(&mut state, Msg::GlobalNavBack { repo_id });
+    test_support::global_nav_step(&mut state, repo_id, crate::model::ViewNavDir::Back);
     assert_eq!(
         repo(&state, repo_id).diff_state.diff_target,
         None,
         "back closes the file diff and shows the history log"
     );
 
-    dispatch(&mut state, Msg::GlobalNavForward { repo_id });
+    test_support::global_nav_step(&mut state, repo_id, crate::model::ViewNavDir::Forward);
     assert!(
         repo(&state, repo_id).diff_state.diff_target.is_some(),
         "forward reopens the file diff"
@@ -191,19 +188,27 @@ fn commit_then_file_diffs_are_all_remembered() {
         },
     );
 
-    let entries = &repo(&state, repo_id).navigation.main_history.entries;
-    assert!(entries.iter().any(|e| e.diff_target == Some(file1.clone())));
-    assert!(entries.iter().any(|e| e.diff_target == Some(file2.clone())));
+    let history = &repo(&state, repo_id).navigation.main_history;
+    assert!(
+        history
+            .entries()
+            .any(|e| e.diff_target == Some(file1.clone()))
+    );
+    assert!(
+        history
+            .entries()
+            .any(|e| e.diff_target == Some(file2.clone()))
+    );
 
     // Back must step one-by-one: file2 diff -> file1 diff -> commit details
     // (commit selected, no diff) -> history log.
-    dispatch(&mut state, Msg::GlobalNavBack { repo_id });
+    test_support::global_nav_step(&mut state, repo_id, crate::model::ViewNavDir::Back);
     assert_eq!(
         repo(&state, repo_id).diff_state.diff_target,
         Some(file1.clone())
     );
 
-    dispatch(&mut state, Msg::GlobalNavBack { repo_id });
+    test_support::global_nav_step(&mut state, repo_id, crate::model::ViewNavDir::Back);
     let r = repo(&state, repo_id);
     assert_eq!(r.diff_state.diff_target, None, "should show commit details");
     assert_eq!(
@@ -212,7 +217,7 @@ fn commit_then_file_diffs_are_all_remembered() {
         "commit should still be selected at the details step"
     );
 
-    dispatch(&mut state, Msg::GlobalNavBack { repo_id });
+    test_support::global_nav_step(&mut state, repo_id, crate::model::ViewNavDir::Back);
     assert_eq!(
         repo(&state, repo_id).history_state.selected_commit,
         None,
@@ -264,20 +269,39 @@ fn a_step_back_or_forward_and_a_reveal_ask_for_the_canvas_but_answers_do_not() {
         repo_id,
         target: DiffTarget::working_tree(std::path::PathBuf::from(path), DiffArea::Unstaged),
     };
+    for (msg, expected) in [(select("a.txt"), 1), (select("b.txt"), 2)] {
+        dispatch(&mut state, msg);
+        assert_eq!(requests(&state), expected);
+    }
+    let beside = |state: &AppState, dir| {
+        repo(state, repo_id)
+            .navigation
+            .main_history
+            .step_id(dir)
+            .expect("the history has a step that way")
+    };
+    let seek = |entry| Msg::GlobalNavSeek { repo_id, entry };
+    let back = beside(&state, crate::model::ViewNavDir::Back);
+    dispatch(&mut state, seek(back));
+    assert_eq!(requests(&state), 3, "after a seek back");
+    let forward = beside(&state, crate::model::ViewNavDir::Forward);
+    dispatch(&mut state, seek(forward));
+    assert_eq!(requests(&state), 4, "after a seek forward");
+    // A new step drops what was ahead of the entry `back` names.
+    dispatch(&mut state, seek(back));
+    dispatch(&mut state, select("c.txt"));
+    assert_eq!(requests(&state), 6);
     for (msg, expected) in [
-        (select("a.txt"), 1),
-        (select("b.txt"), 2),
-        (Msg::GlobalNavBack { repo_id }, 3),
-        (Msg::GlobalNavForward { repo_id }, 4),
-        // Nothing ahead to step to, and no file versions to step through.
-        (Msg::GlobalNavForward { repo_id }, 4),
-        (Msg::ViewerNavBack { repo_id }, 4),
+        // An entry the history no longer holds, and no file versions to
+        // step through.
+        (seek(forward), 6),
+        (Msg::ViewerNavBack { repo_id }, 6),
         (
             Msg::RevealCommit {
                 repo_id,
                 reference: CommitId("abc".into()),
             },
-            5,
+            7,
         ),
         // Answered late, after the user may have moved on.
         (
@@ -288,9 +312,9 @@ fn a_step_back_or_forward_and_a_reveal_ask_for_the_canvas_but_answers_do_not() {
                     gitcomet_core::error::ErrorKind::Backend("unknown revision".to_string()),
                 )),
             }),
-            5,
+            7,
         ),
-        (Msg::ClearDiffSelection { repo_id }, 5),
+        (Msg::ClearDiffSelection { repo_id }, 7),
     ] {
         let label = format!("{msg:?}");
         dispatch(&mut state, msg);
@@ -365,10 +389,7 @@ fn close_inline_submodule_diff_folds_in_place_and_does_not_bloat_nav_history() {
             target: target.clone(),
         },
     );
-    assert_eq!(
-        repo(&state, repo_id).navigation.main_history.entries.len(),
-        2
-    );
+    assert_eq!(repo(&state, repo_id).navigation.main_history.len(), 2);
     assert_eq!(repo(&state, repo_id).navigation.main_history.cursor, 1);
 
     // Open inline submodule diff.
@@ -387,7 +408,7 @@ fn close_inline_submodule_diff_folds_in_place_and_does_not_bloat_nav_history() {
     // Close inline submodule diff — must fold, not push.
     dispatch(&mut state, Msg::CloseInlineSubmoduleDiff { repo_id });
     assert_eq!(
-        repo(&state, repo_id).navigation.main_history.entries.len(),
+        repo(&state, repo_id).navigation.main_history.len(),
         2,
         "close must not add a new nav entry"
     );
@@ -424,7 +445,7 @@ fn clearing_diff_folds_in_place_and_single_back_goes_to_commit_details() {
     // ClearDiffSelection to close the diff view.
     dispatch(&mut state, Msg::ClearDiffSelection { repo_id });
 
-    let entries = &repo(&state, repo_id).navigation.main_history.entries;
+    let entries = &repo(&state, repo_id).navigation.main_history;
     // After folding in-place, no duplicate entry remains—the file
     // diff entry is collapsed back into the commit-details entry.
     assert_eq!(
@@ -438,9 +459,9 @@ fn clearing_diff_folds_in_place_and_single_back_goes_to_commit_details() {
         "cursor should be back at the commit-details step"
     );
 
-    // One GlobalNavBack from the commit-details view goes to the
+    // One Back step from the commit-details view goes to the
     // history log (origin), confirming the stack did not bloat.
-    dispatch(&mut state, Msg::GlobalNavBack { repo_id });
+    test_support::global_nav_step(&mut state, repo_id, crate::model::ViewNavDir::Back);
     let r = repo(&state, repo_id);
     assert_eq!(r.diff_state.diff_target, None);
     assert_eq!(r.history_state.selected_commit, None);
@@ -483,14 +504,14 @@ fn clearing_diff_without_folding_previous_allows_correct_back() {
 
     let r = repo(&state, repo_id);
     assert_eq!(
-        r.navigation.main_history.entries.len(),
+        r.navigation.main_history.len(),
         4,
         "select-commit pushes a new entry when the commit changes"
     );
     assert_eq!(r.navigation.main_history.cursor, 3);
     assert_eq!(r.history_state.selected_commit.as_ref(), Some(&commit_b));
 
-    dispatch(&mut state, Msg::GlobalNavBack { repo_id });
+    test_support::global_nav_step(&mut state, repo_id, crate::model::ViewNavDir::Back);
     let r = repo(&state, repo_id);
     assert_eq!(
         r.diff_state.diff_target,
@@ -542,7 +563,7 @@ fn browsing_committed_files_within_a_commit_keeps_commit_selected_on_back() {
     let r = repo(&state, repo_id);
     // Origin + commit details + three file diffs = 5 entries.
     assert_eq!(
-        r.navigation.main_history.entries.len(),
+        r.navigation.main_history.len(),
         5,
         "each file selection must push a distinct history entry"
     );
@@ -550,7 +571,7 @@ fn browsing_committed_files_within_a_commit_keeps_commit_selected_on_back() {
     assert_eq!(r.diff_state.diff_target, Some(file_c.clone()));
 
     // ── Back 1: file_c → file_b ──
-    dispatch(&mut state, Msg::GlobalNavBack { repo_id });
+    test_support::global_nav_step(&mut state, repo_id, crate::model::ViewNavDir::Back);
     let r = repo(&state, repo_id);
     assert_eq!(
         r.diff_state.diff_target,
@@ -565,7 +586,7 @@ fn browsing_committed_files_within_a_commit_keeps_commit_selected_on_back() {
     assert_eq!(r.navigation.main_history.cursor, 3);
 
     // ── Back 2: file_b → file_a ──
-    dispatch(&mut state, Msg::GlobalNavBack { repo_id });
+    test_support::global_nav_step(&mut state, repo_id, crate::model::ViewNavDir::Back);
     let r = repo(&state, repo_id);
     assert_eq!(
         r.diff_state.diff_target,
@@ -576,7 +597,7 @@ fn browsing_committed_files_within_a_commit_keeps_commit_selected_on_back() {
     assert_eq!(r.navigation.main_history.cursor, 2);
 
     // ── Back 3: file_a → commit details (no diff, commit still selected) ──
-    dispatch(&mut state, Msg::GlobalNavBack { repo_id });
+    test_support::global_nav_step(&mut state, repo_id, crate::model::ViewNavDir::Back);
     let r = repo(&state, repo_id);
     assert_eq!(
         r.diff_state.diff_target, None,
@@ -590,7 +611,7 @@ fn browsing_committed_files_within_a_commit_keeps_commit_selected_on_back() {
     assert_eq!(r.navigation.main_history.cursor, 1);
 
     // ── Back 4: commit details → history log ──
-    dispatch(&mut state, Msg::GlobalNavBack { repo_id });
+    test_support::global_nav_step(&mut state, repo_id, crate::model::ViewNavDir::Back);
     let r = repo(&state, repo_id);
     assert_eq!(r.diff_state.diff_target, None);
     assert_eq!(

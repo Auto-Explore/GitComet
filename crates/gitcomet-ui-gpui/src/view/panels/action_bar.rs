@@ -296,7 +296,7 @@ impl ActionBarView {
             repo.file_browser.source.hash(&mut hasher);
             // Global back/forward buttons enable/disable with nav stack position.
             repo.navigation.main_history.cursor.hash(&mut hasher);
-            repo.navigation.main_history.entries.len().hash(&mut hasher);
+            repo.navigation.main_history.len().hash(&mut hasher);
         }
 
         hasher.finish()

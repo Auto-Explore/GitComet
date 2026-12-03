@@ -615,7 +615,7 @@ fn exiting_file_browsing_stays_live_until_explicitly_started_again() {
             &mut repos,
             &id_alloc,
             &mut state,
-            Msg::SetActiveRepo { repo_id },
+            Msg::SetActiveRepo { repo_id, at: None },
         );
     }
     let effects = select(&mut repos, &id_alloc, &mut state, repo_id, b.clone());
@@ -913,7 +913,10 @@ fn activating_a_repo_tab_enters_it_live_with_one_walk() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo { repo_id: other },
+        Msg::SetActiveRepo {
+            repo_id: other,
+            at: None,
+        },
     );
     // Coming back clears the selection, so the tab enters at its live tip and
     // the activation's own listing request already names the live tree.

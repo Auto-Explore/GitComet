@@ -435,7 +435,7 @@ fn repo_monitor_active_repo_activation_coalesces_with_in_flight_refresh() {
         )),
     );
 
-    store.dispatch(Msg::SetActiveRepo { repo_id });
+    store.dispatch(Msg::SetActiveRepo { repo_id, at: None });
     std::thread::sleep(std::time::Duration::from_millis(100));
     calls.reset();
 

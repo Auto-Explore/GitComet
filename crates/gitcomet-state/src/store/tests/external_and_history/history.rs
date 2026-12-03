@@ -119,7 +119,13 @@ fn refresh_depth_preserves_direct_and_promoted_loads() {
 fn full_refresh_of_ready_log_keeps_depth() {
     let mut state = paginated_repo_state(&commits_named("c", 600));
     state.active_repo = None;
-    let effects = history_message(&mut state, Msg::SetActiveRepo { repo_id: RepoId(1) });
+    let effects = history_message(
+        &mut state,
+        Msg::SetActiveRepo {
+            repo_id: RepoId(1),
+            at: None,
+        },
+    );
     assert_eq!(log_effect(&effects).1, 600);
 }
 

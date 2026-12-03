@@ -163,12 +163,23 @@ impl PartialEq for MainViewSnapshot {
     }
 }
 
-/// Browser-style back/forward stack. `cursor` indexes the currently shown entry
-/// within `entries`.
+/// Names one entry of a [`NavStack`] for as long as the stack holds it: kept
+/// when the entry is rewritten in place, and never given to another entry.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub struct NavEntryId(u64);
+
+/// Names one [`Msg::AcknowledgeNavigation`](crate::msg::Msg) of a window;
+/// the window mints them in rising order.
+#[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
+pub struct NavRequestId(pub u64);
+
+/// Browser-style back/forward stack. `cursor` indexes the currently shown
+/// entry.
 #[derive(Clone, Debug)]
 pub struct NavStack<T> {
-    pub entries: Vec<T>,
+    entries: Vec<(NavEntryId, T)>,
     pub cursor: usize,
+    next_id: u64,
 }
 
 impl<T> Default for NavStack<T> {
@@ -176,89 +187,73 @@ impl<T> Default for NavStack<T> {
         Self {
             entries: Vec::new(),
             cursor: 0,
+            next_id: 0,
         }
     }
 }
 
-impl<T: Clone + PartialEq> NavStack<T> {
-    /// Record a freshly visited entry. Drops any forward history, dedupes a
-    /// repeat of the current entry, and caps the total length.
-    pub fn record(&mut self, entry: T) {
-        if self.entries.get(self.cursor) == Some(&entry) {
-            return;
-        }
+impl<T> NavStack<T> {
+    pub fn len(&self) -> usize {
+        self.entries.len()
+    }
+
+    pub fn is_empty(&self) -> bool {
+        self.entries.is_empty()
+    }
+
+    /// The entries, oldest first.
+    pub fn entries(&self) -> impl DoubleEndedIterator<Item = &T> + ExactSizeIterator {
+        self.entries.iter().map(|(_, entry)| entry)
+    }
+
+    pub fn entries_mut(&mut self) -> impl Iterator<Item = &mut T> {
+        self.entries.iter_mut().map(|(_, entry)| entry)
+    }
+
+    /// The entry at the cursor; `None` while the stack is empty.
+    pub fn current(&self) -> Option<&T> {
+        self.at(self.cursor)
+    }
+
+    /// The id of the entry at the cursor; `None` while the stack is empty.
+    pub fn current_id(&self) -> Option<NavEntryId> {
+        self.id_at(self.cursor)
+    }
+
+    fn at(&self, index: usize) -> Option<&T> {
+        self.entries.get(index).map(|(_, entry)| entry)
+    }
+
+    fn id_at(&self, index: usize) -> Option<NavEntryId> {
+        self.entries.get(index).map(|(id, _)| *id)
+    }
+
+    fn index_of(&self, id: NavEntryId) -> Option<usize> {
+        self.entries
+            .iter()
+            .position(|(candidate, _)| *candidate == id)
+    }
+
+    /// The entry `id` names, while the stack still holds it.
+    pub fn get(&self, id: NavEntryId) -> Option<&T> {
+        self.at(self.index_of(id)?)
+    }
+
+    fn push(&mut self, entry: T) {
+        self.entries.push((NavEntryId(self.next_id), entry));
+        self.next_id += 1;
+    }
+
+    /// Drops the forward history, appends `entry`, caps the length and parks
+    /// the cursor on it.
+    fn branch(&mut self, entry: T) {
         self.entries.truncate(self.cursor.saturating_add(1));
-        self.entries.push(entry);
+        self.push(entry);
         if self.entries.len() > NAV_HISTORY_CAP {
             let overflow = self.entries.len() - NAV_HISTORY_CAP;
             self.entries.drain(0..overflow);
         }
         self.cursor = self.entries.len() - 1;
-    }
-
-    /// Keep the stack in sync with the currently displayed `cur` view.
-    ///
-    /// This is called after every reduce so the cursor never goes stale: when
-    /// the view changed since the last entry, a `push` navigation appends it as
-    /// a new destination (truncating any forward history), while a non-`push`
-    /// (background) change rewrites the *live tail* entry in place — keeping
-    /// back/forward consistent without recording a spurious step.
-    ///
-    /// When the cursor is parked on a historical entry (the user has navigated
-    /// Back/Forward and is sitting mid-stack), a non-`push` change must not
-    /// touch the saved stack at all: rewriting or truncating it there would
-    /// silently drop forward history or corrupt a snapshot the user navigated
-    /// to. The next user navigation branches cleanly from the current cursor.
-    pub fn reconcile(&mut self, cur: T, push: bool) {
-        if self.entries.get(self.cursor) == Some(&cur) {
-            return;
-        }
-        if self.entries.is_empty() {
-            self.entries.push(cur);
-            self.cursor = 0;
-            return;
-        }
-        if push {
-            self.entries.truncate(self.cursor.saturating_add(1));
-            self.entries.push(cur);
-            if self.entries.len() > NAV_HISTORY_CAP {
-                let overflow = self.entries.len() - NAV_HISTORY_CAP;
-                self.entries.drain(0..overflow);
-            }
-            self.cursor = self.entries.len() - 1;
-            return;
-        }
-        // Non-`push` (background) change. Only fold it into the live tail; when
-        // parked mid-stack leave saved history untouched.
-        if self.cursor + 1 < self.entries.len() {
-            return;
-        }
-        self.replace_current(cur);
-    }
-
-    /// Replace the snapshot at the cursor without discarding forward history.
-    ///
-    /// Unlike a background [`Self::reconcile`] this is allowed while parked
-    /// mid-stack. It is used when an external context change deliberately
-    /// resets the view represented by the current entry, such as activating a
-    /// repository tab at its live history tip.
-    pub fn replace_current(&mut self, entry: T) {
-        if self.entries.get(self.cursor) == Some(&entry) {
-            return;
-        }
-        if self.entries.is_empty() {
-            self.entries.push(entry);
-            self.cursor = 0;
-            return;
-        }
-        if self.cursor > 0 && self.entries.get(self.cursor - 1) == Some(&entry) {
-            // Replacing this entry made it match the previous one. Remove only
-            // the duplicate current entry so any forward history survives.
-            self.entries.remove(self.cursor);
-            self.cursor -= 1;
-        } else {
-            self.entries[self.cursor] = entry;
-        }
     }
 
     /// Reset to an empty stack. Used when the repo's history becomes invalid
@@ -278,26 +273,12 @@ impl<T: Clone + PartialEq> NavStack<T> {
     }
 
     pub(crate) fn peek_step(&self, dir: ViewNavDir) -> Option<&T> {
-        self.entries.get(self.step_index(dir)?)
+        self.at(self.step_index(dir)?)
     }
 
-    /// Move the cursor one step in `dir` and return the entry to replay, or
-    /// `None` if already at the corresponding end.
-    pub fn step(&mut self, dir: ViewNavDir) -> Option<T> {
-        self.cursor = self.step_index(dir)?;
-        self.entries.get(self.cursor).cloned()
-    }
-
-    /// Align the cursor with an entry restored by a *different* navigation
-    /// stack. If `entry` is already present, move the cursor onto it without
-    /// mutating the stack; otherwise record it as a fresh entry. Used so the
-    /// in-viewer file-version history follows along when the global (mouse)
-    /// back/forward navigation lands on a file-content view.
-    pub fn seek_or_record(&mut self, entry: T) {
-        match self.entries.iter().position(|e| *e == entry) {
-            Some(idx) => self.cursor = idx,
-            None => self.record(entry),
-        }
+    /// The id of the entry one step in `dir`, or `None` at that end.
+    pub fn step_id(&self, dir: ViewNavDir) -> Option<NavEntryId> {
+        self.id_at(self.step_index(dir)?)
     }
 
     pub fn can_back(&self) -> bool {
@@ -306,6 +287,114 @@ impl<T: Clone + PartialEq> NavStack<T> {
 
     pub fn can_forward(&self) -> bool {
         self.cursor + 1 < self.entries.len()
+    }
+}
+
+impl<T: Clone + PartialEq> NavStack<T> {
+    /// Record a freshly visited entry. Drops any forward history, dedupes a
+    /// repeat of the current entry, and caps the total length. `true` when
+    /// the entry is a new step.
+    pub fn record(&mut self, entry: T) -> bool {
+        if self.current() == Some(&entry) {
+            return false;
+        }
+        self.branch(entry);
+        true
+    }
+
+    /// Keep the stack in sync with the currently displayed `cur` view.
+    ///
+    /// This is called after every reduce so the cursor never goes stale: when
+    /// the view changed since the last entry, a `push` navigation appends it as
+    /// a new destination (truncating any forward history), while a non-`push`
+    /// (background) change rewrites the *live tail* entry in place — keeping
+    /// back/forward consistent without recording a spurious step.
+    ///
+    /// When the cursor is parked on a historical entry (the user has navigated
+    /// Back/Forward and is sitting mid-stack), a non-`push` change must not
+    /// touch the saved stack at all: rewriting or truncating it there would
+    /// silently drop forward history or corrupt a snapshot the user navigated
+    /// to. The next user navigation branches cleanly from the current cursor.
+    ///
+    /// `true` when a `push` navigation appended a step.
+    pub fn reconcile(&mut self, cur: T, push: bool) -> bool {
+        if self.current() == Some(&cur) {
+            return false;
+        }
+        if self.entries.is_empty() {
+            self.push(cur);
+            self.cursor = 0;
+            return push;
+        }
+        if push {
+            self.branch(cur);
+            return true;
+        }
+        // Non-`push` (background) change. Only fold it into the live tail; when
+        // parked mid-stack leave saved history untouched.
+        if self.cursor + 1 < self.entries.len() {
+            return false;
+        }
+        self.replace_tail(cur);
+        false
+    }
+
+    /// Rewrites the live tail entry in place; a rewrite that matches the entry
+    /// before it removes the tail instead of leaving a duplicate.
+    fn replace_tail(&mut self, entry: T) {
+        if self.cursor > 0 && self.at(self.cursor - 1) == Some(&entry) {
+            self.entries.remove(self.cursor);
+            self.cursor -= 1;
+        } else {
+            self.entries[self.cursor].1 = entry;
+        }
+    }
+
+    /// Move the cursor one step in `dir` and return the entry to replay, or
+    /// `None` if already at the corresponding end.
+    pub fn step(&mut self, dir: ViewNavDir) -> Option<T> {
+        self.cursor = self.step_index(dir)?;
+        self.current().cloned()
+    }
+
+    /// Move the cursor onto the entry `id` names and return it to replay, or
+    /// `None` when the stack no longer holds it.
+    pub fn seek(&mut self, id: NavEntryId) -> Option<T> {
+        self.cursor = self.index_of(id)?;
+        self.current().cloned()
+    }
+
+    /// Align the cursor with an entry restored by a *different* navigation
+    /// stack. If `entry` is already present, move the cursor onto it without
+    /// mutating the stack; otherwise record it as a fresh entry. Used so the
+    /// in-viewer file-version history follows along when the global (mouse)
+    /// back/forward navigation lands on a file-content view.
+    pub fn seek_or_record(&mut self, entry: T) {
+        let found = self.entries().position(|e| *e == entry);
+        match found {
+            Some(idx) => self.cursor = idx,
+            None => {
+                self.record(entry);
+            }
+        }
+    }
+}
+
+impl RepoNavigationState {
+    /// Syncs the global history with the main view shown, as
+    /// [`NavStack::reconcile`] does, and counts the step a `push` adds.
+    pub(crate) fn reconcile_main(&mut self, shown: MainViewSnapshot, push: bool) {
+        if self.main_history.reconcile(shown, push) {
+            self.steps = self.steps.wrapping_add(1);
+        }
+    }
+
+    /// Records the main view a repository's tab is entered with, a step of
+    /// its own unless the tab was left there.
+    pub(crate) fn record_main_entered(&mut self, shown: MainViewSnapshot) {
+        if self.main_history.record(shown) {
+            self.steps = self.steps.wrapping_add(1);
+        }
     }
 }
 
@@ -318,6 +407,10 @@ pub struct RepoNavigationState {
     pub view_history: NavStack<ViewHistoryEntry>,
     /// Back/forward history across the entire main content view.
     pub main_history: NavStack<MainViewSnapshot>,
+    /// Bumped each time the user's own move adds an entry to `main_history`:
+    /// a navigation that pushes, and entering the repository's tab. Seeking
+    /// and background rewrites leave it.
+    pub steps: u64,
     /// A commit, branch, or tag waiting to be compared with another target.
     pub comparison_mark: Option<ComparisonMark>,
     /// Bumped each time the user asks for the repository's canvas, for the
