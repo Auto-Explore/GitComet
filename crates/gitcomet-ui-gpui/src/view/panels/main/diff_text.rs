@@ -199,11 +199,70 @@ impl DiffRenderer {
                         })
                         .into_any_element()
                 }
-                DiffViewMode::Split => {
-                    debug_assert!(
-                        !self.is_stream_section(),
-                        "the stream lays its sections out inline"
+                // A stream section's two columns, at their full height like
+                // its inline rows. The split is the window's; no divider drag.
+                DiffViewMode::Split if self.is_stream_section() => {
+                    let rows = self.diff_list_len();
+                    self.note_diff_list_built(rows, window, cx);
+                    let pitch = self.stream_section_row_pitch(window, cx);
+                    let [left_w, right_w] = self.diff_columns().widths;
+                    let wrap = self.diff_word_wrap;
+                    let column = |list: crate::kit::flow_uniform_list::FlowUniformList,
+                                  region: DiffTextRegion,
+                                  width: gpui::Pixels| {
+                        let list = list
+                            .with_decoration(DiffTextEmptySpaceDecoration {
+                                view: cx.entity(),
+                                region,
+                            })
+                            .when(!wrap, |list| {
+                                list.with_horizontal_sizing_behavior(
+                                    gpui::ListHorizontalSizingBehavior::Unconstrained,
+                                )
+                            });
+                        div().w(width).flex_none().overflow_hidden().child(list)
+                    };
+                    let left = column(
+                        flow_uniform_list(
+                            "diff_split_left",
+                            rows,
+                            pitch,
+                            &self.diff_scroll,
+                            cx.processor(Self::render_projected_left),
+                        ),
+                        DiffTextRegion::SplitLeft,
+                        left_w,
                     );
+                    let right = column(
+                        flow_uniform_list(
+                            "diff_split_right",
+                            rows,
+                            pitch,
+                            &self.diff_split_right_scroll,
+                            cx.processor(Self::render_projected_right),
+                        ),
+                        DiffTextRegion::SplitRight,
+                        right_w,
+                    );
+                    div()
+                        .id("diff_scroll_container")
+                        .relative()
+                        .w_full()
+                        .flex()
+                        .bg(theme.colors.surface.canvas)
+                        .font_family(editor_font_family.clone())
+                        .child(left)
+                        .child(
+                            div()
+                                .w(px(PANE_RESIZE_HANDLE_PX))
+                                .flex_none()
+                                .h(pitch * rows as f32)
+                                .bg(theme.colors.stroke.default),
+                        )
+                        .child(right)
+                        .into_any_element()
+                }
+                DiffViewMode::Split => {
                     self.sync_diff_split_scroll();
                     let vertical_sync_enabled = self.diff_scroll_sync.includes_vertical();
                     let count = self.diff_list_len();

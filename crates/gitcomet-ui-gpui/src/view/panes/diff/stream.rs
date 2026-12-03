@@ -140,9 +140,9 @@ impl DiffStreamView {
             let input = DiffPaneInput::session(self.state.clone(), binding);
             renderer.update(cx, |pane, cx| {
                 pane.apply_input(input, cx);
-                pane.sync_hosted_layout(Some(DiffViewMode::Inline), cx);
             });
         }
+        self.apply_display_settings(cx);
         cx.notify();
     }
 
@@ -163,6 +163,32 @@ impl DiffStreamView {
             count => format!("{count} files"),
         };
         format!("{list} · {files}").into()
+    }
+
+    /// Gives every live file the window's display settings. The pane calls
+    /// this as it draws: its own setters are what a changed setting notifies.
+    pub(in crate::view) fn apply_display_settings(&mut self, cx: &mut Context<Self>) {
+        let preferences = self.environment.preferences.read(cx).diff;
+        for renderer in self
+            .sections
+            .iter()
+            .filter_map(|section| section.renderer.as_ref())
+        {
+            renderer.update(cx, |pane, cx| Self::apply_display(pane, &preferences, cx));
+        }
+    }
+
+    /// One file's display settings; each setter is a no-op when unchanged.
+    fn apply_display(
+        pane: &mut DiffRenderer,
+        preferences: &crate::view::preferences::DiffPreferences,
+        cx: &mut Context<DiffRenderer>,
+    ) {
+        pane.sync_hosted_layout(Some(preferences.view_mode), cx);
+        pane.set_diff_content_mode(preferences.content_mode, cx);
+        pane.set_diff_word_wrap(preferences.word_wrap, cx);
+        pane.set_diff_show_line_numbers(preferences.show_line_numbers, cx);
+        pane.set_diff_engine_default(preferences.engine, cx);
     }
 
     fn binding(&self, view: DiffViewId) -> Option<DiffBinding> {
@@ -558,7 +584,7 @@ impl DiffStreamView {
             if let Some(decor) = pane.hosted_decor.as_mut() {
                 decor.layout = HostedLayout::StreamSection;
             }
-            pane.sync_hosted_layout(Some(DiffViewMode::Inline), cx);
+            Self::apply_display(&mut pane, &preferences.diff, cx);
             pane.hosted_content_width = Some(width);
             pane.ensure_file_diff_cache(cx);
             pane
@@ -859,6 +885,14 @@ impl DiffStreamView {
         let handle = self.scroll.0.borrow().base_handle.clone();
         handle.set_offset(point(handle.offset().x, -top));
         cx.notify();
+    }
+
+    /// The live sections' renderers.
+    pub(in crate::view) fn loaded_renderers(&self) -> Vec<Entity<DiffRenderer>> {
+        self.sections
+            .iter()
+            .filter_map(|section| section.renderer.clone())
+            .collect()
     }
 
     /// The sections with a live renderer, and the sessions they read.

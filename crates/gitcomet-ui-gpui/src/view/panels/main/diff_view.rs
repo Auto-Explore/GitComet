@@ -1656,6 +1656,9 @@ impl DiffRenderer {
         let stream = (surface.body == DiffBody::Stream)
             .then(|| self.stream_body().cloned())
             .flatten();
+        if let Some(stream) = &stream {
+            stream.update(cx, |stream, cx| stream.apply_display_settings(cx));
+        }
         let title = match &stream {
             Some(stream) => stream_panel_title(stream.read(cx).title(), theme),
             None => self.diff_panel_title(theme, cx),

@@ -421,3 +421,36 @@ fn file_and_change_keys_move_the_stream(cx: &mut gpui::TestAppContext) {
     press_key(cx, "pagedown");
     assert!(stream_scroll(cx, &view).0 > tops[0]);
 }
+
+#[gpui::test]
+fn the_headers_layout_toggle_reaches_every_live_file(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+    let layouts = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+            stream
+                .loaded_renderers()
+                .iter()
+                .map(|renderer| renderer.read(app).diff_view)
+                .collect::<Vec<_>>()
+        })
+    };
+    let live = layouts(cx);
+    assert!(live.len() > 1, "several files are live: {live:?}");
+
+    for mode in [DiffViewMode::Split, DiffViewMode::Inline] {
+        cx.update(|_, app| view.update(app, |this, cx| this.set_diff_view_mode(mode, cx)));
+        draw_and_drain_test_window(cx);
+        let live = layouts(cx);
+        assert!(
+            !live.is_empty() && live.iter().all(|layout| *layout == mode),
+            "every live file is laid out {mode:?}: {live:?}"
+        );
+    }
+}
