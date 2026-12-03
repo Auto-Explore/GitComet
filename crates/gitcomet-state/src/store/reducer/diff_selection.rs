@@ -426,6 +426,12 @@ pub(super) fn restore_main_view(
         }
     }
 
+    // The snapshot's diff is restored below, so the restored selection
+    // follows nothing.
+    if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
+        super::diff_follow::cancel(repo_state);
+    }
+
     // Restore (or clear) a linked-worktree row selection. It is mutually
     // exclusive with the commit selection -- each setter clears the other -- so
     // it runs after the commit restore and only has the last word when the

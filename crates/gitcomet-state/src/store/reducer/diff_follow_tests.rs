@@ -606,3 +606,105 @@ fn reselecting_a_commit_whose_details_are_still_shown_follows_at_once() {
     answer_first_row(&mut state, &b, Some("bar.rs"));
     assert_eq!(shown(&state), Some(&commit_diff(&b, "bar.rs")));
 }
+
+/// Back to a selection whose snapshot holds another commit's diff restores
+/// both: the replay starts no follow that the details could later answer.
+#[test]
+fn back_keeps_a_diff_that_is_not_the_restored_commits() {
+    let mut state = available_state_with_repo();
+    let (a, b) = (id("a"), id("b"));
+    select(&mut state, &b);
+    details_loaded(&mut state, &b, vec![change("x.rs")]);
+    // A's diff, as opened from a file's history, with B still selected.
+    open_diff(&mut state, commit_diff(&a, "z.rs"));
+    select(&mut state, &a);
+    details_loaded(&mut state, &a, vec![change("z.rs")]);
+
+    test_support::global_nav_step(&mut state, REPO, crate::model::ViewNavDir::Back);
+    assert_eq!(
+        repo(&state).history_state.selected_commit.as_ref(),
+        Some(&b)
+    );
+    assert_eq!(shown(&state), Some(&commit_diff(&a, "z.rs")));
+    assert_eq!(pending(&state), None, "a replay follows nothing");
+    details_loaded(&mut state, &b, vec![change("x.rs")]);
+    answer_first_row(&mut state, &b, Some("x.rs"));
+    assert_eq!(shown(&state), Some(&commit_diff(&a, "z.rs")));
+}
+
+fn open_content(state: &mut AppState, commit: &CommitId, path: &str) {
+    dispatch(
+        state,
+        Msg::OpenFileContent {
+            repo_id: REPO,
+            source: FileSource::Commit(commit.clone()),
+            path: PathBuf::from(path),
+        },
+    );
+    assert!(repo(state).diff_state.content_preview);
+}
+
+/// The same file opened as full content keeps its target, so only the view
+/// tells a follow that the user chose something else meanwhile.
+#[test]
+fn a_content_view_opened_before_the_details_arrive_is_not_followed_over() {
+    let mut state = available_state_with_repo();
+    let (a, b, c) = (id("a"), id("b"), id("c"));
+    showing(&mut state, &a, "src/foo.rs");
+    select(&mut state, &b);
+    open_content(&mut state, &a, "src/foo.rs");
+    let effects = details_loaded(&mut state, &b, vec![change("src/foo.rs")]);
+    assert_eq!(shown(&state), Some(&commit_diff(&a, "src/foo.rs")));
+    assert!(repo(&state).diff_state.content_preview, "still the preview");
+    assert!(!loads_selected_diff(&effects));
+    assert_eq!(pending(&state), None);
+
+    // The same, for a follow already waiting on its first row.
+    showing(&mut state, &a, "src/foo.rs");
+    select(&mut state, &c);
+    details_loaded(&mut state, &c, vec![change("other.rs")]);
+    assert_eq!(
+        pending(&state).map(|pending| pending.stage),
+        Some(DiffFollowStage::AwaitingFirstRow)
+    );
+    open_content(&mut state, &a, "src/foo.rs");
+    answer_first_row(&mut state, &c, Some("other.rs"));
+    assert_eq!(shown(&state), Some(&commit_diff(&a, "src/foo.rs")));
+    assert_eq!(pending(&state), None);
+}
+
+/// A follow nothing can answer any more is over: a failed details load, or
+/// a selection cleared while it waited.
+#[test]
+fn a_follow_ends_when_its_details_fail_or_its_selection_clears() {
+    let mut state = available_state_with_repo();
+    let (a, b) = (id("a"), id("b"));
+    showing(&mut state, &a, "src/foo.rs");
+    select(&mut state, &b);
+    assert!(pending(&state).is_some());
+    dispatch(
+        &mut state,
+        Msg::Internal(InternalMsg::CommitDetailsLoaded {
+            repo_id: REPO,
+            commit_id: b.clone(),
+            result: Err(gitcomet_core::error::Error::new(
+                gitcomet_core::error::ErrorKind::Backend("unknown revision".to_string()),
+            )),
+        }),
+    );
+    assert_eq!(pending(&state), None, "a failed load answers nothing");
+    assert_eq!(shown(&state), Some(&commit_diff(&a, "src/foo.rs")));
+
+    select(&mut state, &a);
+    select(&mut state, &b);
+    assert!(pending(&state).is_some());
+    dispatch(
+        &mut state,
+        Msg::ClearCommitSelection {
+            request_id: None,
+            repo_id: REPO,
+        },
+    );
+    assert_eq!(pending(&state), None, "no selection left to follow");
+    assert_eq!(shown(&state), Some(&commit_diff(&a, "src/foo.rs")));
+}

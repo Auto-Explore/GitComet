@@ -850,6 +850,15 @@ impl RepoState {
         if self.history_state.reveal_target != v {
             self.history_state.reveal_target = None;
         }
+        // A diff follow waits for one selection's details and ends with it.
+        if self
+            .history_state
+            .pending_diff_follow
+            .as_ref()
+            .is_some_and(|pending| Some(&pending.commit_id) != v.as_ref())
+        {
+            self.history_state.pending_diff_follow = None;
+        }
         if v.is_none() {
             // Clearing the selection always dissolves any multi-selection too;
             // every clear site (scope change, repo switch, diff selection)

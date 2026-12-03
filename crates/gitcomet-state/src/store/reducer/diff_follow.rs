@@ -22,9 +22,18 @@ fn shows_followable_diff_of_another_commit(repo: &RepoState, commit_id: &CommitI
         )
 }
 
+/// A replay of a navigation snapshot restores its own diff.
+pub(super) fn cancel(repo: &mut RepoState) {
+    repo.history_state.pending_diff_follow = None;
+}
+
+/// The selection the follow is for still stands, and so does the diff it
+/// started from. The target's revision misses a change of view alone, such
+/// as the same file opened as full content.
 fn answers_selection_and_open_diff(repo: &RepoState, pending: &PendingDiffFollow) -> bool {
     repo.history_state.selected_commit.as_ref() == Some(&pending.commit_id)
         && repo.diff_state.diff_target_rev == pending.diff_target_rev
+        && shows_followable_diff_of_another_commit(repo, &pending.commit_id)
 }
 
 pub(super) fn settle_loaded(repo: &mut RepoState) -> Option<DiffTarget> {
@@ -33,8 +42,14 @@ pub(super) fn settle_loaded(repo: &mut RepoState) -> Option<DiffTarget> {
         repo.history_state.pending_diff_follow = None;
         return None;
     }
-    let Loadable::Ready(details) = &repo.history_state.commit_details else {
-        return None;
+    let details = match &repo.history_state.commit_details {
+        Loadable::Ready(details) => details,
+        // A failed load answers nothing, and nothing else will.
+        Loadable::Error(_) => {
+            repo.history_state.pending_diff_follow = None;
+            return None;
+        }
+        Loadable::NotLoaded | Loadable::Loading => return None,
     };
     if pending.stage != DiffFollowStage::AwaitingDetails || details.id != pending.commit_id {
         return None;
@@ -100,12 +115,13 @@ pub(super) fn follow_to_first_row(
         diff_target_rev,
         stage: DiffFollowStage::AwaitingFirstRow,
     };
-    if repo.history_state.pending_diff_follow.as_ref() != Some(&answered)
-        || !answers_selection_and_open_diff(repo, &answered)
-    {
+    if repo.history_state.pending_diff_follow.as_ref() != Some(&answered) {
         return Vec::new();
     }
     repo.history_state.pending_diff_follow = None;
+    if !answers_selection_and_open_diff(repo, &answered) {
+        return Vec::new();
+    }
     let Some(row) = first_row else {
         return Vec::new();
     };
