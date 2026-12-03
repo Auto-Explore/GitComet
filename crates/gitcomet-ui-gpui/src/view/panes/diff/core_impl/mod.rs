@@ -2004,6 +2004,9 @@ impl DiffRenderer {
                 .wrapping_add(1);
             // Another repository's file at the same path is another file.
             self.rendered_preview_modes.end_markdown_budget_fallback();
+            // So is a place kept for a reload: targets compare equal across
+            // repositories.
+            self.worktree_preview_restore_scroll_offset = None;
         }
         if prev_diff_target != next_diff_target {
             self.clear_diff_selection_state();
@@ -2011,8 +2014,6 @@ impl DiffRenderer {
             self.diff_autoscroll_pending = next_diff_target.is_some();
             self.worktree_preview_path = None;
             self.worktree_preview = Loadable::NotLoaded;
-            // A place kept for a reload belongs to the file being left.
-            self.worktree_preview_restore_scroll_offset = None;
             // Never back to 0: the rev keys cached parses, and a repeat would
             // hand a returning file the parse of its old contents.
             self.worktree_preview_content_rev = self.worktree_preview_content_rev.wrapping_add(1);

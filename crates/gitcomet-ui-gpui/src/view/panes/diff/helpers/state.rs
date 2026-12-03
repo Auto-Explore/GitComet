@@ -944,12 +944,20 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) worktree_preview_disk: DiskIdentity,
     /// Scroll offset to restore after a reload that must not jump to the top.
     pub(in crate::view) worktree_preview_restore_scroll_offset: Option<gpui::Point<Pixels>>,
-    /// The place the editor left, for the preview that replaces it.
-    pub(in crate::view) worktree_preview_pending_view_anchor:
+    /// The place one view of a file left, for the view that replaces it.
+    pub(in crate::view) pending_file_view: Option<super::super::view_anchor::PendingFileView>,
+    /// The preview list's row height as gpui lays it out; zero before its
+    /// first render.
+    pub(in crate::view) worktree_preview_row_pitch: Pixels,
+    /// The editor's place, read before Cancel blanks the buffer.
+    pub(in crate::view) file_editor_leaving_view_anchor:
         Option<super::super::view_anchor::FileViewAnchor>,
-    /// The place the preview left, for the editor that replaces it.
-    pub(in crate::view) file_editor_pending_view_anchor:
-        Option<super::super::view_anchor::FileViewAnchor>,
+    /// The place the preview took from the editor and the offset that put it
+    /// there, kept for a save that lands after.
+    pub(in crate::view) worktree_preview_applied_view_anchor:
+        Option<(super::super::view_anchor::FileViewAnchor, Point<Pixels>)>,
+    pub(in crate::view) worktree_preview_pending_scroll_x:
+        Option<super::super::view_anchor::PreviewPendingScrollX>,
 
     // Editable working-tree buffer: disk sync, saves, syntax, search.
     /// The editable working-tree buffer. See `super::super::file_editor`.

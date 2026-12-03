@@ -70,6 +70,7 @@ pub use scrollbar::{
 };
 #[cfg(feature = "benchmarks")]
 pub use scrollbar::{ThumbMetrics, compute_click_offset, thumb_metrics};
+pub use text_input::past_within_line;
 pub use text_input::utf8_edit_delta_between_texts;
 pub use text_input::{
     Backspace, Copy, Cut, Delete, DeleteToLineEnd, DeleteToLineStart, DeleteWordLeft,

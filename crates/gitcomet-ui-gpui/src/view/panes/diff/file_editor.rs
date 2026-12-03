@@ -570,9 +570,7 @@ impl DiffRenderer {
         if self.file_editor_key().as_ref() == Some(&identity) {
             self.refresh_file_editor_decoding(cx);
             // The buffer outlived the last visit, so nothing is seated here.
-            if !self.file_editor_loading() {
-                self.apply_file_editor_view_anchor(cx);
-            }
+            self.apply_file_editor_view_anchor(cx);
             return;
         }
 
@@ -864,7 +862,7 @@ impl DiffRenderer {
         let line_ending = crate::kit::TextInput::detect_line_ending(text.as_ref());
         let read_only = self.file_editor_format_read_only();
         // A place handed over by the preview decides the scroll, not the caret.
-        let keeps_view = self.file_editor_pending_view_anchor.is_some();
+        let keeps_view = self.editor_place_pending();
         let snapshot = self.file_editor_input.update(cx, |input, cx| {
             input.set_read_only(read_only, cx);
             input.set_line_ending(line_ending);

@@ -736,10 +736,18 @@ impl DiffRenderer {
         // The same file, re-read after our own write: on screen it keeps its place.
         if !self.is_file_editor_active()
             && self.preview_shows_source_text()
-            && self.worktree_preview_pending_view_anchor.is_none()
+            && !self.preview_place_pending()
         {
-            self.worktree_preview_restore_scroll_offset =
-                Some(self.worktree_preview_scroll.0.borrow().base_handle.offset());
+            match self.take_cut_short_preview_anchor() {
+                Some(anchor) => {
+                    self.pending_file_view =
+                        Some(super::view_anchor::PendingFileView::Preview(anchor));
+                }
+                None => {
+                    self.worktree_preview_restore_scroll_offset =
+                        Some(self.worktree_preview_scroll.0.borrow().base_handle.offset());
+                }
+            }
         }
         self.worktree_preview_path = None;
         self.worktree_preview = Loadable::NotLoaded;
@@ -2116,8 +2124,9 @@ impl DiffRenderer {
         // reader's place, as does coming back from the editor; everything
         // else starts at the top.
         let restore_scroll_offset = self.worktree_preview_restore_scroll_offset.take();
-        if restore_scroll_offset.is_none() && self.worktree_preview_pending_view_anchor.is_none() {
-            self.reset_diff_horizontal_scroll_state();
+        // The widths are the old text's, whatever happens to the offset.
+        self.reset_diff_horizontal_scroll_state();
+        if restore_scroll_offset.is_none() && !self.preview_place_pending() {
             self.worktree_preview_scroll
                 .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
         }
@@ -2140,9 +2149,7 @@ impl DiffRenderer {
                 {
                     return;
                 }
-                if restore_scroll_offset.is_none()
-                    && this.worktree_preview_pending_view_anchor.is_none()
-                {
+                if restore_scroll_offset.is_none() && !this.preview_place_pending() {
                     this.worktree_preview_scroll
                         .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
                 }
@@ -2173,11 +2180,14 @@ impl DiffRenderer {
                         // The list clamps it on the next paint if the file
                         // got shorter; `cx.notify()` below is that paint.
                         if let Some(offset) = restore_scroll_offset {
-                            this.worktree_preview_scroll
-                                .0
-                                .borrow()
-                                .base_handle
-                                .set_offset(offset);
+                            {
+                                let mut scroll = this.worktree_preview_scroll.0.borrow_mut();
+                                // Invalidating the preview may have queued a
+                                // jump to the top.
+                                scroll.deferred_scroll_to_item = None;
+                                scroll.base_handle.set_offset(offset);
+                            }
+                            this.keep_worktree_preview_scroll_x(offset);
                         }
                         this.worktree_preview_text_format = Some(format);
                         // After the ready state: only a ready preview is a

@@ -520,12 +520,15 @@ impl TextInput {
                     > px(1.0)
             });
         let current = handle.offset();
-        let child_top = handle.bounds().top() + current.y;
+        let view = handle.bounds();
+        let child_top = view.top() + current.y;
         let max_offset = handle.max_offset().y.max(px(0.0));
         Some(VerticalScrollFrame {
             current,
             viewport_height,
+            viewport_width: view.size.width,
             text_origin_in_child: text_bounds.top() - child_top,
+            text_origin_x_in_child: text_bounds.left() - (view.left() + current.x),
             max_offset,
             scroll_y: (-current.y).clamp(px(0.0), max_offset),
             extent_stale,
@@ -537,32 +540,37 @@ impl TextInput {
     /// already scrolled away. Applied on the next paint that has a layout, and
     /// dropped by any later caret reveal, drag or text replacement.
     pub fn scroll_line_to_top(&mut self, line: usize, past: Pixels, cx: &mut Context<Self>) {
-        self.queue_top_reveal(line, past, false, cx);
+        self.queue_top_reveal(line, past, None, false, cx);
     }
 
     /// [`Self::scroll_line_to_top`] for a view the user is about to type in:
-    /// a caret that ends up out of view moves to the first line in view, so
-    /// the first keystroke does not scroll back to it.
+    /// a caret that ends up out of view moves to the first place in view, so
+    /// the first keystroke does not scroll back to it. `x` is a sideways
+    /// offset to take with it, as a scroll handle holds it.
     pub fn scroll_line_to_top_with_caret(
         &mut self,
         line: usize,
         past: Pixels,
+        x: Option<Pixels>,
         cx: &mut Context<Self>,
     ) {
-        self.queue_top_reveal(line, past, true, cx);
+        self.queue_top_reveal(line, past, x, true, cx);
     }
 
     fn queue_top_reveal(
         &mut self,
         line: usize,
         past: Pixels,
+        x: Option<Pixels>,
         brings_caret: bool,
         cx: &mut Context<Self>,
     ) {
         self.interaction.pending_cursor_autoscroll = false;
+        self.interaction.settled_top_reveal = None;
         self.interaction.pending_top_reveal = Some(TopReveal {
             line,
             past: past.max(px(0.0)),
+            x: x.map(|x| x.min(px(0.0))),
             brings_caret,
             retries_remaining: TEXT_INPUT_CURSOR_AUTOSCROLL_RETRIES,
             layout_waits_remaining: TEXT_INPUT_CURSOR_AUTOSCROLL_RETRIES,
@@ -586,17 +594,25 @@ impl TextInput {
         let Some((line_top, _)) = self.cursor_vertical_span(line_start) else {
             return false;
         };
+        let past = starts
+            .line_start(line + 1)
+            .and_then(|start| self.cursor_vertical_span(start))
+            .map_or(reveal.past, |(next_top, _)| {
+                past_within_line(reveal.past, next_top - line_top, self.layout.line_height)
+            });
 
-        let wanted = (frame.text_origin_in_child + line_top + reveal.past).max(px(0.0));
+        let wanted = (frame.text_origin_in_child + line_top + past).max(px(0.0));
         let waiting_for_layout = frame.extent_stale && reveal.layout_waits_remaining > 0;
         let target = if waiting_for_layout {
             frame.scroll_y
         } else {
             wanted.min(frame.max_offset)
         };
-        let moved = frame.current.y != -target;
+        let target_x = reveal.x.take().unwrap_or(frame.current.x);
+        let offset = point(target_x, -target);
+        let moved = frame.current != offset;
         if moved {
-            frame.handle.set_offset(point(frame.current.x, -target));
+            frame.handle.set_offset(offset);
         }
         // A move can expose rows still wrapped by estimate, and an extent that
         // stops short of the line may only be a frame behind: look again.
@@ -610,9 +626,16 @@ impl TextInput {
         } else {
             None
         };
-        let caret_moved = self.interaction.pending_top_reveal.is_none()
+        if self.interaction.pending_top_reveal.is_none() && self.wrap.pending_job.is_some() {
+            reveal.retries_remaining = TEXT_INPUT_CURSOR_AUTOSCROLL_RETRIES;
+            reveal.layout_waits_remaining = TEXT_INPUT_CURSOR_AUTOSCROLL_RETRIES;
+            self.interaction.settled_top_reveal = Some((reveal, offset));
+        }
+        // On every pass, not only the last: a key typed between two of them
+        // must already find the caret in view.
+        let caret_moved = !waiting_for_layout
             && reveal.brings_caret
-            && self.bring_caret_into_view(&frame, target, line, cx);
+            && self.bring_caret_into_view(&frame, target_x, target, cx);
         let needs_another_frame =
             moved || caret_moved || self.interaction.pending_top_reveal.is_some();
         if needs_another_frame {
@@ -621,39 +644,67 @@ impl TextInput {
         needs_another_frame
     }
 
-    /// Moves a caret that a caret reveal would scroll away to, onto the first
-    /// line that needs no scroll, given the container scrolled to `scroll_y`
-    /// with `top_line` its first row. Returns whether it moved.
+    /// Moves a caret that is out of view, or that a caret reveal would scroll
+    /// to, onto the first visible row that needs no scroll, given the
+    /// container scrolled to `scroll_x` (as its handle holds it) and
+    /// `scroll_y`. Returns whether it moved.
     fn bring_caret_into_view(
         &mut self,
         frame: &VerticalScrollFrame,
+        scroll_x: Pixels,
         scroll_y: Pixels,
-        top_line: usize,
         cx: &mut Context<Self>,
     ) -> bool {
         let line_height = self.layout.line_height;
-        let stays = |input: &Self, offset: usize| {
+        let Some(bounds) = self.current_text_bounds() else {
+            return false;
+        };
+        if line_height <= px(0.0) {
+            return false;
+        }
+        // The text's x range the container shows.
+        let view_left = -scroll_x - frame.text_origin_x_in_child;
+        let visible_x = view_left.max(px(0.0))..=view_left + frame.viewport_width;
+        let clear_of_edges = |input: &Self, offset: usize| {
             input.cursor_vertical_span(offset).is_some_and(|span| {
                 frame.caret_reveal_target(scroll_y, span, line_height) == scroll_y
             })
         };
-        if stays(self, self.cursor_offset()) {
+        // Wrapped text has no sideways scroll, and reports no x.
+        let in_columns = |input: &Self, offset: usize| {
+            input
+                .cursor_content_x(offset)
+                .is_none_or(|x| visible_x.contains(&x))
+        };
+        let cursor = self.cursor_offset();
+        if clear_of_edges(self, cursor) && in_columns(self, cursor) {
             return false;
         }
-        let Some(starts) = self.layout.line_starts.as_ref() else {
-            return false;
-        };
-        // The lines at the top edge sit inside the reveal margin, or are cut
-        // by the edge: walk down to the first one clear of it.
-        let below_viewport = scroll_y + frame.viewport_height - frame.text_origin_in_child;
-        let target = (top_line..)
-            .map_while(|line| starts.line_start(line))
-            .take_while(|start| {
-                self.cursor_vertical_span(*start)
-                    .is_some_and(|(top, _)| top < below_viewport)
-            })
-            .find(|start| stays(self, *start));
-        let Some(target) = target else {
+        // Visual rows, not line starts: one wrapped line can fill the view.
+        // A row's first offset can belong to the row above it, so each row is
+        // also tried a little further in.
+        let view_top = scroll_y - frame.text_origin_in_child;
+        let rows = (frame.viewport_height / line_height).ceil() as usize;
+        let mut clear_of_edges_only = None;
+        let mut target = None;
+        'rows: for row in 0..=rows {
+            let y = view_top + line_height * (row as f32 + 0.5);
+            for x in [*visible_x.start(), *visible_x.start() + line_height] {
+                let offset = self.index_for_position(point(bounds.left() + x, bounds.top() + y));
+                if !clear_of_edges(self, offset) {
+                    continue;
+                }
+                if in_columns(self, offset) {
+                    target = Some(offset);
+                    break 'rows;
+                }
+                clear_of_edges_only.get_or_insert(offset);
+            }
+        }
+        let Some(target) = target
+            .or(clear_of_edges_only)
+            .filter(|offset| *offset != cursor)
+        else {
             return false;
         };
         self.move_to(target, cx);
@@ -1535,4 +1586,14 @@ fn provide_grapheme_context(cursor: &mut GraphemeCursor, rope: &Rope, end: usize
         unreachable!("pre-context is only requested after a nonzero chunk start");
     };
     cursor.provide_context(context, end - context.len());
+}
+
+/// `past`, measured from a line's top, kept inside a line `height` tall: a
+/// line that wraps to fewer rows here than where `past` was measured ends on
+/// its own last row, not lines further down.
+pub fn past_within_line(past: Pixels, height: Pixels, row_height: Pixels) -> Pixels {
+    if past < height || row_height <= px(0.0) {
+        return past;
+    }
+    (height - row_height).max(px(0.0)) + px(f32::from(past) % f32::from(row_height))
 }
