@@ -46,6 +46,13 @@ pub(in crate::view) enum DiffCommand {
         section: StatusSection,
         path: PathBuf,
     },
+    /// The stream moved the selection to `path`: the file list shows it,
+    /// and a single selected row gives way to it.
+    FollowStreamFile {
+        repo: RepoId,
+        section: StatusSection,
+        path: PathBuf,
+    },
     RevealCommitFile {
         position: usize,
         range: bool,

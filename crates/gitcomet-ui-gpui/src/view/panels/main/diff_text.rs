@@ -257,7 +257,9 @@ impl DiffRenderer {
                                 .w(px(PANE_RESIZE_HANDLE_PX))
                                 .flex_none()
                                 .h(pitch * rows as f32)
-                                .bg(theme.colors.stroke.default),
+                                .flex()
+                                .justify_center()
+                                .child(div().w(px(1.0)).h_full().bg(theme.colors.stroke.default)),
                         )
                         .child(right)
                         .into_any_element()

@@ -290,6 +290,21 @@ fn scrolling_moves_the_selection_to_the_file_at_the_top(cx: &mut gpui::TestAppCo
     draw_and_drain_test_window(cx);
     let (_, tops) = stream_scroll(cx, &view);
 
+    // The file a click left selected in the list gives way to the scroll.
+    let repo_id = RepoId(7101);
+    cx.update(|_, app| {
+        let details = view.read(app).details_pane.clone();
+        details.update(app, |pane, _| {
+            pane.status_multi_selection.insert(
+                repo_id,
+                crate::view::StatusMultiSelection {
+                    unstaged: vec!["file_00.rs".into()],
+                    ..Default::default()
+                },
+            );
+        });
+    });
+
     let scrolled = tops[5] + gpui::px(10.0);
     scroll_stream_to(cx, &view, scrolled);
     let fifth = DiffTarget::working_tree("file_05.rs".into(), DiffArea::Unstaged);
@@ -309,6 +324,17 @@ fn scrolling_moves_the_selection_to_the_file_at_the_top(cx: &mut gpui::TestAppCo
         "the stream's own report is not a request to scroll"
     );
     assert_eq!(stream_scroll(cx, &view).0, scrolled, "and scrolls nothing");
+    let still_selected = cx.update(|_, app| {
+        view.read(app)
+            .details_pane
+            .read(app)
+            .status_multi_selection
+            .contains_key(&repo_id)
+    });
+    assert!(
+        !still_selected,
+        "the list highlights the file at the top, not the clicked one"
+    );
 }
 
 #[gpui::test]

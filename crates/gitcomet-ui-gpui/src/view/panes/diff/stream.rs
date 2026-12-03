@@ -69,6 +69,9 @@ pub(crate) struct DiffStreamView {
     /// The file last pressed or stepped in: where change steps start while
     /// it is on screen.
     active: Option<PathBuf>,
+    /// A file a step put its change outline in, owed the keyboard focus
+    /// that draws it.
+    focus_step: Option<PathBuf>,
     /// A file stepped into from its neighbour, and whether to land on its
     /// last change, once it has loaded.
     landing: Option<(PathBuf, bool)>,
@@ -99,6 +102,7 @@ impl DiffStreamView {
             selection_held: false,
             reported: None,
             active: None,
+            focus_step: None,
             landing: None,
         }
     }
@@ -389,12 +393,34 @@ impl DiffStreamView {
         top
     }
 
-    /// Tells the store which file is at the top, so the file list, the
-    /// header and the bottom bar follow the scroll.
-    fn report_top(&mut self, top: usize) {
-        let Some(target) = self.sections.get(top).map(|section| &section.entry.target) else {
+    /// Has the file list show the file the stream moved the selection to.
+    fn follow_in_file_list(&self, path: &std::path::Path, cx: &mut App) {
+        let Some(StreamKey {
+            repo_id,
+            list: StreamList::Status(section),
+            ..
+        }) = &self.key
+        else {
             return;
         };
+        // Deferred: the root view may be the one drawing this stream.
+        self.environment.services.commands.defer(
+            super::services::DiffCommand::FollowStreamFile {
+                repo: *repo_id,
+                section: *section,
+                path: path.to_path_buf(),
+            },
+            cx,
+        );
+    }
+
+    /// Tells the store which file is at the top, so the file list, the
+    /// header and the bottom bar follow the scroll.
+    fn report_top(&mut self, top: usize, cx: &mut App) {
+        let Some(section) = self.sections.get(top) else {
+            return;
+        };
+        let target = &section.entry.target;
         let selected = self
             .selected_repo()
             .and_then(|repo| repo.diff_state.diff_target.as_ref());
@@ -408,6 +434,7 @@ impl DiffStreamView {
         let Some(key) = &self.key else {
             return;
         };
+        self.follow_in_file_list(&section.entry.key, cx);
         self.reported = Some(target.clone());
         self.store.dispatch(Msg::StreamTopChanged {
             repo_id: key.repo_id,
@@ -450,7 +477,10 @@ impl DiffStreamView {
             });
         match stepped {
             StreamStep::Loading => {}
-            StreamStep::Stepped => self.active = Some(section.entry.key.clone()),
+            StreamStep::Stepped => {
+                self.active = Some(section.entry.key.clone());
+                self.focus_step = self.active.clone();
+            }
             StreamStep::AtEdge => {
                 let neighbour = if previous {
                     origin.checked_sub(1)
@@ -460,6 +490,7 @@ impl DiffStreamView {
                 if let Some(next) = neighbour.and_then(|ix| self.sections.get(ix))
                     && let Some(key) = &self.key
                 {
+                    self.follow_in_file_list(&next.entry.key, cx);
                     self.active = Some(next.entry.key.clone());
                     self.landing = Some((next.entry.key.clone(), previous));
                     self.store.dispatch(Msg::SelectDiff {
@@ -490,10 +521,52 @@ impl DiffStreamView {
             return;
         };
         let previous = *previous;
-        if renderer.update(cx, |pane, _| pane.step_stream_change(previous, true))
-            != StreamStep::Loading
+        match renderer.update(cx, |pane, _| pane.step_stream_change(previous, true)) {
+            StreamStep::Loading => {}
+            StreamStep::Stepped => {
+                self.focus_step = Some(section.entry.key.clone());
+                self.landing = None;
+            }
+            StreamStep::AtEdge => self.landing = None,
+        }
+    }
+
+    /// Keeps every live file as wide as the list: a file made before the
+    /// first layout guessed, and a resize moves the split's columns.
+    fn sync_section_width(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let width = self.scroll.0.borrow().base_handle.bounds().size.width;
+        if width <= px(0.0) {
+            cx.on_next_frame(window, |_, _, cx| cx.notify());
+            return;
+        }
+        for renderer in self
+            .sections
+            .iter()
+            .filter_map(|section| section.renderer.as_ref())
         {
-            self.landing = None;
+            renderer.update(cx, |pane, cx| {
+                if pane.hosted_content_width != Some(width) {
+                    pane.hosted_content_width = Some(width);
+                    cx.notify();
+                }
+            });
+        }
+    }
+
+    /// Focuses the file a step outlined a change in: a file draws its
+    /// outline only while it holds the focus.
+    fn focus_stepped_file(&mut self, window: &mut Window, cx: &mut Context<Self>) {
+        let Some(key) = self.focus_step.take() else {
+            return;
+        };
+        if let Some(renderer) = self
+            .sections
+            .iter()
+            .find(|section| section.entry.key == key)
+            .and_then(|section| section.renderer.as_ref())
+        {
+            let focus = renderer.read(cx).diff_panel_focus_handle.clone();
+            window.focus(&focus, cx);
         }
     }
 
@@ -779,10 +852,12 @@ impl Render for DiffStreamView {
             // No size yet: place the requested file once the list has one.
             cx.on_next_frame(window, |_, _, cx| cx.notify());
         } else {
-            self.report_top(first);
+            self.report_top(first, cx);
         }
         self.plan_loaded_sections(first..end.max(first), window, cx);
         self.land_step(cx);
+        self.focus_stepped_file(window, cx);
+        self.sync_section_width(window, cx);
         self.take_scroll_requests(&tops, header, pitch, cx);
 
         let rows: Vec<(SharedString, Option<Entity<DiffRenderer>>, Pixels)> = self
@@ -844,6 +919,10 @@ impl Render for DiffStreamView {
             self.scroll.clone(),
             components::ScrollbarAxis::Vertical,
         );
+        let scrollbar = components::Scrollbar::new("diff_stream_scrollbar", self.scroll.clone())
+            .always_visible();
+        #[cfg(test)]
+        let scrollbar = scrollbar.debug_selector("diff_stream_scrollbar");
         div()
             .id("diff_stream")
             .debug_selector(|| "diff_stream".to_string())
@@ -851,12 +930,7 @@ impl Render for DiffStreamView {
             .size_full()
             .bg(theme.colors.surface.canvas)
             .child(div().size_full().pr(gutter).child(list))
-            .child(
-                components::Scrollbar::new("diff_stream_scrollbar", self.scroll.clone())
-                    .always_visible()
-                    .debug_selector("diff_stream_scrollbar")
-                    .render(theme),
-            )
+            .child(scrollbar.render(theme))
     }
 }
 

@@ -240,6 +240,11 @@ pub(crate) struct StatusMultiSelection {
 }
 
 impl StatusMultiSelection {
+    /// How many files are selected, over every section.
+    pub(crate) fn len(&self) -> usize {
+        self.untracked.len() + self.unstaged.len() + self.staged.len()
+    }
+
     pub(crate) fn select_all(
         &mut self,
         section: StatusSection,

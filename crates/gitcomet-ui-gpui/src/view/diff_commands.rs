@@ -138,24 +138,26 @@ pub(super) fn for_window(root: WeakEntity<GitCometView>) -> DiffCommands {
                 }
                 DiffCommand::RevealStatus { section, path } => {
                     root.details_pane.update(cx, |pane, cx| {
-                        let Some(position) = pane.status_path_display_position(section, &path)
-                        else {
-                            return;
-                        };
-                        let index = pane
-                            .reveal_status_row(section, position, cx)
-                            .unwrap_or(position);
-                        let scroll = match section {
-                            StatusSection::CombinedUnstaged | StatusSection::Unstaged => {
-                                &pane.unstaged_scroll
-                            }
-                            StatusSection::Untracked => &pane.untracked_scroll,
-                            StatusSection::Staged => &pane.staged_scroll,
-                        };
-                        scroll.scroll_to_item_strict(index, gpui::ScrollStrategy::Center);
-                        cx.notify();
+                        pane.reveal_status_path(section, &path, cx);
                     })
                 }
+                DiffCommand::FollowStreamFile {
+                    repo,
+                    section,
+                    path,
+                } => root.details_pane.update(cx, |pane, cx| {
+                    // Several selected files are a choice to keep; one is
+                    // just the file that was clicked.
+                    if pane
+                        .status_multi_selection
+                        .get(&repo)
+                        .is_some_and(|selection| selection.len() <= 1)
+                    {
+                        pane.status_multi_selection.remove(&repo);
+                    }
+                    pane.reveal_status_path(section, &path, cx);
+                    cx.notify();
+                }),
                 DiffCommand::RevealCommitFile { position, range } => {
                     root.details_pane.update(cx, |pane, cx| {
                         if range {
