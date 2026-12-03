@@ -33,10 +33,8 @@ const REF_GROUP_GAP: gpui::Rems = gpui::rems(0.5);
 /// than between groups, so the two read as one.
 const REF_PAIR_GAP: gpui::Rems = gpui::rems(0.25);
 const REF_PAIR_ARROW_PX: f32 = 12.0;
-/// An upstream's share of a pair's shortfall beside its branch's 1: next
-/// to nothing, so the branch's name is cut first.
-const REF_UPSTREAM_SHRINK: f32 = 0.01;
-/// How far a branch is ahead of and behind an upstream on another commit.
+/// How far a branch is ahead of and behind an upstream on another commit,
+/// after the branch's name.
 const REF_DIVERGENCE_ICON_PX: f32 = 10.0;
 const REF_DIVERGENCE_GAP_PX: f32 = 2.0;
 /// The rule between the parents and the refs.
@@ -113,6 +111,13 @@ impl ShaChip {
 enum RefPillKind {
     /// Opens the sidebar's branch menu from its chevron.
     Branch(BranchMenuTarget),
+    /// A local branch with what follows it: the badge shares a line too
+    /// narrow for the pair with that, and says how far the branch is ahead
+    /// of and behind an upstream on another commit, as its log chip does.
+    PairedBranch {
+        name: String,
+        divergence: Option<UpstreamDivergence>,
+    },
     Tag(String),
     /// The listed stash this commit is; its chevron opens the stash menu.
     Stash {
@@ -139,9 +144,9 @@ enum RefPillSizing {
     /// Packs at [`REF_PILL_MIN_WIDTH_PX`] and narrows to the badge without
     /// its name.
     GivesWay,
-    /// An upstream: packs whole, and narrows only once its branch's name
-    /// is gone.
-    AfterItsBranch,
+    /// A branch or its upstream in a pair: packs whole, and on a line too
+    /// narrow for the pair narrows with the other, each by its share.
+    Paired,
     /// "No upstream": cut short it says nothing, so it never narrows.
     Whole,
 }
@@ -151,8 +156,8 @@ enum RefPillSizing {
 enum UpstreamPlace {
     /// At this commit too.
     Here,
-    /// At another commit, with how far the branch and it have diverged.
-    Elsewhere(Option<UpstreamDivergence>),
+    /// At another commit.
+    Elsewhere,
 }
 
 /// A chip's fill, and the colour of its border and the divider before its
@@ -182,7 +187,8 @@ impl RefPillStyle {
         let primary = theme.colors.foreground.primary;
         let secondary = theme.colors.foreground.secondary;
         let (icon, label_color, lane) = match kind {
-            RefPillKind::Branch(BranchMenuTarget::Local { name }) => {
+            RefPillKind::Branch(BranchMenuTarget::Local { name })
+            | RefPillKind::PairedBranch { name, .. } => {
                 ("icons/git_branch.svg", primary, lanes.local(name))
             }
             RefPillKind::Branch(BranchMenuTarget::Remote { branch, .. }) => {
@@ -194,7 +200,7 @@ impl RefPillStyle {
                 ..
             } => ("icons/cloud.svg", secondary, lanes.local(branch)),
             RefPillKind::Upstream {
-                place: UpstreamPlace::Elsewhere(_),
+                place: UpstreamPlace::Elsewhere,
                 ..
             } => ("icons/cloud.svg", secondary, None),
             RefPillKind::Tag(_) => ("icons/tag.svg", secondary, None),
@@ -310,23 +316,36 @@ impl RefGroup {
     fn into_pills(self) -> (RefPillKind, Option<RefPillKind>) {
         match self {
             Self::Stash { index, message } => (RefPillKind::Stash { index, message }, None),
-            Self::Local { name, companion } => (
-                RefPillKind::Branch(BranchMenuTarget::local(name.clone())),
+            Self::Local { name, companion } => {
+                let paired = |divergence| RefPillKind::PairedBranch {
+                    name: name.clone(),
+                    divergence,
+                };
                 match companion {
-                    Companion::Upstream(target) => Some(RefPillKind::Upstream {
-                        branch: name,
-                        target,
-                        place: UpstreamPlace::Here,
-                    }),
-                    Companion::Elsewhere { target, divergence } => Some(RefPillKind::Upstream {
-                        branch: name,
-                        target,
-                        place: UpstreamPlace::Elsewhere(divergence),
-                    }),
-                    Companion::NoUpstream => Some(RefPillKind::NoUpstream { branch: name }),
-                    Companion::Nothing => None,
-                },
-            ),
+                    Companion::Upstream(target) => (
+                        paired(None),
+                        Some(RefPillKind::Upstream {
+                            branch: name,
+                            target,
+                            place: UpstreamPlace::Here,
+                        }),
+                    ),
+                    Companion::Elsewhere { target, divergence } => (
+                        paired(divergence),
+                        Some(RefPillKind::Upstream {
+                            branch: name,
+                            target,
+                            place: UpstreamPlace::Elsewhere,
+                        }),
+                    ),
+                    Companion::NoUpstream => {
+                        (paired(None), Some(RefPillKind::NoUpstream { branch: name }))
+                    }
+                    Companion::Nothing => {
+                        (RefPillKind::Branch(BranchMenuTarget::local(name)), None)
+                    }
+                }
+            }
             Self::Remote(target) => (RefPillKind::Branch(target), None),
             Self::Tag(name) => (RefPillKind::Tag(name), None),
         }
@@ -714,6 +733,7 @@ impl DetailsPaneView {
             RefPillKind::Branch(target) | RefPillKind::Upstream { target, .. } => {
                 target.display_name()
             }
+            RefPillKind::PairedBranch { name, .. } => name.clone(),
             RefPillKind::Tag(name) => name.clone(),
             // The chevron's menu names which stash; the pill says what it is.
             RefPillKind::Stash { .. } => "Stash".to_owned(),
@@ -726,9 +746,10 @@ impl DetailsPaneView {
         let key: SharedString = match &kind {
             RefPillKind::NoUpstream { branch } => format!("{branch}:no-upstream").into(),
             RefPillKind::Upstream { branch, .. } => format!("{branch}:upstream").into(),
-            RefPillKind::Branch(_) | RefPillKind::Tag(_) | RefPillKind::Stash { .. } => {
-                name.clone()
-            }
+            RefPillKind::Branch(_)
+            | RefPillKind::PairedBranch { .. }
+            | RefPillKind::Tag(_)
+            | RefPillKind::Stash { .. } => name.clone(),
         };
         let font = crate::font_preferences::current_ui_font(cx);
         let font_family = font.family.clone();
@@ -746,29 +767,38 @@ impl DetailsPaneView {
                 .width
         };
         let text_width = shape_width(name.clone(), window);
-        // Ahead then behind, each an arrow and a count, after the name of an
-        // upstream on another commit; they never give way to the name.
-        let divergence: Vec<(&'static str, SharedString, Pixels)> = match &kind {
-            RefPillKind::Upstream {
-                place: UpstreamPlace::Elsewhere(Some(divergence)),
+        // Ahead then behind, each an arrow and a count in the log chip's
+        // colours, after the name of a branch whose upstream is on another
+        // commit; they never give way to the name.
+        let divergence: Vec<(&'static str, gpui::Rgba, SharedString, Pixels)> = match &kind {
+            RefPillKind::PairedBranch {
+                divergence: Some(divergence),
                 ..
             } => [
-                ("icons/arrow_up.svg", divergence.ahead),
-                ("icons/arrow_down.svg", divergence.behind),
+                (
+                    "icons/arrow_up.svg",
+                    theme.colors.status.success.foreground,
+                    divergence.ahead,
+                ),
+                (
+                    "icons/arrow_down.svg",
+                    theme.colors.status.warning.foreground,
+                    divergence.behind,
+                ),
             ]
             .into_iter()
-            .filter(|(_, count)| *count > 0)
-            .map(|(icon, count)| {
+            .filter(|(_, _, count)| *count > 0)
+            .map(|(icon, color, count)| {
                 let count: SharedString = count.to_string().into();
                 let width = shape_width(count.clone(), window);
-                (icon, count, width)
+                (icon, color, count, width)
             })
             .collect(),
             _ => Vec::new(),
         };
         let divergence_width = divergence
             .iter()
-            .map(|(_, _, count_width)| {
+            .map(|(_, _, _, count_width)| {
                 px(REF_LABEL_GAP_PX)
                     + ui_scale.px(REF_DIVERGENCE_ICON_PX)
                     + px(REF_DIVERGENCE_GAP_PX)
@@ -785,7 +815,9 @@ impl DetailsPaneView {
         // alone on a line too narrow for it shrinks a badge below its basis.
         let sizing = match &kind {
             RefPillKind::NoUpstream { .. } => RefPillSizing::Whole,
-            RefPillKind::Upstream { .. } => RefPillSizing::AfterItsBranch,
+            RefPillKind::PairedBranch { .. } | RefPillKind::Upstream { .. } => {
+                RefPillSizing::Paired
+            }
             RefPillKind::Branch(_) | RefPillKind::Tag(_) | RefPillKind::Stash { .. } => {
                 RefPillSizing::GivesWay
             }
@@ -800,7 +832,7 @@ impl DetailsPaneView {
                     1.0,
                     without_name,
                 ),
-                RefPillSizing::AfterItsBranch => (natural, REF_UPSTREAM_SHRINK, without_name),
+                RefPillSizing::Paired => (natural, 1.0, without_name),
                 RefPillSizing::Whole => (natural, 0.0, natural),
             };
             let width = BadgeWidth { packed, natural };
@@ -840,7 +872,7 @@ impl DetailsPaneView {
                     .full_text_tooltip(self.tooltip_host.clone())
                     .render(cx),
             )
-            .children(divergence.into_iter().map(|(icon, count, _)| {
+            .children(divergence.into_iter().map(|(icon, color, count, _)| {
                 div()
                     .debug_selector({
                         let key = key.clone();
@@ -850,14 +882,20 @@ impl DetailsPaneView {
                     .flex_none()
                     .items_center()
                     .gap(px(REF_DIVERGENCE_GAP_PX))
-                    .child(svg_icon(
-                        icon,
-                        label_color,
-                        ui_scale.px(REF_DIVERGENCE_ICON_PX),
-                    ))
+                    .text_color(color)
+                    .child(svg_icon(icon, color, ui_scale.px(REF_DIVERGENCE_ICON_PX)))
                     .child(count)
             }));
         let menu = match kind {
+            RefPillKind::PairedBranch { name, .. } => ChipMenu {
+                invoker: format!("commit_card_ref_menu_{key}").into(),
+                kind: PopoverKind::BranchMenu {
+                    repo_id,
+                    target: BranchMenuTarget::local(name),
+                },
+                tooltip: "Branch actions",
+                enabled: current,
+            },
             RefPillKind::Branch(target) | RefPillKind::Upstream { target, .. } => ChipMenu {
                 invoker: format!("commit_card_ref_menu_{key}").into(),
                 kind: PopoverKind::BranchMenu { repo_id, target },

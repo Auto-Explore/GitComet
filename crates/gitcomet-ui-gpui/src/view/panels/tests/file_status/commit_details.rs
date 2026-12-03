@@ -2878,23 +2878,29 @@ fn commit_card_points_each_branch_at_its_upstream(cx: &mut gpui::TestAppContext)
         behind: 1,
     });
     show(cx, vec![ahead]);
-    let (_, upstream_right, _) = branch_badge_bounds(cx, "ahead:upstream");
+    // The counts say how far the local branch is from its upstream, so
+    // they sit on the branch's badge, as on its log chip.
+    let (_, branch_right, _) = branch_badge_bounds(cx, "ahead");
     let name = cx
-        .debug_bounds("commit_card_ref_label_ahead:upstream")
+        .debug_bounds("commit_card_ref_label_ahead")
         .map(|bounds| bounds.right());
     for icon in ["icons/arrow_up.svg", "icons/arrow_down.svg"] {
         let selector: &'static str =
-            Box::leak(format!("commit_card_ref_divergence_ahead:upstream_{icon}").into_boxed_str());
+            Box::leak(format!("commit_card_ref_divergence_ahead_{icon}").into_boxed_str());
         let count = cx.debug_bounds(selector).expect(selector);
         assert!(
-            count.right() <= upstream_right && name.is_none_or(|name| count.left() >= name),
-            "{icon} count sits inside the badge after the name: {count:?}"
+            count.right() <= branch_right && name.is_none_or(|name| count.left() >= name),
+            "{icon} count sits inside the branch's badge after its name: {count:?}"
         );
+        let on_upstream: &'static str =
+            Box::leak(format!("commit_card_ref_divergence_ahead:upstream_{icon}").into_boxed_str());
+        assert!(cx.debug_bounds(on_upstream).is_none());
     }
 }
 
 /// A pair takes a line of its own before either name is cut, and on a line
-/// too narrow for it the branch's name gives way before its upstream's.
+/// too narrow for it both names give way together, each by its share, so a
+/// long upstream never leaves its branch without a name.
 #[gpui::test]
 fn commit_card_pair_wraps_before_its_names_are_cut(cx: &mut gpui::TestAppContext) {
     let (view, cx) = commit_card_chip_fixture(cx);
@@ -2947,37 +2953,35 @@ fn commit_card_pair_wraps_before_its_names_are_cut(cx: &mut gpui::TestAppContext
         )
     };
     let (whole_branch, whole_upstream, _) = widths(cx, 1200.0);
-    let (mut beside_parent, mut branch_cut) = (0, 0);
-    let mut branch_when_upstream_cut = Vec::new();
-    let mut narrowest_branch = whole_branch;
+    let whole_share = whole_branch / whole_upstream;
+    let (mut beside_parent, mut cut) = (0, 0);
     for pane in (200..=1000).step_by(10) {
         let (branch, upstream, indent) = widths(cx, pane as f32);
         let branch_is_cut = branch < whole_branch - px(1.0);
         let upstream_is_cut = upstream < whole_upstream - px(1.0);
         beside_parent += usize::from(indent > px(1.0));
-        branch_cut += usize::from(branch_is_cut);
-        narrowest_branch = narrowest_branch.min(branch);
-        if upstream_is_cut {
-            branch_when_upstream_cut.push((pane, branch));
-        }
         assert!(
             !branch_is_cut || indent <= px(1.0),
             "{pane}px pane: the branch is cut to {branch:?} of {whole_branch:?} \
              only on a line of its own, not {indent:?} into one"
         );
+        assert_eq!(
+            branch_is_cut, upstream_is_cut,
+            "{pane}px pane: both give way or neither, branch {branch:?}, upstream {upstream:?}"
+        );
+        if branch_is_cut {
+            cut += 1;
+            let share = branch / upstream;
+            assert!(
+                (share - whole_share).abs() < 0.1,
+                "{pane}px pane: the branch keeps its share of the line, {branch:?} beside \
+                 {upstream:?} is {share} of the upstream, whole {whole_share}"
+            );
+        }
     }
     assert!(
-        beside_parent > 0 && branch_cut > branch_when_upstream_cut.len(),
-        "the panes cover a pair beside the parent ({beside_parent}) and a branch cut \
-         with its upstream whole ({branch_cut} cut, {branch_when_upstream_cut:?})"
-    );
-    assert!(
-        !branch_when_upstream_cut.is_empty()
-            && branch_when_upstream_cut
-                .iter()
-                .all(|(_, branch)| *branch <= narrowest_branch + px(1.0)),
-        "the upstream is cut only once the branch's name is gone, at \
-         {narrowest_branch:?}: {branch_when_upstream_cut:?}"
+        beside_parent > 0 && cut > 0,
+        "the panes cover a pair beside the parent ({beside_parent}) and a cut pair ({cut})"
     );
 }
 

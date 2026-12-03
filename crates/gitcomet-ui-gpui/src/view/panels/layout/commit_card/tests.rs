@@ -74,7 +74,7 @@ fn commit_card_branch_badges_take_their_lane_colours() {
         assert_eq!((here.icon_color, here.chip), lane_chip(HEAD_LANE_COLOR));
         assert_eq!(here.icon, "icons/cloud.svg");
         assert_eq!(
-            upstream(UpstreamPlace::Elsewhere(None)).chip,
+            upstream(UpstreamPlace::Elsewhere).chip,
             neutral,
             "an upstream on another commit is not one of this commit's coloured refs"
         );
