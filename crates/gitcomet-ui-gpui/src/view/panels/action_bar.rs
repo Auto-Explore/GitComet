@@ -255,6 +255,8 @@ pub(in super::super) struct ActionBarView {
     /// An extension's canvas overlay covers the active repository's view:
     /// Back is enabled to uncover it, and Forward waits.
     canvas_covered: bool,
+    /// Whether the window's timeline has a place to go Back and Forward to.
+    timeline_navigation: [bool; 2],
     store: Arc<AppStore>,
     state: Arc<AppState>,
     active_repo_index: ActiveRepoIndex,
@@ -294,9 +296,6 @@ impl ActionBarView {
             // `file_browser_rev`: that moves on every sidebar search keystroke.
             repo.file_browser.active.hash(&mut hasher);
             repo.file_browser.source.hash(&mut hasher);
-            // Global back/forward buttons enable/disable with nav stack position.
-            repo.navigation.main_history.cursor.hash(&mut hasher);
-            repo.navigation.main_history.len().hash(&mut hasher);
         }
 
         hasher.finish()
@@ -331,6 +330,7 @@ impl ActionBarView {
             extension_slot: None,
             view_tabs: None,
             canvas_covered: false,
+            timeline_navigation: [false; 2],
             store,
             state,
             active_repo_index: ui_model.read(cx).active_repo_index.clone(),
@@ -424,6 +424,17 @@ impl ActionBarView {
         }
         self.canvas_covered = covered;
         cx.notify();
+    }
+
+    pub(in crate::view) fn set_timeline_navigation(
+        &mut self,
+        available: [bool; 2],
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.timeline_navigation != available {
+            self.timeline_navigation = available;
+            cx.notify();
+        }
     }
 
     /// Shows History (`None`) or view `index`. Deferred: the root updates
@@ -760,26 +771,17 @@ impl BarItemOwner for ActionBarView {
 
         // Global back/forward navigation, mirroring the mouse side-buttons and
         // Alt+Left / Alt+Right (Option on macOS). Sits at the very start of the action bar.
-        let (nav_can_back, nav_can_forward) = self
-            .active_repo()
-            .map(|repo| {
-                (
-                    repo.navigation.main_history.can_back(),
-                    repo.navigation.main_history.can_forward(),
-                )
-            })
-            .unwrap_or((false, false));
-        let (nav_can_back, nav_can_forward) = self.extension_navigation.as_ref().map_or(
-            (nav_can_back, nav_can_forward),
-            |(context, navigation)| {
-                navigation.as_ref().map_or((false, false), |navigation| {
-                    (
-                        (navigation.can_back)(context, cx),
-                        (navigation.can_forward)(context, cx),
-                    )
-                })
-            },
-        );
+        let [nav_can_back, nav_can_forward] = self.timeline_navigation;
+        // The selected view's own trail steps first, where it has one.
+        let (own_back, own_forward) = match &self.extension_navigation {
+            Some((context, Some(navigation))) => (
+                (navigation.can_back)(context, cx),
+                (navigation.can_forward)(context, cx),
+            ),
+            _ => (false, false),
+        };
+        let (nav_can_back, nav_can_forward) =
+            (nav_can_back || own_back, nav_can_forward || own_forward);
         let (nav_can_back, nav_can_forward) = if self.canvas_covered {
             (true, false)
         } else {

@@ -274,10 +274,7 @@ fn a_step_back_or_forward_and_a_reveal_ask_for_the_canvas_but_answers_do_not() {
         assert_eq!(requests(&state), expected);
     }
     let beside = |state: &AppState, dir| {
-        repo(state, repo_id)
-            .navigation
-            .main_history
-            .step_id(dir)
+        test_support::global_nav_neighbour(state, repo_id, dir)
             .expect("the history has a step that way")
     };
     let seek = |entry| Msg::GlobalNavSeek { repo_id, entry };

@@ -1161,23 +1161,27 @@ fn fill_set_active_repo_inline_impl(
 
     // Entering at an entry restores it in place of the reset to the live tip
     // below, and before the retained diff's reload is captured: the restore
-    // loads the diff it selects. An entry the history dropped, or a tab whose
-    // backend is not ready to load for it, is entered at the tip.
-    let restore = at.and_then(|entry| {
-        let repo_state = &mut state.repos[repo_ix];
-        (!repo_state.backend_parked && matches!(repo_state.open, Loadable::Ready(())))
-            .then(|| repo_state.navigation.main_history.seek(entry))
-            .flatten()
-    });
+    // loads the diff it selects. An entry the history dropped is entered at
+    // the tip.
+    let restore = at.and_then(|entry| state.repos[repo_ix].navigation.main_history.seek(entry));
     let restore_effects = restore.map(|snapshot| {
+        let repo_state = &mut state.repos[repo_ix];
+        let loads_now =
+            !repo_state.backend_parked && matches!(repo_state.open, Loadable::Ready(()));
         if changed {
             // From the selection a tab is entered with, so nothing the tab
             // was left with, or left loading, counts as already restored.
-            let repo_state = &mut state.repos[repo_ix];
             repo_state.set_selected_commit(None);
             repo_state.set_commit_details(Loadable::NotLoaded);
         }
-        super::diff_selection::restore_main_view(inputs, state, repo_id, snapshot)
+        let effects = super::diff_selection::restore_main_view(inputs, state, repo_id, snapshot);
+        if loads_now {
+            return effects;
+        }
+        // A parked backend reopens below, and its open reloads what the tab
+        // then selects; nothing can load for it before that.
+        state.repos[repo_ix].set_commit_details(Loadable::NotLoaded);
+        Vec::new()
     });
     let restored = restore_effects.is_some();
 

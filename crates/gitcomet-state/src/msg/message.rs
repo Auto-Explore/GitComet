@@ -427,7 +427,7 @@ pub enum Msg {
     SetDefaultTagType(DefaultTagType),
     /// Switches to a repository's tab. Without `at` the tab is entered at
     /// its live tip; with it, at that entry of its global navigation history
-    /// while the history still holds it and the repository can show it.
+    /// while the history still holds it.
     SetActiveRepo {
         repo_id: RepoId,
         at: Option<crate::model::NavEntryId>,

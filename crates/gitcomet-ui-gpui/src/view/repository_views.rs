@@ -193,6 +193,11 @@ impl<D: RoutedContribution + Clone> ViewRouter<D> {
         self.selected.get(&repo.spec.workdir).copied()
     }
 
+    /// The id the selected view for `repo` is registered under.
+    pub(in crate::view) fn selected_id(&self, repo: &RepoState) -> Option<&ContributionId> {
+        self.views.get(self.selected(repo)?).map(|(id, _)| id)
+    }
+
     /// The view to show instead of the built-in content, if one is selected.
     pub(in crate::view) fn active_view(&self, repo: &RepoState) -> Option<gpui::AnyView> {
         let key = repo_key(repo);
@@ -329,31 +334,28 @@ impl GitCometView {
             bar.set_canvas_covered(covered, cx);
         });
         crate::app::set_diff_fallback_enabled(self.window_handle.window_id(), enabled, cx);
+        self.sync_timeline_navigation(cx);
     }
 
+    /// Steps the selected view's own trail, when it has one with a step that
+    /// way. `false` leaves Back or Forward to the window's timeline.
     pub(in crate::view) fn route_extension_navigation(
         &self,
         forward: bool,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let Some((context, navigation)) = self.extension_navigation_context() else {
+        let Some((context, Some(navigation))) = self.extension_navigation_context() else {
             return false;
         };
-        if let Some(navigation) = navigation {
-            let allowed = if forward {
-                &navigation.can_forward
-            } else {
-                &navigation.can_back
-            };
-            if allowed(&context, cx) {
-                let run = if forward {
-                    navigation.forward
-                } else {
-                    navigation.back
-                };
-                cx.defer(move |cx| run(context, cx));
-            }
+        let (allowed, run) = if forward {
+            (&navigation.can_forward, navigation.forward.clone())
+        } else {
+            (&navigation.can_back, navigation.back.clone())
+        };
+        if !allowed(&context, cx) {
+            return false;
         }
+        cx.defer(move |cx| run(context, cx));
         true
     }
 
@@ -671,6 +673,7 @@ impl GitCometView {
         else {
             return;
         };
+        let jump = self.begin_history_jump(repo_id);
         self.show_repository_canvas(cx);
         self.select_routed_for_repo(repo.clone(), RoutedArea::Main, None, window, cx);
         self.select_routed_for_repo(repo, RoutedArea::Details, None, window, cx);
@@ -681,6 +684,7 @@ impl GitCometView {
             request_id: None,
             repo_id,
         });
+        self.finish_history_jump(jump);
         let section = match self.change_tracking_view {
             ChangeTrackingView::Combined => StatusSection::CombinedUnstaged,
             ChangeTrackingView::SplitUntracked => StatusSection::Unstaged,
@@ -691,7 +695,7 @@ impl GitCometView {
         cx.notify();
     }
 
-    fn select_routed_for_repo(
+    pub(in crate::view) fn select_routed_for_repo(
         &mut self,
         repo: RepoState,
         area: RoutedArea,
@@ -793,6 +797,12 @@ impl GitCometView {
             // The old view may have hidden the field that held focus. Give
             // it to the newly selected view even before its first frame.
             self.focus_main_view(&repo, window, cx);
+            if self
+                .active_repo()
+                .is_some_and(|active| repo_key(active) == key)
+            {
+                self.record_shown_place();
+            }
         }
         self.sync_sidebar_tabs(cx);
         self.sync_extension_navigation(cx);
