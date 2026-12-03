@@ -1050,39 +1050,43 @@ impl DiffRenderer {
         .detach();
     }
 
+    /// Moves the drag to `position`. Returns whether the selection changed, so
+    /// callers can skip a redundant `notify`.
     pub(in super::super::super) fn update_diff_text_selection_from_mouse(
         &mut self,
         position: Point<Pixels>,
-    ) {
+    ) -> bool {
         if !self.diff_text_selecting {
-            return;
+            return false;
         }
         self.diff_text_last_mouse_pos = position;
         let Some(pos) = self.diff_text_pos_for_mouse(position) else {
-            return;
+            return false;
         };
         let span = match self.diff_text_drag_unit {
             Some(picked) => Some(picked.extend(self.diff_text_unit_at(picked.unit, pos))),
             None => self.diff_text_anchor.map(|anchor| (anchor, pos)),
         };
         let Some((anchor, head)) = span else {
-            return;
+            return false;
         };
-        if (self.diff_text_anchor, self.diff_text_head) != (Some(anchor), Some(head)) {
-            self.set_diff_text_span(anchor, head);
-            if self
-                .diff_text_normalized_selection()
-                .is_some_and(|(a, b)| a != b)
-            {
-                // A selection is the user working on a span, not sitting in one;
-                // a pair lit at each end of it reads as part of the selection.
-                self.diff_text_pair_match = None;
-                self.diff_text_occurrences.clear();
-                self.diff_text_pending_syntax_click = None;
-                self.sync_diff_focus_to_text_selection();
-                self.diff_suppress_clicks_remaining = 1;
-            }
+        if (self.diff_text_anchor, self.diff_text_head) == (Some(anchor), Some(head)) {
+            return false;
         }
+        self.set_diff_text_span(anchor, head);
+        if self
+            .diff_text_normalized_selection()
+            .is_some_and(|(a, b)| a != b)
+        {
+            // A selection is the user working on a span, not sitting in one;
+            // a pair lit at each end of it reads as part of the selection.
+            self.diff_text_pair_match = None;
+            self.diff_text_occurrences.clear();
+            self.diff_text_pending_syntax_click = None;
+            self.sync_diff_focus_to_text_selection();
+            self.diff_suppress_clicks_remaining = 1;
+        }
+        true
     }
 
     pub(in super::super::super) fn end_diff_text_selection(&mut self) {
@@ -2566,9 +2570,7 @@ impl DiffRenderer {
     fn tick_diff_text_selection_autoscroll(&mut self) -> bool {
         let Some(target) = self.diff_text_autoscroll_target else {
             // Still update selection periodically so it can expand while the user scrolls.
-            let before = (self.diff_text_anchor, self.diff_text_head);
-            self.update_diff_text_selection_from_mouse(self.diff_text_last_mouse_pos);
-            return (self.diff_text_anchor, self.diff_text_head) != before;
+            return self.update_diff_text_selection_from_mouse(self.diff_text_last_mouse_pos);
         };
 
         let handle = self.scroll_handle_for_diff_text_autoscroll_target(target);
@@ -2592,9 +2594,7 @@ impl DiffRenderer {
             handle.set_offset(point(new_x, new_y));
         }
 
-        let before = (self.diff_text_anchor, self.diff_text_head);
-        self.update_diff_text_selection_from_mouse(mouse);
-        let selection_changed = (self.diff_text_anchor, self.diff_text_head) != before;
+        let selection_changed = self.update_diff_text_selection_from_mouse(mouse);
 
         scrolled || selection_changed
     }
