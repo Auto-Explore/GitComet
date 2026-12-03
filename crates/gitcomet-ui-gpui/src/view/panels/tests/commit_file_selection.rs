@@ -441,6 +441,25 @@ fn first_row_follow_after(
     details_collapsed: bool,
     settled_first: bool,
 ) -> DiffTarget {
+    first_row_follow_filtered(
+        cx,
+        layout,
+        details_collapsed,
+        settled_first,
+        crate::view::rows::CommitFileFilter::All,
+    )
+}
+
+/// The same with the commit files list showing only `filter`, set on the
+/// shown commit before the follow arrives. Returns the diff once the follow
+/// is answered, whether or not it moved.
+fn first_row_follow_filtered(
+    cx: &mut gpui::TestAppContext,
+    layout: crate::view::FileListLayout,
+    details_collapsed: bool,
+    settled_first: bool,
+    filter: crate::view::rows::CommitFileFilter,
+) -> DiffTarget {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
         super::super::GitCometView::new(store, events, None, window, cx)
@@ -497,6 +516,13 @@ fn first_row_follow_after(
     if settled_first {
         push(cx, false);
     }
+    // A filter belongs to the shown commit: switching commits resets it.
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.details_pane
+                .update(cx, |pane, cx| pane.set_commit_file_filter(filter, cx));
+        });
+    });
     push(cx, true);
     let mut followed = None;
     for _ in 0..300 {
@@ -504,19 +530,20 @@ fn first_row_follow_after(
             let _ = window.draw(app);
         });
         cx.run_until_parked();
-        let target = cx.update(|_window, app| {
-            view.read(app).store.snapshot().repos[0]
-                .diff_state
-                .diff_target
-                .clone()
+        let (target, answered) = cx.update(|_window, app| {
+            let repo = &view.read(app).store.snapshot().repos[0];
+            (
+                repo.diff_state.diff_target.clone(),
+                repo.history_state.pending_diff_follow.is_none(),
+            )
         });
-        if target.as_ref() != Some(&shown) {
+        if answered {
             followed = target;
             break;
         }
         std::thread::sleep(std::time::Duration::from_millis(10));
     }
-    followed.expect("the details pane answers the follow with its first drawn row")
+    followed.expect("the details pane answers the follow and a diff stays open")
 }
 
 #[gpui::test]
@@ -553,6 +580,38 @@ fn a_follow_without_the_open_file_answers_with_the_details_pane_collapsed(
     assert_eq!(
         first_row_follow(cx, crate::view::FileListLayout::Flat, true),
         DiffTarget::commit(CommitId(SHA_B.into()), "a.rs".into()),
+    );
+}
+
+#[gpui::test]
+fn a_follow_without_the_open_file_opens_the_first_row_the_filter_shows(
+    cx: &mut gpui::TestAppContext,
+) {
+    assert_eq!(
+        first_row_follow_filtered(
+            cx,
+            crate::view::FileListLayout::Flat,
+            false,
+            true,
+            crate::view::rows::CommitFileFilter::Added,
+        ),
+        DiffTarget::commit(CommitId(SHA_B.into()), "src/b.rs".into()),
+        "a.rs sorts first but the Added filter hides it"
+    );
+}
+
+#[gpui::test]
+fn a_follow_keeps_the_diff_when_the_filter_hides_every_row(cx: &mut gpui::TestAppContext) {
+    assert_eq!(
+        first_row_follow_filtered(
+            cx,
+            crate::view::FileListLayout::Flat,
+            false,
+            true,
+            crate::view::rows::CommitFileFilter::Renamed,
+        ),
+        DiffTarget::commit(CommitId(SHA_A.into()), "z.rs".into()),
+        "no drawn row: the diff stays and the follow is dropped"
     );
 }
 
