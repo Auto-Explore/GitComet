@@ -93,8 +93,8 @@ impl GitCometView {
     }
 
     fn focus_review_graph(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        // The split shows History beside the diff, so the diff stays open.
-        if self.main_pane.read(cx).active_content(cx) != MainPaneContent::Split {
+        // History is already beside the diff unless the diff fills the pane.
+        if self.diff_renderer.read(cx).effective_placement() == DiffPlacement::FullScreen {
             self.diff_renderer.update(cx, |pane, cx| {
                 if let Some(repo_id) = pane.active_repo_id() {
                     pane.remember_review_position();

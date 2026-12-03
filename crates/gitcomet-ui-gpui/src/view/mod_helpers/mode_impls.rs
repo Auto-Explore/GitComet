@@ -1508,9 +1508,12 @@ pub(crate) enum DiffPlacement {
     SplitAbove,
     /// The diff below History.
     SplitBelow,
+    /// The diff in a window of its own; the main window keeps History.
+    ExternalWindow,
 }
 
 impl DiffPlacement {
+    /// What the menu lists and a saved key may name.
     pub(crate) const ALL: [Self; 3] = [Self::FullScreen, Self::SplitAbove, Self::SplitBelow];
 
     pub(crate) const fn key(self) -> &'static str {
@@ -1518,6 +1521,7 @@ impl DiffPlacement {
             Self::FullScreen => "full_screen",
             Self::SplitAbove => "split_above",
             Self::SplitBelow => "split_below",
+            Self::ExternalWindow => "external_window",
         }
     }
 
@@ -1532,6 +1536,7 @@ impl DiffPlacement {
             Self::FullScreen => "Full screen",
             Self::SplitAbove => "Split above",
             Self::SplitBelow => "Split below",
+            Self::ExternalWindow => "External window",
         }
     }
 
@@ -1540,6 +1545,7 @@ impl DiffPlacement {
             Self::FullScreen => "icons/panel_full.svg",
             Self::SplitAbove => "icons/panel_bottom.svg",
             Self::SplitBelow => "icons/panel_top.svg",
+            Self::ExternalWindow => "icons/open_external.svg",
         }
     }
 }

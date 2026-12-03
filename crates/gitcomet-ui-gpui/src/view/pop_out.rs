@@ -15,9 +15,13 @@ const POP_OUT_DEFAULT_HEIGHT_PX: f32 = 680.0;
 const POP_OUT_MIN_WIDTH_PX: f32 = 360.0;
 const POP_OUT_MIN_HEIGHT_PX: f32 = 240.0;
 
+/// Runs once when a pop-out closes, with the window that closed.
+pub(in crate::view) type OnPopOutClosed = Box<dyn FnOnce(gpui::WindowId, &mut App)>;
+
 pub(crate) struct PopOutView {
+    window: gpui::WindowId,
     content: gpui::AnyView,
-    on_closed: Option<OnWindowClosed>,
+    on_closed: Option<OnPopOutClosed>,
     _main_closed: gpui::Subscription,
     _released: gpui::Subscription,
 }
@@ -44,7 +48,14 @@ pub(in crate::view) fn open(
     on_closed: OnWindowClosed,
     cx: &mut App,
 ) -> Result<PopOutWindow, HostError> {
-    let handle = open_window(main, title, content, on_closed, cx).ok_or(HostError::Unsupported)?;
+    let handle = open_window(
+        main,
+        title,
+        content,
+        Box::new(move |_, cx| on_closed(cx)),
+        cx,
+    )
+    .ok_or(HostError::Unsupported)?;
     Ok(PopOutWindow::new(Rc::new(HostedPopOut { handle })))
 }
 
@@ -54,7 +65,7 @@ pub(in crate::view) fn open_window(
     main: gpui::WindowId,
     title: SharedString,
     content: WindowContent,
-    on_closed: OnWindowClosed,
+    on_closed: OnPopOutClosed,
     cx: &mut App,
 ) -> Option<gpui::AnyWindowHandle> {
     let percent = crate::ui_scale::percent_for_window(cx, main);
@@ -96,6 +107,7 @@ pub(in crate::view) fn open_window(
             let popped = window.window_handle();
             let content = content(window, cx);
             cx.new(|cx| PopOutView {
+                window: popped.window_id(),
                 content,
                 on_closed: Some(on_closed),
                 _main_closed: cx.on_window_closed(move |cx, closed| {
@@ -105,7 +117,7 @@ pub(in crate::view) fn open_window(
                 }),
                 _released: cx.on_release(|this: &mut PopOutView, cx| {
                     if let Some(on_closed) = this.on_closed.take() {
-                        on_closed(cx);
+                        on_closed(this.window, cx);
                     }
                 }),
             })

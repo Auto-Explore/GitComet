@@ -857,6 +857,51 @@ fn the_split_repaints_history_and_the_diff_separately(cx: &mut gpui::TestAppCont
     assert_eq!(last.1, after.1, "a History repaint leaves the diff alone");
 }
 
+/// A diff in its own window repaints there: History, in the main window,
+/// keeps its frame.
+#[gpui::test]
+fn an_external_diff_repaints_without_history(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _divider, _cache_guard) = split_test_shell(cx);
+    cx.update(|_window, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_placement(DiffPlacement::ExternalWindow, cx)
+        })
+    });
+    cx.run_until_parked();
+    let external = cx
+        .update(|_window, app| view.read(app).main_pane.read(app).external_diff_window())
+        .expect("the diff's window");
+    let mut external = gpui::VisualTestContext::from_window(external, cx);
+    let mut draw = |cx: &mut gpui::VisualTestContext| {
+        external.update(|window, app| {
+            let _ = window.draw(app);
+        });
+        external.run_until_parked();
+        cx.run_until_parked();
+    };
+    let counts = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let main = view.read(app).main_pane.read(app);
+            (
+                main.history_view.read(app).render_count,
+                main.diff_renderer.read(app).render_count,
+            )
+        })
+    };
+    draw(cx);
+    draw(cx);
+
+    let before = counts(cx);
+    cx.update(|_window, app| {
+        let diff = view.read(app).main_pane.read(app).diff_renderer.clone();
+        diff.update(app, |_, cx| cx.notify());
+    });
+    draw(cx);
+    let after = counts(cx);
+    assert!(after.1 > before.1, "the diff repaints in its window");
+    assert_eq!(after.0, before.0, "History keeps its frame");
+}
+
 /// Dragging the split divider redraws the split only.
 #[gpui::test]
 fn split_divider_drags_leave_other_cached_views_alone(cx: &mut gpui::TestAppContext) {
