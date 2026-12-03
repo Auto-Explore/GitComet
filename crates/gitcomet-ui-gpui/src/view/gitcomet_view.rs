@@ -2602,9 +2602,10 @@ impl GitCometView {
                     return;
                 };
                 let (handled, in_diff, drawn_by) = if target.entity_id() == primary {
-                    let in_diff = !main.read(cx).history_is_active_surface(cx);
-                    let handled =
-                        main.update(cx, |main, cx| main.navigate_search_match(forward, cx));
+                    let in_diff = !main.read(cx).history_takes_search(window, cx);
+                    let handled = main.update(cx, |main, cx| {
+                        main.navigate_search_match(forward, window, cx)
+                    });
                     (handled, in_diff, main.entity_id())
                 } else {
                     let handled = target.update(cx, |pane, cx| {
