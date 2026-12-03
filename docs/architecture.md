@@ -90,6 +90,8 @@ In stream mode the [diff stream](../crates/gitcomet-ui-gpui/src/view/panes/diff/
 
 A selection the user asks for (a moved `selection_request_rev`) scrolls its file to the top, and the stream reports the file being viewed with `Msg::StreamTopChanged`: the file last pressed or stepped in while any of it shows, else the file at the top. The stream anchors on the file at the top and its offset into it, so its place holds while files above load or leave.
 
+A section keeps the row count it last drew after its renderer goes, and one that never loaded is [estimated](../crates/gitcomet-ui-gpui/src/view/panes/diff/stream/geometry.rs) from its line counts, so the stream's length and its scrollbar hold still as files load and unload.
+
 The pane's change and file keys drive the stream: a change step runs in the file last pressed or stepped in, or the top one, and past its last change selects the neighbouring file and lands on its first or last change once it has loaded. A focused section leaves those keys to the pane. As the pane draws, it gives every live section the window's layout, content mode, wrap, line-number and engine settings; a split section draws its two columns as flow lists at the window's split. It also keeps each live section as wide as the list.
 
 Staging in the stream only stages: the pane draws the stream with no selection too, a status list being refreshed keeps the sections it had, and the file that takes a departed file's place becomes the viewed one, so the place holds. A status list left with no files ends the stream.

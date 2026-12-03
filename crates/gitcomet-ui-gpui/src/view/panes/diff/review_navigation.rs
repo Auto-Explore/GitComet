@@ -172,6 +172,19 @@ impl DiffRenderer {
         self.focus_change_block_at(target);
     }
 
+    /// Whether this stream file's load has been answered. One that failed
+    /// counts: it has no changes and no rows to wait for.
+    pub(in crate::view) fn stream_file_loaded(&self) -> bool {
+        let answered = matches!(
+            self.rendered_patch_diff_loadable(),
+            Some(Loadable::Ready(_) | Loadable::Error(_))
+        ) || matches!(
+            self.rendered_file_diff_loadable(),
+            Some(Loadable::Ready(_) | Loadable::Error(_))
+        );
+        answered && !self.review_diff_is_loading()
+    }
+
     /// One step for the stream, from this section's focus or, `from_edge`,
     /// from its first or last change.
     pub(in crate::view) fn step_stream_change(
@@ -179,18 +192,7 @@ impl DiffRenderer {
         previous: bool,
         from_edge: bool,
     ) -> StreamStep {
-        // A load that failed has no changes; one not yet answered may.
-        let answered = |loadable: bool| loadable && !self.review_diff_is_loading();
-        let loaded = answered(
-            matches!(
-                self.rendered_patch_diff_loadable(),
-                Some(Loadable::Ready(_) | Loadable::Error(_))
-            ) || matches!(
-                self.rendered_file_diff_loadable(),
-                Some(Loadable::Ready(_) | Loadable::Error(_))
-            ),
-        );
-        if !loaded {
+        if !self.stream_file_loaded() {
             return StreamStep::Loading;
         }
         let entries = self.diff_nav_entries();

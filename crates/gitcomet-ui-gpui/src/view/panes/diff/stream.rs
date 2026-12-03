@@ -1,6 +1,7 @@
 //! The diff stream: every file of the selection's list stacked in one
 //! scroller, each file a section drawn by its own session-bound renderer.
 
+mod geometry;
 pub(in crate::view) mod targets;
 
 use super::hosted_binding::HostedLayout;
@@ -19,10 +20,11 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use targets::{StreamEntry, StreamList, stream_entries, stream_list};
 
-/// Rows a section is given until its diff has loaded.
-const UNLOADED_SECTION_ROWS: usize = 3;
-/// Sections kept loaded beyond the viewport on each side.
-const LOADED_MARGIN: usize = 1;
+/// Rows for a loaded file with nothing to draw: room for its notice.
+const EMPTY_FILE_ROWS: usize = 3;
+/// Sections kept loaded beyond the viewport on each side, so a file's real
+/// height is known before it scrolls into view.
+const LOADED_MARGIN: usize = 2;
 
 /// The stream a repository's selection is shown in: its scope, and the list
 /// within it that the sections follow.
@@ -37,6 +39,9 @@ struct StreamKey {
 struct StreamSection {
     entry: StreamEntry,
     view: DiffViewId,
+    /// The rows it last drew, kept after its renderer goes so the stream's
+    /// length does not change as files unload.
+    rows: Option<usize>,
     renderer: Option<Entity<DiffRenderer>>,
     _observer: Option<gpui::Subscription>,
 }
@@ -66,6 +71,9 @@ pub(crate) struct DiffStreamView {
     selection_held: bool,
     /// The viewed file last reported to the store.
     reported: Option<DiffTarget>,
+    /// The layout, content mode and wrap the sections' rows were counted
+    /// under; a change makes them estimates again.
+    measured_under: Option<(DiffViewMode, DiffContentMode, bool)>,
     /// The file last pressed or stepped in: where change steps start while
     /// it is on screen.
     active: Option<PathBuf>,
@@ -101,6 +109,7 @@ impl DiffStreamView {
             placed: px(0.0),
             selection_held: false,
             reported: None,
+            measured_under: None,
             active: None,
             focus_step: None,
             landing: None,
@@ -296,6 +305,7 @@ impl DiffStreamView {
                 None => StreamSection {
                     entry,
                     view: DiffViewId::next(),
+                    rows: None,
                     renderer: None,
                     _observer: None,
                 },
@@ -731,23 +741,73 @@ impl DiffStreamView {
         }
     }
 
-    /// Each section's height: its header and its rows, or a few rows while
-    /// it loads.
-    fn section_heights(
-        &self,
-        pitch: Pixels,
-        header: Pixels,
-        cx: &mut Context<Self>,
-    ) -> Vec<Pixels> {
+    /// Records the rows each live section draws, and forgets every count
+    /// taken under another layout, content mode or wrap.
+    fn measure_sections(&mut self, cx: &mut Context<Self>) {
+        let preferences = self.environment.preferences.read(cx).diff;
+        let display = (
+            preferences.view_mode,
+            preferences.content_mode,
+            preferences.word_wrap,
+        );
+        if self.measured_under != Some(display) {
+            self.measured_under = Some(display);
+            for section in &mut self.sections {
+                section.rows = None;
+            }
+        }
+        for section in &mut self.sections {
+            let Some(renderer) = &section.renderer else {
+                continue;
+            };
+            let (loaded, rows) = renderer.update(cx, |pane, _| {
+                (pane.stream_file_loaded(), pane.diff_list_len())
+            });
+            if rows > 0 {
+                section.rows = Some(rows);
+            } else if loaded && section.rows.is_none() {
+                section.rows = Some(EMPTY_FILE_ROWS);
+            }
+        }
+    }
+
+    /// Each section's height: its heading and the rows it drew last, or is
+    /// expected to draw.
+    fn section_heights(&self, pitch: Pixels, header: Pixels, cx: &App) -> Vec<Pixels> {
+        let preferences = self.environment.preferences.read(cx).diff;
+        let stats = self.key.as_ref().and_then(|key| {
+            let StreamScope::Worktree { area } = &key.scope else {
+                return None;
+            };
+            self.selected_repo()?.line_stats_for_area(*area)
+        });
+        let changed = |section: &StreamSection| {
+            let stats = stats?.get(&section.entry.key)?;
+            Some((stats.additions? + stats.deletions?) as usize)
+        };
+        // What a Full diff draws beyond its changes, from the files seen.
+        let (measured, unchanged) = self
+            .sections
+            .iter()
+            .filter_map(|section| Some(section.rows?.saturating_sub(changed(section)?)))
+            .fold((0usize, 0usize), |(count, sum), rows| {
+                (count + 1, sum + rows)
+            });
+        let unchanged_rows = unchanged
+            .checked_div(measured)
+            .unwrap_or(geometry::DEFAULT_UNCHANGED_ROWS);
+        let split = preferences.view_mode == DiffViewMode::Split;
         self.sections
             .iter()
             .map(|section| {
-                let rows = section
-                    .renderer
-                    .as_ref()
-                    .map(|renderer| renderer.update(cx, |pane, _| pane.diff_list_len()))
-                    .filter(|rows| *rows > 0)
-                    .unwrap_or(UNLOADED_SECTION_ROWS);
+                let rows = section.rows.unwrap_or_else(|| {
+                    geometry::estimated_rows(
+                        stats.and_then(|stats| stats.get(&section.entry.key)),
+                        preferences.content_mode,
+                        split,
+                        unchanged_rows,
+                    )
+                });
                 header + pitch * rows as f32
             })
             .collect()
@@ -897,6 +957,7 @@ impl Render for DiffStreamView {
             self.theme.editor_row_height(scale.percent()),
             window.scale_factor(),
         );
+        self.measure_sections(cx);
         let heights = self.section_heights(pitch, header, cx);
         let mut tops = Vec::with_capacity(heights.len() + 1);
         let mut top = px(0.0);

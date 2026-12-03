@@ -425,8 +425,9 @@ fn file_and_change_keys_move_the_stream(cx: &mut gpui::TestAppContext) {
         wait_until(cx, why, |cx| {
             // The fixture's view takes the store's state when asked.
             sync_store_snapshot(cx, &view);
-            selected_path(cx, &view).as_ref() == Some(&path)
-                && stream_scroll(cx, &view).0 == tops[ix]
+            // Heights settle as files load, so the tops are read afresh.
+            let (top, tops) = stream_scroll(cx, &view);
+            selected_path(cx, &view).as_ref() == Some(&path) && top == tops[ix]
         });
     };
 
@@ -583,7 +584,7 @@ fn space_in_a_focused_file_stages_without_closing_or_retargeting_the_stream(
             targets
         })
     };
-    let before = session_targets(cx);
+    assert!(!session_targets(cx).is_empty(), "the stream has sessions");
 
     // Keyboard focus inside the second file, then Space.
     let inside_second = gpui::point(
@@ -603,10 +604,15 @@ fn space_in_a_focused_file_stages_without_closing_or_retargeting_the_stream(
         state.repos[0].diff_state.stream_scope.is_some(),
         "staging does not end the stream"
     );
-    assert_eq!(
-        session_targets(cx),
-        before,
-        "no file of the stream turns into its neighbour"
+    // How many sessions are open follows the heights; what each one shows
+    // must not: the pressed file keeps its session, and no two show one file.
+    let mut targets = session_targets(cx);
+    let open = targets.len();
+    targets.dedup();
+    let pressed = DiffTarget::working_tree("file_01.rs".into(), DiffArea::Unstaged);
+    assert!(
+        open > 0 && targets.len() == open && targets.contains(&pressed),
+        "no file of the stream turns into its neighbour: {targets:?}"
     );
     assert!(
         cx.debug_bounds("diff_stream").is_some() && cx.debug_bounds("diff_bottom_bar").is_some(),
@@ -662,4 +668,38 @@ fn the_file_that_takes_a_staged_files_place_becomes_the_viewed_one(cx: &mut gpui
         selected_path(cx, &view).as_deref() == Some(Path::new("file_02.rs"))
     });
     assert_eq!(stream_scroll(cx, &view).0, gpui::px(0.0), "the place holds");
+}
+
+#[gpui::test]
+fn a_file_keeps_its_height_after_it_unloads(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    // The first files load (to nothing, in this fixture) and are measured.
+    wait_until(cx, "the first file is measured", |cx| {
+        sync_store_snapshot(cx, &view);
+        let (_, tops) = stream_scroll(cx, &view);
+        tops[1] - tops[0] < tops[39] - tops[38]
+    });
+    let (_, loaded) = stream_scroll(cx, &view);
+
+    // Far enough that the first files leave the loaded window.
+    scroll_stream_to(cx, &view, loaded[30]);
+    let live = cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+        stream.loaded_sections()
+    });
+    assert!(
+        live.iter().all(|(ix, _)| *ix > 5),
+        "the first files unloaded: {live:?}"
+    );
+    let (_, after) = stream_scroll(cx, &view);
+    assert_eq!(
+        after[..4],
+        loaded[..4],
+        "an unloaded file stays as tall as it was drawn"
+    );
 }
