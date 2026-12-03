@@ -979,3 +979,21 @@ async fn the_place_is_a_line_at_a_fractional_zoom(cx: &mut gpui::TestAppContext)
 
     assert_eq!(harness.editor_scroll_y(cx), harness.row_height(cx) * 250.0);
 }
+
+/// A place waiting for a diff that never got its rows is the diff's: the
+/// preview of the same file, shown next, hands over its own.
+#[gpui::test]
+async fn a_place_waiting_for_the_diff_is_not_taken_from_the_preview(cx: &mut gpui::TestAppContext) {
+    let (harness, cx) = Harness::open(cx, "edit_keeps_scroll_stuck_diff", 9725);
+    let row = harness.row_height(cx);
+    harness.show(cx, true);
+    harness.scroll_editor_to(cx, 180, px(0.0));
+    // The diff is still loading: its rows never arrive.
+    harness.show_diff(cx, "main.rs");
+    harness.show(cx, false);
+    harness.scroll_preview_to(cx, 300, px(0.0));
+
+    harness.show(cx, true);
+
+    assert_eq!(harness.editor_scroll_y(cx), row * 300.0);
+}

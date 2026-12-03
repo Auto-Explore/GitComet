@@ -47,6 +47,14 @@ pub(in crate::view) enum PendingFileView {
     DiffRows(FileViewAnchor),
 }
 
+impl PendingFileView {
+    fn anchor(self) -> FileViewAnchor {
+        match self {
+            Self::Editor(anchor) | Self::Preview(anchor) | Self::DiffRows(anchor) => anchor,
+        }
+    }
+}
+
 impl DiffRenderer {
     /// The repo and repo-relative path of the file the pane shows whole.
     fn file_view_identity(&self) -> Option<(RepoId, std::path::PathBuf)> {
@@ -162,7 +170,9 @@ impl DiffRenderer {
             let (_, new) = self.hosted_line_numbers(row);
             new.map(|line| (row, line.saturating_sub(1) as usize))
         })?;
-        let past = if row == top {
+        // Only pixels into the line's own rows count: not into a hunk header,
+        // a removed row or a hosted view above it.
+        let past = if row == top && self.diff_list_index(top) == list_ix {
             let source = self.diff_source_visible_ix_for_visible_ix(top)?;
             let first_visual = self.diff_visual_ix_for_source_visible_ix(source);
             y - pitch * list_ix as f32 + pitch * top.saturating_sub(first_visual) as f32
@@ -215,10 +225,8 @@ impl DiffRenderer {
                 Some(PendingFileView::Editor(anchor)) if was_editing => {
                     self.file_editor_leaving_view_anchor.or(Some(anchor))
                 }
-                Some(PendingFileView::Preview(anchor) | PendingFileView::DiffRows(anchor))
-                    if !was_editing =>
-                {
-                    Some(anchor)
+                Some(pending) if !was_editing && self.shows_surface_of(pending) => {
+                    Some(pending.anchor())
                 }
                 _ if was_editing => self
                     .file_editor_leaving_view_anchor
@@ -238,6 +246,14 @@ impl DiffRenderer {
         let editing = self.is_file_editor_active();
         let same_file = leaving.file.is_some() && leaving.file == self.file_view_identity();
         if same_file && editing == leaving.was_editing {
+            // The same file moved between its preview and its diff: a place
+            // still waiting for the one left is not the other's.
+            if self
+                .pending_file_view
+                .is_some_and(|pending| !self.shows_surface_of(pending))
+            {
+                self.pending_file_view = None;
+            }
             return;
         }
         self.worktree_preview_applied_view_anchor = None;
@@ -253,6 +269,19 @@ impl DiffRenderer {
                 None
             }
         });
+    }
+
+    /// Whether the surface `pending` waits for is the one the pane shows.
+    fn shows_surface_of(&self, pending: PendingFileView) -> bool {
+        match pending {
+            PendingFileView::Editor(_) => self.is_file_editor_active(),
+            PendingFileView::Preview(_) => {
+                !self.is_file_editor_active() && self.preview_shows_source_text()
+            }
+            PendingFileView::DiffRows(_) => {
+                !self.is_file_editor_active() && self.diff_body_lists_text_rows()
+            }
+        }
     }
 
     /// Whether a place is waiting for the editor to show its text.
@@ -294,7 +323,7 @@ impl DiffRenderer {
         };
         self.file_editor_input.update(cx, |input, cx| {
             // Typing right after Edit must not move the text either.
-            input.scroll_line_to_top_with_caret(anchor.line, anchor.past, Some(x), cx);
+            input.scroll_line_to_top(anchor.line, anchor.past, x, cx);
         });
     }
 
@@ -310,6 +339,10 @@ impl DiffRenderer {
         let Some(PendingFileView::Preview(anchor)) = self.pending_file_view else {
             return;
         };
+        if matches!(self.worktree_preview, Loadable::Error(_)) {
+            self.pending_file_view = None;
+            return;
+        }
         if !matches!(self.worktree_preview, Loadable::Ready(_))
             || !self.preview_shows_source_text()
             || (self.diff_word_wrap && !self.diff_wrap_projection_active())
@@ -417,7 +450,17 @@ impl DiffRenderer {
         let Some(PendingFileView::DiffRows(anchor)) = self.pending_file_view else {
             return;
         };
-        if self.is_file_editor_active() || !self.diff_rows_ready() {
+        if self.is_file_editor_active() {
+            return;
+        }
+        if !self.diff_rows_ready() {
+            // A diff that came back with an error or no rows has no place to
+            // take: rows that appear later are another diff's.
+            if self.file_diff_cache_error.is_some()
+                || (self.lists_file_diff_rows() && self.diff_visible_len() == 0)
+            {
+                self.pending_file_view = None;
+            }
             return;
         }
         self.pending_file_view = None;
