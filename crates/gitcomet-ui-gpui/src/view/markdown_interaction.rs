@@ -370,9 +370,9 @@ impl MarkdownInteraction {
                 if !this.diff_text_selecting {
                     return;
                 }
-                let before = this.diff_text_head;
+                let before = (this.diff_text_anchor, this.diff_text_head);
                 this.update_diff_text_selection_from_mouse(position);
-                if before != this.diff_text_head {
+                if before != (this.diff_text_anchor, this.diff_text_head) {
                     cx.notify();
                 }
             }),
@@ -394,7 +394,7 @@ impl MarkdownInteraction {
             }),
             Self::Hosted(view) => view.update(cx, |this, cx| {
                 if this.selecting {
-                    this.selecting = false;
+                    this.end_selection();
                     cx.notify();
                 }
             }),
