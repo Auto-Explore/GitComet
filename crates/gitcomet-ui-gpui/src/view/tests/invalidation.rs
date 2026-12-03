@@ -865,6 +865,7 @@ fn split_divider_drags_leave_other_cached_views_alone(cx: &mut gpui::TestAppCont
                 root.sidebar_pane.read(app).render_count,
                 root.details_pane.read(app).render_count,
                 root.main_pane.read(app).history_split_height(),
+                root.ui_settings_persist_requests_for_test,
             )
         })
     };
@@ -873,6 +874,12 @@ fn split_divider_drags_leave_other_cached_views_alone(cx: &mut gpui::TestAppCont
     assert!(
         after.3 > before.3,
         "the drag must grow the history band: {before:?} -> {after:?}"
+    );
+    assert_eq!(after.4, before.4, "moves alone save nothing");
+    let released = probe(cx);
+    assert!(
+        released.4 > after.4,
+        "the drag's release saves the new height"
     );
     assert_eq!(
         (after.0, after.1, after.2),

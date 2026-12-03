@@ -229,6 +229,22 @@ file there, following a rename, or else the first file row the Commit details
 list draws. When the diff shows a commit other than the selected one, its header
 shows that commit's short SHA; click it to select that commit.
 
+### History above the diff
+
+The panel button in the diff header, beside the settings cog, keeps History
+above an open diff. The command palette's "Toggle History Above Diffs" does the
+same; it has no default shortcut. The split is off by default. Each workspace
+remembers whether it is on and where its divider sits; drag the divider to
+resize. Closing the diff gives History the whole pane again.
+
+In the split:
+
+- `F6` stops at History and then at the diff; `Shift-F6` walks back.
+- `Cmd-F` / `Ctrl-F` and `F2`/`F3` search whichever of the two holds focus.
+- `Escape` from a file list, Reveal, and the uncommitted-changes row select in
+  History and leave the diff open.
+- Keys pressed in History, such as `S` and `U`, never act on the diff.
+
 ## Picker shortcuts
 
 These shortcuts apply while a picker's search input has focus.

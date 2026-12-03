@@ -8,7 +8,8 @@ const DIVIDER_HEIGHT_PX: f32 = 6.0;
 
 #[derive(Default)]
 pub(super) struct HistoryDiffSplit {
-    history_height: Option<Pixels>,
+    /// Design units, so the band keeps its size across zoom changes.
+    history_height: Option<f32>,
     resize: Option<SplitResize>,
     measured: Pixels,
 }
@@ -22,9 +23,12 @@ struct SplitResize {
 struct HistoryDiffSplitDrag;
 
 impl HistoryDiffSplit {
-    #[cfg(test)]
-    pub(super) fn history_height(&self) -> Option<Pixels> {
+    pub(super) fn history_height(&self) -> Option<f32> {
         self.history_height
+    }
+
+    pub(super) fn set_history_height(&mut self, height: Option<f32>) {
+        self.history_height = height;
     }
 
     fn shown_history_height(&self, scale: crate::ui_scale::UiScale) -> Option<Pixels> {
@@ -32,7 +36,7 @@ impl HistoryDiffSplit {
         (self.measured > px(0.0)).then(|| {
             clamp_vertical_split_height(
                 self.history_height
-                    .unwrap_or(available * DEFAULT_HISTORY_SHARE),
+                    .map_or(available * DEFAULT_HISTORY_SHARE, |height| scale.px(height)),
                 available,
                 scale.px(HISTORY_MIN_HEIGHT_PX),
                 scale.px(DIFF_MIN_HEIGHT_PX),
@@ -53,12 +57,12 @@ impl HistoryDiffSplit {
         let Some(resize) = self.resize else {
             return false;
         };
-        let next = clamp_vertical_split_height(
+        let next = scale.design_units_from_pixels(clamp_vertical_split_height(
             resize.start_height + (y - resize.start_y),
             self.measured - px(DIVIDER_HEIGHT_PX),
             scale.px(HISTORY_MIN_HEIGHT_PX),
             scale.px(DIFF_MIN_HEIGHT_PX),
-        );
+        ));
         let changed = self.history_height != Some(next);
         self.history_height = Some(next);
         changed
@@ -120,6 +124,15 @@ impl MainPaneView {
             .into_any_element()
     }
 
+    fn end_split_resize(&mut self, cx: &mut gpui::Context<Self>) {
+        if self.split.end_resize() {
+            cx.notify();
+            let _ = self
+                .root_view
+                .update(cx, |root, cx| root.schedule_ui_settings_persist(cx));
+        }
+    }
+
     fn split_divider(
         &mut self,
         theme: AppTheme,
@@ -162,19 +175,11 @@ impl MainPaneView {
             ))
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _e, _window, cx| {
-                    if this.split.end_resize() {
-                        cx.notify();
-                    }
-                }),
+                cx.listener(|this, _e, _window, cx| this.end_split_resize(cx)),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _e, _window, cx| {
-                    if this.split.end_resize() {
-                        cx.notify();
-                    }
-                }),
+                cx.listener(|this, _e, _window, cx| this.end_split_resize(cx)),
             )
             .into_any_element()
     }
@@ -186,7 +191,7 @@ mod tests {
 
     fn split(measured: f32, history_height: Option<f32>) -> HistoryDiffSplit {
         HistoryDiffSplit {
-            history_height: history_height.map(px),
+            history_height,
             resize: None,
             measured: px(measured),
         }
@@ -194,6 +199,20 @@ mod tests {
 
     fn scale() -> crate::ui_scale::UiScale {
         crate::ui_scale::UiScale::from_percent(100)
+    }
+
+    #[test]
+    fn a_zoom_change_scales_the_band_and_keeps_its_stored_height() {
+        let doubled = crate::ui_scale::UiScale::from_percent(200);
+        let mut split = split(1206.0, Some(240.0));
+        assert_eq!(split.shown_history_height(doubled), Some(px(480.0)));
+        split.begin_resize(px(500.0), doubled);
+        assert!(split.drag_to(px(600.0), doubled));
+        assert_eq!(
+            split.history_height(),
+            Some(290.0),
+            "a 100px drag at 200% moves 50 design units"
+        );
     }
 
     #[test]
