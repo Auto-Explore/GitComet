@@ -351,7 +351,7 @@ impl DiffRenderer {
                 }
             }
             self.apply_diff_wrap_pending_scroll();
-            self.apply_worktree_preview_view_anchor();
+            self.apply_pending_view_anchors();
             return;
         }
 
@@ -382,7 +382,7 @@ impl DiffRenderer {
         };
         if self.diff_wrap_visible_cache_key == Some(key) {
             self.apply_diff_wrap_pending_scroll();
-            self.apply_worktree_preview_view_anchor();
+            self.apply_pending_view_anchors();
             return;
         }
 
@@ -412,7 +412,7 @@ impl DiffRenderer {
             self.diff_search_recompute_matches_for_current_view_preserving_current();
         }
         self.apply_diff_wrap_pending_scroll();
-        self.apply_worktree_preview_view_anchor();
+        self.apply_pending_view_anchors();
     }
 
     /// Font the wrapped diff rows are painted in — the same family the rows
