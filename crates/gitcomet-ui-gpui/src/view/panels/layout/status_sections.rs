@@ -22,24 +22,6 @@ pub(super) fn min_change_tracking_stack_height(
     }
 }
 
-pub(super) fn clamp_vertical_split_height(
-    requested_top: Pixels,
-    total_height: Pixels,
-    min_top: Pixels,
-    min_bottom: Pixels,
-) -> Pixels {
-    if total_height <= px(0.0) {
-        return px(0.0);
-    }
-
-    let min_total = min_top + min_bottom;
-    if total_height <= min_total {
-        return (total_height - min_bottom).max(px(0.0));
-    }
-
-    requested_top.max(min_top).min(total_height - min_bottom)
-}
-
 pub(super) fn resolved_vertical_split_height(
     requested_top: Option<Pixels>,
     total_height: Pixels,

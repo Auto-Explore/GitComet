@@ -62,6 +62,19 @@ pub(super) fn uniform_list_base_handle(handle: &UniformListScrollHandle) -> Scro
 }
 
 impl DiffRenderer {
+    pub(in crate::view) fn unselected_shown_commit<'a>(
+        repo: &RepoState,
+        target: Option<&'a DiffTarget>,
+    ) -> Option<&'a gitcomet_core::domain::CommitId> {
+        let Some(DiffTarget::Commit { commit_id, .. }) = target else {
+            return None;
+        };
+        let history = &repo.history_state;
+        (history.selected_commit.as_ref() != Some(commit_id)
+            && history.pending_diff_follow.is_none())
+        .then_some(commit_id)
+    }
+
     /// The diff bound to this pane, within the original repository snapshot.
     pub(in crate::view) fn bound_diff_state<'a>(
         &'a self,
@@ -115,6 +128,9 @@ impl DiffRenderer {
             // Entering or leaving the editor swaps the whole content body and
             // the toolbar; without this the pane would not re-render for it.
             diff.edit_mode.hash(&mut hasher);
+            Self::unselected_shown_commit(repo, diff.diff_target.as_ref())
+                .is_some()
+                .hash(&mut hasher);
             repo.conflict_state.conflict_rev.hash(&mut hasher);
             // The large-file card's buttons and "Where is it?" list.
             repo.annex_whereis_rev.hash(&mut hasher);
@@ -375,15 +391,21 @@ impl DiffRenderer {
 }
 
 impl DiffRenderer {
-    pub(in crate::view) fn sync_layout_snapshot(&mut self, cx: &mut gpui::Context<Self>) {
+    /// The main window's side panes as they are now: widths, then whether
+    /// each is collapsed. A hosted pane has none.
+    pub(super) fn side_pane_layout(&self, cx: &App) -> Option<(Pixels, Pixels, bool, bool)> {
         if self.hosted_decor.is_some() {
-            return;
+            return None;
         }
-        let Some((sidebar, details, sidebar_collapsed, details_collapsed)) = self
-            .commands
+        self.commands
             .navigation
             .as_ref()
             .and_then(|nav| nav.layout(cx))
+    }
+
+    pub(in crate::view) fn sync_layout_snapshot(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some((sidebar, details, sidebar_collapsed, details_collapsed)) =
+            self.side_pane_layout(cx)
         else {
             return;
         };
@@ -929,6 +951,44 @@ impl DiffRenderer {
             self.diff_search_recompute_matches_preserving_current();
         }
         cx.notify();
+    }
+
+    /// The chosen placement, whether or not a diff is open.
+    pub(in crate::view) fn placement(&self) -> DiffPlacement {
+        self.placement
+    }
+
+    /// The placement in effect: full screen unless a diff is open in the
+    /// normal view.
+    pub(in crate::view) fn effective_placement(&self) -> DiffPlacement {
+        if self.view_mode == GitCometViewMode::Normal && self.rendered_diff_target().is_some() {
+            self.placement
+        } else {
+            DiffPlacement::FullScreen
+        }
+    }
+
+    /// A diff key pressed elsewhere in the main window. In a window of its
+    /// own the diff takes its keys there.
+    pub(crate) fn handle_diff_shortcut_from_outside(
+        &mut self,
+        keystroke: &gpui::Keystroke,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        self.effective_placement() != DiffPlacement::ExternalWindow
+            && self.handle_diff_shortcut(keystroke, window, cx)
+    }
+
+    pub(in crate::view) fn set_placement(
+        &mut self,
+        placement: DiffPlacement,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.placement != placement {
+            self.placement = placement;
+            cx.notify();
+        }
     }
 
     pub(in crate::view) fn set_annotate_enabled(

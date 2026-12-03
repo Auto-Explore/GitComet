@@ -421,7 +421,8 @@ pub(super) fn global_nav(
     match snapshot.selected_commit {
         Some(_) if keeps_comparison => {}
         Some(commit_id) => {
-            let sel_effects = super::effects::select_commit(state, repo_id, commit_id.clone());
+            let sel_effects =
+                super::effects::select_commit(inputs, state, repo_id, commit_id.clone());
             // `select_commit` no-ops when this commit is already selected, but a
             // prior nav step or a cancelled load may have left its details
             // unloaded. Reload unless the details already shown are for this
@@ -456,6 +457,12 @@ pub(super) fn global_nav(
                 repo_state.set_commit_details(Loadable::NotLoaded);
             }
         }
+    }
+
+    // The snapshot's diff is restored below, so the restored selection
+    // follows nothing.
+    if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
+        super::diff_follow::cancel(repo_state);
     }
 
     // Restore (or clear) a linked-worktree row selection. It is mutually

@@ -1133,6 +1133,45 @@ impl DiffRenderer {
         });
     }
 
+    /// Opens the menu that places the diff; its icon shows the placement.
+    fn diff_placement_button(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<impl IntoElement> {
+        if self.store.binding.is_some() || self.view_mode != GitCometViewMode::Normal {
+            return None;
+        }
+        let placement = self.placement;
+        let scale = crate::ui_scale::UiScale::current(cx);
+        let invoker: SharedString = "diff_placement".into();
+        let menu_open = self.active_context_menu_invoker.as_ref() == Some(&invoker);
+        Some(
+            components::Button::new("diff_placement", "")
+                .start_slot(
+                    svg_icon(
+                        placement.icon(),
+                        theme.colors.foreground.secondary,
+                        scale.px(14.0),
+                    )
+                    .debug_selector(move || format!("diff_placement_{}", placement.key())),
+                )
+                .style(components::ButtonStyle::Transparent)
+                .open(menu_open)
+                .selected_bg(theme.colors.interaction.pressed_background)
+                .on_click(theme, cx, move |this, e, window, cx| {
+                    this.open_popover_at(
+                        PopoverKind::DiffPlacementMenu.invoked_by(invoker.clone()),
+                        e.position(),
+                        window,
+                        cx,
+                    );
+                })
+                .debug_selector(|| "diff_placement".to_string())
+                .gitcomet_tooltip(theme, format!("Diff panel: {}", placement.label()).into()),
+        )
+    }
+
     /// The "Blame" toggle button, shared by the diff toolbar and the file
     /// content view so annotations can be toggled in either.
     fn diff_annotate_toggle_button(
@@ -2052,6 +2091,7 @@ impl DiffRenderer {
                         "Diff actions",
                     )
                 };
+            controls = controls.children(self.diff_placement_button(theme, cx));
             let diff_action_invoker: SharedString = cog_id.into();
             let diff_action_active = self
                 .active_context_menu_invoker

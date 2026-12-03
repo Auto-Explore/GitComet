@@ -648,6 +648,8 @@ impl GitCometView {
         let restored_sidebar_width = ui_preferences.window.sidebar_width;
         let restored_details_width = ui_preferences.window.details_width;
         let restored_sidebar_collapsed = ui_preferences.window.sidebar_collapsed;
+        let restored_diff_placement = ui_preferences.window.diff_placement;
+        let restored_history_split_height = ui_preferences.window.history_split_height;
         let _ = crate::theme::ensure_user_themes_dir_exists();
         let theme_mode = ui_preferences.appearance.theme_mode.clone();
         let workspace_theme_mode = workspace_theme_key.as_deref().and_then(ThemeMode::from_key);
@@ -1146,6 +1148,13 @@ impl GitCometView {
             ui_scale::design_units_from_stored(restored_details_width)
                 .unwrap_or(420.0)
                 .max(DETAILS_MIN_PX);
+        main_pane.update(cx, |pane, cx| {
+            pane.restore_diff_placement(
+                restored_diff_placement,
+                ui_scale::design_units_from_stored(restored_history_split_height),
+                cx,
+            )
+        });
         let initial_sidebar_width = scale.px(initial_sidebar_width_design);
         let initial_details_width = scale.px(initial_details_width_design);
         // Reopen collapsed if the user quit while collapsed: the render width must
@@ -2446,6 +2455,27 @@ impl GitCometView {
             .diff_pane_for_keys(scope, window, cx)
     }
 
+    pub(in crate::view) fn set_diff_placement(
+        &mut self,
+        placement: DiffPlacement,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.main_pane
+            .update(cx, |pane, cx| pane.set_diff_placement(placement, cx));
+        self.schedule_ui_settings_persist(cx);
+    }
+
+    pub(in crate::view) fn select_adjacent_commit(
+        &mut self,
+        direction: i8,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let history = self.main_pane.read(cx).history_view.clone();
+        history.update(cx, |history, cx| {
+            history.history_select_neighbor_commit(direction, cx);
+        });
+    }
+
     /// Cmd/Ctrl+F outside the side panes opens the search of the diff the
     /// diff keys act on ([`Self::diff_shortcut_target`]): History's find or
     /// diff search, or the hosted diff pane in the extension view or overlay
@@ -2527,9 +2557,10 @@ impl GitCometView {
                     return;
                 };
                 let (handled, in_diff, drawn_by) = if target.entity_id() == primary {
-                    let in_diff = !main.read(cx).history_is_active_surface(cx);
-                    let handled =
-                        main.update(cx, |main, cx| main.navigate_search_match(forward, cx));
+                    let in_diff = !main.read(cx).history_takes_search(window, cx);
+                    let handled = main.update(cx, |main, cx| {
+                        main.navigate_search_match(forward, window, cx)
+                    });
                     (handled, in_diff, main.entity_id())
                 } else {
                     let handled = target.update(cx, |pane, cx| {

@@ -579,7 +579,15 @@ fn decide_pending_history_reveal(
     decision
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum HistoryStep {
+    AnyRow,
+    CommitRow,
+}
+
 pub(in super::super) struct HistoryView {
+    #[cfg(any(test, feature = "benchmarks"))]
+    pub(in crate::view) render_count: usize,
     pub(in super::super) store: crate::view::pane_store::PaneStore,
     state: Arc<AppState>,
     active_repo_index: ActiveRepoIndex,
@@ -592,6 +600,8 @@ pub(in super::super) struct HistoryView {
     pub(in super::super) history_highlight_commit_chain: bool,
     _ui_model_subscription: gpui::Subscription,
     root_view: WeakEntity<GitCometView>,
+    /// Read for whether the diff sits below History in the split.
+    diff_renderer: WeakEntity<DiffRenderer>,
     tooltip_host: WeakEntity<TooltipHost>,
     /// Which row sub-area the pointer is over, so the shared tooltip is only
     /// rewritten when the hover actually moves rather than on every pixel.
@@ -985,6 +995,7 @@ impl HistoryView {
         history_show_tags: bool,
         history_auto_fetch_tags_on_repo_activation: bool,
         root_view: WeakEntity<GitCometView>,
+        diff_renderer: WeakEntity<DiffRenderer>,
         tooltip_host: WeakEntity<TooltipHost>,
         last_window_size: Size<Pixels>,
         _window: &mut Window,
@@ -1008,6 +1019,8 @@ impl HistoryView {
             .filter(|registry| !registry.history_annotators().is_empty())
             .map(|registry| annotations::HistoryAnnotations::new(registry.history_annotators()));
         Self {
+            #[cfg(any(test, feature = "benchmarks"))]
+            render_count: 0,
             history_annotations,
             store: store.into(),
             state,
@@ -1021,6 +1034,7 @@ impl HistoryView {
             history_highlight_commit_chain,
             _ui_model_subscription: subscription,
             root_view,
+            diff_renderer,
             tooltip_host,
             row_hover: None,
             row_hover_scroll_position: 0.0,
@@ -1374,7 +1388,11 @@ impl HistoryView {
             && self
                 .active_repo()
                 .is_some_and(|repo| repo.file_browser.active && repo.diff_state.content_preview);
-        if !keep_file_view {
+        let shown_beside_diff = self
+            .diff_renderer
+            .upgrade()
+            .is_some_and(|diff| diff.read(cx).effective_placement() != DiffPlacement::FullScreen);
+        if !keep_file_view && !shown_beside_diff {
             self.store.dispatch(Msg::ClearDiffSelection { repo_id });
         }
         self.dismiss_history_refs_hover(cx);

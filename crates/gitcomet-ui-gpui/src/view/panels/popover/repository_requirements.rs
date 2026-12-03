@@ -146,6 +146,7 @@ impl PopoverKind {
             | Self::HistoryBranchFilter { .. }
             | Self::HistoryAuthorFilter { .. }
             | Self::DiffContentModeSettings
+            | Self::DiffPlacementMenu
             | Self::TextFormatMenu { .. }
             | Self::ChangeTrackingSettings
             | Self::UiScalePicker
@@ -360,6 +361,7 @@ impl PopoverHost {
             | ContextMenuAction::SetCommitFileSort { .. }
             | ContextMenuAction::SetFileListLayout { .. }
             | ContextMenuAction::SetDiffContentMode { .. }
+            | ContextMenuAction::SetDiffPlacement { .. }
             | ContextMenuAction::SetDiffWhitespaceMode { .. }
             | ContextMenuAction::SetDiffEngineOverride { .. }
             | ContextMenuAction::SetDiffRevealWhitespaceChars { .. }

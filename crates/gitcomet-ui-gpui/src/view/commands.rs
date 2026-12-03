@@ -67,6 +67,9 @@ commands! {
     OpenExternalTerminal => "open-external-terminal",
     ToggleSidebar => "toggle-sidebar",
     ToggleDetails => "toggle-details",
+    DiffPanelFullScreen => "diff-panel-full-screen",
+    DiffPanelSplitAbove => "diff-panel-split-above",
+    DiffPanelSplitBelow => "diff-panel-split-below",
     ToggleDiffView => "toggle-diff-view",
     ToggleDiffWordWrap => "toggle-diff-word-wrap",
     ToggleLineNumbers => "toggle-line-numbers",
@@ -76,6 +79,8 @@ commands! {
     NextRepoTab => "next-repo-tab",
     LocateFileInExplorer => "locate-file-in-explorer",
     RevealCommit => "reveal-commit",
+    PreviousCommit => "previous-commit",
+    NextCommit => "next-commit",
     OpenActiveViewSearch => "open-active-view-search",
     Back => "back",
     Forward => "forward",
@@ -169,6 +174,9 @@ impl Command {
             | Self::OpenExternalTerminal
             | Self::ToggleSidebar
             | Self::ToggleDetails
+            | Self::DiffPanelFullScreen
+            | Self::DiffPanelSplitAbove
+            | Self::DiffPanelSplitBelow
             | Self::ToggleDiffView
             | Self::ToggleDiffWordWrap
             | Self::ToggleLineNumbers
@@ -178,6 +186,8 @@ impl Command {
             | Self::NextRepoTab
             | Self::LocateFileInExplorer
             | Self::RevealCommit
+            | Self::PreviousCommit
+            | Self::NextCommit
             | Self::OpenActiveViewSearch
             | Self::Back
             | Self::Forward

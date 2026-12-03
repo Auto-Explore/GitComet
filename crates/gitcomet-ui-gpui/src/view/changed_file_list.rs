@@ -220,21 +220,10 @@ impl DetailsPaneView {
                                             div()
                                                 .relative()
                                                 .child(element)
-                                                .child(
-                                                    div()
-                                                        .debug_selector(|| {
-                                                            "review_file_focus".to_owned()
-                                                        })
-                                                        .absolute()
-                                                        .inset_0()
-                                                        .border_1()
-                                                        .border_color(
-                                                            AppTheme::current(cx)
-                                                                .colors
-                                                                .interaction
-                                                                .focus_ring,
-                                                        ),
-                                                )
+                                                .child(crate::view::rows::row_focus_outline(
+                                                    "review_file_focus",
+                                                    AppTheme::current(cx),
+                                                ))
                                                 .into_any_element()
                                         } else {
                                             element

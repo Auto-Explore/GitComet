@@ -350,6 +350,9 @@ impl PopoverHost {
             PopoverKind::DiffContentModeSettings => {
                 self.context_menu_view(PopoverKind::DiffContentModeSettings, cx)
             }
+            PopoverKind::DiffPlacementMenu => {
+                self.context_menu_view(PopoverKind::DiffPlacementMenu, cx)
+            }
             PopoverKind::TextFormatMenu { section } => {
                 self.context_menu_view(PopoverKind::TextFormatMenu { section }, cx)
             }

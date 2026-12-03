@@ -209,6 +209,7 @@ the main canvas. An open diff preview stays open.
 | Next / previous pane | `F6`, `Shift-F6` | `F6`, `Shift-F6` | Visible panes only; terminal input and modal dialogs keep focus. |
 | Graph: focus changed files | `Enter` | `Enter` | Opens the details pane if hidden. |
 | Graph: show working-copy changes | `Escape` | `Escape` | Closes the active search first; otherwise replaces Commit details with Unstaged/Staged while keeping the graph selection. |
+| Previous / next commit | `Option-Shift-Up`, `Option-Shift-Down` | `Alt-Shift-Up`, `Alt-Shift-Down` | Also the ↑ and ↓ buttons in the Commit details header. Passes over uncommitted-changes rows; works while the diff hides the graph and keeps the diff open. |
 | File list: previous / next row | `Up`, `Down` | `Up`, `Down` | Previews files and keeps focus in the list. |
 | File list: previous / next page | `PageUp`, `PageDown` | `PageUp`, `PageDown` | Uses the visible list height. |
 | File list: first / last row | `Home`, `End` | `Home`, `End` | Stops at the ends. |
@@ -222,6 +223,34 @@ Review a commit with `Enter` → `Up`/`Down` → `Enter`, then use `Up`/`Down`
 through its changes and files. `Escape` returns one level at a time:
 diff → files → graph → working-copy details. Navigation preserves the last
 diff position when returning to the same file and waits for pending loads.
+
+An open commit diff follows the selection to another commit. It shows the same
+file there, following a rename, or else the first file row the Commit details
+list draws. When the diff shows a commit other than the selected one, its header
+shows that commit's short SHA; click it to select that commit.
+
+### Diff panel placement
+
+The panel button in the diff header, beside the settings cog, opens a menu that
+places an open diff:
+
+- **Full screen**: the diff replaces History. This is the default.
+- **Split above**: the diff sits above History.
+- **Split below**: the diff sits below History.
+
+The button's icon shows the current choice. The command palette's "Diff Panel:
+Full Screen", "Diff Panel: Split Above" and "Diff Panel: Split Below" do the
+same; they have no default shortcuts. Each workspace remembers its choice and
+where the split's divider sits; drag the divider to resize. Closing the diff
+gives History the whole pane again.
+
+In a split:
+
+- `F6` stops at the two panes from top to bottom; `Shift-F6` walks back.
+- `Cmd-F` / `Ctrl-F` and `F2`/`F3` search whichever of the two holds focus.
+- `Escape` from a file list, Reveal, and the uncommitted-changes row select in
+  History and leave the diff open.
+- Keys pressed in History, such as `S` and `U`, never act on the diff.
 
 ## Picker shortcuts
 

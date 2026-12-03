@@ -511,6 +511,8 @@ pub(in crate::view::panes::diff) struct RemoteMarkdownImageSummaryCache {
 }
 
 pub(crate) struct DiffRenderer {
+    #[cfg(any(test, feature = "benchmarks"))]
+    pub(in crate::view) render_count: usize,
     // Store, theme, and window wiring.
     pub(in crate::view) store: crate::view::pane_store::PaneStore,
     pub(in crate::view::panes::diff) input: DiffPaneInput,
@@ -558,6 +560,7 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) mergetool_view_three_way: bool,
     pub(in crate::view) diff_view: DiffViewMode,
     pub(in crate::view) annotate_enabled: bool,
+    pub(in crate::view) placement: DiffPlacement,
     /// Width (design px) of the annotate column; user-resizable, session-local.
     pub(in crate::view) annotate_column_width: f32,
     /// Active annotate-column resize drag, if any.
