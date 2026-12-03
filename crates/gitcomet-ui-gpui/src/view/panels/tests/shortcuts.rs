@@ -80,7 +80,7 @@ pub(super) fn apply_state(
     cx.run_until_parked();
 }
 
-fn sync_store_snapshot(
+pub(super) fn sync_store_snapshot(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
 ) {

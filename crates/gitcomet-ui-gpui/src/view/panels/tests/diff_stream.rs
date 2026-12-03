@@ -1,6 +1,6 @@
 //! The diff stream in the main pane.
 
-use super::shortcuts::{app_state_with_active_repo, apply_state, wait_until};
+use super::shortcuts::{app_state_with_active_repo, apply_state, sync_store_snapshot, wait_until};
 use super::*;
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatus, FileStatusKind, RepoStatus};
 use gitcomet_state::model::{DiffSelectionMode, Loadable, RepoId, StreamScope};
@@ -353,4 +353,71 @@ fn the_stream_holds_its_place_when_a_file_above_leaves(cx: &mut gpui::TestAppCon
         tops[4] + gpui::px(10.0),
         "the same line of file_05 is still at the top"
     );
+}
+
+fn press_key(cx: &mut gpui::VisualTestContext, keystroke: &str) {
+    cx.simulate_keystrokes(keystroke);
+    draw_and_drain_test_window(cx);
+}
+
+fn selected_path(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<super::super::GitCometView>,
+) -> Option<std::path::PathBuf> {
+    cx.update(|_, app| {
+        view.read(app).store.snapshot().repos[0]
+            .diff_state
+            .diff_target
+            .as_ref()
+            .and_then(|target| target.file_path())
+            .map(std::path::PathBuf::from)
+    })
+}
+
+#[gpui::test]
+fn file_and_change_keys_move_the_stream(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+    cx.update(|window, app| {
+        let handle = view
+            .read(app)
+            .diff_renderer
+            .read(app)
+            .diff_panel_focus_handle
+            .clone();
+        window.focus(&handle, app);
+    });
+    let (_, tops) = stream_scroll(cx, &view);
+    // The key's file is selected, and the stream has scrolled to it.
+    let wait_for = |cx: &mut gpui::VisualTestContext, ix: usize, why: &'static str| {
+        let path = std::path::PathBuf::from(&paths[ix]);
+        wait_until(cx, why, |cx| {
+            // The fixture's view takes the store's state when asked.
+            sync_store_snapshot(cx, &view);
+            selected_path(cx, &view).as_ref() == Some(&path)
+                && stream_scroll(cx, &view).0 == tops[ix]
+        });
+    };
+
+    press_key(cx, "f4");
+    wait_for(cx, 1, "F4 selects the next file and scrolls to it");
+    press_key(cx, "f7");
+    wait_for(
+        cx,
+        2,
+        "F7 past a file's last change crosses into the next file",
+    );
+    press_key(cx, "shift-f7");
+    wait_for(cx, 1, "Shift-F7 crosses into the previous file");
+    press_key(cx, "f1");
+    wait_for(cx, 0, "F1 selects the previous file and scrolls to it");
+
+    // PageDown pages the stream, not a single file.
+    press_key(cx, "pagedown");
+    assert!(stream_scroll(cx, &view).0 > tops[0]);
 }

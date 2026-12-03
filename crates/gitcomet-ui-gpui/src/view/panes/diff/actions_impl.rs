@@ -369,6 +369,9 @@ impl DiffRenderer {
     }
 
     fn navigate_diff_change(&mut self, previous: bool, cx: &mut gpui::Context<Self>) -> bool {
+        if let Some(stream) = self.stream_body().cloned() {
+            return stream.update(cx, |stream, cx| stream.step_change(previous, cx));
+        }
         if !self.has_active_diff_target() {
             return false;
         }

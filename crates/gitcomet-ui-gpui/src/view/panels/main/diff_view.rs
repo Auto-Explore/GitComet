@@ -79,6 +79,15 @@ impl Focusable for DiffRenderer {
     }
 }
 
+/// The keys a stream section leaves to the pane around it: the file keys,
+/// the change keys and the scroll keys `handle_diff_shortcut` matches below.
+fn is_stream_pane_key(key: &str) -> bool {
+    matches!(
+        key,
+        "f1" | "f2" | "f3" | "f4" | "f7" | "up" | "down" | "pageup" | "pagedown" | "home" | "end"
+    )
+}
+
 impl DiffRenderer {
     /// A thin vertical drag handle at the annotation column's right edge that
     /// resizes the column. Positioned absolutely; the caller's container must
@@ -315,6 +324,15 @@ impl DiffRenderer {
         let key = keystroke.key.as_str();
         let mods = keystroke.modifiers;
 
+        // The pane around the stream steps files and changes for its sections.
+        if self.is_stream_section() && is_stream_pane_key(key) {
+            return false;
+        }
+        // A key a focused section left to the pane counts as the pane's.
+        let review_keys_focused = self.diff_panel_focus_handle.is_focused(window)
+            || (self.stream_body().is_some()
+                && self.diff_panel_focus_handle.contains_focused(window, cx));
+
         let mut handled = false;
 
         let buffer_focused = self
@@ -549,7 +567,7 @@ impl DiffRenderer {
         }
 
         if !handled
-            && self.diff_panel_focus_handle.is_focused(window)
+            && review_keys_focused
             && mods.alt
             && mods.number_of_modifiers() == 1
             && matches!(key, "up" | "down")
@@ -557,20 +575,16 @@ impl DiffRenderer {
             handled = self.review_adjacent_file(if key == "up" { -1 } else { 1 }, window, cx);
         }
 
-        if !handled
-            && self.diff_panel_focus_handle.is_focused(window)
-            && !mods.modified()
-            && matches!(key, "up" | "down")
-        {
+        if !handled && review_keys_focused && !mods.modified() && matches!(key, "up" | "down") {
             handled = self.review_adjacent_change(key == "up", window, cx);
         }
 
         if !handled
-            && self.diff_panel_focus_handle.is_focused(window)
+            && review_keys_focused
             && !mods.modified()
             && !self.is_conflict_resolver_active()
         {
-            handled = self.review_scroll_key(key);
+            handled = self.review_scroll_key(key, cx);
         }
 
         if !handled
@@ -1878,8 +1892,11 @@ impl DiffRenderer {
 
             if !is_image_diff_view && !is_diagram_preview_view {
                 let nav_entries = self.diff_nav_entries();
-                let can_nav_prev = self.diff_nav_prev_target_ix(&nav_entries).is_some();
-                let can_nav_next = self.diff_nav_next_target_ix(&nav_entries).is_some();
+                // The stream steps on into the next file.
+                let can_nav_prev =
+                    stream.is_some() || self.diff_nav_prev_target_ix(&nav_entries).is_some();
+                let can_nav_next =
+                    stream.is_some() || self.diff_nav_next_target_ix(&nav_entries).is_some();
 
                 // The same arrows as the bottom bar's, stepping changes.
                 let scale = ui_scale::UiScale::from_percent(ui_scale_percent)
@@ -1892,7 +1909,7 @@ impl DiffRenderer {
                     can_nav_prev,
                 )
                 .on_click(theme, cx, |this, _e, _w, cx| {
-                    this.diff_jump_prev();
+                    this.navigate_prev_diff_change(cx);
                     cx.notify();
                 })
                 .gitcomet_tooltip_keyed(
@@ -1909,7 +1926,7 @@ impl DiffRenderer {
                     can_nav_next,
                 )
                 .on_click(theme, cx, |this, _e, _w, cx| {
-                    this.diff_jump_next();
+                    this.navigate_next_diff_change(cx);
                     cx.notify();
                 })
                 .gitcomet_tooltip_keyed(
@@ -2743,7 +2760,14 @@ impl DiffRenderer {
             .on_mouse_down(
                 MouseButton::Left,
                 cx.listener(|this, _e: &MouseDownEvent, window, cx| {
-                    window.focus(&this.diff_panel_focus_handle, cx);
+                    // A stream section the press landed in keeps the focus
+                    // it just took, for its own keys.
+                    let in_section = this.stream_body().is_some()
+                        && this.diff_panel_focus_handle.contains_focused(window, cx)
+                        && !this.diff_panel_focus_handle.is_focused(window);
+                    if !in_section {
+                        window.focus(&this.diff_panel_focus_handle, cx);
+                    }
                 }),
             )
             .on_key_down(cx.listener(|this, e: &gpui::KeyDownEvent, window, cx| {

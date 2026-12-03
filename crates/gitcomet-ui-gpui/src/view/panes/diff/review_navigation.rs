@@ -16,6 +16,16 @@ pub(in crate::view) struct ReviewPosition {
     offset: Point<Pixels>,
 }
 
+/// What a change step did inside one file of the stream.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum StreamStep {
+    /// The file has not loaded; the key is spent.
+    Loading,
+    Stepped,
+    /// No change left that way: the step belongs to the neighbouring file.
+    AtEdge,
+}
+
 impl DiffRenderer {
     pub(in crate::view) fn remember_review_position(&mut self) {
         self.review_position = self
@@ -115,6 +125,9 @@ impl DiffRenderer {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
+        if let Some(stream) = self.stream_body().cloned() {
+            return stream.update(cx, |stream, cx| stream.step_change(previous, cx));
+        }
         if self.rendered_diff_target().is_none() {
             return false;
         }
@@ -159,7 +172,57 @@ impl DiffRenderer {
         self.focus_change_block_at(target);
     }
 
-    pub(in crate::view) fn review_scroll_key(&mut self, key: &str) -> bool {
+    /// One step for the stream, from this section's focus or, `from_edge`,
+    /// from its first or last change.
+    pub(in crate::view) fn step_stream_change(
+        &mut self,
+        previous: bool,
+        from_edge: bool,
+    ) -> StreamStep {
+        // A load that failed has no changes; one not yet answered may.
+        let answered = |loadable: bool| loadable && !self.review_diff_is_loading();
+        let loaded = answered(
+            matches!(
+                self.rendered_patch_diff_loadable(),
+                Some(Loadable::Ready(_) | Loadable::Error(_))
+            ) || matches!(
+                self.rendered_file_diff_loadable(),
+                Some(Loadable::Ready(_) | Loadable::Error(_))
+            ),
+        );
+        if !loaded {
+            return StreamStep::Loading;
+        }
+        let entries = self.diff_nav_entries();
+        let target = if from_edge || self.diff_focus_visible_range().is_none() {
+            if previous {
+                entries.last()
+            } else {
+                entries.first()
+            }
+            .copied()
+        } else if previous {
+            self.diff_nav_prev_target_ix(&entries)
+        } else {
+            self.diff_nav_next_target_ix(&entries)
+        };
+        match target {
+            Some(target) => {
+                self.focus_review_change(target);
+                StreamStep::Stepped
+            }
+            None => StreamStep::AtEdge,
+        }
+    }
+
+    pub(in crate::view) fn review_scroll_key(
+        &mut self,
+        key: &str,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if let Some(stream) = self.stream_body().cloned() {
+            return stream.update(cx, |stream, cx| stream.scroll_key(key, cx));
+        }
         match key {
             "home" | "end" => {
                 let entries = self.diff_nav_entries();

@@ -5,6 +5,7 @@ pub(in crate::view) mod targets;
 
 use super::hosted_binding::HostedLayout;
 use super::input::DiffPaneInput;
+use super::review_navigation::StreamStep;
 use super::scroll::{StreamScrollRequest, paged_offset_y};
 use super::services::DiffNavigation;
 use super::*;
@@ -65,6 +66,12 @@ pub(crate) struct DiffStreamView {
     selection_held: bool,
     /// The top file last reported to the store.
     reported: Option<DiffTarget>,
+    /// The file last pressed or stepped in: where change steps start while
+    /// it is on screen.
+    active: Option<PathBuf>,
+    /// A file stepped into from its neighbour, and whether to land on its
+    /// last change, once it has loaded.
+    landing: Option<(PathBuf, bool)>,
 }
 
 impl DiffStreamView {
@@ -91,6 +98,8 @@ impl DiffStreamView {
             placed: px(0.0),
             selection_held: false,
             reported: None,
+            active: None,
+            landing: None,
         }
     }
 
@@ -212,6 +221,8 @@ impl DiffStreamView {
             self.seen_request = None;
             self.anchor = None;
             self.reported = None;
+            self.active = None;
+            self.landing = None;
         }
         let Some(key) = self.key.clone() else {
             return;
@@ -378,6 +389,103 @@ impl DiffStreamView {
         });
     }
 
+    /// Where change steps start: the active file while any of it shows,
+    /// else the file at the top.
+    fn step_origin(&self) -> usize {
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let bottom = self.placed + handle.bounds().size.height;
+        self.active
+            .as_ref()
+            .and_then(|key| {
+                self.sections
+                    .iter()
+                    .position(|section| section.entry.key == *key)
+            })
+            .filter(|&ix| {
+                self.tops.len() > ix + 1
+                    && self.tops[ix + 1] > self.placed
+                    && self.tops[ix] < bottom
+            })
+            .unwrap_or_else(|| self.top_section(self.placed))
+    }
+
+    /// Steps to the next or previous change, on into the neighbouring file
+    /// past a file's last one.
+    pub(in crate::view) fn step_change(&mut self, previous: bool, cx: &mut Context<Self>) -> bool {
+        let origin = self.step_origin();
+        let Some(section) = self.sections.get(origin) else {
+            return false;
+        };
+        let stepped = section
+            .renderer
+            .as_ref()
+            .map_or(StreamStep::AtEdge, |renderer| {
+                renderer.update(cx, |pane, _| pane.step_stream_change(previous, false))
+            });
+        match stepped {
+            StreamStep::Loading => {}
+            StreamStep::Stepped => self.active = Some(section.entry.key.clone()),
+            StreamStep::AtEdge => {
+                let neighbour = if previous {
+                    origin.checked_sub(1)
+                } else {
+                    Some(origin + 1)
+                };
+                if let Some(next) = neighbour.and_then(|ix| self.sections.get(ix))
+                    && let Some(key) = &self.key
+                {
+                    self.active = Some(next.entry.key.clone());
+                    self.landing = Some((next.entry.key.clone(), previous));
+                    self.store.dispatch(Msg::SelectDiff {
+                        repo_id: key.repo_id,
+                        target: next.entry.target.clone(),
+                    });
+                }
+            }
+        }
+        cx.notify();
+        true
+    }
+
+    /// Lands in the file a step crossed into, once it has loaded.
+    fn land_step(&mut self, cx: &mut Context<Self>) {
+        let Some((key, previous)) = &self.landing else {
+            return;
+        };
+        let Some(section) = self
+            .sections
+            .iter()
+            .find(|section| section.entry.key == *key)
+        else {
+            self.landing = None;
+            return;
+        };
+        let Some(renderer) = &section.renderer else {
+            return;
+        };
+        let previous = *previous;
+        if renderer.update(cx, |pane, _| pane.step_stream_change(previous, true))
+            != StreamStep::Loading
+        {
+            self.landing = None;
+        }
+    }
+
+    /// PageUp/PageDown and Home/End over the whole stream.
+    pub(in crate::view) fn scroll_key(&mut self, key: &str, cx: &mut Context<Self>) -> bool {
+        let handle = self.scroll.0.borrow().base_handle.clone();
+        let y = match key {
+            "pageup" => paged_offset_y(&handle, true),
+            "pagedown" => paged_offset_y(&handle, false),
+            "home" => px(0.0),
+            "end" => -handle.max_offset().y,
+            _ => return false,
+        };
+        handle.set_offset(point(handle.offset().x, y));
+        cx.notify();
+        true
+    }
+
     fn close_all(&mut self) -> Vec<DiffViewId> {
         self.sections
             .drain(..)
@@ -531,9 +639,19 @@ impl DiffStreamView {
             else {
                 continue;
             };
+            let view_top = -handle.offset().y;
+            let viewport = handle.bounds().size.height;
             let y = match request {
-                StreamScrollRequest::Reveal { row, .. } => {
-                    -(tops[ix] + header + pitch * row as f32)
+                StreamScrollRequest::Reveal { row, strategy } => {
+                    let row_top = tops[ix] + header + pitch * row as f32;
+                    // The pinned heading covers the first `header` pixels.
+                    let shown =
+                        row_top >= view_top + header && row_top + pitch <= view_top + viewport;
+                    match strategy {
+                        gpui::ScrollStrategy::Top => -(row_top - header),
+                        _ if shown => continue,
+                        _ => -(row_top - viewport / 2.0),
+                    }
                 }
                 StreamScrollRequest::Page { up } => paged_offset_y(&handle, up),
             };
@@ -638,6 +756,7 @@ impl Render for DiffStreamView {
             self.report_top(first);
         }
         self.plan_loaded_sections(first..end.max(first), window, cx);
+        self.land_step(cx);
         self.take_scroll_requests(&tops, header, pitch, cx);
 
         let rows: Vec<(SharedString, Option<Entity<DiffRenderer>>, Pixels)> = self
@@ -650,6 +769,7 @@ impl Render for DiffStreamView {
             })
             .collect();
         let theme = self.theme;
+        let this = cx.entity().downgrade();
         let pinned = PinnedHeading {
             theme,
             tops: tops.clone(),
@@ -668,6 +788,17 @@ impl Render for DiffStreamView {
                         .w_full()
                         .flex()
                         .flex_col()
+                        .on_mouse_down(MouseButton::Left, {
+                            let this = this.clone();
+                            move |_, _, cx| {
+                                let _ = this.update(cx, |this, _| {
+                                    this.active = this
+                                        .sections
+                                        .get(ix)
+                                        .map(|section| section.entry.key.clone());
+                                });
+                            }
+                        })
                         .child(section_header(theme, path.clone(), header))
                         .child(match renderer {
                             Some(renderer) => renderer.clone().into_any_element(),
