@@ -54,6 +54,7 @@ pub fn diff_stat_optional(
             .text_xs()
             .text_color(color)
             .child(text)
+            .whitespace_nowrap()
     };
     div()
         .flex()
