@@ -258,6 +258,24 @@ pub(crate) fn redraw(cx: &mut gpui::VisualTestContext) {
     });
 }
 
+/// Whether a minute passing alone repaints the sidebar. Needs stable cached
+/// views, so a redraw re-renders only a pane that asked for it.
+pub(crate) fn sidebar_repaints_after_a_minute(
+    cx: &mut gpui::VisualTestContext,
+    view: &Entity<GitCometView>,
+) -> bool {
+    let renders = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| view.read(app).sidebar_pane.read(app).render_count)
+    };
+    cx.run_until_parked();
+    redraw(cx);
+    let before = renders(cx);
+    cx.executor().advance_clock(Duration::from_secs(60));
+    cx.run_until_parked();
+    redraw(cx);
+    renders(cx) > before
+}
+
 pub(crate) fn scheduled_frames_show(
     cx: &mut gpui::VisualTestContext,
     selector: &'static str,

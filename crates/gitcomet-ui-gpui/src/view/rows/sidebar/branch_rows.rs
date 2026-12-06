@@ -66,6 +66,8 @@ pub(in crate::view) struct SidebarRowContext {
     content_inset: f32,
     /// One clock read per frame, for the rows' relative times.
     pub(in crate::view) now: std::time::SystemTime,
+    /// Set by a row that formats a time against `now`.
+    relative_times: std::cell::Cell<bool>,
     timezone: date_time::Timezone,
     /// Extensions' changes to built-in rows, looked up for visible rows only.
     overrides: Option<std::rc::Rc<gitcomet_extension_api::SidebarOverrides>>,
@@ -140,6 +142,7 @@ impl SidebarRowContext {
                 components::ROW_HIGHLIGHT_INSET_PX
             },
             now: std::time::SystemTime::now(),
+            relative_times: std::cell::Cell::new(false),
             timezone: this.timezone,
             overrides: this.sidebar_overrides(),
         }
@@ -147,6 +150,11 @@ impl SidebarRowContext {
 
     fn px(&self, value: f32) -> Pixels {
         self.scale.px(value)
+    }
+
+    /// Keeps this frame's times fresh with a periodic repaint.
+    pub(in crate::view) fn shows_relative_time(&self) {
+        self.relative_times.set(true);
     }
 
     pub(in crate::view) fn row_height(&self) -> Pixels {
@@ -487,6 +495,7 @@ impl SidebarRowContext {
                     ))
                     .into_any_element(),
                 gitcomet_extension_api::SidebarSpan::Time(at) => {
+                    ctx.shows_relative_time();
                     let secs = at
                         .duration_since(std::time::UNIX_EPOCH)
                         .map_or(0, |since| since.as_secs() as i64);
@@ -762,7 +771,7 @@ impl SidebarPaneView {
         } else {
             std::rc::Rc::from([])
         };
-        range
+        let rendered = range
             .filter_map(|(ix, stuck)| {
                 rows.get(ix).cloned().map(|row| {
                     (
@@ -780,7 +789,11 @@ impl SidebarPaneView {
                 let slot = ctx.row_slot(surface, ix, &row, stuck);
                 Self::render_sidebar_row(this, &ctx, row, slot, cx)
             })
-            .collect()
+            .collect::<Vec<_>>();
+        if ctx.relative_times.get() {
+            this.keep_relative_times_fresh(cx);
+        }
+        rendered
     }
 
     // One method per row kind keeps each kind's builder temporaries in

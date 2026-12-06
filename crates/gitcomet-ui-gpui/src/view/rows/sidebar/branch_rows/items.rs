@@ -1,6 +1,7 @@
 //! Leaf rows of the stash, worktree and submodule sections.
 
 use super::*;
+use gitcomet_core::worktree_merge::WorktreeMergeState;
 
 impl SidebarPaneView {
     /// One stash entry; click reveals its commit, double-click applies it.
@@ -130,6 +131,9 @@ impl SidebarPaneView {
                 .map_or(0, |since| since.as_secs() as i64);
             date_time::format_age_or_date(secs, ctx.now, ctx.timezone)
         });
+        if age.is_some() {
+            ctx.shows_relative_time();
+        }
         let context_menu_invoker: SharedString = format!("tag_menu_{}_{}", repo_id.0, name).into();
         let context_menu_active =
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
@@ -281,6 +285,17 @@ impl SidebarPaneView {
                 date_time::format_relative_time(secs, ctx.now).into()
             })
             .unwrap_or_default();
+        let has_activity = !activity.is_empty();
+        if has_activity {
+            ctx.shows_relative_time();
+        }
+        // An extension's merge state stands in for the host's word and its tooltip.
+        let extension_merge = patch.as_ref().and_then(|patch| patch.merge.as_ref());
+        let merge = this
+            .listed_worktree_merge(&path)
+            .filter(|_| extension_merge.is_none());
+        let merge_label = merge.and_then(worktree_merge_label);
+        let merge_sentence = merge.and_then(worktree_merge_sentence);
         let context_menu_invoker: SharedString =
             format!("worktree_menu_{}_{}", repo_id.0, path.display()).into();
         let context_menu_active =
@@ -434,22 +449,26 @@ impl SidebarPaneView {
         // The row's extra height is this line's; the default line height overflows it.
         let detail_height = sidebar_detail_line_height(ctx.ui_scale_percent);
         let full_path = crate::view::path_display::home_relative_display(&path);
-        let detail_line =
-            div()
-                .id(("worktree_detail", ix))
-                .debug_selector(move || format!("worktree_detail_{ix}"))
-                // The whole path, since this line leaves out the folder's own name.
-                .gitcomet_tooltip(theme, full_path)
-                .h(detail_height)
-                .line_height(detail_height)
-                .min_w(px(0.0))
-                .flex()
-                .items_center()
-                .gap(ctx.gap())
-                .text_size(theme.ui_text(12.0))
-                .text_color(theme.colors.foreground.secondary)
-                .child(
-                    div().flex_1().min_w(px(0.0)).overflow_hidden().child(
+        let detail_line = div()
+            .id(("worktree_detail", ix))
+            .debug_selector(move || format!("worktree_detail_{ix}"))
+            // The whole path, since this line leaves out the folder's own name.
+            .gitcomet_tooltip(theme, full_path)
+            .h(detail_height)
+            .line_height(detail_height)
+            .min_w(px(0.0))
+            .flex()
+            .items_center()
+            .gap(ctx.gap())
+            .text_size(theme.ui_text(12.0))
+            .text_color(theme.colors.foreground.secondary)
+            .child(
+                div()
+                    .debug_selector(move || format!("worktree_path_detail_{ix}"))
+                    .flex_1()
+                    .min_w(ctx.px(WORKTREE_PATH_MIN_W_PX))
+                    .overflow_hidden()
+                    .child(
                         components::TruncatedText::path(path_label.clone(), theme.ui_text(12.0))
                             .id(("worktree_path_detail_text", ix))
                             .highlights(search_label_highlights(
@@ -461,32 +480,80 @@ impl SidebarPaneView {
                             .text_color(theme.colors.foreground.secondary)
                             .render(cx),
                     ),
-                )
-                .child(
+            )
+            .child(
+                div()
+                    .debug_selector(move || format!("worktree_activity_{ix}"))
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .child(activity),
+            )
+            // Truncates before the path gives up its minimum.
+            .when(extension_merge.is_some() || merge_label.is_some(), |line| {
+                line.child(
                     div()
-                        .debug_selector(move || format!("worktree_activity_{ix}"))
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .child(activity),
+                        .min_w(px(0.0))
+                        .overflow_hidden()
+                        .flex()
+                        .items_center()
+                        .gap(ctx.gap())
+                        .when(has_activity, |slot| {
+                            slot.child(div().flex_none().child("·"))
+                        })
+                        .map(|slot| match extension_merge {
+                            Some(merge) => slot.child(
+                                div()
+                                    .debug_selector(move || {
+                                        format!("worktree_extension_merge_{ix}")
+                                    })
+                                    .min_w(px(0.0))
+                                    .overflow_hidden()
+                                    .flex()
+                                    .items_center()
+                                    .gap(ctx.gap())
+                                    .children(ctx.spans(
+                                        &merge.spans,
+                                        &format!("worktree_extension_merge_{ix}"),
+                                    )),
+                            ),
+                            None => slot.when_some(merge_label, |slot, label| {
+                                slot.child(
+                                    div()
+                                        .id(("worktree_merge", ix))
+                                        .debug_selector(move || format!("worktree_merge_{ix}"))
+                                        .when_some(merge_sentence, |word, sentence| {
+                                            word.gitcomet_tooltip(theme, sentence)
+                                        })
+                                        .min_w(px(0.0))
+                                        .overflow_hidden()
+                                        .whitespace_nowrap()
+                                        .text_ellipsis()
+                                        .child(label),
+                                )
+                            }),
+                        }),
                 )
-                // An extension's detail follows the host's time, e.g. a merge state.
-                .when_some(
-                    patch.as_ref().and_then(|patch| patch.detail.as_ref()),
-                    |line, detail| {
-                        line.child(
-                            div()
-                                .debug_selector(move || format!("worktree_extension_detail_{ix}"))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .gap(ctx.gap())
-                                .children(ctx.spans(
+            })
+            // An extension's detail follows the merge state.
+            .when_some(
+                patch.as_ref().and_then(|patch| patch.detail.as_ref()),
+                |line, detail| {
+                    line.child(
+                        div()
+                            .debug_selector(move || format!("worktree_extension_detail_{ix}"))
+                            .flex_none()
+                            .flex()
+                            .items_center()
+                            .gap(ctx.gap())
+                            .children(
+                                ctx.spans(
                                     &detail.spans,
                                     &format!("worktree_extension_detail_{ix}"),
-                                )),
-                        )
-                    },
-                );
+                                ),
+                            ),
+                    )
+                },
+            );
 
         div()
             .id(("worktree_item", ix))
@@ -783,5 +850,33 @@ impl SidebarPaneView {
             );
         ctx.decorate_item_row(row, patch, format!("submodule_detail_{ix}"))
             .into_any_element()
+    }
+}
+
+/// Line 2 keeps this much path however crowded the rest is.
+const WORKTREE_PATH_MIN_W_PX: f32 = 56.0;
+
+/// Line 2's word for a state; the base and an unknown state show none.
+fn worktree_merge_label(state: &WorktreeMergeState) -> Option<SharedString> {
+    match state {
+        WorktreeMergeState::NothingToMerge => Some("no new commits".into()),
+        WorktreeMergeState::MergedViaMergeCommit { .. } => Some("merged".into()),
+        WorktreeMergeState::NotMerged => Some("not merged".into()),
+        WorktreeMergeState::Base | WorktreeMergeState::Unknown(_) => None,
+    }
+}
+
+/// The tooltip's sentence; like line 2, an unknown state says nothing.
+fn worktree_merge_sentence(state: &WorktreeMergeState) -> Option<SharedString> {
+    match state {
+        WorktreeMergeState::Base => Some("On the base branch.".into()),
+        WorktreeMergeState::NothingToMerge => Some("No commits of its own to merge.".into()),
+        WorktreeMergeState::MergedViaMergeCommit { into } => {
+            Some(format!("Merged into {into} by a merge commit.").into())
+        }
+        WorktreeMergeState::NotMerged => {
+            Some("Has commits not merged into the base branch.".into())
+        }
+        WorktreeMergeState::Unknown(_) => None,
     }
 }

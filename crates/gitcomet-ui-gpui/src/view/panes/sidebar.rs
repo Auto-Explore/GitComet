@@ -417,6 +417,7 @@ pub(in super::super) struct SidebarPaneView {
     selected_branch: Option<SelectedBranch>,
     /// The day a tag's age falls on is read in this timezone.
     pub(in super::super) timezone: date_time::Timezone,
+    relative_time_repaint: relative_times::RelativeTimeRepaint,
     // A branch can appear in several pinned groups and as an individual pin.
     // Keep the clicked copy's stable row key; None selects the tree copy.
     selected_branch_pin_key: Option<SharedString>,
@@ -462,6 +463,8 @@ struct SidebarNotifyFingerprint {
     history_focus_hash: u64,
     status_revs: (u64, u64),
     selected_commit: Option<CommitId>,
+    /// Worktree rows read their merge state at render, by path.
+    worktree_merge_rev: u64,
 }
 
 impl SidebarNotifyFingerprint {
@@ -511,6 +514,7 @@ impl SidebarNotifyFingerprint {
             history_focus_hash,
             status_revs,
             selected_commit: repo.and_then(|repo| repo.history_state.selected_commit.clone()),
+            worktree_merge_rev: repo.map_or(0, |repo| repo.worktree_merge_rev),
         }
     }
 }
@@ -728,6 +732,7 @@ impl SidebarPaneView {
             active_context_menu_invoker: None,
             selected_branch: None,
             timezone: date_time::Timezone::default(),
+            relative_time_repaint: Default::default(),
             selected_branch_pin_key: None,
             file_search_options: TextSearchOptions::default(),
             file_browser_rows_cache: std::cell::RefCell::new(None),
@@ -890,6 +895,13 @@ impl SidebarPaneView {
             .ready()?
             .iter()
             .find(|worktree| worktree.path == path)
+    }
+
+    pub(in super::super) fn listed_worktree_merge(
+        &self,
+        path: &std::path::Path,
+    ) -> Option<&gitcomet_core::worktree_merge::WorktreeMergeState> {
+        self.active_repo()?.worktree_merge.ready()?.get(path)
     }
 
     pub(in super::super) fn open_repo_for_workdir(
@@ -2597,6 +2609,7 @@ mod tests;
 #[cfg(test)]
 mod long_list_tests;
 
+mod relative_times;
 mod search;
 mod sticky;
 
@@ -2606,6 +2619,8 @@ mod stash_row_tests;
 mod sticky_tests;
 #[cfg(test)]
 mod tag_row_tests;
+#[cfg(test)]
+mod worktree_row_tests;
 
 #[cfg(feature = "benchmarks")]
 mod sticky_benchmark;

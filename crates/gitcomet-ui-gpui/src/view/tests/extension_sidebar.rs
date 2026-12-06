@@ -203,7 +203,7 @@ impl Extension for Decorations {
 }
 
 /// A window on a repository with branches `main` and `feature`, tag `v1`
-/// and one linked worktree, its worktrees and tags open, running
+/// and one linked worktree, not merged, its worktrees and tags open, running
 /// `extensions`.
 fn open_decorated(
     cx: &mut gpui::TestAppContext,
@@ -243,6 +243,10 @@ fn open_decorated(
         detached: false,
         last_activity: None,
     }]));
+    repo.worktree_merge = Loadable::Ready(Arc::new(rustc_hash::FxHashMap::from_iter([(
+        LINKED_WORKTREE.into(),
+        gitcomet_core::worktree_merge::WorktreeMergeState::NotMerged,
+    )])));
     repo.tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
         name: "v1".into(),
         target: CommitId("a".into()),
@@ -439,7 +443,7 @@ fn the_later_decorator_wins_a_row_and_a_section(cx: &mut gpui::TestAppContext) {
 #[gpui::test]
 fn a_worktree_decoration_follows_the_time_on_the_second_line(cx: &mut gpui::TestAppContext) {
     let clicks = Rc::new(Cell::new(0));
-    let (_view, cx, pane) = open_decorated(
+    let (view, cx, pane) = open_decorated(
         cx,
         vec![Box::new(Layer {
             id: "com.example.only",
@@ -465,9 +469,105 @@ fn a_worktree_decoration_follows_the_time_on_the_second_line(cx: &mut gpui::Test
     let extension = cx
         .debug_bounds(format!("worktree_extension_detail_{ix}").leak())
         .expect("the extension's detail on the second line");
+    let merge = cx
+        .debug_bounds(format!("worktree_merge_{ix}").leak())
+        .expect("the host's merge state");
     assert!(extension.size.width > px(0.0));
-    assert!(time.right() <= extension.left());
+    assert!(time.right() <= merge.left() && merge.right() <= extension.left());
     assert!(detail_line.top() <= extension.top() && extension.bottom() <= detail_line.bottom());
+
+    cx.simulate_mouse_move(merge.center(), None, gpui::Modifiers::default());
+    test_support::wait_for_native_tooltip(cx);
+    assert_eq!(
+        test_support::tooltip_text(cx, &view),
+        Some("Has commits not merged into the base branch.".into())
+    );
+}
+
+/// Knows the linked worktree was squash-merged, which ancestry cannot see.
+struct SquashMerges;
+
+impl Extension for SquashMerges {
+    fn id(&self) -> ExtensionId {
+        ExtensionId::new("com.example.squash").unwrap()
+    }
+
+    fn register(&self, r: &mut Registrar) {
+        r.sidebar_decorator(
+            "squash",
+            SidebarDecorator::new(SlotSignal::default(), |_, _| {
+                SidebarOverrides::new().with_row(
+                    BuiltinRowKey::Worktree(LINKED_WORKTREE.into()),
+                    SidebarRowOverride::Decorate(
+                        SidebarRowPatch::new().with_merge(
+                            SidebarLine::new()
+                                .with(SidebarSpan::text("merged (squash)", SidebarTone::Success))
+                                .with(SidebarSpan::time(
+                                    std::time::SystemTime::now()
+                                        - std::time::Duration::from_secs(60),
+                                )),
+                        ),
+                    ),
+                )
+            }),
+        );
+    }
+}
+
+#[gpui::test]
+fn decorations_without_a_time_keep_the_sidebar_still(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _pane) = open_decorated(
+        cx,
+        vec![Box::new(Layer {
+            id: "com.example.only",
+            clicks: Rc::new(Cell::new(0)),
+        })],
+    );
+    let _cache_guard = crate::view::enable_stable_cached_views_for_test();
+    assert!(!test_support::sidebar_repaints_after_a_minute(cx, &view));
+}
+
+#[gpui::test]
+fn a_decorations_merge_state_replaces_the_hosts(cx: &mut gpui::TestAppContext) {
+    let (view, cx, pane) = open_decorated(cx, vec![Box::new(SquashMerges)]);
+    let ix = cx.update(|_, app| {
+        pane.update(app, |pane, _| {
+            pane.branch_sidebar_presentation_cached()
+                .unwrap()
+                .rows
+                .iter()
+                .position(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }))
+                .unwrap()
+        })
+    });
+    assert!(
+        cx.debug_bounds(format!("worktree_merge_{ix}").leak())
+            .is_none(),
+        "no \"not merged\" beside the extension's state"
+    );
+    let time = cx
+        .debug_bounds(format!("worktree_activity_{ix}").leak())
+        .unwrap();
+    let merge = cx
+        .debug_bounds(format!("worktree_extension_merge_{ix}").leak())
+        .expect("the extension's merge state on the second line");
+    assert!(merge.size.width > px(0.0) && time.right() <= merge.left());
+
+    {
+        let _cache_guard = crate::view::enable_stable_cached_views_for_test();
+        assert!(
+            test_support::sidebar_repaints_after_a_minute(cx, &view),
+            "the extension's time is kept fresh"
+        );
+    }
+
+    cx.simulate_mouse_move(merge.center(), None, gpui::Modifiers::default());
+    test_support::wait_for_native_tooltip(cx);
+    assert_eq!(
+        test_support::tooltip_text(cx, &view),
+        Some(LINKED_WORKTREE.into()),
+        "the second line's path, not the host's merge sentence"
+    );
 }
 
 /// A section with a button and a menu on its row, and a decorator adding to

@@ -100,3 +100,5 @@ Extensions add to it from data, never views:
 - Both are rebuilt only when their `SlotSignal` revision or the repository changes.
 - [The presentation](../crates/gitcomet-ui-gpui/src/view/sidebar_presentation.rs) splices them in before search, so contributed and hidden rows behave like built-in ones in search, match counts, the collapsed rail, saved collapse state and sticky headers, and a folder left empty goes too.
 - Branch rows stay one line, since they stick to the top. A replaced branch keeps its pins and sticky place but runs the extension's actions instead of checkout.
+- A worktree row's second line shows its merge state against the default base after the time, loaded while the Worktrees section is open. A decoration's `merge` line takes its place, for merges that ancestry cannot see, such as squash merges.
+- Rows that show a relative time repaint once a minute while they are drawn; nothing reloads.

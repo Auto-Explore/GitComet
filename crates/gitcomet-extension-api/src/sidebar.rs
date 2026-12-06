@@ -439,6 +439,11 @@ pub struct SidebarRowPatch {
     pub trailing: Vec<SidebarSpan>,
     pub detail: Option<SidebarLine>,
     pub tooltip: Option<SharedString>,
+    /// A worktree's merge state, such as a squash merge the host's ancestry
+    /// check cannot see. It takes the place of the host's merge word on the
+    /// second line and of the host's merge sentence in the tooltip; other
+    /// rows ignore it.
+    pub merge: Option<SidebarLine>,
 }
 
 impl SidebarRowPatch {
@@ -453,6 +458,11 @@ impl SidebarRowPatch {
 
     pub fn with_detail(mut self, detail: SidebarLine) -> Self {
         self.detail = Some(detail);
+        self
+    }
+
+    pub fn with_merge(mut self, merge: SidebarLine) -> Self {
+        self.merge = Some(merge);
         self
     }
 
