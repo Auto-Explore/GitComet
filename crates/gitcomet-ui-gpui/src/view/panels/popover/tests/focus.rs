@@ -403,6 +403,7 @@ fn a_commit_with_several_tags_offers_a_named_entry_per_tag(cx: &mut gpui::TestAp
                     .map(|name| gitcomet_core::domain::Tag {
                         name: name.to_string(),
                         target: commit_id.clone(),
+                        created: None,
                     })
                     .to_vec(),
             ));

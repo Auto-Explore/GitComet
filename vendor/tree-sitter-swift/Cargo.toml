@@ -1,24 +1,26 @@
 # Vendored from https://github.com/alex-pinkus/tree-sitter-swift at
-# 171fa3bc343233fe07f5e17205aaada33d778825 (0.7.4, MIT -- see LICENSE).
+# a8bf5cf40bf3ff4588ebbfe40b71c7df5754681f (after 0.7.4, MIT -- see LICENSE).
 #
-# Updated in the 2026-10-08 upstream sweep: Swift 6 sending/isolated parameters
-# and returns, copy, value generics, inline arrays, argument-free macros,
-# indented multiline regex closers, backDeployed attributes, and Swift 6.2
-# strict-memory-safety `unsafe` expressions. The scanner handles allocation
-# failure explicitly. Earlier Windows try! and prefix-navigation fixes remain.
-# The scanner also carries upstream 0c5444e (2026-11-20 sweep): input ending
-# exactly in `#if`, `#else`, `#elseif` or `#endif` read past the end of the
-# directive's string. It is scanner-only; parser.c is unchanged.
-# The highlights query moves with the grammar to colour unsafe expressions.
+# Updated in the 2026-12-02 sweep from 0.7.4 (171fa3b, plus the 0c5444e
+# scanner fix). Upstream since then: Swift's own precedence for binary
+# operators, calls and casts, a right-associative nested ternary, several
+# patterns in one catch clause, the empty tuple `()` as an expression, `open`,
+# attributes and modifiers on later statements in a switch case, try/await on a
+# bare name or a generic initializer in a condition, and newline handling so a
+# bracket that starts a line is not read as a call or subscript on the previous
+# line. The scanner's out-of-memory path aborts instead of printing and exiting.
+# Earlier Swift 6 work (sending/isolated parameters, copy, value generics,
+# inline arrays, `unsafe` expressions) remains.
 #
-# Generated with tree-sitter-cli 0.27.0, ABI 15, TS_SMALL_STATE_THRESHOLD=128.
-# Upstream commits no parser.c; this grammar generates STATE_COUNT 11522 /
-# SYMBOL_COUNT 567 with LARGE_STATE_COUNT 858. The retune changes table storage
-# only; grammar.json is identical to upstream. node-types.json is regenerated
-# too: it differs from upstream's file only by omitting two anonymous entries
-# (`?` and `??`). The corpus and highlight comparisons cover the actual parser.
-# Regenerate from src/grammar.json using the patched CLI in vendor/README.md.
-# Shared headers come from vendor/tree-sitter-headers.
+# Generated with tree-sitter-cli 0.27.2, ABI 15, TS_SMALL_STATE_THRESHOLD=128.
+# Upstream commits no parser.c; this grammar generates STATE_COUNT 11905 /
+# SYMBOL_COUNT 580 with LARGE_STATE_COUNT 935, and 0.27.0 builds the same
+# automaton. grammar.json and node-types.json are byte-identical to upstream's.
+# Across swift-collections' Sources and Tests (1fafba020) and the syntax
+# fixtures, files with errors go from 207 to 197 of 716, with none newly
+# failing; 301 trees change. The upstream corpus and highlight suites pass (325
+# parses). Regenerate from src/grammar.json using the patched CLI in
+# vendor/README.md. Shared headers come from vendor/tree-sitter-headers.
 #
 # queries/ is vendored because GitComet and vendor/difftastic use the upstream
 # query constants.

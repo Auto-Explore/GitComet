@@ -29,7 +29,9 @@ pub use files::*;
 pub mod sidebar;
 pub use sidebar::*;
 pub mod host;
-pub use gitcomet_core::startup_exit::{StartupExitReason, StartupExitReport};
+pub use gitcomet_core::startup_exit::{
+    FaultingModule, NativeFault, NativeFaultCode, StartupExitReason, StartupExitReport,
+};
 pub mod id;
 pub mod lifecycle;
 pub mod markdown;
@@ -52,9 +54,9 @@ pub use contributions::{
     NavigationAvailability, PanelArea, PanelContentPolicy, PanelTabDescriptor, RefMenuContext,
     RefMenuHandler, RefMenuItemDescriptor, RefMenuTarget, RepositoryEntryGate,
     RepositoryEntryRequest, RepositoryViewContext, RepositoryViewDescriptor, SettingsPageContext,
-    SettingsPageDescriptor, SettingsTarget, SidebarSectionDescriptor, SidebarTabDescriptor,
-    StatusItemDescriptor, UpdateCheckAction, ViewBuilder, ViewFocus, ViewNavigation, ViewTarget,
-    WindowGateDescriptor, WindowGatePredicate,
+    SettingsPageDescriptor, SettingsTarget, SidebarTabDescriptor, StatusItemDescriptor,
+    UpdateCheckAction, ViewBuilder, ViewFocus, ViewNavigation, ViewTarget, WindowGateDescriptor,
+    WindowGatePredicate,
 };
 /// Revision-pinned state types hosted panes take.
 pub use gitcomet_state::diff_session::ChangeSource;

@@ -119,7 +119,7 @@ fn branch_is_checked_against_the_fallback_remote_when_origin_is_missing() {
 fn commit_permalink_for_ssh_github_remote() {
     let remotes = [remote("origin", "git@github.com:Auto-Explore/GitComet.git")];
     assert_eq!(
-        commit_permalink(&remotes, "abc123").as_deref(),
+        commit_permalink(&remotes, &SshConfig::EMPTY, "abc123").as_deref(),
         Some("https://github.com/Auto-Explore/GitComet/commit/abc123")
     );
 }
@@ -128,7 +128,7 @@ fn commit_permalink_for_ssh_github_remote() {
 fn commit_permalink_for_https_github_remote_without_git_suffix() {
     let remotes = [remote("origin", "https://github.com/Auto-Explore/GitComet")];
     assert_eq!(
-        commit_permalink(&remotes, "abc123").as_deref(),
+        commit_permalink(&remotes, &SshConfig::EMPTY, "abc123").as_deref(),
         Some("https://github.com/Auto-Explore/GitComet/commit/abc123")
     );
 }
@@ -137,7 +137,7 @@ fn commit_permalink_for_https_github_remote_without_git_suffix() {
 fn commit_permalink_for_gitlab_uses_dash_dash_paths() {
     let remotes = [remote("origin", "git@gitlab.com:group/subgroup/repo.git")];
     assert_eq!(
-        commit_permalink(&remotes, "abc123").as_deref(),
+        commit_permalink(&remotes, &SshConfig::EMPTY, "abc123").as_deref(),
         Some("https://gitlab.com/group/subgroup/repo/-/commit/abc123")
     );
 }
@@ -146,7 +146,7 @@ fn commit_permalink_for_gitlab_uses_dash_dash_paths() {
 fn commit_permalink_for_bitbucket_uses_commits_path() {
     let remotes = [remote("origin", "https://bitbucket.org/team/repo.git")];
     assert_eq!(
-        commit_permalink(&remotes, "abc123").as_deref(),
+        commit_permalink(&remotes, &SshConfig::EMPTY, "abc123").as_deref(),
         Some("https://bitbucket.org/team/repo/commits/abc123")
     );
 }
@@ -158,7 +158,7 @@ fn commit_permalink_for_self_hosted_forge_uses_github_paths() {
         "ssh://git@git.example.com:2222/org/repo.git",
     )];
     assert_eq!(
-        commit_permalink(&remotes, "abc123").as_deref(),
+        commit_permalink(&remotes, &SshConfig::EMPTY, "abc123").as_deref(),
         Some("https://git.example.com/org/repo/commit/abc123")
     );
 }
@@ -167,7 +167,7 @@ fn commit_permalink_for_self_hosted_forge_uses_github_paths() {
 fn commit_permalink_keeps_http_scheme() {
     let remotes = [remote("origin", "http://github.com/org/repo.git")];
     assert_eq!(
-        commit_permalink(&remotes, "abc123").as_deref(),
+        commit_permalink(&remotes, &SshConfig::EMPTY, "abc123").as_deref(),
         Some("http://github.com/org/repo/commit/abc123")
     );
 }
@@ -177,7 +177,7 @@ fn web_urls_keep_an_http_port_but_drop_an_ssh_port() {
     // Gitea's default port; the web UI is served on it too.
     let gitea = [remote("origin", "http://localhost:3000/org/repo.git")];
     assert_eq!(
-        commit_permalink(&gitea, "abc123").as_deref(),
+        commit_permalink(&gitea, &SshConfig::EMPTY, "abc123").as_deref(),
         Some("http://localhost:3000/org/repo/commit/abc123")
     );
     let https = [remote(
@@ -185,12 +185,12 @@ fn web_urls_keep_an_http_port_but_drop_an_ssh_port() {
         "https://git.example.com:8443/org/repo.git",
     )];
     assert_eq!(
-        commit_permalink(&https, "abc123").as_deref(),
+        commit_permalink(&https, &SshConfig::EMPTY, "abc123").as_deref(),
         Some("https://git.example.com:8443/org/repo/commit/abc123")
     );
     let default_port = [remote("origin", "https://github.com:443/org/repo.git")];
     assert_eq!(
-        commit_permalink(&default_port, "abc123").as_deref(),
+        commit_permalink(&default_port, &SshConfig::EMPTY, "abc123").as_deref(),
         Some("https://github.com/org/repo/commit/abc123")
     );
 }
@@ -202,12 +202,12 @@ fn userinfo_is_stripped_from_the_host_only() {
         "https://user:token@github.com/org/repo.git",
     )];
     assert_eq!(
-        commit_permalink(&token, "abc123").as_deref(),
+        commit_permalink(&token, &SshConfig::EMPTY, "abc123").as_deref(),
         Some("https://github.com/org/repo/commit/abc123")
     );
     let at_in_path = [remote("origin", "https://git.example.com/org/repo@v2.git")];
     assert_eq!(
-        commit_permalink(&at_in_path, "abc123").as_deref(),
+        commit_permalink(&at_in_path, &SshConfig::EMPTY, "abc123").as_deref(),
         Some("https://git.example.com/org/repo@v2/commit/abc123")
     );
 }
@@ -216,7 +216,7 @@ fn userinfo_is_stripped_from_the_host_only() {
 fn file_permalink_encodes_path_and_uses_blob_path() {
     let remotes = [remote("origin", "git@github.com:Auto-Explore/GitComet.git")];
     assert_eq!(
-        file_permalink(&remotes, "main", "src/my file#1.rs").as_deref(),
+        file_permalink(&remotes, &SshConfig::EMPTY, "main", "src/my file#1.rs").as_deref(),
         Some("https://github.com/Auto-Explore/GitComet/blob/main/src/my%20file%231.rs")
     );
 }
@@ -225,7 +225,13 @@ fn file_permalink_encodes_path_and_uses_blob_path() {
 fn file_permalink_normalizes_backslashes_to_forward_slashes() {
     let remotes = [remote("origin", "git@github.com:org/repo.git")];
     assert_eq!(
-        file_permalink(&remotes, "abc123", r"crates\gitcomet\src\lib.rs").as_deref(),
+        file_permalink(
+            &remotes,
+            &SshConfig::EMPTY,
+            "abc123",
+            r"crates\gitcomet\src\lib.rs"
+        )
+        .as_deref(),
         Some("https://github.com/org/repo/blob/abc123/crates/gitcomet/src/lib.rs")
     );
 }
@@ -234,12 +240,12 @@ fn file_permalink_normalizes_backslashes_to_forward_slashes() {
 fn file_permalink_for_gitlab_and_bitbucket() {
     let gitlab = [remote("origin", "git@gitlab.com:group/repo.git")];
     assert_eq!(
-        file_permalink(&gitlab, "main", "a/b.txt").as_deref(),
+        file_permalink(&gitlab, &SshConfig::EMPTY, "main", "a/b.txt").as_deref(),
         Some("https://gitlab.com/group/repo/-/blob/main/a/b.txt")
     );
     let bitbucket = [remote("origin", "git@bitbucket.org:team/repo.git")];
     assert_eq!(
-        file_permalink(&bitbucket, "main", "a/b.txt").as_deref(),
+        file_permalink(&bitbucket, &SshConfig::EMPTY, "main", "a/b.txt").as_deref(),
         Some("https://bitbucket.org/team/repo/src/main/a/b.txt")
     );
 }
@@ -251,7 +257,7 @@ fn commit_permalink_for_azure_devops_https_remote() {
         "https://org@dev.azure.com/org/project/_git/repo",
     )];
     assert_eq!(
-        commit_permalink(&remotes, "abc123").as_deref(),
+        commit_permalink(&remotes, &SshConfig::EMPTY, "abc123").as_deref(),
         Some("https://dev.azure.com/org/project/_git/repo/commit/abc123")
     );
 }
@@ -263,7 +269,7 @@ fn commit_permalink_for_azure_devops_ssh_remote() {
         "git@ssh.dev.azure.com:v3/org/project/repo",
     )];
     assert_eq!(
-        commit_permalink(&remotes, "abc123").as_deref(),
+        commit_permalink(&remotes, &SshConfig::EMPTY, "abc123").as_deref(),
         Some("https://dev.azure.com/org/project/_git/repo/commit/abc123")
     );
 }
@@ -275,7 +281,7 @@ fn commit_permalink_for_legacy_visualstudio_remotes() {
         "https://org.visualstudio.com/project/_git/repo",
     )];
     assert_eq!(
-        commit_permalink(&https, "abc123").as_deref(),
+        commit_permalink(&https, &SshConfig::EMPTY, "abc123").as_deref(),
         Some("https://org.visualstudio.com/project/_git/repo/commit/abc123")
     );
     let ssh = [remote(
@@ -283,7 +289,7 @@ fn commit_permalink_for_legacy_visualstudio_remotes() {
         "git@vs-ssh.visualstudio.com:v3/org/project/repo",
     )];
     assert_eq!(
-        commit_permalink(&ssh, "abc123").as_deref(),
+        commit_permalink(&ssh, &SshConfig::EMPTY, "abc123").as_deref(),
         Some("https://org.visualstudio.com/project/_git/repo/commit/abc123")
     );
 }
@@ -295,7 +301,7 @@ fn file_permalink_for_azure_devops_branch_reference() {
         "git@ssh.dev.azure.com:v3/org/project/repo",
     )];
     assert_eq!(
-        file_permalink(&remotes, "main", "src/main.rs").as_deref(),
+        file_permalink(&remotes, &SshConfig::EMPTY, "main", "src/main.rs").as_deref(),
         Some(
             "https://dev.azure.com/org/project/_git/repo?path=/src/main.rs&version=GBmain&_a=contents"
         )
@@ -311,7 +317,7 @@ fn file_permalink_for_azure_devops_commit_reference() {
     // Both object formats are commits (`GC…`), not branches (`GB…`).
     for sha in [SHA1_ID, SHA256_ID] {
         assert_eq!(
-            file_permalink(&remotes, sha, "src/main.rs"),
+            file_permalink(&remotes, &SshConfig::EMPTY, sha, "src/main.rs"),
             Some(format!(
                 "https://dev.azure.com/org/project/_git/repo?path=/src/main.rs&version=GC{sha}&_a=contents"
             )),
@@ -343,7 +349,7 @@ fn file_permalink_for_azure_devops_encodes_path() {
         "https://org.visualstudio.com/project/_git/repo",
     )];
     assert_eq!(
-        file_permalink(&remotes, "feature/x", "src/my file#1.rs").as_deref(),
+        file_permalink(&remotes, &SshConfig::EMPTY, "feature/x", "src/my file#1.rs").as_deref(),
         Some(
             "https://org.visualstudio.com/project/_git/repo?path=/src/my%20file%231.rs&version=GBfeature/x&_a=contents"
         )
@@ -355,21 +361,24 @@ fn azure_devops_remotes_with_unexpected_shapes_are_rejected() {
     // Missing the `_git` segment means the remote is not an Azure DevOps
     // repo, so no permalink should be produced instead of a broken one.
     let remotes = [remote("origin", "https://dev.azure.com/org/project/repo")];
-    assert_eq!(commit_permalink(&remotes, "abc123"), None);
+    assert_eq!(
+        commit_permalink(&remotes, &SshConfig::EMPTY, "abc123"),
+        None
+    );
     let ssh = [remote("origin", "git@ssh.dev.azure.com:v3/org/repo")];
-    assert_eq!(commit_permalink(&ssh, "abc123"), None);
+    assert_eq!(commit_permalink(&ssh, &SshConfig::EMPTY, "abc123"), None);
 }
 
 #[test]
 fn commit_permalink_for_gitea_and_codeberg() {
     let gitea = [remote("origin", "git@gitea.com:org/repo.git")];
     assert_eq!(
-        commit_permalink(&gitea, "abc123").as_deref(),
+        commit_permalink(&gitea, &SshConfig::EMPTY, "abc123").as_deref(),
         Some("https://gitea.com/org/repo/commit/abc123")
     );
     let codeberg = [remote("origin", "https://codeberg.org/org/repo.git")];
     assert_eq!(
-        commit_permalink(&codeberg, "abc123").as_deref(),
+        commit_permalink(&codeberg, &SshConfig::EMPTY, "abc123").as_deref(),
         Some("https://codeberg.org/org/repo/commit/abc123")
     );
 }
@@ -378,13 +387,13 @@ fn commit_permalink_for_gitea_and_codeberg() {
 fn file_permalink_for_gitea_uses_src_branch_and_src_commit() {
     let remotes = [remote("origin", "git@codeberg.org:org/repo.git")];
     assert_eq!(
-        file_permalink(&remotes, "main", "src/lib.rs").as_deref(),
+        file_permalink(&remotes, &SshConfig::EMPTY, "main", "src/lib.rs").as_deref(),
         Some("https://codeberg.org/org/repo/src/branch/main/src/lib.rs")
     );
     // Both object formats are commits (`src/commit`), not branches.
     for sha in [SHA1_ID, SHA256_ID] {
         assert_eq!(
-            file_permalink(&remotes, sha, "src/lib.rs"),
+            file_permalink(&remotes, &SshConfig::EMPTY, sha, "src/lib.rs"),
             Some(format!(
                 "https://codeberg.org/org/repo/src/commit/{sha}/src/lib.rs"
             )),
@@ -400,7 +409,7 @@ fn commit_permalink_for_code_commit() {
         "https://git-codecommit.eu-west-1.amazonaws.com/v1/repos/my-repo",
     )];
     assert_eq!(
-        commit_permalink(&remotes, "abc123").as_deref(),
+        commit_permalink(&remotes, &SshConfig::EMPTY, "abc123").as_deref(),
         Some(
             "https://eu-west-1.console.aws.amazon.com/codesuite/codecommit/repositories/my-repo/commit/abc123"
         )
@@ -414,14 +423,14 @@ fn file_permalink_for_code_commit() {
         "ssh://git-codecommit.us-east-1.amazonaws.com/v1/repos/my-repo",
     )];
     assert_eq!(
-        file_permalink(&remotes, "main", "src/lib.rs").as_deref(),
+        file_permalink(&remotes, &SshConfig::EMPTY, "main", "src/lib.rs").as_deref(),
         Some(
             "https://us-east-1.console.aws.amazon.com/codesuite/codecommit/repositories/my-repo/browse/refs/heads/main/--/src/lib.rs"
         )
     );
     let sha = SHA1_ID;
     assert_eq!(
-        file_permalink(&remotes, sha, "src/lib.rs").as_deref(),
+        file_permalink(&remotes, &SshConfig::EMPTY, sha, "src/lib.rs").as_deref(),
         Some(
             "https://us-east-1.console.aws.amazon.com/codesuite/codecommit/repositories/my-repo/browse/0123456789abcdef0123456789abcdef01234567/--/src/lib.rs"
         )
@@ -435,29 +444,41 @@ fn code_commit_remotes_with_unexpected_shapes_are_rejected() {
         "origin",
         "https://git-codecommit.amazonaws.com/v1/repos/repo",
     )];
-    assert_eq!(commit_permalink(&no_region, "abc123"), None);
+    assert_eq!(
+        commit_permalink(&no_region, &SshConfig::EMPTY, "abc123"),
+        None
+    );
     let nested_repo = [remote(
         "origin",
         "https://git-codecommit.us-east-1.amazonaws.com/v1/repos/a/b",
     )];
-    assert_eq!(commit_permalink(&nested_repo, "abc123"), None);
+    assert_eq!(
+        commit_permalink(&nested_repo, &SshConfig::EMPTY, "abc123"),
+        None
+    );
 }
 
 #[test]
 fn permalinks_reject_local_paths_and_unsupported_remotes() {
-    assert_eq!(commit_permalink(&[], "abc123"), None);
+    assert_eq!(commit_permalink(&[], &SshConfig::EMPTY, "abc123"), None);
     let local = [remote("origin", "/srv/git/repo.git")];
-    assert_eq!(commit_permalink(&local, "abc123"), None);
+    assert_eq!(commit_permalink(&local, &SshConfig::EMPTY, "abc123"), None);
     let windows_drive = [remote("origin", "C:/git/repo.git")];
-    assert_eq!(commit_permalink(&windows_drive, "abc123"), None);
+    assert_eq!(
+        commit_permalink(&windows_drive, &SshConfig::EMPTY, "abc123"),
+        None
+    );
     let no_path = [remote("origin", "https://github.com/owner")];
-    assert_eq!(commit_permalink(&no_path, "abc123"), None);
+    assert_eq!(
+        commit_permalink(&no_path, &SshConfig::EMPTY, "abc123"),
+        None
+    );
     let no_url = [Remote {
         name: "origin".to_string(),
         url: None,
         default_branch: None,
     }];
-    assert_eq!(commit_permalink(&no_url, "abc123"), None);
+    assert_eq!(commit_permalink(&no_url, &SshConfig::EMPTY, "abc123"), None);
 }
 
 #[test]
@@ -500,7 +521,11 @@ fn remote_web_url_is_the_repository_page() {
             "https://eu-west-1.console.aws.amazon.com/codesuite/codecommit/repositories/my-repo",
         ),
     ] {
-        assert_eq!(remote_web_url(url).as_deref(), Some(expected), "{url}");
+        assert_eq!(
+            remote_web_url(url, &SshConfig::EMPTY).as_deref(),
+            Some(expected),
+            "{url}"
+        );
     }
 }
 
@@ -513,7 +538,7 @@ fn remote_web_url_rejects_local_and_unsupported_urls() {
         "file:///srv/git/repo.git",
         "https://github.com/owner",
     ] {
-        assert_eq!(remote_web_url(url), None, "{url}");
+        assert_eq!(remote_web_url(url, &SshConfig::EMPTY), None, "{url}");
     }
 }
 
@@ -524,7 +549,7 @@ fn remote_web_pages_put_origin_first_then_keep_order() {
         remote("origin", "git@github.com:org/repo.git"),
         remote("upstream", "git@github.com:other/repo.git"),
     ];
-    let pages = remote_web_pages(&remotes);
+    let pages = remote_web_pages(&remotes, &SshConfig::EMPTY);
     let names: Vec<&str> = pages.iter().map(|page| page.remote.as_str()).collect();
     assert_eq!(names, ["origin", "backup", "upstream"]);
     assert_eq!(pages[0].url, "https://github.com/org/repo");
@@ -541,7 +566,7 @@ fn remote_web_pages_skip_remotes_without_a_web_page() {
         remote("local", "/srv/git/repo.git"),
         remote("upstream", "https://github.com/org/repo.git"),
     ];
-    let pages = remote_web_pages(&remotes);
+    let pages = remote_web_pages(&remotes, &SshConfig::EMPTY);
     assert_eq!(
         pages,
         [RemoteWebPage {
@@ -549,7 +574,7 @@ fn remote_web_pages_skip_remotes_without_a_web_page() {
             url: "https://github.com/org/repo".to_string(),
         }]
     );
-    assert!(remote_web_pages(&[]).is_empty());
+    assert!(remote_web_pages(&[], &SshConfig::EMPTY).is_empty());
 }
 
 #[test]
@@ -558,7 +583,7 @@ fn remote_web_pages_list_a_shared_page_once() {
         remote("https", "https://github.com/org/repo.git"),
         remote("origin", "git@github.com:org/repo.git"),
     ];
-    let pages = remote_web_pages(&remotes);
+    let pages = remote_web_pages(&remotes, &SshConfig::EMPTY);
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].remote, "origin");
 }
@@ -571,7 +596,11 @@ fn repo_path_strips_slashes_and_one_git_suffix() {
         ("/org/repo.git/", "org/repo"),
         ("org/repo/", "org/repo"),
         ("org/repo.git.git", "org/repo.git"),
+        ("org/repo.GIT", "org/repo"),
+        ("org/repo.Git/", "org/repo"),
         ("org/.github", "org/.github"),
+        (".git", ""),
+        ("git", "git"),
         ("/", ""),
     ] {
         assert_eq!(repo_path(path), expected, "{path}");
@@ -600,11 +629,11 @@ fn web_port_keeps_only_a_non_default_http_port() {
 #[test]
 fn remote_web_url_lowercases_scheme_and_host_but_keeps_the_path() {
     assert_eq!(
-        remote_web_url("HTTPS://GitHub.COM/Org/Repo.git").as_deref(),
+        remote_web_url("HTTPS://GitHub.COM/Org/Repo.git", &SshConfig::EMPTY).as_deref(),
         Some("https://github.com/Org/Repo")
     );
     assert_eq!(
-        remote_web_url("git@GitLab.com:Group/Repo.git").as_deref(),
+        remote_web_url("git@GitLab.com:Group/Repo.git", &SshConfig::EMPTY).as_deref(),
         Some("https://gitlab.com/Group/Repo")
     );
 }
@@ -612,7 +641,7 @@ fn remote_web_url_lowercases_scheme_and_host_but_keeps_the_path() {
 #[test]
 fn remote_web_url_trims_surrounding_whitespace() {
     assert_eq!(
-        remote_web_url("  git@github.com:org/repo.git\n").as_deref(),
+        remote_web_url("  git@github.com:org/repo.git\n", &SshConfig::EMPTY).as_deref(),
         Some("https://github.com/org/repo")
     );
 }
@@ -626,7 +655,7 @@ fn remote_web_url_serves_git_and_ssh_schemes_over_https() {
         "ssh+git://git@github.com/org/repo.git",
     ] {
         assert_eq!(
-            remote_web_url(url).as_deref(),
+            remote_web_url(url, &SshConfig::EMPTY).as_deref(),
             Some("https://github.com/org/repo"),
             "{url}"
         );
@@ -669,12 +698,12 @@ fn ssh_only_hosts_link_to_their_forge() {
     ] {
         let remotes = [remote("origin", url)];
         assert_eq!(
-            commit_permalink(&remotes, "abc123").as_deref(),
+            commit_permalink(&remotes, &SshConfig::EMPTY, "abc123").as_deref(),
             Some(commit),
             "{url}"
         );
         assert_eq!(
-            file_permalink(&remotes, "main", "a/b.txt").as_deref(),
+            file_permalink(&remotes, &SshConfig::EMPTY, "main", "a/b.txt").as_deref(),
             Some(file),
             "{url}"
         );
@@ -704,7 +733,11 @@ fn other_hosts_keep_their_own_name() {
             "https://git.example.com/org/repo",
         ),
     ] {
-        assert_eq!(remote_web_url(url).as_deref(), Some(page), "{url}");
+        assert_eq!(
+            remote_web_url(url, &SshConfig::EMPTY).as_deref(),
+            Some(page),
+            "{url}"
+        );
     }
     // An address in brackets is not a host with a web page, even one with
     // dots that cutting only a numeric port would leave looking like a host.
@@ -713,7 +746,7 @@ fn other_hosts_keep_their_own_name() {
         "git@[2001:db8::1]:org/repo.git",
         "git@[::ffff:192.0.2.1]:org/repo.git",
     ] {
-        assert_eq!(remote_web_url(url), None, "{url}");
+        assert_eq!(remote_web_url(url, &SshConfig::EMPTY), None, "{url}");
     }
 }
 
@@ -723,7 +756,7 @@ fn remote_web_pages_list_an_ssh_only_host_with_its_web_host_once() {
         remote("origin", "git@ssh.bitbucket.org:team/repo.git"),
         remote("https", "https://bitbucket.org/team/repo.git"),
     ];
-    let pages = remote_web_pages(&remotes);
+    let pages = remote_web_pages(&remotes, &SshConfig::EMPTY);
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].url, "https://bitbucket.org/team/repo");
 }
@@ -731,7 +764,7 @@ fn remote_web_pages_list_an_ssh_only_host_with_its_web_host_once() {
 #[test]
 fn remote_web_url_accepts_scp_syntax_without_a_user() {
     assert_eq!(
-        remote_web_url("github.com:org/repo.git").as_deref(),
+        remote_web_url("github.com:org/repo.git", &SshConfig::EMPTY).as_deref(),
         Some("https://github.com/org/repo")
     );
 }
@@ -744,7 +777,7 @@ fn remote_web_url_ignores_trailing_slashes() {
         "ssh://git@github.com/org/repo.git/",
     ] {
         assert_eq!(
-            remote_web_url(url).as_deref(),
+            remote_web_url(url, &SshConfig::EMPTY).as_deref(),
             Some("https://github.com/org/repo"),
             "{url}"
         );
@@ -761,7 +794,8 @@ fn remote_web_url_never_carries_credentials() {
         "ssh://user:token@github.com/org/repo.git",
         "https://token@dev.azure.com/org/project/_git/repo",
     ] {
-        let web = remote_web_url(url).unwrap_or_else(|| panic!("{url} has a page"));
+        let web =
+            remote_web_url(url, &SshConfig::EMPTY).unwrap_or_else(|| panic!("{url} has a page"));
         assert!(
             !web.contains("token") && !web.contains("ss@") && !web.contains("user"),
             "{url} leaked into {web}"
@@ -776,10 +810,10 @@ fn remote_web_url_rejects_hosts_without_a_domain() {
         "ssh://git@gitserver/org/repo.git",
         "https://intranet/org/repo",
     ] {
-        assert_eq!(remote_web_url(url), None, "{url}");
+        assert_eq!(remote_web_url(url, &SshConfig::EMPTY), None, "{url}");
     }
     assert_eq!(
-        remote_web_url("ssh://git@localhost:2222/org/repo.git").as_deref(),
+        remote_web_url("ssh://git@localhost:2222/org/repo.git", &SshConfig::EMPTY).as_deref(),
         Some("https://localhost/org/repo"),
         "localhost is the one dotless host allowed"
     );
@@ -793,7 +827,7 @@ fn remote_web_url_rejects_unsupported_schemes() {
         "file:///srv/git/org/repo.git",
         "codecommit::us-east-1://my-repo",
     ] {
-        assert_eq!(remote_web_url(url), None, "{url}");
+        assert_eq!(remote_web_url(url, &SshConfig::EMPTY), None, "{url}");
     }
 }
 
@@ -805,14 +839,14 @@ fn remote_web_url_needs_an_owner_and_a_repository() {
         "https://github.example.com/",
         "https://github.example.com",
     ] {
-        assert_eq!(remote_web_url(url), None, "{url}");
+        assert_eq!(remote_web_url(url, &SshConfig::EMPTY), None, "{url}");
     }
 }
 
 #[test]
 fn remote_web_url_keeps_deep_gitlab_subgroups() {
     assert_eq!(
-        remote_web_url("https://gitlab.com/a/b/c/d.git").as_deref(),
+        remote_web_url("https://gitlab.com/a/b/c/d.git", &SshConfig::EMPTY).as_deref(),
         Some("https://gitlab.com/a/b/c/d")
     );
 }
@@ -837,10 +871,14 @@ fn remote_web_url_maps_every_azure_devops_shape() {
             "https://org.visualstudio.com/project/_git/repo",
         ),
     ] {
-        assert_eq!(remote_web_url(url).as_deref(), Some(expected), "{url}");
+        assert_eq!(
+            remote_web_url(url, &SshConfig::EMPTY).as_deref(),
+            Some(expected),
+            "{url}"
+        );
     }
     assert_eq!(
-        remote_web_url("https://dev.azure.com/org/project/repo"),
+        remote_web_url("https://dev.azure.com/org/project/repo", &SshConfig::EMPTY),
         None
     );
 }
@@ -853,7 +891,11 @@ fn remote_web_url_maps_code_commit_over_https_and_ssh() {
         "https://git-codecommit.eu-west-1.amazonaws.com/v1/repos/my-repo",
         "ssh://git-codecommit.eu-west-1.amazonaws.com/v1/repos/my-repo",
     ] {
-        assert_eq!(remote_web_url(url).as_deref(), Some(console), "{url}");
+        assert_eq!(
+            remote_web_url(url, &SshConfig::EMPTY).as_deref(),
+            Some(console),
+            "{url}"
+        );
     }
 }
 
@@ -863,7 +905,7 @@ fn remote_web_pages_skip_an_origin_without_a_web_page() {
         remote("origin", "/srv/git/repo.git"),
         remote("upstream", "https://github.com/org/repo.git"),
     ];
-    let names: Vec<String> = remote_web_pages(&remotes)
+    let names: Vec<String> = remote_web_pages(&remotes, &SshConfig::EMPTY)
         .into_iter()
         .map(|page| page.remote)
         .collect();
@@ -876,7 +918,7 @@ fn remote_web_pages_treat_host_case_as_the_same_page() {
         remote("origin", "git@GitHub.com:org/repo.git"),
         remote("https", "https://github.com/org/repo"),
     ];
-    assert_eq!(remote_web_pages(&remotes).len(), 1);
+    assert_eq!(remote_web_pages(&remotes, &SshConfig::EMPTY).len(), 1);
 }
 
 #[test]
@@ -885,7 +927,7 @@ fn remote_web_pages_keep_the_first_of_two_remotes_sharing_a_page() {
         remote("alpha", "https://github.com/org/repo.git"),
         remote("beta", "git@github.com:org/repo.git"),
     ];
-    let pages = remote_web_pages(&remotes);
+    let pages = remote_web_pages(&remotes, &SshConfig::EMPTY);
     assert_eq!(pages.len(), 1);
     assert_eq!(pages[0].remote, "alpha");
 }
@@ -906,7 +948,7 @@ fn file_permalink_keeps_an_https_port() {
         "https://git.example.com:8443/org/repo.git",
     )];
     assert_eq!(
-        file_permalink(&remotes, "main", "a.txt").as_deref(),
+        file_permalink(&remotes, &SshConfig::EMPTY, "main", "a.txt").as_deref(),
         Some("https://git.example.com:8443/org/repo/blob/main/a.txt")
     );
 }
@@ -923,7 +965,182 @@ fn display_address_drops_the_scheme() {
 #[test]
 fn permalinks_reject_empty_arguments() {
     let remotes = [remote("origin", "git@github.com:org/repo.git")];
-    assert_eq!(commit_permalink(&remotes, "  "), None);
-    assert_eq!(file_permalink(&remotes, "", "a.txt"), None);
-    assert_eq!(file_permalink(&remotes, "main", " "), None);
+    assert_eq!(commit_permalink(&remotes, &SshConfig::EMPTY, "  "), None);
+    assert_eq!(
+        file_permalink(&remotes, &SshConfig::EMPTY, "", "a.txt"),
+        None
+    );
+    assert_eq!(
+        file_permalink(&remotes, &SshConfig::EMPTY, "main", " "),
+        None
+    );
+}
+
+#[test]
+fn remote_web_url_drops_a_query_and_a_fragment() {
+    for url in [
+        "https://github.com/org/repo.git?ref=main",
+        "git+ssh://git@github.com/org/repo.GiT?query#fragment",
+        "git@github.com:org/repo.GIT#fragment",
+    ] {
+        assert_eq!(
+            remote_web_url(url, &SshConfig::EMPTY).as_deref(),
+            Some("https://github.com/org/repo"),
+            "{url}"
+        );
+    }
+    assert_eq!(
+        commit_permalink(
+            &[remote("origin", "https://github.com/org/repo#x")],
+            &SshConfig::EMPTY,
+            "abc123"
+        )
+        .as_deref(),
+        Some("https://github.com/org/repo/commit/abc123")
+    );
+}
+
+#[test]
+fn remote_web_url_rejects_paths_a_browser_would_resolve_elsewhere() {
+    for url in [
+        "https://github.com/org/../repo",
+        "https://github.com/org/./repo",
+        "https://github.com/org/%2E%2e",
+        "git@github.com:org/..",
+        "https://github.com/org/repo\\other",
+        "https://github.com/org/re\u{7}po",
+        "https://github.com/org/repo\u{0}",
+        "https://dev.azure.com/org/../_git/repo",
+        "https://git-codecommit.us-east-1.amazonaws.com/v1/repos/..",
+    ] {
+        assert_eq!(remote_web_url(url, &SshConfig::EMPTY), None, "{url:?}");
+    }
+    assert_eq!(
+        remote_web_url("https://github.com/org/..repo", &SshConfig::EMPTY).as_deref(),
+        Some("https://github.com/org/..repo"),
+        "a name that only starts with dots is a name"
+    );
+}
+
+#[test]
+fn ssh_aliases_link_to_the_host_their_config_names() {
+    let ssh = SshConfig::from_text(
+        "Host github-work gh\n\
+         \x20   HostName github.com\n\
+         Host gl.work\n\
+         \x20   HostName altssh.gitlab.com\n\
+         Host forgejo\n\
+         \x20   HostName %h.corp.example.org\n",
+    );
+    for (url, page) in [
+        (
+            "git@github-work:org/repo.git",
+            "https://github.com/org/repo",
+        ),
+        ("gh:org/repo", "https://github.com/org/repo"),
+        (
+            "ssh://git@github-work/org/repo.git",
+            "https://github.com/org/repo",
+        ),
+        (
+            "git+ssh://git@GH:22/org/repo.git",
+            "https://github.com/org/repo",
+        ),
+        (
+            "git@gl.work:group/repo.git",
+            "https://gitlab.com/group/repo",
+        ),
+        (
+            "git@forgejo:org/repo.git",
+            "https://forgejo.corp.example.org/org/repo",
+        ),
+    ] {
+        assert_eq!(remote_web_url(url, &ssh).as_deref(), Some(page), "{url}");
+        assert_ne!(
+            remote_web_url(url, &SshConfig::EMPTY).as_deref(),
+            Some(page),
+            "{url} needs its alias"
+        );
+    }
+    let remotes = [remote("origin", "git@github-work:org/repo.git")];
+    assert_eq!(
+        commit_permalink(&remotes, &ssh, "abc123").as_deref(),
+        Some("https://github.com/org/repo/commit/abc123")
+    );
+    assert_eq!(
+        file_permalink(&remotes, &ssh, "main", "a.txt").as_deref(),
+        Some("https://github.com/org/repo/blob/main/a.txt")
+    );
+    assert_eq!(remote_web_pages(&remotes, &ssh).len(), 1);
+}
+
+/// A host with a dot may serve the web pages itself while its SSH service
+/// lives elsewhere, so only a known forge replaces it; an alias set to an IP
+/// address has no web host to link to.
+#[test]
+fn ssh_aliases_keep_a_real_host_and_never_link_to_an_address() {
+    let ssh = SshConfig::from_text(
+        "Host git.example.org\n\
+         \x20   HostName ssh.git.example.org\n\
+         Host lab\n\
+         \x20   HostName 10.0.0.5\n\
+         Host short\n\
+         \x20   HostName 10.0.5\n\
+         Host hex\n\
+         \x20   HostName 0x7f.1\n\
+         Host numbered\n\
+         \x20   HostName git1.example.org\n\
+         Host github.com\n\
+         \x20   HostName ssh.github.com\n\
+         Host gitlab.com\n\
+         \x20   HostName git.example.org\n",
+    );
+    for (url, page) in [
+        (
+            "git@git.example.org:org/repo.git",
+            Some("https://git.example.org/org/repo"),
+        ),
+        ("git@lab:org/repo.git", None),
+        ("git@short:org/repo.git", None),
+        ("git@hex:org/repo.git", None),
+        (
+            "git@numbered:org/repo.git",
+            Some("https://git1.example.org/org/repo"),
+        ),
+        (
+            "git@github.com:org/repo.git",
+            Some("https://github.com/org/repo"),
+        ),
+        (
+            "git@gitlab.com:org/repo.git",
+            Some("https://gitlab.com/org/repo"),
+        ),
+    ] {
+        assert_eq!(remote_web_url(url, &ssh).as_deref(), page, "{url}");
+    }
+}
+
+#[test]
+fn only_ssh_remotes_consult_the_ssh_config() {
+    let ssh = SshConfig::from_text(
+        "Host git.example.org intranet\n\
+         \x20   HostName github.com\n",
+    );
+    for (url, page) in [
+        (
+            "https://git.example.org/org/repo.git",
+            Some("https://git.example.org/org/repo"),
+        ),
+        (
+            "git://git.example.org/org/repo.git",
+            Some("https://git.example.org/org/repo"),
+        ),
+        ("https://intranet/org/repo.git", None),
+        (
+            "ssh://intranet/org/repo.git",
+            Some("https://github.com/org/repo"),
+        ),
+    ] {
+        assert_eq!(remote_web_url(url, &ssh).as_deref(), page, "{url}");
+    }
 }

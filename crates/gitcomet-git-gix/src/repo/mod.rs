@@ -13,10 +13,10 @@ use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
     BlameLine, CancellationToken, CheckoutRemoteBranchMode, CommandOutput, CommitOperationOutcome,
     ConflictFileStages, ConflictSide, ForcePushLease, GitHooks, GitRepository,
-    InteractiveRebaseEntry, MergetoolResult, PullMode, RemoteUrlKind, ResetMode, Result,
-    RewordCommitOutcome, SafePushAfterCommitContext, SafePushAfterCommitDecision,
-    SafePushAfterCommitTarget, SequencerState, SubmoduleTrustDecision, SubmoduleTrustTarget,
-    WorktreeCheckout,
+    InteractiveRebaseEntry, MergeFastForward, MergetoolResult, PullFetchScope, PullMode,
+    RemoteUrlKind, ResetMode, Result, RewordCommitOutcome, SafePushAfterCommitContext,
+    SafePushAfterCommitDecision, SafePushAfterCommitTarget, SequencerState, SubmoduleTrustDecision,
+    SubmoduleTrustTarget, WorktreeCheckout,
 };
 use std::path::{Path, PathBuf};
 use std::process::Command;
@@ -218,6 +218,20 @@ type DivergenceCache = std::sync::Mutex<
     rustc_hash::FxHashMap<(gix::ObjectId, gix::ObjectId, ShallowSnapshot), UpstreamDivergence>,
 >;
 const DIVERGENCE_CACHE_LIMIT: usize = 512;
+
+/// Commits on no remote branch for the tips the last branch listing asked
+/// about, valid for the remote tips and shallow boundary they were counted
+/// against. Replaced on every listing, so it never outgrows the branch list.
+type UnpushedCache = std::sync::Mutex<Option<git_ops::UnpushedCounts>>;
+
+/// Each branch tip's committer date. A commit never changes, so an entry stays
+/// right; replaced on every listing with the tips it asked about.
+type TipTimeCache = std::sync::Mutex<rustc_hash::FxHashMap<gix::ObjectId, i64>>;
+
+/// Each tag's creation time, by the object its ref names: the tag object, or
+/// a lightweight tag's commit. An object never changes, so an entry stays
+/// right; replaced on every listing with the tags it listed.
+type TagTimeCache = std::sync::Mutex<rustc_hash::FxHashMap<gix::ObjectId, std::time::SystemTime>>;
 
 type RefMetadataCache =
     std::sync::Mutex<Option<(u64, Arc<rustc_hash::FxHashMap<String, RefMetadata>>)>>;
@@ -437,6 +451,9 @@ pub(crate) struct GixRepo {
     tree_index_cache: std::sync::Mutex<Option<TreeIndexCacheEntry>>,
     history_cache: log::cache::HistoryCache,
     divergence_cache: DivergenceCache,
+    unpushed_cache: UnpushedCache,
+    tip_time_cache: TipTimeCache,
+    tag_time_cache: TagTimeCache,
     /// `list_ref_metadata` output keyed by the ref namespace fingerprint; the
     /// `git for-each-ref` spawn and parse only rerun when a ref moved.
     ref_metadata_cache: RefMetadataCache,
@@ -501,6 +518,9 @@ impl GixRepo {
             tree_index_cache: std::sync::Mutex::new(None),
             history_cache: Default::default(),
             divergence_cache: DivergenceCache::default(),
+            unpushed_cache: UnpushedCache::default(),
+            tip_time_cache: TipTimeCache::default(),
+            tag_time_cache: TagTimeCache::default(),
             ref_metadata_cache: std::sync::Mutex::new(None),
             preview_blob_verified: std::sync::Mutex::default(),
             worktree_source_memo: std::sync::Mutex::default(),
@@ -1224,10 +1244,14 @@ impl GitRepository for GixRepo {
         self.pull_branch_with_output_impl(remote, branch)
     }
 
-    fn merge_ref_with_output(&self, reference: &str) -> Result<CommandOutput> {
+    fn merge_ref_with_output(
+        &self,
+        reference: &str,
+        fast_forward: MergeFastForward,
+    ) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.merge_ref_with_output_impl(reference)
+        self.merge_ref_with_output_impl(reference, fast_forward)
     }
 
     fn squash_ref_with_output(&self, reference: &str) -> Result<CommandOutput> {
@@ -1472,6 +1496,12 @@ impl GitRepository for GixRepo {
         self.stash_drop_impl(index)
     }
 
+    fn stash_branch(&self, name: &str, index: usize) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.stash_branch_impl(name, index)
+    }
+
     fn stage(&self, paths: &[&Path]) -> Result<()> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
@@ -1598,10 +1628,10 @@ impl GitRepository for GixRepo {
         self.fetch_refspecs_with_output_impl(remote, refspecs)
     }
 
-    fn pull(&self, mode: PullMode) -> Result<CommandOutput> {
+    fn pull(&self, mode: PullMode, scope: PullFetchScope) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.pull_with_output_impl(mode)
+        self.pull_with_output_impl(mode, scope)
     }
 
     fn push_with_tags(

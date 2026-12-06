@@ -19,6 +19,7 @@ fn band(lanes: &[LanePaint], node_col: u16) -> GraphRow {
         edges_out: Default::default(),
         node_col,
         node_color_ix: 0,
+        node_dotted: false,
         is_merge: false,
         from_node_cols: history_graph::from_node_cols_of(lanes),
     }
@@ -95,6 +96,7 @@ fn a_fork_whisker_does_not_collapse_the_highlight_to_one_row() {
         edges_out: Default::default(),
         node_col: 0,
         node_color_ix: 7,
+        node_dotted: false,
         is_merge: false,
         from_node_cols: [0].into_iter().collect(),
     };
@@ -105,6 +107,7 @@ fn a_fork_whisker_does_not_collapse_the_highlight_to_one_row() {
         edges_out: Default::default(),
         node_col: 0,
         node_color_ix: 7,
+        node_dotted: false,
         is_merge: false,
         from_node_cols: Default::default(),
     };
@@ -323,10 +326,10 @@ fn only_the_selected_lane_keeps_its_colour() {
     );
     assert_eq!(
         washed,
-        history_canvas::selection_related_lane_color(
+        crate::view::lane_colors::toned(
             theme,
             history_graph::lane_color(theme, other),
-            Some(false)
+            crate::view::lane_colors::LaneTone::Washed
         ),
         "reusing the row dimming's mix keeps the two reading alike"
     );

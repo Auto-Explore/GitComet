@@ -308,6 +308,63 @@ impl PopoverHost {
         self.dismiss_inline_popover(window, cx);
     }
 
+    pub(in crate::view::panels::popover) fn can_submit_stash_branch(
+        &self,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        matches!(self.popover, Some(PopoverKind::StashBranchPrompt { .. }))
+            && self.create_branch_input.read_with(cx, |input, _| {
+                is_submittable_branch_name(input.text().trim())
+            })
+    }
+
+    /// Branches from the prompt's stash, found again by its commit: popping
+    /// or dropping another stash since the prompt opened renumbers it.
+    pub(in crate::view::panels::popover) fn submit_stash_branch(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(PopoverKind::StashBranchPrompt { repo_id, stash, .. }) = self.popover.clone()
+        else {
+            return;
+        };
+        let name = self
+            .create_branch_input
+            .read_with(cx, |input, _| input.text().trim().to_string());
+        if !is_submittable_branch_name(&name) {
+            return;
+        }
+        let index = self
+            .state
+            .repos
+            .iter()
+            .find(|repo| repo.id == repo_id)
+            .and_then(|repo| repo.stashes.ready())
+            .and_then(|stashes| stashes.iter().find(|entry| entry.id == stash))
+            .map(|entry| entry.index);
+        self.dismiss_inline_popover(window, cx);
+        let Some(index) = index else {
+            let root = self.root_view.clone();
+            cx.defer(move |cx| {
+                let _ = root.request(
+                    RootRequest::Toast(
+                        components::ToastKind::Warning,
+                        "This stash no longer exists.".to_owned(),
+                    ),
+                    None,
+                    cx,
+                );
+            });
+            return;
+        };
+        self.store.dispatch(Msg::StashBranch {
+            repo_id,
+            name,
+            index,
+        });
+    }
+
     pub(in crate::view::panels::popover) fn can_submit_checkout_remote_branch(
         &self,
         cx: &mut gpui::Context<Self>,

@@ -1181,6 +1181,7 @@ fn a_changed_tag_list_invalidates_the_sidebar_rows() {
         Loadable::Ready(vec![Tag {
             name: "v1.0".to_string(),
             target: CommitId("abc123".into()),
+            created: None,
         }])
     };
 
@@ -1619,4 +1620,139 @@ fn history_remote_branches_leave_out_only_the_hidden_remotes() {
     );
     repo.remote_branches = Loadable::Loading;
     assert!(repo.history_remote_branches().is_empty());
+}
+
+fn commit_selection(ids: &[&str]) -> CommitMultiSelection {
+    CommitMultiSelection {
+        commits: Arc::new(ids.iter().map(|id| CommitId((*id).into())).collect()),
+        ..Default::default()
+    }
+}
+
+#[test]
+fn toggling_the_working_tree_adds_and_removes_it_beside_commits() {
+    let selection = commit_selection(&["c1"]);
+
+    let paired = selection.toggle_working_tree(SelectedWorkingTree::Own);
+    assert_eq!(paired.working_tree, Some(SelectedWorkingTree::Own));
+    assert_eq!(paired.commits, selection.commits);
+    assert_eq!(paired.row_count(), 2);
+    assert!(!paired.is_multi(), "is_multi counts commits only");
+
+    let unpaired = paired.toggle_working_tree(SelectedWorkingTree::Own);
+    assert_eq!(unpaired, selection);
+    assert_eq!(unpaired.row_count(), 1);
+}
+
+#[test]
+fn the_working_tree_alone_is_the_default_selection() {
+    let lone = CommitMultiSelection::default().toggle_working_tree(SelectedWorkingTree::Own);
+    assert_eq!(lone, CommitMultiSelection::default());
+
+    let paired = commit_selection(&["c1"]).toggle_working_tree(SelectedWorkingTree::Own);
+    let (emptied, focus) = paired.select(
+        CommitId("c1".into()),
+        crate::msg::CommitSelectMode::Toggle,
+        None,
+        None,
+        0,
+    );
+    assert_eq!(emptied, CommitMultiSelection::default());
+    assert_eq!(focus, None);
+}
+
+#[test]
+fn only_toggle_and_a_click_inside_the_selection_keep_the_working_tree() {
+    use crate::msg::CommitSelectMode;
+    let paired = commit_selection(&["c2", "c1"]).toggle_working_tree(SelectedWorkingTree::Own);
+    let order = Some(vec![CommitId("c2".into()), CommitId("c1".into())]);
+    let kept = |mode: CommitSelectMode, id: &str| {
+        paired
+            .select(CommitId(id.into()), mode, None, order.clone(), 0)
+            .0
+            .working_tree
+    };
+
+    assert_eq!(
+        kept(CommitSelectMode::Toggle, "c1"),
+        Some(SelectedWorkingTree::Own)
+    );
+    assert_eq!(
+        kept(CommitSelectMode::Toggle, "c3"),
+        Some(SelectedWorkingTree::Own)
+    );
+    assert_eq!(
+        kept(CommitSelectMode::PreserveIfSelected, "c1"),
+        Some(SelectedWorkingTree::Own)
+    );
+    assert_eq!(kept(CommitSelectMode::PreserveIfSelected, "c3"), None);
+    assert_eq!(kept(CommitSelectMode::Single, "c1"), None);
+    assert_eq!(kept(CommitSelectMode::Range, "c1"), None);
+}
+
+#[test]
+fn seeding_puts_the_shown_working_tree_into_the_selection() {
+    let selection = commit_selection(&["c1"]);
+    assert_eq!(
+        selection
+            .clone()
+            .seeded(Some(SelectedWorkingTree::Own))
+            .working_tree,
+        Some(SelectedWorkingTree::Own)
+    );
+    assert_eq!(selection.clone().seeded(None), selection);
+}
+
+#[test]
+fn the_working_tree_is_shown_by_default_only_while_its_row_is_listed() {
+    let mut repo = new_repo();
+    assert!(!repo.shows_uncommitted_changes_row());
+    assert_eq!(repo.shown_working_tree_selection(), None, "a clean tree");
+
+    repo.set_worktree_status(Loadable::Ready(vec![file_status(
+        "a.txt",
+        FileStatusKind::Modified,
+    )]));
+    assert!(repo.shows_uncommitted_changes_row());
+    assert_eq!(
+        repo.shown_working_tree_selection(),
+        Some(SelectedWorkingTree::Own)
+    );
+
+    repo.set_commit_multi_selection(commit_selection(&["c1"]));
+    repo.set_selected_commit(Some(CommitId("c1".into())));
+    assert_eq!(
+        repo.shown_working_tree_selection(),
+        None,
+        "a selected commit"
+    );
+
+    repo.set_worktree_selection(Some(PathBuf::from("/tmp/linked")));
+    assert_eq!(repo.shown_working_tree_selection(), None, "a worktree row");
+}
+
+#[test]
+fn a_paired_working_tree_stays_shown_after_the_tree_goes_clean() {
+    let mut repo = new_repo();
+    repo.set_commit_multi_selection(
+        commit_selection(&["c1"]).toggle_working_tree(SelectedWorkingTree::Own),
+    );
+    repo.set_selected_commit(Some(CommitId("c1".into())));
+
+    assert!(!repo.shows_uncommitted_changes_row());
+    assert_eq!(
+        repo.shown_working_tree_selection(),
+        Some(SelectedWorkingTree::Own)
+    );
+}
+
+#[test]
+fn a_bare_repository_lists_no_uncommitted_changes_row() {
+    let mut repo = new_repo();
+    repo.set_worktree_status(Loadable::Ready(vec![file_status(
+        "a.txt",
+        FileStatusKind::Modified,
+    )]));
+    repo.repository_mode = Some(RepositoryMode::Bare);
+    assert!(!repo.shows_uncommitted_changes_row());
 }

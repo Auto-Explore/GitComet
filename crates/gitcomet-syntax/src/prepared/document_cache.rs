@@ -919,6 +919,7 @@ impl TreesitterDocumentCache {
                 polled_results.push(result);
             }
         }
+        let mut parked_for_others = Vec::new();
         if !polled_results.is_empty() {
             let mut deferred = match worker.deferred_results.lock() {
                 Ok(guard) => guard,
@@ -933,9 +934,19 @@ impl TreesitterDocumentCache {
                 if should_apply_chunk_build_result(&result, current_thread, target_cache_key) {
                     ready_results.push(result);
                 } else {
+                    if result.thread_id != current_thread
+                        && !parked_for_others.contains(&result.thread_id)
+                    {
+                        parked_for_others.push(result.thread_id);
+                    }
                     deferred.push_back(result);
                 }
             }
+        }
+        // The worker woke the requesting thread when it sent these, and that
+        // thread may already have looked while this drain held them.
+        for thread in parked_for_others {
+            worker.completion_wakes.wake(thread);
         }
 
         let mut applied = 0usize;

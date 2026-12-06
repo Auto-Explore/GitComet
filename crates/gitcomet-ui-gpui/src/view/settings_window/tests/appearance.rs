@@ -355,7 +355,7 @@ fn ui_font_dropdown_wheel_scrolls_inner_list_before_outer_window(cx: &mut gpui::
 
     cx.update(|_window, app| {
         let _ = settings_window.update(app, |settings, _window, cx| {
-            settings.ui_font_options = synthetic_fonts.clone();
+            settings.font_pickers.ui_options = synthetic_fonts.clone();
             settings.ui_font_family = synthetic_fonts[0].clone();
             settings.set_expanded_section(Some(SettingsSection::UiFont), cx);
             settings.settings_window_scroll = ScrollHandle::default();
@@ -756,6 +756,8 @@ fn appearance_page_owns_themes_fonts_scale_and_density_in_search() {
         "ligatures",
         "ui scale",
         "window controls",
+        "close button",
+        "tabs",
     ] {
         assert!(
             SettingsCategory::Appearance.matches_query(query),

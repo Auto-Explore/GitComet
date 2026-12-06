@@ -172,6 +172,7 @@ impl PopoverHost {
         let timezone = preferences.appearance.timezone;
         let show_timezone = preferences.appearance.show_timezone;
         let history_relative_dates = preferences.history.relative_dates;
+        let git_activity_auto_open = preferences.activity.auto_open;
         let change_tracking_view = preferences.change_tracking.view;
         let diff_content_mode = preferences.diff.content_mode;
         let diff_whitespace_mode = preferences.diff.whitespace_mode;
@@ -212,6 +213,7 @@ impl PopoverHost {
                     .map(|repo| repo.feedback.hook_activity_rev)
             });
             this.state = next_state;
+            this.git_activity_auto_open = model.read(cx).preferences.activity.auto_open;
             this.sync_bare_mode_confirmation(cx);
             this.close_working_tree_prompt_in_bare_mode(cx);
             this.follow_open_menu(shown_menu, cx);
@@ -634,6 +636,7 @@ impl PopoverHost {
                     this.popover,
                     Some(PopoverKind::CreateBranchFromRefPrompt { .. })
                         | Some(PopoverKind::RenameBranchPrompt { .. })
+                        | Some(PopoverKind::StashBranchPrompt { .. })
                         | Some(PopoverKind::CheckoutRemoteBranchPrompt { .. })
                 )
             },
@@ -645,6 +648,8 @@ impl PopoverHost {
                     this.submit_create_branch(window, cx);
                 } else if matches!(this.popover, Some(PopoverKind::RenameBranchPrompt { .. })) {
                     this.submit_rename_branch(window, cx);
+                } else if matches!(this.popover, Some(PopoverKind::StashBranchPrompt { .. })) {
+                    this.submit_stash_branch(window, cx);
                 } else {
                     this.submit_checkout_remote_branch(cx);
                 }
@@ -815,6 +820,7 @@ impl PopoverHost {
             timezone,
             show_timezone,
             history_relative_dates,
+            git_activity_auto_open,
             change_tracking_view,
             diff_content_mode,
             diff_whitespace_mode,
@@ -868,6 +874,7 @@ impl PopoverHost {
             menu_invoker_focus: None,
             focus_return: None,
             markdown_image_approval: None,
+            extension_menu_items: Vec::new(),
             active_invoker: None,
             popover_opened_from_diff_panel: false,
             tab_scope,
@@ -1205,6 +1212,25 @@ impl PopoverHost {
         self.popover.clone()
     }
 
+    /// The open menu's entry labels, extension entries included.
+    #[cfg(test)]
+    pub(in crate::view) fn open_menu_labels_for_test(
+        &self,
+        cx: &gpui::Context<Self>,
+    ) -> Vec<String> {
+        self.popover
+            .as_ref()
+            .and_then(|kind| self.context_menu_model(kind, cx))
+            .map(|model| {
+                model
+                    .entry_labels()
+                    .into_iter()
+                    .map(str::to_string)
+                    .collect()
+            })
+            .unwrap_or_default()
+    }
+
     #[cfg(test)]
     pub(in crate::view) fn popover_opened_from_diff_panel_for_tests(&self) -> bool {
         self.popover_opened_from_diff_panel
@@ -1408,6 +1434,7 @@ impl PopoverHost {
         self.menu_invoker_focus = None;
         self.focus_return = None;
         self.markdown_image_approval = None;
+        self.extension_menu_items.clear();
         self.notify_fingerprint.clear();
         self.sync_titlebar_app_menu_state(cx);
         self.clear_active_context_menu_invoker(cx);
@@ -1488,6 +1515,7 @@ impl PopoverHost {
             self.popover,
             Some(PopoverKind::CreateBranchFromRefPrompt { .. })
                 | Some(PopoverKind::RenameBranchPrompt { .. })
+                | Some(PopoverKind::StashBranchPrompt { .. })
                 | Some(PopoverKind::CheckoutRemoteBranchPrompt { .. })
                 | Some(PopoverKind::StashPrompt)
                 | Some(PopoverKind::CommitPrompt { .. })
@@ -1551,6 +1579,7 @@ impl PopoverHost {
         match self.popover.as_ref() {
             Some(PopoverKind::CreateBranchFromRefPrompt { .. })
             | Some(PopoverKind::RenameBranchPrompt { .. })
+            | Some(PopoverKind::StashBranchPrompt { .. })
             | Some(PopoverKind::StashPrompt)
             | Some(PopoverKind::CommitPrompt { .. })
             | Some(PopoverKind::StashPickerPrompt { .. })
@@ -1718,6 +1747,7 @@ impl PopoverHost {
             focus_return,
             new_source,
             markdown_image_approval,
+            extension_items,
         } = kind.into();
         if let Some(repo_id) = kind.working_tree_repository(self.active_repo_id())
             && self
@@ -1732,6 +1762,7 @@ impl PopoverHost {
         }
         self.focus_return = focus_return;
         self.markdown_image_approval = markdown_image_approval;
+        self.extension_menu_items = extension_items;
         // Branch-collision prompts are also held in shared state. Replacing one
         // without resolving it leaves that state occupied, so the same
         // collision cannot emit a fresh prompt later.
@@ -1838,6 +1869,7 @@ impl PopoverHost {
                 &kind,
                 PopoverKind::CreateBranchFromRefPrompt { .. }
                     | PopoverKind::RenameBranchPrompt { .. }
+                    | PopoverKind::StashBranchPrompt { .. }
                     | PopoverKind::StashPrompt
                     | PopoverKind::CommitPrompt { .. }
                     | PopoverKind::StashPickerPrompt { .. }
@@ -2006,6 +2038,17 @@ impl PopoverHost {
                     let focus = self
                         .create_branch_input
                         .read_with(cx, |i, _| i.focus_handle());
+                    window.focus(&focus, cx);
+                }
+                PopoverKind::StashBranchPrompt { .. } => {
+                    self.create_branch_input.update(cx, |input, cx| {
+                        input.clear_transient_key_presses();
+                        input.set_text("", cx);
+                        cx.notify();
+                    });
+                    let focus = self
+                        .create_branch_input
+                        .read_with(cx, |input, _| input.focus_handle());
                     window.focus(&focus, cx);
                 }
                 PopoverKind::RenameBranchPrompt { name, .. } => {

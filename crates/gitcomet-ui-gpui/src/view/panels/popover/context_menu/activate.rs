@@ -14,6 +14,10 @@ use crate::view::WorktreePopoverKind;
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use gitcomet_state::history_filter::HistoryFilterMsg;
 
+/// Every remote tag into a local tag of the same name; unforced, so a tag that
+/// differs locally is reported, never moved.
+const TAGS_REFSPEC: &str = "refs/tags/*:refs/tags/*";
+
 impl PopoverHost {
     pub(in crate::view) fn context_menu_activate_action(
         &mut self,
@@ -172,6 +176,13 @@ impl PopoverHost {
             ContextMenuAction::BrowseRepositoryAtCommit { repo_id, commit_id } => {
                 self.store
                     .dispatch(Msg::BrowseRepositoryAtCommit { repo_id, commit_id });
+            }
+            ContextMenuAction::EditCommitMessage { repo_id, commit_id } => {
+                // The editor takes the focus; the chip's chevron must not take it back.
+                restore_invoker_focus_after_action = false;
+                self.details_pane.update(cx, |pane, cx| {
+                    pane.begin_commit_reword(repo_id, &commit_id, window, cx);
+                });
             }
             ContextMenuAction::RevealHistoryCommit { repo_id, commit_id } => {
                 self.main_pane.update(cx, |main, cx| {
@@ -1003,6 +1014,17 @@ impl PopoverHost {
             ContextMenuAction::LoadWorktrees { repo_id } => {
                 self.store.dispatch(Msg::LoadWorktrees { repo_id });
             }
+            ContextMenuAction::LoadStashes { repo_id } => {
+                self.store.dispatch(Msg::LoadStashes { repo_id });
+            }
+            ContextMenuAction::FetchTags { repo_id, remote } => {
+                self.store
+                    .dispatch(Msg::Fetch(gitcomet_state::msg::FetchMsg::Refspecs {
+                        repo_id,
+                        remote,
+                        refspecs: vec![TAGS_REFSPEC.to_owned()],
+                    }));
+            }
             ContextMenuAction::Pull { repo_id, mode } => {
                 self.store.dispatch(Msg::Pull { repo_id, mode });
             }
@@ -1017,8 +1039,16 @@ impl PopoverHost {
                     branch,
                 });
             }
-            ContextMenuAction::MergeRef { repo_id, reference } => {
-                self.store.dispatch(Msg::MergeRef { repo_id, reference });
+            ContextMenuAction::MergeRef {
+                repo_id,
+                reference,
+                fast_forward,
+            } => {
+                self.store.dispatch(Msg::MergeRef {
+                    repo_id,
+                    reference,
+                    fast_forward,
+                });
             }
             ContextMenuAction::SquashRef { repo_id, reference } => {
                 self.store.dispatch(Msg::SquashRef { repo_id, reference });

@@ -3,7 +3,9 @@ use super::branch_sidebar::{
     branch_sidebar_source_matches_cached,
 };
 use super::*;
-use gitcomet_core::domain::{Branch, LogPage, LogScope, RemoteBranch, StashEntry, Tag};
+use gitcomet_core::domain::{
+    Branch, BranchPublication, LogPage, LogScope, RemoteBranch, StashEntry, Tag,
+};
 use rustc_hash::FxHasher;
 use smallvec::SmallVec;
 use std::cell::RefCell;
@@ -44,6 +46,46 @@ pub(super) struct HistoryDecorationCache {
     pub(super) branch_names: Arc<[SharedString]>,
 }
 
+#[derive(Default)]
+pub(in crate::view) struct HistoryRemoteRefs {
+    pub(in crate::view) tips: Arc<FxHashSet<CommitId>>,
+}
+
+impl HistoryRemoteRefs {
+    /// Only remote branches put a commit on a remote: a local branch's tip,
+    /// tracked or not, may hold commits it has not pushed.
+    pub(in crate::view) fn new(remotes: &[RemoteBranch]) -> Self {
+        Self {
+            tips: Arc::new(remotes.iter().map(|remote| remote.target.clone()).collect()),
+        }
+    }
+
+    pub(in crate::view) fn dotted_page(
+        tips: &FxHashSet<CommitId>,
+        commits: &[Commit],
+        visible_indices: &HistoryVisibleIndices,
+    ) -> Vec<bool> {
+        if tips.is_empty() {
+            return vec![true; visible_indices.len()];
+        }
+        let rows: FxHashMap<_, _> = commits
+            .iter()
+            .enumerate()
+            .map(|(row, commit)| (commit.id.as_ref(), row))
+            .collect();
+        let mut dotted = vec![true; commits.len()];
+        let mut pending: Vec<_> = tips.iter().map(AsRef::as_ref).collect();
+        while let Some(id) = pending.pop() {
+            if let Some(&row) = rows.get(id)
+                && std::mem::replace(&mut dotted[row], false)
+            {
+                pending.extend(commits[row].parent_ids.iter().map(AsRef::as_ref));
+            }
+        }
+        visible_indices.iter().map(|row| dotted[row]).collect()
+    }
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct HistoryBaseCacheRequest {
     pub(super) repo_id: RepoId,
@@ -57,6 +99,7 @@ pub(super) struct HistoryBaseCacheRequest {
     pub(super) branches_rev: u64,
     pub(super) remote_branches: HistoryRemoteBranchesKey,
     pub(super) stashes_rev: u64,
+    pub(super) line_tips: Arc<FxHashSet<CommitId>>,
 }
 
 /// The remote branches the graph shows: the loaded list's revision and the
@@ -400,12 +443,12 @@ pub(in crate::view) fn history_text_hash(text: &str) -> u64 {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) struct HistoryAuthorVm {
     name: HistoryTextVm,
-    pub(in crate::view) initials: HistoryTextVm,
+    pub(in crate::view) initials: SharedString,
 }
 
 impl HistoryAuthorVm {
     pub(in crate::view) fn new(name: SharedString) -> Self {
-        let initials = HistoryTextVm::new(components::author_initials(name.as_ref()).into());
+        let initials = components::author_initials(name.as_ref()).into();
         Self {
             name: HistoryTextVm::new(name),
             initials,
@@ -630,8 +673,44 @@ pub(in crate::view) enum HistoryBranchChipKind {
     Branch {
         is_head: bool,
         targets: Arc<[BranchMenuTarget]>,
+        sync: HistoryBranchSync,
     },
     DetachedHead,
+}
+
+/// What a local branch's pill says about its remote.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(in crate::view) enum HistoryBranchSync {
+    /// Nothing to push or pull: the pill shows where the branch lives.
+    #[default]
+    Settled,
+    /// Against its upstream; at least one count is non-zero.
+    Tracking { ahead: usize, behind: usize },
+    /// No upstream, and this many commits, never zero, are on no remote.
+    Unpushed { commits: usize },
+    /// Its upstream's remote branch is gone.
+    UpstreamGone,
+}
+
+impl HistoryBranchSync {
+    pub(in crate::view) fn of(branch: &Branch) -> Self {
+        if branch.upstream.is_some() {
+            return match branch.divergence {
+                Some(divergence) if divergence.ahead > 0 || divergence.behind > 0 => {
+                    Self::Tracking {
+                        ahead: divergence.ahead,
+                        behind: divergence.behind,
+                    }
+                }
+                _ => Self::Settled,
+            };
+        }
+        match branch.publication {
+            BranchPublication::Unpushed { commits } if commits > 0 => Self::Unpushed { commits },
+            BranchPublication::UpstreamGone => Self::UpstreamGone,
+            BranchPublication::Unpushed { .. } | BranchPublication::NotMeasured => Self::Settled,
+        }
+    }
 }
 
 type HistoryBranchChips = Arc<[HistoryBranchChipVm]>;
@@ -641,6 +720,8 @@ type HistoryBranchChipsByTarget<'a> = FxHashMap<&'a str, HistoryBranchChips>;
 pub(in crate::view) struct HistoryRefListItem {
     pub(in crate::view) text: HistoryTextVm,
     pub(in crate::view) kind: HistoryRefListItemKind,
+    /// A local branch's push and pull state in words.
+    pub(in crate::view) status: Option<SharedString>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1093,6 +1174,7 @@ pub(in crate::view) fn build_history_branch_text_by_target<'a>(
 #[derive(Clone, Default)]
 struct HistoryBranchChipGroup {
     has_local: bool,
+    local_sync: HistoryBranchSync,
     remote_targets: SmallVec<[BranchMenuTarget; 2]>,
 }
 
@@ -1134,13 +1216,20 @@ fn history_branch_chips_from_groups(
         if group.has_local {
             targets.push(BranchMenuTarget::local(name.clone()));
         }
+        // A remote branch of the same name on this commit already shows the
+        // local one in sync with it.
+        let sync = if group.remote_targets.is_empty() {
+            group.local_sync
+        } else {
+            HistoryBranchSync::Settled
+        };
         targets.extend(group.remote_targets);
-
         chips.push(HistoryBranchChipVm {
             text: HistoryTextVm::new(SharedString::from(name.clone())),
             kind: HistoryBranchChipKind::Branch {
                 is_head: head_branch == Some(name.as_str()),
                 targets: targets.into(),
+                sync,
             },
         });
     }
@@ -1161,12 +1250,13 @@ pub(in crate::view) fn build_history_branch_chips_by_target<'a>(
         );
 
     for branch in branches {
-        groups_by_target
+        let group = groups_by_target
             .entry(branch.target.as_ref())
             .or_default()
             .entry(branch.name.clone())
-            .or_default()
-            .has_local = true;
+            .or_default();
+        group.has_local = true;
+        group.local_sync = HistoryBranchSync::of(branch);
     }
 
     for branch in remote_branches {
@@ -1203,8 +1293,65 @@ pub(in crate::view) fn build_history_branch_chips_by_target<'a>(
     (chips_by_target, head_branch_chips)
 }
 
-fn history_branch_ref_item(name: HistoryBranchNameRef<'_>) -> HistoryRefListItem {
+type LocalBranchesByName<'a> = FxHashMap<&'a str, &'a Branch>;
+
+fn commits_phrase(count: usize) -> String {
+    if count == 1 {
+        "1 commit".to_owned()
+    } else {
+        format!("{count} commits")
+    }
+}
+
+/// The pill's sync state in words, for the refs hover and the sidebar's
+/// branch tooltip.
+pub(in crate::view) fn history_branch_sync_status(branch: &Branch) -> Option<SharedString> {
+    let upstream = || {
+        branch
+            .upstream
+            .as_ref()
+            .map(|upstream| format!("{}/{}", upstream.remote, upstream.branch))
+            .unwrap_or_default()
+    };
+    let status = match HistoryBranchSync::of(branch) {
+        HistoryBranchSync::Settled => return None,
+        HistoryBranchSync::Tracking { ahead, behind: 0 } => {
+            format!("{} not pushed to {}", commits_phrase(ahead), upstream())
+        }
+        HistoryBranchSync::Tracking { ahead: 0, behind } => {
+            format!("{} to pull from {}", commits_phrase(behind), upstream())
+        }
+        HistoryBranchSync::Tracking { ahead, behind } => format!(
+            "{} not pushed and {behind} to pull from {}",
+            commits_phrase(ahead),
+            upstream()
+        ),
+        HistoryBranchSync::Unpushed { commits: 1 } => {
+            "Never pushed. 1 commit exists only on this computer.".to_owned()
+        }
+        HistoryBranchSync::Unpushed { commits } => {
+            format!("Never pushed. {commits} commits exist only on this computer.")
+        }
+        HistoryBranchSync::UpstreamGone => "Its remote branch was deleted.".to_owned(),
+    };
+    Some(status.into())
+}
+
+fn local_branch_status(local: &LocalBranchesByName<'_>, name: &str) -> Option<SharedString> {
+    local
+        .get(name)
+        .and_then(|branch| history_branch_sync_status(branch))
+}
+
+fn history_branch_ref_item(
+    local: &LocalBranchesByName<'_>,
+    name: HistoryBranchNameRef<'_>,
+) -> HistoryRefListItem {
     let text = name.to_shared_string();
+    let status = match name {
+        HistoryBranchNameRef::Plain(name) => local_branch_status(local, name),
+        HistoryBranchNameRef::Remote { .. } => None,
+    };
     let kind = match name {
         HistoryBranchNameRef::Plain(name) => HistoryRefListItemKind::LocalBranch {
             name: name.to_string(),
@@ -1219,10 +1366,11 @@ fn history_branch_ref_item(name: HistoryBranchNameRef<'_>) -> HistoryRefListItem
     HistoryRefListItem {
         text: HistoryTextVm::new(text),
         kind,
+        status,
     }
 }
 
-fn history_head_ref_item(head_branch: &str) -> HistoryRefListItem {
+fn history_head_ref_item(local: &LocalBranchesByName<'_>, head_branch: &str) -> HistoryRefListItem {
     let text = head_branch.to_string();
     let kind = if head_branch == "HEAD" {
         HistoryRefListItemKind::DetachedHead
@@ -1233,26 +1381,30 @@ fn history_head_ref_item(head_branch: &str) -> HistoryRefListItem {
     };
 
     HistoryRefListItem {
+        status: local_branch_status(local, head_branch),
         text: HistoryTextVm::new(SharedString::from(text)),
         kind,
     }
 }
 
-fn history_branch_ref_items(names: &[HistoryBranchNameRef<'_>]) -> Arc<[HistoryRefListItem]> {
+fn history_branch_ref_items(
+    local: &LocalBranchesByName<'_>,
+    names: &[HistoryBranchNameRef<'_>],
+) -> Arc<[HistoryRefListItem]> {
     names
         .iter()
-        .copied()
-        .map(history_branch_ref_item)
+        .map(|name| history_branch_ref_item(local, *name))
         .collect::<Vec<_>>()
         .into()
 }
 
 fn history_branch_ref_items_with_extra_head(
+    local: &LocalBranchesByName<'_>,
     names: &[HistoryBranchNameRef<'_>],
     head_branch: &str,
 ) -> Arc<[HistoryRefListItem]> {
     if names.is_empty() {
-        return vec![history_head_ref_item(head_branch)].into();
+        return vec![history_head_ref_item(local, head_branch)].into();
     }
 
     let head_label = history_head_branch_label(Some(head_branch)).unwrap_or_default();
@@ -1266,14 +1418,14 @@ fn history_branch_ref_items_with_extra_head(
 
     for name in names.iter().copied() {
         if extra_pending && cmp_history_branch_display(extra, name) == Ordering::Less {
-            out.push(history_head_ref_item(head_branch));
+            out.push(history_head_ref_item(local, head_branch));
             extra_pending = false;
         }
-        out.push(history_branch_ref_item(name));
+        out.push(history_branch_ref_item(local, name));
     }
 
     if extra_pending {
-        out.push(history_head_ref_item(head_branch));
+        out.push(history_head_ref_item(local, head_branch));
     }
 
     out.into()
@@ -1291,13 +1443,17 @@ pub(in crate::view) fn build_history_branch_ref_items_by_target<'a>(
         head_branch,
         head_target,
     );
+    let local: LocalBranchesByName<'_> = branches
+        .iter()
+        .map(|branch| (branch.name.as_str(), branch))
+        .collect();
 
     let head_branch_ref_items = history_head_branch_label(head_branch).map(|_| {
         let names = head_target
             .and_then(|target| branch_names_by_target.get(target))
             .map(|names| names.as_slice())
             .unwrap_or(&[]);
-        history_branch_ref_items_with_extra_head(names, head_branch.unwrap_or_default())
+        history_branch_ref_items_with_extra_head(&local, names, head_branch.unwrap_or_default())
     });
 
     let mut ref_items_by_target: HistoryRefItemsByTarget<'_> =
@@ -1306,7 +1462,7 @@ pub(in crate::view) fn build_history_branch_ref_items_by_target<'a>(
         if names.is_empty() {
             continue;
         }
-        ref_items_by_target.insert(target, history_branch_ref_items(&names));
+        ref_items_by_target.insert(target, history_branch_ref_items(&local, &names));
     }
 
     (ref_items_by_target, head_branch_ref_items)
@@ -1363,6 +1519,7 @@ pub(in crate::view) fn history_ref_items_from_displayed_refs(
         kind: HistoryRefListItemKind::Tag {
             name: tag.as_ref().to_string(),
         },
+        status: None,
     }));
     items.extend(branch_items.iter().cloned());
     items.into()
@@ -1665,10 +1822,52 @@ pub(in crate::view) fn history_commit_worktree_chips(
 }
 
 #[derive(Clone, Debug)]
+pub(in crate::view) struct HistoryNodeWorktree {
+    pub(in crate::view) branch: Option<SharedString>,
+    pub(in crate::view) path: SharedString,
+}
+
+impl std::fmt::Display for HistoryNodeWorktree {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let name = self.branch.as_deref().unwrap_or("detached HEAD");
+        write!(f, "Worktree {name} ({})", self.path)
+    }
+}
+
+pub(in crate::view) type HistoryNodeWorktreesByHead =
+    FxHashMap<CommitId, SmallVec<[HistoryNodeWorktree; 1]>>;
+
+pub(super) fn history_node_worktrees_by_head(
+    worktrees: &[gitcomet_core::domain::Worktree],
+) -> HistoryNodeWorktreesByHead {
+    let mut by_head = HistoryNodeWorktreesByHead::default();
+    let Some((main, linked)) = worktrees.split_first() else {
+        return by_head;
+    };
+    for worktree in linked {
+        if let Some(head) = &worktree.head {
+            let path = worktree
+                .path
+                .strip_prefix(&main.path)
+                .unwrap_or(&worktree.path);
+            by_head
+                .entry(head.clone())
+                .or_default()
+                .push(HistoryNodeWorktree {
+                    branch: worktree.branch.as_deref().map(SharedString::new),
+                    path: path.display().to_string().into(),
+                });
+        }
+    }
+    by_head
+}
+
+#[derive(Clone, Debug)]
 pub(super) struct HistoryWorktreeChipsCache {
     pub(super) repo_id: RepoId,
     pub(super) worktrees_rev: u64,
     pub(super) chips: Arc<HistoryWorktreeChipsByHead>,
+    pub(super) nodes: Arc<HistoryNodeWorktreesByHead>,
 }
 
 impl GitCometView {

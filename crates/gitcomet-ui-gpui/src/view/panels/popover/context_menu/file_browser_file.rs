@@ -57,7 +57,12 @@ pub(super) fn model(
             {
                 return None;
             }
-            permalink::file_permalink(remotes, &reference, &path.display().to_string())
+            permalink::file_permalink(
+                remotes,
+                &repo.ssh_config,
+                &reference,
+                &path.display().to_string(),
+            )
         });
     let ops = super::explorer_operations::ExplorerOps::new(this, repo_id, path, &source);
     let mut items = Vec::new();

@@ -96,6 +96,30 @@ fn commit_message_link_highlights(
 }
 
 impl DetailsPaneView {
+    /// The listed stash whose commit is `id`.
+    pub(super) fn listed_stash(&self, id: &CommitId) -> Option<&gitcomet_core::domain::StashEntry> {
+        match &self.active_repo()?.stashes {
+            Loadable::Ready(stashes) => stashes.iter().find(|stash| &stash.id == id),
+            _ => None,
+        }
+    }
+
+    /// Whether commit `id` is a stash: listed, or, before the list loads,
+    /// shaped like one, as the history rows decide.
+    pub(super) fn commit_is_stash(&self, id: &CommitId) -> bool {
+        self.listed_stash(id).is_some()
+            || self.active_repo().is_some_and(|repo| {
+                matches!(
+                    &repo.history_state.commit_details,
+                    Loadable::Ready(details) if &details.id == id
+                        && gitcomet_core::history_find::is_probable_stash_summary(
+                            details.parent_ids.len(),
+                            details.message.split('\n').next().unwrap_or_default(),
+                        )
+                )
+            })
+    }
+
     /// What the history find query matched in `details`. The row is matched on
     /// its displayed summary, so the ranges are found there and mapped back
     /// into the raw message the pane shows.
@@ -104,13 +128,9 @@ impl DetailsPaneView {
         details: &gitcomet_core::domain::CommitDetails,
     ) -> CommitDetailsFindHighlights {
         let summary = details.message.split('\n').next().unwrap_or_default();
-        let listed = self.active_repo().and_then(|repo| match &repo.stashes {
-            Loadable::Ready(stashes) => stashes
-                .iter()
-                .find(|stash| stash.id == details.id)
-                .map(|stash| stash.message.as_ref()),
-            _ => None,
-        });
+        let listed = self
+            .listed_stash(&details.id)
+            .map(|stash| stash.message.as_ref());
         let row_summary = if listed.is_some()
             || gitcomet_core::history_find::is_probable_stash_summary(
                 details.parent_ids.len(),

@@ -384,7 +384,9 @@ fn model_with_header(
         .iter()
         .find(|repo| repo.id == repo_id)
         .and_then(|repo| match &repo.remotes {
-            Loadable::Ready(remotes) => permalink::commit_permalink(remotes, &sha),
+            Loadable::Ready(remotes) => {
+                permalink::commit_permalink(remotes, &repo.ssh_config, &sha)
+            }
             _ => None,
         })
     {
@@ -611,18 +613,32 @@ fn model_with_header(
     ) || commit_is_ancestor_of_head(this, repo_id, commit_id);
     let merge_destination =
         super::super::merge_commit_confirm::merge_commit_destination_label(merge_repo);
-    items.push(ContextMenuItem::Entry {
-        label: format!("Merge {short} into {merge_destination}").into(),
-        icon: Some("icons/swap.svg".into()),
-        shortcut: Some("M".into()),
-        disabled: merge_into_current_disabled,
-        action: Box::new(ContextMenuAction::OpenPopover {
-            kind: PopoverKind::MergeCommitConfirm {
-                repo_id,
-                commit_id: commit_id.clone(),
-            },
-        }),
-    });
+    for (label, shortcut, fast_forward) in [
+        (
+            format!("Merge {short} into {merge_destination}"),
+            "M",
+            MergeFastForward::Allow,
+        ),
+        (
+            format!("Merge {short} into {merge_destination} (no fast-forward)"),
+            "N",
+            MergeFastForward::Never,
+        ),
+    ] {
+        items.push(ContextMenuItem::Entry {
+            label: label.into(),
+            icon: Some("icons/swap.svg".into()),
+            shortcut: Some(shortcut.into()),
+            disabled: merge_into_current_disabled,
+            action: Box::new(ContextMenuAction::OpenPopover {
+                kind: PopoverKind::MergeCommitConfirm {
+                    repo_id,
+                    commit_id: commit_id.clone(),
+                    fast_forward,
+                },
+            }),
+        });
+    }
 
     items.push(ContextMenuItem::Separator);
     for (label, icon, mode) in [

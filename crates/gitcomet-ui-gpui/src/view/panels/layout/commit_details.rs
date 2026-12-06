@@ -40,7 +40,7 @@ impl DetailsPaneView {
                 (
                     repo.id,
                     repo.history_state.range_selection.is_some(),
-                    repo.history_state.multi_selection.commits.len(),
+                    repo.history_state.multi_selection.row_count(),
                 )
             });
         if let Some((repo_id, range, count)) = comparison {
@@ -76,7 +76,13 @@ impl DetailsPaneView {
             .as_ref()
             .is_some_and(|s| s.repo_id == repo_id && s.commit_id == selected_id && s.show_loading);
 
-        let header_title: SharedString = "Commit details".into();
+        let is_stash = self.commit_is_stash(&selected_id);
+        let header_title: SharedString = if is_stash {
+            "Stash details"
+        } else {
+            "Commit details"
+        }
+        .into();
 
         let header = div()
             .flex()
@@ -108,7 +114,15 @@ impl DetailsPaneView {
                     .on_click(theme, cx, |this, _e, window, cx| {
                         this.close_review_details(window, cx);
                     })
-                    .gitcomet_tooltip(theme, "Close commit details".into()),
+                    .gitcomet_tooltip(
+                        theme,
+                        if is_stash {
+                            "Close stash details"
+                        } else {
+                            "Close commit details"
+                        }
+                        .into(),
+                    ),
             );
 
         let active_commit_details = self.active_repo().map(|repo| {

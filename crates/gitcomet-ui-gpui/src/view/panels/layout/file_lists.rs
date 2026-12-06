@@ -1,5 +1,5 @@
-//! Changed-file list chrome: filter tabs, layout and sort controls, and the
-//! committed-files section.
+//! Changed-file list chrome: filter tabs, search, layout and sort controls,
+//! and the committed-files section.
 
 use super::*;
 use crate::kit::click::PointerClickExt as _;
@@ -192,7 +192,8 @@ impl DetailsPaneView {
         tabs
     }
 
-    /// Layout toggle + sort menu, the pair every changed-file list carries.
+    /// Search toggle, layout toggle and sort menu, the icons every
+    /// changed-file list carries.
     pub(super) fn file_list_controls(
         &mut self,
         list: crate::view::rows::FileListId,
@@ -263,11 +264,29 @@ impl DetailsPaneView {
             .debug_selector(move || format!("{id_prefix}_sort_button"))
             .gitcomet_tooltip(theme, format!("Sort: {}", sort.label()).into());
 
+        let search_open = self.review_search_is_open(list);
+        let (search_tooltip, search_keys) =
+            components::quick_search_toggle_tooltip("Filter files", search_open);
+        let search_button = components::quick_search_toggle(
+            format!("{id_prefix}_search_button"),
+            search_open,
+            ui_scale.px(14.0),
+            theme,
+        )
+        .style(components::ButtonStyle::Transparent)
+        .disabled(disabled)
+        .on_click(theme, cx, move |this, _, window, cx| {
+            this.toggle_review_search(list, window, cx);
+        })
+        .debug_selector(move || format!("{id_prefix}_search_button"))
+        .gitcomet_tooltip_keyed(theme, search_tooltip, search_keys);
+
         div()
             .flex()
             .flex_none()
             .items_center()
             .gap_1()
+            .child(search_button)
             .child(layout_button)
             .child(sort_button)
             .into_any_element()

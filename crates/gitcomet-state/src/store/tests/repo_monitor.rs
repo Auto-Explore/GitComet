@@ -174,6 +174,8 @@ impl GitRepository for RepoActivationRecordingRepo {
                 head: None,
                 branch: Some("main".into()),
                 detached: false,
+                last_activity: None,
+                missing: false,
             }])
         };
         let result = result?;
@@ -244,7 +246,11 @@ impl GitRepository for RepoActivationRecordingRepo {
         result.map(|()| gitcomet_core::services::CommandOutput::empty_success("git fetch --all"))
     }
 
-    fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+    fn pull(
+        &self,
+        _mode: PullMode,
+        _scope: gitcomet_core::services::PullFetchScope,
+    ) -> Result<gitcomet_core::services::CommandOutput> {
         let result: Result<()> = { Ok(()) };
         result.map(|()| gitcomet_core::services::CommandOutput::empty_success("git pull"))
     }
@@ -564,6 +570,8 @@ fn checked_activation_skips_only_the_settled_single_checkout_listing() {
             head: None,
             branch: Some("main".into()),
             detached: false,
+            last_activity: None,
+            missing: false,
         };
         repo.set_worktrees(Loadable::Ready(vec![own.clone()]));
         repo.set_worktree_dirty(Loadable::Ready(Vec::new()));
@@ -576,6 +584,8 @@ fn checked_activation_skips_only_the_settled_single_checkout_listing() {
                     head: None,
                     branch: Some("linked".into()),
                     detached: false,
+                    last_activity: None,
+                    missing: false,
                 },
             ])),
             "unknown list" => repo.set_worktrees(Loadable::NotLoaded),

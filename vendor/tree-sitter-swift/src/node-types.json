@@ -4696,7 +4696,7 @@
     "named": true,
     "fields": {
       "error": {
-        "multiple": false,
+        "multiple": true,
         "required": false,
         "types": [
           {
@@ -15346,11 +15346,6 @@
         }
       ]
     }
-  },
-  {
-    "type": "inheritance_modifier",
-    "named": true,
-    "fields": {}
   },
   {
     "type": "inheritance_specifier",
@@ -26366,11 +26361,6 @@
     }
   },
   {
-    "type": "super_expression",
-    "named": true,
-    "fields": {}
-  },
-  {
     "type": "suppressed_constraint",
     "named": true,
     "fields": {
@@ -28570,7 +28560,7 @@
       },
       "value": {
         "multiple": true,
-        "required": true,
+        "required": false,
         "types": [
           {
             "type": "!=",
@@ -32645,10 +32635,6 @@
     "named": false
   },
   {
-    "type": "final",
-    "named": false
-  },
-  {
     "type": "for",
     "named": false
   },
@@ -32699,6 +32685,10 @@
   {
     "type": "infix",
     "named": false
+  },
+  {
+    "type": "inheritance_modifier",
+    "named": true
   },
   {
     "type": "init",
@@ -32898,8 +32888,8 @@
     "named": false
   },
   {
-    "type": "super",
-    "named": false
+    "type": "super_expression",
+    "named": true
   },
   {
     "type": "swift",

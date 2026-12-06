@@ -89,6 +89,8 @@ fn worktree() -> Worktree {
         head: Some(CommitId("abc123".into())),
         branch: Some("side".into()),
         detached: false,
+        last_activity: None,
+        missing: false,
     }
 }
 

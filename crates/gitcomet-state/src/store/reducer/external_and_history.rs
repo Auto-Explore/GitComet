@@ -478,7 +478,7 @@ pub(super) fn interactive_rebase_setup_loaded(
             .is_some_and(|s| s.base == base)
         {
             let entries = match result {
-                Ok(v) => Loadable::Ready(v),
+                Ok(v) => Loadable::Ready(Arc::new(v)),
                 Err(e) => error_loadable(inputs, repo_state, &e),
             };
             repo_state.interactive_rebase_setup = Some(InteractiveRebaseSetup { base, entries });
@@ -526,8 +526,7 @@ pub(super) fn interactive_cherry_pick_messages_loaded(
                     );
                     return vec![];
                 }
-                let mut entries_by_id = setup
-                    .entries
+                let mut entries_by_id = Arc::make_mut(&mut setup.entries)
                     .drain(..)
                     .map(|entry| (entry.commit_id.clone(), entry))
                     .collect::<FxHashMap<_, _>>();
@@ -551,7 +550,7 @@ pub(super) fn interactive_cherry_pick_messages_loaded(
                     ));
                     return vec![];
                 }
-                setup.entries = ordered_entries;
+                setup.entries = Arc::new(ordered_entries);
                 setup.full_messages = Loadable::Ready(());
             }
             Err(error) => setup.full_messages = Loadable::Error(error.to_string()),
@@ -803,15 +802,17 @@ fn finish_repo_action(
     completion: RepoActionCompletion,
 ) -> Vec<Effect> {
     let rebuild_selected_head_gitlink = repo_action_clears_head_dependent_state(action);
-    let refresh_worktrees = matches!(completion, RepoActionCompletion::Succeeded)
-        && matches!(
-            action,
-            RepoActionKind::CheckoutBranch
-                | RepoActionKind::CheckoutRemoteBranch
-                | RepoActionKind::CheckoutCommit
-                | RepoActionKind::CreateBranchAndCheckout
-                | RepoActionKind::RenameBranch
-        );
+    // A stash branch whose apply fails has still checked its branch out.
+    let refresh_worktrees = action == RepoActionKind::StashBranch
+        || matches!(completion, RepoActionCompletion::Succeeded)
+            && matches!(
+                action,
+                RepoActionKind::CheckoutBranch
+                    | RepoActionKind::CheckoutRemoteBranch
+                    | RepoActionKind::CheckoutCommit
+                    | RepoActionKind::CreateBranchAndCheckout
+                    | RepoActionKind::RenameBranch
+            );
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         repo_state.local_actions_in_flight = repo_state.local_actions_in_flight.saturating_sub(1);
         repo_state.bump_ops_rev();
@@ -979,6 +980,7 @@ pub(super) fn repo_action_clears_head_dependent_state(action: RepoActionKind) ->
             | RepoActionKind::CherryPickCommit
             | RepoActionKind::CreateBranchAndCheckout
             | RepoActionKind::RenameBranch
+            | RepoActionKind::StashBranch
     )
 }
 

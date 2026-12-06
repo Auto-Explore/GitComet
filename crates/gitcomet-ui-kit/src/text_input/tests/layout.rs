@@ -218,6 +218,28 @@ fn multiline_crlf_plain_layout_draws_without_painting_carriage_returns(
 }
 
 #[gpui::test]
+fn copying_mixed_script_text_keeps_its_original_order_and_bytes(
+    test_cx: &mut gpui::TestAppContext,
+) {
+    crate::test_support::use_real_text_backend(test_cx);
+    let (input, cx) = multiline_input(test_cx);
+    let text = "E\u{301}lodie 写真 日本語 مُحَمَّد Ирина 𝑷𝒉";
+    cx.update(|window, app| {
+        input.update(app, |input, cx| {
+            input.set_text(text, cx);
+            input.select_all_text(window, cx);
+            input.copy(&Copy, window, cx);
+        });
+    });
+    assert_eq!(
+        cx.read_from_clipboard()
+            .and_then(|item| item.text())
+            .as_deref(),
+        Some(text)
+    );
+}
+
+#[gpui::test]
 fn cr_only_content_has_no_phantom_selection_rows(test_cx: &mut gpui::TestAppContext) {
     crate::test_support::use_real_text_backend(test_cx);
     let (input, cx) = test_cx.add_window_view(|window, cx| {

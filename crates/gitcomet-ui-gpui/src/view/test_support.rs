@@ -252,6 +252,37 @@ pub(in crate::view) fn popover_kind(view: &GitCometView, app: &App) -> Option<Po
     view.popover_host.read(app).popover_kind_for_tests()
 }
 
+pub(crate) fn click_with(
+    cx: &mut gpui::VisualTestContext,
+    selector: &'static str,
+    modifiers: gpui::Modifiers,
+) {
+    let center = cx
+        .debug_bounds(selector)
+        .unwrap_or_else(|| panic!("{selector} should render"))
+        .center();
+    cx.simulate_mouse_move(center, None, modifiers);
+    cx.simulate_mouse_down(center, gpui::MouseButton::Left, modifiers);
+    cx.simulate_mouse_up(center, gpui::MouseButton::Left, modifiers);
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+    });
+}
+
+pub(crate) fn ctrl() -> gpui::Modifiers {
+    gpui::Modifiers {
+        control: true,
+        ..Default::default()
+    }
+}
+
+pub(crate) fn shift() -> gpui::Modifiers {
+    gpui::Modifiers {
+        shift: true,
+        ..Default::default()
+    }
+}
+
 pub(crate) fn redraw(cx: &mut gpui::VisualTestContext) {
     cx.update(|window, app| {
         let _ = window.draw(app);

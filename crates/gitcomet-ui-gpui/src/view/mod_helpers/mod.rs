@@ -135,8 +135,8 @@ pub(in crate::view) fn head_branch_has_live_upstream(repo: &RepoState) -> bool {
 }
 
 /// Why Pull cannot run, or `None` when it can. Pull fetches the checked-out
-/// branch's upstream, so that branch must exist on its remote; otherwise Git
-/// fails with "couldn't find remote ref". git-annex pulls instead on adjusted
+/// branch's upstream, so that branch must exist on its remote; otherwise Git's
+/// fetch of it fails. git-annex pulls instead on adjusted
 /// branches and in bare annex repositories.
 pub(in crate::view) fn pull_unavailable_reason(
     repo: &RepoState,
@@ -251,7 +251,7 @@ pub(in crate::view) fn remote_web_request(repo: &RepoState) -> RemoteWebRequest 
     if remotes.is_empty() {
         return RemoteWebRequest::NoRemotes;
     }
-    let mut pages = permalink::remote_web_pages(remotes);
+    let mut pages = permalink::remote_web_pages(remotes, &repo.ssh_config);
     match pages.len() {
         0 => RemoteWebRequest::NoWebPage,
         1 => RemoteWebRequest::Open(pages.remove(0)),
@@ -1045,8 +1045,6 @@ pub struct GitCometView {
     /// Present only when an extension registers a sidebar tab.
     pub(super) sidebar_tabs:
         Option<super::repository_views::ViewRouter<gitcomet_extension_api::SidebarTabDescriptor>>,
-    /// Present only when an extension registers a sidebar section.
-    pub(super) sidebar_sections: Option<super::repository_views::SidebarSections>,
     pub(super) tooltip_host: Entity<TooltipHost>,
     pub(super) toast_host: Entity<ToastHost>,
     pub(super) history_refs_hover_host: Entity<HistoryRefsHoverHost>,

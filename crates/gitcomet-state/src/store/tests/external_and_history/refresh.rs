@@ -48,6 +48,7 @@ fn failed_detached_checkout_restores_head_after_unchanged_refresh(scope: LogScop
         let rev = repo.history_state.log_rev;
         repo.set_commit_multi_selection(crate::model::CommitMultiSelection {
             commits: vec![rejected_target.clone()].into(),
+            working_tree: None,
             anchor: Some(rejected_target.clone()),
             anchor_index: Some(1),
             anchor_log_rev: Some(rev),
@@ -146,6 +147,7 @@ fn unchanged_focus_keeps_the_entire_page_selection_and_revisions() {
     let rev = state.repos[0].history_state.log_rev;
     state.repos[0].set_commit_multi_selection(crate::model::CommitMultiSelection {
         commits: vec![selected.clone()].into(),
+        working_tree: None,
         anchor: Some(selected),
         anchor_index: Some(49_999),
         anchor_log_rev: Some(rev),

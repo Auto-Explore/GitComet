@@ -51,3 +51,82 @@ fn sidebar_stash_row_click_reveals_the_stash_commit(cx: &mut gpui::TestAppContex
         Some(CommitId("c0ffee".into()))
     );
 }
+
+/// Stash and submodule rows are two lines, like worktree rows: the name, then
+/// `stash@{N}` with branch and age, or folder, SHA and branch.
+#[gpui::test]
+fn stash_and_submodule_rows_are_two_lines(cx: &mut gpui::TestAppContext) {
+    let mut state = stash_fixture();
+    {
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        repo.stashes = Loadable::Ready(Arc::new(vec![
+            StashEntry {
+                index: 0,
+                id: CommitId("c0ffee".into()),
+                message: "On main: newest".into(),
+                created_at: Some(std::time::SystemTime::now()),
+            },
+            StashEntry {
+                index: 1,
+                id: CommitId("beef".into()),
+                message: "WIP on (no branch): 1a2b3c4 Older".into(),
+                created_at: None,
+            },
+        ]));
+        repo.submodules = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Submodule {
+            path: "vendor/lib".into(),
+            recorded_head: CommitId("1111111111".into()),
+            checked_out_head: Some(CommitId("2222222222".into())),
+            status: gitcomet_core::domain::SubmoduleStatus::HeadMismatch,
+            branch: Some("main".into()),
+            url: None,
+        }]));
+    }
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    store.replace_snapshot_for_test(state.clone());
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            test_support::push_test_state(view, state.clone(), cx);
+            view.set_sidebar_collapsed(false, cx);
+            view.sidebar_pane.update(cx, |pane, cx| {
+                pane.toggle_active_repo_collapse_key(
+                    crate::view::branch_sidebar::submodules_section_storage_key().into(),
+                    cx,
+                );
+            });
+        })
+    });
+    cx.simulate_resize(gpui::size(px(1100.0), px(1400.0)));
+    test_support::redraw(cx);
+
+    let (line, detail) = cx.update(|_window, app| {
+        let percent = crate::ui_scale::current(app).percent;
+        (
+            crate::view::rows::sidebar::sidebar_list_row_height(AppTheme::current(app), percent),
+            crate::view::rows::sidebar::sidebar_detail_line_height(percent),
+        )
+    });
+    let newest = cx.debug_bounds("stash_sidebar_row_0").expect("stash row 0");
+    let older = cx.debug_bounds("stash_sidebar_row_1").expect("stash row 1");
+    assert_eq!(newest.size.height, line + detail);
+    assert_eq!(older.top(), newest.bottom());
+    assert!(cx.debug_bounds("stash_branch_0").is_some());
+    assert!(cx.debug_bounds("stash_age_0").is_some());
+
+    let submodule = (0..64)
+        .find_map(|ix| cx.debug_bounds(format!("submodule_row_{ix}").leak()))
+        .expect("the submodule row is painted");
+    assert_eq!(submodule.size.height, line + detail);
+    assert!((0..64).any(|ix| {
+        cx.debug_bounds(format!("submodule_parent_{ix}").leak())
+            .is_some()
+            && cx
+                .debug_bounds(format!("submodule_sha_{ix}").leak())
+                .is_some()
+            && cx
+                .debug_bounds(format!("submodule_branch_{ix}").leak())
+                .is_some()
+    }));
+}

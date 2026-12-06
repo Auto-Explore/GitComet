@@ -15,7 +15,9 @@ pub(super) fn model(
 ) -> ContextMenuModel {
     let mut items = vec![ContextMenuItem::Header("Worktree".into())];
     items.push(ContextMenuItem::Label(
-        components::ContextMenuText::path_single_line(path.display().to_string()),
+        components::ContextMenuText::path_single_line(
+            crate::view::path_display::home_relative_display(path).to_string(),
+        ),
     ));
     items.push(ContextMenuItem::Separator);
     items.push(ContextMenuItem::Entry {
@@ -50,7 +52,7 @@ pub(super) fn model(
     }
     items.push(ContextMenuItem::Separator);
     items.push(ContextMenuItem::Entry {
-        label: "Remove…".into(),
+        label: "Remove worktree".into(),
         icon: Some("icons/trash.svg".into()),
         shortcut: None,
         disabled: false,
@@ -96,9 +98,10 @@ pub(super) fn commit_model(
     );
     for (chip_ix, chip) in chips.into_iter().enumerate() {
         let index = model.items.len();
-        model
-            .entry_tooltips
-            .insert(index, chip.path.display().to_string().into());
+        model.entry_tooltips.insert(
+            index,
+            crate::view::path_display::home_relative_display(&chip.path),
+        );
         model
             .entry_debug_selectors
             .insert(index, format!("history_worktree_menu_{chip_ix}").into());
@@ -211,7 +214,9 @@ mod tests {
             .items
             .iter()
             .find_map(|item| match item {
-                ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Remove…" => {
+                ContextMenuItem::Entry { label, action, .. }
+                    if label.as_ref() == "Remove worktree" =>
+                {
                     Some((**action).clone())
                 }
                 _ => None,

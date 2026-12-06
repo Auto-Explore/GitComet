@@ -213,6 +213,9 @@ fn repo_for_popover<'a>(
         | PopoverKind::CheckoutRemoteBranchPrompt { repo_id, .. }
         | PopoverKind::StashDropConfirm { repo_id, .. }
         | PopoverKind::StashMenu { repo_id, .. }
+        | PopoverKind::StashSectionMenu { repo_id }
+        | PopoverKind::StashBranchPrompt { repo_id, .. }
+        | PopoverKind::TagSectionMenu { repo_id }
         | PopoverKind::RepoTabMenu { repo_id }
         | PopoverKind::CreateTagPrompt { repo_id, .. }
         | PopoverKind::Repo { repo_id, .. }
@@ -367,7 +370,9 @@ fn hash_repo_for_popover<H: Hasher>(
             repo.stashes_rev.hash(hasher);
             repo.status_cache_rev().hash(hasher);
         }
-        PopoverKind::StashDropConfirm { .. } | PopoverKind::StashPickerPrompt { .. } => {
+        PopoverKind::StashDropConfirm { .. }
+        | PopoverKind::StashPickerPrompt { .. }
+        | PopoverKind::StashBranchPrompt { .. } => {
             repo.stashes_rev.hash(hasher);
         }
         PopoverKind::FileHistoryFilePicker { .. } => {
@@ -515,6 +520,8 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::FileBrowserFolderMenu { .. }
         | PopoverKind::FileListFolderMenu { .. }
         | PopoverKind::StashMenu { .. }
+        | PopoverKind::StashSectionMenu { .. }
+        | PopoverKind::TagSectionMenu { .. }
         | PopoverKind::DiffHunkMenu { .. }
         | PopoverKind::DiffEditorMenu { .. }
         | PopoverKind::HistoryBranchFilter { .. }

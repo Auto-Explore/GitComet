@@ -9,6 +9,7 @@ use std::hash::{BuildHasherDefault, Hash, Hasher};
 use std::num::NonZeroUsize;
 use std::ops::Range;
 use std::sync::Arc;
+use unicode_segmentation::UnicodeSegmentation as _;
 
 mod candidate;
 #[cfg(any(test, feature = "test-support", feature = "benchmarks"))]
@@ -336,23 +337,23 @@ fn normalized_focus_range(text: &str, focus_range: Option<Range<usize>>) -> Opti
         return None;
     }
 
-    let mut start = focus_range.start.min(text.len());
-    let mut end = focus_range.end.min(text.len());
-    while start > 0 && !text.is_char_boundary(start) {
-        start = start.saturating_sub(1);
+    if text.is_ascii() && !text.contains("\r\n") {
+        return Some(focus_range.start..focus_range.end.min(text.len()));
     }
-    while end < text.len() && !text.is_char_boundary(end) {
-        end += 1;
-    }
-    (start < end).then_some(start..end)
+    let boundaries = grapheme_boundaries(text);
+    let start = boundaries.partition_point(|&offset| offset <= focus_range.start) - 1;
+    let end = boundaries.partition_point(|&offset| offset < focus_range.end.min(text.len()));
+    Some(boundaries[start]..boundaries[end])
 }
 
-fn char_boundaries(text: &str) -> Vec<usize> {
-    let mut boundaries = Vec::with_capacity(text.chars().count() + 1);
-    boundaries.push(0);
-    boundaries.extend(text.char_indices().skip(1).map(|(ix, _)| ix));
-    boundaries.push(text.len());
-    boundaries
+fn grapheme_boundaries(text: &str) -> Vec<usize> {
+    if text.is_ascii() && !text.contains("\r\n") {
+        return (0..=text.len()).collect();
+    }
+    text.grapheme_indices(true)
+        .map(|(index, _)| index)
+        .chain(std::iter::once(text.len()))
+        .collect()
 }
 
 fn width_cache_key(width: Pixels) -> u32 {

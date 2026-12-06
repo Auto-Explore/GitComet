@@ -1,7 +1,7 @@
 //! Cancellation: aborted loads and actions release their workers.
 
 use super::*;
-use crate::msg::{ControlEffect, ReferenceEffect, StatusEffect};
+use crate::msg::{ControlEffect, ReferenceEffect, RepoCommandEffect, StatusEffect};
 use crate::store::repository_runtime::RepositoryRuntimes;
 
 #[test]
@@ -258,6 +258,7 @@ fn delete_branches_effect_stops_batch_and_preserves_cancellation() {
         },
         delete_branch_calls: Some(Arc::clone(&calls)),
         cancel_delete_branch: Some("cancel-here".to_string()),
+        merge_ref_calls: None,
     });
     let mut repos: RepositoryRuntimes = {
         let mut repos = RepositoryRuntimes::default();
@@ -340,6 +341,7 @@ fn open_repo_effect_suppresses_result_after_cancellation() {
         },
         delete_branch_calls: None,
         cancel_delete_branch: None,
+        merge_ref_calls: None,
     });
     let (started_tx, started_rx) = std::sync::mpsc::channel::<()>();
     let release = Arc::new((Mutex::new(false), Condvar::new()));
@@ -760,4 +762,50 @@ fn repo_action_without_open_handle_releases_in_flight_counter() {
         repo.feedback.last_error.is_some(),
         "the missing handle must surface as an action failure"
     );
+}
+
+#[test]
+fn merge_ref_effect_passes_its_fast_forward_mode_to_the_repository() {
+    for fast_forward in [MergeFastForward::Allow, MergeFastForward::Never] {
+        let repo_id = RepoId(342);
+        let calls = Arc::new(Mutex::new(Vec::new()));
+        let repo: Arc<dyn GitRepository> = Arc::new(UnsupportedRepo {
+            spec: RepoSpec {
+                workdir: unique_temp_path("gitcomet-merge-ref-mode"),
+            },
+            delete_branch_calls: None,
+            cancel_delete_branch: None,
+            merge_ref_calls: Some(Arc::clone(&calls)),
+        });
+        let mut repos: RepositoryRuntimes = {
+            let mut repos = RepositoryRuntimes::default();
+            repos.attach_repository_for_test(repo_id, repo);
+            repos
+        };
+        let backend: Arc<dyn GitBackend> = Arc::new(PanicOpenBackend);
+        let executor = super::super::executor::TaskExecutor::new(1);
+        let (msg_tx, msg_rx) = std::sync::mpsc::channel::<Msg>();
+
+        schedule_effect_for_test(
+            &executor,
+            &executor,
+            &backend,
+            &mut repos,
+            msg_tx,
+            Effect::RepoCommand(RepoCommandEffect::MergeRef {
+                repo_id,
+                reference: "feature".to_string(),
+                fast_forward,
+            }),
+        );
+        while calls.lock().expect("merge ref recording mutex").is_empty() {
+            recv_effect_message(&msg_rx, Duration::from_secs(2))
+                .expect("the merge should run and report back");
+        }
+
+        assert_eq!(
+            *calls.lock().expect("merge ref recording mutex"),
+            vec![("feature".to_string(), fast_forward)]
+        );
+    }
 }

@@ -842,6 +842,22 @@ fn open_diff_search_on_two_hunk_diff(
     repo_id: RepoId,
     name: &str,
 ) {
+    mount_two_hunk_diff(cx, view, repo_id, name);
+    cx.simulate_keystrokes("secondary-f");
+    draw_and_drain_test_window(cx);
+    assert!(
+        cx.debug_bounds("diff_search_overlay").is_some(),
+        "expected diff search overlay after secondary-f"
+    );
+}
+
+/// A two-hunk working-tree diff shown with focus on the diff panel.
+fn mount_two_hunk_diff(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<super::super::super::GitCometView>,
+    repo_id: RepoId,
+    name: &str,
+) {
     let commit_id = CommitId("1122334455667748".into());
     let workdir =
         std::env::temp_dir().join(format!("gitcomet_ui_test_{}_{name}", std::process::id()));
@@ -875,13 +891,50 @@ fn open_diff_search_on_two_hunk_diff(
         let _ = window.draw(app);
     });
     draw_and_drain_test_window(cx);
+}
 
-    cx.simulate_keystrokes("secondary-f");
+/// The diff header's search icon opens the search with its input focused; a
+/// second click closes it as the ✕ does, clearing the query.
+#[gpui::test]
+fn diff_header_search_icon_opens_and_closes_the_search(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        window.activate();
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    mount_two_hunk_diff(cx, &view, RepoId(70942), "diff_header_search_icon");
+    cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));
+    let search_state = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, app| {
+            let pane = view.read(app).diff_renderer.read(app);
+            let input = pane.diff_search_input.read(app);
+            (
+                pane.diff_search_active,
+                input.focus_handle().is_focused(window),
+                input.text().to_owned(),
+            )
+        })
+    };
+    let click_icon = |cx: &mut gpui::VisualTestContext| {
+        let icon = cx
+            .debug_bounds("diff_search_toggle")
+            .expect("expected the search icon in the diff header");
+        cx.simulate_click(icon.center(), Modifiers::default());
+        draw_and_drain_test_window(cx);
+    };
+    assert_eq!(search_state(cx), (false, false, String::new()));
+
+    click_icon(cx);
+    assert_eq!(search_state(cx), (true, true, String::new()));
+    assert!(cx.debug_bounds("diff_search_overlay").is_some());
+
+    cx.simulate_input("new");
     draw_and_drain_test_window(cx);
-    assert!(
-        cx.debug_bounds("diff_search_overlay").is_some(),
-        "expected diff search overlay after secondary-f"
-    );
+    assert_eq!(search_state(cx), (true, true, "new".to_owned()));
+
+    click_icon(cx);
+    assert_eq!(search_state(cx), (false, false, String::new()));
+    assert!(cx.debug_bounds("diff_search_overlay").is_none());
 }
 
 fn set_diff_search_text(

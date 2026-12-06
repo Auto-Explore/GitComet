@@ -49,6 +49,7 @@ fn conflict_load_effects_preserve_request_identity_with_available_or_unavailable
                     spec,
                     delete_branch_calls: None,
                     cancel_delete_branch: None,
+                    merge_ref_calls: None,
                 }),
             );
             let executor = super::super::executor::TaskExecutor::new(1);
@@ -96,6 +97,7 @@ fn conflict_load_blocked_older_effect_cannot_replace_reopened_result() {
             spec,
             delete_branch_calls: None,
             cancel_delete_branch: None,
+            merge_ref_calls: None,
         }),
     );
     let id_alloc = AtomicU64::new(1);
@@ -190,6 +192,7 @@ fn file_history_blocked_older_effect_cannot_replace_reopened_result() {
             spec,
             delete_branch_calls: None,
             cancel_delete_branch: None,
+            merge_ref_calls: None,
         }),
     );
     let id_alloc = AtomicU64::new(1);
@@ -294,6 +297,7 @@ fn file_history_effect_preserves_request_identity_with_available_or_unavailable_
                 spec,
                 delete_branch_calls: None,
                 cancel_delete_branch: None,
+                merge_ref_calls: None,
             }),
         );
         let executor = super::super::executor::TaskExecutor::new(1);
@@ -461,7 +465,11 @@ fn load_conflict_file_effect_reads_worktree_and_emits_loaded() {
         fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
-        fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+        fn pull(
+            &self,
+            _mode: PullMode,
+            _scope: gitcomet_core::services::PullFetchScope,
+        ) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
         fn push_with_output(&self) -> Result<CommandOutput> {
@@ -675,7 +683,11 @@ fn load_conflict_file_effect_reuses_conflict_session_payloads_without_stage_fetc
         fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
-        fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+        fn pull(
+            &self,
+            _mode: PullMode,
+            _scope: gitcomet_core::services::PullFetchScope,
+        ) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
         fn push_with_output(&self) -> Result<CommandOutput> {
@@ -915,7 +927,11 @@ fn load_conflict_file_effect_preserves_binary_payloads_when_reusing_session() {
         fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
-        fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+        fn pull(
+            &self,
+            _mode: PullMode,
+            _scope: gitcomet_core::services::PullFetchScope,
+        ) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
         fn push_with_output(&self) -> Result<CommandOutput> {
@@ -1167,7 +1183,11 @@ fn load_conflict_file_effect_reuses_absent_current_payload_without_rereading_wor
         fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
-        fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+        fn pull(
+            &self,
+            _mode: PullMode,
+            _scope: gitcomet_core::services::PullFetchScope,
+        ) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
         fn push_with_output(&self) -> Result<CommandOutput> {
@@ -1413,7 +1433,11 @@ fn load_conflict_file_effect_records_trace_stages_and_sizes() {
         fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
-        fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+        fn pull(
+            &self,
+            _mode: PullMode,
+            _scope: gitcomet_core::services::PullFetchScope,
+        ) -> Result<gitcomet_core::services::CommandOutput> {
             unimplemented!()
         }
         fn push_with_output(&self) -> Result<CommandOutput> {
@@ -1602,6 +1626,7 @@ fn open_repo_effect_emits_repo_opened_ok() {
         },
         delete_branch_calls: None,
         cancel_delete_branch: None,
+        merge_ref_calls: None,
     });
     let backend: Arc<dyn GitBackend> = Arc::new(Backend { repo });
 
@@ -1992,6 +2017,7 @@ fn activation_load_effect_is_not_blocked_by_main_executor_queue() {
         },
         delete_branch_calls: None,
         cancel_delete_branch: None,
+        merge_ref_calls: None,
     });
     let mut repos: RepositoryRuntimes = {
         let mut repos = RepositoryRuntimes::default();
@@ -2192,6 +2218,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
         },
         delete_branch_calls: None,
         cancel_delete_branch: None,
+        merge_ref_calls: None,
     });
     let mut repos: RepositoryRuntimes = {
         let mut repos = RepositoryRuntimes::default();
@@ -2651,6 +2678,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
             Effect::RepoCommand(RepoCommandEffect::Pull {
                 repo_id,
                 mode: PullMode::FastForwardOnly,
+                scope: gitcomet_core::services::PullFetchScope::UpstreamBranch,
                 auth: None,
             }),
             1,
@@ -2668,6 +2696,7 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
             Effect::RepoCommand(RepoCommandEffect::MergeRef {
                 repo_id,
                 reference: "origin/main".to_string(),
+                fast_forward: MergeFastForward::Allow,
             }),
             1,
         ),

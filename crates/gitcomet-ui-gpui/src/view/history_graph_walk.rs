@@ -9,11 +9,15 @@ struct LiveLane {
     target: u32,
     born: usize,
     color: LaneColorIx,
+    dotted: bool,
 }
 
 /// A column with no lane in a checkpoint. Live targets are row indices, which
 /// the index keeps below this value.
 const NO_LANE: u32 = u32::MAX;
+/// A checkpoint stores a lane's dotted flag in its colour byte's top bit.
+const CHECKPOINT_DOTTED: u8 = 1 << 7;
+const _: () = assert!(LANE_COLOR_PALETTE_SIZE <= CHECKPOINT_DOTTED as usize);
 
 /// A frontier stored one target and one colour per column: five bytes a
 /// column, where a list of live lanes spelled out the column and a lane
@@ -83,7 +87,8 @@ impl GraphCheckpoint {
                 LiveLane {
                     id,
                     target,
-                    color,
+                    color: color & !CHECKPOINT_DOTTED,
+                    dotted: color & CHECKPOINT_DOTTED != 0,
                     born: usize::MAX,
                 },
             );
@@ -147,6 +152,7 @@ impl GraphWalk {
                     id: 1,
                     target: target as u32,
                     color: 0,
+                    dotted: false,
                     born: usize::MAX,
                 },
             );
@@ -167,7 +173,11 @@ impl GraphWalk {
         let colors = self
             .lanes
             .iter()
-            .map(|lane| lane.map_or(0, |lane| lane.color))
+            .map(|lane| {
+                lane.map_or(0, |lane| {
+                    lane.color | (u8::from(lane.dotted) * CHECKPOINT_DOTTED)
+                })
+            })
             .collect();
         let main_col = self.main.and_then(|main| {
             self.lanes
@@ -229,7 +239,7 @@ impl GraphWalk {
         self.next_color = start + 1;
         (start % LANE_COLOR_PALETTE_SIZE) as LaneColorIx
     }
-    fn birth(&mut self, col: usize, target: usize, row: usize, color: LaneColorIx) {
+    fn birth(&mut self, col: usize, target: usize, row: usize, color: LaneColorIx, dotted: bool) {
         let id = self.next_id;
         self.next_id += 1;
         self.place(
@@ -239,12 +249,15 @@ impl GraphWalk {
                 target: target as u32,
                 born: row,
                 color,
+                dotted,
             },
         );
     }
+    #[cfg(test)]
     pub fn step(&mut self, row: usize, parents: &[usize], merge: bool, head: bool) -> GraphRow {
         self.transition(row, parents, merge, head, true).paint
     }
+    #[cfg(test)]
     pub fn transition(
         &mut self,
         row: usize,
@@ -253,9 +266,26 @@ impl GraphWalk {
         head: bool,
         materialize: bool,
     ) -> GraphTransition {
+        self.styled_transition(row, parents, merge, head, materialize, false, None)
+    }
+
+    pub fn styled_transition(
+        &mut self,
+        row: usize,
+        parents: &[usize],
+        merge: bool,
+        head: bool,
+        materialize: bool,
+        dotted: bool,
+        // The colour the branch at this tip owns; its new lane takes it even
+        // while another lane shows the same colour, so the log matches the
+        // branch's badges everywhere.
+        tip_color: Option<LaneColorIx>,
+    ) -> GraphTransition {
         if materialize {
             gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintRow);
-        } else if !head && let Some(transition) = self.plain_transition(row, parents, merge) {
+        } else if !head && let Some(transition) = self.plain_transition(row, parents, merge, dotted)
+        {
             return transition;
         }
         gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::GraphTransition);
@@ -264,9 +294,9 @@ impl GraphWalk {
         let had_hits = !hits.is_empty();
         let mut now = SmallVec::new();
         if hits.is_empty() {
-            let color = self.color(&[]);
+            let color = tip_color.unwrap_or_else(|| self.color(&[]));
             let col = self.alloc(0);
-            self.birth(col, row, row, color);
+            self.birth(col, row, row, color, false);
             hits.push(col);
             now.push((col, LanePaint::lane(color, false, false)));
         }
@@ -281,7 +311,7 @@ impl GraphWalk {
             .copied()
             .find(|&col| self.main == self.lanes[col].map(|lane| lane.id))
             .unwrap_or(hits[0]);
-        let fork_color = force.then(|| self.color(&[]));
+        let fork_color = force.then(|| tip_color.unwrap_or_else(|| self.color(&[])));
         let fork = fork_color.and_then(|color| {
             self.lanes
                 .get(node + 1)
@@ -329,6 +359,7 @@ impl GraphWalk {
                 let lane = self.lanes[col].as_mut().unwrap();
                 let old_target = lane.target;
                 lane.target = parent as u32;
+                lane.dotted = dotted;
                 let targets = self.targets.get_mut(&old_target).unwrap();
                 targets.retain(|target| *target != col);
                 if targets.is_empty() {
@@ -354,7 +385,7 @@ impl GraphWalk {
             }
             let color = self.color(&ended);
             let col = self.alloc(node + 1);
-            self.birth(col, parent, row, color);
+            self.birth(col, parent, row, color, dotted);
             changed.push(col);
         }
         while self.lanes.last().is_some_and(Option::is_none) {
@@ -373,6 +404,7 @@ impl GraphWalk {
             slot.map_or(LanePaint::HOLE, |lane| {
                 LanePaint::lane(lane.color, false, lane.born == row)
                     .with_reserved(reserved_id == Some(lane.id))
+                    .with_dotted(lane.dotted)
             })
         };
         let next: SmallVec<[(usize, LanePaint); 4]> = changed
@@ -420,6 +452,7 @@ impl GraphWalk {
                 edges_out: edges,
                 node_col: lane_col(node),
                 node_color_ix: node_color,
+                node_dotted: dotted,
                 is_merge: merge,
                 from_node_cols,
             },
@@ -452,6 +485,7 @@ impl GraphWalk {
                         false,
                     )
                     .with_reserved(reserved_id == Some(lane.id))
+                    .with_dotted(lane.dotted)
                 },
             ));
         }
@@ -467,11 +501,12 @@ impl GraphWalk {
         row: usize,
         parents: &[usize],
         merge: bool,
+        dotted: bool,
     ) -> Option<GraphTransition> {
-        let (col, color) = self.plain_step(row, parents)?;
+        let (col, color) = self.plain_step(row, parents, dotted)?;
         // The lane was born at an earlier row, and is not the reserved main
         // lane: that one is met at its own row alone.
-        let lane = LanePaint::lane(color, false, false);
+        let lane = LanePaint::lane(color, false, false).with_dotted(dotted);
         Some(GraphTransition {
             paint: GraphRow {
                 lanes_now: LanePaints::new(),
@@ -480,6 +515,7 @@ impl GraphWalk {
                 edges_out: GraphEdges::new(),
                 node_col: lane_col(col),
                 node_color_ix: color,
+                node_dotted: dotted,
                 is_merge: merge,
                 from_node_cols: FromNodeCols::new(),
             },
@@ -495,7 +531,12 @@ impl GraphWalk {
     /// head. Most rows of a history are plain, and the general path spends
     /// several times as long on one. `None`, with nothing changed, for any
     /// other row.
-    pub fn plain_step(&mut self, row: usize, parents: &[usize]) -> Option<(usize, LaneColorIx)> {
+    pub fn plain_step(
+        &mut self,
+        row: usize,
+        parents: &[usize],
+        dotted: bool,
+    ) -> Option<(usize, LaneColorIx)> {
         let &[parent] = parents else {
             return None;
         };
@@ -509,6 +550,7 @@ impl GraphWalk {
         gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::GraphTransition);
         let lane = self.lanes[col].as_mut().unwrap();
         lane.target = parent as u32;
+        lane.dotted = dotted;
         let color = lane.color;
         self.targets.remove(&(row as u32));
         self.targets.entry(parent as u32).or_default().push(col);
@@ -652,7 +694,7 @@ mod tests {
                     all += 1;
                     if !materialize && !head {
                         let mut probe = walk.checkpoint().restore();
-                        if probe.plain_step(row, &parents).is_some() {
+                        if probe.plain_step(row, &parents, false).is_some() {
                             plain += 1;
                             plain_first += usize::from(row == 0);
                             plain_at_main += usize::from(main == Some(row));

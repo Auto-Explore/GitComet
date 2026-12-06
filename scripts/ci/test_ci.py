@@ -948,9 +948,14 @@ class CacheTests(unittest.TestCase):
             (root / "Cargo.lock").write_text("lock")
             budgets = root / "scripts/ci/cache-budgets.toml"
             budgets.parent.mkdir(parents=True)
-            budgets.write_text((Path(cache.__file__).with_name("cache-budgets.toml")).read_text(encoding="utf-8"))
+            original = Path(cache.__file__).with_name("cache-budgets.toml").read_text(encoding="utf-8")
+            budgets.write_text(original, encoding="utf-8")
             before = cache.cache_keys("windows-x64-workspace-ci-test")
-            budgets.write_text(budgets.read_text().replace("sources_mib = 600", "sources_mib = 700"))
+            source_budget = cache.SOURCES_BUDGET_MIB
+            updated = original.replace(f"\nsources_mib = {source_budget}\n",
+                                       f"\nsources_mib = {source_budget + 1}\n")
+            self.assertNotEqual(updated, original)
+            budgets.write_text(updated, encoding="utf-8")
             self.assertEqual(cache.cache_keys("windows-x64-workspace-ci-test"), before)
 
     def test_misspelled_budget_tables_are_rejected(self):

@@ -88,6 +88,55 @@ impl SidebarPaneView {
         true
     }
 
+    /// The search icon: open the shown list's search as Cmd/Ctrl-F does, or
+    /// close it as its ✕ does.
+    fn toggle_search(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        let files = self.search_targets_files();
+        if self.sidebar_search_open(files) {
+            self.close_sidebar_search(files, window, cx);
+        } else {
+            self.open_search(window, cx);
+        }
+    }
+
+    fn sidebar_search_open(&self, files: bool) -> bool {
+        if files {
+            self.file_search_open
+        } else {
+            self.branch_search_open
+        }
+    }
+
+    /// The search icon beside the header's other icons, in the expanded
+    /// sidebar's tab strip and in a collapsed section's flyout.
+    pub(super) fn render_search_toggle(
+        &self,
+        id: &'static str,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let theme = AppTheme::current(cx);
+        let scale = ui_scale::UiScale::current(cx);
+        let files = self.search_targets_files();
+        let open = self.sidebar_search_open(files);
+        let label = if files {
+            "Search files"
+        } else {
+            "Search branches"
+        };
+        let (tooltip, keys) = components::quick_search_toggle_tooltip(label, open);
+        components::quick_search_toggle(id, open, scale.px(13.0), theme)
+            .borderless()
+            .style(components::ButtonStyle::Subtle)
+            .on_click(theme, cx, |this, _, window, cx| {
+                this.toggle_search(window, cx)
+            })
+            .w(components::control_height(scale))
+            .h(components::control_height(scale))
+            .gitcomet_tooltip_keyed(theme, tooltip, keys)
+            .debug_selector(move || id.to_owned())
+            .into_any_element()
+    }
+
     /// F2/F3 with focus in the sidebar: step its open search. Returns false
     /// when it is closed, so the keys keep their main-pane meaning.
     pub(in crate::view) fn step_search(
@@ -97,11 +146,7 @@ impl SidebarPaneView {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         let files = self.search_targets_files();
-        let open = if files {
-            self.file_search_open
-        } else {
-            self.branch_search_open
-        };
+        let open = self.sidebar_search_open(files);
         if open {
             self.sidebar_search_step(files, forward, window, cx);
         }
@@ -181,12 +226,7 @@ impl SidebarPaneView {
             return;
         }
         let files = self.search_targets_files();
-        let open = if files {
-            self.file_search_open
-        } else {
-            self.branch_search_open
-        };
-        if open {
+        if self.sidebar_search_open(files) {
             self.sidebar_search_escape(files, window, cx);
         } else if self.collapsed_popover_section.is_some() {
             let root = self.root_view.clone();
@@ -1036,6 +1076,7 @@ mod tests {
         state.repos[0].tags = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Tag {
             name: "release-needle".into(),
             target: CommitId("a".into()),
+            created: None,
         }]));
         let state = Arc::new(state);
         cx.update(|_, app| {
@@ -1222,6 +1263,118 @@ mod tests {
                         .is_none()
                 );
             })
+        });
+    }
+
+    fn mount_sidebar(
+        cx: &mut gpui::TestAppContext,
+        state: Arc<AppState>,
+    ) -> (
+        gpui::Entity<SidebarPaneView>,
+        gpui::Entity<GitCometView>,
+        &mut gpui::VisualTestContext,
+    ) {
+        let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            window.activate();
+            GitCometView::new(store, events, None, window, cx)
+        });
+        let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
+        cx.update(|_, app| {
+            bind_keys(app);
+            view.update(app, |view, cx| {
+                view.store.replace_snapshot_for_test(state.clone());
+                test_support::push_test_state(view, state, cx);
+                view.set_sidebar_collapsed(false, cx);
+                test_support::set_sidebar_width_for_test(view, px(520.0), cx);
+            })
+        });
+        test_support::redraw(cx);
+        (pane, view, cx)
+    }
+
+    fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+        let bounds = cx
+            .debug_bounds(selector)
+            .unwrap_or_else(|| panic!("expected {selector}"));
+        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+        test_support::redraw(cx);
+    }
+
+    /// Whether the input has focus, and its text.
+    fn input_state(
+        cx: &mut gpui::VisualTestContext,
+        input: &Entity<components::TextInput>,
+    ) -> (bool, String) {
+        cx.update(|window, app| {
+            let input = input.read(app);
+            (
+                input.focus_handle().is_focused(window),
+                input.text().to_owned(),
+            )
+        })
+    }
+
+    #[gpui::test]
+    fn the_branches_search_icon_opens_the_search_and_closes_it_again(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let state = super::super::long_list_tests::branch_fixture(100);
+        let (pane, _view, cx) = mount_sidebar(cx, state);
+        let input = cx.update(|_, app| pane.read(app).branch_filter_input.clone());
+        assert!(cx.debug_bounds("sidebar_branches_search").is_none());
+
+        click(cx, "sidebar_search_toggle");
+        assert!(cx.debug_bounds("sidebar_branches_search").is_some());
+        assert_eq!(input_state(cx, &input), (true, String::new()));
+
+        cx.simulate_keystrokes("t o p i c");
+        test_support::redraw(cx);
+        assert_eq!(input_state(cx, &input), (true, "topic".to_owned()));
+
+        click(cx, "sidebar_search_toggle");
+        assert!(cx.debug_bounds("sidebar_branches_search").is_none());
+        assert_eq!(input_state(cx, &input), (false, String::new()));
+        cx.update(|window, app| {
+            let pane = pane.read(app);
+            assert!(pane.branch_filter_query.is_empty());
+            assert!(pane.contains_focus(window, app));
+        });
+    }
+
+    /// The Files tab's icon and a collapsed section's flyout icon each toggle
+    /// the list they sit over.
+    #[gpui::test]
+    fn the_files_and_flyout_search_icons_toggle_their_lists_search(cx: &mut gpui::TestAppContext) {
+        let mut state = super::super::long_list_tests::file_fixture(100);
+        Arc::make_mut(&mut state).sidebar_mode = SidebarMode::Files;
+        let (pane, view, cx) = mount_sidebar(cx, state);
+        let input = cx.update(|_, app| pane.read(app).file_browser_search_input.clone());
+
+        click(cx, "sidebar_search_toggle");
+        assert!(cx.debug_bounds("sidebar_files_search").is_some());
+        assert_eq!(input_state(cx, &input), (true, String::new()));
+        cx.simulate_keystrokes("f i l e");
+        test_support::redraw(cx);
+        click(cx, "sidebar_search_toggle");
+        assert!(cx.debug_bounds("sidebar_files_search").is_none());
+        assert_eq!(input_state(cx, &input), (false, String::new()));
+
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                view.set_sidebar_collapsed(true, cx);
+                view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Files, cx);
+            })
+        });
+        test_support::redraw(cx);
+        click(cx, "collapsed_popover_search_toggle");
+        assert!(cx.debug_bounds("sidebar_files_search").is_some());
+        assert_eq!(input_state(cx, &input), (true, String::new()));
+        click(cx, "collapsed_popover_search_toggle");
+        assert!(cx.debug_bounds("sidebar_files_search").is_none());
+        cx.update(|_, app| {
+            assert!(!pane.read(app).file_search_open);
+            assert!(view.read(app).sidebar_collapsed_popover.is_some());
         });
     }
 }

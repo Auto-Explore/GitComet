@@ -45,6 +45,11 @@ enum TokenType {
   PREPROC_INACTIVE,
   ELEM_SEP,
   BRACE_INDENT,
+  NEWLINE_INDENT,
+  AFTER_TYPE_KEYWORD,
+  AFTER_AND_KEYWORD,
+  AFTER_EXCEPTION_KEYWORD,
+  WITH_END,
   ERROR_SENTINEL
 };
 
@@ -77,7 +82,13 @@ typedef enum {
 // declaration, not a continuation, so the midline-anchor dedent guard must
 // not apply.
 #define INDENT_KIND_STRANDED_LINE_FLAG 0x40
-#define INDENT_KIND_FLAGS_MASK 0xC0
+// OR-ed into the indent_kinds byte of the block after a `lazy` or `assert`
+// that ends its line (NEWLINE_INDENT). While this block is the innermost
+// open scope, a comment-led line whose code is right of it continues it,
+// however far left the comment starts. Every flag must be in
+// INDENT_KIND_FLAGS_MASK: the readers of a scope's kind mask them out.
+#define INDENT_KIND_LAZY_BLOCK_FLAG 0x20
+#define INDENT_KIND_FLAGS_MASK 0xE0
 
 // How an open `#if` directive entered the parse. STRUCTURED directives were
 // handed to the grammar (preproc_if rules) and both branches parse as syntax.
@@ -106,7 +117,27 @@ typedef struct {
   // next scan to emit the NEWLINE the enclosing block owes as an item
   // separator. See the emit site in the found_end_of_line handling.
   uint8_t stranded_dedent;
+  // Set when a WITH_END closed the scope it was offside of: the next scan
+  // emits that scope's DEDENT if one is valid there.
+  bool owed_dedent;
+  // The column of the current type definition group's `type` keyword (an
+  // `and` keeps it) or of an exception's `exception`, against which F#
+  // measures a member block's `end`; or TYPE_KEYWORD_COLUMN_UNKNOWN. It is
+  // never cleared, so it is read only where WITH_END is valid: only inside a
+  // definition, which records its own keyword first.
+  uint16_t type_keyword_column;
+  // The column of the first `with` after that keyword (or after an `and`),
+  // normally the definition's member-block `with`: F# measures the block's
+  // `end` against it instead when it is left of the keyword. (A `with` in
+  // the definition's header, right of the keyword, would be recorded
+  // instead, leaving the keyword's column as the limit.) Set to
+  // MEMBER_WITH_ARMED where the keyword is recorded; a later `with` (a
+  // `match`, `try` or property `with` inside the members) leaves it alone.
+  uint16_t member_with_column;
 } Scanner;
+
+#define TYPE_KEYWORD_COLUMN_UNKNOWN UINT16_MAX
+#define MEMBER_WITH_ARMED (UINT16_MAX - 1)
 
 static inline void advance(TSLexer *lexer) { lexer->advance(lexer, false); }
 
@@ -232,6 +263,12 @@ static inline IndentKind peek_indent_kind(Scanner *scanner) {
 static inline bool top_indent_is_midline_anchor(Scanner *scanner) {
   return scanner->indent_kinds.size > 0 &&
          (*array_back(&scanner->indent_kinds) & INDENT_KIND_MIDLINE_FLAG) != 0;
+}
+
+static inline bool top_indent_is_lazy_block(Scanner *scanner) {
+  return scanner->indent_kinds.size > 0 &&
+         (*array_back(&scanner->indent_kinds) &
+          INDENT_KIND_LAZY_BLOCK_FLAG) != 0;
 }
 
 static inline bool top_indent_is_stranded_line(Scanner *scanner) {
@@ -412,35 +449,156 @@ static inline bool scan_n_chars(TSLexer *lexer, char ch, uint8_t count) {
   return true;
 }
 
-static inline bool scan_block_comment(TSLexer *lexer) {
-  lexer->mark_end(lexer);
-  if (lexer->lookahead != '(')
-    return false;
+// String literals inside a block comment, lexed as FSC's stringInComment,
+// tripleQuoteStringInComment and verbatimStringInComment rules (lex.fsl) do,
+// so a quoted "*)" or "(*" is not a comment delimiter. Each is called with the
+// opening quote already consumed and returns after the closing one (or at EOF,
+// which FSC reports as "End of file in string embedded in comment").
 
-  advance(lexer);
-  if (lexer->lookahead != '*')
-    return false;
-
-  advance(lexer);
-
-  while (true) {
-    switch (lexer->lookahead) {
-    case '(':
-      scan_block_comment(lexer);
-      break;
-    case '*':
+// After a '"': `""` is an empty string, `"""` opens a triple-quoted one, and
+// anything else is a regular string, where a backslash escapes the next char.
+static inline void skip_string_in_comment(TSLexer *lexer) {
+  if (lexer->lookahead == '"') {
+    advance(lexer);
+    if (lexer->lookahead != '"') {
+      return;
+    }
+    advance(lexer);
+    uint8_t quotes = 0;
+    while (quotes < 3 && !lexer->eof(lexer)) {
+      quotes = lexer->lookahead == '"' ? quotes + 1 : 0;
       advance(lexer);
-      if (lexer->lookahead == ')') {
-        advance(lexer);
-        return true;
-      }
-      break;
-    case '\0':
-      return true;
-    default:
+    }
+    return;
+  }
+  while (!lexer->eof(lexer)) {
+    int32_t c = lexer->lookahead;
+    advance(lexer);
+    if (c == '"') {
+      return;
+    }
+    if (c == '\\' && !lexer->eof(lexer)) {
       advance(lexer);
     }
   }
+}
+
+// After '@"': backslashes are literal and `""` is an escaped quote.
+static inline void skip_verbatim_string_in_comment(TSLexer *lexer) {
+  while (!lexer->eof(lexer)) {
+    int32_t c = lexer->lookahead;
+    advance(lexer);
+    if (c == '"') {
+      if (lexer->lookahead != '"') {
+        return;
+      }
+      advance(lexer);
+    }
+  }
+}
+
+// What `comments_fill_rest_of_line` saw in the comments, for callers that
+// look past them.
+// An empty comment `(**)`, at any depth: where an expression may start, the
+// grammar reads it as the `**` operator instead.
+#define COMMENTS_HAVE_EMPTY 0x01
+// A `(*)` inside a comment, which FSC reads as the operator.
+#define COMMENTS_HAVE_STAR_OPERATOR 0x02
+// A string literal inside a comment. The helper skips strings as the comment
+// token does, but not character literals, so a `'"'` can make the two
+// disagree on where the comment ends; any quote is the conservative test.
+#define COMMENTS_HAVE_QUOTE 0x04
+// A comment nested in another.
+#define COMMENTS_HAVE_NESTED 0x08
+
+// Called with the lexer just past the `(*` of a block comment that starts a
+// line. Skips that comment and any further block comments on the same line,
+// and reports whether nothing but whitespace or a line comment follows them,
+// i.e. the line holds only comments. Otherwise sets `*code_column` to the
+// column of the first token after the comments, and `*code_start` to its
+// first character: the lexer may already be past that character (a `(` or a
+// `/` is consumed to look for another comment), so callers classify the token
+// from `*code_start` for those two. Nesting is counted as FSC's lexer counts
+// it: `(*` opens, `*)` closes, `(*)` is the operator, which opens nothing,
+// and a string literal is skipped whole, as in the BLOCK_COMMENT_CONTENT scan.
+// ORs the COMMENTS_HAVE_* bits it sees into `*flags`.
+static inline bool comments_fill_rest_of_line(TSLexer *lexer,
+                                              uint32_t *code_column,
+                                              int32_t *code_start,
+                                              uint8_t *flags) {
+  for (;;) {
+    uint32_t depth = 1;
+    // Nothing yet since the innermost `(*`: a `*)` now closes an empty
+    // comment.
+    bool fresh = true;
+    while (depth > 0) {
+      if (lexer->eof(lexer)) {
+        return true;
+      }
+      int32_t c = lexer->lookahead;
+      skip(lexer);
+      if (c == '(' && lexer->lookahead == '*') {
+        skip(lexer);
+        if (lexer->lookahead == ')') {
+          skip(lexer);
+          *flags |= COMMENTS_HAVE_STAR_OPERATOR;
+          fresh = false;
+        } else {
+          depth++;
+          fresh = true;
+          *flags |= COMMENTS_HAVE_NESTED;
+        }
+      } else if (c == '*' && lexer->lookahead == ')') {
+        skip(lexer);
+        depth--;
+        if (fresh) {
+          *flags |= COMMENTS_HAVE_EMPTY;
+        }
+        fresh = false;
+      } else if (c == '"') {
+        *flags |= COMMENTS_HAVE_QUOTE;
+        skip_string_in_comment(lexer);
+        fresh = false;
+      } else if (c == '@' && lexer->lookahead == '"') {
+        *flags |= COMMENTS_HAVE_QUOTE;
+        skip(lexer);
+        skip_verbatim_string_in_comment(lexer);
+        fresh = false;
+      } else {
+        fresh = false;
+      }
+    }
+    while (lexer->lookahead == ' ' || lexer->lookahead == '\t') {
+      skip(lexer);
+    }
+    *code_column = lexer->get_column(lexer);
+    *code_start = lexer->lookahead;
+    if (lexer->lookahead == '(') {
+      // Another comment on the same line, unless it is the `(*)` operator.
+      skip(lexer);
+      if (lexer->lookahead != '*') {
+        return false;
+      }
+      skip(lexer);
+      if (lexer->lookahead == ')') {
+        return false;
+      }
+      continue;
+    }
+    if (lexer->lookahead == '/') {
+      skip(lexer);
+      return lexer->lookahead == '/';
+    }
+    return lexer->eof(lexer) || lexer->lookahead == '\n' ||
+           lexer->lookahead == '\r';
+  }
+}
+
+// The simple escapes a character literal may hold (lex.fsl's escape_char),
+// other than '\"' and '\'' which the caller handles itself.
+static inline bool is_char_escape_letter(int32_t c) {
+  return c == '\\' || c == 'a' || c == 'f' || c == 'v' || c == 'n' ||
+         c == 't' || c == 'b' || c == 'r';
 }
 
 static inline bool is_infix_op_start(TSLexer *lexer) {
@@ -495,6 +653,94 @@ static inline bool is_infix_op_start(TSLexer *lexer) {
   }
 }
 
+typedef enum {
+  LEADING_WORD_OTHER,
+  // A keyword whose layout the ordinary line-start path decides itself
+  // (`else` joins the `if`, `end` closes a block, `with` a match, …).
+  LEADING_WORD_LAYOUT_KEYWORD,
+  // The `or` operator, which the ordinary path treats as an infix operator.
+  LEADING_WORD_OR,
+  // A keyword that starts a class member (`member`, `static`, `val`, …). F#
+  // ends the previous member's body before it even at or right of that
+  // body's column.
+  LEADING_WORD_MEMBER_KEYWORD,
+} LeadingWord;
+
+// Classifies the word the input continues with (the lookahead is a letter or
+// `_`). Consumes the whole word, so nothing after it may inspect the lexer:
+// an ordinary word is never an infix operator, whatever follows it.
+static inline LeadingWord scan_leading_word(TSLexer *lexer) {
+  static const char *const keywords[] = {"and",  "done", "elif",    "else",
+                                         "end",  "in",   "finally", "then",
+                                         "when", "with"};
+  static const char *const member_keywords[] = {
+      "abstract", "default", "member", "override", "static", "val"};
+  char word[9];
+  size_t length = 0;
+  bool lowercase = true;
+  // F# identifiers may continue with non-ASCII letters (`oré`): such a word
+  // is never a keyword, and must be read whole.
+  while (is_word_char(lexer->lookahead) || lexer->lookahead >= 0x80) {
+    if (!(lexer->lookahead >= 'a' && lexer->lookahead <= 'z')) {
+      lowercase = false;
+    }
+    if (length < sizeof word - 1) {
+      word[length] = (char)lexer->lookahead;
+    }
+    length++;
+    skip(lexer);
+  }
+  if (!lowercase || length >= sizeof word) {
+    return LEADING_WORD_OTHER;
+  }
+  word[length] = '\0';
+  if (keyword_equals(word, "or")) {
+    return LEADING_WORD_OR;
+  }
+  for (size_t k = 0; k < sizeof keywords / sizeof *keywords; k++) {
+    if (keyword_equals(word, keywords[k])) {
+      return LEADING_WORD_LAYOUT_KEYWORD;
+    }
+  }
+  for (size_t k = 0; k < sizeof member_keywords / sizeof *member_keywords;
+       k++) {
+    if (keyword_equals(word, member_keywords[k])) {
+      return LEADING_WORD_MEMBER_KEYWORD;
+    }
+  }
+  return LEADING_WORD_OTHER;
+}
+
+// Whether an open scope other than the base level sits at or left of
+// `column`.
+static inline bool open_level_above_base_at_or_left_of(Scanner *scanner,
+                                                       uint32_t column) {
+  for (uint32_t i = scanner->indents.size; i-- > 1;) {
+    if (*array_get(&scanner->indents, i) <= column) {
+      return true;
+    }
+  }
+  return false;
+}
+
+// Whether an open scope sits exactly at `column`. With `skip_midline`, a
+// scope anchored mid-line does not count (the body after `member x.A =`).
+static inline bool open_level_at(Scanner *scanner, uint32_t column,
+                                 bool skip_midline) {
+  for (uint32_t i = scanner->indents.size; i-- > 0;) {
+    uint16_t level = *array_get(&scanner->indents, i);
+    if (level < column) {
+      return false;
+    }
+    if (level == column &&
+        !(skip_midline && (*array_get(&scanner->indent_kinds, i) &
+                           INDENT_KIND_MIDLINE_FLAG))) {
+      return true;
+    }
+  }
+  return false;
+}
+
 static inline bool is_bracket_end(TSLexer *lexer) {
   switch (lexer->lookahead) {
   case ')':
@@ -530,6 +776,42 @@ static inline bool is_bracket_end(TSLexer *lexer) {
     {'i', "nterface",  INTERFACE},
   };
 
+  // After the `interface` keyword: whether a block of members follows
+  // (`interface ... end`). Otherwise a type follows (`interface IDisposable`),
+  // which declares or implements that interface in a class body.
+  static inline bool interface_opens_block(TSLexer *lexer) {
+    static const char *const member_starts[] = {
+        "end",    "inherit",  "abstract", "member", "static",
+        "override", "default", "val",     "new",
+    };
+    while (lexer->lookahead == ' ' || lexer->lookahead == '\t') {
+      advance(lexer);
+    }
+    if (!is_word_char(lexer->lookahead)) {
+      // The end of the line, a comment or an attribute.
+      return true;
+    }
+    char word[10];
+    size_t length = 0;
+    while (is_word_char(lexer->lookahead)) {
+      if (length < sizeof(word) - 1) {
+        word[length] = (char)lexer->lookahead;
+      }
+      length++;
+      advance(lexer);
+    }
+    if (length >= sizeof(word)) {
+      return false;
+    }
+    word[length] = 0;
+    for (size_t i = 0; i < sizeof(member_starts) / sizeof(member_starts[0]); i++) {
+      if (keyword_equals(word, member_starts[i])) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   // Check if a preprocessor directive requires emitting DEDENT before itself.
   // Used by both #endif and #else handlers to pop indent when the preprocessor
   // indent is less than the current block indent.
@@ -554,6 +836,51 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
   // following scan (the NEWLINE emit below) and never leaks further.
   bool prev_stranded_dedent = scanner->stranded_dedent;
   scanner->stranded_dedent = false;
+
+  // A WITH_END that was offside closed the innermost scope when it was taken:
+  // emit the DEDENT the grammar owes for it now, zero-width, right after the
+  // `end`.
+  if (scanner->owed_dedent) {
+    scanner->owed_dedent = false;
+    if (valid_symbols[DEDENT] && !valid_symbols[ERROR_SENTINEL]) {
+      lexer->mark_end(lexer);
+      lexer->result_symbol = DEDENT;
+      return true;
+    }
+  }
+
+  // Right after a type definition's `type` or `and`, or an exception
+  // definition's `exception`: nothing has been skipped yet, so the keyword
+  // ends at the lexer's column. The grammar makes at most one of the three
+  // valid. Not in error recovery, where every symbol is valid and the lexer
+  // is not after any of them.
+  if ((valid_symbols[AFTER_TYPE_KEYWORD] || valid_symbols[AFTER_AND_KEYWORD] ||
+       valid_symbols[AFTER_EXCEPTION_KEYWORD]) &&
+      !valid_symbols[ERROR_SENTINEL]) {
+    enum TokenType symbol =
+        valid_symbols[AFTER_TYPE_KEYWORD]  ? AFTER_TYPE_KEYWORD
+        : valid_symbols[AFTER_AND_KEYWORD] ? AFTER_AND_KEYWORD
+                                           : AFTER_EXCEPTION_KEYWORD;
+    uint32_t length = symbol == AFTER_TYPE_KEYWORD  ? 4
+                      : symbol == AFTER_AND_KEYWORD ? 3
+                                                    : 9;
+    uint32_t column = lexer->get_column(lexer);
+    lexer->mark_end(lexer);
+    // F# measures an `and` definition's `end` against the group's `type`,
+    // which `and` only continues, unless the `and` is left of `type` (not
+    // handled here): keep that column, if known.
+    if (symbol != AFTER_AND_KEYWORD ||
+        scanner->type_keyword_column == TYPE_KEYWORD_COLUMN_UNKNOWN) {
+      uint32_t start =
+          column >= length ? column - length : TYPE_KEYWORD_COLUMN_UNKNOWN;
+      scanner->type_keyword_column = start < TYPE_KEYWORD_COLUMN_UNKNOWN
+                                         ? (uint16_t)start
+                                         : TYPE_KEYWORD_COLUMN_UNKNOWN;
+    }
+    scanner->member_with_column = MEMBER_WITH_ARMED;
+    lexer->result_symbol = symbol;
+    return true;
+  }
 
   if (valid_symbols[ERROR_SENTINEL]) {
     // During error recovery, all valid_symbols are true. Tree-sitter's error
@@ -599,8 +926,9 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
     // BRACE_INDENT sits after the PREPROC_INACTIVE/ELEM_SEP "extra" tokens in
     // the enum but is a structural indent token like INDENT, so it must count
     // here — otherwise a state where only BRACE_INDENT is valid (right after a
-    // record/CE '{') bails out and the token is never emitted.
-    if (valid_symbols[BRACE_INDENT]) {
+    // record/CE '{') bails out and the token is never emitted. NEWLINE_INDENT
+    // likewise (the block after a line-ending `lazy`/`assert`).
+    if (valid_symbols[BRACE_INDENT] || valid_symbols[NEWLINE_INDENT]) {
       any_structural_valid = true;
     }
     if (!any_structural_valid) {
@@ -691,7 +1019,14 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
 
   if (!valid_symbols[ERROR_SENTINEL] && scanner->multi_dollar_count > 1) {
     if (valid_symbols[MULTI_DOLLAR_INTERP_START] && lexer->lookahead == '{') {
+      // A hole opens with the LAST N braces of a run: in `$$"""{{{x}}}"""` the
+      // first brace is literal. Take the whole run, so the hole is not opened
+      // early and its expression does not start with a stray `{`.
       if (scan_n_chars(lexer, '{', scanner->multi_dollar_count)) {
+        while (lexer->lookahead == '{') {
+          advance(lexer);
+        }
+        lexer->mark_end(lexer);
         lexer->result_symbol = MULTI_DOLLAR_INTERP_START;
         return true;
       }
@@ -768,6 +1103,9 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
         has_content = true;
       } else {
         if (is_multi_dollar) {
+          // Plain characters above advance without marking, so mark here: the
+          // content ends before a closing `"""`, not at the last `{` marked.
+          lexer->mark_end(lexer);
           advance(lexer);
           if (lexer->lookahead == '"') {
             advance(lexer);
@@ -817,8 +1155,6 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
       // Peek ahead: skip newlines/whitespace to find indentation of next content.
       // If next content is NOT more indented than current scope, this is a bare
       // type declaration (e.g. [<Measure>] type Dollars).
-      // If next content IS more indented, the type has a body (e.g. type CsvFile
-      //   private (...) = ...) and TYPE_DECL_NEWLINE should not fire.
       uint32_t next_indent = 0;
       for (;;) {
         if (lexer->lookahead == '\n' || lexer->lookahead == '\r') {
@@ -846,8 +1182,60 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
         lexer->result_symbol = TYPE_DECL_NEWLINE;
         return true;
       }
-      // else: next line is more indented — type has a body, don't fire
-      return false;
+      // The next line is more indented. A type header goes on there only
+      // with `=`, a primary constructor, an accessibility, `with` or `when`
+      // (e.g. type CsvFile / private (...) = ...). Any other start is the
+      // next declaration of an indented namespace or module body, so this
+      // is a bare declaration too.
+      // Attributes there may be the primary constructor's
+      // (`type T` / `[<ImportingConstructor>]` / `(args) =`) or the next
+      // declaration's: look at what follows them.
+      while (lexer->lookahead == '[') {
+        skip(lexer);
+        if (lexer->lookahead != '<') {
+          break;
+        }
+        int32_t previous = 0;
+        while (!lexer->eof(lexer) &&
+               !(previous == '>' && lexer->lookahead == ']')) {
+          previous = lexer->lookahead;
+          skip(lexer);
+        }
+        if (!lexer->eof(lexer)) {
+          skip(lexer);
+        }
+        while (lexer->lookahead == ' ' || lexer->lookahead == '\t' ||
+               lexer->lookahead == '\n' || lexer->lookahead == '\r') {
+          skip(lexer);
+        }
+      }
+      if (lexer->lookahead == '=' || lexer->lookahead == '(') {
+        return false;
+      }
+      if (is_word_char(lexer->lookahead)) {
+        static const char *const header_words[] = {
+            "private", "internal", "public", "with", "when",
+        };
+        char word[10];
+        size_t length = 0;
+        while (is_word_char(lexer->lookahead)) {
+          if (length < sizeof(word) - 1) {
+            word[length] = (char)lexer->lookahead;
+          }
+          length++;
+          skip(lexer);
+        }
+        if (length < sizeof(word)) {
+          word[length] = 0;
+          for (size_t i = 0; i < sizeof(header_words) / sizeof(header_words[0]); i++) {
+            if (keyword_equals(word, header_words[i])) {
+              return false;
+            }
+          }
+        }
+      }
+      lexer->result_symbol = TYPE_DECL_NEWLINE;
+      return true;
     }
   }
 
@@ -868,27 +1256,114 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
     if (lexer->lookahead == ')') {
       return false;
     }
+    //
+    // The content runs up to the '*)' that closes the comment, lexed the way
+    // FSC's `comment` rule (lex.fsl) lexes it: '(*' nests and '*)' unnests, but
+    // '(*)' is the operator reference and opens nothing; string literals are
+    // skipped whole (see skip_string_in_comment), so a quoted '*)' or '(*' is
+    // not a delimiter; and a character literal is matched first, so the '"' in
+    // '"' or '\"' does not open a string. The token ends just before the
+    // closing '*', which the grammar matches with token.immediate("*)").
     lexer->mark_end(lexer);
-    while (true) {
-      if (lexer->lookahead == '\0') {
-        break;
-      }
-      if (lexer->lookahead != '(' && lexer->lookahead != '*') {
-        advance(lexer);
-      } else if (lexer->lookahead == '*') {
+    uint32_t depth = 1;
+    // The previous char was a "'" that may open a character literal: if one
+    // char (or escape) and another "'" follow, FSC lexes the three as a char.
+    bool after_apostrophe = false;
+    while (!lexer->eof(lexer)) {
+      int32_t c = lexer->lookahead;
+      bool in_char = after_apostrophe;
+      after_apostrophe = false;
+      if (c == '*') {
         lexer->mark_end(lexer);
         advance(lexer);
         if (lexer->lookahead == ')') {
-          break;
+          if (--depth == 0) {
+            break;
+          }
+          advance(lexer);
+          // The mark just set is right before the '*)' of a nested comment. If
+          // the comment then runs to EOF unclosed, ending the content there
+          // would let the grammar's immediate '*)' take that closer for the
+          // outer one, and the unclosed comment would parse clean. Move it
+          // past. The old scanner also ended such content after the last
+          // nested comment, so a comment left open at depth 1 recovers as it
+          // did (E_ocamlstyle_nested006.fs keeps its one error node).
+          lexer->mark_end(lexer);
+          continue;
         }
-      } else if (scan_block_comment(lexer)) {
-        lexer->mark_end(lexer);
+      } else if (c == '(') {
         advance(lexer);
         if (lexer->lookahead == '*') {
-          break;
+          advance(lexer);
+          if (lexer->lookahead == ')') {
+            advance(lexer);
+          } else {
+            depth++;
+          }
+          continue;
+        }
+      } else if (c == '"') {
+        advance(lexer);
+        if (in_char && lexer->lookahead == '\'') {
+          advance(lexer);
+        } else {
+          skip_string_in_comment(lexer);
+        }
+        continue;
+      } else if (c == '@') {
+        advance(lexer);
+        if (lexer->lookahead == '"') {
+          advance(lexer);
+          skip_verbatim_string_in_comment(lexer);
+          continue;
+        }
+      } else if (c == '\\' && in_char) {
+        advance(lexer);
+        int32_t escaped = lexer->lookahead;
+        if (escaped == '"') {
+          // '\"' is a char literal. Without the closing "'" FSC's `char`
+          // does not match, and the '"' opens a string.
+          advance(lexer);
+          if (lexer->lookahead == '\'') {
+            advance(lexer);
+          } else {
+            skip_string_in_comment(lexer);
+          }
+        } else if (escaped == '\'' || is_char_escape_letter(escaped)) {
+          advance(lexer);
+          if (lexer->lookahead == '\'') {
+            advance(lexer);
+          } else {
+            after_apostrophe = escaped == '\'';
+          }
+        }
+        continue;
+      } else {
+        advance(lexer);
+        if (c == '\n' || c == '\r' || c == '\t' || c == '\b') {
+          // Not allowed unescaped in a char literal.
+          continue;
         }
       }
+      // c was a single char; a "'" right after it closes a char literal
+      // opened before it. Otherwise a "'" may open one. FSC lexes UTF-16 code
+      // units, so a code point above U+FFFF is two of them and cannot be a
+      // char literal's payload: in '😀'"' the char literal is '"'.
+      if (in_char && c <= 0xFFFF && lexer->lookahead == '\'') {
+        advance(lexer);
+      } else if (c == '\'') {
+        after_apostrophe = true;
+      }
     }
+    if (depth > 1) {
+      // EOF inside a nested comment: run the content to EOF, so the tree has
+      // one MISSING '*)' and the comment's text is not re-parsed as code.
+      lexer->mark_end(lexer);
+    }
+    // Otherwise (EOF at depth 1) the content ends at the last mark: a '*' the
+    // loop reached on its own (not one inside a string, an opener or '(*)'),
+    // the end of a nested comment, or else the content start. None of those
+    // is right before a '*)', so the grammar reports the missing closer.
     lexer->result_symbol = BLOCK_COMMENT_CONTENT;
     return true;
   }
@@ -1405,6 +1880,18 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
         indent_length = lexer->get_column(lexer);
         advance(lexer);
         if (match_keyword_rest(lexer, op->rest)) {
+          if (op->token == INTERFACE) {
+            // A zero-width marker: the token end stays at the scan start and
+            // the grammar reads the keyword itself next. Deciding needs the
+            // word after the keyword, and a probe that then fails must not
+            // have moved the token end (see above).
+            if (interface_opens_block(lexer)) {
+              lexer->result_symbol = INTERFACE;
+              return true;
+            }
+            failed_block_opener = true;
+            break;
+          }
           lexer->mark_end(lexer);
           lexer->result_symbol = op->token;
           return true;
@@ -1649,6 +2136,18 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
             }
             // WITH only valid once the right number of DEDENTs have popped.
             if (valid_symbols[WITH]) {
+              // F# closes a definition at a member-block `with` left of its
+              // keyword and then measures the block's `end` against the
+              // `with`. Only the definition's first `with` is recorded as
+              // that one.
+              if (!valid_symbols[ERROR_SENTINEL] &&
+                  scanner->member_with_column == MEMBER_WITH_ARMED) {
+                uint32_t with_column = lexer->get_column(lexer) - 4;
+                scanner->member_with_column =
+                    with_column < MEMBER_WITH_ARMED
+                        ? (uint16_t)with_column
+                        : TYPE_KEYWORD_COLUMN_UNKNOWN;
+              }
               lexer->mark_end(lexer);
               lexer->result_symbol = WITH;
               return true;
@@ -1719,7 +2218,8 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
     }
   } else if (lexer->lookahead == 'e' &&
              (valid_symbols[ELSE] || valid_symbols[ELIF] ||
-              valid_symbols[END] || valid_symbols[DEDENT])) {
+              valid_symbols[END] || valid_symbols[WITH_END] ||
+              valid_symbols[DEDENT])) {
     advance(lexer);
     int16_t token_indent_level = lexer->get_column(lexer);
     if (lexer->lookahead == 'l') {
@@ -1800,12 +2300,60 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
         }
       }
     } else if (lexer->lookahead == 'n' &&
-               (valid_symbols[END] || valid_symbols[DEDENT])) {
+               (valid_symbols[END] || valid_symbols[WITH_END] ||
+                valid_symbols[DEDENT])) {
       advance(lexer);
       if (lexer->lookahead == 'd') {
         advance(lexer);
         if (!is_word_char(lexer->lookahead)) {
-          if (valid_symbols[END]) {
+          // Where both are possible, an `end` left of the innermost open
+          // scope closes that scope first, as F#'s offside rule does: in a
+          // verbose `class … end`, an `end` left of an interface
+          // implementation's members is the class's. Not for paren and brace
+          // scopes, which their bracket closes, nor in error recovery. F#
+          // measures a member block's `end` against its definition's keyword,
+          // or against the block's `with` when that is left of the keyword,
+          // so where WITH_END is valid an `end` left of that limit is offside
+          // too (`[<A>] type R …` opens the enclosing scope at the attribute).
+          // `token_indent_level` is one past the `e`.
+          uint32_t end_column = (uint32_t)(token_indent_level - 1);
+          uint32_t end_limit = TYPE_KEYWORD_COLUMN_UNKNOWN;
+          if (valid_symbols[WITH_END] &&
+              scanner->type_keyword_column != TYPE_KEYWORD_COLUMN_UNKNOWN) {
+            end_limit =
+                scanner->member_with_column < scanner->type_keyword_column
+                    ? scanner->member_with_column
+                    : scanner->type_keyword_column;
+          }
+          bool end_left_of_type_keyword =
+              end_limit != TYPE_KEYWORD_COLUMN_UNKNOWN && end_column < end_limit;
+          bool end_is_offside =
+              valid_symbols[DEDENT] && !valid_symbols[ERROR_SENTINEL] &&
+              scanner->indents.size > 0 &&
+              !peek_is_paren_indent(scanner) &&
+              !peek_is_brace_indent(scanner) &&
+              (end_column < (uint32_t)peek_indent_length(scanner) ||
+               end_left_of_type_keyword);
+          // A `with … end` member block takes its `end` when it is not
+          // offside, or when it is at or right of the limit above, which F#
+          // measures it against. The scope it is left of is meant to open
+          // inside the definition (a record's `{`, a union's cases, the type
+          // after `and`); only columns are checked, so an enclosing scope
+          // that opened right of the limit is closed too.
+          if (valid_symbols[WITH_END] && !valid_symbols[ERROR_SENTINEL] &&
+              (!end_is_offside ||
+               (end_limit != TYPE_KEYWORD_COLUMN_UNKNOWN &&
+                end_column >= end_limit))) {
+            lexer->mark_end(lexer);
+            if (end_is_offside) {
+              // The scope the `end` is left of ends with it.
+              pop_indent(scanner);
+              scanner->owed_dedent = true;
+            }
+            lexer->result_symbol = WITH_END;
+            return true;
+          }
+          if (valid_symbols[END] && !end_is_offside) {
             lexer->mark_end(lexer);
             lexer->result_symbol = END;
             return true;
@@ -1907,6 +2455,58 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
     if (!needs_dedent) {
       lexer->result_symbol = NEWLINE;
       return true;
+    }
+  }
+
+  // The body of a `lazy` / `assert` that ends its line: a block opened on the
+  // next line, if that line is at least as indented as the enclosing scope
+  // (FSC opens the block at an equal column too). Inside brackets (a paren or
+  // brace scope on top), F# lets the body undent past the bracket's scope, so
+  // there the block opens anywhere right of column 0, unless the block's
+  // column is a comment's (below). Never on the keyword's own line, where the
+  // operand is an ordinary expression. An infix-looking start (`-x`, `%x`,
+  // `<@ … @>`) is the body's first operand, not a continuation: the keyword's
+  // line has nothing for it to continue.
+  if (valid_symbols[NEWLINE_INDENT] && !valid_symbols[ERROR_SENTINEL] &&
+      found_end_of_line && !lexer->eof(lexer) && !found_bracket_end &&
+      !found_preprocessor_end) {
+    uint32_t block_column = indent_length;
+    // Whether block_column is the code's column, not a comment's.
+    bool block_column_from_code = !found_comment_start;
+    if (found_comment_start) {
+      // A line that starts with block comments: F#'s offside rule ignores
+      // them, so the block's column is that of the code after them. A
+      // comment-only line opens nothing: decline, and the line after it
+      // decides. Either way this scan ends here, so the lookahead consumed
+      // is not needed afterwards (in this state the other valid tokens are
+      // `#if`, `begin` and string starts, which cannot follow a comment at
+      // the start of the line in the same scan).
+      // Comments the rest of the parser may read differently from the helper
+      // (see COMMENTS_HAVE_*; an empty one here starts an expression) leave
+      // the block at the comment's column.
+      uint32_t code_column = 0;
+      int32_t code_start = 0;
+      uint8_t comment_flags = 0;
+      if (comments_fill_rest_of_line(lexer, &code_column, &code_start,
+                                     &comment_flags)) {
+        return false;
+      }
+      if (comment_flags == 0) {
+        block_column = code_column;
+        block_column_from_code = true;
+      }
+    }
+    if (scanner->indents.size == 0 ||
+        block_column >= peek_indent_length(scanner) ||
+        (block_column_from_code && block_column > 0 &&
+         (peek_is_paren_indent(scanner) || peek_is_brace_indent(scanner)))) {
+      push_indent(scanner, block_column,
+                  (IndentKind)(INDENT_NORMAL | INDENT_KIND_LAZY_BLOCK_FLAG));
+      lexer->result_symbol = NEWLINE_INDENT;
+      return true;
+    }
+    if (found_comment_start) {
+      return false;
     }
   }
 
@@ -2056,6 +2656,155 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
         return true;
       }
 
+      // A line that starts left of the current scope with block comments:
+      // F#'s offside rule ignores comments, so the line's column is that of
+      // its first token after them. If there is none, the line does not
+      // close a scope: decline, as for a line that starts with `//`, and the
+      // comments are consumed as extras before the next line decides. If
+      // there is code, its first token is classified as the ordinary
+      // line-start path classifies it, and:
+      //   - an infix operator continues the current item, wherever it is (F#
+      //     lets an operator undent);
+      //   - other code takes the code's column when an open scope sits
+      //     exactly at that column: at the current scope's column it starts a
+      //     new item, and left of it it closes the scopes above that level. A
+      //     scope anchored mid-line does not count for a member keyword: F#
+      //     ends that member body before it, and NEWLINE there would put the
+      //     member inside the body;
+      //   - code strictly right of a `lazy`/`assert` block that is the
+      //     innermost scope continues the body, before any of the reasons
+      //     below: nothing F# reads right of the block's column closes it;
+      //   - every other line keeps the comment's column, as before: a closing
+      //     bracket, a leading `;`, or a keyword the ordinary path decides
+      //     layout for (that path runs before this one and cannot see past
+      //     the comment), code at no open scope's column (between two levels,
+      //     or right of the current one, where the grammar's reading depends
+      //     on the construct), a member keyword after comments that start at
+      //     or right of an open level other than the base, a line after one
+      //     that ends with `;`, and comments the rest of the parser may read
+      //     differently from the helper (a `(*)`, a `"` or a nested comment
+      //     inside one; an empty one, unless a member keyword follows).
+      // A line that closes several scopes is scanned once per DEDENT. While
+      // the open scopes' columns increase up the stack, each decision depends
+      // only on the line and on the scopes at or below the code's column,
+      // which those DEDENTs leave alone, so every scan of the line decides
+      // alike. Where a scope sits left of the one below it (a bracket, or the
+      // body of `function`, `fun` or `(fun` anchored mid-line further right),
+      // an early scan can find no level at the code's column and pop with the
+      // comment's column, and a later scan, with that scope gone, take the
+      // code's. The `;` rule, too, holds for the line's first DEDENT only:
+      // that token consumes the `;`. None of this applies
+      // when the walk crossed a directive line (`#if`, `#else`, `#endif`):
+      // the DEDENT then belongs before the directive, which the grammar needs
+      // to see at the enclosing level. These are the scan's last decisions,
+      // so the lookahead the check consumes is not needed afterwards;
+      // `lexer->eof` below now reports whether anything follows the comments.
+      bool comment_only_line = false;
+      bool input_ends_after_comments = false;
+      bool looked_past_comments = false;
+      if (found_comment_start && !found_preprocessor_end &&
+          !found_preproc_if && !found_preproc_else &&
+          indent_length < current_indent_length) {
+        looked_past_comments = true;
+        uint32_t code_column = 0;
+        int32_t code_start = 0;
+        uint8_t comment_flags = 0;
+        comment_only_line = comments_fill_rest_of_line(
+            lexer, &code_column, &code_start, &comment_flags);
+        // What the code after the comments looks like below; the
+        // classification consumes some of it.
+        input_ends_after_comments = lexer->eof(lexer);
+        if (!comment_only_line) {
+          // Inside the block after a line-ending `lazy`/`assert`, code
+          // strictly right of the block's column continues the body, whatever
+          // the code and the comments look like: F#'s offside rule does not
+          // see comments, and a layout keyword, a closing bracket, a `;` or a
+          // `|` there belongs to a construct inside the body. Decline: the
+          // comments become extras and the code is scanned mid-line, as
+          // when the comment starts right of the block.
+          if (top_indent_is_lazy_block(scanner) &&
+              code_column > current_indent_length) {
+            return false;
+          }
+          // The helper has already consumed a leading `(` (not a comment) or
+          // `/` (not `//`, so an operator).
+          bool keep_comment_column =
+              (comment_flags & (COMMENTS_HAVE_STAR_OPERATOR |
+                                COMMENTS_HAVE_QUOTE |
+                                COMMENTS_HAVE_NESTED)) != 0;
+          bool continues = false;
+          bool member_keyword = false;
+          if (!keep_comment_column && code_start == '/') {
+            continues = true;
+          } else if (!keep_comment_column && code_start != '(') {
+            if (is_bracket_end(lexer) || lexer->lookahead == ';') {
+              keep_comment_column = true;
+            } else if ((lexer->lookahead >= 'a' && lexer->lookahead <= 'z') ||
+                       (lexer->lookahead >= 'A' && lexer->lookahead <= 'Z') ||
+                       lexer->lookahead == '_') {
+              LeadingWord word = scan_leading_word(lexer);
+              keep_comment_column = word == LEADING_WORD_LAYOUT_KEYWORD;
+              continues = word == LEADING_WORD_OR;
+              member_keyword = word == LEADING_WORD_MEMBER_KEYWORD;
+            } else if (lexer->lookahead == '|') {
+              skip(lexer);
+              int32_t after_pipe = lexer->lookahead;
+              if (after_pipe == ']' || after_pipe == '}') {
+                keep_comment_column = true;
+              } else if (!(after_pipe == ' ' || after_pipe == '"' ||
+                           after_pipe == '(' || after_pipe == '[' ||
+                           after_pipe == '`' || is_word_char(after_pipe) ||
+                           after_pipe >= 0x80)) {
+                // `|>`, `||`, `|.` …; a `|` before a pattern is a match arm.
+                continues = true;
+              }
+            } else {
+              continues = is_infix_op_start(lexer);
+            }
+          }
+          // After a line that ends with `;`, the ordinary path above has its
+          // own rule (the `;` ends the item, so `+ 2` is a prefix
+          // application, not a continuation), which never sees past the
+          // comment.
+          if (found_end_of_line_semi_colon) {
+            keep_comment_column = true;
+          }
+          // An empty comment is read as the `**` operator where an expression
+          // may start, which a new item at the code's column may allow. After a
+          // member keyword it can only be a comment.
+          if ((comment_flags & COMMENTS_HAVE_EMPTY) && !member_keyword) {
+            keep_comment_column = true;
+          }
+          // F# ends any member body before a member keyword, even one whose
+          // scope sits at the code's column. After comments that start at or
+          // right of an open level other than the base, the comment's column
+          // closes the bodies right of it, as on #250; only after comments
+          // further left is the code's column the better guess.
+          if (member_keyword &&
+              open_level_above_base_at_or_left_of(scanner, indent_length)) {
+            keep_comment_column = true;
+          }
+          if (!keep_comment_column && !continues &&
+              !open_level_at(scanner, code_column, member_keyword)) {
+            keep_comment_column = true;
+          }
+          if (!keep_comment_column) {
+            if (code_column >= current_indent_length) {
+              if (code_column == current_indent_length &&
+                  valid_symbols[NEWLINE] && !continues) {
+                lexer->result_symbol = NEWLINE;
+                return true;
+              }
+              return false;
+            }
+            indent_length = code_column;
+            if (continues) {
+              found_start_of_infix_op = true;
+            }
+          }
+        }
+      }
+
       bool can_dedent_preproc;
 
       if (scanner->preprocessor_indents.size > 0) {
@@ -2082,7 +2831,9 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
       // continuation lines. But still allow it at true EOF / column 0 so a
       // paren indent can't get stranded forever if its closing bracket was
       // consumed by the grammar rather than seen here at the start of a line.
-      bool can_dedent_paren_indent = !(is_paren_indent || is_brace_indent) || indent_length == 0 || lexer->eof(lexer);
+      bool input_ends = looked_past_comments ? input_ends_after_comments
+                                             : lexer->eof(lexer);
+      bool can_dedent_paren_indent = !(is_paren_indent || is_brace_indent) || indent_length == 0 || input_ends;
 
       // A line that sits strictly DEEPER than the line which opened a
       // mid-line-anchored scope continues the anchored expression, even when
@@ -2116,6 +2867,7 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
       }
 
       if (indent_length < current_indent_length && !found_bracket_end &&
+          !comment_only_line &&
           can_dedent_preproc && can_dedent_infix_op &&
           can_dedent_midline_anchor &&
           (!valid_symbols[TUPLE_MARKER] || valid_symbols[ERROR_SENTINEL]) && can_dedent_paren_indent) {
@@ -2146,41 +2898,111 @@ static bool scan(Scanner *scanner, TSLexer *lexer, const bool *valid_symbols) {
   return false;
 }
 
+// Columns are saved one byte each, as they always were, while every saved
+// column fits in a byte. A single byte would bring a scope at column 256 or
+// more back as its column mod 256, and every later layout decision would
+// compare against the wrong column, so a state holding such a column is saved
+// in the wide form instead, flagged by WIDE_COLUMNS_FLAG in the byte that
+// holds `stranded_dedent` (a boolean, so the bit is otherwise clear): a column
+// below COLUMN_ESCAPE is one byte, and any other column is COLUMN_ESCAPE
+// followed by the column in two bytes, low byte first. A state whose columns
+// all fit in a byte therefore saves them exactly as before.
+#define WIDE_COLUMNS_FLAG 0x80
+// In the same byte: Scanner.owed_dedent.
+#define OWED_DEDENT_FLAG 0x40
+#define COLUMN_ESCAPE 0xFF
+
+static inline size_t column_size(uint16_t column, bool wide) {
+  return wide && column >= COLUMN_ESCAPE ? 3 : 1;
+}
+
+static inline void put_column(char *buffer, size_t *size, uint16_t column,
+                              bool wide) {
+  if (column_size(column, wide) == 1) {
+    buffer[(*size)++] = (char)column;
+    return;
+  }
+  buffer[(*size)++] = (char)COLUMN_ESCAPE;
+  buffer[(*size)++] = (char)(column & 0xFF);
+  buffer[(*size)++] = (char)(column >> 8);
+}
+
+// Reads one column at *size, advancing past it. False when the buffer ends
+// before the column does.
+static inline bool get_column(const char *buffer, size_t *size, unsigned length,
+                              bool wide, uint16_t *column) {
+  if (*size >= length) return false;
+  unsigned char first = (unsigned char)buffer[(*size)++];
+  if (!wide || first != COLUMN_ESCAPE) {
+    *column = first;
+    return true;
+  }
+  if (*size + 2 > length) {
+    *size = length;
+    return false;
+  }
+  *column = (uint16_t)((unsigned char)buffer[*size] |
+                       ((uint16_t)(unsigned char)buffer[*size + 1] << 8));
+  *size += 2;
+  return true;
+}
+
 static unsigned serialize(Scanner *scanner, char *buffer) {
   size_t size = 0;
-
-  buffer[size++] = (char)scanner->multi_dollar_count;
-  buffer[size++] = (char)scanner->stranded_dedent;
-  buffer[size++] = (char)scanner->line_stranded;
+  const size_t cap = TREE_SITTER_SERIALIZATION_BUFFER_SIZE;
 
   size_t preprocessor_count = scanner->preprocessor_indents.size;
   if (preprocessor_count > UINT8_MAX) {
     preprocessor_count = UINT8_MAX;
   }
-
-  buffer[size++] = (char)preprocessor_count;
-
-  for (size_t iter = 0; iter < preprocessor_count &&
-                        size < TREE_SITTER_SERIALIZATION_BUFFER_SIZE;
-       iter++) {
-    char e = *array_get(&scanner->preprocessor_indents, iter);
-    buffer[size++] = e;
-  }
-
   size_t indent_count = scanner->indents.size > 0 ? scanner->indents.size - 1 : 0;
   if (indent_count > UINT8_MAX) {
     indent_count = UINT8_MAX;
   }
-  buffer[size++] = (char)indent_count;
+  // The mode is chosen from the columns within the count limits, before the
+  // byte budget below: if the budget then drops the only wide column, the
+  // rest is still saved in the wide form (and decodes to the same state).
+  bool wide = false;
+  for (size_t i = 0; i < preprocessor_count; i++) {
+    wide |= *array_get(&scanner->preprocessor_indents, i) > UINT8_MAX;
+  }
+  for (size_t i = 1; i <= indent_count; i++) {
+    wide |= *array_get(&scanner->indents, i) > UINT8_MAX;
+  }
 
-  uint32_t iter = 1;
-  for (; iter <= indent_count && size < TREE_SITTER_SERIALIZATION_BUFFER_SIZE; ++iter) {
-    buffer[size++] = (char)*array_get(&scanner->indents, iter);
+  buffer[size++] = (char)scanner->multi_dollar_count;
+  buffer[size++] =
+      (char)(scanner->stranded_dedent | (wide ? WIDE_COLUMNS_FLAG : 0) |
+             (scanner->owed_dedent ? OWED_DEDENT_FLAG : 0));
+  buffer[size++] = (char)scanner->line_stranded;
+
+  // At most 255 preprocessor columns of at most 3 bytes each: this section
+  // ends by byte 4 + 765 = 769, so it and the indent count byte always fit.
+  buffer[size++] = (char)preprocessor_count;
+  for (size_t i = 0; i < preprocessor_count; i++) {
+    put_column(buffer, &size, *array_get(&scanner->preprocessor_indents, i),
+               wide);
+  }
+
+  // Keep as many indents as fit with their kind bytes. Unless the state is
+  // wide, the indents and kinds end by byte 770, so the limit binds only on a
+  // wide state.
+  size_t needed = size + 1;
+  for (size_t i = 1; i <= indent_count; i++) {
+    needed += column_size(*array_get(&scanner->indents, i), wide) + 1;
+    if (needed > cap) {
+      indent_count = i - 1;
+      break;
+    }
+  }
+  buffer[size++] = (char)indent_count;
+  for (uint32_t i = 1; i <= indent_count; ++i) {
+    put_column(buffer, &size, *array_get(&scanner->indents, i), wide);
   }
 
   // One byte per indent kind. Stack depth is bounded by source nesting (~10),
   // so the extra bytes vs bit-packing are negligible.
-  for (uint32_t i = 1; i <= indent_count && size < TREE_SITTER_SERIALIZATION_BUFFER_SIZE; ++i) {
+  for (uint32_t i = 1; i <= indent_count; ++i) {
     buffer[size++] = (char)*array_get(&scanner->indent_kinds, i);
   }
 
@@ -2195,6 +3017,16 @@ static unsigned serialize(Scanner *scanner, char *buffer) {
                      size < TREE_SITTER_SERIALIZATION_BUFFER_SIZE;
        i++) {
     buffer[size++] = (char)*array_get(&scanner->preproc_kinds, i);
+  }
+
+  // Last, so a truncated buffer loses only these (read back as unknown).
+  if (size + 2 <= TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
+    buffer[size++] = (char)(scanner->type_keyword_column & 0xFF);
+    buffer[size++] = (char)(scanner->type_keyword_column >> 8);
+  }
+  if (size + 2 <= TREE_SITTER_SERIALIZATION_BUFFER_SIZE) {
+    buffer[size++] = (char)(scanner->member_with_column & 0xFF);
+    buffer[size++] = (char)(scanner->member_with_column >> 8);
   }
 
   return size;
@@ -2213,32 +3045,39 @@ static void deserialize(Scanner *scanner, const char *buffer, unsigned length) {
   array_clear(&scanner->preproc_kinds);
   scanner->multi_dollar_count = 0;
   scanner->stranded_dedent = false;
+  scanner->owed_dedent = false;
   scanner->line_stranded = false;
+  scanner->type_keyword_column = TYPE_KEYWORD_COLUMN_UNKNOWN;
+  scanner->member_with_column = TYPE_KEYWORD_COLUMN_UNKNOWN;
   if (length > 0) {
     size_t size = 0;
     scanner->multi_dollar_count = (uint8_t)buffer[size++];
 
     if (size >= length) return;
-    scanner->stranded_dedent = (uint8_t)buffer[size++];
+    uint8_t flags = (uint8_t)buffer[size++];
+    scanner->stranded_dedent =
+        (flags & ~(WIDE_COLUMNS_FLAG | OWED_DEDENT_FLAG)) != 0;
+    scanner->owed_dedent = (flags & OWED_DEDENT_FLAG) != 0;
+    bool wide = (flags & WIDE_COLUMNS_FLAG) != 0;
 
     if (size >= length) return;
     scanner->line_stranded = (uint8_t)buffer[size++];
 
     if (size >= length) return;
     size_t preprocessor_count = (uint8_t)buffer[size++];
-
-    size_t preproc_end = size + preprocessor_count;
-    if (preproc_end > length) preproc_end = length;
-    for (; size < preproc_end; size++) {
-      array_push(&scanner->preprocessor_indents, (unsigned char)buffer[size]);
+    uint16_t column;
+    for (size_t i = 0; i < preprocessor_count &&
+                       get_column(buffer, &size, length, wide, &column);
+         i++) {
+      array_push(&scanner->preprocessor_indents, column);
     }
 
     if (size >= length) return;
     size_t indent_count = (uint8_t)buffer[size++];
-    size_t indent_bytes_end = size + indent_count;
-    if (indent_bytes_end > length) indent_bytes_end = length;
-    for (; size < indent_bytes_end; size++) {
-      array_push(&scanner->indents, (unsigned char)buffer[size]);
+    for (size_t i = 0; i < indent_count &&
+                       get_column(buffer, &size, length, wide, &column);
+         i++) {
+      array_push(&scanner->indents, column);
     }
 
     size_t actual_indent_count = scanner->indents.size > 0 ? scanner->indents.size - 1 : 0;
@@ -2253,6 +3092,16 @@ static void deserialize(Scanner *scanner, const char *buffer, unsigned length) {
     if (preproc_kind_end > length) preproc_kind_end = length;
     for (; size < preproc_kind_end; size++) {
       array_push(&scanner->preproc_kinds, (unsigned char)buffer[size]);
+    }
+
+    if (size + 2 <= length) {
+      scanner->type_keyword_column =
+          (uint16_t)((uint8_t)buffer[size] | ((uint8_t)buffer[size + 1] << 8));
+      size += 2;
+    }
+    if (size + 2 <= length) {
+      scanner->member_with_column =
+          (uint16_t)((uint8_t)buffer[size] | ((uint8_t)buffer[size + 1] << 8));
     }
   }
 }

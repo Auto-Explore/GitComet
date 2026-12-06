@@ -11,18 +11,19 @@ use gitcomet_core::diff_engine::{DiffEngine, DiffEngineStatus};
 use gitcomet_core::domain::RepoStatus;
 use gitcomet_core::domain::{
     Branch, Commit, CommitId, DiffArea, DiffTarget, FileStatus, FileStatusKind, Tag,
-    UpstreamDivergence,
 };
 use gitcomet_core::file_diff::FileDiffRow;
 use gitcomet_core::git_operation::GitOperationId;
 use gitcomet_core::process::current_git_runtime;
 use gitcomet_core::remote_url::{RemoteProtocol, RemoteUrlPolicy};
-use gitcomet_core::services::{CheckoutRemoteBranchMode, PullMode, RemoteUrlKind, ResetMode};
+use gitcomet_core::services::{
+    CheckoutRemoteBranchMode, MergeFastForward, PullMode, RemoteUrlKind, ResetMode,
+};
 use gitcomet_state::model::{
     AppNotificationKind, AppState, AuthPromptKind, AuthPromptStatus, BranchExistsPromptOperation,
     BranchExistsPromptState, CloneOpState, CloneOpStatus, DefaultTagType, DiagnosticKind,
     FileBrowserSettings, GitHookOperation, GitHookOperationStatus, GitHookRunStatus, Loadable,
-    MaintenanceSettings, RemoteSettings, RepoId, RepoState, SubmoduleTrustPromptOperation,
+    MaintenanceSettings, RepoId, RepoState, SubmoduleTrustPromptOperation,
 };
 use gitcomet_state::msg::{BranchExistsChoice, Msg, StoreEvent};
 use gitcomet_state::session;
@@ -58,6 +59,8 @@ pub(in crate::view) struct PopoverRequest {
     focus_return: Option<FocusHandle>,
     new_source: bool,
     markdown_image_approval: Option<markdown_interaction::MarkdownInteraction>,
+    /// An extension's entries after the menu's own.
+    extension_items: Vec<gitcomet_extension_api::HostedMenuItem>,
 }
 
 impl From<PopoverKind> for PopoverRequest {
@@ -68,6 +71,7 @@ impl From<PopoverKind> for PopoverRequest {
             focus_return: None,
             new_source: false,
             markdown_image_approval: None,
+            extension_items: Vec::new(),
         }
     }
 }
@@ -75,6 +79,16 @@ impl From<PopoverKind> for PopoverRequest {
 impl PopoverRequest {
     pub(in crate::view) fn returning_focus_to(mut self, focus: FocusHandle) -> Self {
         self.focus_return = Some(focus);
+        self
+    }
+
+    /// Adds an extension's entries after the menu's own, e.g. a sidebar
+    /// decorator's for the row the menu is on.
+    pub(in crate::view) fn with_extension_items(
+        mut self,
+        items: Vec<gitcomet_extension_api::HostedMenuItem>,
+    ) -> Self {
+        self.extension_items = items;
         self
     }
 }
@@ -87,6 +101,7 @@ impl PopoverKind {
             focus_return: None,
             new_source: true,
             markdown_image_approval: None,
+            extension_items: Vec::new(),
         }
     }
 }
@@ -285,6 +300,7 @@ pub(crate) mod history_mode;
 mod history_refs_hover;
 mod home;
 pub(crate) mod hosted;
+mod lane_colors;
 mod large_file_card;
 #[cfg(any(test, target_os = "linux", target_os = "freebsd"))]
 mod linux_desktop_integration;

@@ -100,12 +100,33 @@ impl SettingsWindowView {
                 self.expanded_section == Some(SettingsSection::WindowControls),
                 theme,
             )
-            .border_color(gpui::rgba(0x00000000))
             .on_activate(
                 false,
                 controls::ControlActivation::Action,
                 cx.listener(|this, _e: &ClickEvent, _window, cx| {
                     this.toggle_section(SettingsSection::WindowControls, cx);
+                }),
+            );
+
+        let repo_tab_close_button_row = self
+            .toggle_row(
+                "settings_window_show_repo_tab_close_button",
+                "Show close button on tabs",
+                self.show_repo_tab_close_button,
+                theme,
+            )
+            .border_color(gpui::rgba(0x00000000))
+            .gitcomet_tooltip(
+                theme,
+                "Hovered repository tabs show a close button.\nMiddle-click a tab or use its \
+                 context menu to close it either way."
+                    .into(),
+            )
+            .on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(|this, _e: &ClickEvent, _window, cx| {
+                    this.set_show_repo_tab_close_button(!this.show_repo_tab_close_button, cx);
                 }),
             );
 
@@ -180,7 +201,7 @@ impl SettingsWindowView {
             }
             card = card.child(detail);
         }
-        card
+        card.child(repo_tab_close_button_row)
     }
 
     fn appearance_typography_rows(
@@ -221,21 +242,6 @@ impl SettingsWindowView {
                 }),
             );
 
-        let font_ligatures_row = self
-            .toggle_row(
-                "settings_window_use_font_ligatures",
-                "Use font ligatures",
-                self.use_font_ligatures,
-                theme,
-            )
-            .on_activate(
-                false,
-                controls::ControlActivation::Action,
-                cx.listener(|this, _e: &ClickEvent, _window, cx| {
-                    this.set_use_font_ligatures(!this.use_font_ligatures, cx);
-                }),
-            );
-
         card = card.child(self.subsection_heading(
             "settings_window_appearance_typography",
             "Typography",
@@ -243,13 +249,13 @@ impl SettingsWindowView {
         ));
         card = card.child(ui_font_row);
         if self.expanded_section == Some(SettingsSection::UiFont) {
-            let list = if self.ui_font_options.is_empty() {
+            let list = if self.font_pickers.ui_options.is_empty() {
                 self.empty_dropdown_list("No fonts available.", theme)
             } else {
                 restrict_scroll_to_vertical_axis(
                     uniform_list(
                         "settings_window_ui_font_list",
-                        self.ui_font_options.len(),
+                        self.font_pickers.ui_options.len(),
                         cx.processor(Self::render_ui_font_option_rows),
                     )
                     .w_full()
@@ -281,7 +287,7 @@ impl SettingsWindowView {
                     "settings_window_ui_font_list_container",
                     "settings_window_ui_font_scrollbar",
                     self.ui_font_scroll.clone(),
-                    self.ui_font_options.len(),
+                    self.font_pickers.ui_options.len(),
                     SETTINGS_DROPDOWN_COMPACT_ROW_HEIGHT_PX,
                     0.0,
                     list,
@@ -291,13 +297,13 @@ impl SettingsWindowView {
 
         card = card.child(editor_font_row);
         if self.expanded_section == Some(SettingsSection::EditorFont) {
-            let list = if self.editor_font_options.is_empty() {
+            let list = if self.font_pickers.editor_options.is_empty() {
                 self.empty_dropdown_list("No fonts available.", theme)
             } else {
                 restrict_scroll_to_vertical_axis(
                     uniform_list(
                         "settings_window_editor_font_list",
-                        self.editor_font_options.len(),
+                        self.font_pickers.editor_options.len(),
                         cx.processor(Self::render_editor_font_option_rows),
                     )
                     .w_full()
@@ -329,7 +335,7 @@ impl SettingsWindowView {
                     "settings_window_editor_font_list_container",
                     "settings_window_editor_font_scrollbar",
                     self.editor_font_scroll.clone(),
-                    self.editor_font_options.len(),
+                    self.font_pickers.editor_options.len(),
                     SETTINGS_DROPDOWN_COMPACT_ROW_HEIGHT_PX,
                     0.0,
                     list,
@@ -337,7 +343,29 @@ impl SettingsWindowView {
                 ));
         }
 
-        card = card.child(font_ligatures_row);
+        card = self
+            .fallback_font_rows(card, theme, cx)
+            .child(self.font_ligatures_row(theme, cx));
         card.child(self.font_size_controls(cx))
+    }
+
+    fn font_ligatures_row(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        self.toggle_row(
+            "settings_window_use_font_ligatures",
+            "Use font ligatures",
+            self.use_font_ligatures,
+            theme,
+        )
+        .on_activate(
+            false,
+            controls::ControlActivation::Action,
+            cx.listener(|this, _e: &ClickEvent, _window, cx| {
+                this.set_use_font_ligatures(!this.use_font_ligatures, cx);
+            }),
+        )
     }
 }

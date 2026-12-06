@@ -596,6 +596,54 @@ fn a_single_remote_fetch_follows_the_prune_setting_and_refreshes_remote_branches
 }
 
 #[test]
+fn every_pull_mode_follows_the_pull_fetch_scope_setting() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let repo_id = RepoId(1);
+    repos.attach_repository_for_test(repo_id, Arc::new(DummyRepo::new("/tmp/repo")));
+    state.repos.push(RepoState::new_opening(
+        repo_id,
+        RepoSpec {
+            workdir: PathBuf::from("/tmp/repo"),
+        },
+    ));
+
+    for scope in [
+        gitcomet_core::services::PullFetchScope::UpstreamBranch,
+        gitcomet_core::services::PullFetchScope::AllBranches,
+    ] {
+        state.remote_settings.pull_fetch_scope = scope;
+        for mode in [
+            PullMode::Default,
+            PullMode::Merge,
+            PullMode::FastForwardIfPossible,
+            PullMode::FastForwardOnly,
+            PullMode::Rebase,
+        ] {
+            let effects = reduce(
+                &mut repos,
+                &id_alloc,
+                &mut state,
+                Msg::Pull { repo_id, mode },
+            );
+            assert!(
+                matches!(
+                    effects.as_slice(),
+                    [Effect::RepoCommand(RepoCommandEffect::Pull {
+                        repo_id: RepoId(1),
+                        mode: effect_mode,
+                        scope: effect_scope,
+                        ..
+                    })] if *effect_mode == mode && *effect_scope == scope
+                ),
+                "{mode:?} under {scope:?}: {effects:?}"
+            );
+        }
+    }
+}
+
+#[test]
 fn pull_variants_are_independent_of_the_fetch_prune_setting() {
     let mut repos: RepositoryRuntimes = Default::default();
     let id_alloc = AtomicU64::new(1);

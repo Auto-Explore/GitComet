@@ -87,12 +87,18 @@ fn history_default_selection_uses_dirty_changes_then_head() {
     repo.head_branch = Loadable::Ready("feature".to_string());
     repo.branches = Loadable::Ready(Arc::new(vec![branch("feature", "feature-tip")]));
 
+    repo.worktree_status = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::FileStatus {
+        path: "a.txt".into(),
+        kind: gitcomet_core::domain::FileStatusKind::Modified,
+        conflict: None,
+    }]));
     assert_eq!(
-        history_primary_selection(&repo, true),
+        history_primary_selection(&repo),
         Some(HistoryPrimarySelection::WorkingTree),
         "a dirty workspace should select its uncommitted row"
     );
-    let clean_selection = history_primary_selection(&repo, false);
+    repo.worktree_status = Loadable::Ready(Arc::new(Vec::new()));
+    let clean_selection = history_primary_selection(&repo);
     assert_eq!(
         clean_selection,
         Some(HistoryPrimarySelection::Commit(CommitId(
@@ -100,11 +106,10 @@ fn history_default_selection_uses_dirty_changes_then_head() {
         ))),
         "a clean workspace should select its active HEAD"
     );
-    let HistoryPrimarySelection::Commit(clean_head) =
-        clean_selection.expect("clean workspace selection")
-    else {
-        panic!("clean workspace should focus a commit");
-    };
+    assert!(matches!(
+        clean_selection,
+        Some(HistoryPrimarySelection::Commit(_))
+    ));
     assert_eq!(
         peek_history_selected_list_index(
             None,
@@ -113,10 +118,7 @@ fn history_default_selection_uses_dirty_changes_then_head() {
             1,
             LogScope::AllBranches,
             &HistoryListPlan::new(false, Vec::new()),
-            HistorySelectionRef {
-                commit: Some(&clean_head),
-                worktree_selected: false,
-            },
+            clean_selection.as_ref(),
             &HistoryVisibleIndices::all(2),
             &[
                 commit("feature-tip", &["base"], "feature tip"),
@@ -129,14 +131,14 @@ fn history_default_selection_uses_dirty_changes_then_head() {
 
     repo.history_state.selected_commit = Some(CommitId("older".into()));
     assert_eq!(
-        history_primary_selection(&repo, false),
+        history_primary_selection(&repo),
         Some(HistoryPrimarySelection::Commit(CommitId("older".into()))),
         "an explicit selection made in the active tab should win"
     );
 
     repo.history_state.worktree_selection = Some(PathBuf::from("/tmp/linked"));
     assert_eq!(
-        history_primary_selection(&repo, false),
+        history_primary_selection(&repo),
         Some(HistoryPrimarySelection::Worktree(PathBuf::from(
             "/tmp/linked"
         ))),
@@ -160,10 +162,7 @@ fn a_selected_worktree_row_does_not_claim_the_working_tree_row() {
         1,
         LogScope::AllBranches,
         &plan,
-        HistorySelectionRef {
-            commit: None,
-            worktree_selected: false,
-        },
+        Some(&HistoryPrimarySelection::WorkingTree),
         &visible,
         &commits,
     );
@@ -180,10 +179,9 @@ fn a_selected_worktree_row_does_not_claim_the_working_tree_row() {
         1,
         LogScope::AllBranches,
         &plan,
-        HistorySelectionRef {
-            commit: None,
-            worktree_selected: true,
-        },
+        Some(&HistoryPrimarySelection::Worktree(PathBuf::from(
+            "/tmp/linked",
+        ))),
         &visible,
         &commits,
     );
@@ -210,10 +208,7 @@ fn resolve_history_selected_list_index_populates_cache_for_commit_selection() {
         13,
         LogScope::AllBranches,
         &HistoryListPlan::new(true, Vec::new()),
-        HistorySelectionRef {
-            commit: Some(&selected),
-            worktree_selected: false,
-        },
+        Some(&HistoryPrimarySelection::Commit(selected.clone())),
         &HistoryVisibleIndices::Filtered(vec![0, 2].into()),
         &commits,
     );
@@ -255,10 +250,7 @@ fn resolve_history_selected_list_index_reuses_matching_cache() {
         34,
         LogScope::CurrentBranch,
         &HistoryListPlan::new(false, Vec::new()),
-        HistorySelectionRef {
-            commit: Some(&selected),
-            worktree_selected: false,
-        },
+        Some(&HistoryPrimarySelection::Commit(selected.clone())),
         &HistoryVisibleIndices::all(0),
         &[],
     );
@@ -278,6 +270,7 @@ fn pending_history_reveal_visible_target_scrolls_and_clears() {
         repo_id: RepoId(7),
         commit_id: CommitId("c".into()),
         fallback_scope: Some(LogScope::AllBranches),
+        missing_tag: None,
     };
 
     let decision = decide_pending_history_reveal(
@@ -306,6 +299,7 @@ fn pending_history_reveal_visible_target_scrolls_and_clears() {
             scroll_to_list_ix: Some(2),
             load_more: false,
             clear_pending: true,
+            not_found: false,
         }
     );
 }
@@ -318,6 +312,7 @@ fn pending_history_reveal_missing_target_requests_load_more() {
         repo_id: RepoId(7),
         commit_id: CommitId("c".into()),
         fallback_scope: Some(LogScope::AllBranches),
+        missing_tag: None,
     };
 
     let decision = decide_pending_history_reveal(
@@ -348,6 +343,7 @@ fn pending_history_reveal_missing_target_requests_load_more() {
             scroll_to_list_ix: None,
             load_more: true,
             clear_pending: false,
+            not_found: false,
         }
     );
 }
@@ -360,6 +356,7 @@ fn pending_history_reveal_switches_to_fallback_scope_after_exhausting_current_mo
         repo_id: RepoId(7),
         commit_id: CommitId("c".into()),
         fallback_scope: Some(LogScope::AllBranches),
+        missing_tag: None,
     };
 
     let decision = decide_pending_history_reveal(
@@ -388,6 +385,7 @@ fn pending_history_reveal_switches_to_fallback_scope_after_exhausting_current_mo
             scroll_to_list_ix: None,
             load_more: false,
             clear_pending: false,
+            not_found: false,
         }
     );
 }
@@ -400,6 +398,7 @@ fn pending_history_reveal_missing_target_with_exhausted_history_and_no_fallback_
         repo_id: RepoId(7),
         commit_id: CommitId("c".into()),
         fallback_scope: None,
+        missing_tag: None,
     };
 
     let decision = decide_pending_history_reveal(
@@ -428,6 +427,7 @@ fn pending_history_reveal_missing_target_with_exhausted_history_and_no_fallback_
             scroll_to_list_ix: None,
             load_more: false,
             clear_pending: true,
+            not_found: true,
         }
     );
 }
@@ -441,6 +441,7 @@ fn pending_history_reveal_already_selected_commit_still_scrolls() {
         repo_id: RepoId(7),
         commit_id: selected.clone(),
         fallback_scope: None,
+        missing_tag: None,
     };
 
     let decision = decide_pending_history_reveal(
@@ -469,6 +470,7 @@ fn pending_history_reveal_already_selected_commit_still_scrolls() {
             scroll_to_list_ix: Some(1),
             load_more: false,
             clear_pending: true,
+            not_found: false,
         }
     );
 }
@@ -486,6 +488,7 @@ fn pending_history_reveal_unique_abbreviated_commit_scrolls_and_selects_full_id(
         repo_id: RepoId(7),
         commit_id: CommitId(full[..8].into()),
         fallback_scope: Some(LogScope::AllBranches),
+        missing_tag: None,
     };
 
     let decision = decide_pending_history_reveal(
@@ -514,6 +517,7 @@ fn pending_history_reveal_unique_abbreviated_commit_scrolls_and_selects_full_id(
             scroll_to_list_ix: Some(1),
             load_more: false,
             clear_pending: true,
+            not_found: false,
         }
     );
 }
@@ -535,6 +539,7 @@ fn pending_history_reveal_abbreviated_commit_takes_a_visible_match_with_pages_le
         repo_id: RepoId(7),
         commit_id: CommitId(full[..8].into()),
         fallback_scope: Some(LogScope::AllBranches),
+        missing_tag: None,
     };
 
     let decision = decide_pending_history_reveal(
@@ -563,6 +568,7 @@ fn pending_history_reveal_abbreviated_commit_takes_a_visible_match_with_pages_le
             scroll_to_list_ix: Some(1),
             load_more: false,
             clear_pending: true,
+            not_found: false,
         }
     );
 }
@@ -574,6 +580,7 @@ fn pending_history_reveal_abbreviated_commit_waits_for_display_page_before_selec
         repo_id: RepoId(7),
         commit_id: CommitId("abcdef01".into()),
         fallback_scope: Some(LogScope::AllBranches),
+        missing_tag: None,
     };
 
     let decision = decide_pending_history_reveal(
@@ -602,6 +609,7 @@ fn pending_history_reveal_abbreviated_commit_waits_for_display_page_before_selec
             scroll_to_list_ix: None,
             load_more: false,
             clear_pending: false,
+            not_found: false,
         }
     );
 }
@@ -615,6 +623,7 @@ fn pending_history_reveal_abbreviated_commit_waits_for_matching_cache_before_sel
         repo_id: RepoId(7),
         commit_id: CommitId(full[..8].into()),
         fallback_scope: Some(LogScope::AllBranches),
+        missing_tag: None,
     };
 
     let decision = decide_pending_history_reveal(
@@ -643,6 +652,7 @@ fn pending_history_reveal_abbreviated_commit_waits_for_matching_cache_before_sel
             scroll_to_list_ix: None,
             load_more: false,
             clear_pending: false,
+            not_found: false,
         }
     );
 }
@@ -660,6 +670,7 @@ fn pending_history_reveal_uppercase_abbreviated_commit_scrolls_and_selects_full_
         repo_id: RepoId(7),
         commit_id: CommitId(full[..8].to_ascii_uppercase().into()),
         fallback_scope: Some(LogScope::AllBranches),
+        missing_tag: None,
     };
 
     let decision = decide_pending_history_reveal(
@@ -688,6 +699,7 @@ fn pending_history_reveal_uppercase_abbreviated_commit_scrolls_and_selects_full_
             scroll_to_list_ix: Some(1),
             load_more: false,
             clear_pending: true,
+            not_found: false,
         }
     );
 }
@@ -705,6 +717,7 @@ fn pending_history_reveal_ambiguous_abbreviated_commit_clears_without_selecting(
         repo_id: RepoId(7),
         commit_id: CommitId(first[..8].into()),
         fallback_scope: Some(LogScope::AllBranches),
+        missing_tag: None,
     };
 
     let decision = decide_pending_history_reveal(
@@ -733,6 +746,7 @@ fn pending_history_reveal_ambiguous_abbreviated_commit_clears_without_selecting(
             scroll_to_list_ix: None,
             load_more: false,
             clear_pending: true,
+            not_found: false,
         }
     );
 }
@@ -761,6 +775,7 @@ fn pending_history_reveal_clears_a_focus_that_hides_the_commit() {
         repo_id: RepoId(7),
         commit_id: CommitId("cccccccccccccccccccccccccccccccccccccccc".into()),
         fallback_scope: Some(LogScope::AllBranches),
+        missing_tag: None,
     };
     let decide = |focus_active| {
         decide_pending_history_reveal(
@@ -791,5 +806,52 @@ fn pending_history_reveal_clears_a_focus_that_hides_the_commit() {
     assert!(
         decide(false).clear_pending,
         "without a focus the whole history was searched"
+    );
+}
+
+/// A tag on no branch is in no scope's walk: once every scope was searched the
+/// reveal ends as not found, which is what tells a tag click to say so.
+#[test]
+fn pending_history_reveal_ends_as_not_found_for_a_tag_no_branch_reaches() {
+    let pending = PendingHistoryReveal {
+        worktree_path: None,
+        repo_id: RepoId(7),
+        commit_id: CommitId("cccccccccccccccccccccccccccccccccccccccc".into()),
+        fallback_scope: Some(LogScope::AllBranches),
+        missing_tag: Some("v0.1.9".into()),
+    };
+    let decide = |scope, has_more| {
+        decide_pending_history_reveal(
+            &pending,
+            Some(RepoId(7)),
+            Some(scope),
+            None,
+            1,
+            1,
+            false,
+            Some(&log_page(Vec::new(), None)),
+            Some(has_more),
+            true,
+            Some(&HistoryVisibleIndices::all(0)),
+            &HistoryListPlan::new(false, Vec::new()),
+            None,
+            false,
+        )
+    };
+    assert!(
+        !decide(LogScope::AllBranches, true).not_found,
+        "pages are left to search"
+    );
+    assert!(
+        !decide(LogScope::CurrentBranch, false).not_found,
+        "the wider scope is still to search"
+    );
+    assert_eq!(
+        decide(LogScope::AllBranches, false),
+        PendingHistoryRevealDecision {
+            not_found: true,
+            clear_pending: true,
+            ..PendingHistoryRevealDecision::default()
+        }
     );
 }

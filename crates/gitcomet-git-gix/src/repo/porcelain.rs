@@ -929,6 +929,16 @@ impl GixRepo {
         run_git_simple(cmd, "git stash drop")
     }
 
+    pub(super) fn stash_branch_impl(&self, name: &str, index: usize) -> Result<()> {
+        validate_ref_like_arg(name, "branch name")?;
+        let mut cmd = self.git_workdir_cmd();
+        cmd.arg("stash")
+            .arg("branch")
+            .arg(name)
+            .arg(stash_spec(index));
+        run_git_simple(cmd, "git stash branch")
+    }
+
     pub(super) fn stage_impl(&self, paths: &[&Path]) -> Result<()> {
         if paths.is_empty() {
             return run_git_simple_with_paths(&self.spec.workdir, "git add", &["add", "-A"], paths);

@@ -41,6 +41,7 @@ fn straight_connectors_and_node_exits_do_not_tessellate(cx: &mut gpui::TestAppCo
                             px(4.0 * scale),
                             stroke,
                             colour,
+                            false,
                             window,
                         );
                         // Degenerate strokes contribute no geometry.
@@ -142,6 +143,7 @@ fn nearly_collinear_connectors_keep_their_endpoints(cx: &mut gpui::TestAppContex
                         px(4.0),
                         px(1.6),
                         gpui::rgb(0xabcdef),
+                        false,
                         window,
                     );
                 },
@@ -175,6 +177,7 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                     edges_out: Default::default(),
                     node_col: (width - 1) as u16,
                     node_color_ix: 0,
+                    node_dotted: false,
                     is_merge: false,
                     from_node_cols: Default::default(),
                 };
@@ -216,7 +219,6 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                                         0.0,
                                         bounds,
                                         window,
-                                        app,
                                     );
                                 } else {
                                     paint_history_graph(
@@ -228,7 +230,7 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                                         false,
                                         selected,
                                         history_canvas::HistoryRowVisual::new(
-                                            theme, &row, 10, selected, false, background,
+                                            theme, &row, 10, selected, background,
                                         ),
                                         &HistoryAuthorVm::new("Ada Lovelace".into()),
                                         1.0,
@@ -259,10 +261,11 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                         .h(px(28.0))
                     },
                 );
-                // Straight lanes and the node are quads.
+                // Straight lanes and the node are quads; the band's dashed
+                // uncommitted ring is the one path.
                 assert_eq!(
                     history_perf::count(Work::PaintPath),
-                    0,
+                    u64::from(band),
                     "pixels={pixels} band={band} width={width}"
                 );
                 counts.push(history_perf::count(Work::PaintSegmentQuad));

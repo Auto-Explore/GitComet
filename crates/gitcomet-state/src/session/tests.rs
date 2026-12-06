@@ -14,6 +14,31 @@ fn clear_session_repos_snapshot_cache() {
 }
 
 #[test]
+fn fallback_font_order_round_trips_and_can_be_cleared() {
+    let directory = tempfile::tempdir().unwrap();
+    let path = directory.path().join("session.json");
+    fs::write(&path, r#"{"version":3,"open_repos":[],"active_repo":null}"#).unwrap();
+    assert!(load_from_path(&path).font_fallback_families.is_empty());
+
+    let names = [
+        "Noto Sans CJK JP".to_string(),
+        "Uninstalled Font".to_string(),
+    ];
+    settings::persist_font_fallback_families_to_path(names.to_vec(), &path).unwrap();
+    persist_ui_settings_to_path(
+        UiSettings {
+            theme_mode: Some("dark".into()),
+            ..Default::default()
+        },
+        &path,
+    )
+    .unwrap();
+    assert_eq!(load_from_path(&path).font_fallback_families, names);
+    settings::persist_font_fallback_families_to_path(Vec::new(), &path).unwrap();
+    assert!(load_from_path(&path).font_fallback_families.is_empty());
+}
+
+#[test]
 fn image_sampling_settings_round_trip_and_survive_other_writers() {
     let dir_guard = tempfile::tempdir().expect("create tempdir");
     let dir = dir_guard.path().to_path_buf();
@@ -1226,6 +1251,40 @@ fn history_show_graph_gradient_round_trips_and_survives_other_writers() {
         persist_recent_repo_to_path(dir.path(), &path).unwrap();
         assert_eq!(
             load_from_path(&path).history_show_graph_gradient,
+            Some(enabled)
+        );
+    }
+}
+
+#[test]
+fn show_repo_tab_close_button_round_trips_and_survives_other_writers() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    assert_eq!(load_from_path(&path).show_repo_tab_close_button, None);
+
+    for enabled in [false, true] {
+        persist_ui_settings_to_path(
+            UiSettings {
+                show_repo_tab_close_button: Some(enabled),
+                ..UiSettings::default()
+            },
+            &path,
+        )
+        .unwrap();
+        let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+        assert_eq!(json["show_repo_tab_close_button"], enabled);
+        // A writer that does not own the setting leaves it alone.
+        persist_ui_settings_to_path(
+            UiSettings {
+                show_timezone: Some(true),
+                ..UiSettings::default()
+            },
+            &path,
+        )
+        .unwrap();
+        persist_recent_repo_to_path(dir.path(), &path).unwrap();
+        assert_eq!(
+            load_from_path(&path).show_repo_tab_close_button,
             Some(enabled)
         );
     }
@@ -2711,6 +2770,47 @@ fn a_session_with_the_retired_commit_push_option_still_loads_and_saves() {
 }
 
 #[test]
+fn persist_ui_settings_round_trips_git_activity_auto_open() {
+    let dir_guard = tempfile::tempdir().expect("create tempdir");
+    let path = dir_guard.path().join("session.json");
+    persist_to_path(
+        &path,
+        &UiSessionFile {
+            version: CURRENT_SESSION_FILE_VERSION,
+            ..UiSessionFile::default()
+        },
+    )
+    .expect("seed session file");
+    assert_eq!(load_from_path(&path).git_activity_auto_open, None);
+
+    for mode in [
+        GitActivityAutoOpen::OnFailure,
+        GitActivityAutoOpen::Never,
+        GitActivityAutoOpen::OnStart,
+    ] {
+        persist_ui_settings_to_path(
+            UiSettings {
+                git_activity_auto_open: Some(mode),
+                ..UiSettings::default()
+            },
+            &path,
+        )
+        .expect("persist Git activity setting");
+        assert_eq!(load_from_path(&path).git_activity_auto_open, Some(mode));
+    }
+
+    persist_ui_settings_to_path(UiSettings::default(), &path).expect("persist other settings");
+    assert_eq!(
+        load_from_path(&path).git_activity_auto_open,
+        Some(GitActivityAutoOpen::OnStart)
+    );
+    let stored: serde_json::Value =
+        serde_json::from_str(&std::fs::read_to_string(&path).expect("read session"))
+            .expect("parse session");
+    assert_eq!(stored["git_activity_auto_open"], "on_start");
+}
+
+#[test]
 fn persist_ui_settings_round_trips_recommend_repo_maintenance() {
     let dir = tempfile::tempdir().expect("tempdir");
     let path = dir.path().join("session.json");
@@ -2767,6 +2867,34 @@ fn persist_ui_settings_round_trips_fetch_prune_deleted_remote_branches() {
 
     let loaded = load_from_path(&path);
     assert_eq!(loaded.fetch_prune_deleted_remote_branches, Some(false));
+}
+
+#[test]
+fn persist_ui_settings_round_trips_pull_fetch_all_branches() {
+    let dir_guard = tempfile::tempdir().expect("create tempdir");
+    let path = dir_guard.path().join("session.json");
+    persist_to_path(
+        &path,
+        &UiSessionFile {
+            version: CURRENT_SESSION_FILE_VERSION,
+            ..UiSessionFile::default()
+        },
+    )
+    .expect("seed session file");
+    assert_eq!(load_from_path(&path).pull_fetch_all_branches, None);
+
+    persist_ui_settings_to_path(
+        UiSettings {
+            pull_fetch_all_branches: Some(true),
+            ..UiSettings::default()
+        },
+        &path,
+    )
+    .expect("persist pull fetch setting");
+    assert_eq!(load_from_path(&path).pull_fetch_all_branches, Some(true));
+
+    persist_ui_settings_to_path(UiSettings::default(), &path).expect("persist other settings");
+    assert_eq!(load_from_path(&path).pull_fetch_all_branches, Some(true));
 }
 
 #[test]

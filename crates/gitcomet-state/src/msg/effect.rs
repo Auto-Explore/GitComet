@@ -384,6 +384,11 @@ pub enum Effect {
         repo_id: RepoId,
         index: usize,
     },
+    StashBranch {
+        repo_id: RepoId,
+        name: String,
+        index: usize,
+    },
 }
 
 impl Effect {
@@ -461,7 +466,8 @@ impl Effect {
             | Self::Stash { .. }
             | Self::ApplyStash { .. }
             | Self::PopStash { .. }
-            | Self::DropStash { .. } => true,
+            | Self::DropStash { .. }
+            | Self::StashBranch { .. } => true,
         }
     }
 }

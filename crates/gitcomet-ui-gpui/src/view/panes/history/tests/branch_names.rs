@@ -41,6 +41,8 @@ fn assert_ref_node_paint(
                     q.bounds.size.width == q.bounds.size.height
                         && q.bounds.size.width.0 <= 1.5 * scale + 1.0
                         && q.background == node.border_color
+                        // A dotted node ring has dots on this line too.
+                        && !node.bounds.contains(&q.bounds.center())
                 })
                 .collect();
             assert!(!dots.is_empty(), "the ref group has a leader");
@@ -334,6 +336,7 @@ fn history_branch_names_repositions_headers_and_separates_hover_regions(
             .map(|ix| gitcomet_core::domain::Tag {
                 name: format!("release-{ix}"),
                 target: CommitId("tip".into()),
+                created: None,
             })
             .collect(),
     ));

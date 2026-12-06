@@ -33,12 +33,14 @@ fn a_feature_branch_parked_on_dev_does_not_claim_dev_s_history() {
             kind: HistoryRefListItemKind::AttachedHead {
                 branch: "feat/thing".to_string(),
             },
+            status: None,
         },
         HistoryRefListItem {
             text: HistoryTextVm::new("dev".into()),
             kind: HistoryRefListItemKind::LocalBranch {
                 name: "dev".to_string(),
             },
+            status: None,
         },
     ];
     let tracked = FxHashSet::from_iter(["dev"]);
@@ -66,12 +68,14 @@ fn attribution_prefers_a_pushed_branch_over_a_local_only_one() {
             kind: HistoryRefListItemKind::LocalBranch {
                 name: "scratch".to_string(),
             },
+            status: None,
         },
         HistoryRefListItem {
             text: HistoryTextVm::new("release/24".into()),
             kind: HistoryRefListItemKind::LocalBranch {
                 name: "release/24".to_string(),
             },
+            status: None,
         },
     ];
     let tracked = FxHashSet::from_iter(["release/24"]);
@@ -96,6 +100,7 @@ fn attribution_reads_origin_prefixed_remotes_as_their_branch() {
             kind: HistoryRefListItemKind::LocalBranch {
                 name: "feat/thing".to_string(),
             },
+            status: None,
         },
         HistoryRefListItem {
             text: HistoryTextVm::new("origin/dev".into()),
@@ -104,6 +109,7 @@ fn attribution_reads_origin_prefixed_remotes_as_their_branch() {
                 remote: "origin".to_string(),
                 branch: "dev".to_string(),
             },
+            status: None,
         },
     ];
     assert_eq!(

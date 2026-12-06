@@ -55,6 +55,7 @@ impl Msg {
             | Self::OpenFileEditor { repo_id, .. }
             | Self::OpenInteractiveCherryPickSetup { repo_id, .. }
             | Self::PopStash { repo_id, .. }
+            | Self::StashBranch { repo_id, .. }
             | Self::Pull { repo_id, .. }
             | Self::PullBranch { repo_id, .. }
             | Self::Rebase { repo_id, .. }
@@ -71,6 +72,7 @@ impl Msg {
             | Self::StagePath { repo_id, .. }
             | Self::StagePaths { repo_id, .. }
             | Self::Stash { repo_id, .. }
+            | Self::ToggleHistoryWorkingTree { repo_id, .. }
             | Self::UnstageHunk { repo_id, .. }
             | Self::UnstagePath { repo_id, .. }
             | Self::UnstagePaths { repo_id, .. }

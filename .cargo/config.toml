@@ -11,7 +11,7 @@ linker = "scripts/windows/windows-lld-linker.cmd"
 # shaders all build for it. The bundles' LSMinimumSystemVersion
 # (scripts/package-macos.sh, crates/gitcomet-app/src/launch.rs) says the same.
 [env]
-MACOSX_DEPLOYMENT_TARGET = "15.0"
+MACOSX_DEPLOYMENT_TARGET = "13.0"
 
 [target.'cfg(target_arch = "x86_64")']
 rustflags = ["-Ctarget-cpu=x86-64-v3"]

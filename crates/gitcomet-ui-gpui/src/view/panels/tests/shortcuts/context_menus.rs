@@ -619,6 +619,63 @@ fn history_author_filter_is_wide_enough_for_full_names(cx: &mut gpui::TestAppCon
     );
 }
 
+#[gpui::test]
+fn history_author_filter_query_uses_the_bundled_cjk_font(cx: &mut gpui::TestAppContext) {
+    use gpui::EntityInputHandler as _;
+
+    gitcomet_ui_kit::test_support::use_real_text_backend_with_startup_font(cx);
+    cx.update(|app| gitcomet_ui_kit::bundled_fonts::register_after_first_frame(app).unwrap());
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        window.activate();
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let repo_id = RepoId(713);
+    let author = "张小白";
+    apply_state(
+        cx,
+        &view,
+        app_state_with_active_repo(author_filter_repo_with_authors(repo_id, &[author])),
+    );
+    open_popover_for_test(cx, &view, PopoverKind::HistoryAuthorFilter { repo_id });
+    cx.simulate_input(author);
+    draw_and_drain_test_window(cx);
+
+    cx.update(|window, app| {
+        let host = view.read(app).popover_host.read(app);
+        let input = host
+            .history_author_filter_search_input_for_test()
+            .unwrap()
+            .clone();
+        let font_size = crate::ui_scale::design_px_from_window(
+            crate::appearance::current(app).ui_text(13.0),
+            window,
+        );
+        let run = gpui::TextRun {
+            len: author.len(),
+            font: crate::font_preferences::current_ui_font(app),
+            ..Default::default()
+        };
+        let expected = window
+            .text_system()
+            .shape_line(author.into(), font_size, &[run]);
+        input.update(app, |input, cx| {
+            assert_eq!(input.text(), author);
+            let mut caret_x = |offset| {
+                input
+                    .bounds_for_range(offset..offset, gpui::Bounds::default(), window, cx)
+                    .unwrap()
+                    .origin
+                    .x
+            };
+            assert_eq!(
+                caret_x(author.encode_utf16().count()) - caret_x(0),
+                expected.width
+            );
+        });
+    });
+}
+
 /// Enter applies the highlighted suggestion, and closes the popover.
 #[gpui::test]
 fn history_author_filter_applies_the_selected_author(cx: &mut gpui::TestAppContext) {
@@ -779,6 +836,8 @@ fn repo_operation_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::T
             branch: "main".to_string(),
         }),
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     repo.remote_branches = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::RemoteBranch {
         remote: "origin".to_string(),
@@ -1054,7 +1113,10 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
             },
         )
     });
-    assert_declared_shortcuts(&commit_model, &["C", "T", "D", "P", "R", "B", "I", "M"]);
+    assert_declared_shortcuts(
+        &commit_model,
+        &["C", "T", "D", "P", "R", "B", "I", "M", "N"],
+    );
     assert_shortcut_action!(
         commit_model,
         "Enter",
@@ -1112,16 +1174,22 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
         ContextMenuAction::LoadInteractiveRebaseSetup { repo_id: rid, base }
             if *rid == repo_id && base == commit_id.as_ref()
     );
-    assert_shortcut_action!(
-        commit_model,
-        "M",
-        ContextMenuAction::OpenPopover {
-            kind: PopoverKind::MergeCommitConfirm {
-                repo_id: rid,
-                commit_id: cid
-            }
-        } if *rid == repo_id && cid == &commit_id
-    );
+    for (shortcut, mode) in [
+        ("M", MergeFastForward::Allow),
+        ("N", MergeFastForward::Never),
+    ] {
+        assert_shortcut_action!(
+            commit_model,
+            shortcut,
+            ContextMenuAction::OpenPopover {
+                kind: PopoverKind::MergeCommitConfirm {
+                    repo_id: rid,
+                    commit_id: cid,
+                    fast_forward,
+                }
+            } if *rid == repo_id && cid == &commit_id && *fast_forward == mode
+        );
+    }
 
     let commit_file_model = cx.update(|_window, app| {
         context_menu_model_for(

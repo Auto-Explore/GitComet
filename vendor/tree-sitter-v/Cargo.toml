@@ -1,25 +1,40 @@
-# Vendored from the tree-sitter-v 0.0.4 crates.io package, whose source records
-# https://github.com/undivisible/tree-sitter-v commit
-# ca35516130a1e7044405e2e1c8fc84b7fb20d544 (ISC, see LICENSE).
+# Vendored from https://github.com/undivisible/tree-sitter-v at
+# 91ed9d2b70372def8a286a2510dd21f20a87f450 (0.0.5; ISC AND MIT, see LICENSE,
+# LICENSE.upstream and LICENSE.vls).
 #
-# The grammar, generated parser and header, node types, and query are
-# byte-for-byte upstream; the Rust binding differs only by rustfmt whitespace.
-# The private parser header stays with this ABI-13 generated source because its
-# macro API predates the shared ABI-15 header used by newer vendored grammars.
-# Only the build wiring changes. The published build.rs asks `cc` which compiler
-# to use but then drives it with GNU `-c`/`-o` flags and invokes `ar` itself.
-# Under MSVC, `cl.exe` treats `-o` as a deprecated optimizer switch, writes a
-# `.obj` elsewhere, and the subsequent `ar ... parser.o` fails.
-# Using GitComet's shared `tree-sitter-build` helper delegates compilation and
-# archiving to `cc::Build::compile`, which selects the correct tools and object
-# names on GNU, Apple, and MSVC targets.
+# Updated in the 2026-12-02 upstream sweep from 0.0.4 (ca35516), which shipped
+# an older ABI-13 parser that did not match its own grammar.js and lacked the
+# external scanner. 0.0.5 restores the scanner and regenerates the parser from
+# the same grammar.js (tree-sitter-cli 0.25.10, ABI 15; 0.26.13 regenerates the
+# same counts, STATE_COUNT 4976 / SYMBOL_COUNT 334, and grammar.json). The
+# parser, scanner, grammar, node types, query and Rust binding are upstream's
+# verbatim, except that the binding's own test calls `QueryMatch::captures()`,
+# a method in tree-sitter 0.27. The private ABI-13 header is gone, and the
+# shared headers in vendor/tree-sitter-headers are used. Not retuned: a stock
+# small-state threshold, as before.
+#
+# Tree shapes change throughout (an assignment's left side is an
+# `expression_list`, builtin types are `builtin_type`, keyed elements name their
+# key `name`), and upstream's own highlights.scm now compiles against its parser,
+# so GitComet uses `HIGHLIGHTS_QUERY` and its patched copy is gone. On vlang/v's
+# vlib, cmd and examples (10,170 files with the fixtures), failing files go
+# 7,634 -> 6,900 and bytes under ERROR 7.69 -> 5.52 MB (a root ERROR counts as
+# what is under it); 1,036 files become clean and 302 newly fail, mostly on
+# `uint`/`u128` types, generic calls such as `f[T](x)`, `import x as _` and
+# format specifiers such as `:08x`. Upstream's corpus passes (135 parses).
+#
+# Vendored because 0.0.5 is not on crates.io (0.0.4 is the latest release),
+# whose build.rs also drove `cc`'s compiler with GNU `-c`/`-o` flags and its own
+# `ar`, which fails under MSVC. 0.0.5's build.rs uses `cc::Build` and is
+# portable; GitComet builds with its shared `tree-sitter-build` helper anyway, as
+# for every vendored grammar, so the shared headers are used.
 [package]
 name = "tree-sitter-v"
-version = "0.0.4"
+version = "0.0.5"
 description = "V language grammar for tree-sitter — maintained fork"
 repository = "https://github.com/undivisible/tree-sitter-v"
 edition = "2021"
-license = "ISC"
+license = "ISC AND MIT"
 publish = false
 
 build = "bindings/rust/build.rs"

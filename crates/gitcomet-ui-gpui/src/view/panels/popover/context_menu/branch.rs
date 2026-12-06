@@ -254,6 +254,18 @@ pub(super) fn model(
                 action: Box::new(ContextMenuAction::MergeRef {
                     repo_id,
                     reference: action_reference.clone(),
+                    fast_forward: MergeFastForward::Allow,
+                }),
+            });
+            items.push(ContextMenuItem::Entry {
+                label: "Merge into current (no fast-forward)".into(),
+                icon: Some("icons/swap.svg".into()),
+                shortcut: None,
+                disabled: merge_disabled,
+                action: Box::new(ContextMenuAction::MergeRef {
+                    repo_id,
+                    reference: action_reference.clone(),
+                    fast_forward: MergeFastForward::Never,
                 }),
             });
             items.push(ContextMenuItem::Entry {
@@ -313,6 +325,18 @@ pub(super) fn model(
                 action: Box::new(ContextMenuAction::MergeRef {
                     repo_id,
                     reference: action_reference.clone(),
+                    fast_forward: MergeFastForward::Allow,
+                }),
+            });
+            items.push(ContextMenuItem::Entry {
+                label: "Merge into current (no fast-forward)".into(),
+                icon: Some("icons/swap.svg".into()),
+                shortcut: None,
+                disabled: merge_disabled,
+                action: Box::new(ContextMenuAction::MergeRef {
+                    repo_id,
+                    reference: action_reference.clone(),
+                    fast_forward: MergeFastForward::Never,
                 }),
             });
             items.push(ContextMenuItem::Entry {
@@ -500,6 +524,8 @@ mod tests {
                 branch: branch.to_string(),
             }),
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         }
     }
 
@@ -510,6 +536,8 @@ mod tests {
             head: None,
             branch: Some(branch.to_string()),
             detached: false,
+            last_activity: None,
+            missing: false,
         }
     }
 

@@ -249,6 +249,20 @@ impl HistoryView {
             .filter(|query| query.regex_error().is_none())
     }
 
+    /// The search icon in the MESSAGE header: open the bar as Cmd/Ctrl-F
+    /// does, or close it as its ✕ does.
+    pub(super) fn toggle_history_find(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.history_find_is_open() {
+            self.close_history_find(window, cx);
+        } else {
+            self.open_history_find(window, cx);
+        }
+    }
+
     /// Open the bar, or refocus it with the query selected when it is already
     /// open, the same as Cmd-F in a diff.
     pub(in crate::view) fn open_history_find(

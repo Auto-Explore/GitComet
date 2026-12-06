@@ -18,14 +18,14 @@ fn notify_fingerprint_tracks_cherry_pick_message_readiness() {
     let without_setup = MainPaneView::notify_fingerprint_for(&state);
 
     state.repos[0].interactive_cherry_pick_setup = Some(InteractiveCherryPickSetup {
-        entries: vec![InteractiveRebaseEntry {
+        entries: Arc::new(vec![InteractiveRebaseEntry {
             action: InteractiveRebaseAction::Pick,
             commit_id: "1111111111111111111111111111111111111111".to_string(),
             summary: "subject".to_string(),
             message: "subject".to_string(),
             new_message: None,
-        }],
-        source_colors: vec![],
+        }]),
+        source_colors: Arc::default(),
         full_messages: Loadable::Loading,
     });
     let loading = MainPaneView::notify_fingerprint_for(&state);

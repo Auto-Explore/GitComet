@@ -1,5 +1,5 @@
 use crate::repo::oid_to_arc_str;
-use gitcomet_core::domain::{Branch, CommitId};
+use gitcomet_core::domain::{Branch, BranchPublication, CommitId};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::services::Result;
 use rustc_hash::FxHashMap;
@@ -210,6 +210,8 @@ fn collect_loose_local_branches_fast(
             target,
             upstream: None,
             divergence: None,
+            publication: BranchPublication::NotMeasured,
+            committed_at: None,
         });
     }
     Ok(true)

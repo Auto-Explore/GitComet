@@ -1,7 +1,7 @@
 use gitcomet_core::domain::{CommitId, Upstream};
 use gitcomet_core::services::{
-    ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry, PullMode, RemoteUrlKind,
-    ResetMode, SafePushAfterCommitTarget, SubmoduleTrustTarget, WorktreeCheckout,
+    ConflictSide, ForcePushLease, GitHooks, InteractiveRebaseEntry, MergeFastForward, PullMode,
+    RemoteUrlKind, ResetMode, SafePushAfterCommitTarget, SubmoduleTrustTarget, WorktreeCheckout,
 };
 use std::path::PathBuf;
 
@@ -45,6 +45,7 @@ pub enum RepoCommandKind {
     },
     MergeRef {
         reference: String,
+        fast_forward: MergeFastForward,
     },
     SquashRef {
         reference: String,

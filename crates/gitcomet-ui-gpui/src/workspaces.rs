@@ -31,6 +31,9 @@ struct ManagerState {
     revision: u64,
     /// Bounds recorded in memory since the last write.
     placement_unsaved: bool,
+    /// The workspace of a last window closed while the app kept running,
+    /// still marked for restore (see `park_window_workspace`).
+    parked_workspace: Option<WorkspaceId>,
 }
 
 /// What an edit did: nothing, something observers show, or something that
@@ -103,6 +106,22 @@ impl ManagerState {
         self.focused_window == Some(window_id)
             && self.active_workspace != Some(workspace_id)
             && self.activate(workspace_id)
+    }
+
+    /// A parked workspace stays restorable only until a different one opens:
+    /// then the parked one counts as closed, as it would off macOS once the
+    /// next session started without it.
+    fn settle_parked(&mut self, opened: WorkspaceId) -> bool {
+        let Some(parked) = self.parked_workspace.take() else {
+            return false;
+        };
+        if parked == opened || self.window_workspaces.values().any(|id| *id == parked) {
+            return false;
+        }
+        let Some(index) = self.workspace_index(parked) else {
+            return false;
+        };
+        std::mem::replace(&mut self.workspaces[index].restore_on_launch, false)
     }
 
     fn pending_write(&mut self) -> Option<(Arc<WorkspaceWriter>, Vec<Workspace>)> {
@@ -288,6 +307,7 @@ where
                 workspace.active_repository = None;
                 workspace.restore_on_launch = true;
                 changed |= manager.replay_focus(window_id, workspace_id);
+                changed |= manager.settle_parked(workspace_id);
                 return (Some(workspace_id), Change::of(changed, remapped));
             }
             let mut unmapped = manager.window_workspaces.remove(&window_id).is_some();
@@ -345,6 +365,7 @@ where
         }
 
         changed |= manager.replay_focus(window_id, workspace_id);
+        changed |= manager.settle_parked(workspace_id);
 
         (Some(workspace_id), Change::of(changed, remapped))
     })
@@ -399,6 +420,31 @@ where
         }
         workspace.restore_on_launch = false;
         ((), Change::Persist)
+    });
+}
+
+/// Unmap the last main window as it closes but keep its workspace restorable,
+/// so the next launch or a Dock reopen brings it back as quitting would have.
+/// It is marked closed after all once a different workspace opens.
+pub(crate) fn park_window_workspace<C>(cx: &mut C, window_id: WindowId)
+where
+    C: BorrowMut<App>,
+{
+    edit(cx, |manager| {
+        if !manager.enabled {
+            return ((), Change::None);
+        }
+        if manager.focused_window == Some(window_id) {
+            manager.focused_window = None;
+        }
+        let Some(workspace_id) = manager.window_workspaces.remove(&window_id) else {
+            return ((), Change::None);
+        };
+        if manager.active_workspace == Some(workspace_id) {
+            manager.active_workspace = None;
+        }
+        manager.parked_workspace = Some(workspace_id);
+        ((), Change::Notify)
     });
 }
 
@@ -801,6 +847,29 @@ pub(crate) fn with_workspaces<R>(cx: &App, read: impl FnOnce(&[Workspace]) -> R)
         Some(manager) => read(&manager.workspaces),
         None => read(&[]),
     }
+}
+
+/// Workspaces marked for launch restore that no live window holds, oldest
+/// activation first.
+#[cfg(any(test, target_os = "macos"))]
+pub(crate) fn restorable_closed_workspace_ids(cx: &App) -> Vec<WorkspaceId> {
+    let Some(manager) = manager(cx) else {
+        return Vec::new();
+    };
+    let mut restorable: Vec<_> = manager
+        .workspaces
+        .iter()
+        .filter(|workspace| {
+            workspace.restore_on_launch
+                && !manager
+                    .window_workspaces
+                    .values()
+                    .any(|mapped| *mapped == workspace.id)
+        })
+        .map(|workspace| (workspace.last_activation_order, workspace.id))
+        .collect();
+    restorable.sort_unstable_by_key(|(order, _)| *order);
+    restorable.into_iter().map(|(_, id)| id).collect()
 }
 
 /// Whether a live window currently holds this workspace.

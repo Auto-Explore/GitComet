@@ -1,21 +1,24 @@
-# Vendored from https://github.com/tree-sitter/tree-sitter-scala at db390f312
-# (MIT -- see LICENSE), to regenerate `src/parser.c` with a larger small-state
-# threshold.
+# Vendored from https://github.com/tree-sitter/tree-sitter-scala at v0.26.14,
+# c79c32802938e735c11877af1cff14a3ef88488e (MIT -- see LICENSE), to regenerate
+# `src/parser.c` with a larger small-state threshold.
 #
-# A git rev rather than the 0.26.2 release, because the 19 grammar and scanner
-# fixes since it are unreleased. They are all valid Scala that used to ERROR:
-# seven indentation and Scala 2 gaps (enum `{` on the next line, `def f(x)` with
-# no result type, a trailing comma, an indented `throw`, `case class` in a case
-# body, `do {} while {}`, a multi-statement `while` body), polymorphic types,
-# constructor annotations, `implicit` before a parenthesized lambda parameter
-# list, a given with a self type, `*` as a type operator, a lone prefix operator
-# as a name, `v<1> = 10`, type parameters on the next line, and four scanner
-# line-continuation fixes. Across scala3's tests/pos, tests/run, compiler and
-# library -- 7,068 files -- files that fail to parse go from 53 to 16, with none
-# newly failing; scala 2.13's library and compiler stay 870/870 clean.
+# Updated in the 2026-12-02 sweep from db390f312 (between 0.26.2 and 0.26.3) to
+# v0.26.14; upstream master since then only bumps the version. The releases in
+# between are grammar and scanner fixes for valid Scala that used to ERROR:
+# indentation (extension clauses and argument clauses on the next line, end
+# markers after empty colon bodies or semicolon-only lines, single-line lambdas
+# after a colon, soft modifiers used as names), polymorphic function bodies,
+# `*` in parenthesised infix patterns, a case clause as an expression, type
+# parameters before a colon lambda, and a faster lexer. Across scala3's
+# tests/pos, tests/run, compiler and library (0ec026018) plus scala 2.13's
+# library and compiler (439b08093) -- 8,880 files and the syntax fixture --
+# files with errors go from 24 to 15, with none newly failing; 503 trees
+# change. The upstream corpus, highlight and tag suites pass (344 parses).
 #
-# Every count matches upstream's own parser.c (STATE_COUNT 18277, SYMBOL_COUNT
-# 458), and node-types.json is byte-identical.
+# Without the retune, CLI 0.26.8 (upstream's) rebuilds upstream's parser.c
+# byte for byte; 0.26.13 matches every count but not the table. With it, every
+# count matches (STATE_COUNT 20678, SYMBOL_COUNT 450) except LARGE_STATE_COUNT
+# (2556 -> 556), and grammar.json and node-types.json are byte-identical.
 #
 # `tree-sitter generate` decides per parse state whether to emit a dense row in
 # `ts_parse_table` (SYMBOL_COUNT * 2 bytes, O(1) lookup) or a compact entry in
@@ -23,12 +26,12 @@
 # `threshold = min(64, symbol_count / 2)`. That 64 is only the break-even for a
 # grammar with <= 128 symbols; every large grammar has far more, so thousands of
 # states get a dense row costing several times the compact form. Regenerating
-# with `TS_SMALL_STATE_THRESHOLD=128` saves 0.73 MiB here.
+# with `TS_SMALL_STATE_THRESHOLD=128` saves 0.91 MiB here.
 #
 # It is a representation change only -- the automaton, and so every parse tree, is
 # byte-identical. `vendor/README.md` has the procedure and the proof.
 #
-# Generated with tree-sitter-cli 0.26.13 at ABI 15, the ABI upstream ships,
+# Generated with tree-sitter-cli 0.26.8 at ABI 15, the ABI upstream ships,
 # and the `tree_sitter/` headers come from vendor/tree-sitter-headers -- see the
 # README there.
 #
@@ -40,7 +43,7 @@
 [package]
 name = "tree-sitter-scala"
 description = "Scala grammar for tree-sitter"
-version = "0.26.2"
+version = "0.26.14"
 repository = "https://github.com/tree-sitter/tree-sitter-scala"
 edition = "2021"
 license = "MIT"

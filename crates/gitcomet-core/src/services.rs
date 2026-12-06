@@ -1446,6 +1446,13 @@ pub trait GitRepository: Send + Sync {
 
     fn stash_apply(&self, index: usize) -> Result<()>;
     fn stash_drop(&self, index: usize) -> Result<()>;
+    /// Creates branch `name` at the commit stash `index` was made on, checks
+    /// it out, applies the stash there and drops it (`git stash branch`).
+    fn stash_branch(&self, _name: &str, _index: usize) -> Result<()> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "creating a branch from a stash is not implemented for this backend",
+        )))
+    }
 
     fn stage(&self, paths: &[&Path]) -> Result<()>;
     fn unstage(&self, paths: &[&Path]) -> Result<()>;
@@ -1766,7 +1773,7 @@ pub trait GitRepository: Send + Sync {
             "fetch configuration signatures are not implemented for this backend",
         )))
     }
-    fn pull(&self, mode: PullMode) -> Result<CommandOutput>;
+    fn pull(&self, mode: PullMode, scope: PullFetchScope) -> Result<CommandOutput>;
     fn push_with_output(&self) -> Result<CommandOutput>;
 
     fn push_with_tags(&self, _request: &crate::tag_push::TagPushRequest) -> Result<CommandOutput> {
@@ -1910,7 +1917,11 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
-    fn merge_ref_with_output(&self, _reference: &str) -> Result<CommandOutput> {
+    fn merge_ref_with_output(
+        &self,
+        _reference: &str,
+        _fast_forward: MergeFastForward,
+    ) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "merging a specific ref is not implemented for this backend",
         )))
@@ -2266,6 +2277,29 @@ pub enum PullMode {
     FastForwardIfPossible,
     FastForwardOnly,
     Rebase,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum MergeFastForward {
+    #[default]
+    Allow,
+    Never,
+}
+
+impl MergeFastForward {
+    pub const fn git_flag(self) -> &'static str {
+        match self {
+            Self::Allow => "--ff",
+            Self::Never => "--no-ff",
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum PullFetchScope {
+    #[default]
+    UpstreamBranch,
+    AllBranches,
 }
 
 /// Filesystem kind supplied to a worktree ignore matcher.

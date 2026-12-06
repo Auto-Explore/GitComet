@@ -1,3 +1,5 @@
+use gitcomet_core::domain::UpstreamDivergence;
+
 #[test]
 fn group_paths_at_remote_root_collects_all_directories_without_an_empty_key() {
     let paths = group_paths_at_or_below("", ["main", "feat/a", "feat/b/c", "fix/d"].into_iter());
@@ -13,11 +15,17 @@ fn pinned_group_trees_preserve_identity_metadata_and_nested_collapse() {
     let branch = |name: &str| Branch {
         name: name.into(),
         target: commit_id("a"),
-        upstream: None,
+        // Divergence is only ever measured against an upstream.
+        upstream: Some(gitcomet_core::domain::Upstream {
+            remote: "team/origin".into(),
+            branch: name.into(),
+        }),
         divergence: Some(UpstreamDivergence {
             ahead: 3,
             behind: 2,
         }),
+        publication: Default::default(),
+        committed_at: None,
     };
     repo.branches = Loadable::Ready(Arc::new(vec![
         branch("main"),
@@ -186,6 +194,8 @@ fn annex_repo() -> RepoState {
         target: commit_id("aaaaaaaa"),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     };
     repo.branches = Loadable::Ready(Arc::new(vec![
         branch("main"),
@@ -518,6 +528,8 @@ fn populated_repo() -> RepoState {
             branch: "main".to_string(),
         }),
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     repo.branches_rev = 1;
     repo.remotes = Loadable::Ready(Arc::new(vec![Remote {
@@ -539,6 +551,8 @@ fn populated_repo() -> RepoState {
             head: Some(commit_id("aaaaaaaa")),
             branch: Some("main".to_string()),
             detached: false,
+            last_activity: None,
+            missing: false,
         },
         Worktree {
             bare: false,
@@ -546,6 +560,8 @@ fn populated_repo() -> RepoState {
             head: Some(commit_id("bbbbbbbb")),
             branch: Some("feature/topic".to_string()),
             detached: false,
+            last_activity: None,
+            missing: false,
         },
     ]));
     repo.worktrees_rev = 1;
@@ -554,6 +570,8 @@ fn populated_repo() -> RepoState {
         recorded_head: commit_id("cccccccc"),
         checked_out_head: Some(commit_id("cccccccc")),
         status: SubmoduleStatus::UpToDate,
+        branch: None,
+        url: None,
     }]));
     repo.submodules_rev = 1;
     repo.stashes = Loadable::Ready(Arc::new(vec![StashEntry {
@@ -660,6 +678,8 @@ fn source_fingerprint_reuses_unchanged_partitions_when_worktrees_change() {
             head: Some(commit_id("aaaaaaaa")),
             branch: Some("main".to_string()),
             detached: false,
+            last_activity: None,
+            missing: false,
         },
         Worktree {
             bare: false,
@@ -667,6 +687,8 @@ fn source_fingerprint_reuses_unchanged_partitions_when_worktrees_change() {
             head: Some(commit_id("eeeeeeee")),
             branch: None,
             detached: true,
+            last_activity: None,
+            missing: false,
         },
     ]));
     repo.worktrees_rev = repo.worktrees_rev.wrapping_add(1);
@@ -720,6 +742,8 @@ fn remote_rows_dedup_upstream_branches_that_also_exist_as_remote_refs() {
             branch: "feature".to_string(),
         }),
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     repo.branches_rev = 1;
     repo.remotes = Loadable::Ready(Arc::new(vec![Remote {
@@ -770,6 +794,8 @@ fn remote_rows_do_not_recreate_a_missing_upstream_tracking_ref() {
             branch: "fix/below_EOF_click".to_string(),
         }),
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     repo.remotes = Loadable::Ready(Arc::new(vec![Remote {
         name: "origin".to_string(),
@@ -844,14 +870,107 @@ fn expanded_worktrees_show_loading_until_a_list_arrives() {
 }
 
 #[test]
-fn branch_tooltip_only_appends_upstream_note_when_requested() {
+fn branch_tooltips_say_the_rows_marks_in_words() {
+    use gitcomet_core::domain::{BranchPublication, Upstream};
+    let theme = AppTheme::gitcomet_dark();
+    let now = std::time::UNIX_EPOCH + std::time::Duration::from_secs(1_700_000_000);
+    let text = |name: &str, kind: TooltipBranch<'_>| {
+        branch_sidebar_branch_tooltip(theme, name, kind, now)
+            .plain_text()
+            .to_string()
+    };
+    let origin_main = RemoteBranch {
+        remote: "origin".into(),
+        name: "main".into(),
+        target: commit_id("fedcba9876543210"),
+    };
+    // A remote branch: its full name, date and commit, and its remote.
     assert_eq!(
-        branch_sidebar_branch_tooltip("origin/main", false).as_ref(),
-        "Branch: origin/main"
+        text(
+            "origin/main",
+            TooltipBranch::Remote {
+                remote: Some(&origin_main),
+                committed_at: Some(1_700_000_000 - 2 * 3_600),
+                is_upstream: true,
+            }
+        ),
+        "origin/main\n2 hours ago · fedcba9\nRemote origin\nUpstream of the current branch"
     );
+    // Its date waits for ref metadata; the commit shows meanwhile.
     assert_eq!(
-        branch_sidebar_branch_tooltip("origin/main", true).as_ref(),
-        "Branch: origin/main (upstream for current branch)"
+        text(
+            "origin/main",
+            TooltipBranch::Remote {
+                remote: Some(&origin_main),
+                committed_at: None,
+                is_upstream: false,
+            }
+        ),
+        "origin/main\nfedcba9\nRemote origin"
+    );
+    let tracked = Branch {
+        name: "main".into(),
+        target: commit_id("0123456789abcdef"),
+        upstream: Some(Upstream {
+            remote: "origin".into(),
+            branch: "main".into(),
+        }),
+        divergence: Some(UpstreamDivergence {
+            ahead: 2,
+            behind: 1,
+        }),
+        publication: BranchPublication::NotMeasured,
+        committed_at: Some(1_700_000_000 - 3 * 86_400),
+    };
+    // A checked-out branch carries its worktree's state, as the worktree's
+    // own tooltip does.
+    assert_eq!(
+        text(
+            "main",
+            TooltipBranch::Local {
+                branch: Some(&tracked),
+                is_head: true,
+                worktree: Some(TooltipWorktree {
+                    path: std::path::Path::new("/work/repo"),
+                    missing: true,
+                    changes: Some((1, 2, 0)),
+                }),
+            }
+        ),
+        "main · current branch\n3 days ago · 0123456\nTracks origin/main\n2 commits to push\n\
+         1 commit to pull\nChecked out in /work/repo\nThis directory does not exist on disk.\n\
+         Remove the worktree to clear it from Git.\n2 modified  1 added"
+    );
+    let never_pushed = Branch {
+        name: "topic".into(),
+        upstream: None,
+        divergence: None,
+        publication: BranchPublication::Unpushed { commits: 3 },
+        committed_at: None,
+        ..tracked.clone()
+    };
+    let local = |branch: &Branch| {
+        text(
+            &branch.name,
+            TooltipBranch::Local {
+                branch: Some(branch),
+                is_head: false,
+                worktree: None,
+            },
+        )
+    };
+    // An unreadable date still shows the commit.
+    assert_eq!(
+        local(&never_pushed),
+        "topic\n0123456\nNo upstream\n3 commits only on this computer"
+    );
+    let gone = Branch {
+        publication: BranchPublication::UpstreamGone,
+        ..never_pushed
+    };
+    assert_eq!(
+        local(&gone),
+        "topic\n0123456\nIts remote branch was deleted"
     );
 }
 
@@ -934,6 +1053,7 @@ fn tag(name: &str) -> gitcomet_core::domain::Tag {
     gitcomet_core::domain::Tag {
         name: name.into(),
         target: commit_id("eeeeeeee"),
+        created: None,
     }
 }
 
@@ -1067,4 +1187,90 @@ fn tag_placeholder_messages_follow_the_loadable_state() {
 #[test]
 fn tag_section_defaults_to_collapsed() {
     assert!(is_collapsed(&BTreeSet::new(), tags_section_storage_key()));
+}
+
+/// A local branch row carries the log chip's push and pull state: tracked
+/// counts, a never-pushed branch's commits on no remote, and a deleted upstream.
+#[test]
+fn local_branch_rows_mark_unpushed_commits_and_deleted_upstreams() {
+    use gitcomet_core::domain::{BranchPublication, Upstream};
+    let mut repo = RepoState::new_opening(
+        RepoId(8),
+        RepoSpec {
+            workdir: PathBuf::from("/tmp/sync"),
+        },
+    );
+    let branch = |name: &str, upstream: bool, divergence, publication| Branch {
+        name: name.to_string(),
+        target: commit_id("aaaaaaaa"),
+        upstream: upstream.then(|| Upstream {
+            remote: "origin".into(),
+            branch: name.into(),
+        }),
+        divergence,
+        publication,
+        committed_at: None,
+    };
+    repo.branches = Loadable::Ready(Arc::new(vec![
+        branch(
+            "tracked",
+            true,
+            Some(UpstreamDivergence {
+                ahead: 2,
+                behind: 1,
+            }),
+            BranchPublication::NotMeasured,
+        ),
+        branch(
+            "never-pushed",
+            false,
+            None,
+            BranchPublication::Unpushed { commits: 4 },
+        ),
+        branch("pushed-once", false, None, BranchPublication::UpstreamGone),
+        branch(
+            "settled",
+            false,
+            None,
+            BranchPublication::Unpushed { commits: 0 },
+        ),
+        branch("unmeasured", false, None, BranchPublication::NotMeasured),
+    ]));
+    let rows = branch_sidebar_rows(&repo, &BTreeSet::new(), &BTreeSet::new(), "");
+    let marks = |wanted: &str| {
+        rows.iter()
+            .find_map(|row| match row {
+                BranchSidebarRow::Branch {
+                    name,
+                    divergence_ahead,
+                    divergence_behind,
+                    upstream,
+                    ..
+                } if name.as_ref() == wanted => Some((
+                    divergence_ahead.map(|count| count.get()),
+                    divergence_behind.map(|count| count.get()),
+                    *upstream,
+                )),
+                _ => None,
+            })
+            .unwrap_or_else(|| panic!("no row for {wanted}"))
+    };
+    use crate::view::branch_sidebar::SidebarUpstream;
+    assert_eq!(
+        marks("tracked"),
+        (Some(2), Some(1), SidebarUpstream::Tracked)
+    );
+    // No upstream: a grey ahead count of commits on no remote, never a behind.
+    assert_eq!(
+        marks("never-pushed"),
+        (Some(4), None, SidebarUpstream::Untracked)
+    );
+    assert_eq!(marks("pushed-once"), (None, None, SidebarUpstream::Gone));
+    // Every commit is on a remote: the disconnected cloud, no count.
+    assert_eq!(marks("settled"), (None, None, SidebarUpstream::Unlinked));
+    // Nothing measured, as with no remote: no mark at all.
+    assert_eq!(
+        marks("unmeasured"),
+        (None, None, SidebarUpstream::Untracked)
+    );
 }

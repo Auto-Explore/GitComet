@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::lane_colors::LaneFocus;
 use gitcomet_core::domain::{LogPage, WorktreeDirtySummary};
 use gitcomet_core::services::{CancellationToken, HistoryReadRequest, HistoryReadResult};
 
@@ -721,6 +722,238 @@ fn indexed_tab_round_trip_reuses_the_presented_graph_without_a_bootstrap_frame(
     assert!(cx.debug_bounds("indexed_history_viewport").is_some());
 }
 
+/// The lane the sidebar fades `repo`'s badges beside.
+fn published_lane(cx: &mut gpui::VisualTestContext, repo: RepoId) -> LaneFocus {
+    cx.update(|_, app| {
+        app.try_global::<crate::view::lane_colors::SelectedLaneColors>()
+            .map_or(LaneFocus::Nothing, |colors| colors.for_repo(repo))
+    })
+}
+
+/// The repository whose log the history view has built.
+fn shown_log_repo(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) -> Option<RepoId> {
+    cx.update(|_, app| {
+        let history = view.read(app).main_pane.read(app).history_view.read(app);
+        history
+            .history_cache
+            .as_ref()
+            .map(|cache| cache.base.request.repo_id)
+    })
+}
+
+/// Switches to `state`'s active tab and draws its first frame, before the
+/// parked log rebuild can run.
+fn draw_first_frame_of_tab(
+    cx: &mut gpui::VisualTestContext,
+    view: &Entity<GitCometView>,
+    state: &AppState,
+) {
+    cx.update(|_, app| {
+        let ui_model = view.read(app).ui_model.clone();
+        ui_model.update(app, |model, cx| {
+            model.set_state(Arc::new(state.clone()), cx)
+        });
+    });
+    cx.update(|window, app| {
+        window.refresh();
+        let _ = window.draw(app);
+    });
+}
+
+/// A second tab on the three-commit `page`, with changes so the log draws
+/// its uncommitted row even before the commits are built.
+fn other_tab(state: &AppState) -> RepoState {
+    use gitcomet_core::domain::{FileStatus, FileStatusKind, RepoStatus};
+    let mut other = state.repos[0].clone();
+    other.id = RepoId(2);
+    other.spec.workdir = PathBuf::from("/tmp/history-lane-other-tab");
+    other.status = Loadable::Ready(Arc::new(RepoStatus {
+        unstaged: Arc::new(vec![FileStatus {
+            path: PathBuf::from("changed.txt"),
+            kind: FileStatusKind::Modified,
+            conflict: None,
+        }]),
+        ..Default::default()
+    }));
+    other.status_rev += 1;
+    other
+}
+
+fn three_commit_page() -> Arc<LogPage> {
+    Arc::new(log_page(
+        vec![
+            commit("tip", &["mid"], "tip"),
+            commit("mid", &["base"], "mid"),
+            commit("base", &[], "base"),
+        ],
+        None,
+    ))
+}
+
+/// The sidebar fades its badges by the lane the log publishes. A tab's log
+/// rebuilds after a switch; publishing "no lane" meanwhile drew the badges at
+/// full colour for a frame before they washed out again.
+#[gpui::test]
+fn returning_to_a_tab_keeps_its_published_lane_while_its_log_rebuilds(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx, mut state, store) = mount(cx, three_commit_page());
+    let mut other = other_tab(&state);
+    other.history_state.selected_commit = Some(CommitId("mid".into()));
+    state.repos.push(other);
+
+    state.active_repo = Some(RepoId(2));
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    ensure_history_cache_for_tests(cx, &view, Arc::new(state.clone()));
+    wait_until(cx, "second tab's lane", |cx| {
+        matches!(published_lane(cx, RepoId(2)), LaneFocus::Lane(_))
+    });
+    let lane = published_lane(cx, RepoId(2));
+
+    state.active_repo = Some(RepoId(1));
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    ensure_history_cache_for_tests(cx, &view, Arc::new(state.clone()));
+    wait_until(cx, "first tab's log", |cx| {
+        shown_log_repo(cx, &view) == Some(RepoId(1))
+    });
+
+    state.active_repo = Some(RepoId(2));
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    draw_first_frame_of_tab(cx, &view, &state);
+    assert_ne!(
+        shown_log_repo(cx, &view),
+        Some(RepoId(2)),
+        "the log is still rebuilding"
+    );
+    assert_eq!(
+        published_lane(cx, RepoId(2)),
+        lane,
+        "the rebuild frame keeps the tab's lane"
+    );
+
+    wait_until(cx, "second tab's log", |cx| {
+        shown_log_repo(cx, &view) == Some(RepoId(2))
+    });
+    assert_eq!(published_lane(cx, RepoId(2)), lane);
+}
+
+/// A tab opened for the first time has no lane from its log yet. Its default
+/// selection is HEAD, whose branch tip the log draws in the HEAD colour, so
+/// the sidebar fades its badges against that lane from the first frame.
+#[gpui::test]
+fn a_first_opened_tab_fades_badges_against_head_before_its_log_is_built(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::lane_colors::HEAD_LANE_COLOR;
+    let (view, cx, mut state, store) = mount(cx, three_commit_page());
+    let mut other = other_tab(&state);
+    other.head_branch = Loadable::Ready("main".into());
+    other.head_branch_rev += 1;
+    other.branches = Loadable::Ready(Arc::new(vec![branch("main", "tip")]));
+    other.branches_rev += 1;
+    state.repos.push(other);
+
+    state.active_repo = Some(RepoId(2));
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    draw_first_frame_of_tab(cx, &view, &state);
+    assert_ne!(
+        shown_log_repo(cx, &view),
+        Some(RepoId(2)),
+        "the log is not built yet"
+    );
+    assert_eq!(
+        published_lane(cx, RepoId(2)),
+        LaneFocus::Lane(HEAD_LANE_COLOR)
+    );
+
+    wait_until(cx, "second tab's log", |cx| {
+        shown_log_repo(cx, &view) == Some(RepoId(2))
+    });
+    assert_eq!(
+        published_lane(cx, RepoId(2)),
+        LaneFocus::Lane(HEAD_LANE_COLOR),
+        "the built log highlights the lane that was guessed"
+    );
+}
+
+/// A first-opened tab whose selection is not HEAD has no lane to guess. Every
+/// badge washes until the log says which lane to brighten, rather than all of
+/// them showing at full colour and then all but one dimming.
+#[gpui::test]
+fn a_first_opened_tab_off_head_washes_every_badge_until_its_log_says(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx, mut state, store) = mount(cx, three_commit_page());
+    let mut other = other_tab(&state);
+    other.head_branch = Loadable::Ready("main".into());
+    other.head_branch_rev += 1;
+    other.branches = Loadable::Ready(Arc::new(vec![branch("main", "tip")]));
+    other.branches_rev += 1;
+    other.history_state.selected_commit = Some(CommitId("mid".into()));
+    state.repos.push(other);
+
+    state.active_repo = Some(RepoId(2));
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    draw_first_frame_of_tab(cx, &view, &state);
+    assert_ne!(
+        shown_log_repo(cx, &view),
+        Some(RepoId(2)),
+        "the log is not built yet"
+    );
+    assert_eq!(published_lane(cx, RepoId(2)), LaneFocus::Unknown);
+
+    wait_until(cx, "second tab's lane", |cx| {
+        matches!(published_lane(cx, RepoId(2)), LaneFocus::Lane(_))
+    });
+}
+
+/// A first-opened, clean tab on `main` whose HEAD the branch list does not
+/// name yet, so its lane is `Unknown` until the log settles it.
+fn clean_unguessable_tab(state: &AppState, log: Loadable<Arc<LogPage>>) -> RepoState {
+    use gitcomet_core::domain::RepoStatus;
+    let mut other = other_tab(state);
+    other.status = Loadable::Ready(Arc::new(RepoStatus::default()));
+    other.status_rev += 1;
+    other.head_branch = Loadable::Ready("main".into());
+    other.head_branch_rev += 1;
+    other.history_state.log = log;
+    other.history_state.log_rev += 1;
+    other
+}
+
+/// The washed `Unknown` must settle even when the log draws no rows at all,
+/// or the tab's badges would stay washed for good.
+#[gpui::test]
+fn a_first_opened_tab_with_an_empty_log_settles_its_washed_badges(cx: &mut gpui::TestAppContext) {
+    let (view, cx, mut state, store) = mount(cx, three_commit_page());
+    let empty = Loadable::Ready(Arc::new(log_page(Vec::new(), None)));
+    state.repos.push(clean_unguessable_tab(&state, empty));
+    state.active_repo = Some(RepoId(2));
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    draw_first_frame_of_tab(cx, &view, &state);
+    assert_eq!(published_lane(cx, RepoId(2)), LaneFocus::Unknown);
+
+    wait_until(cx, "the empty log settles the tab", |cx| {
+        published_lane(cx, RepoId(2)) == LaneFocus::Nothing
+    });
+}
+
+/// A log that failed to load will not say which lane it highlights, so the
+/// tab's badges return to full colour instead of staying washed.
+#[gpui::test]
+fn a_first_opened_tab_whose_log_failed_settles_its_washed_badges(cx: &mut gpui::TestAppContext) {
+    let (view, cx, mut state, store) = mount(cx, three_commit_page());
+    let failed = Loadable::Error("log failed".into());
+    state.repos.push(clean_unguessable_tab(&state, failed));
+    state.active_repo = Some(RepoId(2));
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    draw_first_frame_of_tab(cx, &view, &state);
+
+    wait_until(cx, "the failed log settles the tab", |cx| {
+        published_lane(cx, RepoId(2)) == LaneFocus::Nothing
+    });
+}
+
 #[gpui::test]
 fn indexed_tab_with_a_ready_index_does_not_build_an_incomplete_bootstrap_graph(
     cx: &mut gpui::TestAppContext,
@@ -1118,6 +1351,7 @@ fn indexed_history_real_wheel_and_thumb_keep_position_during_refresh(
                 commit_id: index.commit_id(0).unwrap(),
                 fallback_scope: None,
                 worktree_path: None,
+                missing_tag: None,
             })
         });
     });
@@ -1227,6 +1461,8 @@ fn indexed_history_real_wheel_and_thumb_keep_position_during_refresh(
         target: head.clone(),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     state.repos[0].branches_rev += 1;
     store.replace_snapshot_for_test(Arc::new(state.clone()));

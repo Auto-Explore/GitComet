@@ -33,3 +33,9 @@ GitComet's tests.
 
 * Fix requirement labels to place their baseline below the top padding. Header
   and first body lines previously crossed the box border and divider.
+* Decode the HTML label subset Mermaid enables by default (`htmlLabels`) in
+  `label_markup.rs`, before measuring and wrapping. Known inline tags are
+  removed, `<br>`, block elements and list items become lines, and HTML and
+  Mermaid (`#quot;`) entities become characters. Unknown tags such as
+  `<<interface>>` or `Vec<T>` stay literal. Line trimming and word wrapping
+  keep `&nbsp;` and other explicit spaces. Styling is not rendered yet.

@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_core::startup_exit::PanicCapture;
 use tempfile::tempdir;
 
 #[test]
@@ -103,6 +104,127 @@ fn fatal_panic_keeps_the_payload_and_stays_dismissed() {
     assert_eq!(take_report(&dir).unwrap().snapshot, crash.snapshot);
     crash.snapshot.acknowledge().unwrap();
     assert!(take_report(&dir).is_none());
+}
+
+const PRIVATE_CAPTURE_CHILD: &str = "GITCOMET_PRIVATE_CAPTURE_TEST_CHILD";
+
+/// In the child process: records each private capture call as
+/// "observed <id>" or "confirmed <id> after <id or none>", then runs `crash`
+/// as the app entry.
+fn private_capture_child(calls: std::ffi::OsString, crash: fn() -> i32) -> ! {
+    gitcomet_core::startup_exit::set_private_panic_capture(move |capture| {
+        let line = match capture {
+            PanicCapture::Observed { id, .. } => format!("observed {id}\n"),
+            PanicCapture::Confirmed {
+                id, last_observed, ..
+            } => match last_observed {
+                Some(observed) => format!("confirmed {id} after {observed}\n"),
+                None => format!("confirmed {id} after none\n"),
+            },
+        };
+        let mut file = std::fs::OpenOptions::new()
+            .create(true)
+            .append(true)
+            .open(&calls)
+            .unwrap();
+        std::io::Write::write_all(&mut file, line.as_bytes()).unwrap();
+    });
+    install();
+    begin_session().unwrap();
+    std::process::exit(crate::exit_on_panic(crash));
+}
+
+/// Runs `test` again as a child process, and returns the capture calls it
+/// made and the report the next launch offers.
+fn private_capture_run(test: &str) -> (Vec<String>, StartupCrashReport) {
+    let profile = tempdir().unwrap();
+    let calls = profile.path().join("calls");
+    let output = std::process::Command::new(std::env::current_exe().unwrap())
+        .args(["--exact", test])
+        .env(PRIVATE_CAPTURE_CHILD, &calls)
+        .env("GITCOMET_PROFILE_ROOT", profile.path())
+        .output()
+        .unwrap();
+    assert_eq!(output.status.code(), Some(101), "{output:?}");
+    let calls = std::fs::read_to_string(&calls)
+        .unwrap()
+        .lines()
+        .map(str::to_owned)
+        .collect();
+    (
+        calls,
+        take_report(&profile_crash_dir(profile.path())).unwrap(),
+    )
+}
+
+/// The id after "observed " in a recorded call.
+fn observed_id(call: &str) -> &str {
+    call.strip_prefix("observed ")
+        .unwrap_or_else(|| panic!("an observation: {call}"))
+}
+
+#[test]
+fn a_private_capture_is_told_the_panic_it_observed_when_it_is_confirmed() {
+    if let Some(calls) = std::env::var_os(PRIVATE_CAPTURE_CHILD) {
+        private_capture_child(calls, || panic!("privately captured"));
+    }
+    let (calls, crash) = private_capture_run(
+        "crashlog::tests::a_private_capture_is_told_the_panic_it_observed_when_it_is_confirmed",
+    );
+    let id = crash.snapshot.panic_capture_id().unwrap();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    let observed = observed_id(&calls[0]);
+    assert_eq!(calls[1], format!("confirmed {id} after {observed}"));
+    assert!(!crash.summary.contains("privately captured"));
+}
+
+#[test]
+fn a_crash_no_hook_saw_is_confirmed_with_nothing_observed() {
+    if let Some(calls) = std::env::var_os(PRIVATE_CAPTURE_CHILD) {
+        private_capture_child(calls, || std::panic::resume_unwind(Box::new("re-raised")));
+    }
+    let (calls, crash) = private_capture_run(
+        "crashlog::tests::a_crash_no_hook_saw_is_confirmed_with_nothing_observed",
+    );
+    let id = crash.snapshot.panic_capture_id().unwrap();
+    assert_eq!(calls, [format!("confirmed {id} after none")]);
+}
+
+#[test]
+fn a_panic_re_raised_from_another_thread_is_confirmed_with_nothing_observed_here() {
+    if let Some(calls) = std::env::var_os(PRIVATE_CAPTURE_CHILD) {
+        private_capture_child(calls, || {
+            let helper = std::thread::spawn(|| panic!("on a helper thread"));
+            match helper.join() {
+                Ok(()) => 0,
+                Err(payload) => std::panic::resume_unwind(payload),
+            }
+        });
+    }
+    let (calls, crash) = private_capture_run(
+        "crashlog::tests::a_panic_re_raised_from_another_thread_is_confirmed_with_nothing_observed_here",
+    );
+    let id = crash.snapshot.panic_capture_id().unwrap();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    observed_id(&calls[0]);
+    assert_eq!(calls[1], format!("confirmed {id} after none"));
+}
+
+#[test]
+fn a_crash_that_skipped_the_hook_is_told_the_panic_last_observed() {
+    if let Some(calls) = std::env::var_os(PRIVATE_CAPTURE_CHILD) {
+        private_capture_child(calls, || {
+            let _ = std::panic::catch_unwind(|| panic!("recovered"));
+            std::panic::resume_unwind(Box::new("re-raised"))
+        });
+    }
+    let (calls, crash) = private_capture_run(
+        "crashlog::tests::a_crash_that_skipped_the_hook_is_told_the_panic_last_observed",
+    );
+    let id = crash.snapshot.panic_capture_id().unwrap();
+    assert_eq!(calls.len(), 2, "{calls:?}");
+    let recovered = observed_id(&calls[0]);
+    assert_eq!(calls[1], format!("confirmed {id} after {recovered}"));
 }
 
 #[test]

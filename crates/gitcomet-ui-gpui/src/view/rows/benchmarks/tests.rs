@@ -809,6 +809,7 @@ fn branch_sidebar_row_hash_separates_submodule_rows_by_what_they_draw() {
         status,
         recorded_head: CommitId("aaaa".into()),
         checked_out_head: checked_out.map(|id| CommitId(id.into())),
+        branch: None,
     };
     let base = hash_branch_sidebar_rows(&[row(SubmoduleStatus::UpToDate, Some("aaaa"))]);
 

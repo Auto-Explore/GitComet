@@ -1,6 +1,8 @@
 use super::*;
 
-fn hook_completion_notice(operation: &GitHookOperation) -> (components::ToastKind, String) {
+pub(super) fn hook_completion_notice(
+    operation: &GitHookOperation,
+) -> (components::ToastKind, String) {
     let failed_hook = operation
         .hooks
         .iter()
@@ -54,6 +56,43 @@ fn hook_completion_notice(operation: &GitHookOperation) -> (components::ToastKin
             (components::ToastKind::Success, String::new())
         }
     }
+}
+
+fn newly_failed_operations(
+    previous_repos: &FxHashMap<RepoId, &RepoState>,
+    next: &AppState,
+) -> Vec<(RepoId, GitOperationId, std::time::SystemTime)> {
+    next.repos
+        .iter()
+        .flat_map(|repo| {
+            let previous_repo = previous_repos.get(&repo.id).copied();
+            repo.feedback
+                .hook_activity
+                .iter()
+                .filter(move |operation| {
+                    let was_completed = previous_repo
+                        .and_then(|previous| {
+                            previous
+                                .feedback
+                                .hook_activity
+                                .iter()
+                                .find(|previous| previous.id == operation.id)
+                        })
+                        .is_some_and(|previous| !previous.status.is_active());
+                    operation.is_reportable()
+                        && !operation.handled_by_prompt
+                        && !was_completed
+                        && matches!(
+                            operation.status,
+                            GitHookOperationStatus::Failed
+                                | GitHookOperationStatus::TimedOut
+                                | GitHookOperationStatus::SucceededWithHookFailure
+                        )
+                        && !outer_failure_after_hooks(operation)
+                })
+                .map(|operation| (repo.id, operation.id, operation.time))
+        })
+        .collect()
 }
 
 fn outer_failure_after_hooks(operation: &GitHookOperation) -> bool {
@@ -240,9 +279,122 @@ impl GitCometView {
             &mut follow_up_msgs,
             cx,
         );
+        // Later publications rebuild progress only when feedback changes, so
+        // show what the store already reports. Compared with itself, none of
+        // it counts as newly started.
+        let current = initial.repos.iter().map(|repo| (repo.id, repo)).collect();
+        let FeedbackProgress { hooks, operations } =
+            self.sync_hook_activity(&current, &initial, cx);
+        self.toast_host.update(cx, |host, cx| {
+            host.sync_hook_progress(hooks, cx);
+            host.sync_operation_progress(operations, cx);
+        });
+        self.sync_minimized_hook_activity_indicator(cx);
         for msg in follow_up_msgs {
             self.store.dispatch(msg);
         }
+    }
+
+    /// The hook and operation progress the toasts show for `next`, rebuilt
+    /// from every repository's feedback. Minimized chains that ended are
+    /// forgotten, and the newest operation the auto-open preference picks
+    /// opens the hook activity workflow unless it was minimized or blocked.
+    fn sync_hook_activity(
+        &mut self,
+        previous_repos: &FxHashMap<RepoId, &RepoState>,
+        next: &AppState,
+        cx: &mut gpui::Context<Self>,
+    ) -> FeedbackProgress {
+        let hooks = next
+            .repos
+            .iter()
+            .flat_map(|repo| {
+                repo.feedback
+                    .hook_activity
+                    .iter()
+                    .filter(|operation| operation.is_reportable() && operation.status.is_active())
+                    .cloned()
+                    .map(move |operation| (repo.id, operation))
+            })
+            .collect::<Vec<_>>();
+
+        let operations = next
+            .repos
+            .iter()
+            .flat_map(|repo| {
+                repo.feedback
+                    .hook_activity
+                    .iter()
+                    .filter(|operation| {
+                        operation.progress_lane
+                            && (!operation.is_reportable() || operation.command.is_some())
+                            && operation.status.is_active()
+                    })
+                    .map(move |operation| {
+                        let name = repo.spec.workdir.file_name().map_or_else(
+                            || repo.spec.workdir.display().to_string(),
+                            |name| name.to_string_lossy().into_owned(),
+                        );
+                        super::operation_progress::OperationProgress::from_operation(
+                            repo.id, &name, operation,
+                        )
+                    })
+            })
+            .collect::<Vec<_>>();
+
+        let active_hook_chains = hooks
+            .iter()
+            .map(|(repo_id, operation)| (*repo_id, operation.id))
+            .collect::<FxHashSet<_>>();
+        self.minimized_hook_activity_chains
+            .retain(|chain| active_hook_chains.contains(chain));
+
+        let newly_started_hook_chains = hooks
+            .iter()
+            .filter(|(repo_id, operation)| {
+                !previous_repos
+                    .get(repo_id)
+                    .and_then(|repo| {
+                        repo.feedback
+                            .hook_activity
+                            .iter()
+                            .find(|previous| previous.id == operation.id)
+                    })
+                    .is_some_and(|previous| previous.is_reportable() && previous.status.is_active())
+            })
+            .map(|(repo_id, operation)| (*repo_id, operation.id, operation.time))
+            .collect::<Vec<_>>();
+
+        let auto_open_candidates = match self.ui_model.read(cx).preferences.activity.auto_open {
+            gitcomet_state::model::GitActivityAutoOpen::OnStart => newly_started_hook_chains,
+            gitcomet_state::model::GitActivityAutoOpen::OnFailure => {
+                newly_failed_operations(previous_repos, next)
+            }
+            gitcomet_state::model::GitActivityAutoOpen::Never => Vec::new(),
+        };
+
+        if !auto_open_candidates.is_empty() && !self.hook_activity_workflow_is_open(cx) {
+            let another_overlay_is_open = self.hook_activity_auto_open_blocked(cx);
+            if another_overlay_is_open {
+                self.minimized_hook_activity_chains.extend(
+                    auto_open_candidates
+                        .iter()
+                        .map(|(repo_id, operation_id, _)| (*repo_id, *operation_id)),
+                );
+            } else if let Some((repo_id, operation_id, _)) = auto_open_candidates
+                .into_iter()
+                .filter(|(repo_id, operation_id, _)| {
+                    !self.minimized_hook_activity_repos.contains(repo_id)
+                        && !self
+                            .minimized_hook_activity_chains
+                            .contains(&(*repo_id, *operation_id))
+                })
+                .max_by_key(|(_, _, time)| *time)
+            {
+                self.pending_hook_activity_open = Some((repo_id, operation_id));
+            }
+        }
+        FeedbackProgress { hooks, operations }
     }
 
     fn consume_store_feedback(
@@ -448,57 +600,12 @@ impl GitCometView {
             .get(&next)
             .and_then(active_merge_view_target)
             .is_some();
-        let mut follow_up_msgs = Vec::new();
-        self.consume_store_feedback(
-            Some(previous.notifications_seq),
-            &previous_repos,
-            &next,
-            &mut follow_up_msgs,
-            cx,
-        );
 
         let next_submodule_add_progress = next
             .repos
             .iter()
             .filter_map(|repo| repo.submodule_add_in_flight.clone())
             .collect::<Vec<_>>();
-        let next_hook_progress = next
-            .repos
-            .iter()
-            .flat_map(|repo| {
-                repo.feedback
-                    .hook_activity
-                    .iter()
-                    .filter(|operation| operation.is_reportable() && operation.status.is_active())
-                    .cloned()
-                    .map(move |operation| (repo.id, operation))
-            })
-            .collect::<Vec<_>>();
-
-        let next_operation_progress = next
-            .repos
-            .iter()
-            .flat_map(|repo| {
-                repo.feedback
-                    .hook_activity
-                    .iter()
-                    .filter(|operation| {
-                        operation.progress_lane
-                            && (!operation.is_reportable() || operation.command.is_some())
-                            && operation.status.is_active()
-                    })
-                    .map(move |operation| {
-                        let name = repo.spec.workdir.file_name().map_or_else(
-                            || repo.spec.workdir.display().to_string(),
-                            |name| name.to_string_lossy().into_owned(),
-                        );
-                        super::operation_progress::OperationProgress::from_operation(
-                            repo.id, &name, operation,
-                        )
-                    })
-            })
-            .collect::<Vec<_>>();
-
         let next_maintenance_recommendations = next
             .repos
             .iter()
@@ -514,53 +621,22 @@ impl GitCometView {
             )
             .collect::<Vec<_>>();
 
-        let active_hook_chains = next_hook_progress
-            .iter()
-            .map(|(repo_id, operation)| (*repo_id, operation.id))
-            .collect::<FxHashSet<_>>();
-        self.minimized_hook_activity_chains
-            .retain(|chain| active_hook_chains.contains(chain));
         self.minimized_hook_activity_repos
             .retain(|repo_id| open_ids.contains(repo_id));
+        // Hook and operation progress come from each repository's feedback
+        // alone; most publications change none of it.
+        let feedback_progress = feedback_changed(&previous_repos, &next)
+            .then(|| self.sync_hook_activity(&previous_repos, &next, cx));
         self.sync_minimized_hook_activity_indicator(cx);
 
-        let newly_started_hook_chains = next_hook_progress
-            .iter()
-            .filter(|(repo_id, operation)| {
-                !previous_repos
-                    .get(repo_id)
-                    .and_then(|repo| {
-                        repo.feedback
-                            .hook_activity
-                            .iter()
-                            .find(|previous| previous.id == operation.id)
-                    })
-                    .is_some_and(|previous| previous.is_reportable() && previous.status.is_active())
-            })
-            .map(|(repo_id, operation)| (*repo_id, operation.id, operation.time))
-            .collect::<Vec<_>>();
-
-        if !newly_started_hook_chains.is_empty() && !self.hook_activity_workflow_is_open(cx) {
-            let another_overlay_is_open = self.is_overlay_open(cx) || self.command_palette_open;
-            if another_overlay_is_open {
-                self.minimized_hook_activity_chains.extend(
-                    newly_started_hook_chains
-                        .iter()
-                        .map(|(repo_id, operation_id, _)| (*repo_id, *operation_id)),
-                );
-            } else if let Some((repo_id, operation_id, _)) = newly_started_hook_chains
-                .into_iter()
-                .filter(|(repo_id, operation_id, _)| {
-                    !self.minimized_hook_activity_repos.contains(repo_id)
-                        && !self
-                            .minimized_hook_activity_chains
-                            .contains(&(*repo_id, *operation_id))
-                })
-                .max_by_key(|(_, _, time)| *time)
-            {
-                self.pending_hook_activity_open = Some((repo_id, operation_id));
-            }
-        }
+        let mut follow_up_msgs = Vec::new();
+        self.consume_store_feedback(
+            Some(previous.notifications_seq),
+            &previous_repos,
+            &next,
+            &mut follow_up_msgs,
+            cx,
+        );
 
         let hook_activity_workflow_repo = self
             .hook_activity_workflow_repo_id(cx)
@@ -568,8 +644,10 @@ impl GitCometView {
         self.toast_host.update(cx, |host, cx| {
             host.sync_clone_progress(next.clone.as_ref(), cx);
             host.sync_submodule_add_progress(&next_submodule_add_progress, cx);
-            host.sync_hook_progress(next_hook_progress, cx);
-            host.sync_operation_progress(next_operation_progress, cx);
+            if let Some(FeedbackProgress { hooks, operations }) = feedback_progress {
+                host.sync_hook_progress(hooks, cx);
+                host.sync_operation_progress(operations, cx);
+            }
             host.sync_maintenance_recommendations(next_maintenance_recommendations, cx);
             host.set_hook_activity_dialog_repo(hook_activity_workflow_repo, cx);
         });
@@ -772,6 +850,24 @@ impl GitCometView {
             || prev_force_delete_branch_prompt != self.state.force_delete_branch_prompt
             || prev_force_remove_worktree_prompt != self.state.force_remove_worktree_prompt
     }
+}
+
+/// What the toasts show of every repository's hook and operation activity.
+struct FeedbackProgress {
+    hooks: Vec<(RepoId, GitHookOperation)>,
+    operations: Vec<super::operation_progress::OperationProgress>,
+}
+
+/// Whether any repository's feedback differs from `previous`: one opened or
+/// closed, or one whose feedback logs were written. Writes copy the logs
+/// (`RepoState::feedback_mut`), so an unchanged pointer is unchanged feedback.
+fn feedback_changed(previous: &FxHashMap<RepoId, &RepoState>, next: &AppState) -> bool {
+    previous.len() != next.repos.len()
+        || next.repos.iter().any(|repo| {
+            previous
+                .get(&repo.id)
+                .is_none_or(|old| !Arc::ptr_eq(&old.feedback, &repo.feedback))
+        })
 }
 
 fn workspace_membership_changed(previous: &AppState, next: &AppState) -> bool {

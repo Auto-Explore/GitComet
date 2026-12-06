@@ -334,6 +334,8 @@ impl GitCometView {
                 pane.set_date_settings(format, timezone, show_timezone, cx)
             });
         }
+        self.sidebar_pane
+            .update(cx, |pane, cx| pane.set_timezone(timezone, cx));
         self.popover_host.update(cx, |host, cx| {
             host.set_date_time_format(format, cx);
             host.set_timezone(timezone, cx);
@@ -384,6 +386,19 @@ impl GitCometView {
             preferences.appearance.show_timezone = enabled;
         });
         self.sync_date_preferences_to_children(cx);
+    }
+
+    pub(in crate::view) fn set_show_repo_tab_close_button_preference(
+        &mut self,
+        enabled: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.update_ui_preferences(cx, move |preferences| {
+            preferences.appearance.show_repo_tab_close_button = enabled;
+        });
+        self.repo_tabs_bar.update(cx, |bar, cx| {
+            bar.set_show_close_button(enabled, cx);
+        });
     }
 
     pub(in crate::view) fn set_change_tracking_view(
@@ -966,10 +981,23 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.remotes.prune_deleted_remote_branches_on_fetch = enabled;
         });
-        self.store.dispatch(Msg::SetRemoteSettings(RemoteSettings {
-            prune_deleted_remote_branches_on_fetch: enabled,
-            auto_fetch: self.ui_model.read(cx).preferences.remotes.auto_fetch,
-        }));
+        self.dispatch_remote_settings(cx);
+    }
+
+    pub(in crate::view) fn set_pull_fetch_scope_preference(
+        &mut self,
+        scope: gitcomet_core::services::PullFetchScope,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.update_ui_preferences(cx, move |preferences| {
+            preferences.remotes.pull_fetch_scope = scope;
+        });
+        self.dispatch_remote_settings(cx);
+    }
+
+    fn dispatch_remote_settings(&mut self, cx: &mut gpui::Context<Self>) {
+        let settings = self.ui_model.read(cx).preferences.remotes.store_settings();
+        self.store.dispatch(Msg::SetRemoteSettings(settings));
     }
 
     pub(in crate::view) fn set_auto_fetch_preference(
@@ -980,15 +1008,7 @@ impl GitCometView {
         self.update_ui_preferences(cx, move |preferences| {
             preferences.remotes.auto_fetch = settings;
         });
-        self.store.dispatch(Msg::SetRemoteSettings(RemoteSettings {
-            prune_deleted_remote_branches_on_fetch: self
-                .ui_model
-                .read(cx)
-                .preferences
-                .remotes
-                .prune_deleted_remote_branches_on_fetch,
-            auto_fetch: settings,
-        }));
+        self.dispatch_remote_settings(cx);
     }
 
     pub(in crate::view) fn set_maintenance_recommendation_preference(
@@ -1050,6 +1070,9 @@ impl GitCometView {
             PreferenceChange::ShowTimezone(enabled) => {
                 self.set_show_timezone_preference(enabled, cx)
             }
+            PreferenceChange::ShowRepoTabCloseButton(enabled) => {
+                self.set_show_repo_tab_close_button_preference(enabled, cx)
+            }
             PreferenceChange::ChangeTrackingView(next) => self.set_change_tracking_view(next, cx),
             PreferenceChange::FileListLayout(next) => self.set_file_list_layout(next, cx),
             PreferenceChange::FileListSort(next) => self.set_file_list_sort(next, cx),
@@ -1108,6 +1131,11 @@ impl GitCometView {
             PreferenceChange::DefaultTagType(tag_type) => {
                 self.set_default_tag_type_preference(tag_type, cx)
             }
+            PreferenceChange::GitActivityAutoOpen(mode) => {
+                self.update_ui_preferences(cx, move |preferences| {
+                    preferences.activity.auto_open = mode;
+                })
+            }
             PreferenceChange::LargeFileSettings(settings) => {
                 self.set_large_file_settings_preference(settings, cx)
             }
@@ -1115,6 +1143,9 @@ impl GitCometView {
                 self.set_hidden_ref_settings_preference(settings, cx)
             }
             PreferenceChange::RemotePrune(enabled) => self.set_remote_prune_preference(enabled, cx),
+            PreferenceChange::PullFetchScope(scope) => {
+                self.set_pull_fetch_scope_preference(scope, cx)
+            }
             PreferenceChange::AutoFetch(settings) => self.set_auto_fetch_preference(settings, cx),
             PreferenceChange::MaintenanceRecommendations(enabled) => {
                 self.set_maintenance_recommendation_preference(enabled, cx)

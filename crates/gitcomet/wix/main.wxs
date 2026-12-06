@@ -50,6 +50,15 @@
                             KeyPath='yes'/>
                     </Component>
 
+                    <Component Id='Notices' Guid='*'>
+                        <File
+                            Id='NoticesFile'
+                            Name='NOTICE'
+                            DiskId='1'
+                            Source='NOTICE'
+                            KeyPath='yes'/>
+                    </Component>
+
                     <Directory Id='Bin' Name='bin'>
                         <Component Id='Path' Guid='{206A9CFD-BF69-4386-851B-D88EECA93314}' KeyPath='yes'>
                             <Environment
@@ -110,6 +119,7 @@
             Display='expand'
             Absent='disallow'>
             <ComponentRef Id='License'/>
+            <ComponentRef Id='Notices'/>
             <ComponentRef Id='MainBinary'/>
             <ComponentRef Id='StartMenuShortcut'/>
 

@@ -432,11 +432,79 @@ pub fn format_relative_time(unix_secs: i64, now: std::time::SystemTime) -> Strin
     }
 }
 
+/// An age that reads at a glance: relative within a week, "last week" for
+/// the week before, then the day ("Oct 4"), with its year once it is not
+/// this year's ("Dec 21, 2025").
+pub fn format_age_or_date(
+    unix_secs: i64,
+    now: std::time::SystemTime,
+    timezone: Timezone,
+) -> String {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let now_secs = match now.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_secs() as i64,
+        Err(e) => -(e.duration().as_secs() as i64),
+    };
+    let days = now_secs.saturating_sub(unix_secs) / 86_400;
+    if days < 7 {
+        return format_relative_time(unix_secs, now);
+    }
+    if days < 14 {
+        return "last week".to_string();
+    }
+    let civil = |secs: i64| {
+        let offset = timezone.offset_seconds_at(secs);
+        jiff::Timestamp::from_second(secs.saturating_add(offset))
+            .map(|ts| jiff::tz::Offset::UTC.to_datetime(ts).date())
+            .ok()
+    };
+    let (Some(date), Some(today)) = (civil(unix_secs), civil(now_secs)) else {
+        return format_relative_time(unix_secs, now);
+    };
+    let month = MONTHS[usize::try_from(date.month() - 1).unwrap_or(0)];
+    if date.year() == today.year() {
+        format!("{month} {}", date.day())
+    } else {
+        format!("{month} {}, {}", date.day(), date.year())
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     use std::collections::HashSet;
     use std::time::{Duration, UNIX_EPOCH};
+
+    #[test]
+    fn age_or_date_is_relative_for_a_week_then_last_week_then_a_date() {
+        // 2026-11-28 12:00 UTC.
+        let now = UNIX_EPOCH + Duration::from_secs(1_795_867_200);
+        let ago = |days: u64| 1_795_867_200 - (days * 86_400) as i64;
+        let age = |secs| format_age_or_date(secs, now, Timezone::Utc);
+        assert_eq!(age(ago(0) + 5), "just now");
+        assert_eq!(age(ago(5)), "5 days ago");
+        assert_eq!(age(ago(6)), "6 days ago");
+        assert_eq!(age(ago(7)), "last week");
+        assert_eq!(age(ago(13)), "last week");
+        assert_eq!(age(ago(14)), "Nov 14");
+        // 2026-10-04 and 2025-12-21, both at noon UTC.
+        assert_eq!(age(1_791_115_200), "Oct 4");
+        assert_eq!(age(1_766_318_400), "Dec 21, 2025");
+    }
+
+    #[test]
+    fn age_or_date_reads_the_day_in_the_chosen_timezone() {
+        let now = UNIX_EPOCH + Duration::from_secs(1_795_867_200);
+        // 2026-10-04 23:30 UTC is already Oct 5 two hours east.
+        let late = 1_791_156_600;
+        assert_eq!(format_age_or_date(late, now, Timezone::Utc), "Oct 4");
+        assert_eq!(
+            format_age_or_date(late, now, Timezone::Fixed(7_200)),
+            "Oct 5"
+        );
+    }
 
     #[test]
     fn date_time_format_keys_round_trip_and_labels_are_unique() {

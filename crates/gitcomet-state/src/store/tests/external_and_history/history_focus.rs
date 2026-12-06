@@ -19,6 +19,8 @@ fn branch_named(name: &str) -> gitcomet_core::domain::Branch {
         target: CommitId("a".repeat(40).into()),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }
 }
 
@@ -334,7 +336,10 @@ fn other_ref_lists_loading_never_clear_a_focus() {
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::RemotesLoaded {
             repo_id: RepoId(1),
-            result: Ok(Vec::new()),
+            result: Ok(crate::msg::LoadedRemotes {
+                remotes: Vec::new(),
+                ssh_config: Default::default(),
+            }),
         }),
     );
     assert_eq!(state.repos[0].history_state.history_focus, focus);
@@ -375,7 +380,10 @@ fn a_successful_empty_list_clears_the_focus_it_governs() {
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::RemotesLoaded {
             repo_id: RepoId(1),
-            result: Ok(Vec::new()),
+            result: Ok(crate::msg::LoadedRemotes {
+                remotes: Vec::new(),
+                ssh_config: Default::default(),
+            }),
         }),
     );
     assert_eq!(
@@ -407,6 +415,7 @@ fn tag_named(name: &str) -> gitcomet_core::domain::Tag {
     gitcomet_core::domain::Tag {
         name: name.to_string(),
         target: CommitId("a".repeat(40).into()),
+        created: None,
     }
 }
 

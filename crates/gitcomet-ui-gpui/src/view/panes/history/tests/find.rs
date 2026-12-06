@@ -19,7 +19,7 @@ fn authored(id: &str, summary: &str, author: &str) -> Commit {
 /// Top to bottom as the list shows them. "fix" matches rows 0, 2 and 4 (in
 /// three different cases); "bob" matches rows 1 and 5 by author only; the
 /// SHA prefix "dddd3" matches row 3 and no summary or author.
-fn find_fixture_commits() -> Vec<Commit> {
+pub(super) fn find_fixture_commits() -> Vec<Commit> {
     vec![
         authored("aaaa0000", "Fix login bug", "Alice"),
         authored("bbbb1111", "Add feature", "Bob"),
@@ -30,7 +30,7 @@ fn find_fixture_commits() -> Vec<Commit> {
     ]
 }
 
-fn find_fixture_repo(commits: Vec<Commit>) -> RepoState {
+pub(super) fn find_fixture_repo(commits: Vec<Commit>) -> RepoState {
     let page = Arc::new(log_page(commits, None));
     let workdir = PathBuf::from(format!(
         "/tmp/history-find-{}-{}",
@@ -66,7 +66,7 @@ fn find_fixture_repo(commits: Vec<Commit>) -> RepoState {
 /// store, and the reducer mutates exactly this state), installs the app and
 /// text-input key bindings in production order, and focuses the history list
 /// when it is showing.
-fn mount_find_fixture(
+pub(super) fn mount_find_fixture(
     cx: &mut gpui::TestAppContext,
     repo: RepoState,
 ) -> (
@@ -124,7 +124,10 @@ fn mount_find_fixture(
     (view, store_for_assert, cx)
 }
 
-fn history_view(view: &gpui::Entity<GitCometView>, app: &gpui::App) -> gpui::Entity<HistoryView> {
+pub(super) fn history_view(
+    view: &gpui::Entity<GitCometView>,
+    app: &gpui::App,
+) -> gpui::Entity<HistoryView> {
     view.read(app).main_pane.read(app).history_view.clone()
 }
 
@@ -459,6 +462,37 @@ fn secondary_f_over_history_opens_the_find_bar_and_focuses_its_input(
     );
     assert_eq!(find_matches(cx, &view), Vec::<usize>::new());
     assert_eq!(find_label(cx, &view), "No matches");
+}
+
+/// The MESSAGE header's search icon opens the find bar with its input
+/// focused, closes it as the ✕ does, with focus back on the list, and opens
+/// it again on the earlier query.
+#[gpui::test]
+fn the_message_header_search_icon_opens_and_closes_the_find_bar(cx: &mut gpui::TestAppContext) {
+    let (view, _store, cx) = mount_find_fixture(cx, find_fixture_repo(find_fixture_commits()));
+    let open_with_icon = |cx: &mut gpui::VisualTestContext| {
+        click(cx, "history_find_toggle");
+        // Deliver the mount animation's frames before typing into its input.
+        cx.executor().advance_clock(Duration::from_millis(150));
+        draw_and_park(cx);
+    };
+    assert!(!find_is_open(cx, &view));
+
+    open_with_icon(cx);
+    assert!(find_is_open(cx, &view));
+    assert!(cx.debug_bounds("history_find").is_some());
+    assert!(find_input_is_focused(cx, &view));
+    type_query(cx, "bob");
+
+    click(cx, "history_find_toggle");
+    assert!(!find_is_open(cx, &view));
+    assert!(cx.debug_bounds("history_find").is_none());
+    assert!(history_panel_is_focused(cx, &view));
+
+    open_with_icon(cx);
+    assert!(find_is_open(cx, &view));
+    assert!(find_input_is_focused(cx, &view));
+    assert_eq!(find_text(cx, &view), "bob");
 }
 
 #[gpui::test]
@@ -1503,6 +1537,7 @@ impl GitRepository for IndexedFindRepo {
     fn pull(
         &self,
         _mode: gitcomet_core::services::PullMode,
+        _scope: gitcomet_core::services::PullFetchScope,
     ) -> Result<gitcomet_core::services::CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "not needed by the history find tests",
@@ -2949,7 +2984,7 @@ fn history_find_toggle_deselect_uses_the_remaining_focus(cx: &mut gpui::TestAppC
     cx.update(|_window, app| {
         history_view(&view, app).update(app, |history, _cx| {
             assert_eq!(
-                history.history_navigation_selection(history.active_repo().unwrap(), true),
+                history.history_navigation_selection(history.active_repo().unwrap()),
                 Some(HistoryPrimarySelection::Commit(CommitId("bbbb1111".into())))
             );
         });
@@ -3120,7 +3155,7 @@ fn indexed_history_find_range_then_toggle_predicts_the_store_focus(cx: &mut gpui
                 None,
             );
             assert_eq!(
-                history.history_navigation_selection(history.active_repo().unwrap(), true),
+                history.history_navigation_selection(history.active_repo().unwrap()),
                 Some(HistoryPrimarySelection::Commit(CommitId(
                     indexed_find_id(4).into()
                 )))

@@ -134,10 +134,13 @@ fn unsupported_repo_result<T>() -> Result<T> {
     )))
 }
 
+type MergeRefCalls = Arc<Mutex<Vec<(String, MergeFastForward)>>>;
+
 struct UnsupportedRepo {
     spec: RepoSpec,
     delete_branch_calls: Option<Arc<Mutex<Vec<String>>>>,
     cancel_delete_branch: Option<String>,
+    merge_ref_calls: Option<MergeRefCalls>,
 }
 
 impl GitRepository for UnsupportedRepo {
@@ -220,6 +223,19 @@ impl GitRepository for UnsupportedRepo {
     fn create_branch(&self, _name: &str, _target: &CommitId) -> Result<()> {
         unsupported_repo_result()
     }
+    fn merge_ref_with_output(
+        &self,
+        reference: &str,
+        fast_forward: MergeFastForward,
+    ) -> Result<CommandOutput> {
+        if let Some(calls) = self.merge_ref_calls.as_ref() {
+            calls
+                .lock()
+                .expect("merge ref recording mutex")
+                .push((reference.to_string(), fast_forward));
+        }
+        unsupported_repo_result()
+    }
     fn delete_branch(&self, name: &str) -> Result<()> {
         if let Some(calls) = self.delete_branch_calls.as_ref() {
             calls
@@ -274,7 +290,11 @@ impl GitRepository for UnsupportedRepo {
         let result: Result<()> = { unsupported_repo_result() };
         result.map(|()| gitcomet_core::services::CommandOutput::empty_success("git fetch --all"))
     }
-    fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+    fn pull(
+        &self,
+        _mode: PullMode,
+        _scope: gitcomet_core::services::PullFetchScope,
+    ) -> Result<gitcomet_core::services::CommandOutput> {
         let result: Result<()> = { unsupported_repo_result() };
         result.map(|()| gitcomet_core::services::CommandOutput::empty_success("git pull"))
     }
@@ -508,7 +528,11 @@ impl GitRepository for MetadataSchedulingRepo {
         let result: Result<()> = { unsupported_repo_result() };
         result.map(|()| gitcomet_core::services::CommandOutput::empty_success("git fetch --all"))
     }
-    fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+    fn pull(
+        &self,
+        _mode: PullMode,
+        _scope: gitcomet_core::services::PullFetchScope,
+    ) -> Result<gitcomet_core::services::CommandOutput> {
         let result: Result<()> = { unsupported_repo_result() };
         result.map(|()| gitcomet_core::services::CommandOutput::empty_success("git pull"))
     }
@@ -710,7 +734,11 @@ impl GitRepository for SelectedDiffSchedulingRepo {
         let result: Result<()> = { unsupported_repo_result() };
         result.map(|()| gitcomet_core::services::CommandOutput::empty_success("git fetch --all"))
     }
-    fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+    fn pull(
+        &self,
+        _mode: PullMode,
+        _scope: gitcomet_core::services::PullFetchScope,
+    ) -> Result<gitcomet_core::services::CommandOutput> {
         let result: Result<()> = { unsupported_repo_result() };
         result.map(|()| gitcomet_core::services::CommandOutput::empty_success("git pull"))
     }
@@ -929,7 +957,11 @@ impl GitRepository for RecordingLogRepo {
         let result: Result<()> = { unsupported_repo_result() };
         result.map(|()| gitcomet_core::services::CommandOutput::empty_success("git fetch --all"))
     }
-    fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+    fn pull(
+        &self,
+        _mode: PullMode,
+        _scope: gitcomet_core::services::PullFetchScope,
+    ) -> Result<gitcomet_core::services::CommandOutput> {
         let result: Result<()> = { unsupported_repo_result() };
         result.map(|()| gitcomet_core::services::CommandOutput::empty_success("git pull"))
     }
@@ -1198,7 +1230,11 @@ impl GitRepository for RecordingCheckoutRepo {
     fn fetch_all(&self, _prune: bool) -> Result<gitcomet_core::services::CommandOutput> {
         self.remote_call("fetch")
     }
-    fn pull(&self, _mode: PullMode) -> Result<gitcomet_core::services::CommandOutput> {
+    fn pull(
+        &self,
+        _mode: PullMode,
+        _scope: gitcomet_core::services::PullFetchScope,
+    ) -> Result<gitcomet_core::services::CommandOutput> {
         self.remote_call("pull")
     }
     fn push_with_output(&self) -> Result<CommandOutput> {

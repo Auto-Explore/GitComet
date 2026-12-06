@@ -705,7 +705,10 @@ fn wrap_text_to_width(
 ) -> Vec<String> {
     let mut lines = Vec::new();
     let mut current = String::new();
-    for word in text.split_whitespace() {
+    for word in text
+        .split(crate::label_markup::is_collapsible_space)
+        .filter(|word| !word.is_empty())
+    {
         let candidate = if current.is_empty() {
             word.to_string()
         } else {

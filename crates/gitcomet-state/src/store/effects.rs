@@ -1056,6 +1056,13 @@ pub(super) fn schedule_effect(
         Effect::DropStash { repo_id, index } => {
             repo_actions::schedule_drop_stash(executor, repos, msg_tx, repo_id, index);
         }
+        Effect::StashBranch {
+            repo_id,
+            name,
+            index,
+        } => {
+            repo_actions::schedule_stash_branch(executor, repos, msg_tx, repo_id, name, index);
+        }
     }
 }
 

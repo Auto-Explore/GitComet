@@ -497,6 +497,8 @@ mod tests {
                 branch: branch.to_string(),
             }),
             divergence: None,
+            publication: Default::default(),
+            committed_at: None,
         }
     }
 
@@ -590,6 +592,8 @@ mod tests {
             head: None,
             branch: Some("main".to_string()),
             detached: false,
+            last_activity: None,
+            missing: false,
         }]));
         repo
     }
@@ -719,6 +723,8 @@ mod tests {
             head: None,
             branch: Some("free".to_string()),
             detached: false,
+            last_activity: None,
+            missing: false,
         }]));
         assert_eq!(
             worktree_add_request(
@@ -763,6 +769,8 @@ mod tests {
             head: None,
             branch: None,
             detached: true,
+            last_activity: None,
+            missing: false,
         }]));
         assert_eq!(
             worktree_add_request(

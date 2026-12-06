@@ -979,8 +979,16 @@ pub(super) fn panel(
             }
         }));
 
-    let close_tooltip: SharedString =
-        "Close and automatically reopen when new hook activity starts".into();
+    let close_tooltip: SharedString = match this.git_activity_auto_open {
+        gitcomet_state::model::GitActivityAutoOpen::OnStart => {
+            "Close and automatically reopen when new hook activity starts"
+        }
+        gitcomet_state::model::GitActivityAutoOpen::OnFailure => {
+            "Close and automatically reopen when an operation fails"
+        }
+        gitcomet_state::model::GitActivityAutoOpen::Never => "Close",
+    }
+    .into();
     let close_tooltip_for_move = close_tooltip.clone();
     let close_tooltip_host_for_move = this.tooltip_host.clone();
     let close_tooltip_host_for_hover = this.tooltip_host.clone();

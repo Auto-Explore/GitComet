@@ -1,4 +1,5 @@
 use super::{FaultingModule, NativeFault};
+use gitcomet_core::startup_exit::NativeFaultCode;
 use gitcomet_win32_window_utils::application_error::{self, CrashEvent};
 use serde::{Deserialize, Serialize};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -74,18 +75,18 @@ fn match_event(
     {
         return None;
     }
-    let description = match event.exception_code {
-        0xC000_0005 => "Access violation (0xC0000005)",
-        0xC000_0006 => "In-page error (0xC0000006)",
-        0xC000_001D => "Illegal instruction (0xC000001D)",
-        0xC000_0094 => "Integer divide by zero (0xC0000094)",
-        0xC000_00FD => "Stack overflow (0xC00000FD)",
-        0xC000_0374 => "Heap corruption (0xC0000374)",
-        0xC000_0409 => "Native fast-fail (0xC0000409)",
+    let code = match event.exception_code {
+        0xC000_0005 => NativeFaultCode::AccessViolation,
+        0xC000_0006 => NativeFaultCode::InPageError,
+        0xC000_001D => NativeFaultCode::IllegalInstruction,
+        0xC000_0094 => NativeFaultCode::IntegerDivideByZero,
+        0xC000_00FD => NativeFaultCode::StackOverflow,
+        0xC000_0374 => NativeFaultCode::HeapCorruption,
+        0xC000_0409 => NativeFaultCode::FastFail,
         _ => return None,
     };
     Some(NativeFault {
-        description: description.to_owned(),
+        code,
         timestamp_unix_ms,
         time_is_event: true,
         faulting_module: event.module_name.clone().map(|name| FaultingModule {

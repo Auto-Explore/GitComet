@@ -9,15 +9,18 @@ mod branch;
 mod empty_card;
 mod headers;
 mod items;
+mod stash;
+mod submodule;
 
 const STASH_ICON_PATH: &str = crate::view::icons::STASH_ICON_PATH;
 
-const BRANCH_TREE_BASE_PAD_PX: f32 = 8.0;
+const BRANCH_TREE_BASE_PAD_PX: f32 = 4.0;
 const BRANCH_TREE_HEADER_PAD_PX: f32 = 4.0;
-const BRANCH_TREE_DEPTH_STEP_PX: f32 = 14.0;
-const BRANCH_TREE_TOGGLE_SLOT_PX: f32 = 14.0;
+const BRANCH_TREE_DEPTH_STEP_PX: f32 = 12.0;
+const BRANCH_TREE_TOGGLE_SLOT_PX: f32 = 12.0;
 const BRANCH_TREE_ICON_SLOT_PX: f32 = 16.0;
-const BRANCH_TREE_GAP_PX: f32 = 6.0;
+const BRANCH_TREE_ICON_PX: f32 = 14.0;
+const BRANCH_TREE_GAP_PX: f32 = 4.0;
 /// Extra indent every row takes while the history is focused, making room for
 /// the eye column on the left. Reserved on every row, not just branch rows, so
 /// the sections keep lining up with each other.
@@ -30,6 +33,9 @@ const BRANCH_BADGE_GAP_PX: f32 = 3.0;
 /// narrow enough that the pill always fits the pane — which is what
 /// keeps every row's badge on one right edge.
 const BRANCH_WORKTREE_BADGE_MAX_W_PX: f32 = 140.0;
+/// The least a branch row keeps for its name beside its badges: about five
+/// characters, enough to tell sibling branches apart.
+const BRANCH_LABEL_MIN_W_PX: f32 = 44.0;
 /// Gap between a row's trailing badge and the row's right edge, shared
 /// by every row (headers included) so the badges land on one edge.
 /// The expanded sidebar adds its content inset here so full-width
@@ -38,12 +44,12 @@ const BRANCH_ROW_TRAILING_PAD_PX: f32 = 4.0;
 
 /// What every row of one `render_sidebar_rows` call shares, built once per
 /// call. Its methods are the shared row pieces (icons, slots, indents).
-struct SidebarRowContext {
+pub(in crate::view) struct SidebarRowContext {
     repo_id: RepoId,
     /// The list's surface, before a row's pinned override.
     surface: SidebarRowSurface,
-    theme: AppTheme,
-    ui_scale_percent: u32,
+    pub(in crate::view) theme: AppTheme,
+    pub(in crate::view) ui_scale_percent: u32,
     scale: ui_scale::UiScale,
     is_collapsed_popover: bool,
     header_activation: controls::ControlActivation,
@@ -53,16 +59,67 @@ struct SidebarRowContext {
     worktree_badges: crate::view::sidebar_presentation::WorktreeBadgeIndex,
     repo_workdir: Option<std::path::PathBuf>,
     worktree_badge_palette: WorktreeBadgePalette,
+    lane_colors: Arc<crate::view::lane_colors::BranchLaneColors>,
+    /// The lane the log highlights; other lanes' badges fade beside it.
+    selected_lane: crate::view::lane_colors::LaneFocus,
     icon_primary: gpui::Rgba,
     icon_current: gpui::Rgba,
     icon_muted: gpui::Rgba,
     selected_branch_commit_id: Option<CommitId>,
     selected_commit: Option<CommitId>,
+    /// The worktree whose changes row the history has selected, and the branch
+    /// it has checked out; both of their rows read as selected.
+    selected_worktree: Option<std::path::PathBuf>,
+    selected_worktree_branch: Option<String>,
     history_focus: gitcomet_core::domain::HistoryFocusSet,
     /// Whether rows carry the eye column: while the history is focused, and
     /// never in the collapsed rail's popover, which has no room for it.
     focus_eyes: bool,
     content_inset: f32,
+    /// One clock read per frame, for the rows' relative times.
+    pub(in crate::view) now: std::time::SystemTime,
+    timezone: date_time::Timezone,
+    /// Extensions' changes to built-in rows, looked up for visible rows only.
+    overrides: Option<std::rc::Rc<gitcomet_extension_api::SidebarOverrides>>,
+    /// The row whose context menu is open, which draws as open.
+    active_menu: Option<SharedString>,
+}
+
+/// The worktree whose changes the history has selected: a linked worktree's
+/// changes row, or this tab's own uncommitted-changes row, which the history
+/// selects when no commit is and the tree has changes.
+fn selected_worktree_path(repo: &RepoState) -> Option<std::path::PathBuf> {
+    if let Some(path) = &repo.history_state.worktree_selection {
+        return Some(path.clone());
+    }
+    let has_changes = |entries: Option<&[gitcomet_core::domain::FileStatus]>| {
+        entries.is_some_and(|entries| !entries.is_empty())
+    };
+    (repo.history_state.selected_commit.is_none()
+        && !repo.is_bare()
+        && (has_changes(repo.worktree_status_entries())
+            || has_changes(repo.staged_status_entries())))
+    .then(|| repo.spec.workdir.clone())
+}
+
+/// `tooltip`, with an extension's text for the row as a muted last line.
+pub(super) fn with_extension_tooltip_line(
+    tooltip: gitcomet_ui_kit::tooltip::RichTooltip,
+    extension: Option<&SharedString>,
+) -> gitcomet_ui_kit::tooltip::RichTooltip {
+    match extension {
+        Some(text) => tooltip
+            .line()
+            .text(text.clone(), gitcomet_ui_kit::tooltip::TooltipTone::Muted),
+        None => tooltip,
+    }
+}
+
+/// Which branch a badge belongs to, as its sidebar row names it.
+#[derive(Clone, Copy)]
+enum LaneBranch<'a> {
+    Local(&'a str),
+    Remote(&'a str),
 }
 
 /// What a row's eye shows.
@@ -116,6 +173,12 @@ impl SidebarRowContext {
             worktree_badges: presentation.worktree_badges,
             repo_workdir: this.active_repo().map(|r| r.spec.workdir.clone()),
             worktree_badge_palette: worktree_badge_palette(theme),
+            lane_colors: this.branch_lane_colors(),
+            selected_lane: cx
+                .try_global::<crate::view::lane_colors::SelectedLaneColors>()
+                .map_or(crate::view::lane_colors::LaneFocus::Nothing, |selected| {
+                    selected.for_repo(repo_id)
+                }),
             icon_primary: theme.colors.foreground.secondary,
             icon_current: theme.colors.accent.foreground,
             icon_muted: with_alpha(
@@ -126,6 +189,13 @@ impl SidebarRowContext {
             selected_commit: this
                 .active_repo()
                 .and_then(|repo| repo.history_state.selected_commit.clone()),
+            selected_worktree: this.active_repo().and_then(selected_worktree_path),
+            selected_worktree_branch: this.active_repo().and_then(|repo| {
+                let path = selected_worktree_path(repo)?;
+                let worktrees = repo.worktrees.ready()?;
+                let worktree = worktrees.iter().find(|worktree| worktree.path == path)?;
+                worktree.branch.clone().filter(|_| !worktree.detached)
+            }),
             focus_eyes: !history_focus.is_empty() && !is_collapsed_popover,
             history_focus,
             content_inset: if is_collapsed_popover {
@@ -133,6 +203,10 @@ impl SidebarRowContext {
             } else {
                 components::ROW_HIGHLIGHT_INSET_PX
             },
+            now: std::time::SystemTime::now(),
+            timezone: this.timezone,
+            overrides: this.sidebar_overrides(),
+            active_menu: this.active_context_menu_invoker.clone(),
         }
     }
 
@@ -140,11 +214,11 @@ impl SidebarRowContext {
         self.scale.px(value)
     }
 
-    fn row_height(&self) -> Pixels {
+    pub(in crate::view) fn row_height(&self) -> Pixels {
         sidebar_list_row_height(self.theme, self.ui_scale_percent)
     }
 
-    fn trailing_pad(&self) -> Pixels {
+    pub(in crate::view) fn trailing_pad(&self) -> Pixels {
         self.px(self.content_inset + BRANCH_ROW_TRAILING_PAD_PX)
     }
 
@@ -160,9 +234,20 @@ impl SidebarRowContext {
             + depth as f32 * BRANCH_TREE_DEPTH_STEP_PX)
     }
 
+    /// Rows of flat sections (worktrees, stashes, tags, submodules, annex)
+    /// nest nothing, so their icon sits in their header's icon column.
+    pub(in crate::view) fn leaf_indent_px(&self) -> Pixels {
+        self.header_indent_px()
+    }
+
+    /// Where a flat row's label starts: past its icon.
+    pub(in crate::view) fn label_indent_px(&self) -> Pixels {
+        self.leaf_indent_px() + self.px(BRANCH_TREE_ICON_SLOT_PX + BRANCH_TREE_GAP_PX)
+    }
+
     /// Section headers sit close to the left edge; only the folder rows below
     /// them need the toggle slot's room.
-    fn header_indent_px(&self) -> Pixels {
+    pub(in crate::view) fn header_indent_px(&self) -> Pixels {
         self.px(self.content_inset + BRANCH_TREE_HEADER_PAD_PX)
     }
 
@@ -274,14 +359,300 @@ impl SidebarRowContext {
             })
     }
 
-    fn tree_icon_slot(&self, path: &'static str, color: gpui::Rgba, size_px: f32) -> gpui::Div {
+    fn icon_slot(&self, icon: impl IntoElement) -> gpui::Div {
         div()
             .w(self.px(BRANCH_TREE_ICON_SLOT_PX))
             .flex_none()
             .flex()
             .items_center()
             .justify_center()
-            .child(self.svg_icon(path, color, size_px))
+            .child(icon)
+    }
+
+    fn tree_icon_slot(&self, path: &'static str, color: gpui::Rgba, size_px: f32) -> gpui::Div {
+        self.icon_slot(self.svg_icon(path, color, size_px))
+    }
+
+    pub(in crate::view) fn gap(&self) -> Pixels {
+        self.px(BRANCH_TREE_GAP_PX)
+    }
+
+    /// A header's chevron in the icon's slot, so the title lines up with the
+    /// built-in headers' titles.
+    pub(in crate::view) fn header_chevron_slot(&self, collapsed: bool) -> gpui::Div {
+        self.icon_slot(self.svg_collapse(collapsed))
+    }
+
+    /// The icon slot for an icon path an extension names at runtime.
+    pub(in crate::view) fn named_icon_slot(&self, path: SharedString) -> gpui::Div {
+        self.tinted_icon_slot(path, self.icon_primary)
+    }
+
+    /// The invoker of the context menu open now, if any.
+    pub(in crate::view) fn active_menu(&self) -> Option<&SharedString> {
+        self.active_menu.as_ref()
+    }
+
+    /// An extension's change to a built-in row other than a branch.
+    pub(in crate::view) fn row_change(
+        &self,
+        row: &BranchSidebarRow,
+    ) -> Option<&gitcomet_extension_api::SidebarRowOverride> {
+        let key = crate::view::sidebar_presentation::builtin_row_key(row)?;
+        self.overrides.as_deref()?.rows.get(&key)
+    }
+
+    pub(in crate::view) fn branch_change(
+        &self,
+        target: &BranchMenuTarget,
+    ) -> Option<&gitcomet_extension_api::BranchRowOverride> {
+        let key = crate::view::sidebar_presentation::branch_row_key(target);
+        self.overrides.as_deref()?.branches.get(&key)
+    }
+
+    pub(in crate::view) fn branch_patch(
+        &self,
+        target: &BranchMenuTarget,
+    ) -> Option<&gitcomet_extension_api::BranchRowPatch> {
+        match self.branch_change(target)? {
+            gitcomet_extension_api::BranchRowOverride::Decorate(patch) => Some(patch),
+            _ => None,
+        }
+    }
+
+    /// A one-line item row's height: a line, plus one when an extension adds
+    /// a detail line under it.
+    pub(in crate::view) fn item_height(
+        &self,
+        patch: Option<&gitcomet_extension_api::SidebarRowPatch>,
+    ) -> Pixels {
+        if patch.is_some_and(|patch| patch.detail.is_some()) {
+            self.row_height() + sidebar_detail_line_height(self.ui_scale_percent)
+        } else {
+            self.row_height()
+        }
+    }
+
+    /// An extension's spans after a row's own content, at the size of the
+    /// row's other trailing text; `None` when there are none.
+    pub(in crate::view) fn trailing_spans(
+        &self,
+        spans: &[gitcomet_extension_api::SidebarSpan],
+        selector: String,
+    ) -> Option<gpui::Div> {
+        (!spans.is_empty()).then(|| {
+            let elements = self.spans(spans, &selector);
+            div()
+                .debug_selector(move || selector.clone())
+                .flex_none()
+                .flex()
+                .items_center()
+                .gap(self.gap())
+                .text_size(self.theme.ui_text(12.0))
+                .children(elements)
+        })
+    }
+
+    /// A line of secondary detail spans, sized to the row's detail line.
+    pub(in crate::view) fn detail_line(
+        &self,
+        spans: &[gitcomet_extension_api::SidebarSpan],
+        selector: String,
+    ) -> gpui::Div {
+        let height = sidebar_detail_line_height(self.ui_scale_percent);
+        let elements = self.spans(spans, &selector);
+        div()
+            .debug_selector(move || selector.clone())
+            .h(height)
+            .line_height(height)
+            .text_size(self.theme.ui_text(12.0))
+            .text_color(self.theme.colors.foreground.secondary)
+            .flex()
+            .items_center()
+            .gap(self.gap())
+            .min_w(px(0.0))
+            .overflow_hidden()
+            .children(elements)
+    }
+
+    /// Adds an extension's decoration to a one-line item row: its spans end
+    /// the row's line, and its detail line wraps under the label as a second
+    /// line, so the row's hover and clicks cover both.
+    pub(in crate::view) fn decorate_item_row(
+        &self,
+        row: gpui::Stateful<gpui::Div>,
+        patch: Option<&gitcomet_extension_api::SidebarRowPatch>,
+        selector: String,
+    ) -> gpui::Stateful<gpui::Div> {
+        let Some(patch) = patch else {
+            return row;
+        };
+        let row = row.children(self.trailing_spans(&patch.trailing, format!("{selector}_spans")));
+        match &patch.detail {
+            Some(detail) => row.flex_wrap().content_center().gap_y(px(0.0)).child(
+                self.detail_line(&detail.spans, selector)
+                    .w_full()
+                    .pl(self.px(BRANCH_TREE_ICON_SLOT_PX + BRANCH_TREE_GAP_PX)),
+            ),
+            None => row,
+        }
+    }
+
+    /// A row's tooltip with an extension's line after its own, so either
+    /// alone or both read as one tooltip on every row kind.
+    pub(in crate::view) fn with_extension_tooltip(
+        &self,
+        own: Option<SharedString>,
+        extension: Option<&SharedString>,
+    ) -> Option<SharedString> {
+        match (own, extension) {
+            (Some(own), Some(extension)) => Some(format!("{own}\n{extension}").into()),
+            (own, extension) => own.or_else(|| extension.cloned()),
+        }
+    }
+
+    /// The decoration an extension adds to the built-in row with `key`.
+    pub(in crate::view) fn patch_for(
+        &self,
+        key: gitcomet_extension_api::BuiltinRowKey,
+    ) -> Option<&gitcomet_extension_api::SidebarRowPatch> {
+        match self.overrides.as_deref()?.rows.get(&key)? {
+            gitcomet_extension_api::SidebarRowOverride::Decorate(patch) => Some(patch),
+            _ => None,
+        }
+    }
+
+    /// Spans laid out left to right; text truncates before icons, marks and
+    /// times do.
+    /// `id` names the line; a button span's element id and selector derive
+    /// from it.
+    pub(in crate::view) fn spans(
+        &self,
+        spans: &[gitcomet_extension_api::SidebarSpan],
+        id: &str,
+    ) -> Vec<AnyElement> {
+        let ctx = self;
+        let theme = ctx.theme;
+        spans
+            .iter()
+            .enumerate()
+            .map(|(ix, span)| match span {
+                gitcomet_extension_api::SidebarSpan::Text { text, tone } => div()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .whitespace_nowrap()
+                    .text_ellipsis()
+                    .text_color(tone_color(theme, *tone))
+                    .child(text.clone())
+                    .into_any_element(),
+                gitcomet_extension_api::SidebarSpan::Icon { path, tone } => ctx
+                    .tinted_icon_slot(path.clone(), tone_color(theme, *tone))
+                    .into_any_element(),
+                gitcomet_extension_api::SidebarSpan::Mark(mark) => div()
+                    .flex_none()
+                    .child(crate::view::hosted::row_mark(
+                        mark,
+                        ui_scale::UiScale::from_percent(ctx.ui_scale_percent)
+                            .with_appearance(theme.metrics),
+                    ))
+                    .into_any_element(),
+                gitcomet_extension_api::SidebarSpan::Time(at) => {
+                    let secs = at
+                        .duration_since(std::time::UNIX_EPOCH)
+                        .map_or(0, |since| since.as_secs() as i64);
+                    div()
+                        .flex_none()
+                        .whitespace_nowrap()
+                        .child(date_time::format_relative_time(secs, ctx.now))
+                        .into_any_element()
+                }
+                gitcomet_extension_api::SidebarSpan::Button {
+                    icon,
+                    tooltip,
+                    action,
+                } => {
+                    let action = action.clone();
+                    let selector = format!("{id}_button_{ix}");
+                    div()
+                        .id(SharedString::from(selector.clone()))
+                        .debug_selector(move || selector.clone())
+                        .flex_none()
+                        .size(ctx.px(BRANCH_TREE_ICON_SLOT_PX + BRANCH_TREE_GAP_PX))
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .rounded(px(theme.radii.control))
+                        .control_interaction(
+                            controls::InteractionStyle::new(theme),
+                            controls::InteractionState::default(),
+                        )
+                        .gitcomet_tooltip(theme, tooltip.clone())
+                        .child(
+                            gpui::svg()
+                                .path(icon.clone())
+                                .size(ctx.px(12.0))
+                                .text_color(theme.colors.foreground.secondary),
+                        )
+                        // Its own click, never the row's.
+                        .on_activate(
+                            false,
+                            controls::ControlActivation::Action,
+                            move |_, _, cx| {
+                                cx.stop_propagation();
+                                action.invoke(cx);
+                            },
+                        )
+                        .into_any_element()
+                }
+                _ => div().into_any_element(),
+            })
+            .collect()
+    }
+
+    /// An extension icon's colour; the default keeps the sidebar's icon colour.
+    pub(in crate::view) fn icon_tone_color(
+        &self,
+        tone: gitcomet_extension_api::SidebarTone,
+    ) -> gpui::Rgba {
+        match tone {
+            gitcomet_extension_api::SidebarTone::Primary => self.icon_primary,
+            tone => tone_color(self.theme, tone),
+        }
+    }
+
+    pub(in crate::view) fn tinted_icon_slot(
+        &self,
+        path: SharedString,
+        color: gpui::Rgba,
+    ) -> gpui::Div {
+        // `svg()` is a mask in the text colour; without one it paints nothing.
+        self.icon_slot(
+            gpui::svg()
+                .path(path)
+                .size(self.px(BRANCH_TREE_ICON_PX))
+                .text_color(color),
+        )
+    }
+
+    fn row_slot(
+        &self,
+        surface: SidebarRowSurface,
+        ix: usize,
+        row: &BranchSidebarRow,
+        stuck: bool,
+    ) -> SidebarRowSlot {
+        let surface = if ix < self.pin_count && surface != SidebarRowSurface::Rail {
+            SidebarRowSurface::Pins
+        } else {
+            surface
+        };
+        let row_surface = sidebar_row_background(self.theme, surface, row, stuck);
+        SidebarRowSlot {
+            ix,
+            stuck,
+            row_style: components::InteractiveRowStyle::new(self.theme, row_surface).flat(),
+            row_surface,
+        }
     }
 
     fn branch_tree_color(&self, section: BranchSection) -> gpui::Rgba {
@@ -341,6 +712,135 @@ impl SidebarRowContext {
         )
     }
 
+    /// A branch badge's colours: the lane colour the branch owns in the log,
+    /// faded beside another highlighted lane as the log's lanes are. A
+    /// `highlighted` badge, on the selected row, keeps its full colour.
+    fn lane_badge_colors(
+        &self,
+        branch: LaneBranch<'_>,
+        highlighted: bool,
+        neutral: WorktreeBadgeColors,
+    ) -> WorktreeBadgeColors {
+        use crate::view::lane_colors::{LaneTone, lane_rgba};
+        let color = match branch {
+            LaneBranch::Local(name) => self.lane_colors.local(name),
+            // A remote row is named `remote/branch`.
+            LaneBranch::Remote(name) => name
+                .split_once('/')
+                .and_then(|(_, branch)| self.lane_colors.remote(branch)),
+        };
+        let lane = color.map(|color| {
+            let tone = if highlighted {
+                LaneTone::Full
+            } else {
+                LaneTone::beside(color, self.selected_lane)
+            };
+            (lane_rgba(self.theme, color, tone), tone)
+        });
+        lane_badge_colors(self.theme, neutral, lane)
+    }
+
+    fn badge_chip(&self, colors: WorktreeBadgeColors) -> gpui::Div {
+        let theme = self.theme;
+        div()
+            .flex()
+            .items_center()
+            .gap(self.px(3.0))
+            .px(self.px(6.0))
+            .h(worktree_badge_height(
+                ui_scale::UiScale::from_percent(self.ui_scale_percent)
+                    .with_appearance(theme.metrics),
+            ))
+            .rounded(px(theme.radii.control))
+            .text_size(theme.ui_text(11.0))
+            .text_color(colors.text)
+            .bg(colors.bg)
+            .border_1()
+            .border_color(colors.border)
+    }
+
+    /// A branch's push and pull marks: ↓ and ↑ against a tracked upstream in
+    /// colour, a grey ↑ for commits on no remote when there is no upstream to
+    /// compare with, in its place a disconnected cloud when there are none,
+    /// and a crossed-out cloud once the upstream is deleted.
+    /// `id` names the row kind and index for selectors.
+    fn sync_marks(
+        &self,
+        id: &str,
+        ix: usize,
+        ahead: Option<NonZeroU32>,
+        behind: Option<NonZeroU32>,
+        upstream: crate::view::branch_sidebar::SidebarUpstream,
+    ) -> smallvec::SmallVec<[AnyElement; 3]> {
+        use crate::view::branch_sidebar::SidebarUpstream;
+        let theme = self.theme;
+        let mut marks = smallvec::SmallVec::new();
+        if let Some(behind) = behind {
+            marks.push(
+                self.divergence_badge(
+                    "icons/arrow_down.svg",
+                    theme.colors.status.warning.foreground,
+                    behind,
+                    Some(format!("{id}_pull_badge_{ix}")),
+                )
+                .flex_none()
+                .into_any_element(),
+            );
+        }
+        if let Some(ahead) = ahead {
+            let color = match upstream {
+                SidebarUpstream::Tracked => theme.colors.status.success.foreground,
+                SidebarUpstream::Untracked | SidebarUpstream::Unlinked | SidebarUpstream::Gone => {
+                    theme.colors.foreground.secondary
+                }
+            };
+            marks.push(
+                self.divergence_badge(
+                    "icons/arrow_up.svg",
+                    color,
+                    ahead,
+                    Some(format!("{id}_push_badge_{ix}")),
+                )
+                .flex_none()
+                .into_any_element(),
+            );
+        }
+        if upstream == SidebarUpstream::Unlinked {
+            let debug_selector = format!("{id}_unlinked_{ix}");
+            marks.push(
+                div()
+                    .id(SharedString::from(debug_selector.clone()))
+                    .debug_selector(move || debug_selector.clone())
+                    .flex_none()
+                    .child(self.svg_icon(
+                        gitcomet_ui_kit::icons::NO_UPSTREAM_ICON_PATH,
+                        theme.colors.foreground.secondary,
+                        11.0,
+                    ))
+                    .gitcomet_tooltip(theme, "No upstream; every commit is on a remote".into())
+                    .into_any_element(),
+            );
+        }
+        if upstream == SidebarUpstream::Gone {
+            let debug_selector = format!("{id}_upstream_gone_{ix}");
+            marks.push(
+                div()
+                    .id(SharedString::from(debug_selector.clone()))
+                    .debug_selector(move || debug_selector.clone())
+                    .flex_none()
+                    .child(self.svg_icon(
+                        "icons/cloud_off.svg",
+                        with_alpha(theme.colors.foreground.secondary, 0.7),
+                        11.0,
+                    ))
+                    .gitcomet_tooltip(theme, "Its remote branch was deleted".into())
+                    .into_any_element(),
+            );
+        }
+        marks
+    }
+
+    /// Push and pull counts are plain coloured text, no chip.
     fn divergence_badge(
         &self,
         icon_path: &'static str,
@@ -348,12 +848,11 @@ impl SidebarRowContext {
         count: NonZeroU32,
         debug_selector: Option<String>,
     ) -> gpui::Div {
-        let theme = self.theme;
         let mut badge = div()
             .flex()
             .items_center()
             .gap_1()
-            .text_size(theme.ui_text(12.0))
+            .text_size(self.theme.ui_text(12.0))
             .font_weight(FontWeight::MEDIUM)
             .text_color(color)
             .child(self.svg_icon(icon_path, color, 11.0))
@@ -364,24 +863,23 @@ impl SidebarRowContext {
         badge
     }
 
-    fn upstream_badge(&self, debug_selector: Option<String>) -> gpui::Div {
-        let theme = self.theme;
+    fn upstream_badge(
+        &self,
+        name: &str,
+        highlighted: bool,
+        debug_selector: Option<String>,
+    ) -> gpui::Div {
         // The active upstream is a ref relationship, but it
         // uses the same compact control-shaped chip as the
         // worktree badge so the sidebar's status badges read as
         // one family.
-        let colors = upstream_badge_colors(self.worktree_badge_palette);
-        let mut badge = div()
-            .flex()
-            .items_center()
-            .gap(self.px(3.0))
-            .px(self.px(6.0))
-            .rounded(px(theme.radii.control))
-            .text_size(theme.ui_text(11.0))
-            .text_color(colors.text)
-            .bg(colors.bg)
-            .border_1()
-            .border_color(colors.border)
+        let colors = self.lane_badge_colors(
+            LaneBranch::Remote(name),
+            highlighted,
+            upstream_badge_colors(self.worktree_badge_palette),
+        );
+        let mut badge = self
+            .badge_chip(colors)
             .child(self.svg_icon("icons/cloud.svg", colors.icon, 9.0))
             .child("Upstream");
         if let Some(debug_selector) = debug_selector {
@@ -476,237 +974,296 @@ impl SidebarPaneView {
                 })
             })
             .map(|(ix, row, stuck)| {
-                let surface = if ix < ctx.pin_count && surface != SidebarRowSurface::Rail {
-                    SidebarRowSurface::Pins
-                } else {
-                    surface
-                };
-                let row_surface = sidebar_row_background(ctx.theme, surface, &row, stuck);
-                let row_style = components::InteractiveRowStyle::new(ctx.theme, row_surface).flat();
-                let slot = SidebarRowSlot {
-                    ix,
-                    stuck,
-                    row_style,
-                    row_surface,
-                };
-                (row, slot)
+                let slot = ctx.row_slot(surface, ix, &row, stuck);
+                Self::render_sidebar_row(this, &ctx, row, slot, cx)
             })
-            // One method per row kind keeps each kind's builder temporaries in
-            // its own stack frame (opt-level 0 gives every temporary a slot).
-            .map(|(row, slot)| match row {
-                BranchSidebarRow::ContributionHeader {
-                    section,
-                    title,
-                    collapsed,
-                    ..
-                } => this.contributed_header(section, title, collapsed, cx),
-                BranchSidebarRow::ContributionItem { section, row, .. } => {
-                    this.contributed_row(section, row, cx)
+            .collect()
+    }
+
+    // One method per row kind keeps each kind's builder temporaries in
+    // its own stack frame (opt-level 0 gives every temporary a slot).
+    fn render_sidebar_row(
+        this: &mut Self,
+        ctx: &SidebarRowContext,
+        row: BranchSidebarRow,
+        slot: SidebarRowSlot,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        // An extension's replacement takes the row's place and key.
+        let replacement = match &row {
+            BranchSidebarRow::Branch { target, .. } => match ctx.branch_change(target) {
+                Some(gitcomet_extension_api::BranchRowOverride::Replace(line)) => {
+                    Some(gitcomet_extension_api::SidebarRow::from((**line).clone()))
                 }
-                BranchSidebarRow::SectionHeader {
-                    section,
-                    top_border: _,
-                    collapsed,
-                    collapse_key,
-                } => Self::sidebar_section_header_row(
-                    this,
-                    &ctx,
-                    slot,
-                    section,
-                    collapsed,
-                    collapse_key,
-                    cx,
-                ),
-                BranchSidebarRow::EmptyCard { section, part } => {
-                    Self::sidebar_empty_card_row(this, &ctx, slot.ix, section, part, cx)
+                _ => None,
+            },
+            _ => match ctx.row_change(&row) {
+                Some(gitcomet_extension_api::SidebarRowOverride::Replace(replacement)) => {
+                    Some((**replacement).clone())
                 }
-                // A full slot: uniform_list sizes every row from item 0.
-                BranchSidebarRow::SectionSpacer => div()
-                    .id(("branch_section_spacer", slot.ix))
-                    .h(ctx.row_height())
-                    .w_full()
-                    .into_any_element(),
-                BranchSidebarRow::StashHeader {
-                    top_border: _,
-                    collapsed,
-                    collapse_key,
-                } => Self::sidebar_stash_header_row(this, &ctx, slot, collapsed, collapse_key, cx),
-                BranchSidebarRow::StashPlaceholder { message } => {
-                    ctx.placeholder_row("stash_placeholder", slot.ix, message)
-                }
-                BranchSidebarRow::StashItem {
+                _ => None,
+            },
+        };
+        if let Some(replacement) = replacement {
+            return Self::extension_row(
+                ctx,
+                format!("sidebar_replaced_{}", slot.ix),
+                &replacement,
+                cx,
+            );
+        }
+        match row {
+            BranchSidebarRow::ContributionHeader {
+                section,
+                title,
+                collapsed,
+                collapse_key,
+            } => this.contributed_header(ctx, section, title, collapsed, collapse_key, cx),
+            BranchSidebarRow::ContributionItem {
+                section,
+                group,
+                row,
+                ..
+            } => this.contributed_row(ctx, section, group, row, cx),
+            BranchSidebarRow::ContributionGroup {
+                label,
+                collapsed,
+                collapse_key,
+                ..
+            } => this.contributed_group(ctx, slot.ix, label, collapsed, collapse_key, cx),
+            BranchSidebarRow::ContributionCaption { text, .. } => {
+                Self::contributed_caption(ctx, slot.ix, text)
+            }
+            BranchSidebarRow::SectionHeader {
+                section,
+                top_border: _,
+                collapsed,
+                collapse_key,
+            } => Self::sidebar_section_header_row(
+                this,
+                ctx,
+                slot,
+                section,
+                collapsed,
+                collapse_key,
+                cx,
+            ),
+            BranchSidebarRow::EmptyCard { section } => {
+                Self::sidebar_empty_card_row(this, ctx, slot.ix, section, cx)
+            }
+            BranchSidebarRow::SectionSpacer => div()
+                .id(("branch_section_spacer", slot.ix))
+                .h(ctx.row_height())
+                .w_full()
+                .into_any_element(),
+            BranchSidebarRow::StashHeader {
+                top_border: _,
+                collapsed,
+                collapse_key,
+            } => Self::sidebar_stash_header_row(this, ctx, slot, collapsed, collapse_key, cx),
+            BranchSidebarRow::StashPlaceholder { message } => {
+                ctx.placeholder_row("stash_placeholder", slot.ix, message)
+            }
+            BranchSidebarRow::StashItem {
+                id,
+                index,
+                message,
+                title,
+                branch,
+                created_at,
+            } => Self::sidebar_stash_item_row(
+                this,
+                ctx,
+                slot,
+                stash::StashRowData {
                     id,
                     index,
                     message,
-                    tooltip,
-                    ..
-                } => {
-                    Self::sidebar_stash_item_row(this, &ctx, slot, index, id, message, tooltip, cx)
-                }
-                BranchSidebarRow::TagsHeader {
-                    top_border: _,
-                    collapsed,
-                    collapse_key,
-                } => Self::sidebar_tags_header_row(this, &ctx, slot, collapsed, collapse_key, cx),
-                BranchSidebarRow::TagPlaceholder { message } => {
-                    ctx.placeholder_row("tag_placeholder", slot.ix, message)
-                }
-                BranchSidebarRow::TagItem { name, target } => {
-                    Self::sidebar_tag_item_row(this, &ctx, slot, name, target, cx)
-                }
-                BranchSidebarRow::Placeholder {
-                    section: _,
-                    message,
-                } => ctx.placeholder_row("branch_placeholder", slot.ix, message),
-                BranchSidebarRow::WorktreesHeader {
-                    top_border: _,
-                    collapsed,
-                    collapse_key,
-                } => Self::sidebar_worktrees_header_row(
-                    this,
-                    &ctx,
-                    slot,
-                    collapsed,
-                    collapse_key,
-                    cx,
-                ),
-                BranchSidebarRow::WorktreePlaceholder { message } => {
-                    ctx.placeholder_row("worktree_placeholder", slot.ix, message)
-                }
-                BranchSidebarRow::WorktreeItem {
-                    path,
+                    title,
                     branch,
-                    detached,
-                    is_active,
-                } => Self::sidebar_worktree_item_row(
-                    this, &ctx, slot, path, branch, detached, is_active, cx,
-                ),
-                BranchSidebarRow::SubmodulesHeader {
-                    top_border: _,
-                    collapsed,
-                    collapse_key,
-                } => Self::sidebar_submodules_header_row(
-                    this,
-                    &ctx,
-                    slot,
-                    collapsed,
-                    collapse_key,
-                    cx,
-                ),
-                BranchSidebarRow::AnnexHeader {
-                    collapsed,
-                    collapse_key,
-                    summary,
-                } => Self::sidebar_annex_header_row(
-                    this,
-                    &ctx,
-                    slot,
-                    collapsed,
-                    collapse_key,
-                    summary,
-                    cx,
-                ),
-                BranchSidebarRow::AnnexPlaceholder {
-                    message,
-                    can_init,
-                    can_restage,
-                } => Self::sidebar_annex_placeholder_row(
-                    &ctx,
-                    slot,
-                    message,
-                    can_init,
-                    can_restage,
-                    cx,
-                ),
-                BranchSidebarRow::AnnexRepositoryItem {
-                    uuid,
-                    name,
-                    detail,
-                    here,
-                    untrusted,
-                } => Self::sidebar_annex_repository_row(
-                    this, &ctx, slot, uuid, name, detail, here, untrusted, cx,
-                ),
-                BranchSidebarRow::SubmodulePlaceholder { message, can_load } => {
-                    Self::sidebar_submodule_placeholder_row(&ctx, slot.ix, message, can_load, cx)
-                }
-                BranchSidebarRow::SubmoduleItem {
+                    created_at,
+                },
+                cx,
+            ),
+            BranchSidebarRow::TagsHeader {
+                top_border: _,
+                collapsed,
+                collapse_key,
+            } => Self::sidebar_tags_header_row(this, ctx, slot, collapsed, collapse_key, cx),
+            BranchSidebarRow::TagPlaceholder { message } => {
+                ctx.placeholder_row("tag_placeholder", slot.ix, message)
+            }
+            BranchSidebarRow::TagItem {
+                name,
+                target,
+                created,
+            } => Self::sidebar_tag_item_row(this, ctx, slot, name, target, created, cx),
+            BranchSidebarRow::Placeholder {
+                section: _,
+                message,
+            } => ctx.placeholder_row("branch_placeholder", slot.ix, message),
+            BranchSidebarRow::WorktreesHeader {
+                top_border: _,
+                collapsed,
+                collapse_key,
+            } => Self::sidebar_worktrees_header_row(this, ctx, slot, collapsed, collapse_key, cx),
+            BranchSidebarRow::WorktreePlaceholder { message } => {
+                ctx.placeholder_row("worktree_placeholder", slot.ix, message)
+            }
+            BranchSidebarRow::WorktreeItem {
+                path,
+                branch,
+                detached,
+                is_active,
+            } => Self::sidebar_worktree_item_row(
+                this, ctx, slot, path, branch, detached, is_active, cx,
+            ),
+            BranchSidebarRow::SubmodulesHeader {
+                top_border: _,
+                collapsed,
+                collapse_key,
+            } => Self::sidebar_submodules_header_row(this, ctx, slot, collapsed, collapse_key, cx),
+            BranchSidebarRow::AnnexHeader {
+                collapsed,
+                collapse_key,
+                summary,
+            } => Self::sidebar_annex_header_row(
+                this,
+                ctx,
+                slot,
+                collapsed,
+                collapse_key,
+                summary,
+                cx,
+            ),
+            BranchSidebarRow::AnnexPlaceholder {
+                message,
+                can_init,
+                can_restage,
+            } => Self::sidebar_annex_placeholder_row(ctx, slot, message, can_init, can_restage, cx),
+            BranchSidebarRow::AnnexRepositoryItem {
+                uuid,
+                name,
+                detail,
+                here,
+                untrusted,
+            } => Self::sidebar_annex_repository_row(
+                this, ctx, slot, uuid, name, detail, here, untrusted, cx,
+            ),
+            BranchSidebarRow::SubmodulePlaceholder { message, can_load } => {
+                Self::sidebar_submodule_placeholder_row(ctx, slot.ix, message, can_load, cx)
+            }
+            BranchSidebarRow::SubmoduleItem {
+                path,
+                status,
+                recorded_head,
+                checked_out_head,
+                branch,
+            } => Self::sidebar_submodule_item_row(
+                this,
+                ctx,
+                slot,
+                submodule::SubmoduleRowData {
                     path,
                     status,
                     recorded_head,
                     checked_out_head,
-                } => Self::sidebar_submodule_item_row(
-                    this,
-                    &ctx,
-                    slot,
-                    path,
-                    status,
-                    recorded_head,
-                    checked_out_head,
-                    cx,
-                ),
-                BranchSidebarRow::RemoteHeader {
-                    name,
-                    collapsed,
-                    collapse_key,
-                    hidden_in_history,
-                } => Self::sidebar_remote_header_row(
-                    this,
-                    &ctx,
-                    slot,
-                    name,
-                    collapsed,
-                    collapse_key,
-                    hidden_in_history,
-                    cx,
-                ),
-                BranchSidebarRow::GroupHeader {
-                    label,
-                    path,
-                    remote,
-                    section,
-                    depth,
-                    collapsed,
-                    collapse_key,
-                } => Self::sidebar_group_header_row(
-                    this,
-                    &ctx,
-                    slot,
-                    label,
-                    path,
-                    remote,
-                    section,
-                    depth,
-                    collapsed,
-                    collapse_key,
-                    cx,
-                ),
-                BranchSidebarRow::Branch {
-                    name,
-                    target,
-                    section,
-                    depth,
-                    muted,
-                    divergence_ahead,
-                    divergence_behind,
-                    is_head,
-                    is_upstream,
-                } => Self::sidebar_branch_row(
-                    this,
-                    &ctx,
-                    slot,
-                    name,
-                    target,
-                    section,
-                    depth,
-                    muted,
-                    divergence_ahead,
-                    divergence_behind,
-                    is_head,
-                    is_upstream,
-                    cx,
-                ),
-            })
-            .collect()
+                    branch,
+                },
+                cx,
+            ),
+            BranchSidebarRow::RemoteHeader {
+                name,
+                collapsed,
+                collapse_key,
+                hidden_in_history,
+            } => Self::sidebar_remote_header_row(
+                this,
+                ctx,
+                slot,
+                name,
+                collapsed,
+                collapse_key,
+                hidden_in_history,
+                cx,
+            ),
+            BranchSidebarRow::GroupHeader {
+                label,
+                path,
+                remote,
+                section,
+                depth,
+                collapsed,
+                collapse_key,
+            } => Self::sidebar_group_header_row(
+                this,
+                ctx,
+                slot,
+                label,
+                path,
+                remote,
+                section,
+                depth,
+                collapsed,
+                collapse_key,
+                cx,
+            ),
+            BranchSidebarRow::Branch {
+                name,
+                target,
+                section,
+                depth,
+                muted,
+                divergence_ahead,
+                divergence_behind,
+                upstream,
+                is_head,
+                is_upstream,
+            } => Self::sidebar_branch_row(
+                this,
+                ctx,
+                slot,
+                name,
+                target,
+                section,
+                depth,
+                muted,
+                divergence_ahead,
+                divergence_behind,
+                upstream,
+                is_head,
+                is_upstream,
+                cx,
+            ),
+        }
+    }
+}
+
+fn tone_color(theme: AppTheme, tone: gitcomet_extension_api::SidebarTone) -> gpui::Rgba {
+    match tone {
+        gitcomet_extension_api::SidebarTone::Secondary => theme.colors.foreground.secondary,
+        gitcomet_extension_api::SidebarTone::Muted => theme.colors.foreground.disabled,
+        gitcomet_extension_api::SidebarTone::Accent => theme.colors.accent.foreground,
+        gitcomet_extension_api::SidebarTone::Success => theme.colors.status.success.foreground,
+        gitcomet_extension_api::SidebarTone::Warning => theme.colors.status.warning.foreground,
+        gitcomet_extension_api::SidebarTone::Danger => theme.colors.status.danger.foreground,
+        _ => theme.colors.foreground.primary,
+    }
+}
+
+/// A worktree row's two labels: its folder's name, and on line 2 where that
+/// folder sits, since the name already says which folder it is.
+pub(in crate::view::rows) fn worktree_name_and_location(
+    path: &std::path::Path,
+) -> (SharedString, SharedString) {
+    match path.file_name() {
+        Some(name) => (
+            name.to_string_lossy().into_owned().into(),
+            crate::view::path_display::home_relative_display(path.parent().unwrap_or(path)),
+        ),
+        None => {
+            let whole = crate::view::path_display::home_relative_display(path);
+            (whole.clone(), whole)
+        }
     }
 }

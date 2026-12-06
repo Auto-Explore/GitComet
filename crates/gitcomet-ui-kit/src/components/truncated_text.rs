@@ -363,6 +363,9 @@ impl Element for TruncatedTextElement {
                     _ => None,
                 });
                 let mut base_style = window.text_style();
+                base_style
+                    .font_fallbacks
+                    .get_or_insert_with(|| crate::font_preferences::current_fallbacks(cx));
                 if let Some(text_color) = text_color {
                     base_style.color = text_color.into_color();
                 }

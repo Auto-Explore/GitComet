@@ -41,6 +41,17 @@ impl DetailsPaneView {
         let Some(list) = list else {
             return false;
         };
+        self.open_review_search_for(repo, list, window, cx);
+        true
+    }
+
+    fn open_review_search_for(
+        &mut self,
+        repo: RepoId,
+        list: FileListId,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
         if self.review_search_list != Some((repo, list)) {
             self.reset_review_search(cx);
             self.review_search_list = Some((repo, list));
@@ -50,7 +61,30 @@ impl DetailsPaneView {
         let focus = self.review_search_input.read(cx).focus_handle();
         window.focus(&focus, cx);
         cx.notify();
-        true
+    }
+
+    /// Whether `list` of the active repo shows the filter bar.
+    pub(in crate::view) fn review_search_is_open(&self, list: FileListId) -> bool {
+        self.active_repo_id()
+            .is_some_and(|repo| self.review_search_list == Some((repo, list)))
+    }
+
+    /// The search icon in `list`'s header: filter that list as Cmd/Ctrl-F
+    /// does, or close its filter as the ✕ does.
+    pub(in crate::view) fn toggle_review_search(
+        &mut self,
+        list: FileListId,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(repo) = self.active_repo_id() else {
+            return;
+        };
+        if self.review_search_is_open(list) {
+            self.close_review_search(list, window, cx);
+        } else {
+            self.open_review_search_for(repo, list, window, cx);
+        }
     }
 
     pub(super) fn reset_review_search(&mut self, cx: &mut gpui::Context<Self>) {

@@ -38,7 +38,8 @@ pub use crate::interaction::{
 pub use action_button::{ActionAvailability, ActionButton, ActionButtonStyle, ActionRun};
 pub use avatar::{
     AVATAR_DIAMETER_PX, AVATAR_FONT_PX, author_avatar, author_avatar_sized, author_color,
-    author_initials, initials_paint_origin_y,
+    author_initials, blame_word_initials, fit_author_initials, initials_paint_origin_y,
+    paint_author_initials,
 };
 pub use bottom_bar::{BarButton, bottom_bar, nav_arrow_button};
 pub use button::{Button, ButtonSlot, ButtonStyle, inline_icon_button};
@@ -77,9 +78,11 @@ pub use picker_prompt::{
     selected_hint_pill,
 };
 pub use quick_search_bar::{
-    QUICK_SEARCH_CLOSE_TOOLTIP, QUICK_SEARCH_NEXT_MATCH_TOOLTIP, QUICK_SEARCH_PREV_MATCH_TOOLTIP,
-    QuickSearchBar, QuickSearchFeatures, QuickSearchState, QuickSearchStatus, QuickSearchTier,
-    SearchToggles, quick_search_row_height, quick_search_tier_for_width,
+    QUICK_SEARCH_CLOSE_TOOLTIP, QUICK_SEARCH_ICON, QUICK_SEARCH_NEXT_MATCH_TOOLTIP,
+    QUICK_SEARCH_PREV_MATCH_TOOLTIP, QuickSearchBar, QuickSearchFeatures, QuickSearchState,
+    QuickSearchStatus, QuickSearchTier, SearchToggles, quick_search_row_height,
+    quick_search_selected_bg, quick_search_tier_for_width, quick_search_toggle,
+    quick_search_toggle_tooltip,
 };
 pub use repository_badge::{
     REPOSITORY_BADGE_SIZE_PX, repository_behind_box, repository_behind_box_width,

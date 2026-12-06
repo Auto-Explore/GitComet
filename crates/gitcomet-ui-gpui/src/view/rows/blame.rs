@@ -5,6 +5,7 @@
 //! `LoadBlame` pipeline and stored in `diff_state.blame`. These helpers only
 //! shape it for rendering in the diff/file-content canvas.
 
+use crate::view::components;
 use gitcomet_core::services::BlameLine;
 
 /// A blame line resolved for a specific displayed row, plus whether it is the
@@ -79,19 +80,7 @@ pub(in crate::view) fn blame_recency_t(ts: i64, range: (i64, i64)) -> f32 {
 /// `"Jane Doe"`, `"Jane Doe <jane@x>"`, and single-token authors.
 pub(in crate::view) fn author_initials(author: &str) -> String {
     let name = author.split('<').next().unwrap_or(author).trim();
-    let mut initials = String::new();
-    for word in name.split_whitespace() {
-        if let Some(c) = word.chars().next() {
-            initials.extend(c.to_uppercase());
-            if initials.chars().count() >= 2 {
-                break;
-            }
-        }
-    }
-    if initials.is_empty() {
-        initials.push('?');
-    }
-    initials
+    components::blame_word_initials(name)
 }
 
 #[cfg(test)]

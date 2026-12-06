@@ -1,5 +1,5 @@
 //! The commit card at the top of the commit details: author, dates and the
-//! short SHA on one row, and the parent with the refs on this commit below.
+//! short SHA on one row, and the parents with the refs on this commit below.
 
 use super::*;
 use crate::theme::with_alpha;
@@ -25,43 +25,46 @@ const CHIP_DIVIDER_PX: f32 = 1.0;
 const CHIP_CHEVRON_PAD_X: gpui::Rems = gpui::rems(0.25);
 const CHIP_CHEVRON_ICON_PX: f32 = 12.0;
 
-/// The card's two SHA chips. A click copies the commit's own SHA but reveals
-/// the parent; both chevrons open the same commit menu.
 #[derive(Clone, Copy)]
 enum ShaChip {
     /// Washed when the history find query matched the SHA.
     Commit {
         find_matched: bool,
     },
-    Parent,
+    Parent {
+        number: usize,
+    },
 }
 
 impl ShaChip {
-    fn id(self) -> &'static str {
+    fn id(self) -> SharedString {
         match self {
-            Self::Commit { .. } => "commit_card_sha",
-            Self::Parent => "commit_card_parent",
+            Self::Commit { .. } => "commit_card_sha".into(),
+            Self::Parent { number: 1 } => "commit_card_parent".into(),
+            Self::Parent { number } => format!("commit_card_parent_{number}").into(),
         }
     }
 
-    fn menu_id(self) -> &'static str {
+    fn menu_id(self) -> SharedString {
         match self {
-            Self::Commit { .. } => "commit_card_sha_menu",
-            Self::Parent => "commit_card_parent_menu",
+            Self::Commit { .. } => "commit_card_sha_menu".into(),
+            Self::Parent { number: 1 } => "commit_card_parent_menu".into(),
+            Self::Parent { number } => format!("commit_card_parent_menu_{number}").into(),
         }
     }
 
-    fn tooltip(self) -> &'static str {
+    fn tooltip(self) -> SharedString {
         match self {
-            Self::Commit { .. } => "Copy commit SHA",
-            Self::Parent => "Go to parent commit",
+            Self::Commit { .. } => "Copy commit SHA".into(),
+            Self::Parent { number: 1 } => "Go to parent commit".into(),
+            Self::Parent { number } => format!("Go to parent {number}").into(),
         }
     }
 
     fn icon(self) -> Option<&'static str> {
         match self {
             Self::Commit { .. } => Some("icons/copy.svg"),
-            Self::Parent => None,
+            Self::Parent { .. } => None,
         }
     }
 
@@ -74,6 +77,11 @@ enum RefPillKind {
     /// Opens the sidebar's branch menu from its chevron.
     Branch(BranchMenuTarget),
     Tag(String),
+    /// The listed stash this commit is; its chevron opens the stash menu.
+    Stash {
+        index: usize,
+        message: String,
+    },
 }
 
 struct RefPill {
@@ -92,12 +100,22 @@ struct ChipMenu {
 }
 
 impl DetailsPaneView {
-    /// Branches and tags that point at `commit`: local first, then remote, then tags.
+    /// Refs that point at `commit`: its stash entry, then local branches,
+    /// remote branches and tags.
     fn commit_ref_pills(&self, commit: &CommitId) -> Vec<RefPill> {
         let Some(repo) = self.active_repo() else {
             return Vec::new();
         };
         let mut pills = Vec::new();
+        if let Some(stash) = self.listed_stash(commit) {
+            pills.push(RefPill {
+                kind: RefPillKind::Stash {
+                    index: stash.index,
+                    message: stash.message.to_string(),
+                },
+                is_head: false,
+            });
+        }
         let head = match &repo.head_branch {
             Loadable::Ready(head) => Some(head.as_str()),
             _ => None,
@@ -189,20 +207,21 @@ impl DetailsPaneView {
                         }
                         match chip {
                             ShaChip::Commit { .. } => this.copy_commit_sha(commit_id.clone(), cx),
-                            ShaChip::Parent => {
+                            ShaChip::Parent { .. } => {
                                 this.reveal_commit_in_history(repo_id, commit_id.clone(), cx)
                             }
                         }
                     }
                 }),
             )
-            .gitcomet_tooltip(theme, chip.tooltip().into());
+            .gitcomet_tooltip(theme, chip.tooltip());
 
         let menu = ChipMenu {
-            invoker: menu_id.into(),
+            invoker: menu_id,
             kind: PopoverKind::CommitShaLinkMenu {
                 repo_id,
                 commit_id: commit_id.clone(),
+                edit_message: matches!(chip, ShaChip::Commit { .. }),
             },
             tooltip: "Commit actions",
             enabled: current,
@@ -354,6 +373,10 @@ impl DetailsPaneView {
                 ("icons/git_branch.svg", secondary)
             }
             RefPillKind::Tag(_) => ("icons/tag.svg", secondary),
+            RefPillKind::Stash { .. } => (
+                crate::view::icons::STASH_ICON_PATH,
+                theme.colors.foreground.primary,
+            ),
         };
         let icon_color = if pill.is_head {
             theme.colors.accent.foreground
@@ -367,23 +390,23 @@ impl DetailsPaneView {
         let name: SharedString = match &pill.kind {
             RefPillKind::Branch(target) => target.display_name(),
             RefPillKind::Tag(name) => name.clone(),
+            // The chevron's menu names which stash; the pill says what it is.
+            RefPillKind::Stash { .. } => "Stash".to_owned(),
         }
         .into();
-        // `TruncatedText` shapes its line in a layout-time closure, outside
-        // the label's text style, so the UI font is named on it and the
-        // natural width is measured with that same font.
-        let font_family: SharedString = crate::font_preferences::current_ui_font(cx).family;
+        let font = crate::font_preferences::current_ui_font(cx);
+        let font_family = font.family.clone();
         let text_size = theme.ui_text(REF_TEXT_PX);
         let text_width = {
             let font_size = text_size.to_pixels(window.rem_size());
-            let style = gpui::TextStyle {
-                font_family: font_family.clone(),
-                font_size: font_size.into(),
+            let run = gpui::TextRun {
+                len: name.len(),
+                font,
                 ..Default::default()
             };
             window
                 .text_system()
-                .shape_line(name.clone(), font_size, &[style.to_run(name.len())])
+                .shape_line(name.clone(), font_size, &[run])
                 .width
         };
         let label_width = REF_LABEL_PAD_X.to_pixels(window.rem_size()) * 2.0
@@ -431,24 +454,36 @@ impl DetailsPaneView {
                     .full_text_tooltip(self.tooltip_host.clone())
                     .render(cx),
             );
-        let RefPillKind::Branch(target) = pill.kind else {
-            return sized(label, label_width)
-                .h(ui_scale.px(CHIP_HEIGHT_PX))
-                .rounded(px(theme.radii.row))
-                .when(pill.is_head, |d| d.bg(head_tint));
-        };
-        let menu = ChipMenu {
-            invoker: format!("commit_card_ref_menu_{}", target.display_name()).into(),
-            kind: PopoverKind::BranchMenu { repo_id, target },
-            tooltip: "Branch actions",
-            enabled: current,
+        let menu = match pill.kind {
+            RefPillKind::Branch(target) => ChipMenu {
+                invoker: format!("commit_card_ref_menu_{}", target.display_name()).into(),
+                kind: PopoverKind::BranchMenu { repo_id, target },
+                tooltip: "Branch actions",
+                enabled: current,
+            },
+            RefPillKind::Stash { index, message } => ChipMenu {
+                invoker: format!("commit_card_stash_menu_{index}").into(),
+                kind: PopoverKind::StashMenu {
+                    repo_id,
+                    index,
+                    message,
+                },
+                tooltip: "Stash actions",
+                enabled: current,
+            },
+            RefPillKind::Tag(_) => {
+                return sized(label, label_width)
+                    .h(ui_scale.px(CHIP_HEIGHT_PX))
+                    .rounded(px(theme.radii.row))
+                    .when(pill.is_head, |d| d.bg(head_tint));
+            }
         };
         let bg = if pill.is_head {
             head_tint
         } else {
             theme.colors.surface.raised
         };
-        // Unlike the SHA chips, a branch chip narrows below its whole name;
+        // Unlike the SHA chips, a ref chip narrows below its whole name;
         // its label gives way and the chevron stays whole.
         let natural = label_width + self.commit_card_chip_chrome_width(window);
         sized(self.commit_card_chip(label, bg, menu, cx), natural)
@@ -467,7 +502,6 @@ impl DetailsPaneView {
     ) -> Stateful<Div> {
         let theme = AppTheme::current(cx);
         let ui_scale = self.ui_scale();
-        let parent = details.parent_ids.first().cloned();
         let date = self.commit_details_date_display(details);
         let relative = (details.authored_at_unix != 0).then(|| {
             crate::view::date_time::format_relative_time(
@@ -499,8 +533,6 @@ impl DetailsPaneView {
             cx,
         );
 
-        // The author block asks for its natural width, so a narrow pane wraps
-        // the badges onto the next line instead of truncating name and date.
         let author = div()
             .debug_selector(|| "commit_card_author".to_string())
             .flex()
@@ -520,7 +552,8 @@ impl DetailsPaneView {
                             .text_size(theme.ui_text(14.0))
                             .font_weight(FontWeight::MEDIUM)
                             .line_clamp(1)
-                            .whitespace_nowrap()
+                            .truncate()
+                            .unicode_bidi(gpui::UnicodeBidi::Plaintext)
                             .child(
                                 gpui::StyledText::new(display_name)
                                     .with_highlights(name_highlights),
@@ -568,23 +601,29 @@ impl DetailsPaneView {
                 div()
                     .text_size(theme.ui_text(12.0))
                     .text_color(theme.colors.foreground.secondary)
-                    .child("Parent"),
+                    .child(if details.parent_ids.len() > 1 {
+                        "Parents"
+                    } else {
+                        "Parent"
+                    }),
             );
-        bottom = match parent {
-            Some(parent) => bottom.child(self.commit_card_sha_chip(
-                ShaChip::Parent,
-                repo_id,
-                parent,
-                current,
-                cx,
-            )),
-            None => bottom.child(
+        if details.parent_ids.is_empty() {
+            bottom = bottom.child(
                 div()
                     .text_size(theme.ui_text(12.0))
                     .text_color(theme.colors.foreground.secondary)
                     .child("none (root commit)"),
-            ),
-        };
+            );
+        }
+        for (index, parent) in details.parent_ids.iter().enumerate() {
+            bottom = bottom.child(self.commit_card_sha_chip(
+                ShaChip::Parent { number: index + 1 },
+                repo_id,
+                parent.clone(),
+                current,
+                cx,
+            ));
+        }
         if !pills.is_empty() {
             bottom = bottom.child(div().w(px(1.0)).h(px(14.0)).bg(theme.colors.stroke.default));
             for pill in pills.into_iter().take(MAX_REF_PILLS) {

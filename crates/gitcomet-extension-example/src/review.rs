@@ -13,15 +13,17 @@ use crate::review_counter::ReviewCounter;
 use gitcomet_core::domain::Commit;
 use gitcomet_core::identity::WindowKind;
 use gitcomet_extension_api::{
-    BottomPanelDescriptor, CanvasOverlayDescriptor, CanvasOverlayVisibility, ChromeDescriptor,
+    BottomPanelDescriptor, BranchRowKey, BranchRowOverride, BranchRowPatch, BuiltinRowKey,
+    BuiltinSection, CanvasOverlayDescriptor, CanvasOverlayVisibility, ChromeDescriptor,
     CloseDecision, CloseRequest, CloseScope, CommandContext, CommandDescriptor,
     DetailsTabDescriptor, DialogHandle, EntryOrigin, Extension, ExtensionId, GateDecision,
     HistoryAnnotator, HistoryRowAnnotation, HostedAction, HostedMenuItem, MenuLocation,
     NotificationKind, RefMenuContext, RefMenuItemDescriptor, RefMenuTarget, Registrar,
     RepositoryEntryRequest, RepositoryViewContext, RepositoryViewDescriptor, RowGlyph, RowMark,
-    SettingsPageContext, SettingsPageDescriptor, ShellEvent, SidebarProvider, SidebarRow,
-    SidebarSectionDescriptor, SidebarSectionRows, SlotSignal, StatusItemDescriptor,
-    WindowExtension, WindowGateDescriptor, WindowHost,
+    SettingsPageContext, SettingsPageDescriptor, ShellEvent, SidebarDecorator, SidebarGroup,
+    SidebarLine, SidebarOverrides, SidebarPlacement, SidebarProvider, SidebarRow,
+    SidebarRowOverride, SidebarRowPatch, SidebarSectionRows, SidebarSpan, SidebarTone, SlotSignal,
+    StatusItemDescriptor, WindowExtension, WindowGateDescriptor, WindowHost,
 };
 use gitcomet_ui_kit::components::{Button, ButtonStyle};
 use gitcomet_ui_kit::gpui::prelude::*;
@@ -63,6 +65,8 @@ pub const GATE_ENV: &str = "COMET_EXAMPLE_GATE";
 
 /// The gate's revision. One per process is enough: the flag itself is per App.
 static GATE_SIGNAL: LazyLock<SlotSignal> = LazyLock::new(SlotSignal::default);
+/// Bumped by every review, so the sidebar's rows and marks follow it.
+static REVIEW_SIGNAL: LazyLock<SlotSignal> = LazyLock::new(SlotSignal::default);
 
 struct Gate(bool);
 
@@ -164,6 +168,7 @@ pub fn mark_reviewed(window: &WindowHost, workdir: &Path, cx: &mut App) {
         cx.notify();
         counts.clone()
     });
+    REVIEW_SIGNAL.bump();
     let value = serde_json::json!({ "reviews": counts });
     let _ = window.set_workspace_state(&extension_id(), value, cx);
     let name = workdir
@@ -182,6 +187,7 @@ fn mark_ref_reviewed(context: RefMenuContext, _window: &mut Window, cx: &mut App
             .push((workdir, context.target.clone()));
         cx.notify();
     });
+    REVIEW_SIGNAL.bump();
     let _ = context
         .window
         .notify(format!("Marked {} reviewed", context.target.revision()), cx);
@@ -681,24 +687,176 @@ fn review_mark(commit: &Commit, color: gitcomet_ui_kit::gpui::Hsla) -> Option<Ro
     })
 }
 
-/// The sidebar rows: one action marking the repository reviewed.
-fn sidebar_rows(context: &RepositoryViewContext, _cx: &App) -> Vec<SidebarSectionRows> {
+/// How often this window marked this repository reviewed.
+fn review_count(context: &RepositoryViewContext, cx: &App) -> u64 {
+    cx.try_global::<ReviewsGlobal>().map_or(0, |global| {
+        global
+            .0
+            .read(cx)
+            .counts
+            .get(&context.window.id())
+            .and_then(|counts| counts.get(context.repository.workdir()))
+            .copied()
+            .unwrap_or(0)
+    })
+}
+
+/// The sidebar rows, after the worktrees: one action marking the repository
+/// reviewed, with the count under it.
+fn sidebar_rows(context: &RepositoryViewContext, cx: &App) -> Vec<SidebarSectionRows> {
     let window = context.window.clone();
     let workdir = context.repository.workdir().to_path_buf();
-    vec![SidebarSectionRows::new(
+    let count = review_count(context, cx);
+    let mark = {
+        let window = window.clone();
+        let workdir = workdir.clone();
+        move || {
+            let window = window.clone();
+            let workdir = workdir.clone();
+            HostedAction::new("Mark reviewed", move |cx| {
+                mark_reviewed(&window, &workdir, cx)
+            })
+        }
+    };
+    let copy_path = {
+        let path = workdir.to_string_lossy().into_owned();
+        move || {
+            let path = path.clone();
+            HostedAction::new("Copy path", move |cx| {
+                cx.write_to_clipboard(gitcomet_ui_kit::gpui::ClipboardItem::new_string(
+                    path.clone(),
+                ))
+            })
+        }
+    };
+    let reviewed_branches: Vec<SidebarRow> = cx
+        .try_global::<ReviewsGlobal>()
+        .map(|global| {
+            global
+                .0
+                .read(cx)
+                .reviewed_refs
+                .iter()
+                .filter(|(path, _)| *path == workdir)
+                .filter_map(|(_, target)| match target {
+                    RefMenuTarget::LocalBranch { name } => Some(name.clone()),
+                    _ => None,
+                })
+                .map(|name| {
+                    let window = window.clone();
+                    let message = format!("{name} was marked reviewed");
+                    SidebarRow::new(
+                        name.clone(),
+                        name,
+                        HostedAction::new("Show", move |cx| {
+                            let _ = window.notify(message.clone(), cx);
+                        }),
+                    )
+                    .with_icon("icons/git_branch.svg")
+                    .with_icon_tone(SidebarTone::Success)
+                })
+                .collect()
+        })
+        .unwrap_or_default();
+    let mut section = SidebarSectionRows::new(
         "example-review-actions",
         "Review actions",
         vec![
-            SidebarRow::new(
-                "mark-reviewed",
-                "Mark reviewed",
-                HostedAction::new("Mark reviewed", move |cx| {
-                    mark_reviewed(&window, &workdir, cx)
-                }),
-            )
-            .with_icon(ICON_PATH),
+            SidebarRow::new("mark-reviewed", "Mark reviewed", mark())
+                .with_icon(ICON_PATH)
+                .with_trailing(SidebarSpan::button(
+                    "icons/copy.svg",
+                    "Copy the repository's path",
+                    copy_path(),
+                ))
+                .with_menu(move |_| {
+                    vec![
+                        HostedMenuItem::action(mark()),
+                        HostedMenuItem::action(copy_path()),
+                    ]
+                })
+                .with_detail(SidebarLine::new().with(SidebarSpan::text(
+                    match count {
+                        0 => "Not reviewed in this window".to_string(),
+                        1 => "Reviewed once in this window".to_string(),
+                        count => format!("Reviewed {count} times in this window"),
+                    },
+                    SidebarTone::Secondary,
+                ))),
         ],
-    )]
+    )
+    .with_icon(ICON_PATH)
+    .with_placement(SidebarPlacement::After(BuiltinSection::Worktrees));
+    if !reviewed_branches.is_empty() {
+        section = section.with_group(
+            SidebarGroup::new(
+                "reviewed-branches",
+                format!("{} reviewed branches", reviewed_branches.len()),
+                reviewed_branches,
+            )
+            .collapsed_by_default(),
+        );
+    }
+    vec![section]
+}
+
+/// A worktree row's menu gains "Mark reviewed", for that worktree.
+fn worktree_menu(
+    context: &RepositoryViewContext,
+    key: &BuiltinRowKey,
+    _cx: &App,
+) -> Vec<HostedMenuItem> {
+    let BuiltinRowKey::Worktree(path) = key else {
+        return Vec::new();
+    };
+    let window = context.window.clone();
+    let path = path.clone();
+    vec![
+        HostedMenuItem::action(HostedAction::new("Mark reviewed", move |cx| {
+            mark_reviewed(&window, &path, cx)
+        }))
+        .with_icon(ICON_PATH),
+    ]
+}
+
+/// Marks what has been reviewed on the built-in rows: the repository's own
+/// worktree, and each branch reviewed from its menu.
+fn sidebar_marks(context: &RepositoryViewContext, cx: &App) -> SidebarOverrides {
+    let workdir = context.repository.workdir();
+    let reviewed = || SidebarSpan::text("reviewed", SidebarTone::Success);
+    let mut overrides = SidebarOverrides::new();
+    if review_count(context, cx) > 0 {
+        overrides = overrides.with_row(
+            BuiltinRowKey::Worktree(workdir.to_path_buf()),
+            SidebarRowOverride::Decorate(
+                SidebarRowPatch::new()
+                    .with_detail(SidebarLine::new().with(reviewed()))
+                    .with_tooltip("Marked reviewed in this window"),
+            ),
+        );
+    }
+    let Some(global) = cx.try_global::<ReviewsGlobal>() else {
+        return overrides;
+    };
+    for (path, target) in &global.0.read(cx).reviewed_refs {
+        let key = match target {
+            RefMenuTarget::LocalBranch { name } if path == workdir => {
+                BranchRowKey::Local(name.clone())
+            }
+            RefMenuTarget::RemoteBranch { remote, branch } if path == workdir => {
+                BranchRowKey::Remote {
+                    remote: remote.clone(),
+                    branch: branch.clone(),
+                }
+            }
+            _ => continue,
+        };
+        overrides = overrides.with_branch(
+            key,
+            BranchRowOverride::Decorate(BranchRowPatch::new().with_trailing(reviewed())),
+        );
+    }
+    overrides
 }
 
 fn show_summary(context: CommandContext, _window: &mut Window, cx: &mut App) {
@@ -783,13 +941,6 @@ impl Extension for ReviewExtension {
                 })
                 .with_icon(ICON_PATH),
             )
-            .sidebar_section(
-                "review-sidebar",
-                SidebarSectionDescriptor::new("Review", |context, _window, cx| {
-                    cx.new(|cx| ReviewCount::new(context, "example_review_sidebar", cx))
-                        .into()
-                }),
-            )
             .status_item(
                 "review-status",
                 StatusItemDescriptor::new(|window, _, cx| {
@@ -869,7 +1020,12 @@ impl Extension for ReviewExtension {
             )
             .sidebar_provider(
                 "review-actions",
-                SidebarProvider::new(SlotSignal::default(), sidebar_rows),
+                SidebarProvider::new(REVIEW_SIGNAL.clone(), sidebar_rows),
+            )
+            .sidebar_decorator(
+                "review-marks",
+                SidebarDecorator::new(REVIEW_SIGNAL.clone(), sidebar_marks)
+                    .with_row_menu(worktree_menu),
             );
     }
 
@@ -918,7 +1074,6 @@ mod tests {
         assert_eq!(registry.bottom_panels().len(), 1);
         assert_eq!(registry.canvas_overlays().len(), 1);
         assert_eq!(registry.details_tabs().len(), 1);
-        assert_eq!(registry.sidebar_sections().len(), 1);
         assert_eq!(registry.key_bindings().len(), 1);
         assert_eq!(registry.menu_items(MenuLocation::Application).count(), 1);
         assert_eq!(registry.menu_items(MenuLocation::RepositoryTab).count(), 1);
@@ -931,6 +1086,7 @@ mod tests {
         assert!(registry.title_bar_brand().is_some());
         assert_eq!(registry.history_annotators().len(), 1);
         assert_eq!(registry.sidebar_providers().len(), 1);
+        assert_eq!(registry.sidebar_decorators().len(), 1);
     }
 
     #[test]

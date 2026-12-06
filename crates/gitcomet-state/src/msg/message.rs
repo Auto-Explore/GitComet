@@ -15,7 +15,7 @@ use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::GitRepository;
 use gitcomet_core::services::{
     CheckoutRemoteBranchMode, CommandOutput, CommitOperationOutcome, ConflictSide, ForcePushLease,
-    GitHooks, InteractiveRebaseEntry, PullMode, RemoteUrlKind, ResetMode,
+    GitHooks, InteractiveRebaseEntry, MergeFastForward, PullMode, RemoteUrlKind, ResetMode,
     SafePushAfterCommitContext, SafePushAfterCommitDecision, SafePushAfterCommitTarget,
     SequencerState, SubmoduleTrustDecision, SubmoduleTrustTarget, WorktreeCheckout,
 };
@@ -27,6 +27,14 @@ use std::time::{Duration, SystemTime};
 use super::repo_command_kind::RepoCommandKind;
 use super::repo_external_change::RepoExternalChange;
 use super::{RepoPath, RepoPathList};
+
+/// A repository's remotes, read with the SSH config that resolves their host
+/// aliases to the hosts their web pages are on.
+#[derive(Clone, Debug)]
+pub struct LoadedRemotes {
+    pub remotes: Vec<Remote>,
+    pub ssh_config: Arc<gitcomet_core::ssh_config::SshConfig>,
+}
 
 /// Orders worktree lists read by the explicit loader and the dirty scanner.
 /// Construct immediately before reading, inside the worker, so queue delays
@@ -84,6 +92,7 @@ pub enum RepoActionKind {
     ApplyStash,
     PopStash,
     DropStash,
+    StashBranch,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -131,7 +140,8 @@ impl RepoActionKind {
             | Self::Stash
             | Self::ApplyStash
             | Self::PopStash
-            | Self::DropStash => RepositoryRequirement::WorkingTree,
+            | Self::DropStash
+            | Self::StashBranch => RepositoryRequirement::WorkingTree,
         }
     }
 
@@ -156,7 +166,8 @@ impl RepoActionKind {
             | Self::DiscardWorktreeChangesPaths
             | Self::Stash
             | Self::ApplyStash
-            | Self::PopStash => true,
+            | Self::PopStash
+            | Self::StashBranch => true,
             Self::CreateBranch
             | Self::RenameBranch
             | Self::DeleteBranch
@@ -187,6 +198,7 @@ impl RepoActionKind {
             Self::ApplyStash => "Apply stash",
             Self::PopStash => "Pop stash",
             Self::DropStash => "Drop stash",
+            Self::StashBranch => "Create branch from stash",
         }
     }
 }
@@ -493,6 +505,11 @@ pub enum Msg {
         mode: CommitSelectMode,
         clicked_index: Option<usize>,
         visible_order: Option<Vec<CommitId>>,
+    },
+    ToggleHistoryWorkingTree {
+        request_id: Option<u64>,
+        repo_id: RepoId,
+        tree: crate::model::SelectedWorkingTree,
     },
     ClearCommitSelection {
         request_id: Option<u64>,
@@ -1059,6 +1076,7 @@ pub enum Msg {
     MergeRef {
         repo_id: RepoId,
         reference: String,
+        fast_forward: MergeFastForward,
     },
     SquashRef {
         repo_id: RepoId,
@@ -1375,6 +1393,13 @@ pub enum Msg {
         repo_id: RepoId,
         index: usize,
     },
+    /// `git stash branch`: branch `name` from where stash `index` was made,
+    /// with the stash applied there and dropped.
+    StashBranch {
+        repo_id: RepoId,
+        name: String,
+        index: usize,
+    },
     Internal(InternalMsg),
 }
 
@@ -1485,7 +1510,7 @@ pub enum InternalMsg {
     },
     RemotesLoaded {
         repo_id: RepoId,
-        result: Result<Vec<Remote>, Error>,
+        result: Result<LoadedRemotes, Error>,
     },
     RemoteBranchesLoaded {
         repo_id: RepoId,

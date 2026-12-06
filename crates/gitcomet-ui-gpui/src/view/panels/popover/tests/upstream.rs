@@ -21,6 +21,8 @@ fn tracked_repo(repo_id: RepoId) -> RepoState {
             branch: "feature/current".to_string(),
         }),
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     repo.remotes = Loadable::Ready(Arc::new(vec![
         Remote {
@@ -66,6 +68,8 @@ fn untracked_repo(repo_id: RepoId) -> RepoState {
         target: oid("1111111111111111111111111111111111111111"),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     repo
 }
@@ -340,6 +344,8 @@ fn upstream_picker_preserves_a_configured_remote_name_containing_slashes(
             branch: "main".to_string(),
         }),
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     let (view, cx) = open_popover(
         cx,
@@ -402,6 +408,8 @@ fn upstream_picker_distinguishes_overlapping_remote_names(cx: &mut gpui::TestApp
             branch: "main".to_string(),
         }),
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     let (view, cx) = open_popover(
         cx,
@@ -552,6 +560,8 @@ fn first_push_remote_selector_changes_remote_without_resetting_branch_name(
         target: oid("1111111111111111111111111111111111111111"),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     let (view, cx) = open_popover(
         cx,
@@ -598,6 +608,8 @@ fn first_push_remote_selector_supports_arrow_and_enter_selection(cx: &mut gpui::
         target: oid("1111111111111111111111111111111111111111"),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     let (view, cx) = open_popover(
         cx,
@@ -663,6 +675,8 @@ fn escape_dismisses_set_upstream_prompt_after_a_remote_is_selected(cx: &mut gpui
         target: oid("1111111111111111111111111111111111111111"),
         upstream: None,
         divergence: None,
+        publication: Default::default(),
+        committed_at: None,
     }]));
     let (view, cx) = open_popover(
         cx,

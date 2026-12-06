@@ -10,6 +10,7 @@ Source of truth:
 - `crates/gitcomet-ui-gpui/src/view/terminal_panel.rs`
 - `crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs`
 - `crates/gitcomet-ui-gpui/src/view/panes/history/find.rs`
+- `crates/gitcomet-ui-gpui/src/view/rows/history/mod.rs`
 - `crates/gitcomet-ui-gpui/src/view/panes/file_history.rs`
 - `crates/gitcomet-ui-gpui/src/view/panes/diff/conflict_actions/`
 
@@ -34,7 +35,7 @@ These shortcuts apply in the normal GitComet window.
 | Toggle open and recently closed repositories | `Ctrl-Shift-A`, `Cmd-Shift-A`, `Cmd-Shift-O`, `Cmd-Option-O` | `Ctrl-Shift-A`, `Ctrl-Shift-O` | In an embedded terminal on Windows/Linux, `Ctrl-Shift-A` keeps its terminal “Select All” behavior. |
 | Open active repository in external code editor | `Cmd-Shift-E` | `Ctrl-Shift-E` | Only active when an external code editor is configured. |
 | Show the open file in the file explorer | `Cmd-Shift-L` | `Ctrl-Shift-L` | Switches the sidebar to Files, expands the folders leading to the file, and scrolls it into view. |
-| Open the repository's remote in a web browser | `Cmd-K` | `Ctrl-K` | Opens the remote's page on its host (GitHub, GitLab, Bitbucket, Azure DevOps, Gitea/Codeberg, AWS CodeCommit, or a self-hosted forge). With several such remotes a menu lists them, `origin` first; `1`–`9` pick directly. Also in the command palette, the app menu, and a remote's right-click menu in the sidebar. In an embedded terminal on Windows/Linux the shell keeps `Ctrl-K`. |
+| Open the repository's remote in a web browser | `Cmd-K` | `Ctrl-K` | Opens the remote's page on its host (GitHub, GitLab, Bitbucket, Azure DevOps, Gitea/Codeberg, AWS CodeCommit, or a self-hosted forge); an SSH host alias from `~/.ssh/config` opens the host it names. With several such remotes a menu lists them, `origin` first; `1`–`9` pick directly. Also in the command palette, the app menu, and a remote's right-click menu in the sidebar. In an embedded terminal on Windows/Linux the shell keeps `Ctrl-K`. |
 | Close the active repository tab, or close the window if no repo tab can close | `Cmd-W` | `Ctrl-W` | |
 | Close the active window | `Cmd-Shift-W` | `Ctrl-Shift-W` | |
 | Previous repository tab | `Cmd-PageUp`, `Cmd-{`, `Cmd-Option-Left` | `Ctrl-PageUp`, `Ctrl-Shift-Tab` | |
@@ -183,11 +184,13 @@ These shortcuts apply while the commit history list is showing.
 | Previous / next row | `Up`, `Down` | `Up`, `Down` | While the history list has focus. |
 | Previous / next page | `PageUp`, `PageDown` | `PageUp`, `PageDown` | While the history list has focus. Moves selection by one visible page, updates the selected row's details, and stops at the first / last available row. With nothing selected, selects the first row. |
 | First / last row | `Home`, `End` | `Home`, `End` | While the history list has focus. Also with nothing selected. |
-| Find a commit | `Cmd-F` | `Ctrl-F` | Opens the find bar over the history. Matches the commit summary or the author (each on its own), or the start of the SHA (4+ hex characters), across the whole history, not only the loaded rows. Typing selects the first match. With the bar already open, refocuses it with the query selected. |
+| Add or remove a row | `Cmd-Click` | `Ctrl-Click` | Two selected rows compare directly; consecutive rows show their combined changes. "Uncommitted changes" counts as the newest row, even when it is selected only by default. |
+| Select a range of commits | `Shift-Click` | `Shift-Click` | From the last clicked commit. Drops "Uncommitted changes" from the selection. |
+| Find a commit | `Cmd-F` | `Ctrl-F` | Opens the find bar over the history. Matches the commit summary or the author (each on its own), or the start of the SHA (4+ hex characters), across the whole history, not only the loaded rows. Typing selects the first match. With the bar already open, refocuses it with the query selected. Also the search icon at the right end of the MESSAGE column header. |
 | Find options | `Aa`, `W`, `.*` buttons | `Aa`, `W`, `.*` buttons | Match Case, Whole Word and Regex toggles, as in diff search; toggling one searches again and selects the first match. Without Match Case, plain text ignores ASCII letter case only (`É` and `é` differ), while a regex ignores Unicode case. The SHA prefix always ignores case and Whole Word, and applies only while Regex is off. An invalid regex reads "Invalid regex" and searches nothing. |
 | Next match | `Enter`, `F3` | `Enter`, `F3` | Selects the next match below the selected commit, wrapping to the top. `Enter` only from the find bar; `F3` also from the list. Also the ↓ button. |
 | Previous match | `Shift-Enter`, `F2` | `Shift-Enter`, `F2` | Selects the previous match above the selected commit, wrapping to the bottom. `Shift-Enter` only from the find bar; `F2` also from the list. Also the ↑ button. |
-| Close the find bar | `Escape` | `Escape` | Also the × button. Focus returns to the history list. |
+| Close the find bar | `Escape` | `Escape` | Also the × button, or the search icon in the MESSAGE column header. Focus returns to the history list. |
 
 ## Review navigation
 
@@ -197,7 +200,7 @@ outlined only while its list has focus. In a focused diff, the current change
 block is outlined instead. Moving focus away hides the outline but keeps the
 review position. Selecting a file previews it without moving keyboard focus.
 
-Closing Commit details moves focus to the first nonempty working-copy file list
+Closing Commit details (Stash details for a stash) moves focus to the first nonempty working-copy file list
 (Untracked/Unstaged before Staged). With no visible file rows, focus returns to
 the main canvas. An open diff preview stays open.
 
@@ -212,7 +215,7 @@ the main canvas. An open diff preview stays open.
 | File list: expand / collapse folder | `Right`, `Left` | `Right`, `Left` | Right enters an expanded folder; Left returns to its parent. Enter toggles folders and groups. |
 | File list: focus the diff | `Enter` | `Enter` | The selected file stays open. |
 | File list: return to graph | `Escape` | `Escape` | Closes file search first. Restores the same commit and graph position. |
-| Filter the focused file list | `Cmd-F` | `Ctrl-F` | Case-insensitive path substring. Enter or Down focuses the results; Escape clears the filter. Diff navigation follows the filtered list. |
+| Filter the focused file list | `Cmd-F` | `Ctrl-F` | Case-insensitive path substring. Enter or Down focuses the results; Escape clears the filter. Diff navigation follows the filtered list. Also the search icon in a file list's header, which filters that list; a second click closes the filter. |
 | Open the selected commit/file menu | `Shift-F10` | `Shift-F10` | Uses the existing context menu and its confirmations. |
 
 Review a commit with `Enter` → `Up`/`Down` → `Enter`, then use `Up`/`Down`
@@ -276,7 +279,7 @@ These shortcuts apply in the main diff panel, including conflict resolution view
 | Action | macOS | Windows / Linux | Scope / notes |
 | --- | --- | --- | --- |
 | Open the file history tab | `Ctrl-H` | `Ctrl-H` | Working-tree files and files viewed at a commit; not while a text field has focus. |
-| Search the current diff | `Cmd-F` | `Ctrl-F` | Rendered Markdown previews search their rendered text and expand disclosures containing the current match. |
+| Search the current diff | `Cmd-F` | `Ctrl-F` | Rendered Markdown previews search their rendered text and expand disclosures containing the current match. Also the search icon in the diff header, which closes the search again. |
 | Insert a newline in diff search | `Shift-Enter` | `Shift-Enter` | Diff search only. The search box also has Match Case, Whole Word, and Regex toggles. |
 | Previous search match | `F2` | `F2` | While diff search is open. The ↑ button in the search box does the same. |
 | Next search match | `F3` | `F3` | While diff search is open. The ↓ button in the search box does the same. |

@@ -27,6 +27,29 @@ fn insert_branch(state: &mut Arc<AppState>, name: &str) {
     repo.branches_rev += 1;
 }
 
+/// The Local Branches header's row: Worktrees comes before it.
+fn local_header_ix(
+    pane: &gpui::Entity<SidebarPaneView>,
+    cx: &mut gpui::VisualTestContext,
+) -> usize {
+    cx.update(|_, app| {
+        pane.update(app, |pane, _| {
+            pane.branch_sidebar_presentation_cached()
+                .unwrap()
+                .structure
+                .headers[branch_sidebar::local_section_storage_key()]
+        })
+    })
+}
+
+fn ancestor_menu(
+    pane: &gpui::Entity<SidebarPaneView>,
+    cx: &mut gpui::VisualTestContext,
+) -> &'static str {
+    let ix = local_header_ix(pane, cx);
+    format!("sidebar_ancestor_menu_{ix}").leak()
+}
+
 fn selector(ix: usize) -> &'static str {
     format!("sidebar_sticky_header_{ix}").leak()
 }
@@ -428,6 +451,7 @@ fn sticky_sidebar_section_gaps_close_when_headers_stick(cx: &mut gpui::TestAppCo
             .map(|i| Tag {
                 name: format!("v{i}"),
                 target: CommitId("a".into()),
+                created: None,
             })
             .collect(),
     ));
@@ -442,19 +466,18 @@ fn sticky_sidebar_section_gaps_close_when_headers_stick(cx: &mut gpui::TestAppCo
     });
     cx.simulate_resize(gpui::size(px(1100.0), px(1100.0)));
     test_support::redraw(cx);
-    let (rows, sections, remote, row_height) = cx.update(|_, app| {
+    let (rows, sections, remote, tops) = cx.update(|_, app| {
         pane.update(app, |pane, _| {
             let p = pane.branch_sidebar_presentation_cached().unwrap();
-            let handle = pane.branches_scroll.0.borrow();
-            let row_height = handle.last_item_size.unwrap().contents.height / p.rows.len() as f32;
             (
                 p.rows.clone(),
                 p.structure.sections.clone(),
                 p.structure.headers[branch_sidebar::remote_section_storage_key()],
-                row_height,
+                pane.sidebar_row_tops_for_test(),
             )
         })
     });
+    let row_height = px(tops.line());
     assert_eq!(sections.len(), 6);
     for section in &sections[1..] {
         assert!(matches!(rows[section - 1], BranchSidebarRow::SectionSpacer));
@@ -485,7 +508,7 @@ fn sticky_sidebar_section_gaps_close_when_headers_stick(cx: &mut gpui::TestAppCo
         let mut painted = Vec::new();
         for ix in decorated.iter().copied() {
             let bounds = cx.debug_bounds(selector(ix)).unwrap();
-            painted.push((ix, bounds, natural + row_height * ix));
+            painted.push((ix, bounds, natural + px(tops.top(ix))));
         }
         painted
     };
@@ -539,7 +562,7 @@ fn sticky_sidebar_section_gaps_close_when_headers_stick(cx: &mut gpui::TestAppCo
     // Scrolling along, a section shows one blank slot above its header.
     let last_local = remote - 2;
     assert!(matches!(rows[last_local], BranchSidebarRow::Branch { .. }));
-    set_offset(cx, row_height * remote - px(400.0));
+    set_offset(cx, px(tops.top(remote)) - px(400.0));
     let painted = sticky(cx);
     assert_stacks_touch(&painted);
     let (_, header, natural) = *painted.iter().find(|(ix, ..)| *ix == remote).unwrap();
@@ -552,7 +575,7 @@ fn sticky_sidebar_section_gaps_close_when_headers_stick(cx: &mut gpui::TestAppCo
     // Leaving the stack, the gap grows from zero rather than jumping.
     let rank = painted.iter().position(|(ix, ..)| *ix == remote).unwrap();
     for (natural_y, gap) in [(rank as f32 - 0.5, 0.0), (rank as f32 + 0.5, 0.5)] {
-        set_offset(cx, row_height * remote - row_height * natural_y);
+        set_offset(cx, px(tops.top(remote)) - row_height * natural_y);
         let painted = sticky(cx);
         assert_eq!(painted[rank].0, remote);
         assert!(
@@ -724,7 +747,9 @@ fn sticky_sidebar_pinned_branch_interactions_highlight_only_the_clicked_copy(
             });
         })
     });
-    cx.simulate_resize(gpui::size(px(1100.0), px(1100.0)));
+    // Tall enough that the tree copy is clear of the headers stuck at the
+    // bottom edge, below the Worktrees section that opens the list.
+    cx.simulate_resize(gpui::size(px(1100.0), px(1400.0)));
     test_support::redraw(cx);
     let theme = cx.update(|_, app| AppTheme::current(app));
     let selected_bg = crate::view::selected_branch_row_bg(theme).into();
@@ -948,9 +973,11 @@ fn sticky_sidebar_double_click_keeps_the_scrolled_branch_under_the_pointer(
                 matches!(row, BranchSidebarRow::Branch { target: candidate, .. } if candidate == &target)
             }).unwrap();
             let before = pane.sticky_context.as_ref().unwrap().eligible_rows.partition_point(|row| *row < ix);
+            let tops = pane.sidebar_row_tops_for_test();
             let handle = pane.branches_scroll.0.borrow();
-            let height = handle.last_item_size.unwrap().contents.height / p.rows.len() as f32;
-            handle.base_handle.set_offset(point(px(0.0), -height * (ix - before)));
+            handle
+                .base_handle
+                .set_offset(point(px(0.0), -(px(tops.top(ix)) - px(tops.line()) * before)));
             cx.notify();
             ix
         })
@@ -1053,30 +1080,29 @@ fn sticky_selected_branches_follow_both_edges_and_survive_compaction(
             })
         });
         test_support::redraw(cx);
-        let (rows, eligible, selected_ix, row_height, viewport, max_offset) =
-            cx.update(|_, app| {
-                pane.update(app, |pane, _| {
-                    let p = pane.branch_sidebar_presentation_cached().unwrap();
-                    let selected_ix = p.rows.iter().position(|row| matches!(row,
+        let (rows, eligible, selected_ix, tops, viewport, max_offset) = cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                let p = pane.branch_sidebar_presentation_cached().unwrap();
+                let selected_ix = p.rows.iter().position(|row| matches!(row,
                     BranchSidebarRow::Branch { target: candidate, .. } if candidate == &target
                 )).unwrap();
-                    let handle = pane.branches_scroll.0.borrow();
-                    let row_height =
-                        handle.last_item_size.unwrap().contents.height / p.rows.len() as f32;
-                    (
-                        p.rows,
-                        pane.sticky_context.as_ref().unwrap().eligible_rows.clone(),
-                        selected_ix,
-                        row_height,
-                        handle.base_handle.bounds(),
-                        handle.base_handle.max_offset().y,
-                    )
-                })
-            });
+                let tops = pane.sidebar_row_tops_for_test();
+                let handle = pane.branches_scroll.0.borrow();
+                (
+                    p.rows,
+                    pane.sticky_context.as_ref().unwrap().eligible_rows.clone(),
+                    selected_ix,
+                    tops,
+                    handle.base_handle.bounds(),
+                    handle.base_handle.max_offset().y,
+                )
+            })
+        });
+        let row_height = px(tops.line());
         let rank = eligible.iter().position(|ix| *ix == selected_ix).unwrap();
         for offset in [
             px(0.0),
-            row_height * selected_ix - viewport.size.height / 2.0,
+            px(tops.top(selected_ix)) - viewport.size.height / 2.0,
             max_offset,
         ] {
             cx.update(|_, app| {
@@ -1141,7 +1167,13 @@ fn sticky_selected_branches_follow_both_edges_and_survive_compaction(
                 selected_visible
             );
             if count == 7 {
-                assert!(cx.debug_bounds("sidebar_ancestor_menu_0").is_some());
+                assert!(
+                    {
+                        let menu = ancestor_menu(&pane, cx);
+                        cx.debug_bounds(menu)
+                    }
+                    .is_some()
+                );
             }
         }
         // A query with no matches hides the selected leaf and empty sections.
@@ -1230,7 +1262,6 @@ fn sticky_groups_navigate_at_edges_and_toggle_at_their_natural_position(
             // Edge-held group rows navigate, including their chevron. Once
             // back at their natural position the same targets toggle.
             let navigated_offset = cx.update(|_, app| {
-                let scale = ui_scale::current(app).percent;
                 let pane = pane.read(app);
                 assert!(!branch_sidebar::is_collapsed(
                     &pane.collapsed_items_for_test(),
@@ -1239,8 +1270,11 @@ fn sticky_groups_navigate_at_edges_and_toggle_at_their_natural_position(
                 let handle = pane.branches_scroll.0.borrow();
                 let offset = handle.base_handle.offset().y;
                 assert_ne!(offset, px(-1_000.0));
-                let row_height = sidebar_list_row_height(AppTheme::current(app), scale);
-                let natural_top = handle.base_handle.bounds().top() + offset + row_height * ix;
+                // Rows above differ in height (the Worktrees card), so place
+                // the row by its own top.
+                let natural_top = handle.base_handle.bounds().top()
+                    + offset
+                    + px(pane.sidebar_row_tops_for_test().top(ix));
                 (offset, natural_top)
             });
             let row = cx.debug_bounds(selector(ix)).unwrap();
@@ -1319,7 +1353,11 @@ fn sticky_groups_navigate_at_edges_and_toggle_at_their_natural_position(
     });
     cx.simulate_resize(gpui::size(px(1000.0), compact_height));
     test_support::redraw(cx);
-    let menu = cx.debug_bounds("sidebar_ancestor_menu_0").unwrap();
+    let menu = {
+        let menu = ancestor_menu(&pane, cx);
+        cx.debug_bounds(menu)
+    }
+    .unwrap();
     cx.simulate_click(menu.center(), gpui::Modifiers::default());
     test_support::redraw(cx);
     let entry = cx.debug_bounds("context_menu_collapse_shared").unwrap();
@@ -1584,7 +1622,13 @@ fn sticky_sidebar_short_viewports_and_resizing_keep_content_accessible(
         test_support::redraw(cx);
         cx.update(|_, app| assert_eq!(pane.read(app).decorated_sidebar_rows().len(), expected));
         if expected == 6 {
-            assert!(cx.debug_bounds("sidebar_ancestor_menu_0").is_some());
+            assert!(
+                {
+                    let menu = ancestor_menu(&pane, cx);
+                    cx.debug_bounds(menu)
+                }
+                .is_some()
+            );
         }
         assert_eq!(cx.debug_bounds(selector(0)).is_some(), expected != 0);
     }
@@ -1727,6 +1771,7 @@ fn sticky_sidebar_tag_identity_follows_the_name_and_invalidates_cached_rows() {
         repo.tags = Loadable::Ready(Arc::new(vec![Tag {
             name: name.into(),
             target: CommitId(target.into()),
+            created: None,
         }]));
         repo.tags_rev += 1;
         repo.branch_sidebar_rev += 1;
@@ -1853,12 +1898,11 @@ fn sticky_sidebar_surfaces_and_pin_alignment_follow_theme_density_and_scale(
                                     BranchSidebarRow::GroupHeader { .. }
                                         | BranchSidebarRow::RemoteHeader { .. }
                                 );
+                                let tops = pane.sidebar_row_tops_for_test();
                                 let handle = pane.branches_scroll.0.borrow();
-                                let row_height = handle.last_item_size.unwrap().contents.height
-                                    / p.rows.len() as f32;
                                 let natural_top = handle.base_handle.bounds().top()
                                     + handle.base_handle.offset().y
-                                    + row_height * ix;
+                                    + px(tops.top(ix));
                                 Some((ix, group, natural_top))
                             })
                             .collect::<Vec<_>>()
@@ -1912,7 +1956,7 @@ fn sticky_sidebar_surfaces_and_pin_alignment_follow_theme_density_and_scale(
                     pane.branch_sidebar_presentation_cached()
                         .unwrap()
                         .structure
-                        .sections[0]
+                        .headers[branch_sidebar::local_section_storage_key()]
                 })
             });
             let header = cx.debug_bounds(selector(local)).unwrap();
@@ -1928,9 +1972,9 @@ fn sticky_sidebar_surfaces_and_pin_alignment_follow_theme_density_and_scale(
             let header_icon = cx
                 .debug_bounds(format!("sidebar_header_icon_{local}").leak())
                 .unwrap();
-            // Section headers sit closer to the left edge than the rows
-            // below them: they have no toggle slot of their own.
-            assert!(header_icon.left() < pin.left());
+            // The rows' toggle column starts at the header icon's column, so
+            // a row's own icon nests one toggle slot right of the header's.
+            assert_eq!(header_icon.left(), pin.left());
             assert!(header_icon.left() < pin_icon.left());
             assert_eq!(pin_icon.size.width, header_icon.size.width);
             assert!(cx.debug_bounds("sidebar_pinned_heading").is_none());
@@ -2091,7 +2135,7 @@ fn sticky_sidebar_pinned_groups_expand_cache_and_unpin_as_single_roots(
             pane.branch_sidebar_presentation_cached()
                 .unwrap()
                 .structure
-                .sections[0]
+                .headers[branch_sidebar::local_section_storage_key()]
         })
     });
     let local_header = cx.debug_bounds(selector(local_ix)).unwrap();
@@ -2141,4 +2185,108 @@ fn sticky_sidebar_pinned_groups_expand_cache_and_unpin_as_single_roots(
     test_support::redraw(cx);
     assert!(cx.debug_bounds("sidebar_pinned_area").is_none());
     cx.update(|_, app| assert!(pane.read(app).saved_sidebar_pinned_branches().is_empty()));
+}
+
+#[gpui::test]
+fn sticky_group_stays_while_selection_moves_to_a_sibling_branch(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{Commit, LogPage};
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    // The head is outside the group, so only the selection keeps it stuck.
+    let mut state = long_list_tests::branch_fixture(200);
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    if let Loadable::Ready(branches) = &mut repo.branches {
+        Arc::make_mut(branches)[101].target = CommitId("b".into());
+    }
+    let commit = |id: &str| Commit {
+        id: CommitId(id.into()),
+        parent_ids: Default::default(),
+        summary: id.into(),
+        author: "Test".into(),
+        time: std::time::SystemTime::UNIX_EPOCH,
+    };
+    repo.history_state.log = Loadable::Ready(Arc::new(LogPage {
+        commits: vec![commit("b"), commit("a")],
+        next_cursor: None,
+    }));
+    repo.history_state.selected_commit = Some(CommitId("a".into()));
+    let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.store.replace_snapshot_for_test(state.clone());
+            test_support::push_test_state(view, state.clone(), cx);
+            view.set_sidebar_collapsed(false, cx);
+        });
+    });
+    test_support::redraw(cx);
+    let first = BranchMenuTarget::local("shared/topic-000100");
+    let sibling = BranchMenuTarget::local("shared/topic-000101");
+    let (group_ix, sibling_ix) = cx.update(|_, app| {
+        pane.update(app, |pane, cx| {
+            pane.selected_branch = Some(SelectedBranch {
+                repo_id: RepoId(81),
+                target: first.clone(),
+            });
+            let p = pane.branch_sidebar_presentation_cached().unwrap();
+            let group_ix = p.structure.headers[&SharedString::from(
+                branch_sidebar::local_group_storage_key("shared"),
+            )];
+            let row_of = |target: &BranchMenuTarget| {
+                p.rows
+                    .iter()
+                    .position(|row| matches!(row, BranchSidebarRow::Branch { target: candidate, .. } if candidate == target))
+                    .unwrap()
+            };
+            let first_ix = row_of(&first);
+            let sibling_ix = row_of(&sibling);
+            // The group's own row is far above; both branches sit lower down.
+            let tops = pane.sidebar_row_tops_for_test();
+            pane.branches_scroll.0.borrow().base_handle.set_offset(point(
+                px(0.0),
+                -(px(tops.top(first_ix)) - px(tops.line()) * 4.0),
+            ));
+            cx.notify();
+            (group_ix, sibling_ix)
+        })
+    });
+    test_support::redraw(cx);
+    let group = selector(group_ix);
+    assert!(
+        cx.debug_bounds(group).is_some(),
+        "the selected branch keeps its group stuck"
+    );
+
+    let branch: &'static str = format!("branch_row_81_{sibling_ix}").leak();
+    let at = cx.debug_bounds(branch).unwrap().center();
+    cx.simulate_click(at, gpui::Modifiers::default());
+    test_support::redraw(cx);
+    assert!(
+        cx.debug_bounds(group).is_some(),
+        "the group stays stuck while the sibling's commit is being selected"
+    );
+    test_support::drain_store_worker(&view, cx);
+    cx.update(|_, app| view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx)));
+    test_support::redraw(cx);
+    let selected_commit = cx.update(|_, app| {
+        pane.read(app)
+            .active_repo()
+            .and_then(|repo| repo.history_state.selected_commit.clone())
+    });
+    assert_eq!(selected_commit, Some(CommitId("b".into())));
+    assert!(
+        cx.debug_bounds(group).is_some(),
+        "the group stays stuck once the sibling is selected, without moving the pointer"
+    );
+    cx.simulate_mouse_move(
+        point(px(900.0), px(500.0)),
+        None,
+        gpui::Modifiers::default(),
+    );
+    test_support::redraw(cx);
+    assert!(
+        cx.debug_bounds(group).is_some(),
+        "the sibling's own path keeps the group stuck"
+    );
 }

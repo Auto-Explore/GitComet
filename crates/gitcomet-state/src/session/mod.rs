@@ -1,6 +1,6 @@
 use crate::model::{
-    AppState, AutoFetchInterval, DefaultTagType, GitLogTagFetchMode, HiddenRefPrefix,
-    HiddenRefSettings, RepoId,
+    AppState, AutoFetchInterval, DefaultTagType, GitActivityAutoOpen, GitLogTagFetchMode,
+    HiddenRefPrefix, HiddenRefSettings, RepoId,
 };
 use gitcomet_core::domain::{HistoryFocus, HistoryFocusSet, HistoryMode, LogScope};
 use rustc_hash::FxHashSet;
@@ -50,10 +50,12 @@ pub struct UiSession {
     pub markdown_preview_font_size_px: Option<u32>,
     pub ui_font_family: Option<String>,
     pub editor_font_family: Option<String>,
+    pub font_fallback_families: Vec<String>,
     pub use_font_ligatures: Option<bool>,
     pub date_time_format: Option<String>,
     pub timezone: Option<String>,
     pub show_timezone: Option<bool>,
+    pub show_repo_tab_close_button: Option<bool>,
     pub change_tracking_view: Option<String>,
     pub file_list_layout: Option<String>,
     pub file_list_sort: Option<String>,
@@ -104,7 +106,9 @@ pub struct UiSession {
     pub history_hidden_ref_prefixes: Option<Vec<String>>,
     pub default_history_mode: Option<HistoryMode>,
     pub default_tag_type: Option<DefaultTagType>,
+    pub git_activity_auto_open: Option<GitActivityAutoOpen>,
     pub fetch_prune_deleted_remote_branches: Option<bool>,
+    pub pull_fetch_all_branches: Option<bool>,
     pub auto_fetch_enabled: Option<bool>,
     pub auto_fetch_interval_minutes: Option<AutoFetchInterval>,
     pub recommend_repo_maintenance: Option<bool>,
@@ -212,6 +216,12 @@ pub(crate) struct UiSessionFile {
     ui_font_family: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     editor_font_family: Option<String>,
+    #[serde(
+        default,
+        deserialize_with = "lenient",
+        skip_serializing_if = "Option::is_none"
+    )]
+    font_fallback_families: Option<Vec<String>>,
     #[serde(default, deserialize_with = "lenient")]
     use_font_ligatures: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
@@ -220,6 +230,8 @@ pub(crate) struct UiSessionFile {
     timezone: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     show_timezone: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    show_repo_tab_close_button: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     change_tracking_view: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -321,7 +333,11 @@ pub(crate) struct UiSessionFile {
     #[serde(default, deserialize_with = "lenient")]
     default_tag_type: Option<DefaultTagType>,
     #[serde(default, deserialize_with = "lenient")]
+    git_activity_auto_open: Option<GitActivityAutoOpen>,
+    #[serde(default, deserialize_with = "lenient")]
     fetch_prune_deleted_remote_branches: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    pull_fetch_all_branches: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     auto_fetch_enabled: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
@@ -438,17 +454,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
         .or_else(|| legacy_workspace_from_projection(&file).map(|workspace| vec![workspace]));
     let workspaces = parse_workspaces(stored_workspaces.unwrap_or_default());
     let (legacy_open_repos, legacy_active_repo) = parse_repos(file.open_repos, file.active_repo);
-    // Prefer a workspace with repositories so an empty customized one cannot
-    // blank the legacy projection.
-    let restorable = || {
-        workspaces
-            .iter()
-            .filter(|workspace| workspace.restore_on_launch)
-    };
-    let restored_workspace = restorable()
-        .filter(|workspace| !workspace.repositories.is_empty())
-        .max_by_key(|workspace| workspace.last_activation_order)
-        .or_else(|| restorable().max_by_key(|workspace| workspace.last_activation_order));
+    let restored_workspace = latest_restorable_workspace_preferring_repositories(&workspaces);
     let (open_repos, active_repo) = restored_workspace.map_or_else(
         || {
             if workspaces.is_empty() {
@@ -525,10 +531,12 @@ pub fn load_from_path(path: &Path) -> UiSession {
         markdown_preview_font_size_px: file.markdown_preview_font_size_px,
         ui_font_family: file.ui_font_family,
         editor_font_family: file.editor_font_family,
+        font_fallback_families: file.font_fallback_families.unwrap_or_default(),
         use_font_ligatures: file.use_font_ligatures,
         date_time_format: file.date_time_format,
         timezone: file.timezone,
         show_timezone: file.show_timezone,
+        show_repo_tab_close_button: file.show_repo_tab_close_button,
         change_tracking_view: file.change_tracking_view,
         file_list_layout: file.file_list_layout,
         file_list_sort: file.file_list_sort,
@@ -584,7 +592,9 @@ pub fn load_from_path(path: &Path) -> UiSession {
         history_hidden_ref_prefixes: file.history_hidden_ref_prefixes,
         default_history_mode: file.default_history_mode.map(Into::into),
         default_tag_type: file.default_tag_type,
+        git_activity_auto_open: file.git_activity_auto_open,
         fetch_prune_deleted_remote_branches: file.fetch_prune_deleted_remote_branches,
+        pull_fetch_all_branches: file.pull_fetch_all_branches,
         auto_fetch_enabled: file.auto_fetch_enabled,
         auto_fetch_interval_minutes: file.auto_fetch_interval_minutes,
         recommend_repo_maintenance: file.recommend_repo_maintenance,
@@ -594,6 +604,20 @@ pub fn load_from_path(path: &Path) -> UiSession {
             .map(path_from_storage_key),
         external_code_editor: external_code_editor_from_file(file.external_code_editor),
     }
+}
+
+fn latest_restorable_workspace_preferring_repositories(
+    workspaces: &[Workspace],
+) -> Option<&Workspace> {
+    workspaces
+        .iter()
+        .filter(|workspace| workspace.restore_on_launch)
+        .max_by_key(|workspace| {
+            (
+                !workspace.repositories.is_empty(),
+                workspace.last_activation_order,
+            )
+        })
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]

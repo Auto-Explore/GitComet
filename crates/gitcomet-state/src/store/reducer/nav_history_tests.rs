@@ -600,3 +600,22 @@ fn browsing_committed_files_within_a_commit_keeps_commit_selected_on_back() {
     assert_eq!(r.navigation.main_history.cursor, 0);
     assert!(!r.navigation.main_history.can_back());
 }
+
+#[test]
+fn toggling_the_working_tree_folds_into_the_current_step_like_a_ctrl_click() {
+    let toggle = Msg::ToggleHistoryWorkingTree {
+        request_id: None,
+        repo_id: RepoId(1),
+        tree: crate::model::SelectedWorkingTree::Own,
+    };
+    let ctrl_click = Msg::SelectCommitMulti {
+        request_id: None,
+        repo_id: RepoId(1),
+        commit_id: CommitId("a".into()),
+        mode: crate::msg::CommitSelectMode::Toggle,
+        clicked_index: None,
+        visible_order: None,
+    };
+    assert_eq!(view_navigation(&toggle), view_navigation(&ctrl_click));
+    assert!(!pushes(&toggle));
+}
