@@ -11,7 +11,7 @@ use crate::painting::{
     paint_terminal_canvas_state, terminal_cursor_width, terminal_row_fingerprint,
     terminal_snap_to_device_pixels,
 };
-use alacritty_terminal::grid::{Dimensions, Grid, Scroll};
+use alacritty_terminal::grid::{Dimensions, Grid, Row, Scroll};
 use alacritty_terminal::index::{Column, Line};
 use alacritty_terminal::term::cell::{Cell as AlacCell, Flags};
 use gitcomet_ui_kit::text_selection::{SelectionUnit, UnitAnchor};
@@ -1209,7 +1209,7 @@ impl TerminalViewportView {
         if let Some(picked) = self.selection_drag_unit {
             let under_pointer = self
                 .selection_unit_at(picked.unit, point)
-                .unwrap_or((point, point));
+                .unwrap_or_else(|| self.glyph_cells_at(point));
             let (start, end) = picked.extend(under_pointer);
             let span = (Some(start), Some(end));
             let changed = (self.selection_start, self.selection_end) != span;
@@ -1343,39 +1343,64 @@ impl TerminalViewportView {
         &self,
         point: TerminalGridPoint,
     ) -> Option<(TerminalGridPoint, TerminalGridPoint)> {
-        let term_lock = self.term_lock.as_ref()?;
-        // Dimensions from the live grid, so a row captured before a resize or a
-        // scrollback eviction cannot index out of range.
-        let geometry = self.grid_geometry()?;
-        let cols = geometry.columns;
-        if cols == 0 || point.col as usize >= cols {
-            return None;
-        }
-        if point.row
-            != terminal_clamp_grid_row(point.row, geometry.history_size, geometry.screen_lines)
-        {
-            return None;
-        }
-        let chars: Vec<char> = {
-            let term = term_lock.lock();
-            let grid = term.grid();
-            let line = Line(point.row);
+        let chars: Vec<char> = self.with_grid_row(point, |row, cols| {
             (0..cols)
                 .map(|c| {
-                    let cell = &grid[line][Column(c)];
-                    if cell.flags.contains(Flags::WIDE_CHAR_SPACER) {
-                        ' '
-                    } else {
-                        cell.c
-                    }
+                    // A wide character's second cell reads as that character,
+                    // so both cells sit in its word.
+                    let owner = usize::from(is_wide_char_continuation(row, c));
+                    row[Column(c - owner)].c
                 })
                 .collect()
-        };
+        })?;
         let (left, right) = terminal_word_bounds(&chars, point.col as usize)?;
         Some((
             TerminalGridPoint::new(point.row, left as u16),
             TerminalGridPoint::new(point.row, right as u16),
         ))
+    }
+
+    /// The cells of the glyph at `point`: both cells of a wide character,
+    /// whichever of the two `point` is. `point` alone where the grid has no
+    /// such cell.
+    fn glyph_cells_at(&self, point: TerminalGridPoint) -> (TerminalGridPoint, TerminalGridPoint) {
+        let col = point.col as usize;
+        let cells = self.with_grid_row(point, |row, cols| {
+            if is_wide_char_continuation(row, col) {
+                (col - 1, col)
+            } else if col + 1 < cols && is_wide_char_continuation(row, col + 1) {
+                (col, col + 1)
+            } else {
+                (col, col)
+            }
+        });
+        let (first, last) = cells.unwrap_or((col, col));
+        (
+            TerminalGridPoint::new(point.row, first as u16),
+            TerminalGridPoint::new(point.row, last as u16),
+        )
+    }
+
+    /// Reads the live grid row holding `point`, with the grid's column count.
+    /// `None` when `point` lies outside the grid.
+    fn with_grid_row<R>(
+        &self,
+        point: TerminalGridPoint,
+        read: impl FnOnce(&Row<AlacCell>, usize) -> R,
+    ) -> Option<R> {
+        let term = self.term_lock.as_ref()?.lock();
+        // Dimensions from the live grid, so a point captured before a resize
+        // or a scrollback eviction cannot index out of range.
+        let grid = term.grid();
+        let cols = grid.columns();
+        if point.col as usize >= cols {
+            return None;
+        }
+        if point.row != terminal_clamp_grid_row(point.row, grid.history_size(), grid.screen_lines())
+        {
+            return None;
+        }
+        Some(read(&grid[Line(point.row)], cols))
     }
 
     pub(super) fn queue_mouse_event(
@@ -1923,6 +1948,11 @@ fn pixels_bits(value: Pixels) -> u32 {
 fn pixels_to_u16(value: Pixels) -> u16 {
     let raw: f32 = value.into();
     raw as u16
+}
+
+/// Whether cell `col` of `row` is the second cell of a wide character.
+fn is_wide_char_continuation(row: &Row<AlacCell>, col: usize) -> bool {
+    col > 0 && row[Column(col)].flags.contains(Flags::WIDE_CHAR_SPACER)
 }
 
 /// Appends `row`'s characters in `cols`, blanks as spaces and wide-char
