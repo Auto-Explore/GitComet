@@ -393,11 +393,11 @@ impl Extension for Layer {
                     )
                     .with_section(
                         BuiltinSection::Tags,
-                        SectionOverride::Replace(SidebarSectionRows::new(
+                        SectionOverride::Replace(Box::new(SidebarSectionRows::new(
                             label,
                             label,
                             vec![SidebarRow::new("row", "row", noop())],
-                        )),
+                        ))),
                     )
                     .with_row(
                         BuiltinRowKey::Worktree(LINKED_WORKTREE.into()),
@@ -657,5 +657,174 @@ fn row_buttons_menus_and_decorator_menus_reach_their_rows(cx: &mut gpui::TestApp
     assert!(
         labels.len() > 1 && labels.last().map(String::as_str) == Some("Review worktree"),
         "the worktree's own menu, then the decorator's entry: {labels:?}"
+    );
+}
+
+/// A section of sessions after the worktrees that its extension can take
+/// away again, as one does when its feature is switched off.
+struct Sessions {
+    signal: SlotSignal,
+    shown: Rc<Cell<bool>>,
+}
+
+impl Extension for Sessions {
+    fn id(&self) -> ExtensionId {
+        ExtensionId::new("com.example.sessions").unwrap()
+    }
+
+    fn register(&self, r: &mut Registrar) {
+        let shown = self.shown.clone();
+        r.sidebar_provider(
+            "sessions",
+            SidebarProvider::new(self.signal.clone(), move |_, _| {
+                if !shown.get() {
+                    return Vec::new();
+                }
+                let row =
+                    |id: &'static str| SidebarRow::new(id, id, HostedAction::new("Open", |_| {}));
+                vec![
+                    SidebarSectionRows::new(
+                        "sessions",
+                        "Sessions",
+                        vec![row("first"), row("second")],
+                    )
+                    .with_icon("icons/terminal.svg")
+                    .with_placement(SidebarPlacement::After(BuiltinSection::Worktrees))
+                    .with_group(
+                        SidebarGroup::new("stopped", "1 stopped", vec![row("third")])
+                            .collapsed_by_default(),
+                    ),
+                ]
+            }),
+        );
+    }
+}
+
+#[gpui::test]
+fn a_contributed_section_opens_from_its_icon_in_the_collapsed_rail(cx: &mut gpui::TestAppContext) {
+    let signal = SlotSignal::default();
+    let shown = Rc::new(Cell::new(true));
+    cx.update(|cx| {
+        super::super::extension_host::install(
+            Registry::build(vec![Box::new(Sessions {
+                signal: signal.clone(),
+                shown: shown.clone(),
+            })])
+            .unwrap(),
+            cx,
+        )
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|w, cx| GitCometView::new(store, events, None, w, cx));
+    let mut repo = RepoState::new_opening(
+        RepoId(1),
+        RepoSpec {
+            workdir: "/tmp/extension-rail".into(),
+        },
+    );
+    repo.open = Loadable::Ready(());
+    repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
+    let state = Arc::new(AppState {
+        active_repo: Some(repo.id),
+        repos: vec![repo],
+        git_runtime: available_git_runtime_state(),
+        ..AppState::test_default()
+    });
+    // Collapsed before the repository arrives: the expanded sidebar never
+    // draws, so only the rail can have asked the extension for its section.
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            view.set_sidebar_collapsed(true, cx);
+            test_support::push_test_state(view, state, cx)
+        });
+        extension_host::window_opened(&view, cx);
+    });
+    cx.run_until_parked();
+    finish_pane_transitions(cx, &view);
+
+    let icon = cx
+        .debug_bounds("collapsed_sidebar_icon_contribution_0")
+        .expect("the contributed section's icon in the rail");
+    let worktrees = cx
+        .debug_bounds("collapsed_sidebar_icon_worktrees")
+        .expect("the worktrees icon");
+    let local = cx
+        .debug_bounds("collapsed_sidebar_icon_local")
+        .expect("the local branches icon");
+    assert!(
+        worktrees.bottom() <= icon.top() && icon.bottom() <= local.top(),
+        "placed after the worktrees, as in the list"
+    );
+
+    cx.simulate_click(icon.center(), gpui::Modifiers::default());
+    cx.run_until_parked();
+    finish_pane_transitions(cx, &view);
+    let panel = cx
+        .debug_bounds("collapsed_sidebar_popover")
+        .expect("the section's popover");
+    for row in ["sidebar_contribution_0_0", "sidebar_contribution_0_1"] {
+        let bounds = cx.debug_bounds(row).expect("the section's row");
+        assert!(panel.contains(&bounds.center()), "{row} is in the popover");
+    }
+    assert!(
+        cx.debug_bounds("sidebar_contribution_group_2").is_some(),
+        "its folded group follows its rows"
+    );
+    assert!(
+        cx.debug_bounds("sidebar_contribution_header_0").is_none(),
+        "the popover's own title stands in for the section's header"
+    );
+    assert!(
+        cx.debug_bounds("collapsed_popover_section_menu").is_none(),
+        "a contributed section has no section menu"
+    );
+    cx.update(|_, app| {
+        assert_eq!(
+            view.read(app)
+                .sidebar_pane
+                .read(app)
+                .collapsed_section_title(&CollapsedSidebarSection::Contributed(
+                    "section:extension:com.example.sessions/sessions/sessions".into()
+                ))
+                .as_ref(),
+            "Sessions"
+        );
+    });
+
+    // The extension takes its section away: the icon goes and so does the
+    // popover that showed it.
+    shown.set(false);
+    signal.bump();
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.invalidate_extension_slot(Slot::Sidebar, cx)
+        })
+    });
+    cx.run_until_parked();
+    finish_pane_transitions(cx, &view);
+    assert!(
+        cx.debug_bounds("collapsed_sidebar_icon_contribution_0")
+            .is_none(),
+        "no section, no icon"
+    );
+    cx.update(|_, app| assert!(view.read(app).sidebar_collapsed_popover.is_none()));
+    assert!(
+        cx.debug_bounds("collapsed_sidebar_icon_worktrees")
+            .is_some()
+    );
+
+    // And brings it back.
+    shown.set(true);
+    signal.bump();
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.invalidate_extension_slot(Slot::Sidebar, cx)
+        })
+    });
+    cx.run_until_parked();
+    finish_pane_transitions(cx, &view);
+    assert!(
+        cx.debug_bounds("collapsed_sidebar_icon_contribution_0")
+            .is_some()
     );
 }

@@ -9,6 +9,9 @@ use gitcomet_extension_api::{
 };
 use std::rc::Rc;
 
+/// What a contributed section without an icon of its own shows.
+const CONTRIBUTED_SECTION_ICON_PATH: &str = "icons/box.svg";
+
 pub(super) struct SidebarContributions {
     providers: Vec<(gitcomet_extension_api::ContributionId, SidebarProvider)>,
     decorators: Vec<(gitcomet_extension_api::ContributionId, SidebarDecorator)>,
@@ -64,9 +67,14 @@ impl SidebarContributions {
 }
 
 impl SidebarPaneView {
-    pub(super) fn sync_contributed_rows(&mut self, cx: &App) {
+    /// Asks the extensions for their sections and overrides again when a
+    /// signal or the repository moved, and says whether it did.
+    ///
+    /// Reads the window's root view for its host, so never call it from
+    /// inside the root's own update or render.
+    pub(in crate::view) fn sync_contributed_rows(&mut self, cx: &App) -> bool {
         let Some(providers) = &mut self.contributions else {
-            return;
+            return false;
         };
         let repo = self
             .state
@@ -78,7 +86,7 @@ impl SidebarPaneView {
                 .signal_revisions()
                 .eq(providers.revisions.iter().copied())
         {
-            return;
+            return false;
         }
         providers.repository = repository;
         providers.revisions = providers.signal_revisions().collect();
@@ -87,13 +95,13 @@ impl SidebarPaneView {
         providers.overrides = Rc::default();
         providers.revision += 1;
         if repo.is_none() {
-            return;
+            return true;
         }
         let Some(context) = self.repository_view_context(cx) else {
-            return;
+            return true;
         };
         let Some(providers) = &mut self.contributions else {
-            return;
+            return true;
         };
         for (id, provider) in &providers.providers {
             crate::view::perf::extension_dispatch();
@@ -117,61 +125,96 @@ impl SidebarPaneView {
                     providers.sections[superseded].rows.clear();
                 }
                 if let SectionOverride::Replace(section) = change {
-                    let ix = push_section(&mut providers.sections, id, section.clone());
+                    let ix = push_section(&mut providers.sections, id, (**section).clone());
                     providers.replacing.push((*builtin, ix));
                 }
             }
             overrides.extend(changes);
         }
         providers.overrides = Rc::new(overrides);
+        true
     }
 
-    pub(in crate::view) fn contributed_header(
+    /// The collapsed rail's icons, top to bottom: the sections of the branch
+    /// list in its order, contributed ones among the built-in ones, then
+    /// Files. A section an extension hid has no icon, and one it replaced
+    /// shows the replacement's.
+    pub(in crate::view) fn collapsed_sidebar_items(&self) -> Vec<CollapsedSidebarItem> {
+        use crate::view::sidebar_presentation::RailSection;
+        let repo = self.active_repo();
+        let builtins: Vec<(BuiltinSection, CollapsedSidebarSection)> = CollapsedSidebarSection::ALL
+            .into_iter()
+            .filter(|section| section.is_available(repo))
+            .filter_map(|section| Some((section.builtin_section()?, section)))
+            .collect();
+        let mut items: Vec<CollapsedSidebarItem> = match &self.contributions {
+            Some(contributions) => {
+                let listed: Vec<BuiltinSection> =
+                    builtins.iter().map(|(builtin, _)| *builtin).collect();
+                crate::view::sidebar_presentation::rail_sections(&listed, contributions.sections())
+                    .into_iter()
+                    .filter_map(|listed| match listed {
+                        RailSection::Builtin(wanted) => builtins
+                            .iter()
+                            .find(|(builtin, _)| *builtin == wanted)?
+                            .1
+                            .builtin_item(),
+                        RailSection::Contributed(section) => {
+                            let data = contributions.sections.get(section)?;
+                            Some(CollapsedSidebarItem {
+                                section: CollapsedSidebarSection::Contributed(data.id.clone()),
+                                icon: self.contributed_section_icon(section),
+                                title: data.title.clone(),
+                                element_id: format!(
+                                    "collapsed_sidebar_icon_contribution_{section}"
+                                )
+                                .into(),
+                            })
+                        }
+                    })
+                    .collect()
+            }
+            None => builtins
+                .iter()
+                .filter_map(|(_, section)| section.builtin_item())
+                .collect(),
+        };
+        items.extend(CollapsedSidebarSection::Files.builtin_item());
+        items
+    }
+
+    /// The title over a section's rows in the rail's popover.
+    pub(in crate::view) fn collapsed_section_title(
         &self,
-        ctx: &SidebarRowContext,
+        section: &CollapsedSidebarSection,
+    ) -> SharedString {
+        self.collapsed_sidebar_items()
+            .into_iter()
+            .find(|item| item.section == *section)
+            .map(|item| item.title)
+            .unwrap_or_default()
+    }
+
+    /// The icon a contributed section's header and rail entry draw: its own,
+    /// or the one contributed tabs without an icon use.
+    pub(in crate::view) fn contributed_section_icon(&self, section: usize) -> SharedString {
+        self.contributions
+            .as_ref()
+            .and_then(|contributions| contributions.sections.get(section))
+            .and_then(|data| data.icon.clone())
+            .unwrap_or_else(|| CONTRIBUTED_SECTION_ICON_PATH.into())
+    }
+
+    /// What a click on a contributed section's header runs, if its extension
+    /// gave it something other than scrolling to do.
+    pub(in crate::view) fn contributed_section_header_action(
+        &self,
         section: usize,
-        title: SharedString,
-        collapsed: bool,
-        collapse_key: SharedString,
-        cx: &mut gpui::Context<Self>,
-    ) -> AnyElement {
-        div()
-            .id(("sidebar_contribution_header", section))
-            .debug_selector(move || format!("sidebar_contribution_header_{section}"))
-            .h(ctx.row_height())
-            .pl(ctx.header_indent_px())
-            .pr(ctx.trailing_pad())
-            .flex()
-            .items_center()
-            .gap(ctx.gap())
-            // Sized like the built-in section headers and rows.
-            .text_size(AppTheme::current(cx).ui_text(14.0))
-            .font_weight(gpui::FontWeight::MEDIUM)
-            // An icon like the built-in sections', or the collapse chevron.
-            .child(
-                match self
-                    .contributions
-                    .as_ref()
-                    .and_then(|contributions| contributions.sections.get(section))
-                    .and_then(|data| data.icon.clone())
-                {
-                    Some(icon) => ctx.named_icon_slot(icon),
-                    None => ctx.header_chevron_slot(collapsed),
-                },
-            )
-            .child(title)
-            .control_interaction(
-                controls::InteractionStyle::new(AppTheme::current(cx)),
-                controls::InteractionState::default(),
-            )
-            .on_activate(
-                false,
-                controls::ControlActivation::Action,
-                cx.listener(move |view, _, _, cx| {
-                    view.toggle_active_repo_collapse_key(collapse_key.clone(), cx);
-                }),
-            )
-            .into_any_element()
+    ) -> Option<HostedAction> {
+        self.contributions
+            .as_ref()
+            .and_then(|contributions| contributions.sections.get(section))
+            .and_then(|data| data.header_action.clone())
     }
 
     /// What every extension's sidebar callback is told: this window and its

@@ -1305,7 +1305,7 @@ mod contributed {
     }
 
     #[test]
-    fn a_collapsed_section_keeps_its_header_and_hides_its_rows() {
+    fn a_section_stays_open_whatever_collapse_key_is_stored() {
         let (state, _) = review_cache_fixture();
         let sections = [section("deploys", SidebarPlacement::End, &["one", "two"])];
         let collapsed = BTreeMap::from([(
@@ -1324,15 +1324,15 @@ mod contributed {
         let header = header_ix(&p, &sections[0].id);
         assert!(matches!(
             p.rows[header],
-            BranchSidebarRow::ContributionHeader {
-                collapsed: true,
-                ..
-            }
+            BranchSidebarRow::ContributionHeader { .. }
         ));
-        assert!(
-            !p.rows
+        assert_eq!(
+            p.rows
                 .iter()
-                .any(|row| matches!(row, BranchSidebarRow::ContributionItem { .. }))
+                .filter(|row| matches!(row, BranchSidebarRow::ContributionItem { .. }))
+                .count(),
+            2,
+            "a built-in section never collapses in the sidebar, and neither does this"
         );
     }
 
@@ -1358,6 +1358,143 @@ mod contributed {
             row,
             BranchSidebarRow::ContributionHeader { .. } | BranchSidebarRow::ContributionItem { .. }
         )));
+    }
+
+    #[test]
+    fn a_rail_section_of_a_contributed_section_holds_exactly_its_rows() {
+        let (state, _) = review_cache_fixture();
+        let sections = [
+            section(
+                "sessions",
+                SidebarPlacement::After(BuiltinSection::LocalBranches),
+                &["a", "b"],
+            )
+            .with_group(
+                gitcomet_extension_api::SidebarGroup::new(
+                    "stopped",
+                    "1 stopped",
+                    vec![SidebarRow::new("c", "c", HostedAction::new("Open", |_| {}))],
+                )
+                .collapsed_by_default(),
+            ),
+            section("later", SidebarPlacement::End, &["z"]),
+        ];
+        let rail = build(
+            &mut SidebarPresentationCache::default(),
+            &state,
+            &BTreeMap::new(),
+            "",
+            Some(sections[0].id.as_ref()),
+            1,
+            &sections,
+        );
+        let labels: Vec<String> = rail
+            .rows
+            .iter()
+            .map(|row| match row {
+                BranchSidebarRow::ContributionItem { label, .. } => label.to_string(),
+                BranchSidebarRow::ContributionGroup { label, .. } => format!("[{label}]"),
+                other => panic!("a row of another section: {other:?}"),
+            })
+            .collect();
+        assert_eq!(
+            labels,
+            ["a", "b", "[1 stopped]"],
+            "its rows and its folded group, without its header"
+        );
+    }
+
+    #[test]
+    fn the_rail_lists_sections_in_the_order_the_list_shows_them() {
+        use RailSection::{Builtin, Contributed};
+        let builtins = [
+            BuiltinSection::Worktrees,
+            BuiltinSection::LocalBranches,
+            BuiltinSection::RemoteBranches,
+            BuiltinSection::Stashes,
+            BuiltinSection::Tags,
+        ];
+        let sections = [
+            section(
+                "before-local",
+                SidebarPlacement::Before(BuiltinSection::LocalBranches),
+                &["a"],
+            ),
+            section(
+                "after-worktrees",
+                SidebarPlacement::After(BuiltinSection::Worktrees),
+                &["a"],
+            ),
+            section("end", SidebarPlacement::End, &["a"]),
+            // The repository shows no git-annex section, so this goes last.
+            section(
+                "after-annex",
+                SidebarPlacement::After(BuiltinSection::Annex),
+                &["a"],
+            ),
+            section("empty", SidebarPlacement::End, &[]),
+            section(
+                "captioned",
+                SidebarPlacement::After(BuiltinSection::Tags),
+                &[],
+            )
+            .with_empty_caption("Nothing yet."),
+            section("replacement", SidebarPlacement::End, &["a"]),
+        ];
+        let listed = |replacing: &[(BuiltinSection, usize)], overrides: &SidebarOverrides| {
+            rail_sections(
+                &builtins,
+                ContributedSections {
+                    revision: 1,
+                    sections: &sections,
+                    replacing,
+                    overrides,
+                },
+            )
+        };
+        assert_eq!(
+            listed(&[], &SidebarOverrides::default()),
+            [
+                Builtin(BuiltinSection::Worktrees),
+                Contributed(0),
+                Contributed(1),
+                Builtin(BuiltinSection::LocalBranches),
+                Builtin(BuiltinSection::RemoteBranches),
+                Builtin(BuiltinSection::Stashes),
+                Builtin(BuiltinSection::Tags),
+                Contributed(2),
+                Contributed(3),
+                Contributed(5),
+                Contributed(6),
+            ],
+            "a section with nothing to show has no icon"
+        );
+
+        // A hidden section leaves the rail, and a replaced one hands its
+        // place to the replacement.
+        let overrides = SidebarOverrides::new()
+            .with_section(
+                BuiltinSection::Stashes,
+                gitcomet_extension_api::SectionOverride::Hide,
+            )
+            .with_section(
+                BuiltinSection::Tags,
+                gitcomet_extension_api::SectionOverride::Replace(Box::new(sections[6].clone())),
+            );
+        assert_eq!(
+            listed(&[(BuiltinSection::Tags, 6)], &overrides),
+            [
+                Builtin(BuiltinSection::Worktrees),
+                Contributed(0),
+                Contributed(1),
+                Builtin(BuiltinSection::LocalBranches),
+                Builtin(BuiltinSection::RemoteBranches),
+                Contributed(6),
+                Contributed(2),
+                Contributed(3),
+                Contributed(5),
+            ]
+        );
     }
 
     #[test]
@@ -1519,7 +1656,7 @@ mod contributed {
         let sections = [section("own-tags", SidebarPlacement::End, &[])];
         let replace = SidebarOverrides::new().with_section(
             BuiltinSection::Tags,
-            SectionOverride::Replace(sections[0].clone()),
+            SectionOverride::Replace(Box::new(sections[0].clone())),
         );
         let p = changed(
             &state,
@@ -1554,7 +1691,7 @@ mod contributed {
         let sections = [section("own-tags", SidebarPlacement::End, &["release"])];
         let replace = SidebarOverrides::new().with_section(
             BuiltinSection::Tags,
-            SectionOverride::Replace(sections[0].clone()),
+            SectionOverride::Replace(Box::new(sections[0].clone())),
         );
         let p = changed(
             &state,

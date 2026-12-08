@@ -66,7 +66,7 @@ pub(super) fn fixture(count: usize, section: CollapsedSidebarSection) -> Arc<App
     })
 }
 
-fn row_selector(section: CollapsedSidebarSection, index: usize) -> &'static str {
+fn row_selector(section: &CollapsedSidebarSection, index: usize) -> &'static str {
     // GPUI's test bounds API requires static selectors; only the first and last
     // selectors of the nine fixtures are retained here.
     let selector = match section {
@@ -90,7 +90,7 @@ fn auxiliary_sidebar_lists_and_popups_keep_rendering_bounded(cx: &mut gpui::Test
             CollapsedSidebarSection::Worktrees,
             CollapsedSidebarSection::Stashes,
         ] {
-            let state = fixture(count, section);
+            let state = fixture(count, section.clone());
             let last = count - 1;
             cx.update(|_window, app| {
                 view.update(app, |view, cx| {
@@ -125,7 +125,7 @@ fn auxiliary_sidebar_lists_and_popups_keep_rendering_bounded(cx: &mut gpui::Test
             cx.update(|_window, app| {
                 view.update(app, |view, cx| {
                     view.set_sidebar_collapsed(true, cx);
-                    view.open_sidebar_collapsed_popover(section, cx);
+                    view.open_sidebar_collapsed_popover(section.clone(), cx);
                 })
             });
             test_support::redraw(cx);
@@ -137,8 +137,8 @@ fn auxiliary_sidebar_lists_and_popups_keep_rendering_bounded(cx: &mut gpui::Test
                     presentation.rows
                 })
             });
-            assert!(cx.debug_bounds(row_selector(section, 0)).is_some());
-            assert!(cx.debug_bounds(row_selector(section, last)).is_none());
+            assert!(cx.debug_bounds(row_selector(&section, 0)).is_some());
+            assert!(cx.debug_bounds(row_selector(&section, last)).is_none());
             cx.update(|_window, app| pane.update(app, |_pane, cx| cx.notify()));
             test_support::redraw(cx);
             cx.update(|_window, app| {
@@ -159,10 +159,10 @@ fn auxiliary_sidebar_lists_and_popups_keep_rendering_bounded(cx: &mut gpui::Test
             });
             test_support::redraw(cx);
             assert!(
-                cx.debug_bounds(row_selector(section, last)).is_some(),
+                cx.debug_bounds(row_selector(&section, last)).is_some(),
                 "last {section:?} / {count} row must render after scrolling"
             );
-            assert!(cx.debug_bounds(row_selector(section, 0)).is_none());
+            assert!(cx.debug_bounds(row_selector(&section, 0)).is_none());
             cx.simulate_resize(gpui::size(px(1000.0), px(680.0)));
             test_support::redraw(cx);
             cx.update(|_window, app| assert!(pane.read(app).rendered_rows < 160));

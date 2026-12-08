@@ -309,8 +309,15 @@ pub struct SidebarSectionRows {
     pub rows: Vec<SidebarRow>,
     pub files: Option<SidebarFileSet>,
     pub placement: SidebarPlacement,
-    /// Drawn in the header's icon column, like the built-in sections' icons.
+    /// Drawn in the header's icon column, like the built-in sections' icons,
+    /// and as the section's icon in the collapsed rail. A section without
+    /// one shows `icons/box.svg`.
     pub icon: Option<SharedString>,
+    /// What a click on the header does instead of scrolling to the section,
+    /// which is what every header does by default. Its label is the header's
+    /// tooltip. While the header is stuck to an edge of the list, away from
+    /// its rows, a click still scrolls to them, as a stuck folder's does.
+    pub header_action: Option<HostedAction>,
     /// After `rows`, each behind its own collapsible line.
     pub groups: Vec<SidebarGroup>,
     /// Shown, quietly, when the section has no rows or groups; without it an
@@ -331,6 +338,7 @@ impl SidebarSectionRows {
             files: None,
             placement: SidebarPlacement::End,
             icon: None,
+            header_action: None,
             groups: Vec::new(),
             empty_caption: None,
         }
@@ -338,6 +346,11 @@ impl SidebarSectionRows {
 
     pub fn with_icon(mut self, icon: impl Into<SharedString>) -> Self {
         self.icon = Some(icon.into());
+        self
+    }
+
+    pub fn with_header_action(mut self, action: HostedAction) -> Self {
+        self.header_action = Some(action);
         self
     }
 
@@ -544,7 +557,7 @@ pub enum SectionOverride {
     Hide,
     /// These rows in the built-in section's place; their placement is
     /// ignored.
-    Replace(SidebarSectionRows),
+    Replace(Box<SidebarSectionRows>),
 }
 
 /// One decorator's changes to the built-in sidebar for one repository.

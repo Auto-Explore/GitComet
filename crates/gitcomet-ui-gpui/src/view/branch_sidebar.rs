@@ -280,10 +280,11 @@ pub(super) fn remote_group_storage_key(remote: &str, path: &str) -> String {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum BranchSidebarRow {
+    /// An extension section's header. Like a built-in section's, it never
+    /// collapses in the sidebar: a click scrolls to it.
     ContributionHeader {
         section: usize,
         title: SharedString,
-        collapsed: bool,
         collapse_key: SharedString,
     },
     ContributionItem {
