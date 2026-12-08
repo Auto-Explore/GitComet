@@ -1112,6 +1112,21 @@ impl SettingsWindowView {
                 }),
             );
 
+        let diff_case_mode_row = self
+            .toggle_row(
+                "settings_window_diff_case_mode",
+                "Ignore case",
+                self.diff_case_mode == DiffCaseMode::Ignore,
+                theme,
+            )
+            .on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(|this, _e: &ClickEvent, _window, cx| {
+                    this.set_diff_case_mode(this.diff_case_mode.toggled(), cx);
+                }),
+            );
+
         let diff_reveal_whitespace_chars_row = self
             .toggle_row(
                 "settings_window_diff_reveal_whitespace_chars",
@@ -1299,6 +1314,7 @@ impl SettingsWindowView {
 
         diff_card = diff_card
             .child(diff_whitespace_mode_row)
+            .child(diff_case_mode_row)
             .child(diff_reveal_whitespace_chars_row)
             .child(diff_word_wrap_row)
             .child(diff_tab_size_row);

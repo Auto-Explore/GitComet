@@ -379,12 +379,13 @@ impl DiffRenderer {
                 signature ^= patch_signature.rotate_left(1);
             }
             signature ^= (self.diff_whitespace_mode.key().len() as u64).rotate_left(7);
+            signature ^= (self.diff_case_mode.key().len() as u64).rotate_left(11);
             signature
         });
         let same_request = self.file_diff_cache_repo_id == Some(repo_id)
             && self.file_diff_cache_target == Some(diff_target.clone())
             && self.file_diff_cache_engine == engine
-            && self.file_diff_cache_whitespace_mode == self.diff_whitespace_mode;
+            && self.file_diff_cache_comparison == self.diff_comparison();
         // The path is recorded when a build lands, so this also means rows exist.
         let same_repo_and_target =
             same_request && self.file_diff_cache_path.as_ref() == Some(&expected_abs_path);
@@ -409,7 +410,7 @@ impl DiffRenderer {
             } else {
                 self.file_diff_cache_repo_id = Some(repo_id);
                 self.file_diff_cache_rev = diff_file_rev;
-                self.file_diff_cache_whitespace_mode = self.diff_whitespace_mode;
+                self.file_diff_cache_comparison = self.diff_comparison();
                 self.file_diff_cache_engine = engine;
                 self.file_diff_cache_target = Some(diff_target);
                 self.reset_file_diff_cache_data();
@@ -467,7 +468,7 @@ impl DiffRenderer {
 
         self.file_diff_cache_repo_id = Some(repo_id);
         self.file_diff_cache_rev = diff_file_rev;
-        self.file_diff_cache_whitespace_mode = self.diff_whitespace_mode;
+        self.file_diff_cache_comparison = self.diff_comparison();
         self.file_diff_cache_engine = engine;
         self.file_diff_cache_target = Some(diff_target);
 
@@ -498,7 +499,7 @@ impl DiffRenderer {
         let seq = self.file_diff_cache_seq;
         self.file_diff_cache_inflight = Some(seq);
         self.file_diff_cache_inflight_signature = content_signature;
-        let whitespace_mode = self.diff_whitespace_mode;
+        let comparison = self.diff_comparison();
         let shared_file = self.hosted_decor.as_mut().map(|decor| {
             SharedFileDiffCache::get_or_replace(
                 &mut decor.file_cache,
@@ -506,7 +507,7 @@ impl DiffRenderer {
                 patch_diff.as_ref(),
                 &workdir,
                 engine,
-                whitespace_mode,
+                comparison,
             )
         });
 
@@ -520,7 +521,7 @@ impl DiffRenderer {
                         file.as_ref(),
                         &workdir,
                         patch_diff.as_deref(),
-                        whitespace_mode,
+                        comparison,
                         engine,
                         gitcomet_difftastic::Request::Visible(&cancellation),
                     )
@@ -544,7 +545,7 @@ impl DiffRenderer {
                     if this.file_diff_cache_repo_id != Some(repo_id)
                         || this.file_diff_cache_rev != diff_file_rev
                         || this.effective_diff_engine() != engine
-                        || this.file_diff_cache_whitespace_mode != whitespace_mode
+                        || this.file_diff_cache_comparison != comparison
                         || this.file_diff_cache_target != Some(diff_target_for_task.clone())
                     {
                         return;
@@ -566,7 +567,7 @@ impl DiffRenderer {
                             this.reset_file_diff_cache_data();
                             this.file_diff_cache_repo_id = Some(repo_id);
                             this.file_diff_cache_rev = diff_file_rev;
-                            this.file_diff_cache_whitespace_mode = whitespace_mode;
+                            this.file_diff_cache_comparison = comparison;
                             this.file_diff_cache_target = Some(diff_target_for_task.clone());
                             this.file_diff_cache_path = Some(expected_abs_path.clone());
                             this.file_diff_cache_content_signature = Some(content_signature);

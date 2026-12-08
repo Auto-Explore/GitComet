@@ -96,6 +96,7 @@ pub(super) fn for_window(root: WeakEntity<GitCometView>) -> DiffCommands {
                     DiffPreference::Whitespace(value) => {
                         root.sync_diff_whitespace_mode_from_pane(value, cx)
                     }
+                    DiffPreference::Case(value) => root.sync_diff_case_mode_from_pane(value, cx),
                     DiffPreference::RevealWhitespace(value) => {
                         root.sync_diff_reveal_whitespace_chars_from_pane(value, cx)
                     }

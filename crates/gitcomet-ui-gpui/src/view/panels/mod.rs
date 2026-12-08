@@ -433,6 +433,9 @@ pub(in crate::view) enum ContextMenuAction {
     SetDiffWhitespaceMode {
         mode: DiffWhitespaceMode,
     },
+    SetDiffCaseMode {
+        mode: DiffCaseMode,
+    },
     SetDiffEngineOverride {
         engine: Option<DiffEngine>,
     },

@@ -355,6 +355,7 @@ impl PopoverHost {
             | ContextMenuAction::SetFileListLayout { .. }
             | ContextMenuAction::SetDiffContentMode { .. }
             | ContextMenuAction::SetDiffWhitespaceMode { .. }
+            | ContextMenuAction::SetDiffCaseMode { .. }
             | ContextMenuAction::SetDiffEngineOverride { .. }
             | ContextMenuAction::SetDiffRevealWhitespaceChars { .. }
             | ContextMenuAction::SetDiffWordWrap { .. }

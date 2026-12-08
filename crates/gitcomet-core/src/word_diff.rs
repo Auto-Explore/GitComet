@@ -598,6 +598,71 @@ pub fn capped_word_diff_ranges_for_file_diff_texts(
     capped_word_diff_ranges(old.as_ref(), new.as_ref())
 }
 
+/// [`capped_word_diff_ranges`] with letter case ignored: a token that differs
+/// only in case is not reported.
+pub fn capped_word_diff_ranges_ignoring_case(
+    old: &str,
+    new: &str,
+) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+    capped_word_diff_ranges(&fold_case(old), &fold_case(new))
+}
+
+/// [`capped_word_diff_ranges_for_file_diff_texts`] with letter case ignored.
+pub fn capped_word_diff_ranges_for_file_diff_texts_ignoring_case(
+    old: &crate::file_diff::FileDiffLineText,
+    new: &crate::file_diff::FileDiffLineText,
+) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+    if old.len() > WORD_DIFF_MAX_BYTES_PER_SIDE
+        || new.len() > WORD_DIFF_MAX_BYTES_PER_SIDE
+        || old.len().saturating_add(new.len()) > WORD_DIFF_MAX_TOTAL_BYTES
+    {
+        return (Vec::new(), Vec::new());
+    }
+
+    capped_word_diff_ranges_ignoring_case(old.as_ref(), new.as_ref())
+}
+
+/// Whether two lines are equal once letter case is ignored.
+pub fn eq_ignoring_case(a: &str, b: &str) -> bool {
+    // Folding keeps every character's encoded length, so equal lines are
+    // equally long.
+    if a.len() != b.len() {
+        return false;
+    }
+    a.eq_ignore_ascii_case(b)
+        || (!(a.is_ascii() && b.is_ascii())
+            && a.chars()
+                .map(fold_case_char)
+                .eq(b.chars().map(fold_case_char)))
+}
+
+/// Lowercases `c` where that keeps its encoded length, so folded text has the
+/// byte offsets of the original and ranges found in one apply to the other.
+/// The few characters whose lowercase form is longer or shorter stay as they
+/// are and compare by exact value.
+#[inline]
+fn fold_case_char(c: char) -> char {
+    if c.is_ascii() {
+        return c.to_ascii_lowercase();
+    }
+    let mut lower = c.to_lowercase();
+    match (lower.next(), lower.next()) {
+        (Some(folded), None) if folded.len_utf8() == c.len_utf8() => folded,
+        _ => c,
+    }
+}
+
+fn fold_case(text: &str) -> std::borrow::Cow<'_, str> {
+    if !text.is_ascii() {
+        return text.chars().map(fold_case_char).collect::<String>().into();
+    }
+    if text.bytes().any(|byte| byte.is_ascii_uppercase()) {
+        text.to_ascii_lowercase().into()
+    } else {
+        text.into()
+    }
+}
+
 pub fn compact_capped_word_diff_ranges(old: &str, new: &str) -> CompactWordDiffRangePair {
     if old.len() > WORD_DIFF_MAX_BYTES_PER_SIDE
         || new.len() > WORD_DIFF_MAX_BYTES_PER_SIDE
@@ -913,6 +978,75 @@ mod tests {
         let (old_ranges, new_ranges) = word_diff_ranges(old, new);
         assert!(old_ranges.is_empty());
         assert!(new_ranges.is_empty());
+    }
+
+    fn changed<'a>(text: &'a str, ranges: &[Range<usize>]) -> Vec<&'a str> {
+        ranges.iter().map(|range| &text[range.clone()]).collect()
+    }
+
+    #[test]
+    fn ignoring_case_reports_no_ranges_for_case_only_edits() {
+        let (old_ranges, new_ranges) =
+            capped_word_diff_ranges_ignoring_case("SELECT name", "select name");
+        assert!(old_ranges.is_empty());
+        assert!(new_ranges.is_empty());
+
+        // The same pair differs when case counts.
+        let (old_ranges, new_ranges) = capped_word_diff_ranges("SELECT name", "select name");
+        assert_eq!(changed("SELECT name", &old_ranges), vec!["SELECT"]);
+        assert_eq!(changed("select name", &new_ranges), vec!["select"]);
+    }
+
+    #[test]
+    fn ignoring_case_still_reports_other_changed_tokens() {
+        let (old, new) = ("SELECT name FROM Users", "select email from Users");
+        let (old_ranges, new_ranges) = capped_word_diff_ranges_ignoring_case(old, new);
+        assert_eq!(changed(old, &old_ranges), vec!["name"]);
+        assert_eq!(changed(new, &new_ranges), vec!["email"]);
+    }
+
+    #[test]
+    fn ignoring_case_ranges_index_the_original_non_ascii_text() {
+        let (old, new) = ("ÄRGER über Öl", "ärger ÜBER Wein");
+        let (old_ranges, new_ranges) = capped_word_diff_ranges_ignoring_case(old, new);
+        assert_eq!(changed(old, &old_ranges), vec!["Öl"]);
+        assert_eq!(changed(new, &new_ranges), vec!["Wein"]);
+    }
+
+    #[test]
+    fn ignoring_case_checks_file_diff_text_len_before_loading() {
+        let old = crate::file_diff::FileDiffLineText::file_slice(
+            std::sync::Arc::new(std::path::PathBuf::from("/definitely/missing/gitcomet-old")),
+            0..WORD_DIFF_MAX_BYTES_PER_SIDE.saturating_add(1),
+            true,
+            false,
+        );
+        let new = crate::file_diff::FileDiffLineText::from("small");
+
+        let (old_ranges, new_ranges) =
+            capped_word_diff_ranges_for_file_diff_texts_ignoring_case(&old, &new);
+        assert!(old_ranges.is_empty());
+        assert!(new_ranges.is_empty());
+    }
+
+    #[test]
+    fn eq_ignoring_case_compares_letters_without_case() {
+        assert!(eq_ignoring_case("SELECT name", "select NAME"));
+        assert!(eq_ignoring_case("Größe ΑΒΓ Жук", "GRÖßE αβγ жУК"));
+        assert!(eq_ignoring_case("", ""));
+
+        assert!(!eq_ignoring_case("select name", "select email"));
+        assert!(!eq_ignoring_case("select  name", "select name"));
+        assert!(!eq_ignoring_case("naïve", "naive"));
+    }
+
+    #[test]
+    fn eq_ignoring_case_keeps_characters_whose_lowercase_changes_length() {
+        // U+212A KELVIN SIGN lowercases to the shorter ASCII `k`; folding it
+        // would move every later offset.
+        assert_eq!(fold_case("\u{212A}elvin"), "\u{212A}elvin");
+        assert!(!eq_ignoring_case("\u{212A}", "k"));
+        assert!(eq_ignoring_case("\u{212A}A", "\u{212A}a"));
     }
 
     #[test]

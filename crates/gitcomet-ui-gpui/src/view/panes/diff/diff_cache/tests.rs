@@ -25,7 +25,7 @@ fn patch_visual_line_kinds_ignore_whitespace_only_groups() {
         (DiffLineKind::Add, "+let value=1;"),
     ]);
 
-    let visual = visual_line_kinds_for_patch_diff(&diff, DiffWhitespaceMode::Ignore);
+    let visual = visual_line_kinds_for_patch_diff(&diff, DiffWhitespaceMode::Ignore.into());
 
     assert_eq!(
         visual,
@@ -46,7 +46,7 @@ fn patch_visual_line_kinds_ignore_line_break_only_groups() {
         (DiffLineKind::Add, "+foobar"),
     ]);
 
-    let visual = visual_line_kinds_for_patch_diff(&diff, DiffWhitespaceMode::Ignore);
+    let visual = visual_line_kinds_for_patch_diff(&diff, DiffWhitespaceMode::Ignore.into());
 
     assert_eq!(
         visual,
@@ -68,7 +68,7 @@ fn patch_visual_line_kinds_ignore_eof_marker_between_equal_lines() {
         (DiffLineKind::Add, "+foo"),
     ]);
 
-    let visual = visual_line_kinds_for_patch_diff(&diff, DiffWhitespaceMode::Ignore);
+    let visual = visual_line_kinds_for_patch_diff(&diff, DiffWhitespaceMode::Ignore.into());
 
     assert_eq!(
         visual,
@@ -90,7 +90,7 @@ fn patch_visual_line_kinds_ignore_eof_marker_after_equal_lines() {
         (DiffLineKind::Context, "\\ No newline at end of file"),
     ]);
 
-    let visual = visual_line_kinds_for_patch_diff(&diff, DiffWhitespaceMode::Ignore);
+    let visual = visual_line_kinds_for_patch_diff(&diff, DiffWhitespaceMode::Ignore.into());
 
     assert_eq!(
         visual,
@@ -111,11 +111,109 @@ fn patch_visual_line_kinds_keep_real_content_changes() {
         (DiffLineKind::Add, "+let result = 1;"),
     ]);
 
-    let visual = visual_line_kinds_for_patch_diff(&diff, DiffWhitespaceMode::Ignore);
+    let visual = visual_line_kinds_for_patch_diff(&diff, DiffWhitespaceMode::Ignore.into());
 
     assert_eq!(
         visual,
         vec![DiffLineKind::Hunk, DiffLineKind::Remove, DiffLineKind::Add]
+    );
+}
+
+const IGNORE_CASE: DiffComparison = DiffComparison {
+    whitespace: DiffWhitespaceMode::Show,
+    case: DiffCaseMode::Ignore,
+};
+
+#[test]
+fn patch_visual_line_kinds_ignore_case_only_pairs() {
+    let diff = patch_diff_for_visual_tests(vec![
+        (DiffLineKind::Hunk, "@@ -1,3 +1,3 @@"),
+        (DiffLineKind::Remove, "-SELECT name"),
+        (DiffLineKind::Remove, "-FROM users"),
+        (DiffLineKind::Remove, "-WHERE id = 1"),
+        (DiffLineKind::Add, "+select name"),
+        (DiffLineKind::Add, "+from accounts"),
+        (DiffLineKind::Add, "+where id = 1"),
+    ]);
+
+    // Only the middle pair changed more than its case.
+    assert_eq!(
+        visual_line_kinds_for_patch_diff(&diff, IGNORE_CASE),
+        vec![
+            DiffLineKind::Hunk,
+            DiffLineKind::Context,
+            DiffLineKind::Remove,
+            DiffLineKind::Context,
+            DiffLineKind::Context,
+            DiffLineKind::Add,
+            DiffLineKind::Context,
+        ]
+    );
+    // Case counts by default.
+    assert_eq!(
+        visual_line_kinds_for_patch_diff(&diff, DiffComparison::default()),
+        diff.lines.iter().map(|line| line.kind).collect::<Vec<_>>()
+    );
+}
+
+#[test]
+fn patch_visual_line_kinds_ignoring_case_keep_whitespace_and_unpaired_changes() {
+    let diff = patch_diff_for_visual_tests(vec![
+        (DiffLineKind::Hunk, "@@ -1,2 +1,3 @@"),
+        (DiffLineKind::Remove, "-SELECT  name"),
+        (DiffLineKind::Remove, "-FROM users"),
+        (DiffLineKind::Add, "+select name"),
+        (DiffLineKind::Add, "+from users"),
+        (DiffLineKind::Add, "+FROM USERS"),
+    ]);
+
+    // The first pair also changed its spacing, and the last line has no
+    // removed line to pair with.
+    assert_eq!(
+        visual_line_kinds_for_patch_diff(&diff, IGNORE_CASE),
+        vec![
+            DiffLineKind::Hunk,
+            DiffLineKind::Remove,
+            DiffLineKind::Context,
+            DiffLineKind::Add,
+            DiffLineKind::Context,
+            DiffLineKind::Add,
+        ]
+    );
+}
+
+#[test]
+fn patch_visual_line_kinds_ignore_case_and_whitespace_together() {
+    let diff = patch_diff_for_visual_tests(vec![
+        (DiffLineKind::Hunk, "@@ -1 +1 @@"),
+        (DiffLineKind::Remove, "-SELECT  name"),
+        (DiffLineKind::Add, "+select name"),
+    ]);
+    let neutral = vec![
+        DiffLineKind::Hunk,
+        DiffLineKind::Context,
+        DiffLineKind::Context,
+    ];
+    let changed = vec![DiffLineKind::Hunk, DiffLineKind::Remove, DiffLineKind::Add];
+
+    assert_eq!(
+        visual_line_kinds_for_patch_diff(
+            &diff,
+            DiffComparison {
+                whitespace: DiffWhitespaceMode::Ignore,
+                case: DiffCaseMode::Ignore,
+            },
+        ),
+        neutral
+    );
+    // Either option alone leaves the other difference.
+    assert_eq!(
+        visual_line_kinds_for_patch_diff(&diff, IGNORE_CASE),
+        changed
+    );
+    assert_eq!(
+        visual_line_kinds_for_patch_diff(&diff, DiffWhitespaceMode::Ignore.into()),
+        changed
     );
 }
 

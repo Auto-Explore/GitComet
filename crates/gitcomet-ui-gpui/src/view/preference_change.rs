@@ -2,9 +2,9 @@
 //! window sends these values instead of calling into the root view.
 
 use super::{
-    ChangeTrackingView, DefaultTagType, DiffContentMode, DiffScrollSync, DiffViewMode,
-    DiffWhitespaceMode, FileListLayout, HistoryBranchNamesMode, RemoteMarkdownImagePolicy,
-    RemoteUrlPolicy, TerminalPreferences, ThemeMode, components,
+    ChangeTrackingView, DefaultTagType, DiffCaseMode, DiffContentMode, DiffScrollSync,
+    DiffViewMode, DiffWhitespaceMode, FileListLayout, HistoryBranchNamesMode,
+    RemoteMarkdownImagePolicy, RemoteUrlPolicy, TerminalPreferences, ThemeMode, components,
 };
 use crate::view::date_time::{DateTimeFormat, Timezone};
 
@@ -26,6 +26,7 @@ pub(in crate::view) enum PreferenceChange {
     DiffScrollSync(DiffScrollSync),
     DiffContentMode(DiffContentMode),
     DiffWhitespaceMode(DiffWhitespaceMode),
+    DiffCaseMode(DiffCaseMode),
     DiffViewMode(DiffViewMode),
     DiffEngine(gitcomet_core::diff_engine::DiffEngine),
     DiffRevealWhitespaceChars(bool),

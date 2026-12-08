@@ -280,6 +280,21 @@ impl PopoverHost {
         }
     }
 
+    pub(in crate::view) fn sync_diff_case_mode(
+        &mut self,
+        next: DiffCaseMode,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.diff_case_mode == next {
+            return;
+        }
+
+        self.diff_case_mode = next;
+        if matches!(self.popover, Some(PopoverKind::DiffActionMenu)) {
+            cx.notify();
+        }
+    }
+
     pub(in crate::view) fn sync_diff_reveal_whitespace_chars(
         &mut self,
         next: bool,

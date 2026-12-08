@@ -788,6 +788,17 @@ impl PopoverHost {
                     });
                 });
             }
+            ContextMenuAction::SetDiffCaseMode { mode } => {
+                close_after_action = false;
+                restore_diff_panel_focus_after_action = true;
+                self.diff_case_mode = mode;
+                let diff_renderer = self.diff_renderer.clone();
+                cx.defer(move |cx| {
+                    diff_renderer.update(cx, |pane, cx| {
+                        pane.set_diff_case_mode_and_persist(mode, cx);
+                    });
+                });
+            }
             ContextMenuAction::SetDiffEngineOverride { engine } => {
                 restore_diff_panel_focus_after_action = true;
                 let renderer = self.diff_renderer.clone();

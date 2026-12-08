@@ -23,7 +23,7 @@ fn structural_selection_maps_collapsed_rows_and_never_expands_a_block(
                 new_changes: BTreeMap::from([(1, std::iter::once(0..3).collect()), (4, std::iter::once(0..3).collect())]), blocks: vec![1..2, 4..5] };
             let plan = Arc::new(gitcomet_core::file_diff::structural::plan(&diff, old, new));
             let mut source = StreamedFileDiffSource::new(plan,
-                IndexedFileDiffSource::from_shared(Some(&Arc::from(old))), IndexedFileDiffSource::from_shared(Some(&Arc::from(new))), DiffWhitespaceMode::Show);
+                IndexedFileDiffSource::from_shared(Some(&Arc::from(old))), IndexedFileDiffSource::from_shared(Some(&Arc::from(new))), DiffComparison::default());
             apply_structural(&mut source, diff);
             let source = Arc::new(source);
             pane.file_diff_row_provider = Some(Arc::new(PagedFileDiffRows::new(source.clone(), 10)));
@@ -108,7 +108,7 @@ fn structural_selection_maps_collapsed_rows_and_never_expands_a_block(
             pane.file_diff_cache_target = Some(target);
             pane.file_diff_cache_path = Some(workdir.join("file.rs"));
             pane.file_diff_cache_engine = pane.effective_diff_engine();
-            pane.file_diff_cache_whitespace_mode = pane.diff_whitespace_mode;
+            pane.file_diff_cache_comparison = pane.diff_comparison();
             pane.diff_content_mode = DiffContentMode::Collapsed;
             pane.diff_surface_frame = pane.diff_surface_frame.wrapping_add(1);
             pane.collapsed_diff_visible_rows = Arc::from([
@@ -181,7 +181,7 @@ fn structural_line_keys_follow_the_last_right_click(cx: &mut gpui::TestAppContex
                     plan,
                     IndexedFileDiffSource::from_shared(Some(&Arc::from(old))),
                     IndexedFileDiffSource::from_shared(Some(&Arc::from(new))),
-                    DiffWhitespaceMode::Show,
+                    DiffComparison::default(),
                 );
                 apply_structural(&mut source, diff);
                 let source = Arc::new(source);
@@ -291,7 +291,7 @@ fn identical_text_with_structural_novelty_has_two_inline_sides() {
     ));
     let source = IndexedFileDiffSource::from_shared(Some(&Arc::from(text)));
     let mut source =
-        StreamedFileDiffSource::new(plan, source.clone(), source, DiffWhitespaceMode::Show);
+        StreamedFileDiffSource::new(plan, source.clone(), source, DiffComparison::default());
     apply_structural(&mut source, diff);
     assert_eq!(source.inline_len(), 2);
     assert_eq!(source.inline_visual_kind(0), Some(DiffLineKind::Remove));
@@ -317,7 +317,7 @@ fn a_line_changed_on_one_side_is_one_row_showing_that_side() {
         plan,
         IndexedFileDiffSource::from_shared(Some(&Arc::from(old))),
         IndexedFileDiffSource::from_shared(Some(&Arc::from(new))),
-        DiffWhitespaceMode::Show,
+        DiffComparison::default(),
     );
     apply_structural(&mut source, diff);
     let source = Arc::new(source);
@@ -398,7 +398,7 @@ fn a_structural_build_makes_its_inline_row_maps_once() {
         &file,
         std::path::Path::new("/repo"),
         None,
-        DiffWhitespaceMode::Show,
+        DiffComparison::default(),
         DiffEngine::Difftastic,
         Request::Visible(&CancellationToken::new()),
     )
@@ -459,7 +459,7 @@ fn a_cancelled_difftastic_build_yields_no_rows() {
             &file,
             std::path::Path::new("/repo"),
             None,
-            DiffWhitespaceMode::Show,
+            DiffComparison::default(),
             DiffEngine::Difftastic,
             Request::Visible(cancellation),
         )
@@ -497,7 +497,7 @@ fn a_final_newline_change_draws_the_last_line_once() {
         plan,
         IndexedFileDiffSource::from_shared(Some(&Arc::from(old))),
         IndexedFileDiffSource::from_shared(Some(&Arc::from(new))),
-        DiffWhitespaceMode::Show,
+        DiffComparison::default(),
     );
     apply_structural(&mut source, diff);
     let rows: Vec<_> = (0..source.inline_len())
@@ -575,7 +575,7 @@ fn show_structural_rows(pane: &mut DiffRenderer, old: &str, new: &str, diff: Str
         plan,
         IndexedFileDiffSource::from_shared(Some(&Arc::from(old))),
         IndexedFileDiffSource::from_shared(Some(&Arc::from(new))),
-        DiffWhitespaceMode::Show,
+        DiffComparison::default(),
     );
     apply_structural(&mut source, diff);
     let source = Arc::new(source);
@@ -615,7 +615,7 @@ fn show_structural_rows(pane: &mut DiffRenderer, old: &str, new: &str, diff: Str
     pane.file_diff_cache_target = Some(target);
     pane.file_diff_cache_path = Some(workdir.join("file.js"));
     pane.file_diff_cache_engine = pane.effective_diff_engine();
-    pane.file_diff_cache_whitespace_mode = pane.diff_whitespace_mode;
+    pane.file_diff_cache_comparison = pane.diff_comparison();
     pane.diff_content_mode = DiffContentMode::Full;
     assert!(pane.is_file_diff_view_active());
 }

@@ -392,7 +392,11 @@ pub(in crate::view) use terminal_preferences::{
     parse_terminal_args_multiline, resolve_embedded_shell_program,
     resolve_external_terminal_launch_spec,
 };
-use word_diff::{capped_word_diff_ranges, capped_word_diff_ranges_for_file_diff_texts};
+use word_diff::{
+    capped_word_diff_ranges, capped_word_diff_ranges_for_file_diff_texts,
+    capped_word_diff_ranges_for_file_diff_texts_ignoring_case,
+    capped_word_diff_ranges_ignoring_case,
+};
 
 use commit_message_hover::{CommitMessageHoverHost, CommitMessageHoverState};
 use diff_text_model::CachedDiffStyledText;

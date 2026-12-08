@@ -3,7 +3,10 @@ use super::*;
 pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
     let pane = host.diff_renderer.read(cx);
     let mut model = model_for_diff_actions(
-        host.diff_whitespace_mode,
+        DiffComparison {
+            whitespace: host.diff_whitespace_mode,
+            case: host.diff_case_mode,
+        },
         host.diff_reveal_whitespace_chars,
         host.diff_word_wrap,
         host.diff_show_line_numbers,
@@ -16,13 +19,16 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
                 disabled,
                 ..
             } = item
-                && matches!(
-                    action.as_ref(),
-                    ContextMenuAction::SetDiffWhitespaceMode { .. }
-                )
             {
+                let syntax_based = match action.as_ref() {
+                    ContextMenuAction::SetDiffWhitespaceMode { .. } => {
+                        "Whitespace comparison is syntax-based"
+                    }
+                    ContextMenuAction::SetDiffCaseMode { .. } => "Case comparison is syntax-based",
+                    _ => continue,
+                };
                 *disabled = true;
-                *label = "Whitespace comparison is syntax-based".into();
+                *label = syntax_based.into();
             }
         }
     }
@@ -50,13 +56,14 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
 }
 
 fn model_for_diff_actions(
-    mode: DiffWhitespaceMode,
+    comparison: DiffComparison,
     reveal_whitespace_chars: bool,
     word_wrap: bool,
     show_line_numbers: bool,
 ) -> ContextMenuModel {
-    let show_whitespace = mode == DiffWhitespaceMode::Show;
-    let next_mode = mode.toggled();
+    let show_whitespace = comparison.whitespace == DiffWhitespaceMode::Show;
+    let next_mode = comparison.whitespace.toggled();
+    let ignore_case = comparison.case == DiffCaseMode::Ignore;
 
     ContextMenuModel::new(vec![
         ContextMenuItem::Header("Diff actions".into()),
@@ -67,6 +74,15 @@ fn model_for_diff_actions(
             shortcut: None,
             disabled: false,
             action: Box::new(ContextMenuAction::SetDiffWhitespaceMode { mode: next_mode }),
+        },
+        ContextMenuItem::Entry {
+            label: "Ignore case".into(),
+            icon: ignore_case.then_some("icons/check.svg".into()),
+            shortcut: None,
+            disabled: false,
+            action: Box::new(ContextMenuAction::SetDiffCaseMode {
+                mode: comparison.case.toggled(),
+            }),
         },
         ContextMenuItem::Entry {
             label: "Reveal whitespace characters".into(),
@@ -104,7 +120,7 @@ mod tests {
 
     #[test]
     fn model_toggles_whitespace_mode() {
-        let model = model_for_diff_actions(DiffWhitespaceMode::Show, false, false, true);
+        let model = model_for_diff_actions(DiffWhitespaceMode::Show.into(), false, false, true);
 
         assert!(model.items.iter().any(|item| {
             matches!(
@@ -127,7 +143,7 @@ mod tests {
             )
         }));
 
-        let model = model_for_diff_actions(DiffWhitespaceMode::Ignore, false, false, true);
+        let model = model_for_diff_actions(DiffWhitespaceMode::Ignore.into(), false, false, true);
         assert!(model.items.iter().any(|item| {
             matches!(
                 item,
@@ -149,8 +165,47 @@ mod tests {
     }
 
     #[test]
+    fn model_toggles_case_mode() {
+        fn case_entry(case: DiffCaseMode) -> (bool, DiffCaseMode) {
+            let comparison = DiffComparison {
+                case,
+                ..DiffComparison::default()
+            };
+            model_for_diff_actions(comparison, false, false, true)
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    ContextMenuItem::Entry {
+                        label,
+                        icon,
+                        action,
+                        disabled: false,
+                        ..
+                    } if label.as_ref() == "Ignore case" => match action.as_ref() {
+                        ContextMenuAction::SetDiffCaseMode { mode } => {
+                            Some((icon.is_some(), *mode))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .expect("an enabled Ignore case entry")
+        }
+
+        // Off by default: unchecked, and choosing it turns it on.
+        assert_eq!(
+            case_entry(DiffCaseMode::default()),
+            (false, DiffCaseMode::Ignore)
+        );
+        assert_eq!(
+            case_entry(DiffCaseMode::Ignore),
+            (true, DiffCaseMode::Sensitive)
+        );
+    }
+
+    #[test]
     fn model_toggles_reveal_whitespace_chars_and_word_wrap() {
-        let model = model_for_diff_actions(DiffWhitespaceMode::Show, true, false, true);
+        let model = model_for_diff_actions(DiffWhitespaceMode::Show.into(), true, false, true);
 
         assert!(model.items.iter().any(|item| {
             matches!(
