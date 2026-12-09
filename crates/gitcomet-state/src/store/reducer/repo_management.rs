@@ -1187,6 +1187,14 @@ fn fill_set_active_repo_inline_impl(
         repo_state.set_selected_commit(None);
         repo_state.descriptor_retry_epoch = None;
         repo_state.set_commit_details(Loadable::NotLoaded);
+        // The details held the list a commit's stream walks. The retained
+        // diff is the single-file view's again, which loads it below.
+        if matches!(
+            repo_state.diff_state.stream_scope,
+            Some(crate::model::StreamScope::Commit { .. })
+        ) {
+            repo_state.diff_state.stream_scope = None;
+        }
         // Before `file_browser_load_for_active_files_mode` below reads the
         // source, so the one load it emits already carries the live tree.
         super::effects::sync_file_browser_to_selection(repo_state, follow_selection, sidebar_mode);

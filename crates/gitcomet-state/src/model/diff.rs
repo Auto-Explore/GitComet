@@ -22,8 +22,8 @@ pub struct DiffState {
     pub diff_target: Option<DiffTarget>,
     /// The stream showing the selection, set when a selection is admitted in
     /// stream mode. While set, the stream loads the content and the selection
-    /// loads none. A cleared selection keeps it, so staging the viewed file does
-    /// not close the stream; an explicit dismissal drops it.
+    /// loads none. Staging or discarding the viewed file clears the selection
+    /// and keeps it; everything else that closes the diff drops it.
     pub stream_scope: Option<super::StreamScope>,
     /// Bumped by each selection the user asked for, never by the stream
     /// reporting its viewed file, so the stream scrolls only on a request.
@@ -117,6 +117,23 @@ impl DiffState {
         self.one_sided_side = None;
         self.submodule_summary = Loadable::NotLoaded;
         self.diff_file_image = Loadable::NotLoaded;
+    }
+
+    /// Whether a read of `target` is the selection's to keep: it is the
+    /// selected target and no stream owns it. A read started before a stream
+    /// took the selection over completes into nothing.
+    pub(crate) fn loads_selected(&self, target: &DiffTarget) -> bool {
+        self.stream_scope.is_none() && self.diff_target.as_ref() == Some(target)
+    }
+
+    /// Drops the selection's content and what was loading for it: a stream
+    /// owns the selection and its sections load their own.
+    pub(crate) fn release_selected_content(&mut self) {
+        self.clear_loads();
+        self.diff_reload_in_flight = false;
+        if matches!(self.text_attributes, Loadable::Loading) {
+            self.text_attributes = Loadable::NotLoaded;
+        }
     }
 }
 
@@ -675,6 +692,11 @@ impl RepoState {
             self.diff_state.text_attributes_rev =
                 self.diff_state.text_attributes_rev.wrapping_add(1);
         }
+        // No selection, no stream: a commit, a reset or a reopen ends it.
+        // Only `close_diff_keeping_stream` empties the pane under one.
+        if target.is_none() {
+            self.diff_state.stream_scope = None;
+        }
         self.diff_state.diff_target = target;
     }
 
@@ -682,7 +704,8 @@ impl RepoState {
         self.diff_state.text_override_rev = self.diff_state.text_override_rev.wrapping_add(1);
     }
 
-    /// Empty the diff pane: no target, no loads, no inline submodule or editor.
+    /// Empty the diff pane: no target, no loads, no inline submodule or
+    /// editor, and no stream.
     pub(crate) fn close_diff(&mut self) {
         self.diff_state.inline_submodule_diff = None;
         self.diff_state.content_preview = false;
@@ -691,6 +714,14 @@ impl RepoState {
         self.set_diff_target(None);
         self.diff_state.clear_loads();
         self.bump_diff_state_rev();
+    }
+
+    /// Empties the pane for a file that left the stream's list, or that the
+    /// stream shows as a card: the stream stays and has no selected file.
+    pub(crate) fn close_diff_keeping_stream(&mut self) {
+        let scope = self.diff_state.stream_scope.take();
+        self.close_diff();
+        self.diff_state.stream_scope = scope;
     }
 
     pub(crate) fn bump_diff_state_rev(&mut self) {

@@ -52,9 +52,15 @@ Each file-history opening issues a [`FileHistoryRequestId`](../crates/gitcomet-s
 
 Conflict loads issue a separate [`ConflictLoadRequestId`](../crates/gitcomet-state/src/model/diff.rs). The conflict owner begins each load and accepts only completions matching its current identity and path. Admission precedes session restoration and autosolve, so an earlier same-path load cannot consume a pending restore or replace a newer full conflict load with provisional content.
 
-`AppState.diff_selection_mode` shows History's selected diff alone or as a [diff stream](../crates/gitcomet-state/src/model/diff_stream.rs) of every file in its list. In stream mode, admission records the `StreamScope` that `RepoState::stream_scope` gives the target: a status area, a commit's files or a comparison's. A conflict, a content view or a file outside every list gets no scope and loads as usual.
+`AppState.diff_selection_mode` shows History's selected diff alone or as a [diff stream](../crates/gitcomet-state/src/model/diff_stream.rs) of every file in its list. In stream mode, admission records the `StreamScope` that `RepoState::stream_scope` gives the target: a status area, a commit's files or a comparison's. A conflict, a submodule, a content view or a file outside every list gets no scope and loads as usual, so a submodule keeps its summary.
 
-While a selection has a scope, it holds no content: the reducer's exit withholds every effect that would load it, whichever path planned it, and resets what it marked as loading. Selections the user asks for bump `selection_request_rev`, while the stream's reports of the file being viewed do not, and are refused for files it does not own or once it is dismissed or showing another list. Staging or discarding the selected file keeps the scope. Dismissing the selection or switching context drops it.
+While a selection has a scope, it holds no content: both ways into the reducer (`reduce_prepared` and the store's inline tab switch) withhold every effect that would load it, whichever path planned it, and reset what it marked as loading. Turning the stream on releases what the selection had loaded, and a single-file read that completes afterwards is dropped.
+
+Selections the user asks for bump `selection_request_rev`; the stream's reports of the file being viewed do not. A report carries the request its frame had seen and is dropped once a later request, a dismissal or another list has superseded it. A report for a file the stream shows as a card (a conflict, a submodule) selects nothing and clears the selection, so no file action reaches the file viewed before it.
+
+Staging or discarding the selected file clears the selection and keeps the scope. Everything else that closes the diff drops it: a dismissal, a commit, a reset or another command that clears the selection, and a reopen. A tab switch drops a commit's scope with the details that held its file list, and the retained diff loads in the single-file view.
+
+The user's encoding override belongs to the selected file. A section opened for that file reads with it, a change to it reloads the sections showing the file, and selecting a file again takes back the override its section still reads with.
 
 The stream loads its sections through diff sessions. `Msg::DiffSessionWindow` closes the sessions it lists, then opens or retargets the rest in its order, in one reduction, so their loads queue in screen order on the session lane.
 

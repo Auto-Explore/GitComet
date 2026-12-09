@@ -292,7 +292,22 @@ fn classify_diff_target(
     repo_state: &RepoState,
     target: &DiffTarget,
 ) -> DiffTargetClassification {
-    let is_submodule = match target {
+    if diff_target_is_submodule(inputs, repo_state, target) {
+        return DiffTargetClassification::Submodule;
+    }
+    if repo_state.diff_state.content_preview {
+        return DiffTargetClassification::Ordinary(None);
+    }
+    DiffTargetClassification::Ordinary(repo_state.one_sided_change_side(target))
+}
+
+/// Whether `target` is a submodule, shown as a summary and never as a diff.
+pub(super) fn diff_target_is_submodule(
+    inputs: &ReducerInputs,
+    repo_state: &RepoState,
+    target: &DiffTarget,
+) -> bool {
+    match target {
         DiffTarget::WorkingTree { path, area, .. } => {
             match repo_state.status_entries_for_area(*area) {
                 // A resumed tab plans its kept selection before status reloads.
@@ -317,14 +332,7 @@ fn classify_diff_target(
             .committed_file_change(target)
             .is_some_and(|file| file.is_submodule),
         DiffTarget::CommitRange { .. } => false,
-    };
-    if is_submodule {
-        return DiffTargetClassification::Submodule;
     }
-    if repo_state.diff_state.content_preview {
-        return DiffTargetClassification::Ordinary(None);
-    }
-    DiffTargetClassification::Ordinary(repo_state.one_sided_change_side(target))
 }
 
 pub(super) fn selected_diff_load_plan(

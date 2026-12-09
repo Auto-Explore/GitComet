@@ -309,6 +309,9 @@ pub(crate) fn fill_set_active_repo_inline(
     reconcile_active_nav_history(state, false);
     repo_management::fill_set_active_repo_inline(inputs, state, repo_id, unchanged, effects);
     effects::follow_history_selection(state, effects);
+    let mut withheld = WithheldLoads::new();
+    effects.retain(|effect| !stream_owns_load(state, effect, &mut withheld));
+    release_withheld_loads(state, &withheld);
     finalize_reduced_state(state, Some(false));
 }
 
@@ -665,33 +668,38 @@ fn selected_diff_content_repo(effect: &Effect) -> Option<RepoId> {
 
 /// While a stream owns a repository's selection, the stream loads the content
 /// and the selection holds none. Every reducer path plans its loads as usual;
-/// this one place drops them and resets what they marked loading.
+/// this drops them and resets what they marked loading. Both ways into the
+/// reducer run it: `reduce_prepared` and the store's inline tab switch.
 fn withhold_stream_owned_loads(state: &mut AppState, effects: &mut Vec<Effect>) {
-    let owned = |repo_id: RepoId| {
-        state
-            .repos
-            .iter()
-            .any(|repo| repo.id == repo_id && repo.diff_state.stream_scope.is_some())
+    let mut withheld = WithheldLoads::new();
+    effects.retain(|effect| !stream_owns_load(state, effect, &mut withheld));
+    release_withheld_loads(state, &withheld);
+}
+
+type WithheldLoads = SmallVec<[RepoId; 1]>;
+
+/// Whether `effect` loads a selection its stream owns, recording whose.
+fn stream_owns_load(state: &AppState, effect: &Effect, withheld: &mut WithheldLoads) -> bool {
+    let Some(repo_id) = selected_diff_content_repo(effect) else {
+        return false;
     };
-    let mut withheld = SmallVec::<[RepoId; 1]>::new();
-    effects.retain(|effect| {
-        let Some(repo_id) = selected_diff_content_repo(effect).filter(|id| owned(*id)) else {
-            return true;
-        };
-        if !withheld.contains(&repo_id) {
-            withheld.push(repo_id);
-        }
-        false
-    });
+    let owned = state
+        .repos
+        .iter()
+        .any(|repo| repo.id == repo_id && repo.diff_state.stream_scope.is_some());
+    if owned && !withheld.contains(&repo_id) {
+        withheld.push(repo_id);
+    }
+    owned
+}
+
+fn release_withheld_loads(state: &mut AppState, withheld: &WithheldLoads) {
     for repo in state
         .repos
         .iter_mut()
         .filter(|repo| withheld.contains(&repo.id))
     {
-        repo.diff_state.clear_loads();
-        if matches!(repo.diff_state.text_attributes, Loadable::Loading) {
-            repo.diff_state.text_attributes = Loadable::NotLoaded;
-        }
+        repo.diff_state.release_selected_content();
     }
 }
 
@@ -1064,14 +1072,23 @@ fn reduce_inner(
         Msg::SetDiffSelectionMode { mode } => {
             diff_selection::set_diff_selection_mode(inputs, state, mode)
         }
-        Msg::StreamViewedChanged { repo_id, target } => {
-            diff_selection::stream_viewed_changed(inputs, state, repo_id, target)
-        }
+        Msg::StreamViewedChanged {
+            repo_id,
+            target,
+            request,
+        } => diff_selection::stream_viewed_changed(inputs, state, repo_id, target, request),
         Msg::SetTextOverride {
             repo_id,
             path,
             value,
-        } => diff_selection::set_text_override(inputs, state, repo_id, path, value),
+        } => {
+            let mut effects =
+                diff_selection::set_text_override(inputs, state, repo_id, path.clone(), value);
+            effects.extend(diff_session::set_stream_text_override(
+                inputs, repos, state, repo_id, &path, value,
+            ));
+            effects
+        }
         Msg::OpenInlineSubmoduleDiff {
             repo_id,
             origin,

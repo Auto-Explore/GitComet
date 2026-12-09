@@ -5,7 +5,8 @@ use super::conflict_load::{
 };
 use super::util::{
     SelectedConflictTarget, SelectedDiffLoadPlan, apply_selected_diff_load_plan_state,
-    diff_target_preview_flags, error_loadable, selected_conflict_target, selected_diff_load_plan,
+    diff_target_is_submodule, diff_target_preview_flags, error_loadable, selected_conflict_target,
+    selected_diff_load_plan,
 };
 use crate::model::{
     AppState, ComparisonSource, ConflictFileLoadMode, DiagnosticKind, DiffSelectionMode,
@@ -142,7 +143,10 @@ impl ContentViewMode {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum SelectionOrigin {
     Request,
-    StreamViewed,
+    /// `request` is the selection request the reporting frame had seen.
+    StreamViewed {
+        request: u64,
+    },
 }
 
 pub(super) fn select_diff(
@@ -164,13 +168,16 @@ pub(super) fn select_diff(
 }
 
 /// Selects the stream's viewed file without a history step or a scroll request.
-/// A file the stream does not own is refused, so scrolling past a conflict
-/// never opens the resolver.
+/// A file the stream shows as a card (a conflict, a submodule) is not
+/// selected, so scrolling past one never opens the resolver; it leaves the
+/// stream with no selected file instead, so no file action reaches the file
+/// viewed before it. A report from before the latest request is dropped.
 pub(super) fn stream_viewed_changed(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
     target: DiffTarget,
+    request: u64,
 ) -> Vec<Effect> {
     let mut effects = SelectDiffEffects::new();
     admit_selection(
@@ -179,7 +186,7 @@ pub(super) fn stream_viewed_changed(
         repo_id,
         target,
         ContentViewMode::Diff,
-        SelectionOrigin::StreamViewed,
+        SelectionOrigin::StreamViewed { request },
         &mut effects,
     );
     effects.into_vec()
@@ -201,15 +208,22 @@ pub(super) fn set_diff_selection_mode(
     for repo in &mut state.repos {
         match mode {
             DiffSelectionMode::Stream => {
+                // A summary on screen is a submodule's, including one only
+                // its `.git` marker revealed when it was selected.
+                let summarized = !matches!(repo.diff_state.submodule_summary, Loadable::NotLoaded);
                 let scope = repo
                     .diff_state
                     .diff_target
                     .as_ref()
-                    .filter(|_| !repo.diff_state.content_preview)
+                    .filter(|_| !repo.diff_state.content_preview && !summarized)
                     .and_then(|target| repo.stream_scope(target));
                 if scope.is_some() {
                     repo.diff_state.selection_request_rev =
                         repo.diff_state.selection_request_rev.wrapping_add(1);
+                    // Its section loads its own copy; a read still running
+                    // for the selection is dropped when it completes.
+                    repo.diff_state.release_selected_content();
+                    repo.bump_diff_state_rev();
                 }
                 repo.diff_state.stream_scope = scope;
             }
@@ -659,26 +673,21 @@ fn admit_selection(
     effects: &mut SelectDiffEffects,
 ) {
     let content_preview = mode.is_content_view();
-    // The stream loads what it owns; `withhold_stream_owned_loads` drops the
-    // loads this selection plans below.
-    let stream_scope = (state.diff_selection_mode == DiffSelectionMode::Stream && !content_preview)
-        .then(|| {
-            state
+    let streaming = state.diff_selection_mode == DiffSelectionMode::Stream;
+    // A report is the open stream's, drawn since the latest request: one
+    // from before the stream was dismissed, or before a click that has since
+    // selected another file, selects nothing.
+    if let SelectionOrigin::StreamViewed { request } = origin {
+        let current = streaming
+            && state
                 .repos
                 .iter()
-                .find(|repo| repo.id == repo_id)?
-                .stream_scope(&target)
-        })
-        .flatten();
-    // A report is the current stream's: one drawn before the stream was
-    // dismissed, or moved to another list, selects nothing.
-    if origin == SelectionOrigin::StreamViewed {
-        let current = state
-            .repos
-            .iter()
-            .find(|repo| repo.id == repo_id)
-            .and_then(|repo| repo.diff_state.stream_scope.as_ref());
-        if stream_scope.is_none() || current != stream_scope.as_ref() {
+                .find(|repo| repo.id == repo_id)
+                .is_some_and(|repo| {
+                    repo.diff_state.stream_scope.is_some()
+                        && repo.diff_state.selection_request_rev == request
+                });
+        if !current {
             return;
         }
     }
@@ -714,6 +723,28 @@ fn admit_selection(
     let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) else {
         return;
     };
+    // The stream loads what it owns; `withhold_stream_owned_loads` drops the
+    // loads this selection plans below. A submodule is the single-file
+    // view's: only it loads the summary.
+    let stream_scope = (streaming && !content_preview)
+        .then(|| {
+            repo_state
+                .stream_scope(&target)
+                .filter(|_| !diff_target_is_submodule(inputs, repo_state, &target))
+        })
+        .flatten();
+    if matches!(origin, SelectionOrigin::StreamViewed { .. })
+        && stream_scope != repo_state.diff_state.stream_scope
+    {
+        // Another list's file selects nothing. A card of this stream has no
+        // file to act on: the selection goes and the stream stays.
+        if repo_state.stream_list_scope(&target) == repo_state.diff_state.stream_scope
+            && repo_state.diff_state.diff_target.is_some()
+        {
+            repo_state.close_diff_keeping_stream();
+        }
+        return;
+    }
 
     clear_inline_submodule_diff_state(repo_state);
     repo_state.diff_state.content_preview = content_preview;
@@ -743,6 +774,7 @@ fn admit_selection(
     }
 
     repo_state.set_diff_target(Some(target));
+    adopt_section_text_override(repo_state);
     let load_plan = {
         let target = repo_state
             .diff_state
@@ -775,6 +807,34 @@ fn admit_selection(
             target: target.clone(),
         });
     }
+}
+
+/// A stream's section keeps reading its file with the user's override after
+/// the selection moves off it. Selecting the file again takes that override
+/// back, so the pane names the encoding the section shows.
+fn adopt_section_text_override(repo_state: &mut RepoState) {
+    if repo_state.diff_state.stream_scope.is_none() || repo_state.diff_state.text_override.is_some()
+    {
+        return;
+    }
+    let Some(path) = repo_state
+        .diff_state
+        .diff_target
+        .as_ref()
+        .and_then(DiffTarget::file_path)
+    else {
+        return;
+    };
+    let Some(open) = repo_state
+        .diff_sessions
+        .values()
+        .filter(|session| session.target.file_path() == Some(path))
+        .find_map(|session| session.text_override.clone())
+    else {
+        return;
+    };
+    repo_state.diff_state.text_override = Some(open);
+    repo_state.bump_text_override_rev();
 }
 
 pub(super) fn select_conflict_diff(
@@ -937,14 +997,13 @@ pub(super) fn clear_diff_selection_for_status_action(
             .is_some_and(matches_target);
     if should_close {
         // A stream keeps its scope and selects the file that moves to its top.
-        repo.close_diff();
+        repo.close_diff_keeping_stream();
     }
 }
 
 /// Closes the selected diff and ends any stream showing it.
 pub(super) fn clear_diff_selection(state: &mut AppState, repo_id: RepoId) -> Vec<Effect> {
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
-        repo_state.diff_state.stream_scope = None;
         repo_state.close_diff();
     }
     Vec::new()
@@ -1122,7 +1181,7 @@ pub(super) fn diff_loaded(
     result: std::result::Result<Diff, Error>,
 ) -> Vec<Effect> {
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id)
-        && repo_state.diff_state.diff_target.as_ref() == Some(&target)
+        && repo_state.diff_state.loads_selected(&target)
     {
         // The reload this was waiting for has arrived, whatever it carries and
         // whichever branch below claims it: the rows on screen are about to stop
@@ -1177,7 +1236,7 @@ pub(super) fn text_attributes_loaded(
         .as_ref()
         .and_then(DiffTarget::file_path)
         .is_some_and(|path| target.file_path() == Some(path));
-    if !same_file {
+    if !same_file || repo_state.diff_state.stream_scope.is_some() {
         return Vec::new();
     }
     let next = match result {
@@ -1249,7 +1308,7 @@ pub(super) fn diff_file_loaded(
     result: std::result::Result<Option<FileDiffText>, Error>,
 ) -> Vec<Effect> {
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id)
-        && repo_state.diff_state.diff_target.as_ref() == Some(&target)
+        && repo_state.diff_state.loads_selected(&target)
     {
         if selected_conflict_target(repo_state, &target).is_some() {
             return Vec::new();
@@ -1293,7 +1352,7 @@ pub(super) fn diff_file_image_loaded(
     result: std::result::Result<Option<FileDiffImage>, Error>,
 ) -> Vec<Effect> {
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id)
-        && repo_state.diff_state.diff_target.as_ref() == Some(&target)
+        && repo_state.diff_state.loads_selected(&target)
     {
         if selected_conflict_target(repo_state, &target).is_some() {
             return Vec::new();
@@ -1341,7 +1400,7 @@ pub(super) fn diff_preview_text_file_loaded(
     result: std::result::Result<Option<DiffPreviewTextFile>, Error>,
 ) -> Vec<Effect> {
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id)
-        && repo_state.diff_state.diff_target.as_ref() == Some(&target)
+        && repo_state.diff_state.loads_selected(&target)
     {
         let current_plan = selected_diff_load_plan(inputs, repo_state, &target);
         if current_plan.preview_text_side != Some(side) {

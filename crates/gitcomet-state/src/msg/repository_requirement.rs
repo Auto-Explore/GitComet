@@ -203,7 +203,9 @@ impl Msg {
             )),
             Self::SetDiffSelectionMode { .. } => None,
             Self::SelectDiff { repo_id, target }
-            | Self::StreamViewedChanged { repo_id, target } => Some((
+            | Self::StreamViewedChanged {
+                repo_id, target, ..
+            } => Some((
                 *repo_id,
                 match target {
                     DiffTarget::WorkingTree { worktree: None, .. }

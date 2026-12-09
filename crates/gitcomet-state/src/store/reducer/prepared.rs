@@ -650,7 +650,10 @@ fn capture_queries(
                 inputs.activation(state, repos, next);
             }
         }
-        Msg::SelectDiff { repo_id, target } | Msg::StreamViewedChanged { repo_id, target } => {
+        Msg::SelectDiff { repo_id, target }
+        | Msg::StreamViewedChanged {
+            repo_id, target, ..
+        } => {
             if target.worktree().is_none() {
                 inputs.selection(state, repos, *repo_id, target, false);
             }

@@ -323,6 +323,7 @@ fn reduce_event(state: &mut AppState, event: Event) -> Vec<Effect> {
             // Opening clears content preview, so the side is known up front
             // and the first load already reads it.
             let side = session_side(repo, &target, false);
+            let selected_override = stream_file_override(repo, &target);
             let sessions = Arc::make_mut(&mut repo.diff_sessions);
             let session = sessions
                 .entry(view)
@@ -341,7 +342,14 @@ fn reduce_event(state: &mut AppState, event: Event) -> Vec<Effect> {
                         session.diff_state.diff_target_rev.wrapping_add(1);
                     session.blame = Loadable::NotLoaded;
                 })
-                .or_insert_with(|| DiffSession::new(target));
+                .or_insert_with(|| {
+                    let mut session = DiffSession::new(target);
+                    if let Some(open) = selected_override {
+                        session.encoding = open.value.encoding;
+                        session.diff_state.text_override = Some(open);
+                    }
+                    session
+                });
             if request.is_some() {
                 session.open_request = request;
             }
@@ -638,6 +646,64 @@ fn reduce_event(state: &mut AppState, event: Event) -> Vec<Effect> {
             }
         }
     }
+}
+
+/// The user's override for the selected file, when `target` is that file in
+/// the stream that owns the selection: its section reads the file with it.
+fn stream_file_override(
+    repo: &RepoState,
+    target: &DiffTarget,
+) -> Option<crate::model::OpenFileTextOverride> {
+    let scope = repo.diff_state.stream_scope.as_ref()?;
+    let open = repo.diff_state.text_override.as_ref()?;
+    (target.file_path() == Some(open.path.as_path())
+        && repo.stream_scope(target).as_ref() == Some(scope))
+    .then(|| open.clone())
+}
+
+/// Passes a new override for the stream's selected file on to the sections
+/// showing it: they read the file, the selection reads nothing.
+pub(super) fn set_stream_text_override(
+    inputs: &ReducerInputs,
+    repos: &RepositoryRuntimes,
+    state: &mut AppState,
+    repo_id: RepoId,
+    path: &std::path::Path,
+    value: gitcomet_core::text_format::TextOverride,
+) -> Vec<Effect> {
+    let Some(repo) = state.repos.iter().find(|repo| repo.id == repo_id) else {
+        return Vec::new();
+    };
+    let Some(scope) = repo.diff_state.stream_scope.as_ref() else {
+        return Vec::new();
+    };
+    let lifetime = repo.lifetime();
+    let views: Vec<DiffViewId> = repo
+        .diff_sessions
+        .iter()
+        .filter(|(_, session)| {
+            session.target.file_path() == Some(path)
+                && repo.stream_scope(&session.target).as_ref() == Some(scope)
+        })
+        .map(|(view, _)| *view)
+        .collect();
+    views
+        .into_iter()
+        .flat_map(|view| {
+            reduce(
+                inputs,
+                repos,
+                state,
+                Event::SetTextOverride {
+                    repo_id,
+                    lifetime,
+                    view,
+                    path: path.to_path_buf(),
+                    value,
+                },
+            )
+        })
+        .collect()
 }
 
 /// Refreshes the entries `affected` selects: now when idle, else once the

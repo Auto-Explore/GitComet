@@ -31,11 +31,19 @@ pub enum StreamScope {
 
 impl RepoState {
     /// The stream that shows `target` as a plain diff: `None` for a conflict,
-    /// a linked worktree's file, or a file outside every list the store holds.
+    /// a linked worktree's file, or a file outside every list the store
+    /// holds. A submodule is ruled out where a selection is admitted, which
+    /// can also ask its `.git` marker.
     pub fn stream_scope(&self, target: &DiffTarget) -> Option<StreamScope> {
         if self.conflict_target_path(target).is_some() {
             return None;
         }
+        self.stream_list_scope(target)
+    }
+
+    /// The stream whose list holds `target`, whether it draws there as a
+    /// diff or as a card (a conflict, a submodule).
+    pub fn stream_list_scope(&self, target: &DiffTarget) -> Option<StreamScope> {
         match target {
             DiffTarget::WorkingTree {
                 path,
@@ -61,6 +69,29 @@ impl RepoState {
                 to: to_commit_id.clone(),
             }),
             DiffTarget::CommitRange { path: None, .. } => None,
+        }
+    }
+
+    /// Whether `target` is a submodule the single-file view summarizes, as
+    /// far as the loaded state says: the stream shows it as a card. One only
+    /// its `.git` marker reveals is classified when it is selected.
+    pub fn shows_submodule_summary(&self, target: &DiffTarget) -> bool {
+        match target {
+            DiffTarget::WorkingTree {
+                path,
+                area,
+                worktree: None,
+                ..
+            } => {
+                self.known_worktree_gitlink(path, self.status_entry_for_path(*area, path))
+                    == Some(true)
+            }
+            DiffTarget::Commit { .. } => self
+                .history_state
+                .committed_file_change(target)
+                .is_some_and(|file| file.is_submodule),
+            // A comparison has no submodule summary.
+            DiffTarget::WorkingTree { .. } | DiffTarget::CommitRange { .. } => false,
         }
     }
 

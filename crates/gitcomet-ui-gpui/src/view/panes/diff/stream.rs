@@ -513,11 +513,20 @@ impl DiffStreamView {
         let Some(key) = &self.key else {
             return;
         };
+        // The request this frame's state holds: a click since makes the
+        // report stale, and the store drops it.
+        let Some(request) = self
+            .selected_repo()
+            .map(|repo| repo.diff_state.selection_request_rev)
+        else {
+            return;
+        };
         self.follow_in_file_list(&section.entry.key, cx);
         self.reported = Some(target.clone());
         self.store.dispatch(Msg::StreamViewedChanged {
             repo_id: key.repo_id,
             target: target.clone(),
+            request,
         });
     }
 
