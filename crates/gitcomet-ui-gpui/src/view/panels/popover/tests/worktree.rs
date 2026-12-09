@@ -114,6 +114,37 @@ fn remove_worktree_offers_to_delete_its_branch(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn a_long_branch_name_does_not_squeeze_the_checkbox(cx: &mut gpui::TestAppContext) {
+    let repo_id = RepoId(1);
+    let (view, cx) = open_view(cx, repo_with_feature_worktree(repo_id), repo_id);
+    // One unbreakable word wider than the dialog.
+    let branch = "feature/a-branch-name-long-enough-that-it-does-not-fit-on-one-line-of-the-dialog";
+    open_popover(&view, cx, remove_confirm(repo_id, Some(branch)));
+
+    let row = cx
+        .debug_bounds("worktree_remove_delete_branch")
+        .expect("the checkbox row is drawn");
+    let check = cx
+        .debug_bounds("worktree_remove_delete_branch_box")
+        .expect("the check box is drawn");
+    let label = cx
+        .debug_bounds("worktree_remove_delete_branch_label")
+        .expect("the label is drawn");
+    let side = cx.update(|_window, app| {
+        crate::ui_scale::UiScale::from_percent(crate::ui_scale::current(app).percent).px(16.0)
+    });
+    assert_eq!(
+        check.size,
+        gpui::size(side, side),
+        "the check box keeps its size next to a long label: {check:?}"
+    );
+    assert!(
+        label.left() >= check.right() && label.right() <= row.right(),
+        "the label takes the rest of the row, beside the box: {check:?} {label:?} {row:?}"
+    );
+}
+
+#[gpui::test]
 fn remove_worktree_without_a_branch_offers_no_checkbox(cx: &mut gpui::TestAppContext) {
     let repo_id = RepoId(1);
     let (view, cx) = open_view(cx, repo_with_feature_worktree(repo_id), repo_id);
