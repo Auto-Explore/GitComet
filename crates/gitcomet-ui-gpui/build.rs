@@ -8,7 +8,12 @@ const SPLASH_BACKDROP_RASTER_WIDTH_PX: f32 = 960.0;
 const SPLASH_BACKDROP_MAX_EDGE_PX: f32 = 1024.0;
 
 fn rasterize_svg_png(svg_bytes: &[u8], target_width_px: f32, max_edge_px: f32) -> Option<Vec<u8>> {
-    let tree = resvg::usvg::Tree::from_data(svg_bytes, &resvg::usvg::Options::default()).ok()?;
+    let tree = resvg::usvg::Tree::from_data(
+        svg_bytes,
+        &resvg::usvg::Options::default(),
+        &resvg::usvg::Resolvers::default(),
+    )
+    .ok()?;
     let svg_size = tree.size();
     let svg_width = svg_size.width();
     let svg_height = svg_size.height();

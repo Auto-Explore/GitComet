@@ -1696,6 +1696,7 @@ impl GitCometView {
         self.sidebar_pane.update(cx, |pane, cx| {
             pane.set_expanded_branches_visible(!collapsed, cx)
         });
+        self.refresh_collapsed_rail(cx);
         // The cached bottom bar draws this toggle's icon. Notified by id: its own
         // toggle calls this from inside the bar's update.
         gpui::AppContext::notify(cx, self.bottom_status_bar.entity_id());
@@ -1747,11 +1748,44 @@ impl GitCometView {
         section: CollapsedSidebarSection,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.sidebar_collapsed_popover == Some(section) {
+        if self.sidebar_collapsed_popover.as_ref() == Some(&section) {
             self.close_sidebar_collapsed_popover(cx);
         } else {
             self.open_sidebar_collapsed_popover(section, cx);
         }
+    }
+
+    /// Asks the extensions for their sidebar sections on the rail's behalf:
+    /// nothing draws the sidebar pane while it is collapsed, so nothing else
+    /// would. Deferred, because the pane reads this view for its host.
+    pub(in crate::view) fn refresh_collapsed_rail(&mut self, cx: &mut gpui::Context<Self>) {
+        if !self.sidebar_collapsed {
+            return;
+        }
+        let pane = self.sidebar_pane.clone();
+        let root = cx.weak_entity();
+        cx.defer(move |cx| {
+            if pane.update(cx, |pane, cx| pane.sync_contributed_rows(cx)) {
+                let _ = root.update(cx, |root, cx| root.collapsed_rail_changed(cx));
+            }
+        });
+    }
+
+    /// The rail's sections changed: draw them, and close the popover of a
+    /// section that is no longer one.
+    fn collapsed_rail_changed(&mut self, cx: &mut gpui::Context<Self>) {
+        if let Some(open) = &self.sidebar_collapsed_popover
+            && !self
+                .sidebar_pane
+                .read(cx)
+                .collapsed_sidebar_items()
+                .iter()
+                .any(|item| item.section == *open)
+        {
+            self.close_sidebar_collapsed_popover(cx);
+        }
+        self.sidebar_pane.update(cx, |_, cx| cx.notify());
+        cx.notify();
     }
 
     pub(super) fn open_sidebar_collapsed_popover(
@@ -1760,12 +1794,12 @@ impl GitCometView {
         cx: &mut gpui::Context<Self>,
     ) {
         self.dismiss_hover_popovers(cx);
-        self.sidebar_collapsed_popover = Some(section);
+        self.sidebar_collapsed_popover = Some(section.clone());
         self.sidebar_collapsed_popover_closing = None;
         self.sidebar_collapsed_popover_anim_seq =
             self.sidebar_collapsed_popover_anim_seq.wrapping_add(1);
         self.sidebar_pane.update(cx, |pane, cx| {
-            pane.ensure_collapsed_section_data(section, cx);
+            pane.ensure_collapsed_section_data(&section, cx);
         });
         cx.notify();
     }

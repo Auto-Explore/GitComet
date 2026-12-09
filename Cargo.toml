@@ -180,17 +180,17 @@ gix-quote = "0.10.2"
 gix-validate = "0.13.2"
 hmac = "0.13.0"
 glob = "0.3.4"
-gpui = { package = "gpui-ce", git = "https://github.com/Havunen/gpui-ce.git", rev = "1f175afb4e25fc38fa577a22945897aeadb2bb2e" }
-gpui_platform = { package = "gpui_ce_platform", git = "https://github.com/Havunen/gpui-ce.git", rev = "1f175afb4e25fc38fa577a22945897aeadb2bb2e", features = ["font-kit"] }
-gpui_wgpu = { package = "gpui_ce_wgpu", git = "https://github.com/Havunen/gpui-ce.git", rev = "1f175afb4e25fc38fa577a22945897aeadb2bb2e" }
-gpui_parley = { package = "gpui_ce_parley", git = "https://github.com/Havunen/gpui-ce.git", rev = "1f175afb4e25fc38fa577a22945897aeadb2bb2e", default-features = false }
+gpui = { package = "gpui-ce", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc" }
+gpui_platform = { package = "gpui_ce_platform", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc", features = ["font-kit"] }
+gpui_wgpu = { package = "gpui_ce_wgpu", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc" }
+gpui_parley = { package = "gpui_ce_parley", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc", default-features = false }
 # The portable glyph rasterizer the kit's test text backend paints with.
-gpui_render = { package = "gpui_ce_render", git = "https://github.com/Havunen/gpui-ce.git", rev = "1f175afb4e25fc38fa577a22945897aeadb2bb2e", features = ["swash"] }
-gpui_shared_string = { package = "gpui_ce_shared_string", git = "https://github.com/Havunen/gpui-ce.git", rev = "1f175afb4e25fc38fa577a22945897aeadb2bb2e" }
-gpui_sum_tree = { package = "gpui_ce_sum_tree", git = "https://github.com/Havunen/gpui-ce.git", rev = "1f175afb4e25fc38fa577a22945897aeadb2bb2e" }
+gpui_render = { package = "gpui_ce_render", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc", features = ["swash"] }
+gpui_shared_string = { package = "gpui_ce_shared_string", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc" }
+gpui_sum_tree = { package = "gpui_ce_sum_tree", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc" }
 # Already in the graph through gpui_platform; the app builds the Windows
 # platform itself to opt out of accessibility.
-gpui_windows = { package = "gpui_ce_windows", git = "https://github.com/Havunen/gpui-ce.git", rev = "1f175afb4e25fc38fa577a22945897aeadb2bb2e" }
+gpui_windows = { package = "gpui_ce_windows", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc" }
 hashbrown = "0.17.2"
 http = "1.6.0"
 humansize = "2.1.3"
@@ -210,7 +210,7 @@ mermaid-rs-renderer = { path = "vendor/mermaid-rs-renderer", version = "0.3.1", 
 roxmltree = "0.21"
 # git-annex object paths are hashed with MD5 (not for security).
 md-5 = "0.11"
-memchr = "2.8.3"
+memchr = "2.8.4"
 metal = "0.33"
 pulldown-cmark = { version = "0.13", default-features = false, features = ["simd"] }
 notify = "9.0.0"
@@ -226,20 +226,20 @@ raw-window-handle = "0.6"
 regex = "1.13.2"
 # resvg, usvg and skrifa move with gpui-ce, which links the same versions:
 # moving ahead of it compiles a second copy of each.
-resvg = { version = "0.50.0", default-features = false, features = ["text", "system-fonts", "raster-images"] }
+resvg = { version = "0.51.0", default-features = false, features = ["text", "system-fonts", "raster-images"] }
 # Match resvg's usvg version for the vendored Mermaid renderer's PNG output.
-usvg = { version = "0.50.0", default-features = false }
+usvg = { version = "0.51.0", default-features = false }
 strum = { version = "0.28", default-features = false, features = ["derive"] }
-rustc-hash = "2.1.3"
-rustfs-mimalloc = "0.7.6"
-rustfs-mimalloc-sys = "0.7.6"
+rustc-hash = "2.1.4"
+rustfs-mimalloc = "0.8.0"
+rustfs-mimalloc-sys = "0.8.0"
 rustix = { version = "1.1.6", default-features = false, features = ["std", "process"] }
 same-file = "1.0.6"
 semver = "1.0.28"
 sha2 = "0.11.3"
 schemars = "1.2.3"
 serde = { version = "1.0.229", features = ["derive"] }
-serde_json = "1.0.154"
+serde_json = "1.0.157"
 signal-hook = "0.4.6"
 shlex = "2"
 # Already in the tree via gpui-ce; glyph advances for the vendored Mermaid
@@ -315,7 +315,7 @@ tree-sitter-ebnf = { path = "vendor/tree-sitter-ebnf" }
 tree-sitter-elisp = "1.7.2"
 tree-sitter-elixir = "0.3.5"
 tree-sitter-elm = "5.9.4"
-tree-sitter-erlang = "0.22.0"
+tree-sitter-erlang = "0.23.0"
 tree-sitter-fish = "3.6.0"
 tree-sitter-fsharp = { path = "vendor/tree-sitter-fsharp" }
 tree-sitter-gitcommit = { git = "https://github.com/zed-industries/tree-sitter-git-commit", rev = "88309716a69dd13ab83443721ba6e0b491d37ee9" }

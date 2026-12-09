@@ -831,6 +831,8 @@ impl GitCometView {
         if !annex_rail && self.sidebar_collapsed_popover == Some(CollapsedSidebarSection::Annex) {
             self.close_sidebar_collapsed_popover(cx);
         }
+        // Extensions' sections follow the active repository too.
+        self.refresh_collapsed_rail(cx);
         self.sync_title_bar_repo_tab_actions(cx);
         self.drive_focused_mergetool_bootstrap();
         self.drive_submodule_diff_bootstrap();

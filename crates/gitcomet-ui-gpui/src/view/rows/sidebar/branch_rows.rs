@@ -1016,9 +1016,16 @@ impl SidebarPaneView {
             BranchSidebarRow::ContributionHeader {
                 section,
                 title,
-                collapsed,
                 collapse_key,
-            } => this.contributed_header(ctx, section, title, collapsed, collapse_key, cx),
+            } => Self::sidebar_contribution_header_row(
+                this,
+                ctx,
+                slot,
+                section,
+                title,
+                collapse_key,
+                cx,
+            ),
             BranchSidebarRow::ContributionItem {
                 section,
                 group,

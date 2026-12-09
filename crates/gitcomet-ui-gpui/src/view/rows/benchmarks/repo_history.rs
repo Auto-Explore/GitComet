@@ -459,12 +459,10 @@ pub(in crate::view) fn hash_branch_sidebar_rows(rows: &[BranchSidebarRow]) -> u6
         match row {
             BranchSidebarRow::ContributionHeader {
                 title,
-                collapsed,
                 collapse_key,
                 ..
             } => {
                 title.hash(&mut h);
-                collapsed.hash(&mut h);
                 collapse_key.hash(&mut h);
             }
             BranchSidebarRow::ContributionItem {

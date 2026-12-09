@@ -11,6 +11,7 @@ fn is_searchable_branch_row(row: &BranchSidebarRow) -> bool {
     matches!(
         row,
         BranchSidebarRow::Branch { .. }
+            | BranchSidebarRow::ContributionItem { .. }
             | BranchSidebarRow::WorktreeItem { .. }
             | BranchSidebarRow::SubmoduleItem { .. }
             | BranchSidebarRow::AnnexRepositoryItem { .. }
@@ -49,8 +50,9 @@ impl SidebarPaneView {
     /// collapsed Files flyout) rather than the branch list.
     fn search_targets_files(&self) -> bool {
         self.collapsed_popover_section
+            .as_ref()
             .map_or(self.state.sidebar_mode == SidebarMode::Files, |section| {
-                section == CollapsedSidebarSection::Files
+                *section == CollapsedSidebarSection::Files
             })
     }
 
@@ -451,7 +453,9 @@ impl SidebarPaneView {
             let presentation = self.branch_sidebar_presentation_cached();
             let complete =
                 self.active_repo()
-                    .is_some_and(|repo| match self.collapsed_popover_section {
+                    .is_some_and(|repo| match &self.collapsed_popover_section {
+                        // An extension's rows are whole when it hands them over.
+                        Some(CollapsedSidebarSection::Contributed(_)) => true,
                         Some(CollapsedSidebarSection::Local) => {
                             matches!(repo.branches, Loadable::Ready(_) | Loadable::Error(_))
                         }
@@ -649,7 +653,7 @@ impl SidebarPaneView {
         }
         // Resolve against a new snapshot once; scrolling the same list must
         // not walk a large branch/worktree collection just to enable a button.
-        let target = self.resolve_section_locator_target(section);
+        let target = self.resolve_section_locator_target(&section);
         *cache = Some(SectionLocatorCache {
             state: Arc::clone(&self.state),
             section,
@@ -660,7 +664,7 @@ impl SidebarPaneView {
 
     fn resolve_section_locator_target(
         &self,
-        section: CollapsedSidebarSection,
+        section: &CollapsedSidebarSection,
     ) -> Option<sticky::NavigationTarget> {
         let repo = self.active_repo()?;
         match section {
@@ -737,7 +741,8 @@ impl SidebarPaneView {
             }
             CollapsedSidebarSection::Annex
             | CollapsedSidebarSection::Tags
-            | CollapsedSidebarSection::Files => None,
+            | CollapsedSidebarSection::Files
+            | CollapsedSidebarSection::Contributed(_) => None,
         }
     }
 
@@ -753,7 +758,7 @@ impl SidebarPaneView {
                 .and_then(|repo| repo.open_file_path())
                 .is_some()
         } else {
-            self.section_locator_target(section).is_some()
+            self.section_locator_target(section.clone()).is_some()
         };
         components::Button::new("collapsed_popover_locator", "")
             .borderless()
@@ -765,7 +770,7 @@ impl SidebarPaneView {
                 scale.px(13.0),
             ))
             .on_click(theme, cx, move |this, _, _, cx| {
-                this.locate_sidebar_section(section, cx)
+                this.locate_sidebar_section(section.clone(), cx)
             })
             .w(components::control_height(scale))
             .h(components::control_height(scale))
@@ -845,6 +850,30 @@ mod tests {
     use crate::view::test_support::{self, TestBackend};
 
     /// The production keymap, so Cmd/Ctrl-F and Escape route as in the app.
+    /// The match count includes an extension's rows, so stepping through the
+    /// matches has to stop on them too; in a contributed section's rail
+    /// popover they are the only rows there are.
+    #[test]
+    fn search_steps_onto_contributed_rows_and_not_their_headings() {
+        let item = BranchSidebarRow::ContributionItem {
+            section: 0,
+            group: None,
+            row: 0,
+            label: "session".into(),
+            search_text: "session".into(),
+            key: "section:extension:test/sessions/session".into(),
+            two_line: false,
+        };
+        assert!(is_searchable_branch_row(&item));
+        assert!(!is_searchable_branch_row(
+            &BranchSidebarRow::ContributionHeader {
+                section: 0,
+                title: "Sessions".into(),
+                collapse_key: "section:extension:test/sessions".into(),
+            }
+        ));
+    }
+
     fn bind_keys(app: &mut gpui::App) {
         app.clear_key_bindings();
         crate::app::bind_app_keys_for_test(app);
@@ -1017,7 +1046,7 @@ mod tests {
         ] {
             cx.update(|_, app| {
                 view.update(app, |view, cx| {
-                    view.open_sidebar_collapsed_popover(section, cx)
+                    view.open_sidebar_collapsed_popover(section.clone(), cx)
                 })
             });
             test_support::redraw(cx);

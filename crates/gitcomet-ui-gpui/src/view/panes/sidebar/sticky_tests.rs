@@ -2290,3 +2290,304 @@ fn sticky_group_stays_while_selection_moves_to_a_sibling_branch(cx: &mut gpui::T
         "the sibling's own path keeps the group stuck"
     );
 }
+
+/// A section of rows an extension places after the worktrees: one-line and
+/// two-line rows, and a group that starts folded. With `header_clicks` its
+/// header has an action of its own, which counts its runs there.
+struct ContributedSection {
+    header_clicks: Option<std::rc::Rc<std::cell::Cell<usize>>>,
+}
+
+impl gitcomet_extension_api::Extension for ContributedSection {
+    fn id(&self) -> gitcomet_extension_api::ExtensionId {
+        gitcomet_extension_api::ExtensionId::new("com.example.sessions").unwrap()
+    }
+
+    fn register(&self, r: &mut gitcomet_extension_api::Registrar) {
+        use gitcomet_extension_api::*;
+        let header_clicks = self.header_clicks.clone();
+        r.sidebar_provider(
+            "sessions",
+            SidebarProvider::new(SlotSignal::default(), move |_, _| {
+                let row = |ix: usize| {
+                    let row = SidebarRow::new(
+                        format!("session-{ix}"),
+                        format!("session {ix}"),
+                        HostedAction::new("Open", |_| {}),
+                    );
+                    if ix.is_multiple_of(2) {
+                        row.with_detail(
+                            SidebarLine::new()
+                                .with(SidebarSpan::text("waiting", SidebarTone::Secondary)),
+                        )
+                    } else {
+                        row
+                    }
+                };
+                let section =
+                    SidebarSectionRows::new("sessions", "Sessions", (0..30).map(row).collect())
+                        .with_icon("icons/terminal.svg")
+                        .with_placement(SidebarPlacement::After(BuiltinSection::Worktrees))
+                        .with_group(
+                            SidebarGroup::new("stopped", "5 stopped", (30..35).map(row).collect())
+                                .collapsed_by_default(),
+                        );
+                vec![match header_clicks.clone() {
+                    Some(clicks) => section.with_header_action(HostedAction::new(
+                        "Open the sessions view",
+                        move |_| clicks.set(clicks.get() + 1),
+                    )),
+                    None => section,
+                }]
+            }),
+        );
+    }
+}
+
+#[gpui::test]
+fn every_section_header_scrolls_to_its_section_beside_a_contributed_one(
+    cx: &mut gpui::TestAppContext,
+) {
+    cx.update(|cx| {
+        crate::view::extension_host::install(
+            gitcomet_extension_api::Registry::build(vec![Box::new(ContributedSection {
+                header_clicks: None,
+            })])
+            .unwrap(),
+            cx,
+        )
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    // The checked-out branch sits in no group, so only section headers stack.
+    let mut state = long_list_tests::branch_fixture(1_000);
+    Arc::make_mut(&mut state).repos[0].worktrees =
+        long_list_tests::fixture(40, CollapsedSidebarSection::Worktrees).repos[0]
+            .worktrees
+            .clone();
+    Arc::make_mut(&mut state).repos[0].stashes =
+        long_list_tests::fixture(100, CollapsedSidebarSection::Stashes).repos[0]
+            .stashes
+            .clone();
+    let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.store.replace_snapshot_for_test(state.clone());
+            test_support::push_test_state(view, state.clone(), cx);
+            view.set_sidebar_collapsed(false, cx);
+        });
+        crate::view::extension_host::window_opened(&view, app);
+    });
+    cx.run_until_parked();
+    test_support::redraw(cx);
+
+    let (keys, contributed, rows) = cx.update(|_, app| {
+        pane.update(app, |pane, _| {
+            let presentation = pane.branch_sidebar_presentation_cached().unwrap();
+            let keys: Vec<SharedString> = presentation
+                .structure
+                .sections
+                .iter()
+                .map(|ix| {
+                    crate::view::sidebar_sticky::header_key(&presentation.rows[*ix])
+                        .unwrap()
+                        .clone()
+                })
+                .collect();
+            let contributed = keys
+                .iter()
+                .position(|key| key.starts_with("section:extension:"))
+                .expect("the contributed section is one of the sections");
+            (keys, contributed, presentation.rows.len())
+        })
+    });
+    assert_eq!(
+        keys.len(),
+        7,
+        "the six built-in sections and the contributed one"
+    );
+    assert_eq!(
+        keys[contributed - 1].as_ref(),
+        branch_sidebar::worktrees_section_storage_key(),
+        "placed after the worktrees"
+    );
+    assert!(
+        cx.debug_bounds("sidebar_contribution_header_icon_0")
+            .is_some(),
+        "the contributed header draws its icon"
+    );
+
+    // Where the list sits, each header's row, and how far the list can scroll.
+    let measure = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                let presentation = pane.branch_sidebar_presentation_cached().unwrap();
+                let tops = pane.sidebar_row_tops_for_test();
+                let handle = pane.branches_scroll.0.borrow();
+                let viewport = handle.base_handle.bounds();
+                let scroll = -f32::from(handle.base_handle.offset().y);
+                let headers: Vec<usize> = keys
+                    .iter()
+                    .map(|key| presentation.structure.headers[key])
+                    .collect();
+                let natural: Vec<f32> = headers.iter().map(|ix| tops.top(*ix) - scroll).collect();
+                let at_end = (scroll - (tops.total() - f32::from(viewport.size.height)).max(0.0))
+                    .abs()
+                    < 0.5;
+                (
+                    viewport,
+                    tops.line(),
+                    headers,
+                    natural,
+                    at_end,
+                    presentation.rows.len(),
+                )
+            })
+        })
+    };
+    let click_header = |cx: &mut gpui::VisualTestContext, rank: usize, from: &str| {
+        let (_, _, headers, ..) = measure(cx);
+        let bounds = cx
+            .debug_bounds(selector(headers[rank]))
+            .unwrap_or_else(|| panic!("header {rank} is painted before a click from {from}"));
+        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+        test_support::redraw(cx);
+        test_support::redraw(cx);
+        let (viewport, line, headers, natural, at_end, row_count) = measure(cx);
+        assert_eq!(row_count, rows, "a header click folds nothing ({from})");
+        let painted = cx
+            .debug_bounds(selector(headers[rank]))
+            .unwrap_or_else(|| panic!("header {rank} is painted after a click from {from}"));
+        let y = f32::from(painted.top() - viewport.top());
+        assert!(
+            (y - natural[rank]).abs() < 0.5,
+            "header {rank} sits on its own section after a click from {from}: \
+                 drawn at {y}, its rows start at {}",
+            natural[rank]
+        );
+        if !at_end {
+            assert!(
+                (y - rank as f32 * line).abs() < 0.5,
+                "header {rank} lands under the {rank} stacked before it ({from}): at {y}"
+            );
+        }
+        for (before, ix) in headers[..rank].iter().enumerate() {
+            let stacked = cx.debug_bounds(selector(*ix)).unwrap();
+            assert!(
+                (f32::from(stacked.top() - viewport.top()) - before as f32 * line).abs() < 0.5,
+                "header {before} stays stacked above header {rank} ({from})"
+            );
+        }
+    };
+
+    // Down the list each header is clicked in the bottom stack, back up in
+    // the top stack, and a second click finds it where its section starts.
+    for rank in 0..keys.len() {
+        click_header(cx, rank, "the bottom stack");
+        click_header(cx, rank, "its own place");
+    }
+    for rank in (0..keys.len()).rev() {
+        click_header(cx, rank, "the top stack");
+    }
+    // The contributed header from either stack, between its neighbours.
+    click_header(cx, keys.len() - 1, "the bottom stack");
+    click_header(cx, contributed, "the top stack");
+    click_header(cx, 0, "the top stack");
+    click_header(cx, contributed, "the bottom stack");
+    click_header(cx, contributed + 1, "the bottom stack");
+    click_header(cx, contributed - 1, "the top stack");
+}
+
+#[gpui::test]
+fn a_contributed_header_runs_its_own_action_where_its_section_starts(
+    cx: &mut gpui::TestAppContext,
+) {
+    let clicks = std::rc::Rc::new(std::cell::Cell::new(0));
+    cx.update(|cx| {
+        crate::view::extension_host::install(
+            gitcomet_extension_api::Registry::build(vec![Box::new(ContributedSection {
+                header_clicks: Some(clicks.clone()),
+            })])
+            .unwrap(),
+            cx,
+        )
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let mut state = long_list_tests::branch_fixture(1_000);
+    Arc::make_mut(&mut state).repos[0].worktrees =
+        long_list_tests::fixture(40, CollapsedSidebarSection::Worktrees).repos[0]
+            .worktrees
+            .clone();
+    let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.store.replace_snapshot_for_test(state.clone());
+            test_support::push_test_state(view, state.clone(), cx);
+            view.set_sidebar_collapsed(false, cx);
+        });
+        crate::view::extension_host::window_opened(&view, app);
+    });
+    cx.run_until_parked();
+    test_support::redraw(cx);
+
+    let scroll = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            pane.read(app)
+                .branches_scroll
+                .0
+                .borrow()
+                .base_handle
+                .offset()
+                .y
+        })
+    };
+    let header = |cx: &mut gpui::VisualTestContext, key: &str| {
+        let ix = cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                let presentation = pane.branch_sidebar_presentation_cached().unwrap();
+                *presentation
+                    .structure
+                    .headers
+                    .iter()
+                    .find(|(candidate, _)| candidate.starts_with(key))
+                    .unwrap_or_else(|| panic!("no header {key}"))
+                    .1
+            })
+        });
+        cx.debug_bounds(selector(ix))
+            .unwrap_or_else(|| panic!("header {key} is painted"))
+    };
+    let click = |cx: &mut gpui::VisualTestContext, key: &str| {
+        let bounds = header(cx, key);
+        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        test_support::redraw(cx);
+        test_support::redraw(cx);
+    };
+
+    // Below forty worktrees the header waits in the bottom stack, away from
+    // its rows: a click there scrolls to them and leaves the action alone.
+    assert_eq!(scroll(cx), px(0.0));
+    click(cx, "section:extension:");
+    let at_section = scroll(cx);
+    assert!(
+        at_section < px(0.0),
+        "the stuck header scrolls to its section"
+    );
+    assert_eq!(clicks.get(), 0);
+
+    // Where its section starts, the click is the extension's.
+    click(cx, "section:extension:");
+    assert_eq!(clicks.get(), 1);
+    assert_eq!(scroll(cx), at_section, "and the list stays where it is");
+
+    // From the top stack it scrolls back again.
+    click(cx, branch_sidebar::tags_section_storage_key());
+    assert!(scroll(cx) < at_section);
+    click(cx, "section:extension:");
+    assert_eq!(scroll(cx), at_section);
+    assert_eq!(clicks.get(), 1);
+}

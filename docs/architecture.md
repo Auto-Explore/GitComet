@@ -94,9 +94,10 @@ Extensions add to it from data, never views:
 
 | Extension point | What it does |
 |---|---|
-| `SidebarProvider` | Adds sections of rows, placed before or after a built-in section or at the end. Rows can carry a second line, buttons and a right-click menu, and sit in collapsible groups; an empty section can show a caption. |
+| `SidebarProvider` | Adds sections of rows, placed before or after a built-in section or at the end. A section's header carries its icon (`icons/box.svg` without one) and, like a built-in header, scrolls to the section when clicked; the section does not fold. `with_header_action` gives the click something else to do where the section starts, and a header stuck to an edge still scrolls. Rows can carry a second line, buttons and a right-click menu, and sit in collapsible groups; an empty section can show a caption. |
 | `SidebarDecorator` | Hides, replaces or decorates built-in rows, branches and whole sections, and adds entries to built-in rows' menus; where two decorate the same row or branch, both decorations show in registration order, and for hiding, replacing and sections the later decorator wins. |
 
 - Both are rebuilt only when their `SlotSignal` revision or the repository changes.
 - [The presentation](../crates/gitcomet-ui-gpui/src/view/sidebar_presentation.rs) splices them in before search, so contributed and hidden rows behave like built-in ones in search, match counts, the collapsed rail, saved collapse state and sticky headers, and a folder left empty goes too.
+- The collapsed rail lists the same sections in the same order: a contributed section has its icon there and opens in the rail's popover, a hidden section has none, and a replaced one shows its replacement's. While the sidebar is collapsed the rail asks the providers itself, on the same signals.
 - Branch rows stay one line, since they stick to the top. A replaced branch keeps its pins and sticky place but runs the extension's actions instead of checkout.

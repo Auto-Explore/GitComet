@@ -19,29 +19,29 @@ Visual Studio Code Monokai and Solarized themes	1.105.1	MIT
 gpui-component (Rust, HTML, JavaScript and TypeScript highlight queries)	main, 2026-01	Apache-2.0
 nvim-treesitter (Elm, Apex, Common Lisp and LaTeX highlights, Go injections)	ca581c3 (Elm, Apex, Common Lisp), 692b051 (LaTeX), master (Go)	Apache-2.0
 accesskit	0.25.2	MIT OR Apache-2.0
-accesskit_atspi_common	0.21.1	MIT OR Apache-2.0
-accesskit_consumer	0.39.2	MIT OR Apache-2.0
-accesskit_macos	0.27.2	MIT OR Apache-2.0
-accesskit_unix	0.24.1	MIT OR Apache-2.0
-accesskit_windows	0.35.2	MIT OR Apache-2.0
+accesskit_atspi_common	0.21.2	MIT OR Apache-2.0
+accesskit_consumer	0.39.3	MIT OR Apache-2.0
+accesskit_macos	0.27.3	MIT OR Apache-2.0
+accesskit_unix	0.24.2	MIT OR Apache-2.0
+accesskit_windows	0.35.3	MIT OR Apache-2.0
 addr2line	0.27.1	Apache-2.0 OR MIT
 adler2	2.0.1	0BSD OR MIT OR Apache-2.0
 adler32furious	0.1.2	MIT OR Apache-2.0
 aes	0.9.4	MIT OR Apache-2.0
-ahash	0.8.15	MIT OR Apache-2.0
+ahash	0.8.16	MIT OR Apache-2.0
 aho-corasick	1.1.5	Unlicense OR MIT
 alacritty_terminal	0.26.0	Apache-2.0
 aligned	0.4.3	MIT OR Apache-2.0
 aligned-vec	0.6.4	MIT
 alloca	0.4.0	MIT
 allocator-api2	0.2.22	MIT OR Apache-2.0
-android_system_properties	0.1.6	MIT OR Apache-2.0
+android_system_properties	0.1.7	MIT OR Apache-2.0
 anes	0.1.6	MIT OR Apache-2.0
-anstream	1.0.0	MIT OR Apache-2.0
-anstyle	1.0.14	MIT OR Apache-2.0
-anstyle-parse	1.0.0	MIT OR Apache-2.0
-anstyle-query	1.1.5	MIT OR Apache-2.0
-anstyle-wincon	3.0.11	MIT OR Apache-2.0
+anstream	1.0.1	MIT OR Apache-2.0
+anstyle	1.0.15	MIT OR Apache-2.0
+anstyle-parse	1.0.1	MIT OR Apache-2.0
+anstyle-query	1.1.6	MIT OR Apache-2.0
+anstyle-wincon	3.0.12	MIT OR Apache-2.0
 anyhow	1.0.105	MIT OR Apache-2.0
 approx	0.5.1	Apache-2.0
 arbitrary	1.5.0	MIT OR Apache-2.0
@@ -58,14 +58,14 @@ async-broadcast	0.7.2	MIT OR Apache-2.0
 async-channel	2.5.0	Apache-2.0 OR MIT
 async-compression	0.4.54	MIT OR Apache-2.0
 async-executor	1.14.1	Apache-2.0 OR MIT
-async-fs	2.2.0	Apache-2.0 OR MIT
+async-fs	2.3.0	Apache-2.0 OR MIT
 async-io	2.6.0	Apache-2.0 OR MIT
 async-lock	3.5.0	Apache-2.0 OR MIT
 async-net	2.0.0	Apache-2.0 OR MIT
-async-process	2.5.0	Apache-2.0 OR MIT
+async-process	2.6.0	Apache-2.0 OR MIT
 async-recursion	1.2.0	MIT OR Apache-2.0
-async-signal	0.2.14	Apache-2.0 OR MIT
-async-task	4.7.1	Apache-2.0 OR MIT
+async-signal	0.2.15	Apache-2.0 OR MIT
+async-task	4.8.0	Apache-2.0 OR MIT
 async-trait	0.1.92	MIT OR Apache-2.0
 atomic	0.5.3	Apache-2.0/MIT
 atomic-waker	1.1.2	Apache-2.0 OR MIT
@@ -93,13 +93,13 @@ bitflags	1.3.2	MIT/Apache-2.0
 bitflags	2.13.2	MIT OR Apache-2.0
 bitstream-io	4.10.0	MIT/Apache-2.0
 block	0.1.6	MIT
-block-buffer	0.12.1	MIT OR Apache-2.0
+block-buffer	0.12.2	MIT OR Apache-2.0
 block-padding	0.4.2	MIT OR Apache-2.0
 block2	0.5.1	MIT
 block2	0.6.2	MIT
 blocking	1.7.0	Apache-2.0 OR MIT
-borsh	1.8.1	MIT OR Apache-2.0
-borsh-derive	1.8.1	Apache-2.0
+borsh	1.9.0	MIT OR Apache-2.0
+borsh-derive	1.9.0	Apache-2.0
 bstr	1.14.0	MIT OR Apache-2.0
 built	0.8.1	MIT
 bumpalo	3.20.4	MIT OR Apache-2.0
@@ -111,10 +111,10 @@ byteorder-lite	0.1.0	Unlicense OR MIT
 bytes	1.12.2	MIT
 bytesize	2.7.0	Apache-2.0
 calloop	0.14.5	MIT
-calloop-wayland-source	0.4.1	MIT
+calloop-wayland-source	0.4.2	MIT
 cast	0.3.0	MIT OR Apache-2.0
 cbc	0.2.1	MIT OR Apache-2.0
-cc	1.12.0	MIT OR Apache-2.0
+cc	1.13.0	MIT OR Apache-2.0
 cexpr	0.6.0	Apache-2.0/MIT
 cfg-if	1.0.5	MIT OR Apache-2.0
 cfg_aliases	0.2.2	MIT
@@ -136,8 +136,8 @@ cmov	0.5.4	Apache-2.0 OR MIT
 codespan-reporting	0.11.1	Apache-2.0
 codespan-reporting	0.13.1	Apache-2.0
 color_quant	1.1.0	MIT
-colorchoice	1.0.5	MIT OR Apache-2.0
-combine	4.6.9	MIT
+colorchoice	1.0.6	MIT OR Apache-2.0
+combine	4.6.10	MIT
 compression-codecs	0.4.49	MIT OR Apache-2.0
 compression-core	0.4.34	MIT OR Apache-2.0
 concurrent-queue	2.5.0	Apache-2.0 OR MIT
@@ -169,7 +169,7 @@ crossbeam-utils	0.8.23	MIT OR Apache-2.0
 crunchy	0.2.4	MIT
 crypto-common	0.2.2	MIT OR Apache-2.0
 ctor	1.0.14	Apache-2.0 OR MIT
-ctutils	0.4.8	Apache-2.0 OR MIT
+ctutils	0.4.9	Apache-2.0 OR MIT
 cursor-icon	1.2.0	MIT OR Apache-2.0 OR Zlib
 darling	0.21.3	MIT
 darling_core	0.21.3	MIT
@@ -220,9 +220,14 @@ faster-hex	2.1.0	MIT
 fastrand	2.5.0	Apache-2.0 OR MIT
 fax	0.2.7	MIT
 fdeflate	0.3.7	MIT OR Apache-2.0
+fearless_simd	1.3.0	Apache-2.0 OR MIT
 filedescriptor	0.8.3	MIT
 filetime	0.2.30	MIT/Apache-2.0
-find-msvc-tools	0.1.16	MIT OR Apache-2.0
+filtra	0.1.1	Apache-2.0 OR MIT
+filtra_core	0.1.1	Apache-2.0 OR MIT
+filtra_kernels	0.1.1	Apache-2.0 OR MIT
+filtra_types	0.1.1	Apache-2.0 OR MIT
+find-msvc-tools	0.1.17	MIT OR Apache-2.0
 fixedbitset	0.5.9	MIT OR Apache-2.0
 flate2	1.1.11	MIT OR Apache-2.0
 float-cmp	0.9.0	MIT
@@ -234,9 +239,9 @@ foldhash	0.1.5	Zlib
 foldhash	0.2.0	Zlib
 font-kit	0.14.3-1	MIT OR Apache-2.0
 font-types	0.12.7	MIT OR Apache-2.0
-fontconfig-parser	0.5.8	MIT
+fontconfig-parser	0.5.9	MIT
 fontdb	0.24.0	MIT
-fontique	0.13.0	Apache-2.0 OR MIT
+fontique	0.14.0	Apache-2.0 OR MIT
 foreign-types	0.5.0	MIT/Apache-2.0
 foreign-types-macros	0.2.4	MIT/Apache-2.0
 foreign-types-shared	0.3.1	MIT/Apache-2.0
@@ -249,7 +254,7 @@ futures-concurrency	7.7.1	MIT OR Apache-2.0
 futures-core	0.3.34	MIT OR Apache-2.0
 futures-executor	0.3.34	MIT OR Apache-2.0
 futures-io	0.3.34	MIT OR Apache-2.0
-futures-lite	2.6.1	Apache-2.0 OR MIT
+futures-lite	2.7.0	Apache-2.0 OR MIT
 futures-macro	0.3.34	MIT OR Apache-2.0
 futures-sink	0.3.34	MIT OR Apache-2.0
 futures-task	0.3.34	MIT OR Apache-2.0
@@ -257,7 +262,7 @@ futures-util	0.3.34	MIT OR Apache-2.0
 gethostname	1.1.0	Apache-2.0
 getrandom	0.2.17	MIT OR Apache-2.0
 getrandom	0.3.4	MIT OR Apache-2.0
-getrandom	0.4.3	MIT OR Apache-2.0
+getrandom	0.4.4	MIT OR Apache-2.0
 gif	0.14.2	MIT OR Apache-2.0
 gimli	0.34.0	MIT OR Apache-2.0
 gix	0.91.0	MIT OR Apache-2.0
@@ -342,7 +347,7 @@ gpui_ce_windows	0.4.0	Apache-2.0
 gpui_xim	0.4.0-gpui	MIT
 h2	0.4.21	MIT
 half	2.7.1	MIT OR Apache-2.0
-harfrust	0.15.0	MIT
+harfrust	0.16.2	MIT
 hash32	0.3.1	MIT OR Apache-2.0
 hashbrown	0.14.5	MIT OR Apache-2.0
 hashbrown	0.15.5	MIT OR Apache-2.0
@@ -365,22 +370,22 @@ httparse	1.10.1	MIT OR Apache-2.0
 human_format	1.2.1	MIT
 humansize	2.1.3	MIT/Apache-2.0
 hybrid-array	0.4.15	MIT OR Apache-2.0
-hyper	1.13.0	MIT
+hyper	1.13.1	MIT
 hyper-rustls	0.27.10	Apache-2.0 OR ISC OR MIT
 hyper-util	0.1.21	MIT
 iana-time-zone	0.1.65	MIT OR Apache-2.0
 iana-time-zone-haiku	0.1.2	MIT OR Apache-2.0
-icu_collections	2.3.0	Unicode-3.0
+icu_collections	2.4.0	Unicode-3.0
 icu_locale_core	2.4.0	Unicode-3.0
-icu_locale_fallback	2.3.0	Unicode-3.0
-icu_locale_fallback_data	2.3.0	Unicode-3.0
-icu_normalizer	2.3.0	Unicode-3.0
-icu_normalizer_data	2.3.0	Unicode-3.0
-icu_properties	2.3.0	Unicode-3.0
-icu_properties_data	2.3.0	Unicode-3.0
+icu_locale_fallback	2.4.0	Unicode-3.0
+icu_locale_fallback_data	2.4.0	Unicode-3.0
+icu_normalizer	2.4.0	Unicode-3.0
+icu_normalizer_data	2.4.0	Unicode-3.0
+icu_properties	2.4.0	Unicode-3.0
+icu_properties_data	2.4.0	Unicode-3.0
 icu_provider	2.4.0	Unicode-3.0
-icu_segmenter	2.3.0	Unicode-3.0
-icu_segmenter_data	2.3.0	Unicode-3.0
+icu_segmenter	2.4.0	Unicode-3.0
+icu_segmenter_data	2.4.0	Unicode-3.0
 ident_case	1.0.1	MIT/Apache-2.0
 idna	1.1.0	MIT OR Apache-2.0
 idna_adapter	1.2.2	Apache-2.0 OR MIT
@@ -448,12 +453,12 @@ lyon_algorithms	1.0.22	MIT OR Apache-2.0
 lyon_geom	1.0.20	MIT OR Apache-2.0
 lyon_path	1.0.19	MIT OR Apache-2.0
 lyon_tessellation	1.0.23	MIT OR Apache-2.0
-mac-notification-sys	0.6.15	MIT/Apache-2.0
-mach2	0.7.0	BSD-2-Clause OR MIT OR Apache-2.0
+mac-notification-sys	0.6.16	MIT/Apache-2.0
+mach2	0.8.1	BSD-2-Clause OR MIT OR Apache-2.0
 malloc_buf	0.0.6	MIT
 maybe-rayon	0.1.1	MIT
 md-5	0.11.0	MIT OR Apache-2.0
-memchr	2.8.3	Unlicense OR MIT
+memchr	2.8.4	Unlicense OR MIT
 memfd	0.6.6	MIT OR Apache-2.0
 memmap2	0.9.12	MIT OR Apache-2.0
 memoffset	0.9.1	MIT
@@ -537,11 +542,11 @@ parking_lot	0.12.5	MIT OR Apache-2.0
 parking_lot	0.13.0	MIT OR Apache-2.0
 parking_lot_core	0.10.0	MIT OR Apache-2.0
 parking_lot_core	0.9.12	MIT OR Apache-2.0
-parlance	0.1.1	Apache-2.0 OR MIT
-parley	0.13.0	Apache-2.0 OR MIT
-parley_data	0.13.0	Apache-2.0 OR MIT
-parley_emoji	0.13.0	MIT
-parley_engine	0.13.0	Apache-2.0 OR MIT
+parlance	0.1.2	Apache-2.0 OR MIT
+parley	0.14.0	Apache-2.0 OR MIT
+parley_data	0.14.0	Apache-2.0 OR MIT
+parley_emoji	0.14.0	MIT
+parley_engine	0.14.0	Apache-2.0 OR MIT
 paste	1.0.15	MIT OR Apache-2.0
 pastey	0.1.1	MIT OR Apache-2.0
 pathfinder_geometry	0.5.1	MIT/Apache-2.0
@@ -557,14 +562,14 @@ phf_shared	0.14.0	MIT
 pico-args	0.5.0	MIT
 pin-project	1.2.0	Apache-2.0 OR MIT
 pin-project-internal	1.2.0	Apache-2.0 OR MIT
-pin-project-lite	0.2.18	Apache-2.0 OR MIT
+pin-project-lite	0.2.19	Apache-2.0 OR MIT
 piper	0.2.5	MIT OR Apache-2.0
 pkg-config	0.3.34	MIT OR Apache-2.0
 plotters	0.3.7	MIT
 plotters-backend	0.3.7	MIT
 plotters-svg	0.3.7	MIT
 png	0.18.1	MIT OR Apache-2.0
-polling	3.11.0	Apache-2.0 OR MIT
+polling	3.12.0	Apache-2.0 OR MIT
 pollster	0.2.5	Apache-2.0/MIT
 pollster	1.0.3	MIT OR Apache-2.0
 polycool	0.4.0	MIT OR Apache-2.0
@@ -597,7 +602,7 @@ quinn-proto	0.11.19	MIT OR Apache-2.0
 quinn-udp	0.5.16	MIT OR Apache-2.0
 quote	1.0.47	MIT OR Apache-2.0
 r-efi	5.3.0	MIT OR Apache-2.0 OR LGPL-2.1-or-later
-r-efi	6.0.0	MIT OR Apache-2.0 OR LGPL-2.1-or-later
+r-efi	7.2.0	MIT OR Apache-2.0 OR LGPL-2.1-or-later
 radix-heap	0.4.2	MIT
 rand	0.10.4	MIT OR Apache-2.0
 rand	0.9.5	MIT OR Apache-2.0
@@ -614,7 +619,6 @@ raw-window-metal	1.1.0	MIT OR Apache-2.0
 rayon	1.12.0	MIT OR Apache-2.0
 rayon-core	1.13.0	MIT OR Apache-2.0
 read-fonts	0.41.0	MIT OR Apache-2.0
-read-fonts	0.46.0	MIT OR Apache-2.0
 read-fonts	0.47.0	MIT OR Apache-2.0
 redox_syscall	0.5.18	MIT
 redox_syscall	0.9.5	MIT
@@ -626,20 +630,19 @@ regex-automata	0.4.19	MIT OR Apache-2.0
 regex-syntax	0.8.12	MIT OR Apache-2.0
 renderdoc-sys	1.1.0	MIT OR Apache-2.0
 reqwest	0.13.5	MIT OR Apache-2.0
-resvg	0.50.0	Apache-2.0 OR MIT
+resvg	0.51.0	Apache-2.0 OR MIT
 rgb	0.8.53	MIT
 ring	0.17.14	Apache-2.0 AND ISC
-roxmltree	0.20.0	MIT OR Apache-2.0
 roxmltree	0.21.2	MIT OR Apache-2.0
 rustc-demangle	0.1.28	MIT/Apache-2.0
 rustc-hash	1.1.0	Apache-2.0/MIT
-rustc-hash	2.1.3	Apache-2.0 OR MIT
+rustc-hash	2.1.4	Apache-2.0 OR MIT
 rustc_version	0.4.1	MIT OR Apache-2.0
-rustfs-mimalloc	0.7.6	Apache-2.0
-rustfs-mimalloc-sys	0.7.6	Apache-2.0
+rustfs-mimalloc	0.8.0	Apache-2.0
+rustfs-mimalloc-sys	0.8.0	Apache-2.0
 rustix	1.1.6	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
 rustix-openpty	0.2.0	Apache-2.0 WITH LLVM-exception OR Apache-2.0 OR MIT
-rustls	0.23.47	Apache-2.0 OR ISC OR MIT
+rustls	0.23.48	Apache-2.0 OR ISC OR MIT
 rustls-native-certs	0.8.5	Apache-2.0 OR ISC OR MIT
 rustls-pki-types	1.16.0	MIT OR Apache-2.0
 rustls-platform-verifier	0.7.1	MIT OR Apache-2.0
@@ -649,7 +652,7 @@ rustversion	1.0.23	MIT OR Apache-2.0
 rusty-fork	0.3.1	MIT/Apache-2.0
 ryu	1.0.23	Apache-2.0 OR BSL-1.0
 same-file	1.0.6	Unlicense/MIT
-schannel	0.1.30	MIT
+schannel	0.1.31	MIT
 schemars	1.2.3	MIT
 schemars_derive	1.2.3	MIT
 scoped-tls	1.0.1	MIT/Apache-2.0
@@ -664,7 +667,7 @@ serde_core	1.0.229	MIT OR Apache-2.0
 serde_derive	1.0.229	MIT OR Apache-2.0
 serde_derive_internals	0.30.0	MIT OR Apache-2.0
 serde_fmt	1.1.0	Apache-2.0 OR MIT
-serde_json	1.0.154	MIT OR Apache-2.0
+serde_json	1.0.157	MIT OR Apache-2.0
 serde_repr	0.1.21	MIT OR Apache-2.0
 serde_spanned	1.1.3	MIT OR Apache-2.0
 sha1_smol	1.0.1	BSD-3-Clause
@@ -672,16 +675,15 @@ sha1dc	0.1.5	MIT OR Apache-2.0
 sha2	0.11.3	MIT OR Apache-2.0
 shlex	2.0.1	MIT OR Apache-2.0
 signal-hook	0.4.6	MIT OR Apache-2.0
-signal-hook-registry	1.4.8	MIT OR Apache-2.0
+signal-hook-registry	1.4.9	MIT OR Apache-2.0
 simd-adler32	0.3.10	MIT
-simd_cesu8	1.2.0	Apache-2.0 OR MIT
+simd_cesu8	1.2.1	Apache-2.0 OR MIT
 simd_helpers	0.1.1	MIT
 simdutf8	0.1.5	MIT OR Apache-2.0
 simplecss	0.2.2	Apache-2.0 OR MIT
 siphasher	1.0.4	MIT OR Apache-2.0
 sirocco	0.3.1	MIT OR Apache-2.0
 skrifa	0.44.0	MIT OR Apache-2.0
-skrifa	0.49.0	MIT OR Apache-2.0
 skrifa	0.50.0	MIT OR Apache-2.0
 slab	0.4.12	MIT
 slotmap	1.1.1	Zlib
@@ -717,7 +719,7 @@ svgtypes	0.16.2	Apache-2.0 OR MIT
 swash	0.2.10	Apache-2.0 OR MIT
 syn	2.0.119	MIT OR Apache-2.0
 syn	3.0.10	MIT OR Apache-2.0
-sync_wrapper	1.0.2	Apache-2.0
+sync_wrapper	1.0.3	Apache-2.0
 synstructure	0.14.0	MIT
 sys-locale	0.3.2	MIT OR Apache-2.0
 sysinfo	0.40.5	MIT
@@ -784,7 +786,7 @@ tree-sitter-ebnf	0.1.0	MIT
 tree-sitter-elisp	1.7.2	MIT
 tree-sitter-elixir	0.3.5	Apache-2.0
 tree-sitter-elm	5.9.4	MIT
-tree-sitter-erlang	0.22.0	MIT
+tree-sitter-erlang	0.23.0	MIT
 tree-sitter-fish	3.6.0	MIT
 tree-sitter-fsharp	0.3.13	MIT
 tree-sitter-gitcommit	0.0.1	MIT
@@ -872,7 +874,7 @@ unicode-width	0.2.3	MIT OR Apache-2.0
 unicode-xid	0.2.6	MIT OR Apache-2.0
 untrusted	0.9.0	ISC
 url	2.5.9	MIT OR Apache-2.0
-usvg	0.50.0	Apache-2.0 OR MIT
+usvg	0.51.0	Apache-2.0 OR MIT
 utf8_iter	1.1.0	Apache-2.0 OR MIT
 utf8parse	0.2.2	Apache-2.0 OR MIT
 utf_types	1.0.0	Apache-2.0 OR MIT
@@ -921,7 +923,7 @@ wgpu-types	30.0.2	MIT OR Apache-2.0
 wgsl-rs	0.1.0-beta.6	MIT
 wgsl-rs-ir	0.1.0-beta.6	MIT
 wgsl-rs-macros	0.1.0-beta.6	MIT
-which	8.0.6	MIT
+which	8.0.7	MIT
 winapi	0.3.9	MIT/Apache-2.0
 winapi-i686-pc-windows-gnu	0.4.0	MIT/Apache-2.0
 winapi-util	0.1.11	Unlicense OR MIT
@@ -977,7 +979,7 @@ x11rb	0.13.2	MIT OR Apache-2.0
 x11rb	0.14.0	MIT OR Apache-2.0
 x11rb-protocol	0.13.2	MIT OR Apache-2.0
 x11rb-protocol	0.14.0	MIT OR Apache-2.0
-xcursor	0.3.11	MIT
+xcursor	0.3.12	MIT
 xim-ctext	0.3.0	MIT
 xim-parser	0.2.1	MIT
 xkbcommon	0.9.0	MIT
