@@ -223,6 +223,32 @@ impl DiffRenderer {
 /// that "I stopped typing" and "it is on disk" feel like the same moment.
 pub(in crate::view) const FILE_EDITOR_AUTOSAVE_DEBOUNCE_MS: u64 = 800;
 
+/// The repo-relative path Edit opens for `target`, if it has one on disk
+/// and the pane may edit: the editor always opens the workspace copy, so a
+/// commit's file resolves to the same path in the working tree.
+pub(in crate::view) fn editable_path(allow_edit: bool, target: &DiffTarget) -> Option<&Path> {
+    if !allow_edit {
+        return None;
+    }
+    match target {
+        DiffTarget::WorkingTree { path, .. } | DiffTarget::Commit { path, .. } => Some(path),
+        DiffTarget::CommitRange { .. } => None,
+    }
+}
+
+/// Whether Edit is offered for `target` in `repo`: the one rule behind the
+/// single-file Edit control, its shortcut and menu entries, and the Edit on
+/// a stream file's heading. `is_picture` says whether the path draws as a
+/// picture where it is shown.
+pub(in crate::view) fn edit_offered(
+    allow_edit: bool,
+    repo: &RepoState,
+    target: &DiffTarget,
+    is_picture: impl FnOnce(&Path) -> bool,
+) -> bool {
+    !repo.is_bare() && editable_path(allow_edit, target).is_some_and(|path| !is_picture(path))
+}
+
 /// The error the user sees for a save that wrote nothing. With `editor`, the
 /// dialog offers to save as UTF-8 and to go to the character.
 pub(in crate::view) fn save_error_report(
@@ -511,15 +537,9 @@ impl DiffRenderer {
     /// workspace copy, so a commit's file resolves to the same path in the
     /// working tree.
     pub(in crate::view) fn editable_path_for_current_target(&self) -> Option<PathBuf> {
-        if !self.store.policy.allow_edit {
-            return None;
-        }
         let repo = self.active_repo()?;
-        match self.bound_diff_state(repo).diff_target.as_ref()? {
-            DiffTarget::WorkingTree { path, .. } => Some(path.clone()),
-            DiffTarget::Commit { path, .. } => Some(path.clone()),
-            _ => None,
-        }
+        let target = self.bound_diff_state(repo).diff_target.as_ref()?;
+        editable_path(self.store.policy.allow_edit, target).map(Path::to_path_buf)
     }
 
     pub(in crate::view) fn file_editor_is_dirty(&self) -> bool {

@@ -80,24 +80,40 @@ impl Focusable for DiffRenderer {
 }
 
 /// The keys a stream section leaves to the pane around it: the file keys,
-/// the change keys and the scroll keys `handle_diff_shortcut` matches below.
-fn is_stream_pane_key(key: &str) -> bool {
-    matches!(
-        key,
-        "f1" | "f2"
-            | "f3"
-            | "f4"
-            | "f7"
-            | "up"
-            | "down"
-            | "pageup"
-            | "pagedown"
-            | "home"
-            | "end"
-            // Staging a file: the pane stages the viewed one, and the stream
-            // closes the gap. A section's own flow would retarget itself.
-            | "space"
-    )
+/// the change keys and the scroll keys `handle_diff_shortcut` matches below,
+/// and the chords that act on the viewed file as a whole.
+fn is_stream_pane_key(keystroke: &gpui::Keystroke) -> bool {
+    let key = keystroke.key.as_str();
+    let mods = keystroke.modifiers;
+    // Stage, unstage and discard (Ctrl/Cmd+S, Ctrl/Cmd+U) and the editor
+    // (Alt+E) belong to the file the pane's bar acts on. A section running
+    // them on its own session would select the next file into it, or open
+    // an editor in a section that unloads as it scrolls away.
+    let file_chord = !mods.shift
+        && !mods.function
+        && match key {
+            "s" | "u" => (mods.control || mods.platform) && !mods.alt,
+            "e" => mods.alt && !mods.control && !mods.platform,
+            _ => false,
+        };
+    file_chord
+        || matches!(
+            key,
+            "f1" | "f2"
+                | "f3"
+                | "f4"
+                | "f7"
+                | "up"
+                | "down"
+                | "pageup"
+                | "pagedown"
+                | "home"
+                | "end"
+                // Staging a file: the pane stages the viewed one, and the
+                // stream closes the gap. A section's own flow would
+                // retarget itself.
+                | "space"
+        )
 }
 
 impl DiffRenderer {
@@ -338,7 +354,7 @@ impl DiffRenderer {
         let mods = keystroke.modifiers;
 
         // The pane around the stream steps files and changes for its sections.
-        if self.is_stream_section() && is_stream_pane_key(key) {
+        if self.is_stream_section() && is_stream_pane_key(keystroke) {
             return false;
         }
         // A key a focused section left to the pane counts as the pane's.
@@ -1380,10 +1396,19 @@ impl DiffRenderer {
     /// Alt+E shortcut and the context-menu entries so the three cannot disagree
     /// about what is editable.
     pub(in crate::view) fn can_edit_current_target(&self) -> bool {
-        !self.active_repo().is_some_and(RepoState::is_bare)
-            && self
-                .editable_path_for_current_target()
-                .is_some_and(|path| !self.preview_is_picture(&path))
+        self.active_repo().is_some_and(|repo| {
+            self.bound_diff_state(repo)
+                .diff_target
+                .as_ref()
+                .is_some_and(|target| {
+                    crate::view::panes::diff::file_editor::edit_offered(
+                        self.store.policy.allow_edit,
+                        repo,
+                        target,
+                        |path| self.preview_is_picture(path),
+                    )
+                })
+        })
     }
 
     /// Enter or leave the editor for the file on screen.
@@ -1698,7 +1723,11 @@ impl DiffRenderer {
             },
         )
         .navigation(
-            !self.diff_search_matches.is_empty(),
+            // The stream's matches are its sections', not this renderer's.
+            match self.stream_body() {
+                Some(stream) => stream.read(cx).search_can_step(),
+                None => !self.diff_search_matches.is_empty(),
+            },
             |this, window, cx| {
                 this.diff_search_prev_match();
                 this.focus_diff_search_input(window, cx);

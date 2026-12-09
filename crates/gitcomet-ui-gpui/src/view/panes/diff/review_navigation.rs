@@ -16,6 +16,17 @@ pub(in crate::view) struct ReviewPosition {
     offset: Point<Pixels>,
 }
 
+/// What a stream file offers a search.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum StreamFileSearch {
+    /// Its load, or its rows, are still to come.
+    Loading,
+    /// It settled without text rows: a failed load, or an image.
+    NoText,
+    /// Its rows are built from what loaded.
+    Rows,
+}
+
 /// What a change step did inside one file of the stream.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) enum StreamStep {
@@ -185,18 +196,37 @@ impl DiffRenderer {
         answered && !self.review_diff_is_loading()
     }
 
-    /// Whether this stream file can be searched: its load failed, so it has
-    /// nothing to find, or its rows are built from what loaded.
-    pub(in crate::view) fn stream_file_searchable(&self) -> bool {
-        if !self.stream_file_loaded() {
-            return false;
+    /// What a search of this stream file has to read.
+    pub(in crate::view) fn stream_file_search(&self) -> StreamFileSearch {
+        // A reload keeps the content it is replacing on screen: rows that
+        // are about to go are not what a search should count.
+        let reloading = self
+            .input
+            .diff()
+            .is_some_and(|diff| diff.diff_reload_in_flight);
+        if reloading || !self.stream_file_loaded() {
+            return StreamFileSearch::Loading;
         }
         let failed = matches!(self.rendered_file_diff_loadable(), Some(Loadable::Error(_)))
             || matches!(
                 self.rendered_patch_diff_loadable(),
                 Some(Loadable::Error(_))
             );
-        failed || self.change_stops_ready()
+        // A file read as a picture loads its image and no text.
+        let pictured = matches!(
+            self.rendered_file_diff_loadable(),
+            Some(Loadable::NotLoaded)
+        ) && matches!(
+            self.rendered_file_image_diff_loadable(),
+            Some(Loadable::Ready(_) | Loadable::Error(_))
+        );
+        if failed || pictured {
+            StreamFileSearch::NoText
+        } else if self.change_stops_ready() {
+            StreamFileSearch::Rows
+        } else {
+            StreamFileSearch::Loading
+        }
     }
 
     /// One step for the stream, from this section's focus or, `from_edge`,

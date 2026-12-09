@@ -1,0 +1,382 @@
+//! Which file the stream's selection is on, and which list it walks.
+
+use super::*;
+use gitcomet_core::domain::{CommitDetails, CommitFileChange, CommitId};
+
+/// `paths` as modified unstaged files, `special` with its own kind.
+fn unstaged_with(
+    paths: &[String],
+    special: &str,
+    kind: FileStatusKind,
+) -> Loadable<Arc<RepoStatus>> {
+    Loadable::Ready(
+        RepoStatus {
+            staged: Arc::default(),
+            unstaged: Arc::new(
+                paths
+                    .iter()
+                    .map(|path| FileStatus {
+                        path: path.into(),
+                        kind: if path == special {
+                            kind
+                        } else {
+                            FileStatusKind::Modified
+                        },
+                        conflict: None,
+                    })
+                    .collect(),
+            ),
+        }
+        .into(),
+    )
+}
+
+/// The status without `gone`.
+fn status_without(state: &AppState, gone: &str) -> Loadable<Arc<RepoStatus>> {
+    let Loadable::Ready(status) = &state.repos[0].status else {
+        panic!("the stream's repository has a status");
+    };
+    let status = RepoStatus::clone(status);
+    Loadable::Ready(
+        RepoStatus {
+            unstaged: Arc::new(
+                status
+                    .unstaged
+                    .iter()
+                    .filter(|file| file.path != Path::new(gone))
+                    .cloned()
+                    .collect(),
+            ),
+            ..status
+        }
+        .into(),
+    )
+}
+
+/// A commit whose files are `paths`, shown as a stream from `selected`.
+pub(super) fn commit_stream_state(paths: &[String], selected: &str) -> Arc<AppState> {
+    let commit = CommitId("c0ffee".into());
+    let mut repo = opening_repo_state(RepoId(7101), Path::new("/tmp/gitcomet_stream_view"));
+    repo.open = Loadable::Ready(());
+    repo.history_state.commit_details = Loadable::Ready(Arc::new(CommitDetails {
+        id: commit.clone(),
+        message: String::new(),
+        author_name: String::new(),
+        author_email: String::new(),
+        authored_at_unix: 0,
+        committed_at: String::new(),
+        committed_at_unix: 0,
+        parent_ids: Vec::new(),
+        files: paths
+            .iter()
+            .map(|path| CommitFileChange::new(path.into(), FileStatusKind::Modified))
+            .collect(),
+    }));
+    repo.diff_state.diff_target = Some(DiffTarget::commit(commit.clone(), selected.into()));
+    repo.diff_state.stream_scope = Some(StreamScope::Commit { commit_id: commit });
+    let mut state = (*app_state_with_active_repo(repo)).clone();
+    state.diff_selection_mode = DiffSelectionMode::Stream;
+    Arc::new(state)
+}
+
+/// Scrolling onto a conflict's card must not leave the file viewed before it
+/// selected: the bar's Stage would act on a file that is no longer on screen.
+#[gpui::test]
+fn a_viewed_conflict_card_leaves_the_bar_no_file_to_act_on(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    let mut state = (*stream_state(&paths, "file_00.rs")).clone();
+    state.repos[0].status = unstaged_with(&paths, "file_05.rs", FileStatusKind::Conflicted);
+    // What the store's own status setter records beside the list.
+    state.repos[0].has_unstaged_conflicts = true;
+    apply_state(cx, &view, Arc::new(state));
+    draw_and_drain_test_window(cx);
+    let (_, tops) = stream_scroll(cx, &view);
+    assert_eq!(
+        selected_path(cx, &view).as_deref(),
+        Some(Path::new("file_00.rs"))
+    );
+
+    scroll_stream_to(cx, &view, tops[5] + gpui::px(4.0));
+    wait_until(cx, "the card's file to clear the selection", |cx| {
+        sync_store_snapshot(cx, &view);
+        selected_path(cx, &view).is_none()
+    });
+    let state = cx.update(|_, app| view.read(app).store.snapshot());
+    assert!(
+        state.repos[0].diff_state.stream_scope.is_some(),
+        "the stream stays open over the card"
+    );
+    assert!(
+        cx.debug_bounds("diff_stream").is_some(),
+        "and is still drawn"
+    );
+
+    // On to a plain file: it is selected as viewed again.
+    let (_, tops) = stream_scroll(cx, &view);
+    scroll_stream_to(cx, &view, tops[6] + gpui::px(4.0));
+    wait_until(cx, "the next file to be selected", |cx| {
+        sync_store_snapshot(cx, &view);
+        selected_path(cx, &view).as_deref() == Some(Path::new("file_06.rs"))
+    });
+}
+
+/// A file selected from the status list is held as the selection until the
+/// user scrolls. Staged from the bar without a click or scroll in the
+/// stream, it leaves; the hold must go with it, or the file that takes its
+/// place is on screen with nothing selected and the next Stage has no target.
+#[gpui::test]
+fn the_file_replacing_a_held_selection_is_selected(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+
+    // file_00 is staged: it leaves the list and the selection is cleared.
+    let mut staged = (*cx.update(|_, app| view.read(app).store.snapshot())).clone();
+    staged.repos[0].status = status_without(&staged, "file_00.rs");
+    staged.repos[0].diff_state.diff_target = None;
+    apply_state(cx, &view, Arc::new(staged));
+
+    wait_until(cx, "the file now in its place to be selected", |cx| {
+        sync_store_snapshot(cx, &view);
+        selected_path(cx, &view).as_deref() == Some(Path::new("file_01.rs"))
+    });
+}
+
+/// Split from the tracked changes, a path's section is read from the status.
+/// A selected untracked file added outside the app is gone from it while
+/// still the selection: the stream keeps walking the untracked section it
+/// was in, where the other untracked files still are.
+#[gpui::test]
+fn a_selected_file_that_left_the_status_keeps_the_streams_section(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.set_change_tracking_view(ChangeTrackingView::SplitUntracked, cx)
+        });
+        let _ = window.draw(app);
+    });
+    let paths: Vec<String> = (0..6).map(|ix| format!("file_{ix:02}.rs")).collect();
+    let mut untracked = (*stream_state(&paths, "file_00.rs")).clone();
+    let Loadable::Ready(status) = &untracked.repos[0].status else {
+        panic!("the stream's repository has a status");
+    };
+    let mut status = RepoStatus::clone(status);
+    status.unstaged = Arc::new(
+        status
+            .unstaged
+            .iter()
+            .map(|file| FileStatus {
+                kind: FileStatusKind::Untracked,
+                ..file.clone()
+            })
+            .collect(),
+    );
+    untracked.repos[0].status = Loadable::Ready(status.into());
+    apply_state(cx, &view, Arc::new(untracked));
+    draw_and_drain_test_window(cx);
+    let keys = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+            stream.section_keys()
+        })
+    };
+    assert_eq!(keys(cx).len(), 6);
+
+    // Added from a terminal: gone from the status, still the selection.
+    let mut gone = (*cx.update(|_, app| view.read(app).store.snapshot())).clone();
+    gone.repos[0].status = status_without(&gone, "file_00.rs");
+    apply_state(cx, &view, Arc::new(gone));
+    draw_and_drain_test_window(cx);
+
+    assert_eq!(
+        keys(cx),
+        paths[1..]
+            .iter()
+            .map(std::path::PathBuf::from)
+            .collect::<Vec<_>>(),
+        "the other untracked files are still streamed"
+    );
+}
+
+/// A submodule is a card, not a section session: the session would load a
+/// patch and no summary. Its button hands it to the single-file view.
+#[gpui::test]
+fn a_submodule_is_a_card_that_opens_its_summary(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths = vec!["vendor/lib".to_string(), "z.rs".to_string()];
+    let mut state = (*stream_state(&paths, "z.rs")).clone();
+    state.repos[0].submodules = Loadable::Ready(
+        vec![gitcomet_core::domain::Submodule {
+            path: "vendor/lib".into(),
+            recorded_head: CommitId("1111111".into()),
+            checked_out_head: None,
+            status: gitcomet_core::domain::SubmoduleStatus::HeadMismatch,
+            branch: None,
+            url: None,
+        }]
+        .into(),
+    );
+    apply_state(cx, &view, Arc::new(state));
+    draw_and_drain_test_window(cx);
+
+    let submodule = DiffTarget::working_tree("vendor/lib".into(), DiffArea::Unstaged);
+    let loads_it = cx.update(|_, app| {
+        view.read(app).store.snapshot().repos[0]
+            .diff_sessions
+            .values()
+            .any(|session| session.target == submodule)
+    });
+    assert!(!loads_it, "the submodule opens no diff session");
+
+    let show = cx
+        .debug_bounds("diff_stream_card_action")
+        .expect("the card offers the summary");
+    cx.simulate_click(show.center(), gpui::Modifiers::default());
+    wait_until(cx, "the single-file view takes the submodule", |cx| {
+        let state = cx.update(|_, app| view.read(app).store.snapshot());
+        let diff = &state.repos[0].diff_state;
+        diff.diff_target.as_ref() == Some(&submodule) && diff.stream_scope.is_none()
+    });
+}
+
+/// A stream with no selected file walks its own scope's list, never the
+/// list the previously active repository's stream walked.
+#[gpui::test]
+fn a_stream_without_a_selection_never_borrows_another_repositorys_list(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let file = |path: &str| FileStatus {
+        path: path.into(),
+        kind: FileStatusKind::Modified,
+        conflict: None,
+    };
+    // The first repository streams its staged list.
+    let mut first = opening_repo_state(RepoId(7101), Path::new("/tmp/gitcomet_stream_first"));
+    first.open = Loadable::Ready(());
+    first.status = Loadable::Ready(
+        RepoStatus {
+            staged: Arc::new(vec![file("first_staged.rs")]),
+            unstaged: Arc::default(),
+        }
+        .into(),
+    );
+    first.diff_state.diff_target = Some(DiffTarget::working_tree(
+        "first_staged.rs".into(),
+        DiffArea::Staged,
+    ));
+    first.diff_state.stream_scope = Some(StreamScope::Worktree {
+        area: DiffArea::Staged,
+    });
+    // The second streams its unstaged list and has no selected file.
+    let mut second = opening_repo_state(RepoId(7102), Path::new("/tmp/gitcomet_stream_second"));
+    second.open = Loadable::Ready(());
+    second.status = Loadable::Ready(
+        RepoStatus {
+            staged: Arc::new(vec![file("second_staged.rs")]),
+            unstaged: Arc::new(vec![file("second_a.rs"), file("second_b.rs")]),
+        }
+        .into(),
+    );
+    second.diff_state.stream_scope = Some(StreamScope::Worktree {
+        area: DiffArea::Unstaged,
+    });
+    let mut state = (*app_state_with_active_repo(first)).clone();
+    state.repos.push(second);
+    state.diff_selection_mode = DiffSelectionMode::Stream;
+    apply_state(cx, &view, Arc::new(state.clone()));
+    draw_and_drain_test_window(cx);
+
+    state.active_repo = Some(RepoId(7102));
+    apply_state(cx, &view, Arc::new(state));
+    draw_and_drain_test_window(cx);
+
+    let keys = cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+        stream.section_keys()
+    });
+    assert_eq!(
+        keys,
+        [
+            std::path::PathBuf::from("second_a.rs"),
+            std::path::PathBuf::from("second_b.rs")
+        ],
+        "the second repository's own unstaged files"
+    );
+}
+
+/// A commit's details reload under the stream (another commit is being
+/// selected, or the tab was left): the list is unavailable, not empty, and
+/// the stream keeps its files instead of showing "Commit · 0 files".
+#[gpui::test]
+fn a_commit_stream_keeps_its_files_while_its_list_is_unavailable(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..6).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, commit_stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+    let keys = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+            stream.section_keys()
+        })
+    };
+    assert_eq!(keys(cx).len(), 6);
+
+    let mut loading = (*cx.update(|_, app| view.read(app).store.snapshot())).clone();
+    loading.repos[0].history_state.commit_details = Loadable::Loading;
+    apply_state(cx, &view, Arc::new(loading));
+    draw_and_drain_test_window(cx);
+
+    assert_eq!(keys(cx).len(), 6, "the files stay while the list reloads");
+}
+
+/// Scrolling a commit's stream moves the selection, and the commit's file
+/// list must follow it as the status list does.
+#[gpui::test]
+fn the_commit_file_list_follows_the_viewed_file(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..60).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, commit_stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+    let (_, tops) = stream_scroll(cx, &view);
+    // The row the commit's file list was last asked to show.
+    let asked = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let details = view.read(app).details_pane.read(app);
+            let scroll = details.commit_files_scroll.0.borrow();
+            scroll
+                .deferred_scroll_to_item
+                .map(|deferred| deferred.item_index)
+        })
+    };
+    assert_ne!(asked(cx), Some(40));
+
+    scroll_stream_to(cx, &view, tops[40] + gpui::px(4.0));
+    wait_until(cx, "the commit's file list to follow", |cx| {
+        sync_store_snapshot(cx, &view);
+        asked(cx) == Some(40)
+    });
+}

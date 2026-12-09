@@ -202,6 +202,7 @@ impl DiffRenderer {
                 // A stream section's two columns, at their full height like
                 // its inline rows.
                 DiffViewMode::Split if self.is_stream_section() => {
+                    self.sync_stream_split_scroll();
                     let rows = self.diff_list_len();
                     self.note_diff_list_built(rows, window, cx);
                     let pitch = self.stream_section_row_pitch(window, cx);

@@ -125,6 +125,9 @@ pub(in crate::view) enum DiffSearchQueryReuse {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) enum DiffSearchFinalizeMode {
     ScrollToFirst,
+    /// Count only: no match is focused and nothing scrolls. A stream reads
+    /// a file's matches this way, on or off screen.
+    Unfocused,
     PreserveCurrent {
         previous_match_ix: Option<usize>,
         previous_visible_ix: Option<usize>,
@@ -2318,6 +2321,7 @@ impl DiffRenderer {
         }
 
         match mode {
+            DiffSearchFinalizeMode::Unfocused => self.diff_search_match_ix = None,
             DiffSearchFinalizeMode::ScrollToFirst => {
                 self.diff_search_match_ix = Some(0);
                 let first = self.diff_search_matches[0];
@@ -2329,6 +2333,13 @@ impl DiffRenderer {
             } => {
                 let had_previous_match =
                     previous_match_ix.is_some() || previous_visible_ix.is_some();
+                // A stream file recounting its rows (a reload, another
+                // layout) focuses no match of its own: the stream steps
+                // through matches, across its files.
+                if !had_previous_match && self.is_stream_section() {
+                    self.diff_search_match_ix = None;
+                    return;
+                }
                 let next_ix = previous_visible_ix
                     .and_then(|visible_ix| {
                         diff_search_resume_match_ix(Some(visible_ix), &self.diff_search_matches)
@@ -2347,25 +2358,46 @@ impl DiffRenderer {
         }
     }
 
+    /// This stream file's matches for the stream's query, once they are
+    /// known: `None` while the file loads or a worker still searches it. The
+    /// search runs on the worker the pane's own typing uses, never in the
+    /// frame that asks. A file with no text rows (an image, a failed load)
+    /// has none to find.
+    pub(in crate::view) fn stream_search_count(
+        &mut self,
+        query: &SharedString,
+        options: DiffSearchOptions,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<usize> {
+        match self.stream_file_search() {
+            super::review_navigation::StreamFileSearch::Loading => None,
+            super::review_navigation::StreamFileSearch::NoText => Some(0),
+            super::review_navigation::StreamFileSearch::Rows => {
+                self.stream_search_apply(query, options, cx)
+            }
+        }
+    }
+
     /// Searches this stream file for the stream's query. Returns its
     /// matches once they are in; `None` while a worker still has them.
     pub(in crate::view) fn stream_search_apply(
         &mut self,
         query: &SharedString,
         options: DiffSearchOptions,
+        cx: &mut gpui::Context<Self>,
     ) -> Option<usize> {
         if !self.diff_search_active
             || self.diff_search_query != *query
             || self.diff_search_options != options
         {
-            self.diff_search_query = query.clone();
+            let previous = std::mem::replace(&mut self.diff_search_query, query.clone());
             self.diff_search_options = options;
             self.diff_search_active = true;
             self.clear_diff_text_query_overlay_cache();
-            self.diff_search_recompute_matches();
             // Reading a file for the stream's count moves nothing: no match
             // is focused, and the stream is not asked to scroll to one.
-            self.diff_search_match_ix = None;
+            self.diff_search_pending_finalize = DiffSearchFinalizeMode::Unfocused;
+            self.diff_search_queue_recompute(previous, true, cx);
             self.stream_scroll_request = None;
         }
         (!self.diff_search_result_pending()).then_some(self.diff_search_matches.len())

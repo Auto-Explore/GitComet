@@ -763,18 +763,11 @@ impl DiffRenderer {
     /// Images always are; an SVG only while its toggle says Rendered, because
     /// Code is exactly the request to read (and edit) its source.
     pub(in crate::view) fn preview_is_picture(&self, path: &std::path::Path) -> bool {
-        if !crate::view::should_bypass_text_file_preview_for_path(path)
-            && !self.selected_content_is_image()
-        {
-            return false;
-        }
-        match crate::view::preview_path_rendered_kind(path) {
-            Some(RenderedPreviewKind::Svg) => {
-                self.rendered_preview_modes.get(RenderedPreviewKind::Svg)
-                    == RenderedPreviewMode::Rendered
-            }
-            _ => true,
-        }
+        shows_as_picture(
+            path,
+            self.selected_content_is_image(),
+            self.rendered_preview_modes,
+        )
     }
 
     /// Whether the selected file's bytes showed an image that its name does
@@ -2513,3 +2506,22 @@ pub(in crate::view) fn toggle_task_marker(
 mod task_marker_tests;
 #[cfg(test)]
 mod tests;
+
+/// Whether `path` draws as a picture rather than as text: an image by its
+/// name or, `content_is_image`, by its bytes. An SVG is one only while
+/// `modes` shows it Rendered; Code is its source.
+pub(in crate::view) fn shows_as_picture(
+    path: &std::path::Path,
+    content_is_image: bool,
+    modes: RenderedPreviewModes,
+) -> bool {
+    if !crate::view::should_bypass_text_file_preview_for_path(path) && !content_is_image {
+        return false;
+    }
+    match crate::view::preview_path_rendered_kind(path) {
+        Some(RenderedPreviewKind::Svg) => {
+            modes.get(RenderedPreviewKind::Svg) == RenderedPreviewMode::Rendered
+        }
+        _ => true,
+    }
+}

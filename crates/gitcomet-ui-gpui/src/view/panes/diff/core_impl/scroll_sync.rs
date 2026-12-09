@@ -408,6 +408,17 @@ impl DiffRenderer {
         );
     }
 
+    /// A stream section's split columns scroll sideways together, as the
+    /// preference says; the stream scrolls their rows.
+    pub(in crate::view) fn sync_stream_split_scroll(&mut self) {
+        maybe_sync_synced_scroll_offsets(
+            &self.diff_split_scroll_handles(),
+            &mut self.diff_split_last_synced_x,
+            SyncedScrollAxis::Horizontal,
+            self.diff_scroll_sync,
+        );
+    }
+
     pub(in crate::view) fn record_conflict_vertical_wheel_master(&mut self, master_ix: usize) {
         self.conflict_preview_vertical_wheel_master = Some(master_ix);
         self.conflict_output_gutter_wheel_sync_pending = true;

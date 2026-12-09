@@ -5,6 +5,10 @@ use super::*;
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatus, FileStatusKind, RepoStatus};
 use gitcomet_state::model::{DiffSelectionMode, Loadable, RepoId, StreamScope};
 
+mod ownership;
+mod search;
+mod sections;
+
 /// A repository whose unstaged files are `paths`, shown as a stream from `selected`.
 fn stream_state(paths: &[String], selected: &str) -> Arc<AppState> {
     let mut repo = opening_repo_state(RepoId(7101), Path::new("/tmp/gitcomet_stream_view"));

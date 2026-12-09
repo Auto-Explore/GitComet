@@ -249,6 +249,9 @@ pub(super) fn repo_externally_changed(
     if change.worktree {
         repo_state.record_worktree_change(change.paths.clone());
     }
+    if change.index || change.git_state {
+        repo_state.record_index_change();
+    }
     let session_reloads =
         if change.worktree || change.index || change.git_state || change.text_attributes {
             super::diff_session::reload_worktree_sessions(repo_state, &change, None)

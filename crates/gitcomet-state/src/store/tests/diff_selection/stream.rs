@@ -909,3 +909,31 @@ fn reselecting_a_file_takes_back_the_override_its_section_reads_with() {
         Some(koi8())
     );
 }
+
+/// An index change can rewrite a diff while its status entry and line
+/// counts stay as they were, and names no path. The revision is the only
+/// thing a view that counted the old diff's rows can follow.
+#[test]
+fn an_index_or_git_state_change_moves_its_revision_and_a_worktree_edit_does_not() {
+    use crate::msg::RepoExternalChange;
+    let changed = |state: &mut AppState, change: RepoExternalChange| {
+        dispatch(
+            state,
+            Msg::RepoExternallyChanged {
+                repo_id: REPO,
+                change,
+            },
+        );
+        repo(state).index_change_rev
+    };
+    let mut state = stream_state(DiffSelectionMode::Stream);
+    let start = repo(&state).index_change_rev;
+
+    assert_eq!(changed(&mut state, RepoExternalChange::Worktree), start);
+    let after_index = changed(&mut state, RepoExternalChange::Index);
+    assert_ne!(after_index, start);
+    assert_ne!(
+        changed(&mut state, RepoExternalChange::GitState),
+        after_index
+    );
+}

@@ -41,21 +41,20 @@ fn stream_label(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometVi
     })
 }
 
-#[gpui::test]
-fn stream_search_counts_every_file_and_steps_across_them(cx: &mut gpui::TestAppContext) {
-    let (_dir, store, view, cx) = open_repository_in(
-        cx,
-        Arc::new(gitcomet_git_gix::GixBackend),
-        repository_with_needles(),
-    );
-    // The three files as one unstaged stream, `a.rs` selected.
+/// Shows `paths` as one unstaged stream with the first of them selected.
+pub(super) fn stream_unstaged(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<GitCometView>,
+    store: &AppStore,
+    paths: &[&str],
+) {
     let mut state = (*store.snapshot()).clone();
     state.repos[0].status = Loadable::Ready(
         RepoStatus {
             staged: Arc::default(),
             unstaged: Arc::new(
-                ["a.rs", "b.rs", "c.rs"]
-                    .into_iter()
+                paths
+                    .iter()
                     .map(|path| FileStatus {
                         path: path.into(),
                         kind: FileStatusKind::Modified,
@@ -66,25 +65,46 @@ fn stream_search_counts_every_file_and_steps_across_them(cx: &mut gpui::TestAppC
         }
         .into(),
     );
-    state.repos[0].diff_state.diff_target =
-        Some(DiffTarget::working_tree("a.rs".into(), DiffArea::Unstaged));
+    state.repos[0].diff_state.diff_target = Some(DiffTarget::working_tree(
+        paths[0].into(),
+        DiffArea::Unstaged,
+    ));
     state.repos[0].diff_state.stream_scope = Some(StreamScope::Worktree {
         area: DiffArea::Unstaged,
     });
     state.diff_selection_mode = DiffSelectionMode::Stream;
     store.replace_snapshot_for_test(Arc::new(state));
-    publish(cx, &view, store.snapshot());
+    publish(cx, view, store.snapshot());
+}
 
-    // The pane's search, as Ctrl/Cmd+F opens it, with a query.
+/// Opens the pane's search, as Ctrl/Cmd+F does, with `query`.
+fn search_for(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<GitCometView>,
+    query: &'static str,
+) {
     cx.update(|window, app| {
         let main_pane = view.read(app).main_pane.clone();
         assert!(main_pane.update(app, |pane, cx| pane.open_search_for_active_view(window, cx)));
         let renderer = view.read(app).diff_renderer.clone();
         renderer.update(app, |pane, cx| {
-            pane.diff_search_query = "needle".into();
+            pane.diff_search_query = query.into();
             cx.notify();
         });
     });
+}
+
+#[gpui::test]
+fn stream_search_counts_every_file_and_steps_across_them(cx: &mut gpui::TestAppContext) {
+    let (_dir, store, view, cx) = open_repository_in(
+        cx,
+        Arc::new(gitcomet_git_gix::GixBackend),
+        repository_with_needles(),
+    );
+    // The three files as one unstaged stream, `a.rs` selected.
+    stream_unstaged(cx, &view, &store, &["a.rs", "b.rs", "c.rs"]);
+
+    search_for(cx, &view, "needle");
     settle(
         cx,
         &view,
@@ -147,4 +167,326 @@ fn stream_search_counts_every_file_and_steps_across_them(cx: &mut gpui::TestAppC
         let label = stream_label(cx, &view);
         label == "1 in 1 file" || label == "1 of 1 in 1 file"
     });
+}
+
+/// A 1x1 PNG, and the same with another pixel.
+const PNG_BEFORE: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0xf8, 0xcf, 0xc0, 0xf0,
+    0x1f, 0x00, 0x05, 0x00, 0x01, 0xff, 0x89, 0x99, 0x3d, 0x1d, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+const PNG_AFTER: &[u8] = &[
+    0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x48, 0x44, 0x52,
+    0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1f, 0x15, 0xc4,
+    0x89, 0x00, 0x00, 0x00, 0x0d, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9c, 0x63, 0x60, 0x60, 0xf8, 0xff,
+    0x1f, 0x00, 0x03, 0x02, 0x01, 0xff, 0xe6, 0x77, 0x0b, 0xae, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45,
+    0x4e, 0x44, 0xae, 0x42, 0x60, 0x82,
+];
+
+/// A repository whose unstaged `a.png` changed and whose `b.rs` has one
+/// changed line with "needle".
+fn repository_with_a_picture_before_a_needle() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["config", "user.email", "t@example.com"]);
+    git(root, &["config", "user.name", "T"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    git(root, &["config", "core.autocrlf", "false"]);
+    std::fs::write(root.join("a.png"), PNG_BEFORE).unwrap();
+    std::fs::write(root.join("b.rs"), numbered("b.rs", 12, None)).unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "init"]);
+    std::fs::write(root.join("a.png"), PNG_AFTER).unwrap();
+    std::fs::write(root.join("b.rs"), "the needle\n").unwrap();
+    dir
+}
+
+/// A picture loads its image and no text, so it never became searchable and
+/// never counted as read: the search stopped at it and the files after it
+/// were not searched. It has no text matches, and the search moves on.
+#[gpui::test]
+fn stream_search_reads_past_a_picture(cx: &mut gpui::TestAppContext) {
+    let (_dir, store, view, cx) = open_repository_in(
+        cx,
+        Arc::new(gitcomet_git_gix::GixBackend),
+        repository_with_a_picture_before_a_needle(),
+    );
+    stream_unstaged(cx, &view, &store, &["a.png", "b.rs"]);
+
+    search_for(cx, &view, "needle");
+
+    settle(
+        cx,
+        &view,
+        &store,
+        "the search to read the file after the picture",
+        |cx| stream_label(cx, &view) == "1 in 1 file",
+    );
+}
+
+/// The bar's previous and next follow the stream's matches. They were
+/// enabled from the pane's own renderer, which holds none in a stream, so
+/// the bar counted matches and offered no way to step to them.
+#[gpui::test]
+fn the_search_bars_next_steps_through_the_streams_matches(cx: &mut gpui::TestAppContext) {
+    let (_dir, store, view, cx) = open_repository_in(
+        cx,
+        Arc::new(gitcomet_git_gix::GixBackend),
+        repository_with_needles(),
+    );
+    stream_unstaged(cx, &view, &store, &["a.rs", "b.rs", "c.rs"]);
+    search_for(cx, &view, "needle");
+    settle(cx, &view, &store, "the search to count", |cx| {
+        stream_label(cx, &view) == "3 in 2 files"
+    });
+
+    let next = cx
+        .debug_bounds("diff_search_next")
+        .expect("the bar's next button");
+    cx.simulate_click(next.center(), gpui::Modifiers::default());
+
+    settle(cx, &view, &store, "the click to step to a match", |cx| {
+        stream_label(cx, &view) == "1 of 3 in 2 files"
+    });
+}
+
+/// A stream file's matches come from the search worker, as the pane's own
+/// typing does: asking for them never scans the file in the frame that asks.
+#[gpui::test]
+fn a_stream_files_matches_come_from_the_search_worker(cx: &mut gpui::TestAppContext) {
+    let (_dir, store, view, cx) = open_repository_in(
+        cx,
+        Arc::new(gitcomet_git_gix::GixBackend),
+        repository_with_needles(),
+    );
+    stream_unstaged(cx, &view, &store, &["a.rs", "b.rs", "c.rs"]);
+    // `a.rs`, loaded and built.
+    let first = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+            stream.loaded_renderers().first().cloned()
+        })
+    };
+    settle(cx, &view, &store, "the first file to load", |cx| {
+        first(cx).is_some_and(|renderer| {
+            cx.update(|_, app| {
+                let pane = renderer.read(app);
+                pane.stream_file_loaded() && pane.change_stops_ready()
+            })
+        })
+    });
+    let renderer = first(cx).expect("the first file is loaded");
+    let ask = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            renderer.update(app, |pane, cx| {
+                pane.stream_search_count(&"needle".into(), Default::default(), cx)
+            })
+        })
+    };
+
+    assert_eq!(
+        ask(cx),
+        None,
+        "the worker has the file; nothing is scanned yet"
+    );
+
+    cx.run_until_parked();
+    assert_eq!(ask(cx), Some(2), "its two matches, once the worker is done");
+    let focused = cx.update(|_, app| renderer.read(app).diff_search_match_ix);
+    assert_eq!(focused, None, "counting a file focuses no match");
+}
+
+/// A repository whose unstaged `wide.rs` has one changed line among lines
+/// far wider than a split column.
+fn repository_with_wide_lines() -> tempfile::TempDir {
+    let dir = tempfile::tempdir().expect("tempdir");
+    let root = dir.path();
+    git(root, &["init", "-q", "-b", "main"]);
+    git(root, &["config", "user.email", "t@example.com"]);
+    git(root, &["config", "user.name", "T"]);
+    git(root, &["config", "commit.gpgsign", "false"]);
+    git(root, &["config", "core.autocrlf", "false"]);
+    let wide = |edited: Option<usize>| -> String {
+        (0..12)
+            .map(|n| {
+                let word = if Some(n) == edited {
+                    "edited "
+                } else {
+                    "column "
+                };
+                format!("{}\n", word.repeat(120))
+            })
+            .collect()
+    };
+    std::fs::write(root.join("wide.rs"), wide(None)).unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-q", "-m", "init"]);
+    std::fs::write(root.join("wide.rs"), wide(Some(5))).unwrap();
+    dir
+}
+
+/// A split section's two columns scroll sideways together when the
+/// preference says so; they used independent handles that nothing synced.
+#[gpui::test]
+fn a_split_sections_columns_scroll_sideways_together(cx: &mut gpui::TestAppContext) {
+    let (_dir, store, view, cx) = open_repository_in(
+        cx,
+        Arc::new(gitcomet_git_gix::GixBackend),
+        repository_with_wide_lines(),
+    );
+    cx.update(|_, app| {
+        view.update(app, |this, cx| {
+            this.set_diff_view_mode(DiffViewMode::Split, cx);
+            this.set_diff_word_wrap(false, cx);
+            this.set_diff_scroll_sync(DiffScrollSync::Both, cx);
+        })
+    });
+    stream_unstaged(cx, &view, &store, &["wide.rs"]);
+    let first = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+            stream.loaded_renderers().first().cloned()
+        })
+    };
+    settle(cx, &view, &store, "the first file to draw its rows", |cx| {
+        first(cx).is_some_and(|renderer| {
+            cx.update(|_, app| renderer.update(app, |pane, _| pane.diff_list_len() > 0))
+        })
+    });
+    let renderer = first(cx).expect("the first file is loaded");
+    let columns = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let pane = renderer.read(app);
+            (
+                pane.diff_scroll.0.borrow().base_handle.offset().x,
+                pane.diff_split_right_scroll
+                    .0
+                    .borrow()
+                    .base_handle
+                    .offset()
+                    .x,
+            )
+        })
+    };
+    assert_eq!(columns(cx), (gpui::px(0.0), gpui::px(0.0)));
+
+    // The left column is scrolled sideways.
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            let handle = pane.diff_scroll.0.borrow().base_handle.clone();
+            handle.set_offset(gpui::point(gpui::px(-24.0), handle.offset().y));
+            cx.notify();
+        })
+    });
+    publish(cx, &view, store.snapshot());
+
+    assert_eq!(
+        columns(cx),
+        (gpui::px(-24.0), gpui::px(-24.0)),
+        "the right column follows the left"
+    );
+}
+
+/// A file on screen is edited on disk while the search is open: its count
+/// follows the reloaded content, and the files that did not change keep
+/// theirs.
+#[gpui::test]
+fn a_file_edited_on_screen_is_counted_again(cx: &mut gpui::TestAppContext) {
+    let (dir, store, view, cx) = open_repository_in(
+        cx,
+        Arc::new(gitcomet_git_gix::GixBackend),
+        repository_with_needles(),
+    );
+    stream_unstaged(cx, &view, &store, &["a.rs", "b.rs", "c.rs"]);
+    search_for(cx, &view, "needle");
+    settle(cx, &view, &store, "the search to count", |cx| {
+        stream_label(cx, &view) == "3 in 2 files"
+    });
+
+    // A third needle in `a.rs`, and the watcher's report of the edit.
+    let text: String = (0..12)
+        .map(|n| match n {
+            2 | 6 | 9 => "a needle\n".to_string(),
+            _ => format!("a.rs {n}\n"),
+        })
+        .collect();
+    std::fs::write(dir.path().join("a.rs"), text).unwrap();
+    let mut change = gitcomet_state::msg::RepoExternalChange::Worktree;
+    change.paths = gitcomet_state::msg::ChangedPaths::known(vec!["a.rs".into()]);
+    store.dispatch(Msg::RepoExternallyChanged {
+        repo_id: RepoId(1),
+        change,
+    });
+
+    // Recounting focuses no match: nothing asked the stream to move.
+    let top = cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+        stream.scroll_top()
+    });
+    settle(cx, &view, &store, "the edited file's new count", |cx| {
+        stream_label(cx, &view) == "4 in 2 files"
+    });
+    let after = cx.update(|_, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+        stream.scroll_top()
+    });
+    assert_eq!(after, top, "the recount scrolls nothing");
+}
+
+/// A reload keeps the rows it is about to replace on screen. A search asked
+/// for the file's matches meanwhile waits for the reload, or it would count
+/// the old rows and call the file read.
+#[gpui::test]
+fn a_reloading_stream_file_is_not_counted_from_its_old_rows(cx: &mut gpui::TestAppContext) {
+    let (_dir, store, view, cx) = open_repository_in(
+        cx,
+        Arc::new(gitcomet_git_gix::GixBackend),
+        repository_with_needles(),
+    );
+    stream_unstaged(cx, &view, &store, &["a.rs", "b.rs", "c.rs"]);
+    let first = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+            stream.loaded_renderers().first().cloned()
+        })
+    };
+    settle(cx, &view, &store, "the first file to load", |cx| {
+        first(cx).is_some_and(|renderer| {
+            cx.update(|_, app| {
+                let pane = renderer.read(app);
+                pane.stream_file_loaded() && pane.change_stops_ready()
+            })
+        })
+    });
+    let renderer = first(cx).expect("the first file is loaded");
+    let ask = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            renderer.update(app, |pane, cx| {
+                pane.stream_search_count(&"needle".into(), Default::default(), cx)
+            })
+        })
+    };
+    // Searched once, so the renderer holds the matches of the rows it has.
+    ask(cx);
+    cx.run_until_parked();
+    assert_eq!(ask(cx), Some(2));
+
+    // Every session reloads, as after an edit on disk.
+    let reloading = |on: bool| {
+        let mut state = (*store.snapshot()).clone();
+        for session in Arc::make_mut(&mut state.repos[0].diff_sessions).values_mut() {
+            session.diff_state.diff_reload_in_flight = on;
+        }
+        store.replace_snapshot_for_test(Arc::new(state));
+    };
+    reloading(true);
+    publish(cx, &view, store.snapshot());
+    assert_eq!(ask(cx), None, "the old rows are not counted");
+
+    reloading(false);
+    publish(cx, &view, store.snapshot());
+    assert_eq!(ask(cx), Some(2), "the reload landed");
 }
