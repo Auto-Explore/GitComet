@@ -259,6 +259,61 @@ fn hosted_markdown_disclosure_whole_heading_toggles(cx: &mut gpui::TestAppContex
     bounds(cx, "markdown_preview_text_box", body);
 }
 
+/// A drag held after a double or triple click grows the selection by whole
+/// words or rows, and keeps the clicked one whichever way it goes.
+#[gpui::test]
+fn hosted_markdown_multi_click_drag_extends_by_word_and_row(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = open_markdown(cx, "First alpha words\n\nSecond beta words");
+    let first = row_ix(&view, cx, "First alpha words");
+    let second = row_ix(&view, cx, "Second beta words");
+    let hold = |cx: &mut gpui::VisualTestContext, position, click_count| {
+        cx.simulate_mouse_move(position, None, Default::default());
+        cx.simulate_event(gpui::MouseDownEvent {
+            position,
+            modifiers: Default::default(),
+            button: MouseButton::Left,
+            click_count,
+            first_mouse: false,
+        });
+    };
+    let drag_to = |cx: &mut gpui::VisualTestContext, position| {
+        cx.simulate_mouse_move(position, Some(MouseButton::Left), Default::default());
+    };
+    let copied = |cx: &mut gpui::VisualTestContext| {
+        redraw(cx);
+        cx.simulate_keystrokes("secondary-c");
+        clipboard(&view, cx)
+    };
+
+    let alpha = text_point(&view, cx, first, "First al".len());
+    let words = text_point(&view, cx, first, "First alpha wo".len());
+    let first_word = text_point(&view, cx, first, 2);
+    hold(cx, alpha, 2);
+    assert_eq!(copied(cx).as_deref(), Some("alpha"));
+    drag_to(cx, words);
+    assert_eq!(copied(cx).as_deref(), Some("alpha words"));
+    drag_to(cx, first_word);
+    assert_eq!(copied(cx).as_deref(), Some("First alpha"));
+    cx.simulate_mouse_up(first_word, MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(words, None, Default::default());
+    assert_eq!(
+        copied(cx).as_deref(),
+        Some("First alpha"),
+        "a move after the release is no drag"
+    );
+
+    let beta = text_point(&view, cx, second, "Second be".len());
+    hold(cx, beta, 3);
+    assert_eq!(copied(cx).as_deref(), Some("Second beta words"));
+    drag_to(cx, alpha);
+    let both_rows = copied(cx).expect("two rows are selected");
+    assert!(
+        both_rows.starts_with("First alpha words") && both_rows.ends_with("Second beta words"),
+        "expected both whole rows, got {both_rows:?}"
+    );
+    cx.simulate_mouse_up(alpha, MouseButton::Left, Default::default());
+}
+
 #[gpui::test]
 fn hosted_markdown_disclosure_title_selection_and_cancelled_click_keep_state(
     cx: &mut gpui::TestAppContext,

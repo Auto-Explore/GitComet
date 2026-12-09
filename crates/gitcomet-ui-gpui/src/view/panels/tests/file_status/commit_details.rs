@@ -1021,6 +1021,43 @@ fn commit_details_message_sha_double_click_selects_instead_of_opening_the_menu(
     });
 }
 
+/// Copying a whole subject or paragraph is a triple click, as in a browser;
+/// the rest of the message stays out of it.
+#[gpui::test]
+fn commit_details_message_triple_click_selects_the_line(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+
+    let subject = "Fix the regression in the parser";
+    show_commit_details_message(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(4301),
+        "/tmp/repo-commit-message-triple-click",
+        &format!("{subject}\n\nThe body explains why."),
+    );
+
+    let click = commit_details_message_link_point(cx);
+    for click_count in 1..=3 {
+        let popover = click_commit_details_link(cx, &view, click, click_count);
+        assert!(popover.is_none(), "plain text opens no menu");
+    }
+
+    cx.update(|_window, app| {
+        let pane = view.read(app).details_pane.read(app);
+        assert_eq!(
+            pane.commit_details_message_input
+                .read(app)
+                .selected_text()
+                .as_deref(),
+            Some(subject),
+            "the triple click should have selected the subject line alone"
+        );
+    });
+}
+
 /// The parent can sit far below the selected commit; following it must
 /// scroll the history to its row, not just select it off screen.
 #[gpui::test]

@@ -30,6 +30,30 @@ pub enum ControlActivation {
     PreserveFocus,
 }
 
+/// What a click on a row with a double-click action asks for. A triple click
+/// reports a second click and then a third; the third asks for nothing, so
+/// the double-click action runs once.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum RowClick {
+    Single,
+    Double,
+}
+
+impl RowClick {
+    /// `None` for a click that is not a standard one, and for a third click
+    /// and beyond. Keyboard activation is a single click.
+    pub fn from_event(event: &gpui::ClickEvent) -> Option<Self> {
+        if !event.standard_click() {
+            return None;
+        }
+        match event.click_count() {
+            1 => Some(Self::Single),
+            2 => Some(Self::Double),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, PartialEq)]
 pub struct InteractionState {
     selected: Option<Rgba>,

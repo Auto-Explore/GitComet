@@ -14,8 +14,11 @@ fn stash_fixture() -> Arc<AppState> {
     state
 }
 
-#[gpui::test]
-fn sidebar_stash_row_click_reveals_the_stash_commit(cx: &mut gpui::TestAppContext) {
+/// The sidebar open on the stash fixture. Returns the store, and the centre
+/// of its one stash row.
+fn open_stash_sidebar(
+    cx: &mut gpui::TestAppContext,
+) -> (AppStore, gpui::Point<Pixels>, &mut gpui::VisualTestContext) {
     let state = stash_fixture();
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.replace_snapshot_for_test(state.clone());
@@ -33,6 +36,77 @@ fn sidebar_stash_row_click_reveals_the_stash_commit(cx: &mut gpui::TestAppContex
         .debug_bounds("stash_sidebar_row_0")
         .expect("the stash row is painted")
         .center();
+    (store, center, cx)
+}
+
+/// The repo's `ops_rev` once no action is in flight and it has stopped
+/// moving. Every action bumps it, so its growth counts the actions run.
+fn settled_ops_rev(store: &AppStore) -> u64 {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    let mut steady = (u64::MAX, 0);
+    loop {
+        let snapshot = store.snapshot();
+        let repo = &snapshot.repos[0];
+        steady = match steady {
+            (rev, polls) if rev == repo.ops_rev && repo.local_actions_in_flight == 0 => {
+                (rev, polls + 1)
+            }
+            _ => (repo.ops_rev, 0),
+        };
+        if steady.1 >= 20 {
+            return steady.0;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "actions never settled"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+/// A triple click reports a second click and then a third. The second
+/// applies the stash; the third must not apply it again.
+#[gpui::test]
+fn sidebar_stash_row_triple_click_applies_the_stash_once(cx: &mut gpui::TestAppContext) {
+    let (store, center, cx) = open_stash_sidebar(cx);
+    let click = |cx: &mut gpui::VisualTestContext, click_count| {
+        cx.simulate_event(gpui::MouseDownEvent {
+            position: center,
+            modifiers: gpui::Modifiers::default(),
+            button: gpui::MouseButton::Left,
+            click_count,
+            first_mouse: false,
+        });
+        cx.simulate_event(gpui::MouseUpEvent {
+            position: center,
+            modifiers: gpui::Modifiers::default(),
+            button: gpui::MouseButton::Left,
+            click_count,
+        });
+        cx.run_until_parked();
+    };
+    cx.simulate_mouse_move(center, None, gpui::Modifiers::default());
+
+    let idle = settled_ops_rev(&store);
+    click(cx, 1);
+    click(cx, 2);
+    let after_double_click = settled_ops_rev(&store);
+    let one_apply = after_double_click - idle;
+    assert!(one_apply > 0, "a double click applies the stash");
+
+    click(cx, 1);
+    click(cx, 2);
+    click(cx, 3);
+    assert_eq!(
+        settled_ops_rev(&store) - after_double_click,
+        one_apply,
+        "the third click ran the stash apply again"
+    );
+}
+
+#[gpui::test]
+fn sidebar_stash_row_click_reveals_the_stash_commit(cx: &mut gpui::TestAppContext) {
+    let (store, center, cx) = open_stash_sidebar(cx);
 
     cx.simulate_click(center, gpui::Modifiers::default());
     cx.run_until_parked();

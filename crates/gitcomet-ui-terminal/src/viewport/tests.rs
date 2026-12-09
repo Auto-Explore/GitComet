@@ -373,6 +373,68 @@ fn test_multi_click(position: Point<Pixels>, click_count: usize) -> MouseDownEve
     }
 }
 
+/// A drag held after a double or triple click grows the selection by whole
+/// words or lines, and keeps the clicked one whichever way it goes.
+#[gpui::test]
+fn a_drag_after_a_multi_click_extends_by_word_or_line(cx: &mut gpui::TestAppContext) {
+    let term_lock = test_term_with_lines(30);
+    let (view, cx) = test_viewport(term_lock, cx);
+    let last_col = TEST_COLS as u16 - 1;
+    let middle = test_cell_pos(TEST_ROWS - 2, 3);
+    let below = test_cell_pos(TEST_ROWS - 1, 3);
+    let above = test_cell_pos(TEST_ROWS - 3, 3);
+
+    let dragged_text = |cx: &mut gpui::VisualTestContext, click_count, to| {
+        with_viewport(&view, cx, |this, window, cx| {
+            this.handle_mouse_down(
+                &test_multi_click(middle, click_count),
+                window,
+                cx,
+                MouseButton::Left,
+            );
+            this.drag_selection_to(to);
+            let text = this.selected_text();
+            this.end_selection_drag(cx);
+            text
+        })
+    };
+    assert_eq!(
+        dragged_text(cx, 2, below).as_deref(),
+        Some("line028\nline029")
+    );
+    assert_eq!(
+        dragged_text(cx, 2, above).as_deref(),
+        Some("line027\nline028")
+    );
+
+    let dragged_span = |cx: &mut gpui::VisualTestContext, to| {
+        with_viewport(&view, cx, |this, window, cx| {
+            this.handle_mouse_down(&test_multi_click(middle, 3), window, cx, MouseButton::Left);
+            let row = this.selection_start.expect("a line is selected").row;
+            this.drag_selection_to(to);
+            let span = (this.selection_start, this.selection_end);
+            this.end_selection_drag(cx);
+            (row, span)
+        })
+    };
+    let (row, span) = dragged_span(cx, below);
+    assert_eq!(
+        span,
+        (
+            Some(TerminalGridPoint::new(row, 0)),
+            Some(TerminalGridPoint::new(row + 1, last_col))
+        )
+    );
+    let (row, span) = dragged_span(cx, above);
+    assert_eq!(
+        span,
+        (
+            Some(TerminalGridPoint::new(row, last_col)),
+            Some(TerminalGridPoint::new(row - 1, 0))
+        )
+    );
+}
+
 #[gpui::test]
 fn the_autoscroll_ticker_does_not_collapse_a_word_or_line_selection(cx: &mut gpui::TestAppContext) {
     let term_lock = test_term_with_lines(30);

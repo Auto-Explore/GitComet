@@ -740,7 +740,7 @@ pub(super) struct ConflictDiffSplitResizeState {
     pub(super) start_ratio: f32,
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd, Hash)]
 pub(super) enum DiffTextRegion {
     Inline,
     SplitLeft,
@@ -756,17 +756,12 @@ impl DiffTextRegion {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Ordered as the document reads: row, then side, then offset.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Ord, PartialOrd)]
 pub(super) struct DiffTextPos {
     pub(super) source_visible_ix: usize,
     pub(super) region: DiffTextRegion,
     pub(super) offset: usize,
-}
-
-impl DiffTextPos {
-    pub(super) fn cmp_key(self) -> (usize, u8, usize) {
-        (self.source_visible_ix, self.region.order(), self.offset)
-    }
 }
 
 /// Which of the two real documents behind a diff a row's text came from.

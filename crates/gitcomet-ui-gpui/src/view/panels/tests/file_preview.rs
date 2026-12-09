@@ -161,25 +161,32 @@ fn short_file_preview_uses_the_space_below_eof_for_selection_and_menu(
     std::fs::remove_dir_all(&workdir).expect("cleanup below-EOF preview fixture");
 }
 
-#[gpui::test]
-fn file_preview_text_multi_clicks_select_word_then_line(cx: &mut gpui::TestAppContext) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
-
-    let repo_id = gitcomet_state::model::RepoId(902);
+/// Show `lines` as a ready file preview of an added file. Returns the fixture
+/// directory for the test to remove.
+fn show_file_preview_lines(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<crate::view::GitCometView>,
+    repo_id: gitcomet_state::model::RepoId,
+    fixture_name: &str,
+    lines: &[&str],
+) -> std::path::PathBuf {
     let workdir = std::env::temp_dir().join(format!(
-        "gitcomet_ui_test_{}_file_preview_multi_clicks",
+        "gitcomet_ui_test_{}_{fixture_name}",
         std::process::id()
     ));
     let file_rel = std::path::PathBuf::from("preview_clicks.rs");
     let preview_abs_path = workdir.join(&file_rel);
-    let preview_lines = Arc::new(vec!["alpha_beta = gamma;".to_string()]);
+    let source = lines.join("\n");
+    let preview_lines = Arc::new(
+        lines
+            .iter()
+            .map(|line| line.to_string())
+            .collect::<Vec<_>>(),
+    );
 
     let _ = std::fs::remove_dir_all(&workdir);
-    std::fs::create_dir_all(&workdir).expect("create preview multi-click workdir");
-    std::fs::write(&preview_abs_path, preview_lines.join("\n")).expect("write preview fixture");
+    std::fs::create_dir_all(&workdir).expect("create preview fixture workdir");
+    std::fs::write(&preview_abs_path, &source).expect("write preview fixture");
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
@@ -196,19 +203,130 @@ fn file_preview_text_multi_clicks_select_word_then_line(cx: &mut gpui::TestAppCo
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            let preview_abs_path = preview_abs_path.clone();
-            let preview_lines = Arc::clone(&preview_lines);
             this.diff_renderer.update(cx, |pane, cx| {
-                set_ready_worktree_preview(
-                    pane,
-                    preview_abs_path,
-                    preview_lines,
-                    "alpha_beta = gamma;".len(),
-                    cx,
-                );
+                set_ready_worktree_preview(pane, preview_abs_path, preview_lines, source.len(), cx);
             });
         });
     });
+    workdir
+}
+
+fn copied_preview_selection(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<crate::view::GitCometView>,
+) -> Option<String> {
+    cx.update(|_window, app| {
+        let diff_renderer = view.read(app).diff_renderer.clone();
+        diff_renderer.update(app, |pane, cx| {
+            pane.copy_selected_diff_text_to_clipboard(cx)
+        });
+    });
+    cx.read_from_clipboard().and_then(|item| item.text())
+}
+
+/// A drag held after a double or triple click grows the selection by whole
+/// words or lines, and keeps the clicked one whichever way it goes.
+#[gpui::test]
+fn file_preview_multi_click_drag_extends_by_word_and_line(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let workdir = show_file_preview_lines(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(9021),
+        "file_preview_multi_click_drag",
+        &["alpha_beta = gamma;", "second line here;", "third = value;"],
+    );
+    let point_over = |cx: &mut gpui::VisualTestContext, row: usize, offsets| {
+        wait_for_diff_text_click_position_for_offset_range(
+            cx,
+            &view,
+            row,
+            DiffTextRegion::Inline,
+            offsets,
+            "file preview drag hitbox",
+        )
+    };
+    let gamma = point_over(cx, 0, 14..17);
+    let line = point_over(cx, 1, 8..10);
+    let value = point_over(cx, 2, 9..12);
+    let hold = |cx: &mut gpui::VisualTestContext, position, click_count| {
+        cx.simulate_mouse_move(position, None, Modifiers::default());
+        cx.simulate_event(MouseDownEvent {
+            position,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count,
+            first_mouse: false,
+        });
+    };
+    let drag_to = |cx: &mut gpui::VisualTestContext, position| {
+        cx.simulate_mouse_move(position, Some(MouseButton::Left), Modifiers::default());
+    };
+    let release = |cx: &mut gpui::VisualTestContext, position, click_count| {
+        cx.simulate_event(MouseUpEvent {
+            position,
+            modifiers: Modifiers::default(),
+            button: MouseButton::Left,
+            click_count,
+        });
+    };
+
+    hold(cx, line, 2);
+    assert_eq!(copied_preview_selection(cx, &view).as_deref(), Some("line"));
+    drag_to(cx, value);
+    assert_eq!(
+        copied_preview_selection(cx, &view).as_deref(),
+        Some("line here;\nthird = value")
+    );
+    drag_to(cx, gamma);
+    assert_eq!(
+        copied_preview_selection(cx, &view).as_deref(),
+        Some("gamma;\nsecond line")
+    );
+    release(cx, gamma, 2);
+    cx.simulate_mouse_move(value, None, Modifiers::default());
+    assert_eq!(
+        copied_preview_selection(cx, &view).as_deref(),
+        Some("gamma;\nsecond line"),
+        "a move after the release is no drag"
+    );
+
+    hold(cx, line, 3);
+    assert_eq!(
+        copied_preview_selection(cx, &view).as_deref(),
+        Some("second line here;")
+    );
+    drag_to(cx, value);
+    assert_eq!(
+        copied_preview_selection(cx, &view).as_deref(),
+        Some("second line here;\nthird = value;")
+    );
+    drag_to(cx, gamma);
+    assert_eq!(
+        copied_preview_selection(cx, &view).as_deref(),
+        Some("alpha_beta = gamma;\nsecond line here;")
+    );
+    release(cx, gamma, 3);
+
+    std::fs::remove_dir_all(&workdir).expect("cleanup preview drag fixture");
+}
+
+#[gpui::test]
+fn file_preview_text_multi_clicks_select_word_then_line(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let workdir = show_file_preview_lines(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(902),
+        "file_preview_multi_clicks",
+        &["alpha_beta = gamma;"],
+    );
 
     let expected_line = cx.update(|_window, app| {
         let pane = view.read(app).diff_renderer.read(app);

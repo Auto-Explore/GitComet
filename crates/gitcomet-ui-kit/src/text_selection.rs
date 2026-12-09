@@ -79,6 +79,55 @@ pub fn token_range_for_offset(text: &str, offset: usize) -> Range<usize> {
     start..end
 }
 
+/// How much one press selects: a caret, the word under it, or its line.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum SelectionUnit {
+    Char,
+    Word,
+    Line,
+}
+
+impl SelectionUnit {
+    /// A fourth click and beyond stays on the line.
+    pub fn from_click_count(click_count: usize) -> Self {
+        match click_count {
+            0 | 1 => Self::Char,
+            2 => Self::Word,
+            _ => Self::Line,
+        }
+    }
+}
+
+/// The unit a press picked, which a drag keeps selected whichever way it goes.
+/// A `Char` press is a caret: `start == end`.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct UnitAnchor<P> {
+    pub unit: SelectionUnit,
+    pub start: P,
+    pub end: P,
+}
+
+impl<P: Ord + Copy> UnitAnchor<P> {
+    pub fn caret(at: P) -> Self {
+        Self {
+            unit: SelectionUnit::Char,
+            start: at,
+            end: at,
+        }
+    }
+
+    /// The `(anchor, head)` of a drag whose pointer is over the unit
+    /// `under_pointer`: both units and everything between them, with the head
+    /// on the pointer's side.
+    pub fn extend(&self, under_pointer: (P, P)) -> (P, P) {
+        if under_pointer.0 < self.start {
+            (self.end, under_pointer.0)
+        } else {
+            (self.start, self.end.max(under_pointer.1))
+        }
+    }
+}
+
 fn is_ascii_hex(byte: u8) -> bool {
     byte.is_ascii_hexdigit()
 }
@@ -370,8 +419,8 @@ fn is_url_scheme(scheme: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::{
-        MessageLinkKind, commit_message_link_ranges, commit_sha_ranges, token_range_for_offset,
-        web_url_ranges,
+        MessageLinkKind, SelectionUnit, UnitAnchor, commit_message_link_ranges, commit_sha_ranges,
+        token_range_for_offset, web_url_ranges,
     };
 
     /// The message that motivated the stricter rules: every hex-looking run in
@@ -391,6 +440,35 @@ Reviewed-on: https://chromium-review.googlesource.com/c/chromium/src/+/8186904";
             .filter(|link| link.kind == kind)
             .map(|link| &text[link.range])
             .collect()
+    }
+
+    #[test]
+    fn selection_unit_follows_the_click_count() {
+        use SelectionUnit::{Char, Line, Word};
+        let units = [1, 2, 3, 4].map(SelectionUnit::from_click_count);
+        assert_eq!(units, [Char, Word, Line, Line]);
+    }
+
+    #[test]
+    fn unit_anchor_keeps_its_unit_selected_in_both_drag_directions() {
+        let word = UnitAnchor {
+            unit: SelectionUnit::Word,
+            start: 6,
+            end: 10,
+        };
+        assert_eq!(word.extend((6, 10)), (6, 10), "pointer on the anchor");
+        assert_eq!(word.extend((7, 8)), (6, 10), "pointer inside the anchor");
+        assert_eq!(word.extend((11, 16)), (6, 16), "dragged forward");
+        assert_eq!(word.extend((0, 5)), (10, 0), "dragged backward");
+        assert_eq!(word.extend((4, 8)), (10, 4), "unit straddling the start");
+    }
+
+    #[test]
+    fn unit_anchor_caret_is_a_plain_drag() {
+        let caret = UnitAnchor::caret(5);
+        assert_eq!(caret.extend((5, 5)), (5, 5));
+        assert_eq!(caret.extend((9, 9)), (5, 9));
+        assert_eq!(caret.extend((2, 2)), (5, 2));
     }
 
     #[test]

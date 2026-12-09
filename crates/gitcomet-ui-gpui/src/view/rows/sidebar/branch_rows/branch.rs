@@ -358,69 +358,71 @@ impl SidebarPaneView {
                 false,
                 controls::ControlActivation::Composite,
                 cx.listener(move |this, e: &ClickEvent, window, cx| {
-                    if !e.standard_click() {
+                    let Some(click) = controls::RowClick::from_event(e) else {
                         return;
-                    }
-                    if e.click_count() == 1 {
-                        let Some(target) = this.active_repo().and_then(|repo| {
-                            branch_click_history_reveal_target(repo, &target_for_reveal, is_head)
-                        }) else {
-                            return;
-                        };
-                        this.select_branch_and_reveal_tip(
-                            repo_id,
-                            target_for_reveal.clone(),
-                            target.commit_id,
-                            target.fallback_scope,
-                            pin_key.clone(),
-                            cx,
-                        );
-                        this.retain_sidebar_click_target(ix, surface, e);
-                        return;
-                    }
-                    if e.click_count() < 2 {
-                        return;
-                    }
-                    match section {
-                        BranchSection::Local => {
-                            match local_branch_double_click_action(
-                                full_name_for_checkout.as_ref(),
-                                badge_worktree_path.as_deref(),
-                            ) {
-                                LocalBranchDoubleClickAction::CheckoutBranch { name } => {
-                                    if this.active_repo().is_some_and(RepoState::is_bare) {
-                                        this.explain_working_tree_required(cx);
-                                        return;
+                    };
+                    match click {
+                        controls::RowClick::Single => {
+                            let Some(target) = this.active_repo().and_then(|repo| {
+                                branch_click_history_reveal_target(
+                                    repo,
+                                    &target_for_reveal,
+                                    is_head,
+                                )
+                            }) else {
+                                return;
+                            };
+                            this.select_branch_and_reveal_tip(
+                                repo_id,
+                                target_for_reveal.clone(),
+                                target.commit_id,
+                                target.fallback_scope,
+                                pin_key.clone(),
+                                cx,
+                            );
+                            this.retain_sidebar_click_target(ix, surface, e);
+                        }
+                        controls::RowClick::Double => match section {
+                            BranchSection::Local => {
+                                match local_branch_double_click_action(
+                                    full_name_for_checkout.as_ref(),
+                                    badge_worktree_path.as_deref(),
+                                ) {
+                                    LocalBranchDoubleClickAction::CheckoutBranch { name } => {
+                                        if this.active_repo().is_some_and(RepoState::is_bare) {
+                                            this.explain_working_tree_required(cx);
+                                            return;
+                                        }
+                                        this.store.dispatch(Msg::CheckoutBranch { repo_id, name });
+                                        this.rebuild_diff_cache(cx);
+                                        cx.notify();
                                     }
-                                    this.store.dispatch(Msg::CheckoutBranch { repo_id, name });
-                                    this.rebuild_diff_cache(cx);
-                                    cx.notify();
+                                    LocalBranchDoubleClickAction::OpenWorktree { path } => {
+                                        crate::app::open_repository_from_view(
+                                            cx,
+                                            window.window_handle().window_id(),
+                                            path,
+                                        );
+                                        cx.notify();
+                                    }
                                 }
-                                LocalBranchDoubleClickAction::OpenWorktree { path } => {
-                                    crate::app::open_repository_from_view(
+                            }
+                            BranchSection::Remote => {
+                                if let Some((remote, branch)) = target_for_checkout.remote_parts() {
+                                    this.open_popover_at(
+                                        PopoverKind::CheckoutRemoteBranchPrompt {
+                                            repo_id,
+                                            remote: remote.to_string(),
+                                            branch: branch.to_string(),
+                                        },
+                                        e.position(),
+                                        window,
                                         cx,
-                                        window.window_handle().window_id(),
-                                        path,
                                     );
                                     cx.notify();
                                 }
                             }
-                        }
-                        BranchSection::Remote => {
-                            if let Some((remote, branch)) = target_for_checkout.remote_parts() {
-                                this.open_popover_at(
-                                    PopoverKind::CheckoutRemoteBranchPrompt {
-                                        repo_id,
-                                        remote: remote.to_string(),
-                                        branch: branch.to_string(),
-                                    },
-                                    e.position(),
-                                    window,
-                                    cx,
-                                );
-                                cx.notify();
-                            }
-                        }
+                        },
                     }
                 }),
             )
@@ -538,32 +540,35 @@ impl SidebarPaneView {
                         return;
                     }
                     cx.stop_propagation();
-                    if e.click_count() >= 2 {
-                        crate::app::open_repository_from_view(
-                            cx,
-                            window.window_handle().window_id(),
-                            worktree_path_for_open.clone(),
-                        );
-                        cx.notify();
-                        return;
+                    match controls::RowClick::from_event(e) {
+                        Some(controls::RowClick::Single) => {
+                            let Some(invoker) = worktree_menu_invoker_for_click.clone() else {
+                                return;
+                            };
+                            this.open_popover_at(
+                                (PopoverKind::worktree(
+                                    repo_id,
+                                    WorktreePopoverKind::Menu {
+                                        path: worktree_path_for_menu.clone(),
+                                        branch: Some(branch_name_for_click.clone()),
+                                    },
+                                ))
+                                .invoked_by(invoker),
+                                e.position(),
+                                window,
+                                cx,
+                            );
+                        }
+                        Some(controls::RowClick::Double) => {
+                            crate::app::open_repository_from_view(
+                                cx,
+                                window.window_handle().window_id(),
+                                worktree_path_for_open.clone(),
+                            );
+                            cx.notify();
+                        }
+                        None => {}
                     }
-                    let Some(invoker) = worktree_menu_invoker_for_click.clone() else {
-                        return;
-                    };
-
-                    this.open_popover_at(
-                        (PopoverKind::worktree(
-                            repo_id,
-                            WorktreePopoverKind::Menu {
-                                path: worktree_path_for_menu.clone(),
-                                branch: Some(branch_name_for_click.clone()),
-                            },
-                        ))
-                        .invoked_by(invoker),
-                        e.position(),
-                        window,
-                        cx,
-                    );
                 }),
             )
             .on_pointer_click(

@@ -1,5 +1,6 @@
 use super::*;
 use crate::kit::drag_autoscroll::{DRAG_AUTOSCROLL_TICK, drag_autoscroll_step};
+use crate::text_selection::{SelectionUnit, UnitAnchor};
 use crate::view::text_geometry::DiffTextHit;
 use gitcomet_core::file_diff::LineToRowMap;
 use gitcomet_ui_kit::text_layout::TextLayoutExt as _;
@@ -83,6 +84,7 @@ impl DiffRenderer {
     /// invalidate the rows they are projected onto.
     pub(in crate::view) fn clear_diff_text_selection_span(&mut self) {
         self.diff_text_selecting = false;
+        self.diff_text_drag_unit = None;
         self.diff_text_anchor = None;
         self.diff_text_head = None;
         self.diff_text_autoscroll_target = None;
@@ -157,7 +159,7 @@ impl DiffRenderer {
         end: DiffTextPos,
     ) {
         debug_assert_eq!(start.region, end.region);
-        debug_assert!(start.cmp_key() <= end.cmp_key());
+        debug_assert!(start <= end);
         self.diff_text_motion_targets
             .push(DiffTextMotionTarget { bounds, start, end });
     }
@@ -644,51 +646,53 @@ impl DiffRenderer {
         self.diff_suppress_clicks_remaining = suppress_clicks.min(u8::MAX as usize) as u8;
     }
 
-    fn select_diff_text_token_at_mouse(
-        &mut self,
-        visible_ix: usize,
-        region: DiffTextRegion,
-        position: Point<Pixels>,
-    ) {
-        let Some(pos) = self.diff_text_pos_from_hitbox(visible_ix, region, position) else {
-            return;
+    /// The `unit` holding `pos`, as its two ends: `pos` itself, its word, or
+    /// its whole source line.
+    fn diff_text_unit_at(
+        &self,
+        unit: SelectionUnit,
+        pos: DiffTextPos,
+    ) -> (DiffTextPos, DiffTextPos) {
+        let offsets = match unit {
+            SelectionUnit::Char => pos.offset..pos.offset,
+            SelectionUnit::Word => {
+                let text = self.diff_text_full_line_for_region(pos.source_visible_ix, pos.region);
+                crate::text_selection::token_range_for_offset(text.as_ref(), pos.offset)
+            }
+            SelectionUnit::Line => {
+                0..self.diff_text_full_line_len_for_region(pos.source_visible_ix, pos.region)
+            }
         };
-        let text = self.diff_text_full_line_for_region(pos.source_visible_ix, pos.region);
-        let range = crate::text_selection::token_range_for_offset(text.as_ref(), pos.offset);
-        let anchor = DiffTextPos {
-            source_visible_ix: pos.source_visible_ix,
-            region: pos.region,
-            offset: range.start,
-        };
-        let head = DiffTextPos {
-            source_visible_ix: pos.source_visible_ix,
-            region: pos.region,
-            offset: range.end,
-        };
-        self.set_diff_text_selection(anchor, head, 1);
+        (
+            DiffTextPos {
+                offset: offsets.start,
+                ..pos
+            },
+            DiffTextPos {
+                offset: offsets.end,
+                ..pos
+            },
+        )
     }
 
-    fn select_diff_text_line_at_mouse(
+    /// A double or triple click: select the word or line under the pointer,
+    /// and keep the press alive so a drag grows the selection by that unit.
+    fn select_diff_text_unit_at_mouse(
         &mut self,
+        unit: SelectionUnit,
         visible_ix: usize,
         region: DiffTextRegion,
         position: Point<Pixels>,
+        cx: &mut gpui::Context<Self>,
     ) {
         let Some(pos) = self.diff_text_pos_from_hitbox(visible_ix, region, position) else {
             return;
         };
-        let line_len = self.diff_text_full_line_len_for_region(pos.source_visible_ix, pos.region);
-        let anchor = DiffTextPos {
-            source_visible_ix: pos.source_visible_ix,
-            region: pos.region,
-            offset: 0,
-        };
-        let head = DiffTextPos {
-            source_visible_ix: pos.source_visible_ix,
-            region: pos.region,
-            offset: line_len,
-        };
-        self.set_diff_text_selection(anchor, head, 1);
+        let (start, end) = self.diff_text_unit_at(unit, pos);
+        self.set_diff_text_selection(start, end, 1);
+        self.diff_text_selecting = true;
+        self.diff_text_drag_unit = Some(UnitAnchor { unit, start, end });
+        self.begin_diff_text_scroll_tracking(position, cx);
     }
 
     /// Open the link menu when a plain click lands on a link in the rendered
@@ -865,21 +869,18 @@ impl DiffRenderer {
         self.diff_text_pair_match = None;
         self.diff_text_occurrences.clear();
         self.diff_text_pending_syntax_click = None;
-        match click_count {
-            3.. => {
-                self.select_diff_text_line_at_mouse(visible_ix, region, position);
+        match SelectionUnit::from_click_count(click_count) {
+            unit @ (SelectionUnit::Word | SelectionUnit::Line) => {
+                self.select_diff_text_unit_at_mouse(unit, visible_ix, region, position, cx);
             }
-            2 => {
-                self.select_diff_text_token_at_mouse(visible_ix, region, position);
-            }
-            _ if self.diff_text_has_selection() => {
+            SelectionUnit::Char if self.diff_text_has_selection() => {
                 self.begin_diff_text_selection(visible_ix, region, position, cx);
                 if self.diff_text_selecting {
                     self.diff_suppress_clicks_remaining = 1;
                 }
                 self.begin_diff_text_scroll_tracking(position, cx);
             }
-            _ => {
+            SelectionUnit::Char => {
                 self.begin_diff_text_selection(visible_ix, region, position, cx);
                 self.begin_diff_text_scroll_tracking(position, cx);
             }
@@ -963,6 +964,7 @@ impl DiffRenderer {
         self.diff_text_occurrences.clear();
         self.diff_text_pending_syntax_click = None;
         self.diff_text_selecting = true;
+        self.diff_text_drag_unit = None;
         self.diff_focused_change_block = None;
         self.diff_stage_advance = None;
         self.set_diff_text_span(pos, pos);
@@ -987,6 +989,7 @@ impl DiffRenderer {
         };
         let pos = hit.pos;
         self.diff_text_selecting = true;
+        self.diff_text_drag_unit = None;
         self.diff_focused_change_block = None;
         self.diff_stage_advance = None;
         self.set_diff_text_span(pos, pos);
@@ -1047,36 +1050,48 @@ impl DiffRenderer {
         .detach();
     }
 
+    /// Moves the drag to `position`. Returns whether the selection changed, so
+    /// callers can skip a redundant `notify`.
     pub(in super::super::super) fn update_diff_text_selection_from_mouse(
         &mut self,
         position: Point<Pixels>,
-    ) {
+    ) -> bool {
         if !self.diff_text_selecting {
-            return;
+            return false;
         }
         self.diff_text_last_mouse_pos = position;
         let Some(pos) = self.diff_text_pos_for_mouse(position) else {
-            return;
+            return false;
         };
-        if self.diff_text_head != Some(pos) {
-            self.diff_text_head = Some(pos);
-            if self
-                .diff_text_normalized_selection()
-                .is_some_and(|(a, b)| a != b)
-            {
-                // A selection is the user working on a span, not sitting in one;
-                // a pair lit at each end of it reads as part of the selection.
-                self.diff_text_pair_match = None;
-                self.diff_text_occurrences.clear();
-                self.diff_text_pending_syntax_click = None;
-                self.sync_diff_focus_to_text_selection();
-                self.diff_suppress_clicks_remaining = 1;
-            }
+        let span = match self.diff_text_drag_unit {
+            Some(picked) => Some(picked.extend(self.diff_text_unit_at(picked.unit, pos))),
+            None => self.diff_text_anchor.map(|anchor| (anchor, pos)),
+        };
+        let Some((anchor, head)) = span else {
+            return false;
+        };
+        if (self.diff_text_anchor, self.diff_text_head) == (Some(anchor), Some(head)) {
+            return false;
         }
+        self.set_diff_text_span(anchor, head);
+        if self
+            .diff_text_normalized_selection()
+            .is_some_and(|(a, b)| a != b)
+        {
+            // A selection is the user working on a span, not sitting in one;
+            // a pair lit at each end of it reads as part of the selection.
+            self.diff_text_pair_match = None;
+            self.diff_text_occurrences.clear();
+            self.diff_text_pending_syntax_click = None;
+            self.sync_diff_focus_to_text_selection();
+            self.diff_suppress_clicks_remaining = 1;
+        }
+        true
     }
 
     pub(in super::super::super) fn end_diff_text_selection(&mut self) {
         self.diff_text_selecting = false;
+        self.diff_text_drag_unit = None;
         self.diff_text_autoscroll_target = None;
     }
 
@@ -2555,9 +2570,7 @@ impl DiffRenderer {
     fn tick_diff_text_selection_autoscroll(&mut self) -> bool {
         let Some(target) = self.diff_text_autoscroll_target else {
             // Still update selection periodically so it can expand while the user scrolls.
-            let before = self.diff_text_head;
-            self.update_diff_text_selection_from_mouse(self.diff_text_last_mouse_pos);
-            return self.diff_text_head != before;
+            return self.update_diff_text_selection_from_mouse(self.diff_text_last_mouse_pos);
         };
 
         let handle = self.scroll_handle_for_diff_text_autoscroll_target(target);
@@ -2581,9 +2594,7 @@ impl DiffRenderer {
             handle.set_offset(point(new_x, new_y));
         }
 
-        let before_head = self.diff_text_head;
-        self.update_diff_text_selection_from_mouse(mouse);
-        let selection_changed = self.diff_text_head != before_head;
+        let selection_changed = self.update_diff_text_selection_from_mouse(mouse);
 
         scrolled || selection_changed
     }

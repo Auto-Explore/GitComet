@@ -1,5 +1,6 @@
 use super::*;
 use crate::kit::drag_autoscroll::{DRAG_AUTOSCROLL_TICK, drag_autoscroll_step};
+use crate::text_selection::{SelectionUnit, UnitAnchor};
 use crate::view::markdown_interaction::MarkdownInteraction;
 use crate::view::markdown_preview::{MarkdownPreviewDocument, parse_markdown};
 use crate::view::panes::diff::services::{DiffCommand, DiffCommands, DiffPopoverAnchor};
@@ -20,6 +21,9 @@ pub(crate) struct MarkdownView {
     anchor: Option<DiffTextPos>,
     head: Option<DiffTextPos>,
     pub(in crate::view) selecting: bool,
+    /// The word or row a double or triple click picked, while its press is
+    /// still held. `None` for a plain drag, whose fixed end is `anchor`.
+    drag_unit: Option<UnitAnchor<DiffTextPos>>,
     last_mouse: Point<Pixels>,
     scroll: Option<ScrollHandle>,
     autoscroll: Option<gpui::Task<()>>,
@@ -61,6 +65,7 @@ impl MarkdownView {
             anchor: None,
             head: None,
             selecting: false,
+            drag_unit: None,
             last_mouse: point(px(0.0), px(0.0)),
             scroll: None,
             autoscroll: None,
@@ -133,7 +138,14 @@ impl MarkdownView {
     fn clear_selection(&mut self) {
         self.anchor = None;
         self.head = None;
+        self.end_selection();
+    }
+
+    /// The press is over: whatever is selected stays, and nothing follows the
+    /// pointer any more.
+    pub(in crate::view) fn end_selection(&mut self) {
         self.selecting = false;
+        self.drag_unit = None;
         self.autoscroll = None;
     }
 
@@ -222,30 +234,48 @@ impl MarkdownView {
             self.begin_selection(pos, position, window, cx);
             return;
         }
-        let Some(text) = self
-            .document
-            .as_ref()
-            .and_then(|document| document.rows.get(row))
-            .map(|row| &row.text)
-        else {
+        let unit = SelectionUnit::from_click_count(click_count);
+        let Some((start, end)) = self.unit_at(unit, pos) else {
             return;
         };
-        let range = if click_count == 2 {
-            crate::text_selection::token_range_for_offset(text, pos.offset)
-        } else {
-            0..text.len()
-        };
         self.owner.adopt(window, cx);
-        self.selecting = false;
-        self.anchor = Some(DiffTextPos {
-            offset: range.start,
-            ..pos
-        });
-        self.head = Some(DiffTextPos {
-            offset: range.end,
-            ..pos
-        });
+        self.anchor = Some(start);
+        self.head = Some(end);
+        self.drag_unit = Some(UnitAnchor { unit, start, end });
+        self.start_drag(position, cx);
         cx.notify();
+    }
+
+    /// The `unit` holding `pos`, as its two ends: `pos` itself, its word, or
+    /// its whole row.
+    fn unit_at(&self, unit: SelectionUnit, pos: DiffTextPos) -> Option<(DiffTextPos, DiffTextPos)> {
+        let row_text = || {
+            Some(
+                &self
+                    .document
+                    .as_ref()?
+                    .rows
+                    .get(pos.source_visible_ix)?
+                    .text,
+            )
+        };
+        let offsets = match unit {
+            SelectionUnit::Char => pos.offset..pos.offset,
+            SelectionUnit::Word => {
+                crate::text_selection::token_range_for_offset(row_text()?, pos.offset)
+            }
+            SelectionUnit::Line => 0..row_text()?.len(),
+        };
+        Some((
+            DiffTextPos {
+                offset: offsets.start,
+                ..pos
+            },
+            DiffTextPos {
+                offset: offsets.end,
+                ..pos
+            },
+        ))
     }
 
     pub(in crate::view) fn begin_selection(
@@ -258,9 +288,17 @@ impl MarkdownView {
         self.owner.adopt(window, cx);
         self.anchor = Some(pos);
         self.head = Some(pos);
+        self.drag_unit = None;
+        self.hovered_link = None;
+        self.start_drag(position, cx);
+        cx.notify();
+    }
+
+    /// Follow the pointer until the press ends, scrolling when it is held
+    /// past an edge.
+    fn start_drag(&mut self, position: Point<Pixels>, cx: &mut gpui::Context<Self>) {
         self.selecting = true;
         self.last_mouse = position;
-        self.hovered_link = None;
         self.autoscroll = Some(cx.spawn(async move |view, cx| {
             loop {
                 cx.background_executor().timer(DRAG_AUTOSCROLL_TICK).await;
@@ -280,7 +318,6 @@ impl MarkdownView {
                 }
             }
         }));
-        cx.notify();
     }
 
     pub(in crate::view) fn selection_move(&mut self, position: Point<Pixels>) -> bool {
@@ -291,8 +328,18 @@ impl MarkdownView {
         let Some(pos) = self.geometry().diff_text_pos_for_mouse(position) else {
             return false;
         };
-        let changed = self.head != Some(pos);
-        self.head = Some(pos);
+        let span = match self.drag_unit {
+            Some(picked) => self
+                .unit_at(picked.unit, pos)
+                .map(|under_pointer| picked.extend(under_pointer)),
+            None => self.anchor.map(|anchor| (anchor, pos)),
+        };
+        let Some((anchor, head)) = span else {
+            return false;
+        };
+        let changed = (self.anchor, self.head) != (Some(anchor), Some(head));
+        self.anchor = Some(anchor);
+        self.head = Some(head);
         changed
     }
 
@@ -340,7 +387,7 @@ impl MarkdownView {
             region: DiffTextRegion::Inline,
             offset: row.text.len(),
         });
-        self.selecting = false;
+        self.end_selection();
         self.owner.adopt(window, cx);
         cx.notify();
     }

@@ -811,21 +811,30 @@ impl SelectionState {
     }
 }
 
+/// A press that could not be hit-tested yet, with the unit its click count
+/// asked for.
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(super) struct PendingMouseAnchor {
+    pub(super) position: Point<Pixels>,
+    pub(super) unit: crate::text_selection::SelectionUnit,
+}
+
 pub(super) struct InteractionState {
     pub(super) is_selecting: bool,
     /// Set by this input's own mouse-down handlers, cleared in the capture
     /// phase of every press. Read after the press resolves to tell "the user
     /// clicked me" from "the user clicked away", which is what decides blur.
     pub(super) took_press: bool,
-    /// Fixed document endpoint for the mouse drag in progress. Keyboard
+    /// The unit the mouse drag in progress started on: a caret for a plain
+    /// press, the word or line for a double or triple click. Keyboard
     /// selections can infer their anchor from `range` + `reversed`, but a mouse
     /// drag must not let repeated move handlers or a direction change move it.
-    pub(super) mouse_selection_anchor: Option<usize>,
-    /// Window position of the initiating press while the text layout is
-    /// temporarily unavailable. A text replacement invalidates layout before
-    /// the next paint; resolving that press to byte 0 caused a one-frame
-    /// selection from the top of the document.
-    pub(super) pending_mouse_selection_anchor: Option<Point<Pixels>>,
+    pub(super) mouse_selection_anchor: Option<crate::text_selection::UnitAnchor<usize>>,
+    /// The initiating press while the text layout is temporarily unavailable.
+    /// A text replacement invalidates layout before the next paint; resolving
+    /// that press to byte 0 caused a one-frame selection from the top of the
+    /// document.
+    pub(super) pending_mouse_selection_anchor: Option<PendingMouseAnchor>,
     /// Where the drag's pointer is, even past the window edge. The autoscroll
     /// ticker scrolls toward it and re-resolves the head from it.
     pub(super) drag_pointer: Option<Point<Pixels>>,

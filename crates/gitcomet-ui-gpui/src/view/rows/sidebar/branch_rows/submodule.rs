@@ -337,7 +337,9 @@ impl SidebarPaneView {
                 false,
                 controls::ControlActivation::Composite,
                 cx.listener(move |_this, e: &ClickEvent, window, cx| {
-                    if !e.standard_click() || e.click_count() < 2 || !can_open {
+                    if controls::RowClick::from_event(e) != Some(controls::RowClick::Double)
+                        || !can_open
+                    {
                         return;
                     }
                     let Some(base) = repo_workdir_for_open.clone() else {

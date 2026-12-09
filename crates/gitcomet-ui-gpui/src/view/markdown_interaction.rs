@@ -367,12 +367,7 @@ impl MarkdownInteraction {
     pub(in crate::view) fn selection_move(&self, position: Point<Pixels>, cx: &mut App) {
         match self {
             Self::Diff(view) => view.update(cx, |this, cx| {
-                if !this.diff_text_selecting {
-                    return;
-                }
-                let before = this.diff_text_head;
-                this.update_diff_text_selection_from_mouse(position);
-                if before != this.diff_text_head {
+                if this.update_diff_text_selection_from_mouse(position) {
                     cx.notify();
                 }
             }),
@@ -394,7 +389,7 @@ impl MarkdownInteraction {
             }),
             Self::Hosted(view) => view.update(cx, |this, cx| {
                 if this.selecting {
-                    this.selecting = false;
+                    this.end_selection();
                     cx.notify();
                 }
             }),
