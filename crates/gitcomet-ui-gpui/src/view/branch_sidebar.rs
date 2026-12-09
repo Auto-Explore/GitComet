@@ -522,7 +522,7 @@ struct RemoteBranchGroup<'a> {
 #[derive(Clone, Copy, Debug)]
 pub(in crate::view) struct TooltipWorktree<'a> {
     pub(in crate::view) path: &'a std::path::Path,
-    /// Its directory is gone from disk.
+    /// Its directory is gone from disk, or lost its `.git` link.
     pub(in crate::view) missing: bool,
     /// Uncommitted changes as (added, modified, deleted).
     pub(in crate::view) changes: Option<(usize, usize, usize)>,
@@ -638,7 +638,7 @@ pub(in crate::view) fn missing_worktree_tooltip_lines(
         .line()
         .icon("icons/warning.svg", warning)
         .text(
-            "This directory does not exist on disk.",
+            "This directory is missing or is no longer a Git worktree.",
             TooltipTone::Color(warning),
         )
         .line()

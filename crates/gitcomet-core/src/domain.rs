@@ -806,8 +806,9 @@ pub struct Worktree {
     /// The later of the index write and the newest HEAD reflog entry; `None`
     /// when neither can be read.
     pub last_activity: Option<SystemTime>,
-    /// Git still lists the worktree but its directory is gone from disk, so
-    /// `git worktree prune` or a remove would clear it.
+    /// Git still lists the worktree but its `.git` link is gone from disk,
+    /// with or without the rest of the directory, so `git worktree prune` or
+    /// a remove would clear it.
     pub missing: bool,
 }
 

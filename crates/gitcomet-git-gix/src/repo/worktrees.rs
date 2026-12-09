@@ -4,6 +4,7 @@ use crate::util::{
     validate_ref_like_arg,
 };
 use gitcomet_core::domain::{CommitId, Worktree};
+use gitcomet_core::error::ErrorKind;
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::{CancellationToken, CommandOutput, Result, WorktreeCheckout};
 use gix::bstr::ByteSlice as _;
@@ -112,7 +113,7 @@ impl GixRepo {
         // The refusals `--force` overrides are recognized by Git's English text.
         cmd.env("LC_ALL", "C");
         let label = push_worktree_args(&mut cmd, &["remove"], path, None)?;
-        run_git_with_output(cmd, &label)
+        self.remove_or_unregister_worktree(cmd, &label, path)
     }
 
     pub(super) fn force_remove_worktree_with_output_impl(
@@ -121,8 +122,99 @@ impl GixRepo {
     ) -> Result<CommandOutput> {
         let mut cmd = self.git_workdir_cmd();
         let label = push_worktree_args(&mut cmd, &["remove", "--force"], path, None)?;
-        run_git_with_output(cmd, &label)
+        self.remove_or_unregister_worktree(cmd, &label, path)
     }
+
+    fn remove_or_unregister_worktree(
+        &self,
+        cmd: Command,
+        label: &str,
+        path: &Path,
+    ) -> Result<CommandOutput> {
+        run_git_with_output(cmd, label).or_else(|error| {
+            // Only a removal Git ran and refused: a Git that could not start
+            // or timed out has not said the worktree is beyond removing.
+            matches!(error.kind(), ErrorKind::Git(_))
+                .then(|| self.unregister_stale_worktree(path, label))
+                .flatten()
+                .ok_or(error)
+        })
+    }
+
+    /// Git lists a worktree as prunable once its `.git` link is gone, but
+    /// `git worktree remove` only accepts that when the whole directory is
+    /// gone too: a directory that outlived its link (a temp cleaner deletes
+    /// files and keeps folders) fails validation, with or without `--force`.
+    ///
+    /// Drop that one registration the way `git worktree prune` would. Prune
+    /// itself would also clear every other stale worktree, such as one on an
+    /// unplugged drive, which nobody asked for. The directory goes too when
+    /// only empty folders are left of it; anything else stays, since without
+    /// the link Git cannot tell whether it holds changes.
+    fn unregister_stale_worktree(&self, path: &Path, label: &str) -> Option<CommandOutput> {
+        let wanted = canonicalize_or_original(self.spec.workdir.join(path));
+        let repo = self.repo();
+        let proxy = repo.worktrees().ok()?.into_iter().find(|proxy| {
+            proxy
+                .base()
+                .is_ok_and(|base| canonicalize_or_original(base) == wanted)
+        })?;
+        // Git's own test: not locked, and the link the registration names is gone.
+        if !proxy.is_prunable() {
+            return None;
+        }
+        let admin_dir = proxy.git_dir();
+        std::fs::remove_dir_all(admin_dir).ok()?;
+        // Like Git, leave no empty `worktrees` directory behind.
+        if let Some(registrations) = admin_dir.parent() {
+            let _ = std::fs::remove_dir(registrations);
+        }
+        let directory = if remove_directory_husk(&wanted) {
+            "Only empty folders were left of its directory, so it was deleted too."
+        } else {
+            "Its directory was left in place: it lost its .git file, so Git cannot tell \
+             whether what remains holds changes."
+        };
+        Some(CommandOutput {
+            command: label.to_string(),
+            stdout: format!(
+                "Removed the stale worktree registration for {path}.\n{directory}\n",
+                path = wanted.display()
+            ),
+            stderr: String::new(),
+            exit_code: Some(0),
+        })
+    }
+}
+
+/// Delete `root` when nothing but empty directories is left under it, and
+/// report whether it is gone. A file, a symlink or an unreadable entry
+/// anywhere keeps the whole tree.
+fn remove_directory_husk(root: &Path) -> bool {
+    // Parents come before their children, so removal walks the list backwards.
+    let mut directories = vec![root.to_path_buf()];
+    let mut scanned = 0;
+    while scanned < directories.len() {
+        let directory = directories[scanned].clone();
+        scanned += 1;
+        if !std::fs::symlink_metadata(&directory).is_ok_and(|metadata| plain_directory(&metadata)) {
+            return false;
+        }
+        let Ok(entries) = std::fs::read_dir(&directory) else {
+            return false;
+        };
+        for entry in entries {
+            let Ok(entry) = entry else {
+                return false;
+            };
+            directories.push(entry.path());
+        }
+    }
+    // `remove_dir` refuses a directory that gained an entry since the scan.
+    directories
+        .iter()
+        .rev()
+        .all(|directory| std::fs::remove_dir(directory).is_ok())
 }
 
 fn worktree_environment_overridden() -> bool {
