@@ -1075,6 +1075,126 @@ fn undoing_a_trash_brings_back_its_visits_but_a_file_created_in_its_place_does_n
 }
 
 #[test]
+fn undoing_a_merge_of_a_folder_out_of_the_repository_brings_back_its_files_visits() {
+    use gitcomet_core::domain::FileSource;
+    use gitcomet_core::filesystem::{
+        ConflictChoice, ConflictResolution, DiskVersion, Filesystem, Operation, Request,
+        TransferIntent,
+    };
+    let directory = tempfile::tempdir().unwrap();
+    let base = canonicalize_or_original(directory.path().to_path_buf());
+    let root = base.join("repo");
+    let outside = base.join("outside");
+    let folder = root.join("d");
+    std::fs::create_dir_all(&folder).unwrap();
+    std::fs::create_dir_all(outside.join("d")).unwrap();
+    std::fs::write(folder.join("a.rs"), "contents").unwrap();
+    std::fs::write(root.join("b.rs"), "other").unwrap();
+    let mut state = tabs();
+    state.repos[0].set_spec(RepoSpec {
+        workdir: root.clone(),
+    });
+    let open = |path: &str| Msg::OpenFileContent {
+        repo_id: A,
+        source: FileSource::WorkingDirectory,
+        path: path.into(),
+    };
+    dispatch(&mut state, open("d/a.rs"));
+    let visit = state.repos[0].navigation.history_entry().unwrap();
+    let file = state.repos[0].navigation.view_history.current_id().unwrap();
+    dispatch(&mut state, open("b.rs"));
+    let available = |state: &AppState| {
+        let repo = &state.repos[0];
+        (
+            NavigationTarget::HistoryEntry(visit).available_in(repo),
+            repo.navigation.view_history.get(file).is_some(),
+        )
+    };
+    let mut merge = Request::new(Operation::Transfer {
+        sources: vec![folder.clone()],
+        destination: outside.clone(),
+        intent: TransferIntent::Move,
+    });
+    merge.resolutions.insert(
+        outside.join("d"),
+        ConflictResolution {
+            expected: DiskVersion::read(&outside.join("d")).unwrap(),
+            choice: ConflictChoice::Merge,
+        },
+    );
+    let mut filesystem = Filesystem::default();
+    for request in [merge, Request::new(Operation::Undo)] {
+        let result = filesystem.execute(request, |_| {});
+        assert!(result.succeeded(), "{:#?}", result.items);
+        dispatch(&mut state, Msg::FilesystemFinished(result));
+    }
+    assert_eq!(
+        std::fs::read_to_string(folder.join("a.rs")).unwrap(),
+        "contents"
+    );
+    assert_eq!(available(&state), (true, true));
+}
+
+#[test]
+fn undoing_a_trash_brings_back_only_the_visits_of_the_files_it_restores() {
+    use gitcomet_core::domain::FileSource;
+    use gitcomet_core::filesystem::{JournalMove, OperationId, PathChange};
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().to_path_buf();
+    let mut state = tabs();
+    state.repos[0].set_spec(RepoSpec {
+        workdir: root.clone(),
+    });
+    for name in ["kept.rs", "restored.rs", "other.rs"] {
+        std::fs::write(root.join(name), name).unwrap();
+    }
+    let mut visits = Vec::new();
+    for name in ["kept.rs", "restored.rs", "other.rs"] {
+        dispatch(
+            &mut state,
+            Msg::OpenFileContent {
+                repo_id: A,
+                source: FileSource::WorkingDirectory,
+                path: name.into(),
+            },
+        );
+        visits.push(state.repos[0].navigation.history_entry().unwrap());
+    }
+    let available = |state: &AppState, visit| {
+        NavigationTarget::HistoryEntry(visit).available_in(&state.repos[0])
+    };
+    let trash = OperationId::allocate();
+    let notify = |journal, changes| Msg::FilesystemPathsChanged {
+        operation: OperationId::allocate(),
+        changes,
+        journal: Some(journal),
+    };
+    let removed = |name: &str| PathChange {
+        old: Some(root.join(name)),
+        new: None,
+    };
+    dispatch(
+        &mut state,
+        notify(
+            JournalMove::Applied(trash),
+            vec![removed("kept.rs"), removed("restored.rs")],
+        ),
+    );
+    dispatch(
+        &mut state,
+        notify(
+            JournalMove::Undone(trash),
+            vec![PathChange {
+                old: None,
+                new: Some(root.join("restored.rs")),
+            }],
+        ),
+    );
+    assert!(!available(&state, visits[0]), "kept.rs did not come back");
+    assert!(available(&state, visits[1]));
+}
+
+#[test]
 fn exact_replay_follows_a_known_live_rename_and_opens_a_deleted_historical_file() {
     let directory = tempfile::tempdir().unwrap();
     let mut state = tabs();

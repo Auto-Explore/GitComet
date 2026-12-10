@@ -140,6 +140,26 @@ pub(super) fn paths_changed(
     apply_paths(inputs, state, changes, journal)
 }
 
+/// Brings back the visits `journal` retired whose files `changes` return. It runs after
+/// every change: a later one, such as a merged folder's child moving back into its
+/// restored folder, would read a revived visit as replaced.
+fn revive_restored_visits(repo: &mut RepoState, changes: &[PathChange], journal: JournalMove) {
+    let root = &repo.spec.workdir;
+    let restores = |path: &Path| {
+        let path = root.join(path);
+        changes
+            .iter()
+            .filter_map(|change| change.new.as_ref())
+            .any(|new| path.starts_with(new))
+    };
+    repo.navigation.view_history.revive(journal, |entry| {
+        entry.source == FileSource::WorkingDirectory && restores(&entry.path)
+    });
+    repo.navigation.main_history.revive(journal, |entry| {
+        entry.live_content_path().is_some_and(restores)
+    });
+}
+
 fn apply_paths(
     inputs: &ReducerInputs,
     state: &mut AppState,
@@ -247,15 +267,9 @@ fn apply_paths(
                         )
                     })
                 });
-            if let (Some(journal), Some(new)) = (journal, &change.new) {
-                let restores = |path: &Path| root.join(path).starts_with(new);
-                repo.navigation.view_history.revive(journal, |entry| {
-                    entry.source == FileSource::WorkingDirectory && restores(&entry.path)
-                });
-                repo.navigation.main_history.revive(journal, |entry| {
-                    entry.live_content_path().is_some_and(restores)
-                });
-            }
+        }
+        if let Some(journal) = journal {
+            revive_restored_visits(repo, changes, journal);
         }
         repo.file_browser.stale = true;
         repo.file_browser.bump_rev();
