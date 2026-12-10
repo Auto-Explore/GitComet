@@ -1138,6 +1138,37 @@ fn window_activation_dispatch_is_throttled_per_repo() {
 }
 
 #[test]
+fn refresh_click_joins_only_a_refresh_from_the_last_second() {
+    let repo_id = RepoId(1);
+    let state = view_state_with_active_ready_repo(repo_id);
+    let mut last_activation_dispatch = FxHashMap::default();
+    let now = Instant::now();
+    let click = |last: &mut FxHashMap<_, _>, after_ms| {
+        repo_activation_msg(
+            &state,
+            last,
+            now + Duration::from_millis(after_ms),
+            REFRESH_CLICK_THROTTLE,
+        )
+    };
+
+    assert!(
+        repo_activation_msg(
+            &state,
+            &mut last_activation_dispatch,
+            now,
+            REPO_ACTIVATION_THROTTLE
+        )
+        .is_some()
+    );
+    assert!(click(&mut last_activation_dispatch, 500).is_none());
+    assert!(matches!(
+        click(&mut last_activation_dispatch, 1_500),
+        Some(Msg::RepoActivated { repo_id: got }) if got == repo_id
+    ));
+}
+
+#[test]
 fn opening_repository_satisfies_initial_window_activation_refresh() {
     let repo_id = RepoId(1);
     let state = view_state_with_active_ready_repo(repo_id);
