@@ -123,11 +123,13 @@ fn replacing_repository_root_detaches_old_tree_and_watches_replacement() {
                 .rx
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             {
-                Ok(Msg::RepoWatchDegraded {
-                    reason:
-                        RepoWatchDegradedReason::IgnorePolicyFailed
-                        | RepoWatchDegradedReason::DiscoveryIncomplete
-                        | RepoWatchDegradedReason::WatchLimitReached { .. },
+                Ok(Msg::RepoWatchReport {
+                    report:
+                        crate::msg::WatchReport::Degraded(
+                            RepoWatchDegradedReason::IgnorePolicyFailed
+                            | RepoWatchDegradedReason::DiscoveryIncomplete
+                            | RepoWatchDegradedReason::WatchLimitReached { .. },
+                        ),
                     ..
                 }) => {}
                 Ok(Msg::RepoExternallyChanged { .. })

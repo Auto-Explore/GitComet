@@ -515,24 +515,24 @@ fn only_current_primary_monitor_reports_change_the_repository_indicator() {
             Coverage::Unknown,
             coverage,
         );
-        store
-            .barrier_for_test()
-            .recv_timeout(Duration::from_secs(3))
-            .unwrap();
+        store.barrier_for_test().recv().unwrap();
         store.snapshot().repos[0].watch_coverage
     };
+    let notifications = || store.snapshot().notifications.len();
+    let partial = Coverage::Partial(crate::msg::RepoWatchDegradedReason::DiscoveryIncomplete);
     assert_eq!(send(lifetime, true, true, disabled), Coverage::Unknown);
+    assert_eq!(send(lifetime, true, true, partial), Coverage::Unknown);
+    assert_eq!(notifications(), 1);
     assert_eq!(send(lifetime, true, false, disabled), disabled);
-    assert!(store.snapshot().notifications.is_empty());
+    assert_eq!(notifications(), 1);
     assert_eq!(send(lifetime, false, false, Coverage::Full), disabled);
     assert_eq!(
         send(lifetime.wrapping_add(1), true, false, Coverage::Full),
         disabled
     );
-    let partial = Coverage::Partial(crate::msg::RepoWatchDegradedReason::DiscoveryIncomplete);
     assert_eq!(send(lifetime, true, false, partial), partial);
     assert_eq!(send(lifetime, true, false, partial), partial);
-    assert_eq!(store.snapshot().notifications.len(), 1);
+    assert_eq!(notifications(), 2);
     assert_eq!(send(lifetime, true, false, Coverage::Full), Coverage::Full);
 }
 
@@ -557,10 +557,7 @@ fn repeated_watch_coverage_report_publishes_nothing() {
             Coverage::Unknown,
             coverage,
         );
-        store
-            .barrier_for_test()
-            .recv_timeout(Duration::from_secs(3))
-            .unwrap()
+        store.barrier_for_test().recv().unwrap()
     };
     let publication = report(Coverage::Full);
     assert_eq!(report(Coverage::Full), publication);
