@@ -150,6 +150,7 @@ impl PopoverKind {
             | Self::ChangeTrackingSettings
             | Self::UiScalePicker
             | Self::InteractiveRebaseActionMenu { .. }
+            | Self::NavigationMenu { .. }
             | Self::InteractiveRebaseAutosquashMenu => None,
         }
     }
@@ -303,6 +304,7 @@ impl PopoverHost {
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             ContextMenuAction::AppMenu(AppMenuAction::InstallDesktopIntegration) => None,
             ContextMenuAction::PreviewDisableBareMode { .. }
+            | ContextMenuAction::NavigateTo { .. }
             | ContextMenuAction::Hosted(_)
             | ContextMenuAction::SetImageSampling { .. }
             | ContextMenuAction::SetImageSmoothFilter { .. }

@@ -307,6 +307,14 @@ impl GitCometView {
             .clone()
     }
 
+    pub(in crate::view) fn repository_view_title(&self, index: usize) -> Option<SharedString> {
+        self.repository_views
+            .as_ref()?
+            .views
+            .get(index)
+            .map(|(_, view)| view.title.clone())
+    }
+
     pub(in crate::view) fn repository_view_id(&self, index: usize) -> Option<&ContributionId> {
         self.repository_views
             .as_ref()?

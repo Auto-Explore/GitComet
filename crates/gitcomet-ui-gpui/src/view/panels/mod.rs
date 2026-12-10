@@ -76,6 +76,11 @@ impl CommitMenuRefs {
 
 #[derive(Clone, PartialEq)]
 pub(in crate::view) enum ContextMenuAction {
+    /// Go to a place Back (or Forward) leads to.
+    NavigateTo {
+        forward: bool,
+        row: crate::view::nav_timeline::NavigationRow,
+    },
     PreviewDisableBareMode {
         repo_id: RepoId,
     },

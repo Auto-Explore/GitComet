@@ -1,5 +1,7 @@
 use super::bar_items::{self, BarItemOwner, BarItems, ExtensionBarItem, RelocatedBarItems};
 use super::*;
+use crate::kit::click::PointerClickExt as _;
+use crate::kit::hold::HoldExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use crate::view::repository_views::{MORE_VIEWS_INVOKER, RoutedArea, ViewTabs};
@@ -239,6 +241,9 @@ fn push_tooltip_text(push_count: usize, tracking_branch_name: Option<&str>) -> S
     }
 }
 
+/// The second line of the Back and Forward tooltips.
+const NAVIGATION_LIST_HINT: &str = "Hold or right-click to list places";
+
 pub(in super::super) struct ActionBarView {
     pub(super) relocated_items: RelocatedBarItems,
     extension_items: Vec<ExtensionBarItem>,
@@ -252,6 +257,8 @@ pub(in super::super) struct ActionBarView {
     canvas_covered: bool,
     /// Whether the window's timeline has a place to go Back and Forward to.
     timeline_navigation: [bool; 2],
+    /// The press each of Back and Forward is timing, to list its places.
+    navigation_holds: [crate::kit::hold::HoldGesture; 2],
     store: Arc<AppStore>,
     state: Arc<AppState>,
     active_repo_index: ActiveRepoIndex,
@@ -325,6 +332,7 @@ impl ActionBarView {
             view_tabs: None,
             canvas_covered: false,
             timeline_navigation: [false; 2],
+            navigation_holds: Default::default(),
             store,
             state,
             active_repo_index: ui_model.read(cx).active_repo_index.clone(),
@@ -420,6 +428,42 @@ impl ActionBarView {
             self.timeline_navigation = available;
             cx.notify();
         }
+    }
+
+    /// Makes holding or right-clicking a Back or Forward button list the
+    /// places it leads to, while it leads anywhere.
+    fn lists_places(
+        &self,
+        button: gpui::Stateful<gpui::Div>,
+        forward: bool,
+        leads_somewhere: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        if !leads_somewhere {
+            return button;
+        }
+        let open = move |this: &mut Self, at, window: &mut Window, cx: &mut gpui::Context<Self>| {
+            let _ = this.root_view.request(
+                RootRequest::OpenNavigationMenu { forward, at },
+                Some(window),
+                cx,
+            );
+        };
+        let view = cx.weak_entity();
+        button
+            .on_hold(
+                &self.navigation_holds[usize::from(forward)],
+                move |at, window, cx| {
+                    let _ = view.update(cx, |this, cx| open(this, at, window, cx));
+                },
+            )
+            .on_pointer_click(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    open(this, event.position, window, cx);
+                }),
+            )
     }
 
     /// Shows History (`None`) or view `index`. Deferred: the root updates
@@ -775,11 +819,13 @@ impl BarItemOwner for ActionBarView {
             .disabled(!nav_can_back)
             .on_click(theme, cx, |this, _e, _w, cx| {
                 let _ = this.root_view.request(RootRequest::NavigateBack, None, cx);
-            })
+            });
+        let nav_back = self
+            .lists_places(nav_back, false, nav_can_back, cx)
             .gitcomet_tooltip(
                 theme,
                 format!(
-                    "Navigate Back ({})",
+                    "Navigate Back ({})\n{NAVIGATION_LIST_HINT}",
                     crate::kit::components::alt_shortcut("Left")
                 )
                 .into(),
@@ -799,11 +845,13 @@ impl BarItemOwner for ActionBarView {
                 let _ = this
                     .root_view
                     .request(RootRequest::NavigateForward, None, cx);
-            })
+            });
+        let nav_forward = self
+            .lists_places(nav_forward, true, nav_can_forward, cx)
             .gitcomet_tooltip(
                 theme,
                 format!(
-                    "Navigate Forward ({})",
+                    "Navigate Forward ({})\n{NAVIGATION_LIST_HINT}",
                     crate::kit::components::alt_shortcut("Right")
                 )
                 .into(),

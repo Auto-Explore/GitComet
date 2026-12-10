@@ -106,6 +106,13 @@ pub fn is_pending(cx: &App) -> bool {
         .is_some_and(|state| state.pending.is_some())
 }
 
+/// Whether the press that began at `position` is still in flight.
+pub fn is_pending_from(position: Point<Pixels>, cx: &App) -> bool {
+    cx.try_global::<ClickOrigin>()
+        .and_then(|state| state.pending.as_ref())
+        .is_some_and(|pending| pending.down.position == position)
+}
+
 fn begin(target: ClickTarget, down: &MouseDownEvent, window: &Window, cx: &mut App) {
     if is_pending(cx) {
         return;

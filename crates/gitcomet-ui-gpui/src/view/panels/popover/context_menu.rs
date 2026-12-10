@@ -36,6 +36,7 @@ mod history_refs;
 mod large_file;
 mod local_file_link;
 mod mergetool_settings;
+mod navigation;
 mod previous_commit_messages;
 pub(super) mod pull;
 mod push;
@@ -884,6 +885,9 @@ impl PopoverHost {
             }
             PopoverKind::BrowseHistoryMenu { repo_id } => {
                 Some(browse_history::model(self, *repo_id))
+            }
+            PopoverKind::NavigationMenu { forward, rows } => {
+                Some(navigation::model(*forward, rows))
             }
             PopoverKind::SubmoduleInnerDiffMenu {
                 repo_id,

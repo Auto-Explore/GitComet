@@ -618,6 +618,7 @@ impl PopoverHost {
             PopoverKind::BrowseHistoryMenu { repo_id } => {
                 self.context_menu_view(PopoverKind::BrowseHistoryMenu { repo_id }, cx)
             }
+            kind @ PopoverKind::NavigationMenu { .. } => self.context_menu_view(kind, cx),
             PopoverKind::SubmoduleInnerDiffMenu {
                 repo_id,
                 submodule_repo_path,

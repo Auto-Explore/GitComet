@@ -3,11 +3,51 @@
 //! Back or Forward leads to.
 
 use super::extension_panels::repo_key;
-use super::nav_timeline::{Destination, Entry, Opens};
+use super::nav_timeline::{Destination, Entry, NavigationRow, Opens};
 use super::repository_views::RoutedArea;
 use super::*;
 use gitcomet_extension_api::Place;
-use gitcomet_state::model::ViewNavDir;
+use gitcomet_state::model::{MainViewSnapshot, ViewNavDir};
+
+/// History's name among the views.
+const HISTORY_VIEW_NAME: &str = "History";
+/// A History place with nothing chosen: the repository at its tip.
+const WORKING_TREE_PLACE: &str = "Working tree";
+
+/// What the list calls the History place `shown` recorded: the file open in
+/// the main view, else the comparison, the commit or the worktree selected.
+fn history_place_label(repo: &RepoState, shown: &MainViewSnapshot) -> SharedString {
+    let path = shown.diff_target.as_ref().and_then(|target| match target {
+        DiffTarget::WorkingTree { path, .. } | DiffTarget::Commit { path, .. } => Some(path),
+        DiffTarget::CommitRange { path, .. } => path.as_ref(),
+    });
+    if let Some(path) = path {
+        return path.display().to_string().into();
+    }
+    if let Some(range) = &shown.range_selection {
+        return format!("{} → {}", range.from_label, range.to_label).into();
+    }
+    if let Some(commit) = &shown.selected_commit {
+        let short = super::caches::short_commit_sha(commit.as_ref());
+        let summary = match &repo.history_state.log {
+            Loadable::Ready(page) => page
+                .commits
+                .iter()
+                .find(|candidate| candidate.id == *commit)
+                .map(|commit| commit.summary.trim())
+                .filter(|summary| !summary.is_empty()),
+            _ => None,
+        };
+        return match summary {
+            Some(summary) => format!("{short}  {summary}").into(),
+            None => short.to_string().into(),
+        };
+    }
+    if let Some(worktree) = &shown.worktree_selection {
+        return super::path_display::repo_path_name(worktree).into();
+    }
+    WORKING_TREE_PLACE.into()
+}
 
 impl GitCometView {
     /// The place the active repository shows: its selected view, or the
@@ -122,6 +162,108 @@ impl GitCometView {
         self.nav_timeline
             .steps(dir, |entry| self.place_opens(entry, cx))
             .next()
+    }
+
+    /// The places Back or Forward leads to, nearest first, named for their
+    /// list.
+    pub(in crate::view) fn navigation_rows(&self, forward: bool, cx: &App) -> Vec<NavigationRow> {
+        let dir = if forward {
+            ViewNavDir::Forward
+        } else {
+            ViewNavDir::Back
+        };
+        self.nav_timeline
+            .steps(dir, |entry| self.place_opens(entry, cx))
+            .filter_map(|(entry, opens)| {
+                let (label, context) = self.place_name(&opens, self.nav_timeline.entry(entry)?)?;
+                Some(NavigationRow {
+                    entry,
+                    label,
+                    context,
+                })
+            })
+            .collect()
+    }
+
+    /// What the list calls the place `entry` opens: the place itself, then
+    /// its repository and view.
+    fn place_name(&self, opens: &Opens, entry: &Entry) -> Option<(SharedString, SharedString)> {
+        let repo = self
+            .state
+            .repos
+            .iter()
+            .find(|repo| repo_key(repo) == entry.repo)?;
+        let repo_name = super::path_display::repo_path_name(&repo.spec.workdir);
+        let (label, view): (SharedString, SharedString) = match (opens, &entry.destination) {
+            (Opens::History { entry, .. }, _) => (
+                entry
+                    .and_then(|entry| repo.navigation.main_history.get(entry))
+                    .map_or(WORKING_TREE_PLACE.into(), |shown| {
+                        history_place_label(repo, shown)
+                    }),
+                HISTORY_VIEW_NAME.into(),
+            ),
+            (Opens::View { id, .. }, Destination::View { place, .. }) => {
+                let title = self.repository_view_title(self.repository_view_index(id)?)?;
+                (
+                    place
+                        .as_ref()
+                        .map_or(title.clone(), |place| place.label.clone()),
+                    title,
+                )
+            }
+            (Opens::View { .. }, Destination::History(_)) => return None,
+        };
+        Some((label, format!("{repo_name} · {view}").into()))
+    }
+
+    /// Lists the places Back or Forward leads to in a menu at `at`.
+    pub(in crate::view) fn open_navigation_menu(
+        &mut self,
+        forward: bool,
+        at: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !self.shell_action_allowed(super::shell_policy::ShellAction::Repository) {
+            return;
+        }
+        let rows = self.navigation_rows(forward, cx);
+        if rows.is_empty() {
+            return;
+        }
+        self.open_popover_at(
+            PopoverKind::NavigationMenu {
+                forward,
+                rows: rows.into(),
+            },
+            at,
+            window,
+            cx,
+        );
+    }
+
+    /// Goes to the place `row` listed, while the timeline still has it
+    /// there.
+    pub(in crate::view) fn navigate_to_row(
+        &mut self,
+        forward: bool,
+        row: NavigationRow,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !self.shell_action_allowed(super::shell_policy::ShellAction::Repository)
+            || !self.navigation_rows(forward, cx).contains(&row)
+        {
+            return;
+        }
+        let opens = self
+            .nav_timeline
+            .entry(row.entry)
+            .and_then(|entry| self.place_opens(entry, cx));
+        if let Some(opens) = opens {
+            self.open_timeline_entry(row.entry, opens, window, cx);
+        }
     }
 
     /// Tells the action bar which of Back and Forward lead somewhere.

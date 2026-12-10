@@ -60,6 +60,13 @@ impl PopoverHost {
                 }
             }
             ContextMenuAction::Hosted(action) => action.invoke(cx),
+            ContextMenuAction::NavigateTo { forward, row } => {
+                let _ = self.root_view.request(
+                    RootRequest::NavigateTo { forward, row },
+                    Some(window),
+                    cx,
+                );
+            }
             ContextMenuAction::ToggleHistoryRefGroup { target } => {
                 self.expanded_history_ref = if self.expanded_history_ref.as_ref() == Some(&target) {
                     None
