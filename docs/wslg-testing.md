@@ -16,21 +16,16 @@ GitComet's Linux build can run inside WSL with WSLg.
 - Manual validation steps for developers live in `docs/wslg-testing.md`.
 
 
-This file documents how to validate GitComet's Linux GPUI application inside Windows WSL with WSLg.
+This guide covers the Linux build under WSLg and the Windows build opening a repository on a WSL 2 share.
 
 Source of truth:
 - `crates/gitcomet-ui-kit/src/linux_gui_env.rs`
 - `crates/gitcomet-ui-gpui/src/view/platform_open.rs`
 - `crates/gitcomet-ui-gpui/src/app.rs`
+- `crates/gitcomet-state/src/model/watch.rs`
+- `crates/gitcomet-ui-gpui/src/view/panels/layout/status_view.rs`
 
 Notes:
-- This covers the Linux `gitcomet` binary launched from a WSL 2 distro.
-- When the Windows build opens a repository through `\\wsl.localhost\<distro>` or
-  `\\wsl$\<distro>`, edits made inside WSL do not reliably produce Windows file
-  change notifications. GitComet shows a crossed-out eye in the Unstaged header
-  (Untracked in the split view). Hover over it for details. Refocus the window
-  or click the adjacent Refresh button to pick up edits. Clicking Refresh also
-  shows a “Refreshing repository…” toast.
 - Prefer repositories inside the distro filesystem such as `~/src/repo`.
 - Repositories under `/mnt/c/...` are best-effort only.
 
@@ -41,11 +36,34 @@ Notes:
 | Launch GitComet from a WSLg shell | Main GPUI window opens |
 | Launch without GUI environment variables | Launch fails with a clear X11 / Wayland / WSLg message |
 | Open a repo from the distro filesystem | Repo opens normally |
+| Open a WSL 2 share in the Windows build | The change list refreshes on request and on window focus. [Smoke test](#windows-build-on-a-wsl-2-share) |
 | Open a repo from `/mnt/c/...` | Best-effort behavior; note any slowdown or path issues |
 | Trigger "Open Repository" | Native picker opens, or GitComet falls back to manual path entry |
 | Open external URLs or file locations | Linux openers work via `xdg-open`, `gio open`, or `wslview` under WSL |
 | Run `git difftool --gui` | Focused diff window opens |
 | Run `git mergetool --gui` | Focused merge window opens |
+
+## Windows build on a WSL 2 share
+
+When GitComet opens a repository through `\\wsl.localhost\<distro>` or `\\wsl$\<distro>`, Windows does not reliably receive native file notifications for edits made inside WSL.
+
+1. In a WSL 2 shell, create a disposable repository and print its Windows path.
+
+   ```bash
+   watch_repo=$(mktemp -d /tmp/gitcomet-watch.XXXXXX)
+   git init -q "$watch_repo"
+   wslpath -w "$watch_repo"
+   ```
+
+2. Open the printed path in the Windows build. The empty **Unstaged** list (**Untracked** in split view) should have a crossed-out eye and a **Refresh** button. Hover over the eye and check that the tooltip explains the WSL limitation.
+3. In the same shell, schedule a file creation and return to GitComet before it runs.
+
+   ```bash
+   (sleep 10 && touch "$watch_repo/manual-refresh.txt") &
+   ```
+
+   Keep GitComet focused. After ten seconds, click **Refresh** once. A single “Refreshing repository…” toast should appear immediately, and `manual-refresh.txt` should appear in the list.
+4. In the WSL shell, run `mv "$watch_repo/manual-refresh.txt" "$watch_repo/focus-refresh.txt"`. Refocus GitComet and check that the new name replaces the old one automatically. Only the button click should show the refresh toast.
 
 ## Host Setup
 
