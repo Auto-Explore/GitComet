@@ -68,6 +68,7 @@ pub(in crate::view) enum RootRequest {
     },
     CancelFilesystemOperations,
     FocusDiffPanel,
+    FocusDiffPanelInWindow,
     FocusHistoryPanel,
     SelectAdjacentCommit(i8),
     RebuildDiffCache,
@@ -422,6 +423,7 @@ impl GitCometView {
             }
             RootRequest::ToggleShortcutHelp => self.toggle_shortcut_help(window, cx),
             RootRequest::FocusDiffPanel => self.focus_diff_panel(window, cx),
+            RootRequest::FocusDiffPanelInWindow => self.focus_diff_panel_in_window(window, cx),
             RootRequest::FocusHistoryPanel => {
                 let history = self.main_pane.read(cx).history_view.clone();
                 let handle = history.read(cx).history_panel_focus_handle.clone();

@@ -1629,6 +1629,16 @@ impl DetailsPaneView {
             .request(RootRequest::FocusDiffPanel, Some(window), cx);
     }
 
+    pub(in super::super) fn focus_diff_panel_in_window(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let _ = self
+            .root_view
+            .request(RootRequest::FocusDiffPanelInWindow, Some(window), cx);
+    }
+
     pub(in super::super) fn focus_history_panel(
         &mut self,
         window: &mut Window,

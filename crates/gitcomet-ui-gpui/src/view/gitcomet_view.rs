@@ -2546,6 +2546,19 @@ impl GitCometView {
         });
     }
 
+    /// Focuses the diff if `window` draws it. A diff in a window of its own
+    /// leaves the keyboard here, for a click that only acts on the diff.
+    pub(super) fn focus_diff_panel_in_window(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.diff_window(cx) == window.window_handle() {
+            let focus = self.diff_renderer.read(cx).diff_panel_focus_handle.clone();
+            window.focus(&focus, cx);
+        }
+    }
+
     pub(in crate::view) fn set_diff_placement(
         &mut self,
         placement: DiffPlacement,
