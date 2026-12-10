@@ -223,7 +223,7 @@ impl DetailsPaneView {
             .and_then(RepoState::disabled_worktree_watch_reason);
         let labels_for =
             |title_chars: usize, section: StatusSection, action_label_chars: &[usize]| {
-                let width = if watch_disabled.is_some() && shows_watch_controls(section) {
+                let width = if watch_controls_for(section, watch_disabled).is_some() {
                     let button = components::control_height(ui_scale)
                         .max(ui_scale.px(16.0) + components::icon_pad_x(ui_scale) * 2.0);
                     (header_width - button * 2.0 - ui_scale.px(12.0)).max(px(1.0))
@@ -478,7 +478,7 @@ impl DetailsPaneView {
             )
         });
         let mut actions = div().flex().items_center().gap_2().when(
-            v.watch_disabled.is_some() && shows_watch_controls(names.section),
+            watch_controls_for(names.section, v.watch_disabled).is_some(),
             |row| row.max_w_full().flex_wrap().justify_end().ml_auto(),
         );
         if let Some(controls) = controls {
@@ -582,8 +582,7 @@ impl DetailsPaneView {
                 v,
                 names.header_id,
                 title,
-                v.watch_disabled
-                    .filter(|_| shows_watch_controls(names.section))
+                watch_controls_for(names.section, v.watch_disabled)
                     .map(|reason| Self::watch_controls(v, reason, cx)),
                 v.state(names.section).count > 0,
                 actions,
@@ -1271,11 +1270,16 @@ fn status_section_header(
         .into_any_element()
 }
 
-fn shows_watch_controls(section: StatusSection) -> bool {
-    matches!(
-        section,
-        StatusSection::CombinedUnstaged | StatusSection::Untracked
-    )
+fn watch_controls_for(
+    section: StatusSection,
+    watch_disabled: Option<WatchDisabledReason>,
+) -> Option<WatchDisabledReason> {
+    watch_disabled.filter(|_| {
+        matches!(
+            section,
+            StatusSection::CombinedUnstaged | StatusSection::Untracked
+        )
+    })
 }
 
 /// A plain bold section title (the staged section's).
