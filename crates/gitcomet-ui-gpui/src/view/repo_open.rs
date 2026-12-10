@@ -474,6 +474,7 @@ impl GitCometView {
                     .and_then(DiffPlacement::from_key)
                     .unwrap_or_default(),
                 ui_scale::design_units_from_stored(layout.history_split_height),
+                layout.external_diff_window,
                 cx,
             )
         });

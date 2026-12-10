@@ -4403,6 +4403,15 @@ fn a_workspace_keeps_its_diff_placement() {
     let layout = WorkspaceLayout {
         diff_placement: Some("split_below".into()),
         history_split_height: Some(300),
+        external_diff_window: Some(PortableWindowPlacement {
+            normal_frame: Some(SavedWindowFrame {
+                x: 65,
+                y: 42,
+                width: 740,
+                height: 420,
+            }),
+            ..Default::default()
+        }),
         ..WorkspaceLayout::default()
     };
     persist_to_path(
@@ -4419,6 +4428,7 @@ fn a_workspace_keeps_its_diff_placement() {
     assert_eq!(loaded.workspaces[0].layout, layout);
     assert_eq!(loaded.diff_placement.as_deref(), Some("split_below"));
     assert_eq!(loaded.history_split_height, Some(300));
+    assert_eq!(loaded.external_diff_window, layout.external_diff_window);
 }
 
 #[test]
@@ -4430,6 +4440,7 @@ fn a_workspace_saved_before_the_placement_opens_without_it() {
     let layout = workspace["layout"].as_object_mut().expect("layout object");
     layout.remove("diff_placement");
     layout.remove("history_split_height");
+    layout.remove("external_diff_window");
     persist_to_path(
         &path,
         &serde_json::json!({
@@ -4443,6 +4454,7 @@ fn a_workspace_saved_before_the_placement_opens_without_it() {
     assert_eq!(loaded.workspaces.len(), 1, "the old workspace still loads");
     assert_eq!(loaded.diff_placement, None);
     assert_eq!(loaded.history_split_height, None);
+    assert_eq!(loaded.external_diff_window, None);
 }
 
 /// A placement of the wrong type resets only itself, not the layout.

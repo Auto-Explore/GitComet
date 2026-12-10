@@ -2187,6 +2187,15 @@ fn split_layout() -> gitcomet_state::session::WorkspaceLayout {
     gitcomet_state::session::WorkspaceLayout {
         diff_placement: Some("split_above".into()),
         history_split_height: Some(300),
+        external_diff_window: Some(session::PortableWindowPlacement {
+            normal_frame: Some(session::SavedWindowFrame {
+                x: 70,
+                y: 40,
+                width: 720,
+                height: 480,
+            }),
+            ..Default::default()
+        }),
         ..Default::default()
     }
 }
@@ -2219,6 +2228,11 @@ fn a_saved_workspace_opens_with_its_history_split(cx: &mut gpui::TestAppContext)
         shown_split(&view, cx),
         (DiffPlacement::SplitAbove, Some(300.0))
     );
+    assert_eq!(
+        cx.update(|_, app| view.read(app).current_workspace_layout(app))
+            .external_diff_window,
+        split_layout().external_diff_window,
+    );
 }
 
 /// An empty window adopting a workspace takes its split.
@@ -2237,6 +2251,11 @@ fn adopting_a_workspace_takes_its_history_split(cx: &mut gpui::TestAppContext) {
     cx.update(|_window, app| {
         view.update(app, |view, cx| view.adopt_workspace(workspace.clone(), cx))
     });
+    assert_eq!(
+        cx.update(|_, app| view.read(app).current_workspace_layout(app))
+            .external_diff_window,
+        workspace.layout.external_diff_window,
+    );
     assert_eq!(
         shown_split(&view, cx),
         (DiffPlacement::SplitAbove, Some(300.0))
@@ -2265,7 +2284,7 @@ fn choosing_a_placement_saves_it_in_the_workspace_layout(cx: &mut gpui::TestAppC
     cx.update(|_window, app| {
         view.update(app, |view, cx| {
             view.main_pane.update(cx, |pane, cx| {
-                pane.restore_diff_placement(DiffPlacement::FullScreen, Some(300.0), cx)
+                pane.restore_diff_placement(DiffPlacement::FullScreen, Some(300.0), None, cx)
             });
             view.set_diff_placement(DiffPlacement::SplitAbove, cx);
         })
@@ -2286,7 +2305,7 @@ fn zooming_keeps_the_saved_split_height(cx: &mut gpui::TestAppContext) {
     cx.update(|window, app| {
         view.update(app, |view, cx| {
             view.main_pane.update(cx, |pane, cx| {
-                pane.restore_diff_placement(DiffPlacement::SplitBelow, Some(300.0), cx)
+                pane.restore_diff_placement(DiffPlacement::SplitBelow, Some(300.0), None, cx)
             });
         });
         crate::ui_scale::set_window_percent(app, window.window_handle().window_id(), Some(200));

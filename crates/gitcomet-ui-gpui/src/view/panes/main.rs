@@ -101,7 +101,7 @@ impl MainPaneView {
                 cx.notify();
             }
         });
-        Self {
+        let mut pane = Self {
             diff_renderer,
             history_view,
             state,
@@ -120,7 +120,14 @@ impl MainPaneView {
             }),
             #[cfg(any(test, feature = "benchmarks"))]
             render_count: 0,
-        }
+        };
+        pane.restore_diff_placement(
+            preferences.window.diff_placement,
+            ui_scale::design_units_from_stored(preferences.window.history_split_height),
+            preferences.window.external_diff_window.clone(),
+            cx,
+        );
+        pane
     }
 
     #[cfg(test)]
@@ -226,9 +233,11 @@ impl MainPaneView {
         &mut self,
         placement: DiffPlacement,
         history_height: Option<f32>,
+        external_window: Option<session::PortableWindowPlacement>,
         cx: &mut gpui::Context<Self>,
     ) {
         self.split.set_history_height(history_height);
+        self.external.placement = external_window;
         self.set_diff_placement(placement, cx);
     }
 
@@ -247,7 +256,9 @@ impl MainPaneView {
     pub(in crate::view) fn history_takes_search(&self, window: &Window, cx: &App) -> bool {
         self.active_repo().is_some()
             && match self.active_content(cx) {
-                MainPaneContent::History => true,
+                // History has the main window; a key from the diff's own
+                // window is the diff's.
+                MainPaneContent::History => !self.is_external_diff_window(window),
                 MainPaneContent::Split => self
                     .history_view
                     .read(cx)

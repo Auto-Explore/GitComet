@@ -233,6 +233,7 @@ impl GitCometView {
             crate::workspaces::record_window_placement(
                 cx,
                 self.window_handle.window_id(),
+                crate::workspaces::WorkspaceWindow::Main,
                 placement,
             );
         }

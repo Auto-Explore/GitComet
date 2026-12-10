@@ -23,6 +23,7 @@ impl GitCometView {
             untracked_height,
             diff_placement: Some(main.diff_placement(cx).key().to_string()),
             history_split_height,
+            external_diff_window: main.external_diff_placement().cloned(),
         }
     }
 

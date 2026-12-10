@@ -7,6 +7,7 @@ use super::MainPaneView;
 pub(super) struct ExternalDiff {
     main_window: gpui::AnyWindowHandle,
     window: Option<gpui::AnyWindowHandle>,
+    pub(super) placement: Option<session::PortableWindowPlacement>,
     /// A window gate covers the app.
     blocked: bool,
 }
@@ -16,6 +17,7 @@ impl ExternalDiff {
         Self {
             main_window,
             window: None,
+            placement: None,
             blocked: false,
         }
     }
@@ -75,6 +77,8 @@ impl MainPaneView {
         self.external.window = crate::view::pop_out::open_window(
             self.external.main_window.window_id(),
             "Diff".into(),
+            true,
+            self.external.placement.as_ref(),
             Box::new(move |_, cx| cx.new(|_| ExternalDiffView { diff }).into()),
             // Deferred: closing the diff reaches the root view.
             Box::new(move |closed, cx| {
@@ -121,6 +125,12 @@ impl MainPaneView {
     #[cfg(test)]
     pub(in crate::view) fn external_diff_window(&self) -> Option<gpui::AnyWindowHandle> {
         self.external.window
+    }
+
+    pub(in crate::view) fn external_diff_placement(
+        &self,
+    ) -> Option<&session::PortableWindowPlacement> {
+        self.external.placement.as_ref()
     }
 
     #[cfg(test)]

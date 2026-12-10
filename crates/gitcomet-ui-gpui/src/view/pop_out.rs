@@ -51,6 +51,8 @@ pub(in crate::view) fn open(
     let handle = open_window(
         main,
         title,
+        true,
+        None,
         content,
         Box::new(move |_, cx| on_closed(cx)),
         cx,
@@ -60,32 +62,47 @@ pub(in crate::view) fn open(
 }
 
 /// Opens `content` in a window of its own that follows window `main`'s zoom
-/// and theme and closes with it. `on_closed` runs once, however it closes.
+/// and theme and closes with it. `focus` gives it the keyboard where the
+/// platform lets a window open without it. `on_closed` runs once, however
+/// it closes.
 pub(in crate::view) fn open_window(
     main: gpui::WindowId,
     title: SharedString,
+    focus: bool,
+    placement: Option<&session::PortableWindowPlacement>,
     content: WindowContent,
     on_closed: OnPopOutClosed,
     cx: &mut App,
 ) -> Option<gpui::AnyWindowHandle> {
     let percent = crate::ui_scale::percent_for_window(cx, main);
-    let bounds = Bounds::centered(
-        None,
-        crate::ui_scale::design_size_from_percent(
-            POP_OUT_DEFAULT_WIDTH_PX,
-            POP_OUT_DEFAULT_HEIGHT_PX,
-            percent,
-        ),
-        cx,
+    let default_size = crate::ui_scale::design_size_from_percent(
+        POP_OUT_DEFAULT_WIDTH_PX,
+        POP_OUT_DEFAULT_HEIGHT_PX,
+        percent,
     );
+    let min_size = crate::ui_scale::design_size_from_percent(
+        POP_OUT_MIN_WIDTH_PX,
+        POP_OUT_MIN_HEIGHT_PX,
+        percent,
+    );
+    let (bounds, display_id) = match placement {
+        Some(placement) => crate::app::restored_window_bounds(
+            placement,
+            default_size,
+            min_size,
+            crate::workspaces::WorkspaceWindow::ExternalDiff,
+            cx,
+        ),
+        None => (
+            WindowBounds::Windowed(Bounds::centered(None, default_size, cx)),
+            None,
+        ),
+    };
     let identity = gitcomet_core::identity::current();
     let options = WindowOptions {
-        window_bounds: Some(WindowBounds::Windowed(bounds)),
-        window_min_size: Some(crate::ui_scale::design_size_from_percent(
-            POP_OUT_MIN_WIDTH_PX,
-            POP_OUT_MIN_HEIGHT_PX,
-            percent,
-        )),
+        window_bounds: Some(bounds),
+        display_id,
+        window_min_size: Some(min_size),
         titlebar: Some(TitlebarOptions {
             title: Some(format!("{} — {title}", identity.display_name()).into()),
             appears_transparent: false,
@@ -96,6 +113,7 @@ pub(in crate::view) fn open_window(
         icon: crate::assets::window_icon(),
         is_movable: true,
         is_resizable: true,
+        focus,
         ..Default::default()
     };
     let handle = cx

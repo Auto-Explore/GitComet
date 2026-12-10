@@ -1875,8 +1875,16 @@ fn review_regression_colliding_restored_window_frames_are_cascaded(cx: &mut gpui
     let fallback_size = size(px(900.0), px(650.0));
     let min_size = size(px(820.0), px(560.0));
 
-    let first = cx
-        .update(|app| restored_workspace_window_bounds(&placement, fallback_size, min_size, app).0);
+    let first = cx.update(|app| {
+        restored_window_bounds(
+            &placement,
+            fallback_size,
+            min_size,
+            crate::workspaces::WorkspaceWindow::Main,
+            app,
+        )
+        .0
+    });
     let _first_window = cx.update(|app| {
         app.open_window(
             WindowOptions {
@@ -1887,8 +1895,16 @@ fn review_regression_colliding_restored_window_frames_are_cascaded(cx: &mut gpui
         )
         .expect("open the first restored frame")
     });
-    let second = cx
-        .update(|app| restored_workspace_window_bounds(&placement, fallback_size, min_size, app).0);
+    let second = cx.update(|app| {
+        restored_window_bounds(
+            &placement,
+            fallback_size,
+            min_size,
+            crate::workspaces::WorkspaceWindow::Main,
+            app,
+        )
+        .0
+    });
 
     assert_ne!(
         first.get_bounds(),

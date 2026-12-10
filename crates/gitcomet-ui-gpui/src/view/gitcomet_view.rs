@@ -672,8 +672,6 @@ impl GitCometView {
         let restored_sidebar_width = ui_preferences.window.sidebar_width;
         let restored_details_width = ui_preferences.window.details_width;
         let restored_sidebar_collapsed = ui_preferences.window.sidebar_collapsed;
-        let restored_diff_placement = ui_preferences.window.diff_placement;
-        let restored_history_split_height = ui_preferences.window.history_split_height;
         let _ = crate::theme::ensure_user_themes_dir_exists();
         let theme_mode = ui_preferences.appearance.theme_mode.clone();
         let workspace_theme_mode = workspace_theme_key.as_deref().and_then(ThemeMode::from_key);
@@ -1031,18 +1029,15 @@ impl GitCometView {
         });
 
         let window_bounds_subscription = cx.observe_window_bounds(window, |this, window, cx| {
-            this.window_placement = Some(crate::app::capture_window_placement(
-                window,
+            let placement =
+                crate::app::capture_window_placement(window, cx, this.window_placement.as_ref());
+            this.window_placement = Some(placement.clone());
+            crate::workspaces::record_window_placement(
                 cx,
-                this.window_placement.as_ref(),
-            ));
-            if let Some(placement) = this.window_placement.clone() {
-                crate::workspaces::record_window_placement(
-                    cx,
-                    this.window_handle.window_id(),
-                    placement,
-                );
-            }
+                this.window_handle.window_id(),
+                crate::workspaces::WorkspaceWindow::Main,
+                placement,
+            );
             if this.view_mode == GitCometViewMode::FocusedMergetool {
                 this.schedule_legacy_window_bounds_persist(cx);
             } else {
@@ -1163,13 +1158,6 @@ impl GitCometView {
             ui_scale::design_units_from_stored(restored_details_width)
                 .unwrap_or(420.0)
                 .max(DETAILS_MIN_PX);
-        main_pane.update(cx, |pane, cx| {
-            pane.restore_diff_placement(
-                restored_diff_placement,
-                ui_scale::design_units_from_stored(restored_history_split_height),
-                cx,
-            )
-        });
         let initial_sidebar_width = scale.px(initial_sidebar_width_design);
         let initial_details_width = scale.px(initial_details_width_design);
         // Reopen collapsed if the user quit while collapsed: the render width must
