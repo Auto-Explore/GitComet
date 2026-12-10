@@ -699,6 +699,25 @@ fn history_summary_color(
     }
 }
 
+/// Space between a commit's summary and its message preview, in ems.
+const HISTORY_BODY_PREVIEW_GAP_EM: f32 = 1.0;
+/// The narrowest message preview worth painting, in ems: a few clipped
+/// letters read as noise beside the summary.
+const HISTORY_BODY_PREVIEW_MIN_EM: f32 = 4.0;
+
+/// Where a commit's message preview goes: after its summary, in the width the
+/// summary leaves in the message cell, or nowhere when too little is left.
+fn history_body_preview_bounds(
+    message: Bounds<Pixels>,
+    summary_width: Pixels,
+    font: Pixels,
+) -> Option<Bounds<Pixels>> {
+    let left = message.left() + summary_width + font * HISTORY_BODY_PREVIEW_GAP_EM;
+    let width = message.right() - left;
+    (width >= font * HISTORY_BODY_PREVIEW_MIN_EM)
+        .then(|| Bounds::new(point(left, message.top()), size(width, message.size.height)))
+}
+
 /// Summary colour for a row, given only its relation to the selection. The
 /// working-tree summary row has no refs, so it needs the relation rule without
 /// the branch-tip case.
@@ -1758,6 +1777,7 @@ pub(super) fn history_commit_row_canvas(
     author: HistoryAuthorVm,
     author_run_interior: bool,
     summary: HistoryTextVm,
+    body_preview: Option<HistoryTextVm>,
     when: HistoryTextVm,
     // Raw commit time, so the date cell's tooltip can be rendered in full
     // only when someone actually hovers it.
@@ -2397,6 +2417,7 @@ pub(super) fn history_commit_row_canvas(
                     ),
                 )
             };
+            let mut summary_width = px(0.0);
             if !summary.is_empty() {
                 let shaped = shape_highlighted_line_cached(
                     window,
@@ -2409,6 +2430,7 @@ pub(super) fn history_commit_row_canvas(
                     None,
                     &summary_matches,
                 );
+                summary_width = shaped.width;
                 window.with_content_mask(
                     Some(ContentMask {
                         bounds: summary_text_bounds,
@@ -2417,6 +2439,37 @@ pub(super) fn history_commit_row_canvas(
                     |window| {
                         let _ = shaped.paint(
                             point(summary_text_bounds.left(), center_y(sm_line_height)),
+                            sm_line_height,
+                            gpui::TextAlign::Left,
+                            None,
+                            window,
+                            cx,
+                        );
+                    },
+                );
+            }
+            if let Some(preview) = body_preview.as_ref().filter(|preview| !preview.is_empty())
+                && let Some(preview_bounds) =
+                    history_body_preview_bounds(summary_text_bounds, summary_width, sm_font)
+            {
+                let shaped = shape_truncated_line_cached(
+                    window,
+                    &base_style,
+                    sm_font,
+                    preview.shared(),
+                    preview.text_hash(),
+                    preview_bounds.size.width,
+                    theme.colors.foreground.secondary,
+                    None,
+                );
+                window.with_content_mask(
+                    Some(ContentMask {
+                        bounds: preview_bounds,
+                        ..Default::default()
+                    }),
+                    |window| {
+                        let _ = shaped.paint(
+                            point(preview_bounds.left(), center_y(sm_line_height)),
                             sm_line_height,
                             gpui::TextAlign::Left,
                             None,

@@ -205,7 +205,7 @@ impl GixRepo {
         cancellation.check_cancelled()?;
         let (_, shared) = self.current_history_store()?;
         self.validate_history_store(index, &shared)?;
-        self.decode_history_range(index, range, cancellation)
+        self.decode_history_range(index, range, HistoryRangeContent::Summaries, cancellation)
     }
 
     /// Reads `range` through the rotating range reader, for a caller that has
@@ -214,6 +214,7 @@ impl GixRepo {
         &self,
         index: &HistoryIndexHandle,
         range: Range<usize>,
+        content: HistoryRangeContent,
         cancellation: &CancellationToken,
     ) -> Result<HistoryRange> {
         cancellation.check_cancelled()?;
@@ -226,6 +227,11 @@ impl GixRepo {
         let mut decode = CommitDecodeState::default();
         let mut header_buf = Vec::new();
         let mut commits = Vec::with_capacity(range.len());
+        let mut preview_scratch = String::new();
+        let mut body_previews = match content {
+            HistoryRangeContent::Summaries => None,
+            HistoryRangeContent::WithBodyPreviews => Some(Vec::with_capacity(range.len())),
+        };
         for row in range.clone() {
             cancellation.check_cancelled()?;
             let id =
@@ -253,14 +259,27 @@ impl GixRepo {
             )?
             .expect("unfiltered decoding produces a commit");
             commits.push(commit);
+            if let Some(previews) = &mut body_previews {
+                previews.push(body_preview(object.message, &mut preview_scratch));
+            }
         }
         cancellation.check_cancelled()?;
         Ok(HistoryRange {
+            body_previews: body_previews.map(Vec::into_boxed_slice),
             snapshot: index.snapshot.clone(),
             start: range.start,
             commits,
         })
     }
+}
+
+/// What a history range read decodes for each commit. The view's shared
+/// blocks carry the message previews its rows paint; a search that scans
+/// whole histories reads summaries alone.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in super::super) enum HistoryRangeContent {
+    Summaries,
+    WithBodyPreviews,
 }
 
 /// Rules stash candidates out by shape as a walk passes their parents. A

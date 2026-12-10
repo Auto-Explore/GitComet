@@ -258,6 +258,7 @@ fn indexed_author_runs_do_not_change_at_window_edges(cx: &mut gpui::TestAppConte
         indexed.ranges.insert(
             start,
             Arc::new(gitcomet_core::history_index::HistoryRange {
+                body_previews: None,
                 snapshot: index.snapshot.clone(),
                 start,
                 commits: commits[start..start + HISTORY_BLOCK_SIZE].to_vec(),

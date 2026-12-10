@@ -489,6 +489,11 @@ pub struct HistoryRange {
     pub snapshot: HistorySnapshot,
     pub start: usize,
     pub commits: Vec<Commit>,
+    /// `None` when the read did not decode messages. Otherwise one slot per
+    /// commit: the part of its message a History row shows after the
+    /// summary, or `None` when nothing is left after the summary line and
+    /// the final trailer block.
+    pub body_previews: Option<Box<[Option<Arc<str>>]>>,
 }
 
 impl HistoryRange {

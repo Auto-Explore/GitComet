@@ -1090,13 +1090,31 @@ impl HistoryView {
                         cached.key = task_key;
                         return Ok(cached);
                     }
-                    let seed: FxHashMap<_, _> = old_window
+                    // A seeded row keeps the preview the old window painted, so
+                    // previews do not blank while a new snapshot's blocks load.
+                    // The old window goes last so its preview wins over a
+                    // bootstrap page's copy of the same commit.
+                    let seed: FxHashMap<_, _> = bootstrap
                         .iter()
-                        .flat_map(|window| window.cache.page.commits.iter().zip(&window.loaded))
-                        .filter(|(_, loaded)| **loaded)
-                        .map(|(commit, _)| commit)
-                        .chain(bootstrap.iter().flat_map(|page| &page.commits))
-                        .map(|commit| (commit.id.clone(), commit.clone()))
+                        .flat_map(|page| &page.commits)
+                        .map(|commit| (commit, None))
+                        .chain(old_window.iter().flat_map(|window| {
+                            window
+                                .cache
+                                .page
+                                .commits
+                                .iter()
+                                .zip(&window.loaded)
+                                .zip(&window.cache.base.row_vms)
+                                .filter(|((_, loaded), _)| **loaded)
+                                .map(|((commit, _), row)| {
+                                    (
+                                        commit,
+                                        row.body_preview.as_ref().map(|vm| vm.shared().clone()),
+                                    )
+                                })
+                        }))
+                        .map(|(commit, preview)| (commit.id.clone(), (commit.clone(), preview)))
                         .collect();
                     let graph = shown.graph.window(context.clone(), &cancellation)?;
                     let window_rows = start - context.start..end - context.start;
@@ -1113,6 +1131,7 @@ impl HistoryView {
                     );
                     let mut loaded = Vec::with_capacity(context.len());
                     let mut commits = Vec::with_capacity(context.len());
+                    let mut previews = Vec::with_capacity(context.len());
                     for row in context.clone() {
                         cancellation.check_cancelled()?;
                         let raw = shown.graph.projection.raw_position(row).unwrap();
@@ -1123,15 +1142,28 @@ impl HistoryView {
                                 shown.graph.projection.index.commit_id(raw).unwrap()
                             })
                         };
-                        let commit = (range_snapshot.as_ref() == Some(&snapshot))
-                            .then(|| {
-                                ranges
-                                    .get(&block)
-                                    .and_then(|range| range.commits.get(raw - block))
-                            })
+                        let seeded = || {
+                            seed.get(id())
+                                .map(|(commit, preview)| (commit, preview.clone()))
+                        };
+                        let from_range = (range_snapshot.as_ref() == Some(&snapshot))
+                            .then(|| ranges.get(&block))
                             .flatten()
-                            .or_else(|| seed.get(id()));
+                            .and_then(|range| {
+                                let commit = range.commits.get(raw - block)?;
+                                let preview = match &range.body_previews {
+                                    Some(previews) => {
+                                        previews[raw - block].clone().map(SharedString::from)
+                                    }
+                                    None => seeded().and_then(|(_, preview)| preview),
+                                };
+                                Some((commit, preview))
+                            });
+                        let (commit, preview) = from_range
+                            .or_else(seeded)
+                            .map_or((None, None), |(commit, preview)| (Some(commit), preview));
                         loaded.push(commit.is_some());
+                        previews.push(preview);
                         commits.push(commit.cloned().unwrap_or_else(|| Commit {
                             id: id().clone(),
                             parent_ids: Default::default(),
@@ -1142,6 +1174,8 @@ impl HistoryView {
                     }
                     let after = commits.split_off(window_rows.end);
                     let before = commits.drain(..window_rows.start).collect::<Vec<_>>();
+                    previews.truncate(window_rows.end);
+                    previews.drain(..window_rows.start);
                     let loaded = loaded[window_rows.clone()].to_vec();
                     let page = Arc::new(LogPage {
                         commits,
@@ -1163,7 +1197,8 @@ impl HistoryView {
                         .commits
                         .iter()
                         .enumerate()
-                        .map(|(ix, commit)| {
+                        .zip(previews)
+                        .map(|((ix, commit), preview)| {
                             if let Some(old) = &old_window
                                 && old.cache.base.request.repo_id == shown.key.repo_id
                                 && old.cache.base.request.branches_rev == shown.key.branches_rev
@@ -1175,6 +1210,11 @@ impl HistoryView {
                                 && let Some(&old_ix) =
                                     old.cache.base.visible_ix_by_commit.get(&commit.id)
                                 && old.cache.page.commits.get(old_ix) == Some(commit)
+                                && old.cache.base.row_vms[old_ix]
+                                    .body_preview
+                                    .as_ref()
+                                    .map(HistoryTextVm::shared)
+                                    == preview.as_ref()
                             {
                                 return old.cache.base.row_vms[old_ix].clone();
                             }
@@ -1201,6 +1241,7 @@ impl HistoryView {
                                         SharedString::new(summary)
                                     },
                                 ),
+                                body_preview: preview.filter(|_| !is_stash).map(HistoryTextVm::new),
                                 when: HistoryWhenVm::deferred(commit.time),
                                 short_sha: HistoryShortShaVm::new(commit.id.as_ref()),
                                 is_head: shown.head.as_deref() == Some(commit.id.as_ref()),

@@ -792,6 +792,8 @@ pub trait GitRepository: Send + Sync {
 
     /// Share immutable decoded blocks across consumers. Existing backends keep
     /// their value-returning implementation; indexed delivery retains this Arc.
+    /// A backend that decodes messages fills each block's message previews
+    /// here, for History rows; `read_history_range` may leave them out.
     fn read_history_range_shared(
         &self,
         index: &crate::history_index::HistoryIndexHandle,

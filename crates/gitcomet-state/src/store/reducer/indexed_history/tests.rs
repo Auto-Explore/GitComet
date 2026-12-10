@@ -68,6 +68,7 @@ fn loaded(work: Effect) -> Event {
         snapshot: index.snapshot.clone(),
         start,
         result: Ok(Arc::new(HistoryRange {
+            body_previews: None,
             snapshot: index.snapshot.clone(),
             start,
             commits: (start..(start + 256).min(index.len()))
@@ -100,6 +101,49 @@ fn delivered_range_keeps_the_backend_allocation() {
         &block,
         &state.repos[0].history_state.indexed.ranges[&0]
     ));
+}
+
+#[test]
+fn a_range_keeps_previews_only_when_each_commit_has_its_slot() {
+    let with_previews = |count: usize, event: Event| {
+        let Event::RangeLoaded {
+            repo_id,
+            seq,
+            snapshot,
+            start,
+            result: Ok(block),
+        } = event
+        else {
+            panic!("expected a loaded range");
+        };
+        let mut block = Arc::unwrap_or_clone(block);
+        block.body_previews = Some(vec![Some(Arc::from("body")); count].into_boxed_slice());
+        Event::RangeLoaded {
+            repo_id,
+            seq,
+            snapshot,
+            start,
+            result: Ok(Arc::new(block)),
+        }
+    };
+
+    let (mut state, index) = fixture();
+    let work = request(&mut state, &index, vec![0]).remove(0);
+    reduce(&mut state, with_previews(255, loaded(work)));
+    assert!(
+        state.repos[0].history_state.indexed.ranges.is_empty(),
+        "a preview column that does not line up with the commits is refused"
+    );
+
+    let (mut state, index) = fixture();
+    let work = request(&mut state, &index, vec![0]).remove(0);
+    reduce(&mut state, with_previews(256, loaded(work)));
+    assert!(
+        state.repos[0].history_state.indexed.ranges[&0]
+            .body_previews
+            .as_ref()
+            .is_some_and(|previews| previews.len() == 256)
+    );
 }
 
 #[test]

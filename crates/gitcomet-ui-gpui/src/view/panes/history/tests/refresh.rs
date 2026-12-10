@@ -1383,6 +1383,7 @@ fn indexed_history_real_wheel_and_thumb_keep_position_during_refresh(
     state.repos[0].history_state.indexed.ranges.insert(
         block,
         Arc::new(gitcomet_core::history_index::HistoryRange {
+            body_previews: None,
             snapshot: index.snapshot.clone(),
             start: block,
             commits: commits[block..(block + 256).min(commits.len())].to_vec(),
@@ -1636,6 +1637,7 @@ fn indexed_history_skeleton_waits_300ms_and_hydrates_without_a_minimum_dwell(
     state.repos[0].history_state.indexed.ranges.insert(
         512,
         Arc::new(gitcomet_core::history_index::HistoryRange {
+            body_previews: None,
             snapshot: index.snapshot.clone(),
             start: 512,
             commits: commits[512..768].to_vec(),
@@ -1873,6 +1875,7 @@ fn indexed_history_unrelated_updates_reuse_text_and_graph_windows(cx: &mut gpui:
     state.repos[0].history_state.indexed.ranges.insert(
         0,
         Arc::new(gitcomet_core::history_index::HistoryRange {
+            body_previews: None,
             snapshot: index.snapshot.clone(),
             start: 0,
             commits: commits[..256].to_vec(),
@@ -1916,6 +1919,7 @@ fn indexed_history_unrelated_updates_reuse_text_and_graph_windows(cx: &mut gpui:
             history.ranges.insert(
                 4096,
                 Arc::new(gitcomet_core::history_index::HistoryRange {
+                    body_previews: None,
                     snapshot: index.snapshot.clone(),
                     start: 4096,
                     commits: commits[4096..4352].to_vec(),
@@ -1997,6 +2001,7 @@ fn indexed_signature_tooltip_is_retracted(
     history.indexed.ranges.insert(
         512,
         Arc::new(gitcomet_core::history_index::HistoryRange {
+            body_previews: None,
             snapshot: index.snapshot.clone(),
             start: 512,
             commits: commits[512..768].to_vec(),
@@ -2185,6 +2190,7 @@ fn indexed_history_real_frame_benchmark(cx: &mut gpui::TestAppContext) {
         history.ranges.insert(
             start,
             Arc::new(gitcomet_core::history_index::HistoryRange {
+                body_previews: None,
                 snapshot: index.snapshot.clone(),
                 start,
                 commits: commits[start..start + 256].to_vec(),
@@ -2484,4 +2490,116 @@ fn indexed_history_drops_the_labels_of_a_hidden_remote(cx: &mut gpui::TestAppCon
         labels(cx)
             .is_some_and(|text| text.contains("origin/main") && !text.contains("upstream/main"))
     });
+}
+
+fn window_previews(
+    cx: &mut gpui::VisualTestContext,
+    view: &Entity<GitCometView>,
+) -> Vec<(CommitId, Option<String>)> {
+    cx.update(|_, app| {
+        let history = view.read(app).main_pane.read(app).history_view.read(app);
+        let window = history.indexed.window.as_ref().expect("an indexed window");
+        window
+            .cache
+            .page
+            .commits
+            .iter()
+            .zip(&window.loaded)
+            .zip(window.cache.base.row_vms.iter())
+            .filter(|((_, loaded), _)| **loaded)
+            .map(|((commit, _), row)| {
+                (
+                    commit.id.clone(),
+                    row.body_preview.as_ref().map(|vm| vm.shared().to_string()),
+                )
+            })
+            .collect()
+    })
+}
+
+/// Rows first shown from the bootstrap page gain their message previews when
+/// their block arrives, and a refresh to a new snapshot keeps each preview a
+/// row already shows while the new snapshot's blocks are still unread.
+#[gpui::test]
+fn indexed_history_message_previews_arrive_with_blocks_and_survive_a_refresh(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (index, commits) = indexed_fixture(5000);
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits[..200].to_vec(), None)));
+    install_index(&mut state, index.clone());
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    set_history_view_state_for_tests(cx, &view, Arc::new(state.clone()));
+    wait_until(cx, "bootstrap window", |cx| {
+        cx.update(|_, app| {
+            let history = view.read(app).main_pane.read(app).history_view.read(app);
+            history.indexed.window.is_some()
+        })
+    });
+    let bootstrap = window_previews(cx, &view);
+    assert!(!bootstrap.is_empty());
+    assert!(
+        bootstrap.iter().all(|(_, preview)| preview.is_none()),
+        "a bootstrap page carries no previews"
+    );
+
+    let expected = |id: &CommitId| {
+        commits
+            .iter()
+            .position(|commit| &commit.id == id)
+            .map(|row| format!("body {row}"))
+    };
+    state.repos[0].history_state.indexed.range_index = Some(index.clone());
+    state.repos[0].history_state.indexed.ranges.insert(
+        0,
+        Arc::new(gitcomet_core::history_index::HistoryRange {
+            body_previews: Some(
+                (0..256)
+                    .map(|row| Some(Arc::from(format!("body {row}"))))
+                    .collect(),
+            ),
+            snapshot: index.snapshot.clone(),
+            start: 0,
+            commits: commits[..256].to_vec(),
+        }),
+    );
+    state.repos[0].history_state.indexed.rev += 1;
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    set_history_view_state_for_tests(cx, &view, Arc::new(state.clone()));
+    wait_until(cx, "previews from the block", |cx| {
+        window_previews(cx, &view)
+            .iter()
+            .all(|(id, preview)| preview.as_ref() == expected(id).as_ref())
+    });
+
+    let (next, _) = indexed_fixture(5010);
+    install_index(&mut state, next);
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    set_history_view_state_for_tests(cx, &view, Arc::new(state.clone()));
+    wait_until(cx, "window of the refreshed snapshot", |cx| {
+        cx.update(|_, app| {
+            let history = view.read(app).main_pane.read(app).history_view.read(app);
+            history
+                .indexed
+                .presentation
+                .as_ref()
+                .is_some_and(|shown| shown.graph.projection.index.len() == 5010)
+                && history.indexed.window.is_some()
+        })
+    });
+    let refreshed = window_previews(cx, &view);
+    let carried: Vec<_> = refreshed
+        .iter()
+        .filter(|(id, _)| expected(id).is_some())
+        .collect();
+    assert!(
+        !carried.is_empty(),
+        "the refreshed window shows earlier rows"
+    );
+    for (id, preview) in carried {
+        assert_eq!(
+            preview.as_ref(),
+            expected(id).as_ref(),
+            "{id:?} lost its preview while the new blocks load"
+        );
+    }
 }

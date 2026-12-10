@@ -316,6 +316,10 @@ impl HistoryView {
                         base_row_vm.author.clone(),
                         base_row_vm.author_run_interior,
                         base_row_vm.summary.clone(),
+                        base_row_vm
+                            .body_preview
+                            .clone()
+                            .filter(|_| this.history_show_message_body),
                         when,
                         short_sha,
                         selected,
@@ -582,6 +586,7 @@ fn history_table_row(
     author: HistoryAuthorVm,
     author_run_interior: bool,
     summary: HistoryTextVm,
+    body_preview: Option<HistoryTextVm>,
     when: HistoryTextVm,
     short_sha: HistoryTextVm,
     selected: bool,
@@ -662,6 +667,7 @@ fn history_table_row(
         author,
         author_run_interior,
         summary,
+        body_preview,
         when,
         commit.time,
         short_sha,

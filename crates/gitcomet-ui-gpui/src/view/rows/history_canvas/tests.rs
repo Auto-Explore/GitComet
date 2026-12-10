@@ -1446,3 +1446,25 @@ fn branch_pill_counts_use_the_sidebar_push_and_pull_colours() {
         }
     }
 }
+
+#[test]
+fn a_message_preview_follows_the_summary_in_the_width_it_leaves() {
+    let message = Bounds::new(point(px(100.0), px(4.0)), size(px(400.0), px(20.0)));
+    let font = px(10.0);
+
+    let preview = history_body_preview_bounds(message, px(150.0), font).unwrap();
+    assert_eq!(preview.left(), px(260.0), "one em after the summary");
+    assert_eq!(preview.right(), message.right());
+    assert_eq!(preview.top(), message.top());
+    assert_eq!(preview.size.height, message.size.height);
+
+    assert!(
+        history_body_preview_bounds(message, px(350.0), font).is_some(),
+        "four ems left is enough"
+    );
+    assert_eq!(
+        history_body_preview_bounds(message, px(351.0), font),
+        None,
+        "less than four ems is left out"
+    );
+}

@@ -42,7 +42,7 @@ mod walk;
 pub(super) use commit_stats::*;
 pub(super) use decode::*;
 pub(super) use extend::extend_history_index;
-pub(super) use index::HistoryQuery;
+pub(super) use index::{HistoryQuery, HistoryRangeContent};
 pub(super) use reflog::*;
 pub(super) use topology::TopologyCache;
 pub(super) use walk::*;
