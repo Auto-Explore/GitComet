@@ -1263,11 +1263,10 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::LocalFileLinkMenu { .. }
         | PopoverKind::DiffActionMenu
         | PopoverKind::ExplorerSettingsMenu { .. } => Some(DIFF_ACTION_MENU_WIDTH),
-        // SHA-link and commit menus share their width to keep navigation
-        // and file-browsing actions consistent.
-        PopoverKind::CommitShaLinkMenu { .. } => Some(PopoverWidthSpec::range(300.0, 220.0, 400.0)),
-        // Keep room for the longer commit actions.
-        PopoverKind::CommitMenu { .. } => Some(PopoverWidthSpec::range(300.0, 220.0, 400.0)),
+        // Both menus need room for the longer commit actions.
+        PopoverKind::CommitShaLinkMenu { .. } | PopoverKind::CommitMenu { .. } => {
+            Some(PopoverWidthSpec::range(300.0, 220.0, 400.0))
+        }
         // Resolver settings have substantially longer labels than diff actions.
         // A dedicated preferred width also feeds the shared anchor-side chooser,
         // allowing the menu to flip toward the side where the full label fits.

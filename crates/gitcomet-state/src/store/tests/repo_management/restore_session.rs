@@ -207,7 +207,6 @@ fn selecting_inactive_restored_repo_cancels_previous_load_and_starts_open() {
         &mut state,
         Msg::SetActiveRepo {
             repo_id: inactive_repo,
-            at: None,
         },
     );
 
@@ -264,10 +263,7 @@ fn selecting_third_restored_repo_while_second_is_opening_cancels_second_open() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo2,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo2 },
     );
     assert_eq!(state.active_repo, Some(repo2));
     assert!(has_cancel_repo_loads_effect(
@@ -290,10 +286,7 @@ fn selecting_third_restored_repo_while_second_is_opening_cancels_second_open() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo3,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo3 },
     );
 
     assert_eq!(state.active_repo, Some(repo3));

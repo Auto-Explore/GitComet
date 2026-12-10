@@ -1582,6 +1582,7 @@ fn reload_repo_clears_stale_navigation_history() {
         selected_commit: Some(c.clone()),
         range_selection: None,
         worktree_selection: None,
+        unstaged_kind: None,
     };
     state.repos[0]
         .navigation

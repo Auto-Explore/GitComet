@@ -18,6 +18,8 @@ Back and Forward follow repository tabs, view tabs, History steps and deliberate
 
 The window timeline and each repository’s built-in History keep at most 64 entries. A History visit names the root or an exact snapshot entry ID within that open repository’s lifetime. A new visit after Back truncates the Forward branch. Each menu row keeps its visit ID through renames and position changes. If that visit disappears before activation, the current selection stays in place. [History snapshots](../crates/gitcomet-state/src/model/navigation.rs)
 
+A known rename within the repository preserves a working-directory preview or editor visit. Deleting the file or moving it outside the repository retires that visit, even if a different file later appears at the same path. A visit to committed content still opens its recorded revision. [Filesystem changes](../crates/gitcomet-state/src/store/reducer/filesystem.rs)
+
 Replace `RepositoryViewDescriptor::with_navigation(ViewNavigation::new(can_back, can_forward, back, forward))` with `with_places(PlaceHandler::new(restore))`. The window now owns the cursor, step direction and menu of visits. Give each destination a stable `Place::new(key, label)` and attach any data the owner needs with `with_data`. The host remembers the last place for each repository handle and view ID. [Extension navigation API](../crates/gitcomet-extension-api/src/navigation.rs)
 
 - Call `window.update_place(&repo, &view, place, cx)` to name the initial root, or to refresh a known key's label and payload. The cursor and Forward entries stay in place. For a new key under preparation, the update travels with the request and becomes current only on acceptance. Use an explicit visit to change keys.

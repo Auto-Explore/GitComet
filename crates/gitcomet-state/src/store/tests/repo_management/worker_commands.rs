@@ -1,4 +1,5 @@
 use super::*;
+use crate::msg::NavigationMsg;
 
 #[test]
 fn worker_command_prioritizes_cancel_git_operation_over_queued_hook_output() {
@@ -188,7 +189,6 @@ fn worker_command_prioritizes_tab_switch_over_queued_background_result() {
     .expect("send background result");
     tx.send(StoreWorkerCommand::Msg(Box::new(Msg::SetActiveRepo {
         repo_id,
-        at: None,
     })))
     .expect("send tab switch");
 
@@ -196,9 +196,7 @@ fn worker_command_prioritizes_tab_switch_over_queued_background_result() {
     let command = recv_next_worker_command(&rx, &mut deferred).expect("next command");
     match command {
         StoreWorkerCommand::Msg(msg) => {
-            assert!(
-                matches!(*msg, Msg::SetActiveRepo { repo_id: got, at: None } if got == repo_id)
-            );
+            assert!(matches!(*msg, Msg::SetActiveRepo { repo_id: got } if got == repo_id));
         }
         _ => panic!("expected tab switch first"),
     }
@@ -629,8 +627,8 @@ fn a_navigation_acknowledgement_never_overtakes_the_message_sent_before_it() {
             repo_id,
             result: Ok(Vec::new()),
         }),
-        Msg::SetActiveRepo { repo_id, at: None },
-        Msg::AcknowledgeNavigation { request },
+        Msg::SetActiveRepo { repo_id },
+        Msg::Navigation(NavigationMsg::Acknowledge { request }),
     ] {
         tx.send(StoreWorkerCommand::Msg(Box::new(msg)))
             .expect("send");
@@ -647,7 +645,7 @@ fn a_navigation_acknowledgement_never_overtakes_the_message_sent_before_it() {
     ));
     assert!(matches!(
         next_msg(&rx, &mut deferred),
-        Msg::AcknowledgeNavigation { request: got } if got == request
+        Msg::Navigation(NavigationMsg::Acknowledge { request: got }) if got == request
     ));
 }
 
@@ -656,11 +654,8 @@ fn the_store_acknowledges_navigation_after_a_message_it_dropped() {
     let (store, _events) = AppStore::new_test(Arc::new(FailingBackend));
     let request = crate::model::NavRequestId(1);
     // No repository is open: the switch and the seek both change nothing.
-    store.dispatch(Msg::SetActiveRepo {
-        repo_id: RepoId(9),
-        at: None,
-    });
-    store.dispatch(Msg::AcknowledgeNavigation { request });
+    store.dispatch(Msg::SetActiveRepo { repo_id: RepoId(9) });
+    store.dispatch(Msg::Navigation(NavigationMsg::Acknowledge { request }));
     store
         .barrier_for_test()
         .recv_timeout(Duration::from_secs(10))

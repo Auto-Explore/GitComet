@@ -80,6 +80,12 @@ impl AppStore {
         self.msg_tx.barrier_for_test()
     }
 
+    /// Pause the FIFO worker without taking a state lock. Dropping the guard resumes it.
+    #[must_use]
+    pub fn pause_worker_for_test(&self) -> impl Drop + use<> {
+        self.msg_tx.pause_worker_for_test()
+    }
+
     /// Stop this store and acknowledge its worker, private pools, and effects.
     /// This stops all clones of the store; shared pools remain available.
     pub fn shutdown_for_test(&self) -> mpsc::Receiver<()> {

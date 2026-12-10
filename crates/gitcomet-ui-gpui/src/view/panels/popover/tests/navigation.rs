@@ -1,5 +1,5 @@
 use super::*;
-use crate::view::nav_timeline::NavigationRow;
+use crate::view::nav_timeline::{NavigationRow, VisitId};
 
 /// The list of places is a menu: a header naming the direction, then a row
 /// per place with its repository and view beside it, each going to its own
@@ -11,12 +11,12 @@ fn navigation_menu_lists_each_place_with_its_context(cx: &mut gpui::TestAppConte
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let rows = [
         NavigationRow {
-            entry: 3,
+            entry: VisitId(3),
             label: "#7 · src/app.rs".into(),
             context: "gitcomet · Review".into(),
         },
         NavigationRow {
-            entry: 1,
+            entry: VisitId(1),
             label: "Working tree".into(),
             context: "gitcomet · History".into(),
         },

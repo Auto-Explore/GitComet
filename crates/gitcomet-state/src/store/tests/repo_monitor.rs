@@ -435,7 +435,7 @@ fn repo_monitor_active_repo_activation_coalesces_with_in_flight_refresh() {
         )),
     );
 
-    store.dispatch(Msg::SetActiveRepo { repo_id, at: None });
+    store.dispatch(Msg::SetActiveRepo { repo_id });
     std::thread::sleep(std::time::Duration::from_millis(100));
     calls.reset();
 
@@ -736,6 +736,7 @@ fn reducer_effect_handling_does_not_wait_for_stopped_repo_monitor() {
 
     let started = std::time::Instant::now();
     super::super::WorkerLoopContext {
+        dispatch_epoch: None,
         commit_identity: &crate::store::EMPTY_TEST_COMMIT_IDENTITY,
         thread_state: &thread_state,
         active_repo_id: &active_repo_id,
@@ -935,6 +936,7 @@ fn a_watch_lease_keeps_a_background_repositorys_monitor_running() {
 
     let mut handle = |repo_monitors: &mut monitor_impl::RepoMonitorManager| {
         super::super::WorkerLoopContext {
+            dispatch_epoch: None,
             commit_identity: &crate::store::EMPTY_TEST_COMMIT_IDENTITY,
             thread_state: &thread_state,
             active_repo_id: &active_repo_id,

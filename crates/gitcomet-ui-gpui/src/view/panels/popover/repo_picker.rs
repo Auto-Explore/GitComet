@@ -699,8 +699,7 @@ pub(super) fn activate(
     match entry {
         RepoPickerEntry::Workspace(workspace_id) => activate_workspace(this, workspace_id, cx),
         RepoPickerEntry::Open(repo_id) => {
-            this.store
-                .dispatch(Msg::SetActiveRepo { repo_id, at: None });
+            this.store.dispatch(Msg::SetActiveRepo { repo_id });
             this.close_popover(cx);
         }
         RepoPickerEntry::Closed(path) => {

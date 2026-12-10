@@ -39,6 +39,7 @@ pub(in crate::view) enum Opens {
     History {
         repo: RepoKey,
         entry: Option<NavEntryId>,
+        working_tree_root: bool,
     },
     View {
         repo: RepoKey,
@@ -46,6 +47,26 @@ pub(in crate::view) enum Opens {
         /// The key of the place shown.
         place: Option<SharedString>,
     },
+}
+
+impl Opens {
+    fn same_place(&self, other: &Self) -> bool {
+        match (self, other) {
+            (
+                Self::History {
+                    repo,
+                    working_tree_root: true,
+                    ..
+                },
+                Self::History {
+                    repo: other_repo,
+                    working_tree_root: true,
+                    ..
+                },
+            ) => repo == other_repo,
+            _ => self == other,
+        }
+    }
 }
 
 /// A place Back or Forward leads to, as their list shows it.
@@ -113,13 +134,14 @@ pub(in crate::view) struct NavTimeline {
     next_visit: u64,
     next_request: u64,
     pending: Option<Pending>,
+    accepted_history: Option<(VisitId, HistoryJump)>,
     jump: Option<HistoryJump>,
 }
 
 impl Entry {
     fn resolve(&self, opens: &impl Fn(&Entry) -> Option<Opens>) -> Option<Opens> {
         opens(self).filter(|resolved| match (&self.destination, resolved) {
-            (Destination::History(expected), Opens::History { repo, entry }) => {
+            (Destination::History(expected), Opens::History { repo, entry, .. }) => {
                 *repo == self.repo && (expected.is_none() || expected == entry)
             }
             (Destination::History(_), _) => false,
@@ -132,6 +154,7 @@ impl Entry {
             Destination::History(entry) => Opens::History {
                 repo: self.repo,
                 entry: *entry,
+                working_tree_root: entry.is_none(),
             },
             Destination::View { id, place } => Opens::View {
                 repo: self.repo,
@@ -244,7 +267,7 @@ impl NavTimeline {
         entry: Entry,
         direction: Option<ViewNavDir>,
     ) -> Pending {
-        self.jump = None;
+        self.interrupt();
         let pending = Pending {
             request: self.mint_request(),
             target,
@@ -261,6 +284,7 @@ impl NavTimeline {
 
     pub(in crate::view) fn interrupt(&mut self) {
         self.cancel_pending();
+        self.accepted_history = None;
         self.jump = None;
     }
 
@@ -354,6 +378,7 @@ impl NavTimeline {
 
     pub(in crate::view) fn record(&mut self, entry: Entry) {
         self.cancel_pending();
+        self.accepted_history = None;
         self.jump = self.jump.filter(|jump| jump.groups(&entry));
         if self.current() == Some(&entry) {
             self.visits[self.cursor].entry = entry;
@@ -391,10 +416,46 @@ impl NavTimeline {
         jump.request
     }
 
-    pub(in crate::view) fn acknowledge(&mut self, handled: Option<NavRequestId>) {
-        if self.jump.is_some_and(|jump| handled >= Some(jump.request)) {
-            self.jump = None;
+    pub(in crate::view) fn accept_history_reveal(
+        &mut self,
+        request: NavRequestId,
+    ) -> Option<Pending> {
+        let pending = self.pending()?;
+        if pending.target.is_some() || !matches!(pending.entry.destination, Destination::History(_))
+        {
+            return None;
         }
+        let origin = self.current_id();
+        let pending = self.accept(request)?;
+        let jump = HistoryJump {
+            request,
+            repo: pending.entry.repo,
+            origin,
+        };
+        self.accepted_history = Some((self.current_id()?, jump));
+        Some(pending)
+    }
+
+    pub(in crate::view) fn continue_accepted_history(
+        &mut self,
+        request: NavRequestId,
+    ) -> Option<NavRequestId> {
+        let (landing, jump) = self
+            .accepted_history
+            .take_if(|(_, jump)| jump.request == request)?;
+        let current = self.visits.get(self.cursor)?;
+        if current.id != landing || !matches!(current.entry.destination, Destination::History(_)) {
+            return None;
+        }
+        self.jump = Some(jump);
+        Some(request)
+    }
+
+    pub(in crate::view) fn acknowledge(&mut self, handled: Option<NavRequestId>) {
+        self.jump = self.jump.filter(|jump| Some(jump.request) > handled);
+        self.accepted_history = self
+            .accepted_history
+            .filter(|(_, jump)| Some(jump.request) > handled);
     }
 
     fn is_current_stop(&self, index: usize) -> bool {
@@ -529,7 +590,8 @@ impl NavTimeline {
                 let (mut visit, here) = resolved.next()?;
                 if let Some(committed) = approaching {
                     while visit != committed
-                        && let Some((equal, _)) = resolved.next_if(|(_, next)| *next == here)
+                        && let Some((equal, _)) =
+                            resolved.next_if(|(_, next)| next.same_place(&here))
                     {
                         if equal == committed {
                             visit = committed;
@@ -539,7 +601,9 @@ impl NavTimeline {
                         approaching = None;
                     }
                 }
-                if Some(visit) != current && last.as_ref() == Some(&here) {
+                if Some(visit) != current
+                    && last.as_ref().is_some_and(|last| last.same_place(&here))
+                {
                     continue;
                 }
                 last = Some(here.clone());

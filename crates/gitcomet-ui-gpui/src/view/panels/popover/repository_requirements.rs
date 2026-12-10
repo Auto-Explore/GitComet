@@ -41,7 +41,8 @@ impl PopoverKind {
                 BranchExistsPromptOperation::RenameBranch { .. } => None,
             },
             Self::Repo { repo_id, kind } => match kind {
-                RepoPopoverKind::Submodule(
+                RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::Webapp))
+                | RepoPopoverKind::Submodule(
                     SubmodulePopoverKind::AddPrompt
                     | SubmodulePopoverKind::ChangePointerPrompt { .. }
                     | SubmodulePopoverKind::TrustConfirm
@@ -49,9 +50,6 @@ impl PopoverKind {
                     | SubmodulePopoverKind::RemovePicker
                     | SubmodulePopoverKind::RemoveConfirm { .. },
                 ) => Some(*repo_id),
-                RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::Webapp)) => {
-                    Some(*repo_id)
-                }
                 RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::ForceDrop {
                     paths,
                 })) => (!paths.is_empty()).then_some(*repo_id),
@@ -179,13 +177,7 @@ impl PopoverHost {
         else {
             return;
         };
-        if self
-            .state
-            .repos
-            .iter()
-            .find(|repo| repo.id == repo_id)
-            .is_some_and(RepoState::is_bare)
-        {
+        if self.repository_is_bare(repo_id) {
             self.close_popover(cx);
             self.explain_working_tree_required(cx);
         }
@@ -403,24 +395,23 @@ impl PopoverHost {
             // `pull_unavailable_reason` covers bare repositories and annex takeover.
             | ContextMenuAction::Pull { .. } => None,
         }?;
+        self.repository_is_bare(repo_id)
+            .then_some(WORKING_TREE_REQUIRED_MESSAGE)
+    }
+
+    fn repository_is_bare(&self, repo_id: RepoId) -> bool {
         self.state
             .repos
             .iter()
             .find(|repo| repo.id == repo_id)
             .is_some_and(RepoState::is_bare)
-            .then_some(WORKING_TREE_REQUIRED_MESSAGE)
     }
 
     pub(super) fn gate_bare_menu(&self, mut model: ContextMenuModel) -> ContextMenuModel {
         for (ix, item) in model.items.iter_mut().enumerate() {
             if let ContextMenuItem::Entry { label, action, .. } = item
                 && let ContextMenuAction::RunLargeFileCommand { repo_id, command } = action.as_ref()
-                && self
-                    .state
-                    .repos
-                    .iter()
-                    .find(|repo| repo.id == *repo_id)
-                    .is_some_and(RepoState::is_bare)
+                && self.repository_is_bare(*repo_id)
                 && matches!(command,
                     gitcomet_core::large_files::LargeFileCommand::AnnexGet { paths, .. }
                     | gitcomet_core::large_files::LargeFileCommand::AnnexDrop { paths, .. }

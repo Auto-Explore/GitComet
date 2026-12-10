@@ -538,7 +538,9 @@ pub(super) fn prune_multi_selection(
     repo: &RepoState,
     listed: impl Fn(&CommitId) -> bool,
 ) -> Option<PrunedSelection> {
-    if repo.history_state.multi_selection.commits.is_empty() {
+    if repo.history_state.multi_selection.commits.is_empty()
+        || repo.navigation.restored_selection_rev == Some(repo.history_state.selected_commit_rev)
+    {
         return None;
     }
     let reveal = repo.history_state.reveal_target.as_ref();
@@ -1123,13 +1125,26 @@ pub(super) fn retire_orphaned_worktree_diffs(state: &mut AppState) {
     }
 }
 
-pub(super) fn clear_commit_selection(state: &mut AppState, repo_id: RepoId) -> Vec<Effect> {
+pub(super) fn clear_commit_selection(
+    state: &mut AppState,
+    repo_id: RepoId,
+    working_tree_row: bool,
+) -> Vec<Effect> {
     let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) else {
         return Vec::new();
     };
 
     repo_state.set_selected_commit(None);
     repo_state.set_commit_details(Loadable::NotLoaded);
+    if working_tree_row && repo_state.diff_state.diff_target.is_some() {
+        let follows_preview = state.file_browser_settings.follow_selected_commit
+            && state.sidebar_mode == SidebarMode::Files
+            && repo_state.file_browser.active
+            && repo_state.diff_state.content_preview;
+        if !follows_preview {
+            repo_state.close_diff();
+        }
+    }
     Vec::new()
 }
 

@@ -3,7 +3,7 @@
     reason = "checks whether a submodule is checked out while its menu is built"
 )]
 use super::*;
-use gitcomet_core::domain::SubmoduleStatus;
+use gitcomet_core::domain::{Submodule, SubmoduleStatus};
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) struct SubmoduleMenuState {
@@ -23,15 +23,20 @@ pub(super) fn menu_state(
     repo_id: RepoId,
     path: &std::path::Path,
 ) -> SubmoduleMenuState {
+    state_and_listing(this, repo_id, path).0
+}
+
+fn state_and_listing<'a>(
+    this: &'a PopoverHost,
+    repo_id: RepoId,
+    path: &std::path::Path,
+) -> (SubmoduleMenuState, Option<&'a Submodule>) {
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
     let open_path = repo.map(|repo| repo.spec.workdir.join(path));
-    let status = repo.and_then(|repo| match &repo.submodules {
-        Loadable::Ready(submodules) => submodules
-            .iter()
-            .find(|submodule| submodule.path == path)
-            .map(|submodule| submodule.status),
-        _ => None,
-    });
+    let listed = repo
+        .and_then(|repo| repo.submodules.ready())
+        .and_then(|submodules| submodules.iter().find(|submodule| submodule.path == path));
+    let status = listed.map(|submodule| submodule.status);
 
     let fallback_initialized = fallback_submodule_initialized(open_path.as_deref());
     let initialized = match status {
@@ -49,13 +54,14 @@ pub(super) fn menu_state(
             Some(SubmoduleStatus::MergeConflict | SubmoduleStatus::MissingMapping)
         );
 
-    SubmoduleMenuState {
+    let state = SubmoduleMenuState {
         open_path,
         status,
         can_open,
         can_change_pointer,
         show_load,
-    }
+    };
+    (state, listed)
 }
 
 pub(super) fn status_label(status: Option<SubmoduleStatus>) -> Option<&'static str> {
@@ -90,14 +96,7 @@ pub(super) fn model(
     repo_id: RepoId,
     path: &std::path::Path,
 ) -> ContextMenuModel {
-    let state = menu_state(this, repo_id, path);
-    let listed = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(|repo| repo.submodules.ready())
-        .and_then(|submodules| submodules.iter().find(|submodule| submodule.path == path));
+    let (state, listed) = state_and_listing(this, repo_id, path);
     let mut tooltips = FxHashMap::default();
     let mut items = vec![ContextMenuItem::Header("Submodule".into())];
     items.push(ContextMenuItem::Label(

@@ -389,6 +389,33 @@ impl StateObservers {
 }
 
 impl HostWindow {
+    fn report_places(
+        &self,
+        repository: &RepositoryHandle,
+        view: &gitcomet_extension_api::ContributionId,
+        change: super::nav_timeline_host::PlaceChange,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.live()?;
+        if !registry(cx).is_some_and(|registry| {
+            registry
+                .repository_views()
+                .iter()
+                .any(|(id, descriptor)| id == view && descriptor.places.is_some())
+        }) {
+            return Err(HostError::Unsupported);
+        }
+        let root = self.view.clone();
+        let repository = repository.clone();
+        let view = view.clone();
+        cx.defer(move |cx| {
+            let _ = root.update(cx, |root, cx| {
+                root.apply_place_change(&repository, view, change, cx);
+            });
+        });
+        Ok(())
+    }
+
     /// Opens a hosted menu once this update ends; `on_closed`, if any, goes
     /// with it and runs once it is gone.
     fn open_menu_watched(
@@ -578,6 +605,16 @@ impl WindowHostImpl for HostWindow {
         cx: &mut App,
     ) -> Result<(), HostError> {
         self.live()?;
+        match &target {
+            gitcomet_extension_api::ViewTarget::History if place.is_none() => {}
+            gitcomet_extension_api::ViewTarget::Extension(id)
+                if registry(cx).is_some_and(|registry| {
+                    registry.repository_views().iter().any(|(candidate, view)| {
+                        candidate == id && (place.is_none() || view.places.is_some())
+                    })
+                }) => {}
+            _ => return Err(HostError::Unsupported),
+        }
         let view = self.view.clone();
         let handle = self.window_handle;
         let repository = repository.clone();
@@ -611,16 +648,41 @@ impl WindowHostImpl for HostWindow {
         place: gitcomet_extension_api::Place,
         cx: &mut App,
     ) -> Result<(), HostError> {
-        self.live()?;
-        let root = self.view.clone();
-        let repository = repository.clone();
-        let view = view.clone();
-        cx.defer(move |cx| {
-            let _ = root.update(cx, |root, cx| {
-                root.record_place(&repository, &view, place, cx)
-            });
-        });
-        Ok(())
+        self.report_places(
+            repository,
+            view,
+            super::nav_timeline_host::PlaceChange::Visit(place),
+            cx,
+        )
+    }
+
+    fn update_place(
+        &self,
+        repository: &RepositoryHandle,
+        view: &gitcomet_extension_api::ContributionId,
+        place: gitcomet_extension_api::Place,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.report_places(
+            repository,
+            view,
+            super::nav_timeline_host::PlaceChange::Update(place),
+            cx,
+        )
+    }
+
+    fn places_changed(
+        &self,
+        repository: &RepositoryHandle,
+        view: &gitcomet_extension_api::ContributionId,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.report_places(
+            repository,
+            view,
+            super::nav_timeline_host::PlaceChange::Availability,
+            cx,
+        )
     }
 
     fn show_panel_tab(
@@ -1187,29 +1249,7 @@ impl WindowHostImpl for HostWindow {
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, cx| {
                 let _ = view.update(cx, |root, cx| {
-                    if root.repository_state(&repository).is_none() {
-                        return;
-                    }
-                    // From another view of the active repository this is
-                    // one move: History, then the commit in it.
-                    let leaves_view = root.active_repo().is_some_and(|active| {
-                        active.id == repository.repo_id()
-                            && root.active_view_target(active)
-                                != gitcomet_extension_api::ViewTarget::History
-                    });
-                    let jump = leaves_view
-                        .then(|| root.begin_history_jump(repository.repo_id()))
-                        .flatten();
-                    root.select_repository_view(&repository, None, window, cx);
-                    root.main_pane.update(cx, |pane, cx| {
-                        pane.reveal_history_commit(
-                            repository.repo_id(),
-                            commit,
-                            Some(gitcomet_core::domain::LogScope::AllBranches),
-                            cx,
-                        );
-                    });
-                    root.finish_history_jump(jump);
+                    root.reveal_repository_commit(&repository, commit, window, cx);
                 });
             });
         });

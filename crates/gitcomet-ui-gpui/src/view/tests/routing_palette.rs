@@ -452,10 +452,7 @@ fn command_palette_reopens_after_tab_switch_and_close_cycles(cx: &mut gpui::Test
 
     install_app_shortcuts_for_test(cx, Arc::clone(&backend));
     install_repo_tab_test_state(&store, &view, cx, RepoId(1));
-    store.dispatch(Msg::SetActiveRepo {
-        repo_id: RepoId(2),
-        at: None,
-    });
+    store.dispatch(Msg::SetActiveRepo { repo_id: RepoId(2) });
     sync_view_snapshot(cx, &view);
 
     cx.simulate_keystrokes("secondary-p");

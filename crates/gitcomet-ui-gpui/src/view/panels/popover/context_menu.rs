@@ -637,6 +637,17 @@ impl PopoverHost {
             .collect()
     }
 
+    fn remote_image_to_offer<'a>(
+        &self,
+        url: Option<&'a str>,
+        cx: &gpui::Context<Self>,
+    ) -> Option<&'a str> {
+        url.filter(|_| {
+            self.diff_renderer.read(cx).remote_markdown_images.policy
+                == RemoteMarkdownImagePolicy::AskBeforeLoading
+        })
+    }
+
     pub(in super::super) fn context_menu_model(
         &self,
         kind: &PopoverKind,
@@ -710,32 +721,23 @@ impl PopoverHost {
             PopoverKind::WebLinkMenu {
                 url,
                 load_remote_image_url,
-            } => {
-                let load_remote_image_url = load_remote_image_url.as_deref().filter(|_| {
-                    self.diff_renderer.read(cx).remote_markdown_images.policy
-                        == RemoteMarkdownImagePolicy::AskBeforeLoading
-                });
-                Some(web_link::model(url, load_remote_image_url))
-            }
+            } => Some(web_link::model(
+                url,
+                self.remote_image_to_offer(load_remote_image_url.as_deref(), cx),
+            )),
             PopoverKind::LocalFileLinkMenu {
                 repo_id,
                 source,
                 path,
                 missing,
                 load_remote_image_url,
-            } => {
-                let load_remote_image_url = load_remote_image_url.as_deref().filter(|_| {
-                    self.diff_renderer.read(cx).remote_markdown_images.policy
-                        == RemoteMarkdownImagePolicy::AskBeforeLoading
-                });
-                Some(local_file_link::model(
-                    *repo_id,
-                    source,
-                    path,
-                    *missing,
-                    load_remote_image_url,
-                ))
-            }
+            } => Some(local_file_link::model(
+                *repo_id,
+                source,
+                path,
+                *missing,
+                self.remote_image_to_offer(load_remote_image_url.as_deref(), cx),
+            )),
             PopoverKind::CommitShaLinkMenu {
                 repo_id,
                 commit_id,

@@ -280,7 +280,6 @@ fn failed_dropped_repo_restores_the_repo_active_before_the_drop() {
         &mut state,
         Msg::SetActiveRepo {
             repo_id: original_active,
-            at: None,
         },
     );
 
@@ -695,10 +694,7 @@ fn switching_tabs_keeps_a_pending_drop_validation_running() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: existing,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: existing },
     );
     assert_eq!(state.active_repo, Some(existing));
     assert!(!cancels_loads_of(&effects, dropped));
@@ -709,10 +705,7 @@ fn switching_tabs_keeps_a_pending_drop_validation_running() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: dropped,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: dropped },
     );
     assert!(cancels_loads_of(&effects, existing));
 }
@@ -735,7 +728,6 @@ fn failed_drops_fall_back_past_each_other_to_the_pre_drop_tab() {
         &mut state,
         Msg::SetActiveRepo {
             repo_id: original_active,
-            at: None,
         },
     );
     let dropped = ["/tmp/drop-a", "/tmp/drop-b", "/tmp/drop-c"]

@@ -9,7 +9,7 @@ clock-calls gitcomet-ui-gpui 88 -
 diff-renderer-refs gitcomet-ui-gpui 1663 -
 enum-variants gitcomet-state::Effect 74 -
 enum-variants gitcomet-state::InternalMsg 81 -
-enum-variants gitcomet-state::Msg 235 -
+enum-variants gitcomet-state::Msg 234 -
 fn-lines crates/gitcomet-conflict-resolver/src/projection.rs::from_segments 662 -
 fn-lines crates/gitcomet-conflict-resolver/src/split_row_index.rs::build_page 173 -
 fn-lines crates/gitcomet-conflict-resolver/src/word_highlight.rs::compute_three_way_word_highlights 187 -
@@ -52,7 +52,6 @@ fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 471 -
 fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1589 -
 fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 352 -
 fn-lines crates/gitcomet-state/src/store/reducer/auth.rs::retry_msg_for_repo_command 300 -
-fn-lines crates/gitcomet-state/src/store/reducer/diff_selection.rs::global_nav 165 -
 fn-lines crates/gitcomet-state/src/store/reducer/diff_session.rs::reduce_event 386 -
 fn-lines crates/gitcomet-state/src/store/reducer/external_and_history.rs::repo_externally_changed 172 -
 fn-lines crates/gitcomet-state/src/store/reducer/indexed_history.rs::reduce 248 -

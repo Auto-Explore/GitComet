@@ -1,12 +1,16 @@
 //! App-wide state: settings, prompts, and notifications.
 
-use super::{CloneOpState, CommitRequest, NavRequestId, RepoId, RepoState};
+use super::{
+    CloneOpState, CommitRequest, NAV_HISTORY_CAP, NavRequestId, NavigationResult, NavigationTarget,
+    NavigationVisit, NavigationVisitKind, RepoId, RepoState,
+};
 use crate::msg::RepoCommandKind;
 use gitcomet_core::domain::SignatureFormats;
 use gitcomet_core::process::GitRuntimeState;
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
-    HistoryRefFilter, PullFetchScope, SafePushAfterCommitContext, SubmoduleTrustTarget,
+    CancellationToken, HistoryRefFilter, PullFetchScope, SafePushAfterCommitContext,
+    SubmoduleTrustTarget,
 };
 use gitcomet_core::signing_tools::SigningToolsState;
 use rustc_hash::FxHashMap;
@@ -144,6 +148,10 @@ impl Default for FileBrowserSettings {
 
 // ── App state ───────────────────────────────────────────────────
 
+/// A snapshot can observe its restore being cancelled, while only the request owner can cancel it.
+#[derive(Clone, Debug)]
+pub struct NavigationPublication(pub(crate) CancellationToken);
+
 #[derive(Clone, Debug, Default)]
 pub struct AppState {
     pub filesystem: FilesystemState,
@@ -152,9 +160,20 @@ pub struct AppState {
         std::collections::BTreeMap<PathBuf, (gitcomet_core::filesystem::OperationId, String)>,
     pub repos: Vec<RepoState>,
     pub active_repo: Option<RepoId>,
-    /// The newest [`Msg::AcknowledgeNavigation`](crate::msg::Msg) handled:
-    /// every message the window dispatched before it has been reduced.
+    /// The latest window acknowledgement and its position in the visit journal.
     pub nav_ack: Option<NavRequestId>,
+    pub nav_ack_through: u64,
+    /// Highest window input processed, including receipts aged out of the journal.
+    pub nav_input_ack: Option<super::NavInputId>,
+    /// Highest deliberate public input reduced in this publication, including no-ops.
+    pub nav_dispatch_ack: u64,
+    pub nav_result: Option<NavigationResult>,
+    /// Each snapshot of an applied restore retains its own request's publication guard.
+    pub nav_publication: Option<NavigationPublication>,
+    pub nav_visit_seq: u64,
+    /// The last deliberate visit, excluding passive window input receipts.
+    pub nav_last_store_visit: u64,
+    pub nav_visits: Arc<Vec<NavigationVisit>>,
     /// Unacknowledged open failures, shared by snapshots until they change.
     /// Window routing releases its reservations before acknowledging these.
     pub repo_open_failures: Arc<FxHashMap<PathBuf, u64>>,
@@ -212,6 +231,94 @@ pub struct AppState {
 }
 
 impl AppState {
+    pub fn navigation_publication_cancelled(&self) -> bool {
+        self.nav_publication
+            .as_ref()
+            .is_some_and(|publication| publication.0.is_cancelled())
+    }
+
+    pub(crate) fn navigation_repo(
+        &self,
+        repo_id: RepoId,
+        lifetime: u64,
+        target: NavigationTarget,
+    ) -> Option<&RepoState> {
+        self.repos.iter().find(|repo| {
+            repo.id == repo_id && repo.lifetime() == lifetime && target.available_in(repo)
+        })
+    }
+
+    pub fn nav_visits_after(&self, after: u64) -> &[NavigationVisit] {
+        super::feedback_after(&self.nav_visits, self.nav_visit_seq, after)
+    }
+
+    pub(crate) fn record_nav_visit(&mut self, kind: NavigationVisitKind) {
+        let Some(repo) = self
+            .repos
+            .iter()
+            .find(|repo| Some(repo.id) == self.active_repo)
+        else {
+            return;
+        };
+        self.push_nav_visit(
+            repo.id,
+            repo.lifetime(),
+            repo.navigation.history_entry(),
+            kind,
+        );
+        self.mark_deliberate_visit();
+    }
+
+    pub(crate) fn mark_deliberate_visit(&mut self) {
+        self.nav_last_store_visit = self.nav_visit_seq;
+        self.nav_publication = None;
+    }
+
+    pub(crate) fn record_window_input(
+        &mut self,
+        input: super::NavInputId,
+        repo_id: RepoId,
+        lifetime: u64,
+    ) {
+        self.nav_input_ack = Some(self.nav_input_ack.map_or(input, |last| last.max(input)));
+        let entry = self
+            .repos
+            .iter()
+            .find(|repo| repo.id == repo_id && repo.lifetime() == lifetime)
+            .and_then(|repo| repo.navigation.history_entry());
+        self.push_nav_visit(
+            repo_id,
+            lifetime,
+            entry,
+            NavigationVisitKind::WindowInput(input),
+        );
+    }
+
+    fn push_nav_visit(
+        &mut self,
+        repo_id: RepoId,
+        lifetime: u64,
+        entry: Option<super::NavEntryId>,
+        kind: NavigationVisitKind,
+    ) {
+        self.nav_visit_seq = self
+            .nav_visit_seq
+            .checked_add(1)
+            .expect("navigation visit sequence exhausted");
+        let visit = NavigationVisit {
+            seq: self.nav_visit_seq,
+            repo_id,
+            lifetime,
+            entry,
+            kind,
+        };
+        let visits = Arc::make_mut(&mut self.nav_visits);
+        if visits.len() == NAV_HISTORY_CAP {
+            visits.remove(0);
+        }
+        visits.push(visit);
+    }
+
     /// Deterministic fixture: tests opt into an available runtime without spawning Git.
     #[cfg(any(test, feature = "test-support", feature = "benchmarks"))]
     pub fn test_default() -> Self {
@@ -259,8 +366,22 @@ pub struct FilesystemState {
     pub pending: std::collections::BTreeSet<gitcomet_core::filesystem::OperationId>,
     pub progress: Option<gitcomet_core::filesystem::Progress>,
     pub completed: std::collections::VecDeque<gitcomet_core::filesystem::OperationResult>,
+    /// Local results arrive before the window broadcasts their paths to every store.
+    pub(crate) awaiting_path_broadcast:
+        rustc_hash::FxHashSet<gitcomet_core::filesystem::OperationId>,
+    pub(crate) last_path_broadcast: Option<gitcomet_core::filesystem::OperationId>,
     pub undo_available: bool,
     pub redo_available: bool,
+}
+
+impl FilesystemState {
+    pub(crate) fn path_changes_applied(
+        &self,
+        operation: gitcomet_core::filesystem::OperationId,
+    ) -> bool {
+        self.last_path_broadcast == Some(operation)
+            || self.awaiting_path_broadcast.contains(&operation)
+    }
 }
 
 #[derive(Clone, Debug, Eq, Hash, PartialEq)]

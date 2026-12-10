@@ -694,7 +694,6 @@ impl GitCometView {
         }
         self.retain_open_repository_views();
         self.retain_open_canvas_overlays(cx);
-        self.observe_published_place(&previous, cx);
         if self.repository_views.is_some() || self.canvas_overlays_registered() {
             self.sync_extension_navigation(cx);
         }

@@ -18,6 +18,7 @@ mod bare_conversion;
 mod effects;
 mod executor;
 mod mutation_gate;
+mod navigation_input;
 mod reducer;
 mod reducer_diagnostics;
 mod repo_load_trace;
@@ -165,7 +166,9 @@ fn is_control_msg(msg: &Msg) -> bool {
 
 fn is_control_command(command: &StoreWorkerCommand) -> bool {
     match command {
-        StoreWorkerCommand::Msg(msg) | StoreWorkerCommand::Traced(msg, _) => is_control_msg(msg),
+        StoreWorkerCommand::Msg(msg)
+        | StoreWorkerCommand::Traced(msg, _)
+        | StoreWorkerCommand::Input { msg, .. } => is_control_msg(msg),
         StoreWorkerCommand::Shutdown => true,
         StoreWorkerCommand::SetAutoFetchAllowed(_) => true,
         StoreWorkerCommand::Repository { .. } => true,
@@ -175,7 +178,7 @@ fn is_control_command(command: &StoreWorkerCommand) -> bool {
         #[cfg(any(test, feature = "test-support"))]
         StoreWorkerCommand::DisableRepoMonitorsForTest => true,
         #[cfg(any(test, feature = "test-support"))]
-        StoreWorkerCommand::BarrierForTest(_) => false,
+        StoreWorkerCommand::BarrierForTest(_) | StoreWorkerCommand::PauseForTest { .. } => false,
         #[cfg(test)]
         StoreWorkerCommand::RepoMonitorBarrierForTest { .. } => false,
     }
@@ -268,6 +271,7 @@ static EMPTY_TEST_COMMIT_IDENTITY: std::sync::LazyLock<
 > = std::sync::LazyLock::new(|| Arc::new(RwLock::new(None)));
 
 struct WorkerLoopContext<'a> {
+    dispatch_epoch: Option<u64>,
     commit_identity:
         &'a Arc<RwLock<Option<gitcomet_core::commit_identity::CommitIdentityResolver>>>,
     thread_state: &'a Arc<RwLock<Arc<AppState>>>,
@@ -352,7 +356,7 @@ impl WorkerLoopContext<'_> {
         &mut self,
         repos: &mut RepositoryRuntimes,
         id_alloc: &AtomicU64,
-        reduce_with: impl FnOnce(&mut AppState, &mut RepositoryRuntimes, &AtomicU64) -> I,
+        reduce_with: impl FnOnce(&mut AppState, &mut RepositoryRuntimes, &mut RepoMonitorManager) -> I,
     ) where
         I: IntoIterator<Item = crate::msg::Effect>,
     {
@@ -363,7 +367,10 @@ impl WorkerLoopContext<'_> {
             for (acknowledgement, inputs) in self.deferred_acknowledgements.drain(..) {
                 reduce_prepared(&inputs, repos, id_alloc, mutable, acknowledgement);
             }
-            let effects = reduce_with(mutable, repos, id_alloc);
+            let effects = reduce_with(mutable, repos, self.repo_monitors);
+            if let Some(epoch) = self.dispatch_epoch {
+                mutable.nav_dispatch_ack = epoch;
+            }
             repository_registry::update_repositories(
                 self.thread_msg_tx.store_id().get(),
                 mutable,
@@ -424,6 +431,20 @@ impl WorkerLoopContext<'_> {
         drop(state);
         self.handle_effects(repos, effects);
         self.park_cold_repositories(repos);
+    }
+
+    fn reduce_message(&mut self, repos: &mut RepositoryRuntimes, id_alloc: &AtomicU64, msg: Msg) {
+        let (msg, inputs) =
+            PreparedReduction::for_worker(msg, self.thread_state, repos).into_parts();
+        let active = self.active_repo_id;
+        self.reduce_and_handle(repos, id_alloc, |state, repos, monitors| match msg {
+            Msg::Navigation(message) => {
+                reducer::navigation::reduce(&inputs, state, message, |previous, next| {
+                    monitors.enter_repository(active, previous, next)
+                })
+            }
+            message => reduce_prepared(&inputs, repos, id_alloc, state, message),
+        });
     }
 
     /// Runs once the pass's effects hold their backends: parking then
@@ -689,6 +710,7 @@ pub struct AppStore {
 
 struct StorePublicLifetime {
     msg_tx: StoreWorkerSender,
+    navigation_input: std::sync::Mutex<navigation_input::NavigationInput>,
     #[cfg(any(test, feature = "test-support"))]
     history_find_dispatches: AtomicU64,
 }
@@ -697,6 +719,7 @@ impl StorePublicLifetime {
     fn new(msg_tx: StoreWorkerSender) -> Self {
         Self {
             msg_tx,
+            navigation_input: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             history_find_dispatches: AtomicU64::new(0),
         }
@@ -824,7 +847,12 @@ impl AppStore {
             let mut auto_fetch_inputs = None;
 
             while let Ok(command) = recv_next_worker_command(&command_rx, &mut deferred_commands) {
+                let mut dispatch_epoch = None;
                 let (mut msg, stamp) = match command {
+                    StoreWorkerCommand::Input { msg, epoch, stamp } => {
+                        dispatch_epoch = Some(epoch);
+                        (*msg, stamp)
+                    }
                     StoreWorkerCommand::Msg(msg) => (*msg, None),
                     StoreWorkerCommand::SetAutoFetchAllowed(allowed) => {
                         thread_msg_tx.auto_fetch_allowed.store(allowed, Ordering::Release);
@@ -882,6 +910,12 @@ impl AppStore {
                     #[cfg(any(test, feature = "test-support"))]
                     StoreWorkerCommand::BarrierForTest(reply) => {
                         let _ = reply.send(thread_publication.load(Ordering::Acquire));
+                        continue;
+                    }
+                    #[cfg(any(test, feature = "test-support"))]
+                    StoreWorkerCommand::PauseForTest { parked, release } => {
+                        let _ = parked.send(());
+                        let _ = release.recv();
                         continue;
                     }
                     #[cfg(test)]
@@ -999,6 +1033,7 @@ impl AppStore {
                 }
 
                 let mut worker_ctx = WorkerLoopContext {
+                    dispatch_epoch,
                     commit_identity: &thread_commit_identity,
                     thread_state: &thread_state,
                     active_repo_id: &active_repo_id,
@@ -1023,7 +1058,7 @@ impl AppStore {
                 };
 
                 match msg {
-                    Msg::SetActiveRepo { repo_id, at } => {
+                    Msg::SetActiveRepo { repo_id } => {
                         let (previous, switching) = {
                             let state = worker_ctx
                                 .thread_state
@@ -1032,19 +1067,9 @@ impl AppStore {
                             let known = state.repos.iter().any(|repo| repo.id == repo_id);
                             (state.active_repo, known && state.active_repo != Some(repo_id))
                         };
-                        if switching {
-                            if let Some(previous) = previous {
-                                worker_ctx.repo_monitors.mark_inactive(previous);
-                            }
-                            // Publish before reading the generation: a flush
-                            // racing this switch has either moved it already
-                            // or sees `repo_id` active and delivers.
-                            worker_ctx.active_repo_id.store(repo_id.0, Ordering::SeqCst);
-                        }
-                        let unchanged = switching
-                            && worker_ctx.repo_monitors.unchanged_since_inactive(repo_id);
+                        let unchanged = switching && worker_ctx.repo_monitors.enter_repository(&active_repo_id, previous, repo_id);
                         let (_, inputs) = PreparedReduction::for_repo_switch(
-                            repo_id, at, worker_ctx.thread_state, &repos, unchanged,
+                            repo_id, worker_ctx.thread_state, &repos, unchanged,
                         ).into_parts();
                         worker_ctx.reduce_and_handle(
                             &mut repos,
@@ -1055,7 +1080,6 @@ impl AppStore {
                                     &inputs,
                                     app_state,
                                     repo_id,
-                                    at,
                                     unchanged,
                                     &mut effects,
                                 );
@@ -1153,8 +1177,8 @@ impl AppStore {
                         worker_ctx.reduce_and_handle(
                             &mut repos,
                             &id_alloc,
-                            |app_state, repos, id| {
-                                let mut effects = reduce_prepared(&inputs, repos, id, app_state, message);
+                            |app_state, repos, _| {
+                                let mut effects = reduce_prepared(&inputs, repos, &id_alloc, app_state, message);
                                 effects.push(crate::msg::Effect::Control(crate::msg::ControlEffect::RefreshRepositoryMode { repo_id }));
                                 // A day-long session gets its daily check on
                                 // focus; the reducer throttles it hourly.
@@ -1165,14 +1189,7 @@ impl AppStore {
                             },
                         );
                     }
-                    msg => {
-                        let (msg, inputs) = PreparedReduction::for_worker(msg, worker_ctx.thread_state, &repos).into_parts();
-                        worker_ctx.reduce_and_handle(
-                            &mut repos,
-                            &id_alloc,
-                            |app_state, repos, id| reduce_prepared(&inputs, repos, id, app_state, msg),
-                        );
-                    }
+                    msg => worker_ctx.reduce_message(&mut repos, &id_alloc, msg),
                 }
             }
 
@@ -1242,7 +1259,7 @@ impl AppStore {
                 .history_find_dispatches
                 .fetch_add(1, Ordering::Relaxed);
         }
-        self.msg_tx.dispatch(msg);
+        self.dispatch_navigation_input(msg);
     }
 
     /// Probe the closest repository boundary, including nested repos and .git
@@ -1399,9 +1416,8 @@ pub(crate) fn with_set_active_repo_inline_for_bench<T>(
     let repos = RepositoryRuntimes::default();
     let mut effects = reducer::SetActiveRepoEffects::new();
     let (_, inputs) =
-        PreparedReduction::new(Msg::SetActiveRepo { repo_id, at: None }, state, &repos)
-            .into_parts();
-    fill_set_active_repo_inline(&inputs, state, repo_id, None, false, &mut effects);
+        PreparedReduction::new(Msg::SetActiveRepo { repo_id }, state, &repos).into_parts();
+    fill_set_active_repo_inline(&inputs, state, repo_id, false, &mut effects);
     f(state, &effects)
 }
 

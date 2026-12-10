@@ -68,6 +68,7 @@ fn as_recorded(entry: &Entry) -> Option<Opens> {
         Destination::History(id) => Opens::History {
             repo: entry.repo,
             entry: *id,
+            working_tree_root: id.is_none(),
         },
         Destination::View { id, place } => Opens::View {
             repo: entry.repo,
@@ -227,6 +228,7 @@ fn test_binding_a_new_history_request_makes_its_recorded_root_exact_after_evicti
         Destination::History(_) => Some(Opens::History {
             repo: entry.repo,
             entry: Some(ids[1]),
+            working_tree_root: false,
         }),
         _ => as_recorded(entry),
     };
@@ -237,7 +239,8 @@ fn test_binding_a_new_history_request_makes_its_recorded_root_exact_after_evicti
             initial,
             Opens::History {
                 repo: A,
-                entry: Some(ids[1])
+                entry: Some(ids[1]),
+                working_tree_root: false,
             }
         ))
     );
@@ -324,6 +327,37 @@ fn test_steps_skip_unavailable_entries_and_runs_of_equal_resolved_destinations()
     assert_eq!(
         visits_in(timeline.steps(Back, opens)),
         [history, second, first]
+    );
+}
+
+#[test]
+fn surviving_working_tree_snapshots_share_one_step_but_require_the_exact_entry() {
+    let ids = history_ids(3);
+    let (timeline, [older, first, second, _]) = visited([
+        view(A, "older"),
+        history(A, ids[0]),
+        history(A, ids[1]),
+        view(A, "current"),
+    ]);
+    let resolve = |entry: &Entry, second_survives: bool| match entry.destination {
+        Destination::History(id) => Some(Opens::History {
+            repo: A,
+            entry: if id == Some(ids[1]) && !second_survives {
+                Some(ids[2])
+            } else {
+                id
+            },
+            working_tree_root: true,
+        }),
+        _ => as_recorded(entry),
+    };
+    assert_eq!(
+        visits_in(timeline.steps(Back, |e| resolve(e, true))),
+        [second, older]
+    );
+    assert_eq!(
+        visits_in(timeline.steps(Back, |e| resolve(e, false))),
+        [first, older]
     );
 }
 
@@ -797,6 +831,57 @@ fn test_history_jump_groups_publications_until_its_acknowledgement() {
     timeline.acknowledge(Some(NavRequestId(jump.0 + 1)));
     timeline.record(history(A, ids[3]));
     assert_eq!(steps(&timeline, Back), [grouped, origin]);
+}
+
+#[test]
+fn test_cross_repo_reveal_finishes_in_the_visit_committed_by_activation() {
+    let ids = history_ids(3);
+    let (mut timeline, [origin]) = visited([view(A, "review")]);
+    let activation = timeline.prepare_new(history(B, ids[0]));
+    timeline.accept_history_reveal(activation.request).unwrap();
+    let landing = timeline.current_id().unwrap();
+
+    let group = timeline
+        .continue_accepted_history(activation.request)
+        .unwrap();
+    assert_eq!(timeline.continue_accepted_history(activation.request), None);
+    timeline.rewrite_current(history(B, ids[1]));
+    timeline.record(history(B, ids[2]));
+    timeline.acknowledge(Some(group));
+
+    assert_eq!(timeline.current_id(), Some(landing));
+    assert_eq!(timeline.entry(landing), Some(&history(B, ids[2])));
+    assert_eq!(steps(&timeline, Back), [origin]);
+}
+
+#[test]
+fn test_later_input_at_the_same_visit_cancels_the_deferred_reveal() {
+    let ids = history_ids(2);
+    let (mut timeline, [origin]) = visited([view(A, "review")]);
+    let activation = timeline.prepare_new(history(B, ids[0]));
+    timeline.accept_history_reveal(activation.request).unwrap();
+    let landing = timeline.current_id().unwrap();
+
+    timeline.interrupt();
+    assert_eq!(timeline.current_id(), Some(landing));
+    assert_eq!(timeline.continue_accepted_history(activation.request), None);
+    timeline.record(history(B, ids[1]));
+    assert_eq!(timeline.entry(landing), Some(&history(B, ids[0])));
+    assert_eq!(steps(&timeline, Back), [landing, origin]);
+}
+
+#[test]
+fn test_an_ordinary_open_and_an_acknowledged_reveal_cannot_resume_a_jump() {
+    let ids = history_ids(2);
+    let (mut timeline, _) = visited([view(A, "review")]);
+    let direct = timeline.prepare_new(history(B, ids[0]));
+    timeline.accept(direct.request).unwrap();
+    assert_eq!(timeline.continue_accepted_history(direct.request), None);
+
+    let reveal = timeline.prepare_new(history(A, ids[1]));
+    timeline.accept_history_reveal(reveal.request).unwrap();
+    timeline.acknowledge(Some(reveal.request));
+    assert_eq!(timeline.continue_accepted_history(reveal.request), None);
 }
 
 #[test]

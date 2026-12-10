@@ -76,7 +76,7 @@ fn incoming_tracking_lazy_tabs_reconcile_selection_pull_and_other_window_checkou
         .find(|repo| repo.spec.workdir == clone)
         .unwrap()
         .id;
-    store.dispatch(Msg::SetActiveRepo { repo_id, at: None });
+    store.dispatch(Msg::SetActiveRepo { repo_id });
     store
         .barrier_for_test()
         .recv_timeout(Duration::from_secs(10))

@@ -351,6 +351,50 @@ fn publication_accepts_prepared_ranges_when_a_newer_build_has_finished() {
 }
 
 #[test]
+fn deliberate_indexed_single_selections_publish_separate_navigation_visits() {
+    let (mut state, index) = fixture();
+    let repo_id = RepoId(1);
+    reduce(
+        &mut state,
+        Event::Publish {
+            repo_id,
+            index: index.clone(),
+        },
+    );
+    let projection = HistoryProjection::new(index.clone(), vec![]);
+    let mut repos = crate::store::repository_runtime::RepositoryRuntimes::default();
+    let ids = std::sync::atomic::AtomicU64::new(2);
+    for row in [2, 4, 4] {
+        super::super::reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            crate::msg::Msg::IndexedHistory(Event::Select {
+                repo_id,
+                projection: projection.clone(),
+                commit_id: index.commit_id(row).unwrap(),
+                mode: CommitSelectMode::Single,
+                request_id: Some(row as u64),
+            }),
+        );
+    }
+    let visits = state.nav_visits_after(0);
+    assert_eq!(visits.len(), 2);
+    for (visit, row) in visits.iter().zip([2, 4]) {
+        assert_eq!(visit.kind, crate::model::NavigationVisitKind::History);
+        assert_eq!(
+            state.repos[0]
+                .navigation
+                .main_history
+                .get(visit.entry.unwrap())
+                .unwrap()
+                .selected_commit,
+            index.commit_id(row)
+        );
+    }
+}
+
+#[test]
 fn indexed_regression_selection_uses_displayed_history_during_refresh() {
     let (mut state, index) = fixture();
     reduce(

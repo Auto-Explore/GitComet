@@ -86,6 +86,9 @@ pub(super) fn reload_repo(
     // Explicit background use must survive the budget pass until its read can
     // start. A parked tab first needs a handle; its open completion refreshes it.
     repo_state.last_background_use_at = Some(inputs.now());
+    // A full reload can follow rewritten history, including when a parked backend reopens.
+    repo_state.navigation.main_history.clear();
+    repo_state.navigation.view_history.clear();
     if repo_state.backend_parked {
         if matches!(repo_state.open, Loadable::Error(_)) {
             repo_state.set_open(Loadable::NotLoaded);
@@ -127,11 +130,6 @@ pub(super) fn reload_repo(
     // active comparison; the mark is the same kind of stale reference, and
     // leaving it would keep offering a "Compare with …" that can only fail.
     repo_state.navigation.comparison_mark = None;
-    // A full reload may rewrite history (rebase/amend/branch switch underneath),
-    // so back/forward snapshots can reference commits or file revisions that no
-    // longer resolve. Start the navigation stacks fresh.
-    repo_state.navigation.main_history.clear();
-    repo_state.navigation.view_history.clear();
 
     // Reload deliberately retains the working-tree diff target. Rebuild the
     // target's classification immediately, before later activation or status
@@ -889,7 +887,7 @@ fn finish_repo_action(
         // cancelled above; request() returns true now that the flags were cleared.
         append_ensure_sidebar_data_effects(repo_state, &mut effects);
 
-        let history_reloads = selected_history_reloads_for_activation(repo_state);
+        let history_reloads = selected_history_reloads_for_activation(repo_state, true);
         append_selected_history_reload_effects(repo_id, repo_state, history_reloads, &mut effects);
 
         if let Some(target) = repo_state.diff_state.diff_target.clone() {
@@ -1023,7 +1021,7 @@ pub(super) fn repo_action_finished_in_worktree(
     // Open first so the origin tab is inactive when its action finishes and
     // only refreshes its primary state instead of reloading everything.
     let mut effects = if result.is_ok() {
-        repo_management::open_repo(inputs, id_alloc, state, worktree_path)
+        repo_management::open_worktree_after_command(inputs, id_alloc, state, worktree_path)
     } else {
         Vec::new()
     };

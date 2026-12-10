@@ -123,6 +123,7 @@ impl GitCometView {
                 cx,
             );
             if gated {
+                self.cancel_navigation();
                 self.popover_host
                     .update(cx, |host, cx| host.close_for_gate(window, cx));
                 if self.command_palette_open {

@@ -422,6 +422,20 @@ impl RepoMonitorManager {
         }
     }
 
+    pub(super) fn enter_repository(
+        &mut self,
+        active: &AtomicU64,
+        previous: Option<RepoId>,
+        next: RepoId,
+    ) -> bool {
+        if let Some(previous) = previous {
+            self.mark_inactive(previous);
+        }
+        // A racing flush has either advanced the generation or sees the new active tab.
+        active.store(next.0, Ordering::SeqCst);
+        self.unchanged_since_inactive(next)
+    }
+
     /// Whether `repo_id`'s monitor ran with full coverage and flushed nothing
     /// since [`Self::mark_inactive`]. Consumes the mark.
     pub(super) fn unchanged_since_inactive(&mut self, repo_id: RepoId) -> bool {

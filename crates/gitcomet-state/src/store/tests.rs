@@ -24,9 +24,8 @@ fn fill_set_active_repo_inline(
     unchanged: bool,
     effects: &mut reducer::SetActiveRepoEffects,
 ) {
-    let inputs =
-        reducer::test_inputs::for_message(state, repos, Msg::SetActiveRepo { repo_id, at: None });
-    reducer::fill_set_active_repo_inline(&inputs, state, repo_id, None, unchanged, effects);
+    let inputs = reducer::test_inputs::for_message(state, repos, Msg::SetActiveRepo { repo_id });
+    reducer::fill_set_active_repo_inline(&inputs, state, repo_id, unchanged, effects);
 }
 
 /// The empty workspace snapshot the history-switch tests seed nav histories
@@ -43,6 +42,7 @@ pub(in crate::store) fn snapshot_with_commit(
         selected_commit,
         range_selection: None,
         worktree_selection: None,
+        unstaged_kind: None,
     }
 }
 

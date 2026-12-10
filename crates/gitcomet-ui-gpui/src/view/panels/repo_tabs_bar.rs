@@ -467,8 +467,26 @@ impl RepoTabsBarView {
         repo.feedback.missing_on_disk && !show_spinner
     }
 
-    fn repo_tab_click_message(active_repo: Option<RepoId>, repo_id: RepoId) -> Option<Msg> {
-        (active_repo != Some(repo_id)).then_some(Msg::SetActiveRepo { repo_id, at: None })
+    fn repo_tab_click_message(
+        active_repo: Option<RepoId>,
+        repo_id: RepoId,
+        navigation_pending: bool,
+    ) -> Option<Msg> {
+        (active_repo != Some(repo_id) || navigation_pending)
+            .then_some(Msg::SetActiveRepo { repo_id })
+    }
+
+    fn activate_repo_tab(&self, repo_id: RepoId, cx: &mut gpui::Context<Self>) {
+        let _ = self
+            .root_view
+            .request(RootRequest::ShowRepositoryCanvas, None, cx);
+        let pending = self
+            .root_view
+            .upgrade()
+            .is_some_and(|root| root.read(cx).navigation_input_pending(&self.state));
+        if let Some(msg) = Self::repo_tab_click_message(self.active_repo_id(), repo_id, pending) {
+            self.store.dispatch(msg);
+        }
     }
 
     fn close_repo_tab(&mut self, repo_id: RepoId, cx: &mut gpui::Context<Self>) {
@@ -783,7 +801,7 @@ impl RepoTabsBarView {
         self.external_folder_drag_hovered
     }
 
-    fn active_repo_id(&self) -> Option<RepoId> {
+    pub(in crate::view) fn active_repo_id(&self) -> Option<RepoId> {
         self.state.active_repo
     }
 
@@ -1275,14 +1293,7 @@ impl Render for RepoTabsBarView {
                     false,
                     controls::ControlActivation::Composite,
                     cx.listener(move |this, _e: &ClickEvent, _w, cx| {
-                        let _ = this
-                            .root_view
-                            .request(RootRequest::ShowRepositoryCanvas, None, cx);
-                        if let Some(msg) =
-                            Self::repo_tab_click_message(this.active_repo_id(), repo_id)
-                        {
-                            this.store.dispatch(msg);
-                        }
+                        this.activate_repo_tab(repo_id, cx)
                     }),
                 )
                 .on_aux_click(cx.listener(move |this, e: &ClickEvent, _w, cx| {
@@ -1922,17 +1933,16 @@ mod tests {
 
     #[test]
     fn repo_tab_click_message_is_none_for_active_repo() {
-        assert!(RepoTabsBarView::repo_tab_click_message(Some(RepoId(5)), RepoId(5)).is_none());
+        assert!(
+            RepoTabsBarView::repo_tab_click_message(Some(RepoId(5)), RepoId(5), false).is_none()
+        );
     }
 
     #[test]
     fn repo_tab_click_message_activates_inactive_repo() {
         assert!(matches!(
-            RepoTabsBarView::repo_tab_click_message(Some(RepoId(5)), RepoId(6)),
-            Some(Msg::SetActiveRepo {
-                repo_id: RepoId(6),
-                at: None
-            })
+            RepoTabsBarView::repo_tab_click_message(Some(RepoId(5)), RepoId(6), false),
+            Some(Msg::SetActiveRepo { repo_id: RepoId(6) })
         ));
     }
 }

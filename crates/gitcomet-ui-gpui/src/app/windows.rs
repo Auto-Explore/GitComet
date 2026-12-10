@@ -122,7 +122,7 @@ pub(crate) fn finish_filesystem_editors(
         // re-entrantly while broadcasting a cross-window path change.
         cx.defer(move |cx| {
             let _ = view.update(cx, |view, cx| {
-                view.notify_filesystem_paths_changed(changes, undo, redo, cx)
+                view.notify_filesystem_paths_changed(id, changes, undo, redo, cx)
             });
         });
     }

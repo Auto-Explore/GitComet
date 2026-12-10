@@ -11,8 +11,8 @@ use super::util::{
 };
 use crate::model::{
     AppNotificationKind, AppState, CloneOpState, CloneOpStatus, CloneProgressMeter,
-    CloneProgressStage, DiagnosticKind, GitLogSettings, LoadKind, Loadable, NavEntryId, RepoId,
-    RepoState, SidebarMode,
+    CloneProgressStage, DiagnosticKind, GitLogSettings, LoadKind, Loadable, NavigationTarget,
+    RepoId, RepoState, SidebarMode,
 };
 use crate::msg::Effect;
 use crate::msg::{ControlEffect, PersistenceEffect, ReferenceEffect};
@@ -217,6 +217,9 @@ fn clear_cancelled_repo_loading(repo_state: &mut RepoState) {
         repo_state.set_submodules(Loadable::NotLoaded);
     }
     clear_loading(&mut repo_state.history_state.file_history);
+    if repo_state.history_state.range_files_in_flight {
+        repo_state.release_range_files();
+    }
     clear_loading(&mut repo_state.diff_state.blame);
     if repo_state.history_state.commit_details.is_loading() {
         repo_state.set_commit_details(Loadable::NotLoaded);
@@ -476,6 +479,7 @@ pub(in crate::store::reducer) enum SelectedHistoryReload {
 
 pub(in crate::store::reducer) fn selected_history_reloads_for_activation(
     repo_state: &RepoState,
+    reload_commit: bool,
 ) -> SmallVec<[SelectedHistoryReload; 3]> {
     let mut reloads = SmallVec::new();
 
@@ -492,8 +496,13 @@ pub(in crate::store::reducer) fn selected_history_reloads_for_activation(
         reloads.push(SelectedHistoryReload::Blame { path, source });
     }
 
-    if matches!(repo_state.history_state.commit_details, Loadable::NotLoaded)
+    if reload_commit
+        && !matches!(
+            repo_state.history_state.commit_details,
+            Loadable::Loading | Loadable::Error(_)
+        )
         && let Some(commit_id) = repo_state.history_state.selected_commit.clone()
+        && !matches!(&repo_state.history_state.commit_details, Loadable::Ready(details) if details.id == commit_id)
     {
         reloads.push(SelectedHistoryReload::CommitDetails(commit_id));
     }
@@ -533,6 +542,18 @@ pub(in crate::store::reducer) fn append_selected_history_reload_effects(
             }
         }
     }
+    if matches!(repo_state.history_state.range_files, Loadable::NotLoaded)
+        && let Some(range) = repo_state.history_state.range_selection.clone()
+    {
+        repo_state.set_range_files(Loadable::Loading);
+        effects.push_effect(Effect::LoadRangeFiles {
+            repo_id,
+            from: range.from,
+            to: range.to,
+            options: range.options,
+            load: repo_state.begin_range_files_load(),
+        });
+    }
 }
 
 pub(super) fn open_repo(
@@ -542,6 +563,21 @@ pub(super) fn open_repo(
     path: PathBuf,
 ) -> Vec<Effect> {
     open_repo_with_mode(inputs, id_alloc, state, path, OpenRepoMode::Standard)
+}
+
+pub(super) fn open_worktree_after_command(
+    inputs: &ReducerInputs,
+    id_alloc: &AtomicU64,
+    state: &mut AppState,
+    path: PathBuf,
+) -> Vec<Effect> {
+    let before = state.active_repo;
+    let effects = open_repo(inputs, id_alloc, state, path);
+    if state.active_repo != before {
+        super::reconcile_active_nav_history(state, None, false);
+        state.record_nav_visit(crate::model::NavigationVisitKind::RepositoryActivated);
+    }
+    effects
 }
 
 pub(super) fn open_document_repository(
@@ -606,7 +642,7 @@ fn open_repo_with_mode(
         }
         // Re-opening an already open repository should still refresh primary state, so stale
         // status/diff data gets reconciled immediately.
-        let mut effects = set_active_repo(inputs, state, repo_id, None);
+        let mut effects = set_active_repo(inputs, state, repo_id);
         if mode == OpenRepoMode::Standard || !existing_is_provisional_drop {
             effects.push(persist_recent_repo_effect(Some(repo_id), path));
         }
@@ -1032,10 +1068,9 @@ pub(super) fn set_active_repo(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
-    at: Option<NavEntryId>,
 ) -> Vec<Effect> {
     let mut effects = SetActiveRepoEffects::new();
-    fill_set_active_repo_inline(inputs, state, repo_id, at, false, &mut effects);
+    fill_set_active_repo_inline(inputs, state, repo_id, false, &mut effects);
     effects.into_vec()
 }
 
@@ -1057,11 +1092,30 @@ pub(super) fn fill_set_active_repo_inline(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
-    at: Option<NavEntryId>,
     unchanged: bool,
     effects: &mut SetActiveRepoEffects,
 ) {
-    fill_set_active_repo_inline_impl(inputs, state, repo_id, at, effects, true, unchanged);
+    fill_set_active_repo_inline_impl(inputs, state, repo_id, None, effects, true, unchanged);
+}
+
+pub(super) fn restore_navigation(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_id: RepoId,
+    target: NavigationTarget,
+    unchanged: bool,
+) -> Vec<Effect> {
+    let mut effects = SetActiveRepoEffects::new();
+    fill_set_active_repo_inline_impl(
+        inputs,
+        state,
+        repo_id,
+        Some(target),
+        &mut effects,
+        true,
+        unchanged,
+    );
+    effects.into_vec()
 }
 
 /// Everything a switch would reload is loaded, nothing for the repository is
@@ -1101,25 +1155,86 @@ pub(super) fn repo_switch_reuses_selected_diff(
         })
 }
 
+enum RetainedDiffReload {
+    Conflict(PathBuf),
+    ConflictCurrent,
+    Diff(super::util::SelectedDiffLoadPlan),
+}
+
+impl RetainedDiffReload {
+    fn capture(inputs: &ReducerInputs, repo: &RepoState) -> Option<Self> {
+        let target = repo.diff_state.diff_target.as_ref()?;
+        let conflict = (!repo.diff_state.content_preview)
+            .then(|| selected_conflict_target(repo, target))
+            .flatten();
+        Some(match conflict {
+            Some(SelectedConflictTarget::Current) => Self::ConflictCurrent,
+            Some(SelectedConflictTarget::Path(path)) => Self::Conflict(path.to_path_buf()),
+            None => Self::Diff(selected_diff_load_plan(inputs, repo, target)),
+        })
+    }
+
+    fn append(self, repo: &mut RepoState, effects: &mut SetActiveRepoEffects) {
+        match self {
+            Self::ConflictCurrent => append_start_current_conflict_target_reload(effects, repo),
+            Self::Conflict(path) => append_start_conflict_target_reload(effects, repo, &path),
+            Self::Diff(plan) => {
+                super::util::mark_text_attributes_loading(repo);
+                effects.push(Effect::LoadSelectedDiff {
+                    repo_id: repo.id,
+                    load_patch_diff: plan.load_patch_diff,
+                    load_file_text: plan.load_file_text,
+                    preview_text_side: plan.preview_text_side,
+                    load_submodule_summary: plan.load_submodule_summary,
+                    load_file_image: plan.load_file_image,
+                });
+            }
+        }
+    }
+}
+
+fn restore_on_activation(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_ix: usize,
+    snapshot: crate::model::MainViewSnapshot,
+    changed: bool,
+) -> Vec<Effect> {
+    let repo = &state.repos[repo_ix];
+    let loads_now = !repo.backend_parked && (!changed || matches!(repo.open, Loadable::Ready(())));
+    let effects = super::diff_selection::restore_main_view(inputs, state, repo.id, snapshot);
+    if loads_now {
+        return effects;
+    }
+    // The parked backend's open will load the selection restored here.
+    state.repos[repo_ix].set_commit_details(Loadable::NotLoaded);
+    Vec::new()
+}
+
 fn fill_set_active_repo_inline_impl(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
-    at: Option<NavEntryId>,
+    at: Option<NavigationTarget>,
     effects: &mut SetActiveRepoEffects,
     persist_on_change: bool,
     unchanged: bool,
 ) {
-    enum SelectedDiffReload {
-        Conflict(PathBuf),
-        ConflictCurrent,
-        Diff(super::util::SelectedDiffLoadPlan),
-    }
-
     effects.clear();
 
     let Some(repo_ix) = state.repos.iter().position(|r| r.id == repo_id) else {
         return;
+    };
+    let history = &mut state.repos[repo_ix].navigation.main_history;
+    let restore = match at {
+        Some(NavigationTarget::HistoryEntry(id)) => {
+            let Some(snapshot) = history.seek(id) else {
+                return;
+            };
+            Some(snapshot)
+        }
+        Some(NavigationTarget::HistoryRoot) => Some(history.seek_root()),
+        Some(NavigationTarget::KeepHistory) | None => None,
     };
 
     let now = inputs.now();
@@ -1130,7 +1245,7 @@ fn fill_set_active_repo_inline_impl(
         // The inactive tab may have observed a HEAD move while no monitor was
         // attached to it. Refresh its retained path before capturing the diff
         // reload plan below.
-        if !reuse_selected_diff {
+        if restore.is_none() && !reuse_selected_diff {
             super::refresh_selected_head_gitlink(inputs, state, repo_id);
         }
         // Leaving cancels whatever is in flight, but keeps the values it was
@@ -1159,61 +1274,30 @@ fn fill_set_active_repo_inline_impl(
     let sidebar_mode = state.sidebar_mode;
     let follow_selection = state.file_browser_settings.follow_selected_commit;
 
-    // Entering at an entry restores it in place of the reset to the live tip
-    // below, and before the retained diff's reload is captured: the restore
-    // loads the diff it selects. An entry the history dropped is entered at
-    // the tip.
-    let restore = at.and_then(|entry| state.repos[repo_ix].navigation.main_history.seek(entry));
-    let restore_effects = restore.map(|snapshot| {
-        let repo_state = &mut state.repos[repo_ix];
-        let loads_now =
-            !repo_state.backend_parked && matches!(repo_state.open, Loadable::Ready(()));
-        if changed {
-            // From the selection a tab is entered with, so nothing the tab
-            // was left with, or left loading, counts as already restored.
-            repo_state.set_selected_commit(None);
-            repo_state.set_commit_details(Loadable::NotLoaded);
-        }
-        let effects = super::diff_selection::restore_main_view(inputs, state, repo_id, snapshot);
-        if loads_now {
-            return effects;
-        }
-        // A parked backend reopens below, and its open reloads what the tab
-        // then selects; nothing can load for it before that.
-        state.repos[repo_ix].set_commit_details(Loadable::NotLoaded);
-        Vec::new()
-    });
-    let restored = restore_effects.is_some();
-
+    let restore_effects =
+        restore.map(|snapshot| restore_on_activation(inputs, state, repo_ix, snapshot, changed));
     let repo_state = &mut state.repos[repo_ix];
+    if !changed && at.is_some() && !repo_state.backend_parked {
+        effects.extend(restore_effects.into_iter().flatten());
+        return;
+    }
 
     // Capture the retained diff's reload shape before resetting the history
     // selection below. Commit file metadata distinguishes submodules and
     // added/deleted preview-only files, but the selection reset deliberately
     // clears that metadata from the details pane.
     let selected_diff_reload = if changed
-        && !restored
+        && restore_effects.is_none()
         && !reuse_selected_diff
         && matches!(repo_state.open, Loadable::Ready(()))
     {
-        repo_state.diff_state.diff_target.as_ref().map(|target| {
-            if let Some(conflict_target) = selected_conflict_target(repo_state, target) {
-                match conflict_target {
-                    SelectedConflictTarget::Current => SelectedDiffReload::ConflictCurrent,
-                    SelectedConflictTarget::Path(path) => {
-                        SelectedDiffReload::Conflict(path.to_path_buf())
-                    }
-                }
-            } else {
-                SelectedDiffReload::Diff(selected_diff_load_plan(inputs, repo_state, target))
-            }
-        })
+        RetainedDiffReload::capture(inputs, repo_state)
     } else {
         None
     };
 
     if changed {
-        if !restored {
+        if at.is_none() {
             // A repository tab is a workspace context, not a suspended history
             // selection. Enter it at that workspace's live tip: the history
             // view interprets no explicit commit as the uncommitted row when
@@ -1228,11 +1312,14 @@ fn fill_set_active_repo_inline_impl(
         // source, so the one load it emits already carries the live tree.
         super::effects::sync_file_browser_to_selection(repo_state, follow_selection, sidebar_mode);
 
-        if !restored {
+        if at.is_none() {
             // Entering a tab is a step of its own: the entry the tab was left
             // on stays in its history, where Back finds it again.
             let snapshot = repo_state.main_view_snapshot();
-            repo_state.navigation.record_main_entered(snapshot);
+            repo_state
+                .navigation
+                .main_history
+                .reconcile_view(snapshot, true, false);
         }
     }
 
@@ -1259,7 +1346,7 @@ fn fill_set_active_repo_inline_impl(
         && !repo_switch_can_use_primary_refresh(repo_state, git_log_settings, now);
     repo_state.last_active_at = Some(now);
     let selected_history_reloads = if changed {
-        selected_history_reloads_for_activation(repo_state)
+        selected_history_reloads_for_activation(repo_state, restore_effects.is_none())
     } else {
         Default::default()
     };
@@ -1323,25 +1410,7 @@ fn fill_set_active_repo_inline_impl(
     }
 
     if let Some(selected_diff_reload) = selected_diff_reload {
-        match selected_diff_reload {
-            SelectedDiffReload::ConflictCurrent => {
-                append_start_current_conflict_target_reload(effects, repo_state);
-            }
-            SelectedDiffReload::Conflict(conflict_path) => {
-                append_start_conflict_target_reload(effects, repo_state, &conflict_path);
-            }
-            SelectedDiffReload::Diff(load_plan) => {
-                super::util::mark_text_attributes_loading(repo_state);
-                effects.push(Effect::LoadSelectedDiff {
-                    repo_id,
-                    load_patch_diff: load_plan.load_patch_diff,
-                    load_file_text: load_plan.load_file_text,
-                    preview_text_side: load_plan.preview_text_side,
-                    load_submodule_summary: load_plan.load_submodule_summary,
-                    load_file_image: load_plan.load_file_image,
-                });
-            }
-        }
+        selected_diff_reload.append(repo_state, effects);
     }
     append_selected_history_reload_effects(repo_id, repo_state, selected_history_reloads, effects);
     // The restored entry's own loads; unbounded, so not in the inline
@@ -1602,6 +1671,7 @@ pub(super) fn repo_opened_ok(
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         repo_state.set_spec(spec);
         repo_state.common_dir = common_dir;
+        let first_open = repo_state.repository_mode.is_none();
         repo_state.repository_mode = Some(repository_mode);
         repo_state.head_commit = head_commit;
         if !matches!(
@@ -1673,7 +1743,7 @@ pub(super) fn repo_opened_ok(
             // Reopening resets the whole repo view; saved back/forward snapshots
             // may reference commits or file revisions from before the reopen, so
             // start the navigation stacks fresh.
-            repo_state.navigation.main_history.clear();
+            repo_state.navigation.main_history.reset_on_open(first_open);
             repo_state.navigation.view_history.clear();
         }
     }
@@ -1704,20 +1774,13 @@ pub(super) fn repo_opened_ok(
     if let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) {
         effects.extend(refresh_full_effects(repo_state, git_log_settings));
         if resuming {
-            let reloads = selected_history_reloads_for_activation(repo_state);
+            let reloads = selected_history_reloads_for_activation(repo_state, true);
             append_selected_history_reload_effects(repo_id, repo_state, reloads, &mut effects);
-            if let Some(range) = repo_state.history_state.range_selection.clone() {
-                repo_state.set_range_files(Loadable::Loading);
-                effects.push(Effect::LoadRangeFiles {
-                    repo_id,
-                    from: range.from,
-                    to: range.to,
-                    options: range.options,
-                    load: repo_state.begin_range_files_load(),
-                });
-            }
             if let Some(target) = repo_state.diff_state.diff_target.clone() {
-                match selected_conflict_target(repo_state, &target) {
+                let conflict = (!repo_state.diff_state.content_preview)
+                    .then(|| selected_conflict_target(repo_state, &target))
+                    .flatten();
+                match conflict {
                     Some(SelectedConflictTarget::Current) => {
                         append_start_current_conflict_target_reload(&mut effects, repo_state);
                     }

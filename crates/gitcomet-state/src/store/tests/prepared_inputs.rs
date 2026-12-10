@@ -1,5 +1,12 @@
 use super::*;
+use crate::msg::NavigationMsg;
 use gitcomet_core::domain::{FileStatus, FileStatusKind};
+
+fn receive<T>(receiver: &std::sync::mpsc::Receiver<T>) -> T {
+    receiver
+        .recv_timeout(Duration::from_secs(5))
+        .expect("store worker reply")
+}
 
 struct RecordedGitlinkRepository {
     inner: UnconfiguredRepository,
@@ -198,10 +205,7 @@ fn snapshot_remains_readable_while_selected_gitlink_query_is_blocked() {
     state.active_repo = Some(repo_id);
     store.replace_snapshot_for_test(Arc::new(state));
     store.insert_repo_for_test(repo_id, repository);
-    let publication_before = store
-        .barrier_for_test()
-        .recv_timeout(Duration::from_secs(5))
-        .unwrap();
+    let publication_before = receive(&store.barrier_for_test());
 
     store.dispatch(Msg::SelectDiff {
         repo_id,
@@ -218,15 +222,9 @@ fn snapshot_remains_readable_while_selected_gitlink_query_is_blocked() {
         .as_ref()
         .map(|(state, _)| Arc::strong_count(state));
     release.send(()).unwrap();
-    store
-        .barrier_for_test()
-        .recv_timeout(Duration::from_secs(5))
-        .unwrap();
+    receive(&store.barrier_for_test());
     let after = store.snapshot();
-    store
-        .shutdown_for_test()
-        .recv_timeout(Duration::from_secs(5))
-        .unwrap();
+    receive(&store.shutdown_for_test());
 
     assert_eq!(queried, path);
     let (before, publication) = while_blocked
@@ -254,6 +252,97 @@ fn snapshot_remains_readable_while_selected_gitlink_query_is_blocked() {
             .iter()
             .any(|notice| notice.message == "after selection")
     );
+}
+
+#[test]
+fn cancelling_an_exact_restore_while_its_query_is_blocked_keeps_both_tabs_untouched() {
+    use crate::model::{NavRequestId, NavigationOutcome, NavigationResult, NavigationTarget};
+    let directory = tempfile::tempdir().unwrap();
+    let (store, _events) = AppStore::new_test(Arc::new(FailingBackend));
+    store.disable_repo_monitors_for_test();
+    let (started, entered) = std::sync::mpsc::channel();
+    let (release, gate) = std::sync::mpsc::channel();
+    let repository = Arc::new(RecordedGitlinkRepository {
+        inner: UnconfiguredRepository::new(directory.path()),
+        started,
+        release: Some(Mutex::new(gate)),
+        head_result: Ok(true),
+        summaries: None,
+        status: None,
+    });
+    let id = RepoId(1);
+    let mut repo = RepoState::new_opening(id, repository.spec().clone());
+    repo.set_open(Loadable::Ready(()));
+    let lifetime = repo.lifetime();
+    let mut destination = repo.main_view_snapshot();
+    destination.diff_target = Some(DiffTarget::working_tree(
+        "vendor/submodule".into(),
+        DiffArea::Unstaged,
+    ));
+    repo.navigation.main_history.record(destination);
+    let entry = repo.navigation.history_entry().unwrap();
+    repo.navigation
+        .main_history
+        .record(repo.main_view_snapshot());
+    let cursor = repo.navigation.main_history.current_id();
+    let active = RepoId(2);
+    let mut state = AppState::test_default();
+    state.repos = vec![
+        repo,
+        RepoState::new_opening(
+            active,
+            RepoSpec {
+                workdir: directory.path().join("active"),
+            },
+        ),
+    ];
+    state.active_repo = Some(active);
+    let epoch = state.repos[1].load_epoch;
+    store.replace_snapshot_for_test(Arc::new(state));
+    store.insert_repo_for_test(id, repository);
+    let cancellation = CancellationToken::new();
+    let restore = |request| {
+        Msg::Navigation(NavigationMsg::Restore {
+            request: NavRequestId(request),
+            repo_id: id,
+            lifetime,
+            target: NavigationTarget::HistoryEntry(entry),
+            cancellation: cancellation.clone(),
+        })
+    };
+    store.dispatch(restore(10));
+    let queried = entered
+        .recv_timeout(Duration::from_secs(5))
+        .expect("restore started its HEAD query");
+    assert_eq!(queried, PathBuf::from("vendor/submodule"));
+    cancellation.cancel();
+    release.send(()).unwrap();
+    receive(&store.barrier_for_test());
+    let state = store.snapshot();
+    assert_eq!(state.active_repo, Some(active));
+    assert_eq!(state.repos[1].load_epoch, epoch);
+    assert_eq!(state.repos[0].navigation.main_history.current_id(), cursor);
+    assert_eq!(state.repos[0].diff_state.diff_target, None);
+    assert_eq!(
+        state.nav_result,
+        Some(NavigationResult {
+            request: NavRequestId(10),
+            outcome: NavigationOutcome::Declined,
+            through_visit: 0
+        })
+    );
+    store.dispatch(restore(11));
+    receive(&store.barrier_for_test());
+    assert!(entered.try_recv().is_err());
+    assert_eq!(
+        store.snapshot().nav_result,
+        Some(NavigationResult {
+            request: NavRequestId(11),
+            outcome: NavigationOutcome::Declined,
+            through_visit: 0
+        })
+    );
+    receive(&store.shutdown_for_test());
 }
 
 fn selected_fixture(
@@ -344,14 +433,14 @@ fn unchanged_tab_switch_skips_retained_selection_inputs() {
         let retained = state.repos[0].diff_state.diff.clone();
         let shared = std::sync::RwLock::new(Arc::new(state));
 
-        let prepared = PreparedReduction::for_repo_switch(RepoId(1), None, &shared, &repos, true);
+        let prepared = PreparedReduction::for_repo_switch(RepoId(1), &shared, &repos, true);
         assert_eq!(prepared.selected_input_counts(), (0, 0));
         assert!(queries.try_iter().next().is_none());
         let (_, inputs) = prepared.into_parts();
         let mut state = shared.into_inner().unwrap();
         let state = Arc::make_mut(&mut state);
         let mut effects = reducer::SetActiveRepoEffects::new();
-        reducer::fill_set_active_repo_inline(&inputs, state, RepoId(1), None, true, &mut effects);
+        reducer::fill_set_active_repo_inline(&inputs, state, RepoId(1), true, &mut effects);
 
         assert_eq!(state.active_repo, Some(RepoId(1)));
         assert_eq!(
@@ -427,7 +516,7 @@ fn changed_or_incomplete_tab_switch_prepares_retained_selection_inputs() {
                 usize::from(kind == FileStatusKind::Deleted || case == "missing status");
             let shared = std::sync::RwLock::new(Arc::new(state));
             let prepared =
-                PreparedReduction::for_repo_switch(RepoId(1), None, &shared, &repos, unchanged);
+                PreparedReduction::for_repo_switch(RepoId(1), &shared, &repos, unchanged);
             assert_eq!(
                 prepared.selected_input_counts(),
                 (
@@ -449,7 +538,6 @@ fn changed_or_incomplete_tab_switch_prepares_retained_selection_inputs() {
                 &inputs,
                 state,
                 RepoId(1),
-                None,
                 unchanged,
                 &mut effects,
             );
@@ -596,10 +684,7 @@ fn activation_head_lookup_distinguishes_unavailable_absent_and_first_matching_st
             &mut repos,
             &AtomicU64::new(2),
             &mut state,
-            Msg::SetActiveRepo {
-                repo_id: RepoId(1),
-                at: None,
-            },
+            Msg::SetActiveRepo { repo_id: RepoId(1) },
         );
         assert_eq!(
             queries.try_iter().collect::<Vec<_>>(),
@@ -638,10 +723,7 @@ fn activation_applies_head_answer_before_planning_a_retained_deletion() {
             &mut repos,
             &AtomicU64::new(2),
             &mut state,
-            Msg::SetActiveRepo {
-                repo_id: RepoId(1),
-                at: None,
-            },
+            Msg::SetActiveRepo { repo_id: RepoId(1) },
         );
         assert_eq!(queries.try_iter().collect::<Vec<_>>(), vec![path.clone()]);
         assert_eq!(

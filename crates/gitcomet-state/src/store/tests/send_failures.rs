@@ -627,6 +627,7 @@ fn concurrent_last_app_store_drops_shutdown_worker_once() {
     {
         super::worker_channel::StoreWorkerCommand::Shutdown => {}
         super::worker_channel::StoreWorkerCommand::BarrierForTest(_)
+        | super::worker_channel::StoreWorkerCommand::PauseForTest { .. }
         | super::worker_channel::StoreWorkerCommand::RepoMonitorBarrierForTest { .. } => {
             panic!("expected shutdown command, got worker barrier")
         }
@@ -637,6 +638,7 @@ fn concurrent_last_app_store_drops_shutdown_worker_once() {
             panic!("expected shutdown command, got checked repository activation")
         }
         super::worker_channel::StoreWorkerCommand::Msg(_)
+        | super::worker_channel::StoreWorkerCommand::Input { .. }
         | super::worker_channel::StoreWorkerCommand::SetAutoFetchAllowed(_)
         | super::worker_channel::StoreWorkerCommand::Traced(..) => {
             panic!("expected shutdown command, got message command")
@@ -832,10 +834,7 @@ fn switching_away_from_saturated_open_repos_does_not_block_next_open() {
         cancellations.push(cancellation);
     }
 
-    store.dispatch(Msg::SetActiveRepo {
-        repo_id: RepoId(1),
-        at: None,
-    });
+    store.dispatch(Msg::SetActiveRepo { repo_id: RepoId(1) });
     // Published state precedes effect dispatch. The barrier also waits for the
     // cancellation effects, while the mock still occupies every repo-load worker.
     store
@@ -916,10 +915,7 @@ fn switching_and_closing_tabs_do_not_wait_for_blocked_tag_loading() {
                 .any(|repo| repo.spec.workdir == expected_repo_b)
     });
 
-    store.dispatch(Msg::SetActiveRepo {
-        repo_id: RepoId(2),
-        at: None,
-    });
+    store.dispatch(Msg::SetActiveRepo { repo_id: RepoId(2) });
     wait_for_store_snapshot(&store, &event_rx, "repo B to become active", |state| {
         state.active_repo == Some(RepoId(2))
     });

@@ -503,6 +503,7 @@ fn global_nav_reloads_commit_details_when_a_stale_load_is_in_flight() {
         selected_commit: Some(commit_y.clone()),
         range_selection: None,
         worktree_selection: None,
+        unstaged_kind: None,
     };
     state.repos[0]
         .navigation
@@ -573,6 +574,7 @@ fn viewer_history_replays_a_renamed_file_with_its_source() {
         selected_commit: Some(commit.clone()),
         range_selection: None,
         worktree_selection: None,
+        unstaged_kind: None,
     };
     // The file was previewed, then the log shown.
     state.repos[0]
@@ -663,6 +665,7 @@ fn global_nav_enters_and_leaves_a_range_comparison() {
             selected_commit: None,
             range_selection: None,
             worktree_selection: None,
+            unstaged_kind: None,
         });
     state.repos[0]
         .navigation
@@ -674,6 +677,7 @@ fn global_nav_enters_and_leaves_a_range_comparison() {
             selected_commit: None,
             range_selection: Some(range.clone()),
             worktree_selection: None,
+            unstaged_kind: None,
         });
     // Live view matches the nav tail so the reduce-wrapper's reconcile no-ops.
     state.repos[0].set_range_selection(Some(range.clone()));
@@ -742,6 +746,7 @@ fn global_nav_reuses_a_comparison_whose_base_loaded_after_the_snapshot() {
         selected_commit: None,
         range_selection: Some(range.clone()),
         worktree_selection: None,
+        unstaged_kind: None,
     };
     repo.navigation.main_history.record(snapshot("a.rs"));
     repo.navigation.main_history.record(snapshot("b.rs"));

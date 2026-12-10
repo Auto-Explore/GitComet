@@ -101,13 +101,13 @@ view_scoped_contribution!(PanelTabDescriptor, |tab| tab.icon.clone());
 /// repository shows (absent: the built-in content).
 pub(in crate::view) struct ViewRouter<D> {
     views: Rc<[(ContributionId, D)]>,
-    selected: FxHashMap<std::path::PathBuf, usize>,
+    selected: FxHashMap<RepoKey, usize>,
     built: FxHashMap<(RepoKey, usize), gpui::AnyView>,
     /// Repository views' action-bar contexts, built with their views.
     action_bars: FxHashMap<(RepoKey, usize), gpui::AnyView>,
     /// What each repository showed before a view's own tab opened with it,
     /// to come back to when the view is left.
-    returns: FxHashMap<std::path::PathBuf, Option<usize>>,
+    returns: FxHashMap<RepoKey, Option<usize>>,
 }
 
 pub(in crate::view) type RepositoryViewRouter = ViewRouter<RepositoryViewDescriptor>;
@@ -152,7 +152,7 @@ impl<D: RoutedContribution + Clone> ViewRouter<D> {
     /// selection changes. A tab that opens with the view is selected, keeping
     /// what to return to; a tab no longer listed gives way to that.
     fn follow(&mut self, repo: &RepoState, active: &ViewTarget) -> Option<Option<usize>> {
-        let path = &repo.spec.workdir;
+        let key = repo_key(repo);
         let current = self.selected(repo);
         let opener = self
             .views
@@ -165,11 +165,11 @@ impl<D: RoutedContribution + Clone> ViewRouter<D> {
             // Leaving one view's tab for another's keeps the first return.
             let back = match current {
                 Some(current) if !self.listed(current, active) => {
-                    self.returns.get(path).copied().flatten()
+                    self.returns.get(&key).copied().flatten()
                 }
                 current => current,
             };
-            self.returns.insert(path.clone(), back);
+            self.returns.insert(key, back);
             return Some(Some(open));
         }
         let current = current?;
@@ -178,7 +178,7 @@ impl<D: RoutedContribution + Clone> ViewRouter<D> {
         }
         let back = self
             .returns
-            .remove(path)
+            .remove(&key)
             .flatten()
             .filter(|back| self.listed(*back, active));
         Some(back)
@@ -190,7 +190,7 @@ impl<D: RoutedContribution + Clone> ViewRouter<D> {
 
     /// The selected view for `repo`: `None` is the built-in content.
     pub(in crate::view) fn selected(&self, repo: &RepoState) -> Option<usize> {
-        self.selected.get(&repo.spec.workdir).copied()
+        self.selected.get(&repo_key(repo)).copied()
     }
 
     /// The id the selected view for `repo` is registered under.
@@ -200,9 +200,7 @@ impl<D: RoutedContribution + Clone> ViewRouter<D> {
 
     /// The view to show instead of the built-in content, if one is selected.
     pub(in crate::view) fn active_view(&self, repo: &RepoState) -> Option<gpui::AnyView> {
-        let key = repo_key(repo);
-        let index = *self.selected.get(&repo.spec.workdir)?;
-        self.built.get(&(key, index)).cloned()
+        self.built(repo, self.selected(repo)?)
     }
 
     pub(in crate::view) fn built(&self, repo: &RepoState, index: usize) -> Option<gpui::AnyView> {
@@ -211,13 +209,13 @@ impl<D: RoutedContribution + Clone> ViewRouter<D> {
 
     /// The selected view's action-bar context, if it has one.
     fn active_action_bar(&self, repo: &RepoState) -> Option<gpui::AnyView> {
-        let index = *self.selected.get(&repo.spec.workdir)?;
+        let index = self.selected(repo)?;
         self.action_bars.get(&(repo_key(repo), index)).cloned()
     }
 
     /// Forgets views and selections of repositories no longer open.
     pub(in crate::view) fn retain_open(&mut self, state: &AppState) {
-        if self.selected.is_empty() && self.built.is_empty() && self.action_bars.is_empty() {
+        if self.selected.is_empty() && self.built.is_empty() && self.returns.is_empty() {
             return;
         }
         let open = |key: &RepoKey| {
@@ -226,10 +224,8 @@ impl<D: RoutedContribution + Clone> ViewRouter<D> {
                 .iter()
                 .any(|repo| repo.id == key.0 && repo.lifetime() == key.1)
         };
-        self.selected
-            .retain(|path, _| state.repos.iter().any(|repo| &repo.spec.workdir == path));
-        self.returns
-            .retain(|path, _| state.repos.iter().any(|repo| &repo.spec.workdir == path));
+        self.selected.retain(|key, _| open(key));
+        self.returns.retain(|key, _| open(key));
         self.built.retain(|(key, _), _| open(key));
         self.action_bars.retain(|(key, _), _| open(key));
     }
@@ -307,6 +303,36 @@ impl GitCometView {
             .clone()
     }
 
+    pub(in crate::view) fn ensure_repository_view(
+        &mut self,
+        repo: &RepoState,
+        index: usize,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let Some(router) = self.repository_views.as_ref() else {
+            return false;
+        };
+        if router.built(repo, index).is_some() {
+            return true;
+        }
+        let Some((_, descriptor)) = router.views.get(index) else {
+            return false;
+        };
+        let bar = descriptor.action_bar.clone();
+        let Some(view) = self.build_routed(descriptor.builder(), repo, window, cx) else {
+            return false;
+        };
+        let bar = bar.and_then(|build| self.build_routed(build, repo, window, cx));
+        let router = self.repository_views.as_mut().expect("registered view");
+        let key = (repo_key(repo), index);
+        router.built.insert(key, view);
+        if let Some(bar) = bar {
+            router.action_bars.insert(key, bar);
+        }
+        true
+    }
+
     pub(in crate::view) fn repository_view_title(&self, index: usize) -> Option<SharedString> {
         self.repository_views
             .as_ref()?
@@ -346,7 +372,6 @@ impl GitCometView {
             bar.set_canvas_covered(covered, cx);
         });
         crate::app::set_diff_fallback_enabled(self.window_handle.window_id(), enabled, cx);
-        self.sync_timeline_navigation(cx);
     }
 
     /// The action bar's view tabs for the active repository: `None` when no
@@ -621,10 +646,28 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        let previous = if matches!(area, RoutedArea::Main) {
+            self.consume_visits_before_input();
+            self.shown_place()
+        } else {
+            None
+        };
         let Some(repo) = self.active_repo().cloned() else {
             return;
         };
+        if matches!(area, RoutedArea::Main) {
+            if let Some(index) = index
+                && !self.ensure_repository_view(&repo, index, window, cx)
+            {
+                return;
+            }
+            self.show_repository_canvas(cx);
+        }
         self.select_routed_for_repo(repo, area, index, window, cx);
+        if matches!(area, RoutedArea::Main) {
+            self.record_shown_place(previous);
+            self.sync_timeline_navigation(cx);
+        }
     }
 
     pub(in crate::view) fn repository_view_index(&self, id: &ContributionId) -> Option<usize> {
@@ -663,13 +706,15 @@ impl GitCometView {
         else {
             return;
         };
+        if self.defer_review_local_changes(repo_key(&repo)) {
+            return;
+        }
         let jump = self.begin_history_jump(repo_id);
         self.show_repository_canvas(cx);
         self.select_routed_for_repo(repo.clone(), RoutedArea::Main, None, window, cx);
         self.select_routed_for_repo(repo, RoutedArea::Details, None, window, cx);
         self.set_details_collapsed(false, cx);
-        self.store
-            .dispatch(Msg::SetActiveRepo { repo_id, at: None });
+        self.store.dispatch(Msg::SetActiveRepo { repo_id });
         self.store.dispatch(Msg::ClearCommitSelection {
             request_id: None,
             repo_id,
@@ -699,21 +744,12 @@ impl GitCometView {
         if matches!(area, RoutedArea::Main) {
             self.hide_canvas_overlay_for(key, cx);
         }
-        let (count, current, build, bar_build) = match area {
+        let (count, current, build) = match area {
             RoutedArea::Main => {
                 let Some(router) = self.repository_views.as_ref() else {
                     return;
                 };
-                let unbuilt = index
-                    .filter(|index| router.built(&repo, *index).is_none())
-                    .and_then(|index| router.views.get(index))
-                    .map(|(_, view)| view);
-                (
-                    router.len(),
-                    router.selected(&repo),
-                    unbuilt.map(|view| view.builder()),
-                    unbuilt.and_then(|view| view.action_bar.clone()),
-                )
+                (router.len(), router.selected(&repo), None)
             }
             RoutedArea::Details => {
                 let Some(router) = self.details_tabs.as_ref() else {
@@ -723,7 +759,7 @@ impl GitCometView {
                     .filter(|index| router.built(&repo, *index).is_none())
                     .and_then(|index| router.views.get(index))
                     .map(|(_, view)| view.builder());
-                (router.len(), router.selected(&repo), build, None)
+                (router.len(), router.selected(&repo), build)
             }
             RoutedArea::Sidebar => {
                 let Some(router) = self.sidebar_tabs.as_ref() else {
@@ -733,35 +769,32 @@ impl GitCometView {
                     .filter(|index| router.built(&repo, *index).is_none())
                     .and_then(|index| router.views.get(index))
                     .map(|(_, view)| view.builder());
-                (router.len(), router.selected(&repo), build, None)
+                (router.len(), router.selected(&repo), build)
             }
         };
-        let index = index.filter(|index| *index < count);
-        if current == index {
+        if current == index || index.is_some_and(|index| index >= count) {
+            return;
+        }
+        if matches!(area, RoutedArea::Main)
+            && let Some(index) = index
+            && !self.ensure_repository_view(&repo, index, window, cx)
+        {
             return;
         }
         // Built before the router is borrowed again: the builder may reach
         // the router through the host.
         let built = build.and_then(|build| self.build_routed(build, &repo, window, cx));
-        let bar = built
-            .as_ref()
-            .and(bar_build)
-            .and_then(|build| self.build_routed(build, &repo, window, cx));
-        let (selected, views, action_bars) = match area {
+        let (selected, views) = match area {
             RoutedArea::Main => match self.repository_views.as_mut() {
-                Some(router) => (
-                    &mut router.selected,
-                    &mut router.built,
-                    Some(&mut router.action_bars),
-                ),
+                Some(router) => (&mut router.selected, &mut router.built),
                 None => return,
             },
             RoutedArea::Details => match self.details_tabs.as_mut() {
-                Some(router) => (&mut router.selected, &mut router.built, None),
+                Some(router) => (&mut router.selected, &mut router.built),
                 None => return,
             },
             RoutedArea::Sidebar => match self.sidebar_tabs.as_mut() {
-                Some(router) => (&mut router.selected, &mut router.built, None),
+                Some(router) => (&mut router.selected, &mut router.built),
                 None => return,
             },
         };
@@ -770,16 +803,13 @@ impl GitCometView {
                 if let Some(view) = built {
                     views.insert((key, index), view);
                 }
-                if let (Some(bar), Some(action_bars)) = (bar, action_bars) {
-                    action_bars.insert((key, index), bar);
-                }
                 if !views.contains_key(&(key, index)) {
                     return;
                 }
-                selected.insert(repo.spec.workdir.clone(), index);
+                selected.insert(key, index);
             }
             None => {
-                selected.remove(&repo.spec.workdir);
+                selected.remove(&key);
             }
         }
         if matches!(area, RoutedArea::Main) {
@@ -787,12 +817,6 @@ impl GitCometView {
             // The old view may have hidden the field that held focus. Give
             // it to the newly selected view even before its first frame.
             self.focus_main_view(&repo, window, cx);
-            if self
-                .active_repo()
-                .is_some_and(|active| repo_key(active) == key)
-            {
-                self.record_shown_place();
-            }
         }
         self.sync_sidebar_tabs(cx);
         self.sync_extension_navigation(cx);

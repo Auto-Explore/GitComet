@@ -3,6 +3,7 @@ use crate::model::{AppState, RepoState};
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, RepoSpec};
 use gitcomet_core::process::{GitExecutableAvailability, GitExecutablePreference, GitRuntimeState};
+use std::path::{Path, PathBuf};
 use std::sync::atomic::AtomicU64;
 
 fn available_state_with_repo(repo_id: RepoId) -> AppState {
@@ -33,6 +34,304 @@ fn dispatch(state: &mut AppState, msg: Msg) {
 
 fn repo(state: &AppState, repo_id: RepoId) -> &RepoState {
     state.repos.iter().find(|r| r.id == repo_id).unwrap()
+}
+
+#[test]
+fn move_over_a_preview_keeps_only_the_source_identity_even_after_the_local_broadcast() {
+    use gitcomet_core::{
+        domain::FileSource,
+        filesystem::{OperationId, OperationResult, PathChange},
+    };
+    let id = RepoId(1);
+    for local in [false, true] {
+        let mut state = available_state_with_repo(id);
+        let root = state.repos[0].spec.workdir.clone();
+        let open = |state: &mut AppState, path: &str| {
+            dispatch(
+                state,
+                Msg::OpenFileContent {
+                    repo_id: id,
+                    source: FileSource::WorkingDirectory,
+                    path: path.into(),
+                },
+            );
+            state.repos[0].navigation.history_entry().unwrap()
+        };
+        let destination = open(&mut state, "destination");
+        let source = open(&mut state, "source");
+        let changes = vec![PathChange {
+            old: Some(root.join("source")),
+            new: Some(root.join("destination")),
+        }];
+        let delayed = OperationId::allocate();
+        let operation = OperationId::allocate();
+        if local {
+            dispatch(
+                &mut state,
+                Msg::FilesystemFinished(OperationResult {
+                    id: operation,
+                    items: Vec::new(),
+                    changes: changes.clone(),
+                    saved_version: None,
+                    moved_versions: Default::default(),
+                    undo_available: true,
+                    redo_available: false,
+                }),
+            );
+            dispatch(
+                &mut state,
+                Msg::AcknowledgeFilesystemResults(vec![operation]),
+            );
+            assert!(
+                state
+                    .filesystem
+                    .awaiting_path_broadcast
+                    .contains(&operation)
+            );
+        }
+        let notify = |operation| Msg::FilesystemPathsChanged {
+            operation,
+            changes: changes.clone(),
+        };
+        dispatch(&mut state, notify(operation));
+        dispatch(&mut state, notify(operation));
+        let history = &state.repos[0].navigation.main_history;
+        assert!(history.get(destination).is_none());
+        assert_eq!(
+            history.get(source).unwrap().diff_target,
+            Some(DiffTarget::working_tree(
+                "destination".into(),
+                DiffArea::Unstaged
+            ))
+        );
+        assert_eq!(history.current_id(), Some(source));
+
+        let replacement = open(&mut state, "source");
+        dispatch(&mut state, notify(operation));
+        assert_eq!(state.repos[0].open_file_path(), Some(Path::new("source")));
+        dispatch(&mut state, notify(delayed));
+        assert_eq!(
+            state.repos[0].open_file_path(),
+            Some(Path::new("destination"))
+        );
+        let history = &state.repos[0].navigation.main_history;
+        assert!(history.get(source).is_none());
+        assert_eq!(history.current_id(), Some(replacement));
+        assert!(history.get(replacement).is_some());
+        assert!(state.filesystem.awaiting_path_broadcast.is_empty());
+    }
+}
+
+#[test]
+fn directory_move_preserves_the_index_path_for_a_deletion_and_retires_removed_untracked_files() {
+    use gitcomet_core::domain::{FileStatus, FileStatusKind, RepoStatus};
+    use gitcomet_core::filesystem::PathChange;
+    let id = RepoId(1);
+    let mut state = available_state_with_repo(id);
+    let root = state.repos[0].spec.workdir.clone();
+    let path = PathBuf::from("folder/file");
+    let other = PathBuf::from("folder/other");
+    let status = |first, second| {
+        Loadable::Ready(Arc::new(RepoStatus {
+            unstaged: Arc::new(vec![
+                FileStatus {
+                    path: path.clone(),
+                    kind: first,
+                    conflict: None,
+                },
+                FileStatus {
+                    path: other.clone(),
+                    kind: second,
+                    conflict: None,
+                },
+            ]),
+            ..Default::default()
+        }))
+    };
+    let select = |path| Msg::SelectDiff {
+        repo_id: id,
+        target: DiffTarget::working_tree(path, DiffArea::Unstaged),
+    };
+    state.repos[0].set_status(status(FileStatusKind::Modified, FileStatusKind::Modified));
+    dispatch(&mut state, select(path.clone()));
+    let modified = state.repos[0].navigation.history_entry().unwrap();
+    state.repos[0].set_status(status(FileStatusKind::Untracked, FileStatusKind::Modified));
+    dispatch(&mut state, select(path.clone()));
+    let untracked = state.repos[0].navigation.history_entry().unwrap();
+    assert_ne!(modified, untracked);
+    dispatch(&mut state, select(other.clone()));
+    let modified = state.repos[0].navigation.history_entry().unwrap();
+    state.repos[0].set_status(status(FileStatusKind::Untracked, FileStatusKind::Deleted));
+    dispatch(&mut state, select(other.clone()));
+    let deleted = state.repos[0].navigation.history_entry().unwrap();
+    assert_ne!(modified, deleted);
+    state.repos[0].set_status(Loadable::NotLoaded);
+    dispatch(
+        &mut state,
+        Msg::FilesystemPathsChanged {
+            operation: gitcomet_core::filesystem::OperationId::allocate(),
+            changes: vec![PathChange {
+                old: Some(root.join("folder")),
+                new: Some(root.join("moved")),
+            }],
+        },
+    );
+    let new_path = PathBuf::from("moved/file");
+    let history = &state.repos[0].navigation.main_history;
+    assert_eq!(
+        history.get(untracked).unwrap().diff_target,
+        Some(DiffTarget::working_tree(
+            new_path.clone(),
+            DiffArea::Unstaged
+        ))
+    );
+    assert_eq!(
+        history.get(deleted).unwrap().diff_target,
+        Some(DiffTarget::working_tree(other.clone(), DiffArea::Unstaged))
+    );
+    assert_eq!(
+        state.repos[0].diff_state.diff_target,
+        Some(DiffTarget::working_tree(other, DiffArea::Unstaged))
+    );
+    dispatch(
+        &mut state,
+        Msg::FilesystemPathsChanged {
+            operation: gitcomet_core::filesystem::OperationId::allocate(),
+            changes: vec![PathChange {
+                old: Some(root.join(new_path)),
+                new: None,
+            }],
+        },
+    );
+    assert!(
+        state.repos[0]
+            .navigation
+            .main_history
+            .get(untracked)
+            .is_none()
+    );
+    assert!(
+        state.repos[0]
+            .navigation
+            .main_history
+            .get(deleted)
+            .is_some()
+    );
+}
+
+#[test]
+fn leaving_a_removed_editor_does_not_restore_its_missing_file_to_viewer_history() {
+    use gitcomet_core::{domain::FileSource, filesystem::PathChange};
+    let id = RepoId(1);
+    let mut state = available_state_with_repo(id);
+    let root = state.repos[0].spec.workdir.clone();
+    let open = |path: &str| Msg::OpenFileContent {
+        repo_id: id,
+        source: FileSource::WorkingDirectory,
+        path: path.into(),
+    };
+    dispatch(&mut state, open("keep"));
+    dispatch(&mut state, open("removed"));
+    dispatch(
+        &mut state,
+        Msg::OpenFileEditor {
+            repo_id: id,
+            path: "removed".into(),
+        },
+    );
+    dispatch(
+        &mut state,
+        Msg::FilesystemPathsChanged {
+            operation: gitcomet_core::filesystem::OperationId::allocate(),
+            changes: vec![PathChange {
+                old: Some(root.join("removed")),
+                new: None,
+            }],
+        },
+    );
+    dispatch(
+        &mut state,
+        Msg::RememberDocumentInRepository {
+            repo_id: id,
+            path: "remembered".into(),
+        },
+    );
+    dispatch(&mut state, Msg::ExitDiffEditMode { repo_id: id });
+    dispatch(&mut state, open("next"));
+    dispatch(&mut state, Msg::ViewerNavBack { repo_id: id });
+    assert_eq!(
+        state.repos[0].open_file_path(),
+        Some(Path::new("remembered"))
+    );
+}
+
+#[test]
+fn reopening_a_recreated_file_in_an_inactive_tab_records_a_new_identity() {
+    use gitcomet_core::{
+        domain::FileSource,
+        filesystem::{OperationId, OperationResult, PathChange},
+    };
+    let (a, b) = (RepoId(1), RepoId(2));
+    let mut state = available_state_with_repo(a);
+    state.repos.push(RepoState::new_opening(
+        b,
+        RepoSpec {
+            workdir: "/other".into(),
+        },
+    ));
+    let root = state.repos[0].spec.workdir.clone();
+    let file = || Msg::OpenFileContent {
+        repo_id: a,
+        source: FileSource::WorkingDirectory,
+        path: "name".into(),
+    };
+    dispatch(&mut state, file());
+    let old = state.repos[0].navigation.history_entry().unwrap();
+    dispatch(&mut state, Msg::SetActiveRepo { repo_id: b });
+    let deletion = vec![PathChange {
+        old: Some(root.join("name")),
+        new: None,
+    }];
+    let op = OperationId::allocate();
+    dispatch(
+        &mut state,
+        Msg::FilesystemFinished(OperationResult {
+            id: op,
+            items: Vec::new(),
+            changes: deletion.clone(),
+            saved_version: None,
+            moved_versions: Default::default(),
+            undo_available: true,
+            redo_available: false,
+        }),
+    );
+    dispatch(
+        &mut state,
+        Msg::FilesystemPathsChanged {
+            operation: gitcomet_core::filesystem::OperationId::allocate(),
+            changes: vec![PathChange {
+                old: None,
+                new: Some(root.join("name")),
+            }],
+        },
+    );
+    let before = state.nav_visit_seq;
+    dispatch(&mut state, file());
+    dispatch(&mut state, Msg::AcknowledgeFilesystemResults(vec![op]));
+    let repeat = || Msg::FilesystemPathsChanged {
+        operation: op,
+        changes: deletion.clone(),
+    };
+    dispatch(&mut state, repeat());
+    dispatch(&mut state, repeat());
+    assert!(state.filesystem.awaiting_path_broadcast.is_empty());
+    assert_eq!(state.nav_visit_seq, before);
+    dispatch(&mut state, Msg::SetActiveRepo { repo_id: a });
+    let history = &state.repos[0].navigation.main_history;
+    let new = history.current_id().unwrap();
+    assert_ne!(old, new);
+    assert!(history.get(new).is_some());
+    assert!(history.get(old).is_none());
 }
 
 #[test]
@@ -261,7 +560,7 @@ fn choosing_the_file_shown_again_is_a_canvas_request_and_a_reload_is_not() {
 }
 
 #[test]
-fn a_step_back_or_forward_and_a_reveal_ask_for_the_canvas_but_answers_do_not() {
+fn exact_replay_leaves_canvas_routing_to_the_window_and_a_reveal_requests_it() {
     let repo_id = RepoId(1);
     let mut state = available_state_with_repo(repo_id);
     let requests = |state: &AppState| repo(state, repo_id).navigation.canvas_requests;
@@ -277,28 +576,29 @@ fn a_step_back_or_forward_and_a_reveal_ask_for_the_canvas_but_answers_do_not() {
         test_support::global_nav_neighbour(state, repo_id, dir)
             .expect("the history has a step that way")
     };
-    let seek = |entry| Msg::GlobalNavSeek { repo_id, entry };
+    let lifetime = repo(&state, repo_id).lifetime();
+    let seek = |entry| test_support::seek_entry(repo_id, lifetime, entry);
     let back = beside(&state, crate::model::ViewNavDir::Back);
     dispatch(&mut state, seek(back));
-    assert_eq!(requests(&state), 3, "after a seek back");
+    assert_eq!(requests(&state), 2, "after a seek back");
     let forward = beside(&state, crate::model::ViewNavDir::Forward);
     dispatch(&mut state, seek(forward));
-    assert_eq!(requests(&state), 4, "after a seek forward");
+    assert_eq!(requests(&state), 2, "after a seek forward");
     // A new step drops what was ahead of the entry `back` names.
     dispatch(&mut state, seek(back));
     dispatch(&mut state, select("c.txt"));
-    assert_eq!(requests(&state), 6);
+    assert_eq!(requests(&state), 3);
     for (msg, expected) in [
         // An entry the history no longer holds, and no file versions to
         // step through.
-        (seek(forward), 6),
-        (Msg::ViewerNavBack { repo_id }, 6),
+        (seek(forward), 3),
+        (Msg::ViewerNavBack { repo_id }, 3),
         (
             Msg::RevealCommit {
                 repo_id,
                 reference: CommitId("abc".into()),
             },
-            7,
+            4,
         ),
         // Answered late, after the user may have moved on.
         (
@@ -309,9 +609,9 @@ fn a_step_back_or_forward_and_a_reveal_ask_for_the_canvas_but_answers_do_not() {
                     gitcomet_core::error::ErrorKind::Backend("unknown revision".to_string()),
                 )),
             }),
-            7,
+            4,
         ),
-        (Msg::ClearDiffSelection { repo_id }, 7),
+        (Msg::ClearDiffSelection { repo_id }, 4),
     ] {
         let label = format!("{msg:?}");
         dispatch(&mut state, msg);
@@ -320,7 +620,9 @@ fn a_step_back_or_forward_and_a_reveal_ask_for_the_canvas_but_answers_do_not() {
 }
 
 fn pushes(msg: &Msg) -> bool {
-    view_navigation(msg).is_some_and(|(_, kind)| kind.pushes())
+    msg.class()
+        .navigation
+        .is_some_and(|(_, kind)| kind.visit().is_some())
 }
 
 #[test]
@@ -634,6 +936,6 @@ fn toggling_the_working_tree_folds_into_the_current_step_like_a_ctrl_click() {
         clicked_index: None,
         visible_order: None,
     };
-    assert_eq!(view_navigation(&toggle), view_navigation(&ctrl_click));
+    assert_eq!(toggle.class().navigation, ctrl_click.class().navigation);
     assert!(!pushes(&toggle));
 }

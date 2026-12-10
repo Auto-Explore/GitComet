@@ -445,10 +445,7 @@ fn recommendations_turned_off_ask_nothing_and_withdraw_cards() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: main,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: main },
     );
     let checks = effects
         .iter()

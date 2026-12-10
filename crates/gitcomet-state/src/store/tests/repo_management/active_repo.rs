@@ -1,6 +1,8 @@
 use super::*;
-use crate::model::LoadKind;
+use crate::model::{LoadKind, NavRequestId, NavigationOutcome, NavigationResult};
+use crate::msg::NavigationMsg;
 use crate::msg::{PersistenceEffect, ReferenceEffect, StatusEffect};
+use crate::store::reducer::test_support::seek_entry;
 use crate::store::repository_runtime::RepositoryRuntimes;
 
 #[test]
@@ -27,10 +29,7 @@ fn set_active_repo_waits_for_repo_open_before_refreshing() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     assert_eq!(state.active_repo, Some(repo1));
@@ -86,10 +85,7 @@ fn switching_away_from_opening_repo_cancels_loading_and_restarts_on_return() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     let repo2_state = state
@@ -105,10 +101,7 @@ fn switching_away_from_opening_repo_cancels_loading_and_restarts_on_return() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo2,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo2 },
     );
 
     let repo2_state = state
@@ -998,10 +991,7 @@ fn set_active_repo_replays_stored_sidebar_data_request() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     assert_eq!(state.active_repo, Some(repo1));
@@ -1055,10 +1045,7 @@ fn set_active_repo_full_refresh_with_sidebar_request_and_selected_diff_does_not_
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     assert_eq!(state.active_repo, Some(repo1));
@@ -1122,10 +1109,7 @@ fn set_active_repo_refreshes_repo_state_and_selected_diff() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     assert_eq!(state.active_repo, Some(repo1));
@@ -1195,10 +1179,7 @@ fn set_active_repo_plans_retained_commit_submodule_diff_before_clearing_details(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     let commit_id = CommitId("submodule-commit".into());
@@ -1228,10 +1209,7 @@ fn set_active_repo_plans_retained_commit_submodule_diff_before_clearing_details(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo2,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo2 },
     );
     let repo1_state = state
         .repos
@@ -1251,10 +1229,7 @@ fn set_active_repo_plans_retained_commit_submodule_diff_before_clearing_details(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     assert!(effects.iter().any(|effect| matches!(
@@ -1320,10 +1295,7 @@ fn set_active_repo_resets_the_activated_tabs_history_selection_only_on_change() 
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     let target = state
@@ -1353,10 +1325,7 @@ fn set_active_repo_resets_the_activated_tabs_history_selection_only_on_change() 
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     let target = state
@@ -1485,7 +1454,7 @@ fn entering_a_tab_records_its_tip_and_keeps_the_entry_it_was_left_on() {
         .navigation
         .main_history
         .current_id();
-    let steps = repo_ref(&state, target_repo).navigation.steps;
+    let visits = state.nav_visit_seq;
 
     let mut effects = crate::store::reducer::SetActiveRepoEffects::new();
     crate::store::tests::fill_set_active_repo_inline(
@@ -1509,7 +1478,7 @@ fn entering_a_tab_records_its_tip_and_keeps_the_entry_it_was_left_on() {
     );
     assert_eq!(target.navigation.main_history.cursor, 2);
     assert_ne!(target.navigation.main_history.current_id(), left_entry);
-    assert_eq!(target.navigation.steps, steps + 1, "entering is a step");
+    assert_eq!(state.nav_visit_seq, visits + 1, "entering is a step");
 
     reducer::test_support::reduce_global_nav_step(
         &mut repos,
@@ -1525,7 +1494,7 @@ fn entering_a_tab_records_its_tip_and_keeps_the_entry_it_was_left_on() {
         "Back reaches the entry the tab was left on"
     );
     assert_eq!(target.navigation.main_history.current_id(), left_entry);
-    assert_eq!(target.navigation.steps, steps + 1, "a seek is no step");
+    assert_eq!(state.nav_visit_seq, visits + 1, "a seek is no step");
 
     reducer::test_support::reduce_global_nav_step(
         &mut repos,
@@ -1554,7 +1523,7 @@ fn entering_a_tab_already_at_its_tip_adds_no_entry() {
         .navigation
         .main_history
         .current_id();
-    let steps = repo_ref(&state, target_repo).navigation.steps;
+    let visits = state.nav_visit_seq;
     assert!(tip.is_some(), "the tab was shown once");
 
     reduce(
@@ -1563,13 +1532,12 @@ fn entering_a_tab_already_at_its_tip_adds_no_entry() {
         &mut state,
         Msg::SetActiveRepo {
             repo_id: target_repo,
-            at: None,
         },
     );
 
     let target = repo_ref(&state, target_repo);
     assert_eq!(target.navigation.main_history.current_id(), tip);
-    assert_eq!(target.navigation.steps, steps);
+    assert_eq!(state.nav_visit_seq, visits + 1);
 }
 
 #[test]
@@ -1588,16 +1556,14 @@ fn entering_a_tab_at_an_entry_restores_it_in_place_of_the_tip() {
         target_repo,
         crate::model::ViewNavDir::Back,
     );
-    let steps = repo_ref(&state, target_repo).navigation.steps;
+    let visits = state.nav_visit_seq;
+    let lifetime = repo_ref(&state, target_repo).lifetime();
 
     let effects = reduce(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: target_repo,
-            at: older_entry,
-        },
+        seek_entry(target_repo, lifetime, older_entry.unwrap()),
     );
 
     assert_eq!(state.active_repo, Some(target_repo));
@@ -1609,7 +1575,15 @@ fn entering_a_tab_at_an_entry_restores_it_in_place_of_the_tip() {
         2,
         "no entry is added, and the one ahead stays"
     );
-    assert_eq!(target.navigation.steps, steps, "a restore is no step");
+    assert_eq!(state.nav_visit_seq, visits, "a restore is no step");
+    assert_eq!(
+        state.nav_result,
+        Some(NavigationResult {
+            request: NavRequestId(1),
+            outcome: NavigationOutcome::Applied,
+            through_visit: visits,
+        })
+    );
     assert!(
         effects.iter().any(|effect| matches!(
             effect,
@@ -1625,19 +1599,13 @@ fn entering_a_tab_at_an_entry_restores_it_in_place_of_the_tip() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: RepoId(2),
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: RepoId(2) },
     );
     let effects = reduce(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: target_repo,
-            at: left_entry,
-        },
+        seek_entry(target_repo, lifetime, left_entry.unwrap()),
     );
     let target = repo_ref(&state, target_repo);
     assert_eq!(target.history_state.selected_commit.as_ref(), Some(&left));
@@ -1649,7 +1617,7 @@ fn entering_a_tab_at_an_entry_restores_it_in_place_of_the_tip() {
 }
 
 #[test]
-fn entering_a_tab_at_an_entry_its_history_dropped_enters_at_the_tip() {
+fn targeting_a_tab_at_a_dropped_entry_leaves_both_tabs_alone() {
     let mut repos: RepositoryRuntimes = Default::default();
     let id_alloc = AtomicU64::new(1);
     let mut state = AppState::test_default();
@@ -1666,20 +1634,28 @@ fn entering_a_tab_at_an_entry_its_history_dropped_enters_at_the_tip() {
     )));
     assert_ne!(history.current_id(), dropped);
 
-    reduce(
+    let active = state.active_repo;
+    let lifetime = repo_ref(&state, target_repo).lifetime();
+    let effects = reduce(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: target_repo,
-            at: dropped,
-        },
+        seek_entry(target_repo, lifetime, dropped.unwrap()),
     );
 
-    assert_eq!(state.active_repo, Some(target_repo));
+    assert!(effects.is_empty());
+    assert_eq!(
+        state.nav_result,
+        Some(NavigationResult {
+            request: NavRequestId(1),
+            outcome: NavigationOutcome::Declined,
+            through_visit: state.nav_visit_seq,
+        })
+    );
+    assert_eq!(state.active_repo, active);
     let target = repo_ref(&state, target_repo);
-    assert!(target.history_state.selected_commit.is_none());
-    assert_eq!(target.navigation.main_history.len(), 3);
+    assert_eq!(target.history_state.selected_commit.as_ref(), Some(&left));
+    assert_eq!(target.navigation.main_history.len(), 2);
 }
 
 #[test]
@@ -1694,16 +1670,17 @@ fn entering_a_parked_tab_at_an_entry_selects_it_and_leaves_the_loads_to_the_reop
         target_repo,
         crate::model::ViewNavDir::Back,
     );
-    repo_mut(&mut state, target_repo).backend_parked = true;
+    let target = repo_mut(&mut state, target_repo);
+    let lifetime = target.lifetime();
+    target.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
+    reducer::park_repository(target, &mut repos);
+    repos.release_retired();
 
     let effects = reduce(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: target_repo,
-            at: older_entry,
-        },
+        seek_entry(target_repo, lifetime, older_entry.unwrap()),
     );
 
     let target = repo_ref(&state, target_repo);
@@ -1725,6 +1702,56 @@ fn entering_a_parked_tab_at_an_entry_selects_it_and_leaves_the_loads_to_the_reop
             .any(|effect| matches!(effect, Effect::LoadCommitDetails { .. })),
         "nothing loads before the backend reopens: {effects:?}"
     );
+    let spec = target.spec.clone();
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::RepoOpenedOk {
+            repo_id: target_repo,
+            repo: Arc::new(DummyRepo::new(&spec.workdir)),
+            spec,
+            preferences: None,
+            repository_mode: gitcomet_core::domain::RepositoryMode::WorkingTree,
+            head_commit: None,
+        }),
+    );
+    let target = repo_ref(&state, target_repo);
+    assert_eq!(target.lifetime(), lifetime);
+    assert_eq!(target.navigation.history_entry(), older_entry);
+    assert_eq!(target.history_state.selected_commit.as_ref(), Some(&older));
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::LoadCommitDetails { repo_id, commit_id } if *repo_id == target_repo && *commit_id == older)));
+    let (seq, scope) = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::LoadLog { seq, walk, .. } => Some((*seq, walk.mode())),
+            _ => None,
+        })
+        .unwrap();
+    let page = LogPage {
+        commits: Vec::new(),
+        next_cursor: Some(LogCursor {
+            last_seen: left,
+            resume_from: None,
+            resume_token: None,
+        }),
+    };
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        crate::msg::InternalMsg::LogLoaded {
+            repo_id: target_repo,
+            seq,
+            scope,
+            cursor: None,
+            result: Ok(page.into()),
+        }
+        .into(),
+    );
+    let target = repo_ref(&state, target_repo);
+    assert_eq!(target.history_state.selected_commit.as_ref(), Some(&older));
+    assert_eq!(target.navigation.history_entry(), older_entry);
 }
 
 #[test]
@@ -1733,6 +1760,8 @@ fn seeking_the_active_tabs_history_restores_the_entry_and_ignores_a_dropped_one(
     let id_alloc = AtomicU64::new(1);
     let mut state = AppState::test_default();
     let repo_id = open_repo_ready(&mut repos, &id_alloc, &mut state, "/tmp/repo1");
+    let before = state.nav_visit_seq;
+    let lifetime = repo_ref(&state, repo_id).lifetime();
     let select = |commit: &str| Msg::SelectCommit {
         request_id: None,
         repo_id,
@@ -1749,13 +1778,9 @@ fn seeking_the_active_tabs_history_restores_the_entry_and_ignores_a_dropped_one(
         .main_history
         .current_id();
     reduce(&mut repos, &id_alloc, &mut state, select("third"));
-    let steps = repo_ref(&state, repo_id).navigation.steps;
-    assert_eq!(steps, 3, "each selection is a step");
-
-    let seek = |entry: Option<crate::model::NavEntryId>| Msg::GlobalNavSeek {
-        repo_id,
-        entry: entry.expect("the selection made an entry"),
-    };
+    assert_eq!(state.nav_visit_seq, before + 3);
+    let seek =
+        |entry: Option<crate::model::NavEntryId>| seek_entry(repo_id, lifetime, entry.unwrap());
     reduce(&mut repos, &id_alloc, &mut state, seek(first));
     let repo = repo_ref(&state, repo_id);
     assert_eq!(
@@ -1764,7 +1789,7 @@ fn seeking_the_active_tabs_history_restores_the_entry_and_ignores_a_dropped_one(
         "a seek crosses the entries between"
     );
     assert_eq!(repo.navigation.main_history.current_id(), first);
-    assert_eq!(repo.navigation.steps, steps);
+    assert_eq!(state.nav_visit_seq, before + 3);
 
     // A new step from here drops `second`.
     reduce(&mut repos, &id_alloc, &mut state, select("fourth"));
@@ -1787,7 +1812,7 @@ fn acknowledging_navigation_publishes_the_request() {
             &mut repos,
             &id_alloc,
             &mut state,
-            Msg::AcknowledgeNavigation { request },
+            Msg::Navigation(NavigationMsg::Acknowledge { request }),
         );
         assert_eq!(state.nav_ack, Some(request));
     }
@@ -1826,10 +1851,7 @@ fn set_active_repo_reloads_cancelled_history_panes_but_resets_commit_selection()
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     {
@@ -1859,10 +1881,7 @@ fn set_active_repo_reloads_cancelled_history_panes_but_resets_commit_selection()
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo2,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo2 },
     );
     assert!(
         has_cancel_repo_loads_effect(&deactivate_effects, repo1, repo1_epoch),
@@ -1901,10 +1920,7 @@ fn set_active_repo_reloads_cancelled_history_panes_but_resets_commit_selection()
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     assert!(reactivate_effects.iter().any(|effect| matches!(
@@ -1969,10 +1985,7 @@ fn set_active_repo_reloads_selected_image_diff_via_image_effect() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     assert!(effects.iter().any(|e| matches!(
@@ -2012,10 +2025,7 @@ fn set_active_repo_png_diff_enqueues_image_preview_only() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     assert!(
@@ -2057,10 +2067,7 @@ fn set_active_repo_svg_diff_enqueues_image_and_text_previews() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     assert!(
@@ -2117,10 +2124,7 @@ fn set_active_repo_selected_conflict_target_reuses_existing_conflict_state() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     let repo1_state = state
@@ -2167,10 +2171,7 @@ fn set_active_repo_hot_switch_skips_secondary_refresh_when_metadata_is_ready() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     assert!(
@@ -2223,10 +2224,7 @@ fn set_active_repo_uses_full_refresh_when_hot_switch_metadata_is_incomplete() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     assert!(
@@ -2270,10 +2268,7 @@ fn set_active_repo_hot_switch_waits_for_history_tags_when_tag_fetching_is_off() 
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     assert!(
@@ -2355,10 +2350,7 @@ fn set_active_repo_uses_full_refresh_when_hot_switch_window_expires() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     assert!(
@@ -2457,7 +2449,6 @@ fn set_active_repo_ignores_unknown_repo() {
         &mut state,
         Msg::SetActiveRepo {
             repo_id: RepoId(999),
-            at: None,
         },
     );
     assert_eq!(state.active_repo, Some(RepoId(2)));
@@ -2489,10 +2480,7 @@ fn set_active_repo_loads_file_browser_when_files_mode_is_active() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
     reduce(
         &mut repos,
@@ -2510,10 +2498,7 @@ fn set_active_repo_loads_file_browser_when_files_mode_is_active() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo2,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo2 },
     );
     assert!(
         effects.iter().any(|effect| matches!(
@@ -2535,10 +2520,7 @@ fn set_active_repo_loads_file_browser_when_files_mode_is_active() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
     assert!(
         !effects
@@ -2574,20 +2556,14 @@ fn set_active_repo_skips_file_browser_load_in_branches_mode() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo1,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo1 },
     );
 
     let effects = reduce(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: repo2,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: repo2 },
     );
     assert!(
         !effects
@@ -2670,6 +2646,44 @@ fn switching_to_a_tab_whose_monitor_saw_no_change_reuses_its_state() {
     assert!(
         switch_reloads(&effects).is_empty(),
         "an unchanged, fully loaded tab needs no reloads: {effects:?}"
+    );
+}
+
+#[test]
+fn exact_cross_tab_replay_consults_the_monitor_only_on_an_admitted_switch() {
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let target = open_repo_ready(&mut repos, &ids, &mut state, "/tmp/repo1");
+    let other = open_repo_ready(&mut repos, &ids, &mut state, "/tmp/repo2");
+    mark_switch_state_complete(&mut state, target);
+    let request = NavigationMsg::Restore {
+        request: NavRequestId(5),
+        repo_id: target,
+        lifetime: repo_ref(&state, target).lifetime(),
+        target: crate::model::NavigationTarget::KeepHistory,
+        cancellation: CancellationToken::new(),
+    };
+    let inputs = reducer::test_inputs::for_message(&state, &repos, request.clone().into());
+    let before = state.nav_visit_seq;
+    let effects =
+        reducer::navigation::reduce(&inputs, &mut state, request.clone(), |prev, next| {
+            assert_eq!((prev, next), (Some(other), target));
+            true
+        });
+    assert_eq!(state.active_repo, Some(target));
+    assert!(switch_reloads(&effects).is_empty());
+    let NavigationMsg::Restore { cancellation, .. } = &request else {
+        unreachable!()
+    };
+    cancellation.cancel();
+    reducer::navigation::reduce(&inputs, &mut state, request, |_, _| {
+        panic!("cancelled replay touched the monitor")
+    });
+    assert_eq!(state.nav_visit_seq, before);
+    assert_eq!(
+        state.nav_result.unwrap().outcome,
+        NavigationOutcome::Declined
     );
 }
 

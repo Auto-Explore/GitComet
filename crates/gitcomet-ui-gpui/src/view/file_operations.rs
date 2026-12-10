@@ -237,12 +237,14 @@ impl GitCometView {
 
     pub(crate) fn notify_filesystem_paths_changed(
         &mut self,
+        operation: OperationId,
         changes: Vec<gitcomet_core::filesystem::PathChange>,
         undo: bool,
         redo: bool,
         _cx: &mut gpui::Context<Self>,
     ) {
-        self.store.dispatch(Msg::FilesystemPathsChanged(changes));
+        self.store
+            .dispatch(Msg::FilesystemPathsChanged { operation, changes });
         self.store
             .dispatch(Msg::FilesystemJournalUpdated { undo, redo });
     }

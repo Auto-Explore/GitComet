@@ -7,6 +7,7 @@ impl Msg {
     pub fn repository_requirement(&self) -> Option<(RepoId, RepositoryRequirement)> {
         use RepositoryRequirement::{Repository, WorkingTree};
         match self {
+            Self::Navigation(message) => message.repo_id().map(|id| (id, Repository)),
             Self::AcceptConflictDeletion { repo_id, .. }
             | Self::AddSubmodule { repo_id, .. }
             | Self::AddSubmoduleTrusted { repo_id, .. }
@@ -149,7 +150,6 @@ impl Msg {
             | Self::ResetBrowseToLive { repo_id, .. }
             | Self::ViewerNavBack { repo_id, .. }
             | Self::ViewerNavForward { repo_id, .. }
-            | Self::GlobalNavSeek { repo_id, .. }
             | Self::CreateBranch { repo_id, .. }
             | Self::RenameBranch { repo_id, .. }
             | Self::DeleteBranch { repo_id, .. }
@@ -267,7 +267,7 @@ impl Msg {
             | Self::AcknowledgeFilesystemResults(..)
             | Self::FilesystemJournalUpdated { .. }
             | Self::FilesystemFinished(..)
-            | Self::FilesystemPathsChanged(..)
+            | Self::FilesystemPathsChanged { .. }
             | Self::IndexedHistory(..)
             | Self::DiffSession(..)
             | Self::HistoryAuthors(..)
@@ -276,7 +276,6 @@ impl Msg {
             | Self::OpenRepoFromExternalDrop(..)
             | Self::AcknowledgeRepoOpenFailures { .. }
             | Self::AcknowledgeNotifications { .. }
-            | Self::AcknowledgeNavigation { .. }
             | Self::RestoreSession { .. }
             | Self::CloseRepos { .. }
             | Self::ReportError { .. }

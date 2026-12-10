@@ -4,11 +4,21 @@
 use super::*;
 use crate::view::extension_host;
 use crate::view::extension_panels::repo_key;
+use crate::view::nav_timeline::{Destination, NavigationRow, VisitId};
+use crate::view::panels::ContextMenuAction;
 use crate::view::repository_views::RoutedArea;
+use futures::channel::oneshot;
+use futures::future::LocalBoxFuture;
 use gitcomet_extension_api::*;
 use gitcomet_state::model::ViewNavDir;
 use std::cell::{Cell, RefCell};
+use std::collections::HashMap;
 use std::rc::Rc;
+
+mod filesystem;
+mod input_order;
+mod publication;
+mod reveal;
 
 const STORE_WAIT: Duration = Duration::from_secs(10);
 
@@ -16,65 +26,244 @@ struct Blank;
 
 impl gpui::Render for Blank {
     fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
-        div().size_full()
+        div().size_full().debug_selector(|| "timeline_plain".into())
     }
 }
 
-/// A place the trail view was asked to show: its key and the number it was
-/// recorded with.
-type Shown = (String, Option<u32>);
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+struct ReviewPlace {
+    key: &'static str,
+    label: &'static str,
+}
 
-/// Two repository views beside History: `plain` has no places of its own,
-/// and `trail` restores the places recorded for it.
+impl ReviewPlace {
+    const fn new(key: &'static str, label: &'static str) -> Self {
+        Self { key, label }
+    }
+
+    fn place(self) -> Place {
+        Place::new(self.key, self.label).with_data(self)
+    }
+}
+
+const QUEUE: ReviewPlace = ReviewPlace::new("queue", "Review queue");
+const REVIEW: ReviewPlace = ReviewPlace::new("review/7", "Review #7");
+const FILE: ReviewPlace =
+    ReviewPlace::new("review/7/a1b2c3d4/src/lib.rs", "src/lib.rs at a1b2c3d4");
+const DRAFT: ReviewPlace = ReviewPlace::new("draft/19", "Draft #19");
+const REVIEWS: usize = 1;
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+enum Presentation {
+    Live,
+    Cached,
+    Unavailable,
+}
+use Presentation::{Cached, Live, Unavailable};
+
+impl Presentation {
+    fn marker(self) -> &'static str {
+        match self {
+            Live => "timeline_live",
+            Cached => "timeline_cached",
+            Unavailable => "timeline_unavailable",
+        }
+    }
+}
+
+struct ReviewPane {
+    views: Views,
+    repo: RepositoryHandle,
+}
+
+impl gpui::Render for ReviewPane {
+    fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+        let (page, presentation) = self
+            .views
+            .0
+            .borrow()
+            .screens
+            .get(&self.repo)
+            .copied()
+            .unwrap_or((QUEUE, Live));
+        let title = match presentation {
+            Live => page.label.to_owned(),
+            Cached => format!("Cached {}", page.label),
+            Unavailable => format!("{} is unavailable", page.label),
+        };
+        div()
+            .size_full()
+            .debug_selector(move || page.key.into())
+            .child(
+                div()
+                    .debug_selector(move || presentation.marker().into())
+                    .child(title),
+            )
+    }
+}
+
+#[derive(Default)]
+struct ReviewFixture {
+    screens: HashMap<RepositoryHandle, (ReviewPlace, Presentation)>,
+    responses: HashMap<(RepoId, ReviewPlace), Response>,
+    file_load: Option<(RepoId, LocalBoxFuture<'static, ()>)>,
+    requests: Vec<(RepoId, ReviewPlace)>,
+    displayed: Vec<(RepoId, ReviewPlace)>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Response {
+    Show(Presentation),
+    Decline,
+    Hidden,
+}
+use Response::{Decline, Hidden, Show};
+
 #[derive(Clone, Default)]
-struct Views {
-    /// Each place `trail` was asked to show.
-    restored: Rc<RefCell<Vec<Shown>>>,
-    /// Keys of places `trail` can no longer show.
-    gone: Rc<RefCell<Vec<&'static str>>>,
-    /// Set to keep the restore handle here instead of ending the restore
-    /// as soon as it is asked for.
-    slow: Rc<Cell<bool>>,
-    held: Rc<RefCell<Option<PlaceRestore>>>,
+struct Views(Rc<RefCell<ReviewFixture>>);
+
+struct FileLoad {
+    review: oneshot::Sender<()>,
+    prepared: Rc<Cell<Option<ReviewPlace>>>,
+    file: oneshot::Sender<()>,
 }
 
 impl Views {
-    const ID: &str = "com.example.timeline";
+    fn reviews() -> ContributionId {
+        ExtensionId::new("com.example.timeline")
+            .unwrap()
+            .contribution("reviews")
+            .unwrap()
+    }
 
-    fn trail() -> ContributionId {
-        ExtensionId::new(Self::ID)
-            .unwrap()
-            .contribution("trail")
-            .unwrap()
+    fn show(
+        &self,
+        repo: &RepositoryHandle,
+        page: ReviewPlace,
+        presentation: Presentation,
+        window: &mut Window,
+    ) {
+        self.0
+            .borrow_mut()
+            .screens
+            .insert(repo.clone(), (page, presentation));
+        window.refresh();
+    }
+
+    fn stage_file_load(&self, repo: u64) -> FileLoad {
+        let (review, review_result) = oneshot::channel();
+        let (file, file_result) = oneshot::channel();
+        let prepared = Rc::new(Cell::new(None));
+        let loaded = prepared.clone();
+        self.0.borrow_mut().file_load = Some((
+            RepoId(repo),
+            Box::pin(async move {
+                review_result.await.expect("review metadata delivered");
+                loaded.set(Some(REVIEW));
+                file_result.await.expect("revision file delivered");
+                loaded.set(Some(FILE));
+            }),
+        ));
+        FileLoad {
+            review,
+            prepared,
+            file,
+        }
+    }
+
+    fn prepare(
+        &self,
+        repository: RepositoryHandle,
+        place: &Place,
+        restore: PlaceRestore,
+        cx: &mut App,
+    ) {
+        let repo = repository.repo_id();
+        let page = *place
+            .data::<ReviewPlace>()
+            .expect("recorded review destination");
+        assert_eq!(place.key.as_ref(), page.key);
+        let load = {
+            let mut fixture = self.0.borrow_mut();
+            fixture.requests.push((repo, page));
+            fixture
+                .file_load
+                .take_if(|(owner, _)| *owner == repo && page == FILE)
+        };
+        let views = self.clone();
+        let finish = move || {
+            let response = views
+                .0
+                .borrow()
+                .responses
+                .get(&(repo, page))
+                .copied()
+                .unwrap_or(Show(Live));
+            match response {
+                Show(presentation) => restore.show(move |window, _| {
+                    views.0.borrow_mut().displayed.push((repo, page));
+                    views.show(&repository, page, presentation, window);
+                }),
+                Decline => restore.decline(),
+                Hidden => panic!("a place excluded by its availability hint was requested"),
+            }
+        };
+        if let Some((_, load)) = load {
+            cx.spawn(async move |_| {
+                load.await;
+                finish();
+            })
+            .detach();
+        } else {
+            finish();
+        }
+    }
+
+    fn respond(&self, repo: u64, page: ReviewPlace, response: Response) {
+        self.0
+            .borrow_mut()
+            .responses
+            .insert((RepoId(repo), page), response);
     }
 }
 
 impl Extension for Views {
     fn id(&self) -> ExtensionId {
-        ExtensionId::new(Self::ID).unwrap()
+        ExtensionId::new("com.example.timeline").unwrap()
     }
 
     fn register(&self, registrar: &mut Registrar) {
         let blank = |_: RepositoryViewContext, _: &mut Window, cx: &mut App| {
             gpui::AnyView::from(cx.new(|_| Blank))
         };
-        let (restored, gone) = (self.restored.clone(), self.gone.clone());
-        let (slow, held) = (self.slow.clone(), self.held.clone());
+        let build = self.clone();
+        let prepare = self.clone();
+        let availability = self.clone();
         registrar
             .repository_view("plain", RepositoryViewDescriptor::new("Plain", "", blank))
             .repository_view(
-                "trail",
-                RepositoryViewDescriptor::new("Trail", "", blank).with_places(
-                    PlaceHandler::new(move |_, place, restore, _, _| {
-                        restored
-                            .borrow_mut()
-                            .push((place.key.to_string(), place.data::<u32>().copied()));
-                        if slow.get() {
-                            *held.borrow_mut() = Some(restore);
-                        }
+                "reviews",
+                RepositoryViewDescriptor::new("Reviews", "", move |context, _, cx| {
+                    cx.new(|_| ReviewPane {
+                        repo: context.repository,
+                        views: build.clone(),
                     })
-                    .with_availability(move |_, place, _| {
-                        !gone.borrow().iter().any(|key| *key == place.key.as_ref())
+                    .into()
+                })
+                .with_places(
+                    PlaceHandler::new(move |context, place, restore, _, cx| {
+                        prepare.prepare(context.repository, place, restore, cx);
+                    })
+                    .with_availability(move |context, place, _| {
+                        let page = *place
+                            .data::<ReviewPlace>()
+                            .expect("recorded review destination");
+                        availability
+                            .0
+                            .borrow()
+                            .responses
+                            .get(&(context.repository.repo_id(), page))
+                            != Some(&Hidden)
                     }),
                 ),
             );
@@ -90,6 +279,8 @@ fn ready_repo(id: u64) -> RepoState {
     );
     repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
     repo.open = Loadable::Ready(());
+    // The store keeps the two most recently used inactive tabs warm. A never-used tab is parked.
+    repo.last_active_at = Some(std::time::UNIX_EPOCH);
     repo
 }
 
@@ -130,20 +321,58 @@ fn open_window_with_views(
     (views, view, cx)
 }
 
-/// Lets the store reduce what the window dispatched and the window take the
-/// result, until neither has more to do.
+fn reduced(store: &AppStore) -> u64 {
+    store
+        .barrier_for_test()
+        .recv_timeout(STORE_WAIT)
+        .expect("store worker reduced queued commands")
+}
+
 fn settle(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
-    for _ in 0..3 {
+    let store = cx.update(|_, app| view.read(app).store.clone());
+    let deadline = Instant::now() + STORE_WAIT;
+    loop {
         cx.run_until_parked();
-        let store = cx.update(|_, app| view.read(app).store.clone());
-        store
-            .barrier_for_test()
-            .recv_timeout(STORE_WAIT)
-            .expect("the store reduced what the window dispatched");
+        let publication = reduced(&store);
         sync_view_snapshot(cx, view);
+        cx.run_until_parked();
+        if reduced(&store) == publication {
+            break;
+        }
+        assert!(
+            Instant::now() < deadline,
+            "navigation still publishing after {publication}"
+        );
     }
-    cx.run_until_parked();
     test_support::redraw(cx);
+}
+
+fn ready_store(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    active: u64,
+) -> Arc<AppStore> {
+    let store = cx.update(|_, app| view.read(app).store.clone());
+    reduced(&store);
+    let state = store.snapshot();
+    assert_eq!(state.active_repo, Some(RepoId(active)));
+    for repo in &state.repos {
+        assert!(
+            matches!(repo.open, Loadable::Ready(())),
+            "repository {:?} is {:?}",
+            repo.id,
+            repo.open
+        );
+        assert!(
+            store
+                .attached_repository(repo.id, repo.lifetime())
+                .is_some(),
+            "missing attached backend for {:?}, parked = {}",
+            repo.id,
+            repo.is_backend_parked()
+        );
+    }
+    store
 }
 
 fn dispatch(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext, msg: Msg) {
@@ -152,14 +381,21 @@ fn dispatch(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext,
 }
 
 fn switch_tab(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext, repo: u64) {
-    dispatch(
-        view,
-        cx,
-        Msg::SetActiveRepo {
-            repo_id: RepoId(repo),
-            at: None,
-        },
-    );
+    dispatch(view, cx, activate(repo));
+}
+
+fn activate(repo: u64) -> Msg {
+    Msg::SetActiveRepo {
+        repo_id: RepoId(repo),
+    }
+}
+
+fn select(repo: u64, commit: &str) -> Msg {
+    Msg::SelectCommit {
+        request_id: None,
+        repo_id: RepoId(repo),
+        commit_id: CommitId(commit.into()),
+    }
 }
 
 fn select_commit(
@@ -168,15 +404,7 @@ fn select_commit(
     repo: u64,
     commit: &str,
 ) {
-    dispatch(
-        view,
-        cx,
-        Msg::SelectCommit {
-            request_id: None,
-            repo_id: RepoId(repo),
-            commit_id: CommitId(commit.into()),
-        },
-    );
+    dispatch(view, cx, select(repo, commit));
 }
 
 fn select_view(
@@ -224,6 +452,75 @@ fn can_step(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext)
         let view = view.read(app);
         [ViewNavDir::Back, ViewNavDir::Forward].map(|dir| view.timeline_step(dir, app).is_some())
     })
+}
+
+fn cursor(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> VisitId {
+    cx.update(|_, app| {
+        let root = view.read(app);
+        assert_eq!(
+            root.repositories.navigation.timeline.current(),
+            root.shown_place().as_ref(),
+            "cursor and visible destination"
+        );
+        root.repositories
+            .navigation
+            .timeline
+            .current_id()
+            .expect("a committed visit")
+    })
+}
+
+fn assert_history(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    repo: u64,
+    commit: Option<&str>,
+) -> VisitId {
+    assert_eq!(shown(view, cx), (repo, None, commit.map(str::to_owned)));
+    let selector = cx.update(|_, app| {
+        if view
+            .read(app)
+            .active_repo()
+            .unwrap()
+            .diff_state
+            .diff_target
+            .is_some()
+        {
+            "diff_file_header"
+        } else {
+            "history_mode_header"
+        }
+    });
+    assert!(cx.debug_bounds(selector).is_some(), "{selector} is drawn");
+    cursor(view, cx)
+}
+
+fn assert_review(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    repo: u64,
+    page: ReviewPlace,
+    presentation: Presentation,
+) -> VisitId {
+    assert!(cx.debug_bounds(page.key).is_some(), "{page:?} is drawn");
+    assert!(
+        cx.debug_bounds(presentation.marker()).is_some(),
+        "{presentation:?} is drawn"
+    );
+    cx.update(|_, app| {
+        let root = view.read(app);
+        let active = root.active_repo().unwrap();
+        assert_eq!(active.id, RepoId(repo));
+        let entry = root.repositories.navigation.timeline.current().unwrap();
+        assert!(
+            matches!(&entry.destination,
+                Destination::View { id, place: Some(place) }
+                if *id == Views::reviews() && place.key.as_ref() == page.key
+            ),
+            "cursor {entry:?} should identify {page:?}"
+        );
+    });
+    cursor(view, cx)
 }
 
 #[gpui::test]
@@ -281,6 +578,10 @@ fn choosing_a_view_tab_is_a_step(cx: &mut gpui::TestAppContext) {
     click_debug_selector(cx, "repository_view_0");
     settle(&view, cx);
     assert_eq!(shown(&view, cx).1, Some(0));
+    assert!(cx.debug_bounds("timeline_plain").is_some());
+    let plain = cursor(&view, cx);
+    select_view(&view, cx, Some(0));
+    assert_eq!(cursor(&view, cx), plain);
 
     step(&view, cx, false);
     assert_eq!(
@@ -290,12 +591,266 @@ fn choosing_a_view_tab_is_a_step(cx: &mut gpui::TestAppContext) {
     );
     step(&view, cx, true);
     assert_eq!(shown(&view, cx).1, Some(0));
+    assert_eq!(cursor(&view, cx), plain);
 
     // The view is the place its tab was left on, and comes back with it.
     switch_tab(&view, cx, 2);
     assert_eq!(shown(&view, cx), (2, None, None));
     step(&view, cx, false);
     assert_eq!(shown(&view, cx), (1, Some(0), Some("shown".into())));
+    assert_eq!(cursor(&view, cx), plain);
+}
+
+#[gpui::test]
+fn history_restores_the_exact_file_and_commit_across_manual_tab_visits(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = open_window(cx, 2);
+    select_commit(&view, cx, 1, "reviewed");
+    let commit = cursor(&view, cx);
+    let target = DiffTarget::commit(CommitId("revision".into()), "src/old.rs".into());
+    dispatch(
+        &view,
+        cx,
+        Msg::OpenFileContent {
+            repo_id: RepoId(1),
+            source: gitcomet_core::domain::FileSource::Commit(CommitId("revision".into())),
+            path: "src/old.rs".into(),
+        },
+    );
+    let file = cursor(&view, cx);
+    let assert_file = |cx: &mut gpui::VisualTestContext| {
+        assert_history(&view, cx, 1, Some("reviewed"));
+        cx.update(|_, app| {
+            let repo = view.read(app).active_repo().unwrap();
+            assert_eq!(repo.diff_state.diff_target.as_ref(), Some(&target));
+            assert!(repo.diff_state.content_preview);
+        });
+        assert_eq!(cursor(&view, cx), file);
+    };
+    assert_file(cx);
+
+    switch_tab(&view, cx, 2);
+    let other_tip = cursor(&view, cx);
+    select_commit(&view, cx, 2, "other");
+    let other_commit = cursor(&view, cx);
+    switch_tab(&view, cx, 1);
+    let manual = assert_history(&view, cx, 1, None);
+    assert_ne!(manual, file);
+
+    step(&view, cx, false);
+    assert_eq!(assert_history(&view, cx, 2, Some("other")), other_commit);
+    step(&view, cx, false);
+    assert_eq!(assert_history(&view, cx, 2, None), other_tip);
+    step(&view, cx, false);
+    assert_file(cx);
+    step(&view, cx, false);
+    assert_eq!(assert_history(&view, cx, 1, Some("reviewed")), commit);
+    cx.update(|_, app| {
+        assert!(
+            view.read(app)
+                .active_repo()
+                .unwrap()
+                .diff_state
+                .diff_target
+                .is_none()
+        )
+    });
+    step(&view, cx, true);
+    assert_file(cx);
+    for (repo, selected, visit) in [
+        (2, None, other_tip),
+        (2, Some("other"), other_commit),
+        (1, None, manual),
+    ] {
+        step(&view, cx, true);
+        assert_eq!(assert_history(&view, cx, repo, selected), visit);
+    }
+}
+
+#[gpui::test]
+fn branching_discards_forward_visits_even_after_manually_reentering_their_tab(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = open_window(cx, 2);
+    select_commit(&view, cx, 1, "base");
+    let base = cursor(&view, cx);
+    switch_tab(&view, cx, 2);
+    select_commit(&view, cx, 2, "discarded");
+    step(&view, cx, false);
+    step(&view, cx, false);
+    assert_eq!(cursor(&view, cx), base);
+    assert_eq!(rows(&view, cx, true).len(), 2);
+
+    select_view(&view, cx, Some(0));
+    let branch = cursor(&view, cx);
+    assert_eq!(can_step(&view, cx), [true, false]);
+    switch_tab(&view, cx, 2);
+    let tip = assert_history(&view, cx, 2, None);
+    assert_eq!(
+        rows(&view, cx, false),
+        [
+            row("Plain", "nav-timeline-1 · Plain"),
+            row("base", "nav-timeline-1 · History"),
+            row("Working tree", "nav-timeline-1 · History"),
+        ]
+    );
+    step(&view, cx, false);
+    assert!(cx.debug_bounds("timeline_plain").is_some());
+    assert_eq!(cursor(&view, cx), branch);
+    step(&view, cx, false);
+    assert_history(&view, cx, 1, Some("base"));
+    assert_eq!(
+        rows(&view, cx, true),
+        [
+            row("Plain", "nav-timeline-1 · Plain"),
+            row("Working tree", "nav-timeline-2 · History"),
+        ]
+    );
+    step(&view, cx, true);
+    step(&view, cx, true);
+    assert_eq!(assert_history(&view, cx, 2, None), tip);
+    assert_eq!(can_step(&view, cx), [true, false]);
+}
+
+#[gpui::test]
+fn coalesced_store_publications_preserve_the_order_of_history_and_tab_visits(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = open_window(cx, 2);
+    let store = ready_store(&view, cx, 1);
+    let origin = cursor(&view, cx);
+    cx.update(|_, app| {
+        for msg in [
+            select(1, "first"),
+            select(1, "second"),
+            activate(2),
+            select(2, "third"),
+            activate(1),
+            select(1, "fourth"),
+        ] {
+            store.dispatch(msg);
+        }
+        reduced(&store);
+        let state = store.snapshot();
+        assert_eq!(state.active_repo, Some(RepoId(1)));
+        assert_eq!(
+            state.repos[0].history_state.selected_commit,
+            Some(CommitId("fourth".into()))
+        );
+        assert_eq!(
+            state.repos[1].history_state.selected_commit,
+            Some(CommitId("third".into()))
+        );
+        assert_eq!(
+            view.read(app).repositories.navigation.timeline.current_id(),
+            Some(origin)
+        );
+        assert!(
+            view.read(app)
+                .active_repo()
+                .unwrap()
+                .history_state
+                .selected_commit
+                .is_none()
+        );
+    });
+    settle(&view, cx);
+    assert_history(&view, cx, 1, Some("fourth"));
+
+    let path = [
+        (1, None),
+        (1, Some("first")),
+        (1, Some("second")),
+        (2, None),
+        (2, Some("third")),
+        (1, None),
+        (1, Some("fourth")),
+    ];
+    let mut visits = vec![cursor(&view, cx)];
+    for &(repo, selected) in path[..path.len() - 1].iter().rev() {
+        step(&view, cx, false);
+        visits.push(assert_history(&view, cx, repo, selected));
+    }
+    assert_eq!(visits.last(), Some(&origin));
+    assert_eq!(can_step(&view, cx), [false, true]);
+    for (&(repo, selected), visit) in path[1..].iter().zip(visits.iter().rev().skip(1)) {
+        step(&view, cx, true);
+        assert_eq!(assert_history(&view, cx, repo, selected), *visit);
+    }
+    assert_eq!(can_step(&view, cx), [true, false]);
+}
+
+#[gpui::test]
+fn back_before_publication_seeks_the_first_of_two_reduced_commits(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = open_window(cx, 1);
+    let store = ready_store(&view, cx, 1);
+    let origin = assert_history(&view, cx, 1, None);
+    cx.update(|window, app| {
+        store.dispatch(select(1, "first"));
+        store.dispatch(select(1, "second"));
+        reduced(&store);
+        assert_eq!(
+            store.snapshot().repos[0].history_state.selected_commit,
+            Some(CommitId("second".into()))
+        );
+        view.update(app, |root, cx| {
+            assert!(
+                root.active_repo()
+                    .unwrap()
+                    .history_state
+                    .selected_commit
+                    .is_none()
+            );
+            assert_eq!(
+                root.repositories.navigation.timeline.current_id(),
+                Some(origin)
+            );
+            root.step_timeline(ViewNavDir::Back, window, cx);
+        });
+    });
+    settle(&view, cx);
+    let first = assert_history(&view, cx, 1, Some("first"));
+    assert_ne!(first, origin);
+    assert_eq!(can_step(&view, cx), [true, true]);
+    step(&view, cx, true);
+    assert_history(&view, cx, 1, Some("second"));
+    assert_eq!(can_step(&view, cx), [true, false]);
+}
+
+#[gpui::test]
+fn rapid_back_and_forward_between_repositories_before_a_store_publication_land_at_the_origin(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = open_window(cx, 2);
+    select_commit(&view, cx, 1, "left");
+    switch_tab(&view, cx, 2);
+    let origin = cursor(&view, cx);
+    let before = rows(&view, cx, false);
+    let store = ready_store(&view, cx, 2);
+    cx.update(|window, app| {
+        view.update(app, |root, cx| {
+            root.step_timeline(ViewNavDir::Back, window, cx);
+            reduced(&store);
+            assert_eq!(store.snapshot().active_repo, Some(RepoId(1)));
+            assert_eq!(root.active_repo().unwrap().id, RepoId(2));
+            assert_eq!(
+                root.repositories.navigation.timeline.current_id(),
+                Some(origin)
+            );
+            root.step_timeline(ViewNavDir::Forward, window, cx);
+        });
+    });
+    settle(&view, cx);
+    ready_store(&view, cx, 2);
+    assert_eq!(assert_history(&view, cx, 2, None), origin);
+    assert_eq!(rows(&view, cx, false), before);
+    assert_eq!(can_step(&view, cx), [true, false]);
+
+    step(&view, cx, false);
+    assert_history(&view, cx, 1, Some("left"));
+    step(&view, cx, true);
+    assert_eq!(cursor(&view, cx), origin);
 }
 
 #[gpui::test]
@@ -373,6 +928,68 @@ fn reviewing_local_changes_from_another_tab_is_one_step(cx: &mut gpui::TestAppCo
     assert_eq!(shown(&view, cx), (2, None, None));
 }
 
+#[gpui::test]
+fn an_extension_reveal_resolved_after_the_tab_switch_is_one_visit(cx: &mut gpui::TestAppContext) {
+    let (views, view, cx) = open_window_with_views(cx, 1);
+    let store = ready_store(&view, cx, 1);
+    let mut state = (*store.snapshot()).clone();
+    // The test delivers the target's lookup result after the activation is acknowledged.
+    state.repos.push(ready_repo(2));
+    store.replace_snapshot_for_test(Arc::new(state));
+    settle(&view, cx);
+
+    views.enter_queue(&view, cx, 1);
+    views.visit(&view, cx, 1, REVIEW);
+    let origin = assert_review(&view, cx, 1, REVIEW, Live);
+    let before = store.snapshot().nav_ack;
+    let (host, target) = host_and_repository(&view, cx, 2);
+    assert!(
+        store
+            .attached_repository(target.repo_id(), target.lifetime())
+            .is_none()
+    );
+    let reference = CommitId("abc1234".into());
+    let full = "abc1234567890123456789012345678901234567";
+    cx.update(|_, app| host.reveal_commit(&target, &reference, app).unwrap());
+    settle(&view, cx);
+    let waiting = store.snapshot();
+    assert_eq!(waiting.active_repo, Some(target.repo_id()));
+    assert!(
+        waiting.nav_ack > before,
+        "the initial navigation was acknowledged"
+    );
+    let history = &waiting.repos[1].history_state;
+    assert_eq!(history.reveal_target.as_ref(), Some(&reference));
+    assert!(history.selected_commit.is_none());
+
+    test_support::install_working_tree_repositories(&store);
+    dispatch(
+        &view,
+        cx,
+        Msg::Internal(gitcomet_state::msg::InternalMsg::CommitRevealResolved {
+            repo_id: target.repo_id(),
+            reference,
+            result: Ok(gitcomet_core::domain::CommitDetails {
+                id: CommitId(full.into()),
+                message: "Resolved review".into(),
+                author_name: "Test".into(),
+                author_email: "test@example.invalid".into(),
+                authored_at_unix: 0,
+                committed_at: String::new(),
+                committed_at_unix: 0,
+                parent_ids: vec![],
+                files: vec![],
+            }),
+        }),
+    );
+    let resolved = assert_history(&view, cx, 2, Some(full));
+    step(&view, cx, false);
+    assert_eq!(assert_review(&view, cx, 1, REVIEW, Live), origin);
+    step(&view, cx, true);
+    assert_eq!(assert_history(&view, cx, 2, Some(full)), resolved);
+    assert_eq!(can_step(&view, cx), [true, false]);
+}
+
 /// The timeline's current place is what the window shows, whatever led
 /// there.
 #[gpui::test]
@@ -382,7 +999,7 @@ fn the_current_place_follows_what_is_shown(cx: &mut gpui::TestAppContext) {
         cx.update(|_, app| {
             let view = view.read(app);
             (
-                view.nav_timeline.current().cloned(),
+                view.repositories.navigation.timeline.current().cloned(),
                 view.shown_place(),
                 view.active_repo().map(repo_key),
             )
@@ -401,12 +1018,6 @@ fn the_current_place_follows_what_is_shown(cx: &mut gpui::TestAppContext) {
         assert_eq!(recorded, shown, "after act {act}");
         assert_eq!(recorded.map(|entry| entry.repo), active, "after act {act}");
     }
-}
-
-const TRAIL: usize = 1;
-
-fn place(key: &'static str, number: u32) -> Place {
-    Place::new(key, format!("Place {number}")).with_data(number)
 }
 
 /// The repository `repo` as an extension names it, with the window's host.
@@ -429,23 +1040,81 @@ fn host_and_repository(
     })
 }
 
-/// The trail view says the user is at `place` in repository `repo`.
-fn record_place(
+impl Views {
+    fn visit(
+        &self,
+        view: &gpui::Entity<GitCometView>,
+        cx: &mut gpui::VisualTestContext,
+        repo: u64,
+        page: ReviewPlace,
+    ) {
+        let (host, repository) = host_and_repository(view, cx, repo);
+        cx.update(|window, app| {
+            self.show(&repository, page, Live, window);
+            host.record_place(&repository, &Self::reviews(), page.place(), app)
+                .unwrap();
+        });
+        settle(view, cx);
+    }
+
+    fn enter_queue(
+        &self,
+        view: &gpui::Entity<GitCometView>,
+        cx: &mut gpui::VisualTestContext,
+        repo: u64,
+    ) {
+        select_view(view, cx, Some(REVIEWS));
+        let unnamed = cursor(view, cx);
+        let (host, repository) = host_and_repository(view, cx, repo);
+        cx.update(|window, app| {
+            self.show(&repository, QUEUE, Live, window);
+            host.update_place(&repository, &Self::reviews(), QUEUE.place(), app)
+                .unwrap();
+        });
+        settle(view, cx);
+        assert_eq!(
+            cursor(view, cx),
+            unnamed,
+            "naming the queue keeps the visit"
+        );
+        assert_review(view, cx, repo, QUEUE, Live);
+    }
+
+    fn requests(&self) -> Vec<(RepoId, ReviewPlace)> {
+        std::mem::take(&mut self.0.borrow_mut().requests)
+    }
+
+    fn displayed(&self) -> Vec<(RepoId, ReviewPlace)> {
+        std::mem::take(&mut self.0.borrow_mut().displayed)
+    }
+}
+
+fn places_changed(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext, repo: u64) {
+    let (host, repository) = host_and_repository(view, cx, repo);
+    cx.update(|_, app| {
+        host.places_changed(&repository, &Views::reviews(), app)
+            .unwrap()
+    });
+    cx.run_until_parked();
+    test_support::redraw(cx);
+}
+
+fn navigate(
     view: &gpui::Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
     repo: u64,
-    place: Place,
+    page: ReviewPlace,
 ) {
     let (host, repository) = host_and_repository(view, cx, repo);
     cx.update(|_, app| {
-        host.record_place(&repository, &Views::trail(), place, app)
-            .unwrap()
+        host.navigate(
+            &repository,
+            ViewTarget::Extension(Views::reviews()),
+            Some(page.place()),
+            app,
+        )
+        .unwrap()
     });
-    settle(view, cx);
-}
-
-fn restored(views: &Views) -> Vec<Shown> {
-    std::mem::take(&mut *views.restored.borrow_mut())
 }
 
 fn side_button(
@@ -467,135 +1136,387 @@ fn side_button(
     settle(view, cx);
 }
 
-/// A view's places are steps, and Back asks the view to show the place
-/// before with the data it was recorded with. The mouse side buttons step
-/// the same timeline.
 #[gpui::test]
-fn back_restores_an_extension_place_with_its_data(cx: &mut gpui::TestAppContext) {
+fn the_first_deliberate_detail_appends_and_an_unnamed_visit_stops_being_replayable(
+    cx: &mut gpui::TestAppContext,
+) {
     let (views, view, cx) = open_window_with_views(cx, 1);
-    select_view(&view, cx, Some(TRAIL));
-    record_place(&view, cx, 1, place("first", 1));
-    record_place(&view, cx, 1, place("second", 2));
-    assert_eq!(restored(&views), [], "recording asks nothing of the view");
-
-    side_button(&view, cx, gpui::NavigationDirection::Back);
-    assert_eq!(restored(&views), [("first".to_string(), Some(1))]);
-    assert_eq!(shown(&view, cx).1, Some(TRAIL));
-
-    side_button(&view, cx, gpui::NavigationDirection::Forward);
-    assert_eq!(restored(&views), [("second".to_string(), Some(2))]);
-
-    // The view's first place named the visit: one more Back is History.
+    select_view(&view, cx, Some(REVIEWS));
+    let unnamed = cursor(&view, cx);
+    select_view(&view, cx, None);
+    assert_eq!(
+        rows(&view, cx, false)[0],
+        row("Reviews", "nav-timeline-1 · Reviews")
+    );
     step(&view, cx, false);
+    assert_eq!(cursor(&view, cx), unnamed);
+    views.visit(&view, cx, 1, REVIEW);
+    assert_ne!(cursor(&view, cx), unnamed);
+    assert_review(&view, cx, 1, REVIEW, Live);
+    assert_eq!(
+        rows(&view, cx, false),
+        [row("Working tree", "nav-timeline-1 · History")]
+    );
     step(&view, cx, false);
-    assert_eq!(shown(&view, cx).1, None);
-    assert_eq!(can_step(&view, cx), [false, true]);
+    assert_history(&view, cx, 1, None);
+    assert_eq!(
+        rows(&view, cx, true),
+        [row("Review #7", "nav-timeline-1 · Reviews")]
+    );
 }
 
 #[gpui::test]
-fn back_passes_a_place_the_view_cannot_show(cx: &mut gpui::TestAppContext) {
+fn mouse_navigation_shows_the_queue_cached_review_and_unavailable_revision_file(
+    cx: &mut gpui::TestAppContext,
+) {
     let (views, view, cx) = open_window_with_views(cx, 1);
-    select_view(&view, cx, Some(TRAIL));
-    for (key, number) in [("first", 1), ("second", 2), ("third", 3)] {
-        record_place(&view, cx, 1, place(key, number));
+    views.enter_queue(&view, cx, 1);
+    let queue = cursor(&view, cx);
+    views.visit(&view, cx, 1, REVIEW);
+    let review = cursor(&view, cx);
+    views.visit(&view, cx, 1, FILE);
+    let file = cursor(&view, cx);
+    assert!(views.requests().is_empty());
+    views.respond(1, REVIEW, Show(Cached));
+    views.respond(1, FILE, Show(Unavailable));
+
+    use gpui::NavigationDirection::{Back, Forward};
+    for (direction, page, presentation, visit) in [
+        (Back, REVIEW, Cached, review),
+        (Back, QUEUE, Live, queue),
+        (Forward, REVIEW, Cached, review),
+        (Forward, FILE, Unavailable, file),
+    ] {
+        side_button(&view, cx, direction);
+        assert_eq!(assert_review(&view, cx, 1, page, presentation), visit);
+        assert_eq!(views.displayed(), [(RepoId(1), page)]);
     }
-    views.gone.borrow_mut().push("second");
-
-    step(&view, cx, false);
-    assert_eq!(
-        restored(&views),
-        [("first".to_string(), Some(1))],
-        "the place that is gone is passed"
-    );
-    step(&view, cx, true);
-    assert_eq!(restored(&views), [("third".to_string(), Some(3))]);
-}
-
-/// A view that takes time to show a place, and lands beside it, records
-/// where it landed without dropping what Forward leads to.
-#[gpui::test]
-fn places_recorded_during_a_restore_keep_forward(cx: &mut gpui::TestAppContext) {
-    let (views, view, cx) = open_window_with_views(cx, 1);
-    select_view(&view, cx, Some(TRAIL));
-    for (key, number) in [("first", 1), ("second", 2), ("third", 3)] {
-        record_place(&view, cx, 1, place(key, number));
-    }
-
-    views.slow.set(true);
-    step(&view, cx, false);
-    assert_eq!(restored(&views), [("second".to_string(), Some(2))]);
-    record_place(&view, cx, 1, place("beside second", 22));
-    assert_eq!(can_step(&view, cx), [true, true], "Forward is kept");
-
-    // Once the restore ends, a place is a step again.
-    views.held.borrow_mut().take();
-    views.slow.set(false);
-    step(&view, cx, true);
-    assert_eq!(restored(&views), [("third".to_string(), Some(3))]);
-    step(&view, cx, false);
-    assert_eq!(
-        restored(&views),
-        [("beside second".to_string(), Some(22))],
-        "the place the restore landed on took the entry"
-    );
-    record_place(&view, cx, 1, place("fourth", 4));
     assert_eq!(can_step(&view, cx), [true, false]);
 }
 
-/// An extension's navigate to a place is one step: the host selects the
-/// view, asks it for the place and records it, whatever the view records
-/// on its way there.
 #[gpui::test]
-fn navigating_to_a_place_is_one_step(cx: &mut gpui::TestAppContext) {
-    let (views, view, cx) = open_window_with_views(cx, 1);
-    select_commit(&view, cx, 1, "here");
-    views.slow.set(true);
-    let (host, repository) = host_and_repository(&view, cx, 1);
+fn a_direct_jump_keeps_history_visible_through_both_stages_and_adds_one_visit(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (views, view, cx) = open_window_with_views(cx, 2);
+    select_commit(&view, cx, 1, "origin");
+    let origin = cursor(&view, cx);
+    let load = views.stage_file_load(2);
+    let store = ready_store(&view, cx, 1);
+    navigate(&view, cx, 2, FILE);
+    settle(&view, cx);
+    assert_eq!(views.requests(), [(RepoId(2), FILE)]);
+    assert_eq!(assert_history(&view, cx, 1, Some("origin")), origin);
+
+    load.review.send(()).unwrap();
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    assert_eq!(load.prepared.get(), Some(REVIEW));
+    assert_eq!(store.snapshot().active_repo, Some(RepoId(1)));
+    assert_eq!(assert_history(&view, cx, 1, Some("origin")), origin);
+    assert!(views.displayed().is_empty());
+
+    load.file.send(()).unwrap();
+    settle(&view, cx);
+    assert_eq!(load.prepared.get(), Some(FILE));
+    let file = assert_review(&view, cx, 2, FILE, Live);
+    assert_eq!(views.displayed(), [(RepoId(2), FILE)]);
+    step(&view, cx, false);
+    assert_eq!(assert_history(&view, cx, 1, Some("origin")), origin);
+    step(&view, cx, true);
+    assert_eq!(assert_review(&view, cx, 2, FILE, Live), file);
+    assert_eq!(can_step(&view, cx), [true, false]);
+}
+
+#[gpui::test]
+fn forward_during_a_cross_tab_back_discards_the_late_file_presentation(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (views, view, cx) = open_window_with_views(cx, 2);
+    views.enter_queue(&view, cx, 1);
+    views.visit(&view, cx, 1, FILE);
+    switch_tab(&view, cx, 2);
+    let origin = cursor(&view, cx);
+    let load = views.stage_file_load(1);
+    ready_store(&view, cx, 2);
+
+    cx.update(|_, app| view.update(app, |root, cx| root.dispatch_global_nav(false, cx)));
+    cx.run_until_parked();
+    assert_eq!(views.requests(), [(RepoId(1), FILE)]);
+    load.review.send(()).unwrap();
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    assert_eq!(load.prepared.get(), Some(REVIEW));
+    assert_eq!(assert_history(&view, cx, 2, None), origin);
+    assert!(
+        can_step(&view, cx)[1],
+        "Forward can reverse the pending Back"
+    );
+
+    cx.update(|_, app| view.update(app, |root, cx| root.dispatch_global_nav(true, cx)));
+    load.file.send(()).unwrap();
+    settle(&view, cx);
+    assert_eq!(load.prepared.get(), Some(FILE));
+    ready_store(&view, cx, 2);
+    assert_eq!(assert_history(&view, cx, 2, None), origin);
+    assert!(
+        views.displayed().is_empty(),
+        "the superseded show closure ran"
+    );
+    assert_eq!(can_step(&view, cx), [true, false]);
+
+    step(&view, cx, false);
+    assert_review(&view, cx, 1, FILE, Live);
+    assert_eq!(views.displayed(), [(RepoId(1), FILE)]);
+}
+
+#[gpui::test]
+fn closing_the_repository_preparing_back_continues_to_the_next_open_visit(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (views, view, cx) = open_window_with_views(cx, 3);
+    select_commit(&view, cx, 1, "older");
+    let older = cursor(&view, cx);
+    switch_tab(&view, cx, 2);
+    views.enter_queue(&view, cx, 2);
+    views.visit(&view, cx, 2, FILE);
+    switch_tab(&view, cx, 3);
+    let origin = cursor(&view, cx);
+    let load = views.stage_file_load(2);
+    let store = ready_store(&view, cx, 3);
+
+    cx.update(|_, app| view.update(app, |root, cx| root.dispatch_global_nav(false, cx)));
+    load.review.send(()).unwrap();
+    cx.run_until_parked();
+    assert_eq!(load.prepared.get(), Some(REVIEW));
+    assert_eq!(views.requests(), [(RepoId(2), FILE)]);
+    assert_eq!(assert_history(&view, cx, 3, None), origin);
+    store.dispatch(Msg::CloseRepo { repo_id: RepoId(2) });
+    settle(&view, cx);
+    assert_eq!(assert_history(&view, cx, 1, Some("older")), older);
+    assert!(
+        store
+            .snapshot()
+            .repos
+            .iter()
+            .all(|repo| repo.id != RepoId(2))
+    );
+
+    load.file.send(()).unwrap();
+    settle(&view, cx);
+    assert_eq!(load.prepared.get(), Some(FILE));
+    assert!(views.displayed().is_empty());
+    assert_eq!(assert_history(&view, cx, 1, Some("older")), older);
+    step(&view, cx, true);
+    assert_eq!(assert_history(&view, cx, 3, None), origin);
+}
+
+#[gpui::test]
+fn coalesced_close_and_reopen_of_the_same_tab_resets_its_view_and_place(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (views, view, cx) = open_window_with_views(cx, 2);
+    switch_tab(&view, cx, 2);
+    switch_tab(&view, cx, 1);
+    views.enter_queue(&view, cx, 1);
+    views.visit(&view, cx, 1, FILE);
+    let before = assert_review(&view, cx, 1, FILE, Live);
+    let (host, old) = host_and_repository(&view, cx, 1);
+    let store = ready_store(&view, cx, 1);
     cx.update(|_, app| {
-        host.navigate(
-            &repository,
-            ViewTarget::Extension(Views::trail()),
-            Some(place("pull", 7)),
-            app,
-        )
-        .unwrap()
+        store.dispatch(Msg::CloseRepo { repo_id: RepoId(1) });
+        reduced(&store);
+        let mut state = (*store.snapshot()).clone();
+        assert!(state.repos.iter().all(|repo| repo.id != old.repo_id()));
+        let reopened = ready_repo(1);
+        assert_eq!(old.workdir(), reopened.spec.workdir);
+        assert_ne!(old.lifetime(), reopened.lifetime());
+        state.repos.insert(0, reopened);
+        store.replace_snapshot_for_test(Arc::new(state));
+        test_support::install_working_tree_repositories(&store);
+        store.dispatch(activate(1));
+        reduced(&store);
+        assert_eq!(store.snapshot().active_repo, Some(RepoId(1)));
+        assert_eq!(
+            view.read(app).active_repo().unwrap().lifetime(),
+            old.lifetime()
+        );
+        assert_eq!(
+            view.read(app).repositories.navigation.timeline.current_id(),
+            Some(before)
+        );
     });
     settle(&view, cx);
-    assert_eq!(shown(&view, cx).1, Some(TRAIL));
-    assert_eq!(restored(&views), [("pull".to_string(), Some(7))]);
-    // The view shows its list while the pull request loads, then the pull
-    // request, and only then ends the restore.
-    record_place(&view, cx, 1, place("list", 0));
-    record_place(&view, cx, 1, place("pull", 7));
-    views.held.borrow_mut().take();
-    views.slow.set(false);
+    assert_history(&view, cx, 1, None);
+    assert_eq!(
+        rows(&view, cx, false),
+        [row("Working tree", "nav-timeline-2 · History")]
+    );
+    cx.update(|_, app| {
+        assert_eq!(
+            host.record_place(&old, &Views::reviews(), FILE.place(), app),
+            Err(HostError::RepositoryClosed)
+        )
+    });
 
-    step(&view, cx, false);
-    assert_eq!(shown(&view, cx), (1, None, Some("here".into())));
-    assert_eq!(can_step(&view, cx), [true, true]);
-    step(&view, cx, true);
-    assert_eq!(shown(&view, cx).1, Some(TRAIL));
-    assert_eq!(restored(&views), [("pull".to_string(), Some(7))]);
-    assert_eq!(can_step(&view, cx), [true, false]);
+    select_view(&view, cx, Some(REVIEWS));
+    assert!(cx.debug_bounds(QUEUE.key).is_some());
+    cx.update(|_, app| {
+        let root = view.read(app);
+        assert!(matches!(
+            &root
+                .repositories
+                .navigation
+                .timeline
+                .current()
+                .unwrap()
+                .destination,
+            Destination::View { place: None, .. }
+        ));
+    });
+    cursor(&view, cx);
+    assert!(views.requests().is_empty());
 }
 
-/// A place recorded while its view is not what the window shows is no
-/// step; it is where the view is when it is shown next.
 #[gpui::test]
-fn a_place_recorded_off_screen_is_only_remembered(cx: &mut gpui::TestAppContext) {
-    let (views, view, cx) = open_window_with_views(cx, 2);
-    record_place(&view, cx, 1, place("unseen", 1));
-    record_place(&view, cx, 2, place("other tab", 2));
-    assert_eq!(can_step(&view, cx), [false, false]);
+fn a_new_owner_visit_supersedes_a_replay_preparing_in_the_visible_view(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (views, view, cx) = open_window_with_views(cx, 1);
+    views.enter_queue(&view, cx, 1);
+    views.visit(&view, cx, 1, FILE);
+    views.visit(&view, cx, 1, DRAFT);
+    select_view(&view, cx, Some(0));
+    step(&view, cx, false);
+    let origin = assert_review(&view, cx, 1, DRAFT, Live);
+    assert_eq!(views.displayed(), [(RepoId(1), DRAFT)]);
+    let load = views.stage_file_load(1);
+    cx.update(|_, app| view.update(app, |root, cx| root.dispatch_global_nav(false, cx)));
+    load.review.send(()).unwrap();
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    assert_eq!(load.prepared.get(), Some(REVIEW));
+    assert_eq!(assert_review(&view, cx, 1, DRAFT, Live), origin);
+    views.visit(&view, cx, 1, REVIEW);
+    let branch = cursor(&view, cx);
+    load.file.send(()).unwrap();
+    settle(&view, cx);
+    assert_eq!(load.prepared.get(), Some(FILE));
+    assert_eq!(assert_review(&view, cx, 1, REVIEW, Live), branch);
+    assert!(views.displayed().is_empty());
+    assert_eq!(can_step(&view, cx), [true, false]);
+    step(&view, cx, false);
+    assert_eq!(assert_review(&view, cx, 1, DRAFT, Live), origin);
+}
 
-    select_view(&view, cx, Some(TRAIL));
+#[gpui::test]
+fn each_direction_retries_declined_drafts_in_order_without_showing_them(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (views, view, cx) = open_window_with_views(cx, 1);
+    let other = ReviewPlace::new("draft/20", "Draft #20");
+    views.enter_queue(&view, cx, 1);
+    for page in [REVIEW, DRAFT, other, FILE] {
+        views.visit(&view, cx, 1, page);
+    }
+    views.respond(1, DRAFT, Decline);
+    views.respond(1, other, Decline);
+    step(&view, cx, false);
+    assert_review(&view, cx, 1, REVIEW, Live);
+    assert_eq!(
+        views.requests(),
+        [(RepoId(1), other), (RepoId(1), DRAFT), (RepoId(1), REVIEW)]
+    );
+    assert_eq!(views.displayed(), [(RepoId(1), REVIEW)]);
+
+    places_changed(&view, cx, 1);
+    step(&view, cx, true);
+    assert_review(&view, cx, 1, FILE, Live);
+    assert_eq!(
+        views.requests(),
+        [(RepoId(1), DRAFT), (RepoId(1), other), (RepoId(1), FILE)]
+    );
+    assert_eq!(views.displayed(), [(RepoId(1), FILE)]);
+}
+
+#[gpui::test]
+fn all_forward_candidates_decline_and_an_owner_change_enables_the_button_again(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (views, view, cx) = open_window_with_views(cx, 2);
+    views.enter_queue(&view, cx, 1);
+    let origin = cursor(&view, cx);
+    for page in [DRAFT, FILE] {
+        views.visit(&view, cx, 1, page);
+    }
+    step(&view, cx, false);
+    step(&view, cx, false);
+    assert_eq!(views.requests(), [(RepoId(1), DRAFT), (RepoId(1), QUEUE)]);
+    assert_eq!(views.displayed(), [(RepoId(1), DRAFT), (RepoId(1), QUEUE)]);
+    views.respond(1, DRAFT, Decline);
+    views.respond(1, FILE, Decline);
+
+    step(&view, cx, true);
+    assert_eq!(assert_review(&view, cx, 1, QUEUE, Live), origin);
+    assert_eq!(views.requests(), [(RepoId(1), DRAFT), (RepoId(1), FILE)]);
+    assert!(views.displayed().is_empty());
+    assert_eq!(can_step(&view, cx), [true, false]);
+
+    views.respond(1, FILE, Show(Cached));
+    views.respond(1, DRAFT, Hidden);
+    places_changed(&view, cx, 2);
+    assert!(
+        rows(&view, cx, true).is_empty(),
+        "another repository's notification preserves the declines"
+    );
+    places_changed(&view, cx, 1);
+    assert_eq!(
+        rows(&view, cx, true),
+        [row("src/lib.rs at a1b2c3d4", "nav-timeline-1 · Reviews")]
+    );
+    click_debug_selector(cx, "global_nav_forward");
+    settle(&view, cx);
+    assert_review(&view, cx, 1, FILE, Cached);
+    assert_eq!(views.requests(), [(RepoId(1), FILE)]);
+}
+
+#[gpui::test]
+fn explicitly_navigating_to_a_declined_draft_keeps_the_origin_and_forward_visit(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (views, view, cx) = open_window_with_views(cx, 1);
+    select_commit(&view, cx, 1, "origin");
+    let origin = cursor(&view, cx);
+    select_view(&view, cx, Some(0));
+    step(&view, cx, false);
+    let ahead = rows(&view, cx, true);
+    views.respond(1, DRAFT, Decline);
+
+    navigate(&view, cx, 1, DRAFT);
+    settle(&view, cx);
+    assert_eq!(views.requests(), [(RepoId(1), DRAFT)]);
+    assert!(views.displayed().is_empty());
+    assert_eq!(assert_history(&view, cx, 1, Some("origin")), origin);
+    assert_eq!(rows(&view, cx, true), ahead);
+    step(&view, cx, true);
+    assert!(cx.debug_bounds("timeline_plain").is_some());
+    cursor(&view, cx);
+}
+
+#[gpui::test]
+fn a_place_recorded_off_screen_is_remembered_for_its_repository(cx: &mut gpui::TestAppContext) {
+    let (views, view, cx) = open_window_with_views(cx, 2);
+    let origin = cursor(&view, cx);
+    views.visit(&view, cx, 1, REVIEW);
+    views.visit(&view, cx, 2, DRAFT);
+    assert_eq!(cursor(&view, cx), origin);
+    assert_eq!(can_step(&view, cx), [false, false]);
+    select_view(&view, cx, Some(REVIEWS));
+    assert_review(&view, cx, 1, REVIEW, Live);
     select_view(&view, cx, None);
     step(&view, cx, false);
-    assert_eq!(
-        restored(&views),
-        [("unseen".to_string(), Some(1))],
-        "the view's tab was entered at the place it had recorded"
-    );
+    assert_review(&view, cx, 1, REVIEW, Live);
+    assert_eq!(views.displayed(), [(RepoId(1), REVIEW)]);
 }
 
 fn rows(
@@ -616,6 +1537,134 @@ fn row(label: &str, context: &str) -> (String, String) {
     (label.to_string(), context.to_string())
 }
 
+fn menu_rows(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    forward: bool,
+) -> Vec<NavigationRow> {
+    let button = if forward {
+        "global_nav_forward"
+    } else {
+        "global_nav_back"
+    };
+    open_repo_tab_context_menu(cx, button);
+    cx.run_until_parked();
+    cx.update(
+        |_, app| match test_support::popover_kind(view.read(app), app) {
+            Some(PopoverKind::NavigationMenu {
+                forward: listed,
+                rows,
+            }) if listed == forward => rows.to_vec(),
+            other => panic!("expected the navigation menu, got {other:?}"),
+        },
+    )
+}
+
+fn choose_row(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    forward: bool,
+    row: NavigationRow,
+) {
+    cx.update(|window, app| {
+        let popover = view.read(app).popover_host.clone();
+        popover.update(app, |host, cx| {
+            host.context_menu_activate_action(
+                ContextMenuAction::NavigateTo { forward, row },
+                window,
+                cx,
+            )
+        });
+    });
+    settle(view, cx);
+}
+
+#[gpui::test]
+fn a_menu_row_survives_an_index_shift_when_an_earlier_repository_closes(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = open_window(cx, 3);
+    switch_tab(&view, cx, 2);
+    select_commit(&view, cx, 2, "survivor");
+    let survivor = cursor(&view, cx);
+    switch_tab(&view, cx, 3);
+    let saved = menu_rows(&view, cx, false).remove(0);
+    assert_eq!(saved.entry, survivor);
+    dispatch(&view, cx, Msg::CloseRepo { repo_id: RepoId(1) });
+    choose_row(&view, cx, false, saved);
+    assert_eq!(assert_history(&view, cx, 2, Some("survivor")), survivor);
+}
+
+#[gpui::test]
+fn a_menu_row_still_opens_the_same_visit_after_its_owner_renames_it(cx: &mut gpui::TestAppContext) {
+    let (views, view, cx) = open_window_with_views(cx, 1);
+    views.enter_queue(&view, cx, 1);
+    views.visit(&view, cx, 1, REVIEW);
+    let review = cursor(&view, cx);
+    views.visit(&view, cx, 1, FILE);
+    let saved = menu_rows(&view, cx, false).remove(0);
+    assert_eq!(saved.entry, review);
+    let (host, repository) = host_and_repository(&view, cx, 1);
+    let mut renamed = REVIEW.place();
+    renamed.label = "Merged review #7".into();
+    cx.update(|_, app| {
+        host.update_place(&repository, &Views::reviews(), renamed, app)
+            .unwrap()
+    });
+    settle(&view, cx);
+    assert_review(&view, cx, 1, FILE, Live);
+    assert_eq!(
+        rows(&view, cx, false)[0],
+        row("Merged review #7", "nav-timeline-1 · Reviews")
+    );
+    choose_row(&view, cx, false, saved);
+    assert_eq!(assert_review(&view, cx, 1, REVIEW, Live), review);
+}
+
+#[gpui::test]
+fn a_stale_forward_menu_row_cannot_open_an_identically_labelled_replacement(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (view, cx) = open_window(cx, 1);
+    select_commit(&view, cx, 1, "base");
+    let base = cursor(&view, cx);
+    select_commit(&view, cx, 1, "0123456789old");
+    step(&view, cx, false);
+    let stale = menu_rows(&view, cx, true).remove(0);
+    select_commit(&view, cx, 1, "0123456789new");
+    let new = cursor(&view, cx);
+    step(&view, cx, false);
+    let replacement = cx.update(|_, app| view.read(app).navigation_rows(true, app).remove(0));
+    assert_eq!(
+        (&stale.label, &stale.context),
+        (&replacement.label, &replacement.context)
+    );
+    assert_ne!(stale.entry, replacement.entry);
+    choose_row(&view, cx, true, stale);
+    assert_eq!(assert_history(&view, cx, 1, Some("base")), base);
+    choose_row(&view, cx, true, replacement);
+    assert_eq!(assert_history(&view, cx, 1, Some("0123456789new")), new);
+}
+
+#[gpui::test]
+fn a_listed_place_that_declines_does_not_choose_a_neighbour(cx: &mut gpui::TestAppContext) {
+    let (views, view, cx) = open_window_with_views(cx, 1);
+    views.enter_queue(&view, cx, 1);
+    views.visit(&view, cx, 1, DRAFT);
+    views.visit(&view, cx, 1, FILE);
+    let origin = cursor(&view, cx);
+    let saved = menu_rows(&view, cx, false).remove(0);
+    assert_eq!(saved.label.as_ref(), "Draft #19");
+    views.respond(1, DRAFT, Decline);
+    choose_row(&view, cx, false, saved);
+    assert_eq!(views.requests(), [(RepoId(1), DRAFT)]);
+    assert!(views.displayed().is_empty());
+    assert_eq!(cursor(&view, cx), origin);
+    assert_review(&view, cx, 1, FILE, Live);
+    step(&view, cx, false);
+    assert_review(&view, cx, 1, QUEUE, Live);
+}
+
 fn listed_menu(
     view: &gpui::Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
@@ -628,8 +1677,6 @@ fn listed_menu(
     )
 }
 
-/// A window that has been to five places: the tip and a commit in the first
-/// tab, then the tip of the second, its trail view, and a place in it.
 fn window_with_places(
     cx: &mut gpui::TestAppContext,
 ) -> (
@@ -640,9 +1687,8 @@ fn window_with_places(
     let (views, view, cx) = open_window_with_views(cx, 2);
     select_commit(&view, cx, 1, "0123456789abcdef");
     switch_tab(&view, cx, 2);
-    select_view(&view, cx, Some(TRAIL));
-    record_place(&view, cx, 2, place("first", 1));
-    record_place(&view, cx, 2, place("second", 2));
+    views.enter_queue(&view, cx, 2);
+    views.visit(&view, cx, 2, REVIEW);
     (views, view, cx)
 }
 
@@ -654,7 +1700,7 @@ fn the_list_names_each_place_with_its_repository_and_view(cx: &mut gpui::TestApp
     assert_eq!(
         rows(&view, cx, false),
         [
-            row("Place 1", "nav-timeline-2 · Trail"),
+            row("Review queue", "nav-timeline-2 · Reviews"),
             row("Working tree", "nav-timeline-2 · History"),
             row("01234567", "nav-timeline-1 · History"),
             row("Working tree", "nav-timeline-1 · History"),
@@ -662,7 +1708,8 @@ fn the_list_names_each_place_with_its_repository_and_view(cx: &mut gpui::TestApp
     );
     assert_eq!(rows(&view, cx, true), []);
 
-    views.gone.borrow_mut().push("first");
+    views.respond(2, QUEUE, Hidden);
+    places_changed(&view, cx, 2);
     assert_eq!(rows(&view, cx, false).len(), 3);
     assert_eq!(
         rows(&view, cx, false)[0],
@@ -670,30 +1717,41 @@ fn the_list_names_each_place_with_its_repository_and_view(cx: &mut gpui::TestApp
     );
 }
 
-/// Choosing a far row goes straight there: the rows passed are ahead of it
-/// afterwards.
+#[gpui::test]
+fn a_bare_repository_names_its_initial_stop_history(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = open_window(cx, 1);
+    let store = ready_store(&view, cx, 1);
+    let mut state = (*store.snapshot()).clone();
+    state.repos[0].repository_mode = Some(gitcomet_core::domain::RepositoryMode::Bare);
+    store.replace_snapshot_for_test(Arc::new(state));
+    settle(&view, cx);
+    select_commit(&view, cx, 1, "tip");
+    let back = menu_rows(&view, cx, false);
+    assert_eq!(back.len(), 1);
+    assert_eq!(back[0].label.as_ref(), "History");
+}
+
+/// Choosing a far row leaves the intervening visits ahead of it.
 #[gpui::test]
 fn choosing_a_far_row_goes_to_that_place(cx: &mut gpui::TestAppContext) {
     let (_views, view, cx) = window_with_places(cx);
-    let far = cx.update(|_, app| view.read(app).navigation_rows(false, app)[2].clone());
+    let far = menu_rows(&view, cx, false).remove(2);
     assert_eq!(far.label.as_ref(), "01234567");
 
-    cx.update(|window, app| {
-        view.update(app, |this, cx| {
-            this.navigate_to_row(false, far.clone(), window, cx)
-        })
-    });
-    settle(&view, cx);
-    assert_eq!(shown(&view, cx), (1, None, Some("0123456789abcdef".into())));
+    choose_row(&view, cx, false, far.clone());
+    assert_eq!(
+        assert_history(&view, cx, 1, Some("0123456789abcdef")),
+        far.entry
+    );
     assert_eq!(rows(&view, cx, false).len(), 1);
     assert_eq!(rows(&view, cx, true).len(), 3);
 
-    // The row is of a list that is no longer the timeline's: it does nothing.
-    cx.update(|window, app| {
-        view.update(app, |this, cx| this.navigate_to_row(false, far, window, cx))
-    });
-    settle(&view, cx);
-    assert_eq!(shown(&view, cx), (1, None, Some("0123456789abcdef".into())));
+    let visit = far.entry;
+    choose_row(&view, cx, false, far);
+    assert_eq!(
+        assert_history(&view, cx, 1, Some("0123456789abcdef")),
+        visit
+    );
 }
 
 /// Holding Back lists its places instead of going back; a short press

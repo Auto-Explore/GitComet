@@ -2,8 +2,8 @@ use crate::model::{AppState, Loadable, RepoState};
 use crate::msg::Effect;
 use crate::msg::StatusEffect;
 use crate::store::reducer::prepared::ReducerInputs;
-use gitcomet_core::domain::{DiffArea, DiffTarget, FileSource};
-use gitcomet_core::filesystem::PathChange;
+use gitcomet_core::domain::{DiffArea, DiffTarget, FileSource, FileStatusKind};
+use gitcomet_core::filesystem::{OperationId, OperationResult, PathChange};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -11,30 +11,135 @@ pub(super) fn selected_target_after_changes(
     repo: &RepoState,
     changes: &[PathChange],
 ) -> Option<DiffTarget> {
-    let mut target = repo.diff_state.diff_target.clone();
+    selected_file_after_changes(repo, changes).0
+}
+
+fn selected_file_after_changes(
+    repo: &RepoState,
+    changes: &[PathChange],
+) -> (Option<DiffTarget>, bool) {
+    let Some(mut target) = repo.diff_state.diff_target.clone() else {
+        return (None, false);
+    };
+    let mut kind = repo.selected_unstaged_kind();
     for change in changes {
-        if let Some(DiffTarget::WorkingTree {
-            path,
-            area: DiffArea::Unstaged,
-            ..
-        }) = &mut target
-        {
-            let absolute = repo.spec.workdir.join(&*path);
-            if change
-                .old
-                .as_ref()
-                .is_some_and(|old| absolute.starts_with(old))
-                && let Some(next) = change.retarget(&absolute)
-                && let Ok(next) = next.strip_prefix(&repo.spec.workdir)
-            {
-                *path = next.to_path_buf();
-            }
+        if !retarget_diff(
+            &mut target,
+            repo.diff_state.content_preview,
+            &mut kind,
+            |path| live_file_after_change(&repo.spec.workdir, change, path),
+        ) {
+            return (Some(target), true);
         }
     }
-    target
+    (Some(target), false)
+}
+
+fn path_after_change(root: &Path, change: &PathChange, path: &Path) -> Option<PathBuf> {
+    let absolute = root.join(path);
+    if change
+        .old
+        .as_ref()
+        .is_some_and(|old| absolute.starts_with(old))
+    {
+        return change
+            .retarget(&absolute)
+            .and_then(|next| next.strip_prefix(root).ok().map(Path::to_path_buf));
+    }
+    Some(path.to_path_buf())
+}
+
+fn live_file_after_change(root: &Path, change: &PathChange, path: &Path) -> Option<PathBuf> {
+    if let (Some(old), Some(new)) = (&change.old, &change.new) {
+        let absolute = root.join(path);
+        if absolute.starts_with(new) && !absolute.starts_with(old) {
+            return None;
+        }
+    }
+    path_after_change(root, change, path)
+}
+
+fn retarget_diff(
+    target: &mut DiffTarget,
+    content: bool,
+    kind: &mut Option<FileStatusKind>,
+    retarget: impl FnOnce(&Path) -> Option<PathBuf>,
+) -> bool {
+    let DiffTarget::WorkingTree {
+        path,
+        area: DiffArea::Unstaged,
+        worktree: None,
+        ..
+    } = target
+    else {
+        return true;
+    };
+    if !content && *kind == Some(FileStatusKind::Deleted) {
+        return true;
+    }
+    let Some(next) = retarget(path) else {
+        if content
+            || matches!(
+                kind,
+                Some(FileStatusKind::Added | FileStatusKind::Untracked)
+            )
+        {
+            return false;
+        }
+        *kind = Some(FileStatusKind::Deleted);
+        return true;
+    };
+    *path = next;
+    true
+}
+
+pub(super) fn finished(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    result: OperationResult,
+) -> Vec<Effect> {
+    let filesystem = &mut state.filesystem;
+    filesystem.pending.remove(&result.id);
+    if filesystem
+        .progress
+        .as_ref()
+        .is_some_and(|progress| progress.id == result.id)
+    {
+        filesystem.progress = None;
+    }
+    filesystem.undo_available = result.undo_available;
+    filesystem.redo_available = result.redo_available;
+    let effects = if result.changes.is_empty() || filesystem.path_changes_applied(result.id) {
+        Vec::new()
+    } else {
+        // Document saves are acknowledged by their presenter without a path broadcast.
+        if result.saved_version.is_none() {
+            filesystem.awaiting_path_broadcast.insert(result.id);
+        }
+        apply_paths(inputs, state, &result.changes)
+    };
+    state.filesystem.completed.push_back(result);
+    effects
 }
 
 pub(super) fn paths_changed(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    operation: OperationId,
+    changes: &[PathChange],
+) -> Vec<Effect> {
+    if changes.is_empty() {
+        return Vec::new();
+    }
+    let filesystem = &mut state.filesystem;
+    let local = filesystem.awaiting_path_broadcast.remove(&operation);
+    if filesystem.last_path_broadcast.replace(operation) == Some(operation) || local {
+        return Vec::new();
+    }
+    apply_paths(inputs, state, changes)
+}
+
+fn apply_paths(
     inputs: &ReducerInputs,
     state: &mut AppState,
     changes: &[PathChange],
@@ -47,25 +152,16 @@ pub(super) fn paths_changed(
                 .old
                 .iter()
                 .chain(change.new.iter())
-                .any(|p| p.starts_with(root))
+                .any(|p| p.starts_with(root) || root.starts_with(p))
         }) {
             continue;
         }
-        let diff_target = selected_target_after_changes(repo, changes);
+        let (diff_target, removed) = selected_file_after_changes(repo, changes);
+        if removed && repo.diff_state.edit_mode {
+            repo.navigation.removed_live_editor = true;
+        }
         for change in changes {
-            let retarget = |path: &Path| -> Option<PathBuf> {
-                let absolute = root.join(path);
-                if !change
-                    .old
-                    .as_ref()
-                    .is_some_and(|old| absolute.starts_with(old))
-                {
-                    return Some(path.to_path_buf());
-                }
-                change
-                    .retarget(&absolute)
-                    .and_then(|next| next.strip_prefix(root).ok().map(Path::to_path_buf))
-            };
+            let retarget = |path: &Path| path_after_change(root, change, path);
             repo.file_browser.selection.paths = repo
                 .file_browser
                 .selection
@@ -97,36 +193,53 @@ pub(super) fn paths_changed(
             ] {
                 *paths = paths.iter().filter_map(|p| retarget(p)).collect();
             }
-            for entry in repo.navigation.view_history.entries_mut() {
-                if entry.source == FileSource::WorkingDirectory
-                    && let Some(next) = retarget(&entry.path)
-                {
-                    entry.path = next;
-                }
-            }
-            for target in repo
-                .diff_state
-                .edit_return_view
-                .iter_mut()
-                .map(|view| &mut view.target)
-                .chain(
-                    repo.navigation
-                        .main_history
-                        .entries_mut()
-                        .filter_map(|entry| entry.diff_target.as_mut()),
-                )
+            let retarget_live = |path: &Path| live_file_after_change(root, change, path);
+            if repo.file_browser.source == FileSource::WorkingDirectory
+                && let Some(pending) = &mut repo.file_browser.pending_reopen
             {
-                // Filesystem moves change the checkout, not the index or history.
-                if let DiffTarget::WorkingTree {
-                    path,
-                    area: DiffArea::Unstaged,
-                    ..
-                } = target
-                    && let Some(next) = retarget(path)
-                {
-                    *path = next;
+                if let Some(path) = retarget_live(&pending.path) {
+                    pending.path = path;
+                } else {
+                    repo.file_browser.pending_reopen = None;
                 }
             }
+            repo.navigation.view_history.update_live_entries(|entry| {
+                if entry.source != FileSource::WorkingDirectory {
+                    return true;
+                }
+                let Some(next) = retarget_live(&entry.path) else {
+                    return false;
+                };
+                entry.path = next;
+                true
+            });
+            if let Some(view) = &mut repo.diff_state.edit_return_view {
+                let mut kind = repo
+                    .navigation
+                    .main_history
+                    .entries()
+                    .rev()
+                    .find(|entry| entry.diff_target.as_ref() == Some(&view.target))
+                    .and_then(|entry| entry.unstaged_kind);
+                if !retarget_diff(
+                    &mut view.target,
+                    view.content_preview,
+                    &mut kind,
+                    retarget_live,
+                ) {
+                    repo.diff_state.edit_return_view = None;
+                }
+            }
+            repo.navigation.main_history.update_live_entries(|entry| {
+                entry.diff_target.as_mut().is_none_or(|target| {
+                    retarget_diff(
+                        target,
+                        entry.content_preview || entry.edit_mode,
+                        &mut entry.unstaged_kind,
+                        retarget_live,
+                    )
+                })
+            });
         }
         repo.file_browser.stale = true;
         repo.file_browser.bump_rev();
@@ -163,12 +276,16 @@ mod tests {
     use gitcomet_core::filesystem::{Filesystem, Operation, Request};
 
     fn paths_changed(state: &mut AppState, changes: &[PathChange]) {
+        let operation = OperationId::allocate();
         let inputs = crate::store::reducer::test_inputs::for_message(
             state,
             &Default::default(),
-            crate::msg::Msg::FilesystemPathsChanged(changes.to_vec()),
+            crate::msg::Msg::FilesystemPathsChanged {
+                operation,
+                changes: changes.to_vec(),
+            },
         );
-        super::paths_changed(&inputs, state, changes);
+        super::paths_changed(&inputs, state, operation, changes);
     }
 
     fn selected_repo(root: &Path) -> AppState {

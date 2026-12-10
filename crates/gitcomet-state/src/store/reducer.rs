@@ -36,6 +36,7 @@ mod loads;
 pub(super) mod maintenance;
 #[cfg(test)]
 mod nav_history_tests;
+pub(super) mod navigation;
 pub(super) mod prepared;
 mod repo_management;
 mod repo_watch;
@@ -50,7 +51,7 @@ pub(super) mod test_support;
 mod util;
 mod worktree_removal;
 
-use crate::model::{AppState, ComparisonSource, Loadable, RepoId};
+use crate::model::{AppState, ComparisonSource, Loadable, NavigationVisitKind, RepoId};
 use crate::msg::{
     ConflictRegionChoice, Effect, Msg, RepoPath, ViewNavigation, WorktreeSaveBaseline,
 };
@@ -295,26 +296,25 @@ fn report_error(
     }
 }
 
-/// Switches the active tab, entering it at `at` when its global navigation
-/// history still holds that entry. `unchanged` reports that the target's file
-/// monitor kept running while it was inactive and saw no change, so its
-/// retained state is current and the refresh a switch normally starts can be
-/// skipped.
 pub(crate) fn fill_set_active_repo_inline(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
-    at: Option<crate::model::NavEntryId>,
     unchanged: bool,
     effects: &mut SetActiveRepoEffects,
 ) {
     // The store handles tab switches on this inline path instead of calling
     // `reduce`, so bracket the mutation with the same navigation reconciliation
     // and state finalizers the ordinary reducer wrapper applies.
-    reconcile_active_nav_history(state, false);
-    repo_management::fill_set_active_repo_inline(inputs, state, repo_id, at, unchanged, effects);
+    let previous_active = state.active_repo;
+    reconcile_active_nav_history(state, None, false);
+    repo_management::fill_set_active_repo_inline(inputs, state, repo_id, unchanged, effects);
     effects::follow_history_selection(state, effects);
-    finalize_reduced_state(state, Some(false));
+    finalize_reduced_state(state);
+    reconcile_active_nav_history(state, None, false);
+    if state.active_repo != previous_active {
+        state.record_nav_visit(NavigationVisitKind::RepositoryActivated);
+    }
 }
 
 pub(crate) fn fill_reorder_repo_tabs_inline(
@@ -430,6 +430,9 @@ pub(super) fn reduce_prepared(
     state: &mut AppState,
     msg: Msg,
 ) -> Vec<Effect> {
+    if matches!(msg, Msg::Navigation(_)) {
+        return reduce_inner(inputs, repos, id_alloc, state, msg);
+    }
     if refuse_for_repository_requirement(inputs, state, &msg) {
         return Vec::new();
     }
@@ -440,9 +443,32 @@ pub(super) fn reduce_prepared(
     {
         return Vec::new();
     }
-    let navigation = view_navigation(&msg);
-    let reconcile = navigation.is_none_or(|(_, kind)| kind.reconciles());
-    let push = navigation.is_some_and(|(_, kind)| kind.pushes());
+    let navigation = msg.class().navigation;
+    let visit = navigation.and_then(|(id, kind)| {
+        (Some(id) == state.active_repo)
+            .then(|| kind.visit())
+            .flatten()
+    });
+    let reopen = match &msg {
+        Msg::OpenFileContent {
+            repo_id,
+            source: gitcomet_core::domain::FileSource::WorkingDirectory,
+            ..
+        }
+        | Msg::OpenFileEditor { repo_id, .. }
+        | Msg::SelectDiff {
+            repo_id,
+            target:
+                gitcomet_core::domain::DiffTarget::WorkingTree {
+                    worktree: None,
+                    area: gitcomet_core::domain::DiffArea::Unstaged,
+                    ..
+                },
+        } if state.git_runtime.is_available() => Some(*repo_id),
+        _ => None,
+    };
+    let previous_active = state.active_repo;
+    let deliberate_activation = msg.activates_repository();
     let selection_request = match &msg {
         Msg::SelectCommit {
             repo_id,
@@ -477,10 +503,7 @@ pub(super) fn reduce_prepared(
         _ => None,
     };
 
-    if reconcile {
-        reconcile_active_nav_history(state, false);
-    }
-
+    reconcile_active_nav_history(state, None, false);
     let canvas_request = navigation.and_then(|(repo_id, kind)| {
         let repo = state.repos.iter().find(|repo| repo.id == repo_id)?;
         kind.requests_canvas(&repo.navigation).then_some(repo_id)
@@ -496,7 +519,24 @@ pub(super) fn reduce_prepared(
     effects::follow_head_in_working_tree_selections(state, working_tree_inputs, &mut effects);
     effects::follow_history_selection(state, &mut effects);
 
-    finalize_reduced_state(state, reconcile.then_some(push));
+    finalize_reduced_state(state);
+    if let Some(repo) = reopen
+        .filter(|id| Some(*id) != state.active_repo)
+        .and_then(|id| state.repos.iter_mut().find(|repo| repo.id == id))
+        && repo.navigation.main_history.current_is_retired()
+    {
+        repo.navigation
+            .main_history
+            .record(repo.main_view_snapshot());
+    }
+    reconcile_active_nav_history(
+        state,
+        visit,
+        reopen.is_some() && reopen == state.active_repo,
+    );
+    if deliberate_activation && state.active_repo != previous_active {
+        state.record_nav_visit(NavigationVisitKind::RepositoryActivated);
+    }
     // Acknowledge processing, including no-ops and rejected stale projections.
     // The published selection is the authoritative outcome of this request.
     if let Some((repo_id, request_id)) = selection_request
@@ -568,20 +608,10 @@ fn refuse_bare_worktree_action(state: &mut AppState, repo_id: RepoId) -> bool {
     let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
         return false;
     };
-    if matches!(
-        repo.bare_mode_conversion,
-        crate::model::BareModeConversionState::Converting
-            | crate::model::BareModeConversionState::Reopening
-    ) {
-        repo.feedback_mut().last_error =
-            Some("Wait for bare mode conversion to finish.".to_string());
-        return true;
-    }
-    if !repo.is_bare() {
+    let Some(reason) = repo.worktree_unavailable_reason() else {
         return false;
-    }
-    repo.feedback_mut().last_error =
-        Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE.to_string());
+    };
+    repo.feedback_mut().last_error = Some(reason.to_string());
     true
 }
 
@@ -590,7 +620,7 @@ fn refuse_bare_worktree_action(state: &mut AppState, repo_id: RepoId) -> bool {
 /// Control-message fast paths call this too, so adding a finalizer here keeps
 /// them from exposing an intermediate state that the ordinary `reduce` wrapper
 /// would have repaired before returning.
-fn finalize_reduced_state(state: &mut AppState, nav_push: Option<bool>) {
+fn finalize_reduced_state(state: &mut AppState) {
     // Enforced here rather than at each of the places a worktree selection can
     // end; see the helper.
     effects::retire_orphaned_worktree_diffs(state);
@@ -623,21 +653,17 @@ fn finalize_reduced_state(state: &mut AppState, nav_push: Option<bool>) {
         Arc::make_mut(&mut state.worktree_watch_leases)
             .retain(|(id, lifetime, _), _| open.contains(&(*id, *lifetime)));
     }
-
-    if let Some(push) = nav_push {
-        reconcile_active_nav_history(state, push);
-    }
 }
 
-impl ViewNavigation {
-    fn pushes(self) -> bool {
-        matches!(self, Self::Step | Self::Resolved)
-    }
-
-    /// Seeking the global history moves its cursor, so it is not synced to
-    /// the view around the move.
-    fn reconciles(self) -> bool {
-        !matches!(self, Self::Seek(_))
+impl ViewNavigation<'_> {
+    fn visit(self) -> Option<NavigationVisitKind> {
+        match self {
+            Self::Step => Some(NavigationVisitKind::History),
+            Self::Resolved(reference) => {
+                Some(NavigationVisitKind::CommitRevealed(reference.clone()))
+            }
+            Self::Request | Self::Replay(_) => None,
+        }
     }
 
     /// Back and Forward ask only when their history has a step that way;
@@ -645,22 +671,19 @@ impl ViewNavigation {
     fn requests_canvas(self, navigation: &crate::model::RepoNavigationState) -> bool {
         match self {
             Self::Step | Self::Request => true,
-            Self::Seek(entry) => navigation.main_history.get(entry).is_some(),
             Self::Replay(dir) => navigation.view_history.peek_step(dir).is_some(),
-            Self::Resolved => false,
+            Self::Resolved(_) => false,
         }
     }
 }
 
-/// How `msg` moves which repository's main view, as opposed to a background
-/// change folded into the current step.
-fn view_navigation(msg: &Msg) -> Option<(RepoId, ViewNavigation)> {
-    msg.class().navigation
-}
-
 /// Sync the active repo's global navigation history against the current
 /// main-view snapshot. See [`crate::model::NavStack::reconcile`].
-fn reconcile_active_nav_history(state: &mut AppState, push: bool) {
+fn reconcile_active_nav_history(
+    state: &mut AppState,
+    visit: Option<NavigationVisitKind>,
+    reopens_live_file: bool,
+) {
     let Some(repo_id) = state.active_repo else {
         return;
     };
@@ -673,11 +696,23 @@ fn reconcile_active_nav_history(state: &mut AppState, push: bool) {
     // — this runs twice per dispatched message.
     if let Some(current) = repo.navigation.main_history.current()
         && repo.main_view_snapshot_matches(current)
+        && !(reopens_live_file
+            && visit.is_some()
+            && (repo.navigation.main_history.current_is_retired()
+                || current.unstaged_kind != repo.selected_unstaged_kind())
+            && repo.worktree_unavailable_reason().is_none())
     {
         return;
     }
     let cur = repo.main_view_snapshot();
-    repo.navigation.reconcile_main(cur, push);
+    if repo
+        .navigation
+        .main_history
+        .reconcile_view(cur, visit.is_some(), reopens_live_file)
+        && let Some(kind) = visit
+    {
+        state.record_nav_visit(kind);
+    }
 }
 
 fn reduce_inner(
@@ -741,23 +776,10 @@ fn reduce_inner(
             state.filesystem.redo_available = redo;
             vec![]
         }
-        Msg::FilesystemFinished(result) => {
-            state.filesystem.pending.remove(&result.id);
-            if state
-                .filesystem
-                .progress
-                .as_ref()
-                .is_some_and(|p| p.id == result.id)
-            {
-                state.filesystem.progress = None;
-            }
-            state.filesystem.undo_available = result.undo_available;
-            state.filesystem.redo_available = result.redo_available;
-            let effects = filesystem::paths_changed(inputs, state, &result.changes);
-            state.filesystem.completed.push_back(result);
-            effects
+        Msg::FilesystemFinished(result) => filesystem::finished(inputs, state, result),
+        Msg::FilesystemPathsChanged { operation, changes } => {
+            filesystem::paths_changed(inputs, state, operation, &changes)
         }
-        Msg::FilesystemPathsChanged(changes) => filesystem::paths_changed(inputs, state, &changes),
         Msg::SelectExplorerPath {
             repo_id,
             path,
@@ -902,9 +924,7 @@ fn reduce_inner(
             effects::set_file_browser_settings(state, settings)
         }
         Msg::SetDefaultTagType(tag_type) => settings::set_default_tag_type(state, tag_type),
-        Msg::SetActiveRepo { repo_id, at } => {
-            repo_management::set_active_repo(inputs, state, repo_id, at)
-        }
+        Msg::SetActiveRepo { repo_id } => repo_management::set_active_repo(inputs, state, repo_id),
         Msg::ReorderRepoTabs {
             repo_id,
             insert_before,
@@ -956,9 +976,10 @@ fn reduce_inner(
         Msg::ToggleHistoryWorkingTree { repo_id, tree, .. } => {
             effects::toggle_history_working_tree(state, repo_id, tree)
         }
-        Msg::ClearCommitSelection { repo_id, .. } => {
-            effects::clear_commit_selection(state, repo_id)
-        }
+        Msg::ClearCommitSelection {
+            repo_id,
+            request_id,
+        } => effects::clear_commit_selection(state, repo_id, request_id.is_some()),
         Msg::CompareCommitRange {
             repo_id,
             from,
@@ -1166,13 +1187,7 @@ fn reduce_inner(
         Msg::ViewerNavForward { repo_id } => {
             diff_selection::viewer_nav(inputs, state, repo_id, crate::model::ViewNavDir::Forward)
         }
-        Msg::GlobalNavSeek { repo_id, entry } => {
-            diff_selection::global_nav_seek(inputs, state, repo_id, entry)
-        }
-        Msg::AcknowledgeNavigation { request } => {
-            state.nav_ack = Some(request);
-            Vec::new()
-        }
+        Msg::Navigation(message) => navigation::reduce(inputs, state, message, |_, _| false),
         Msg::SetSidebarMode { mode } => effects::set_sidebar_mode(state, mode),
         Msg::StageHunk { repo_id, patch } => {
             begin_local_action(state, repo_id);

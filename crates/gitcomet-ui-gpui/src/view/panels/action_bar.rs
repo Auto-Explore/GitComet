@@ -443,11 +443,14 @@ impl ActionBarView {
             return button;
         }
         let open = move |this: &mut Self, at, window: &mut Window, cx: &mut gpui::Context<Self>| {
-            let _ = this.root_view.request(
-                RootRequest::OpenNavigationMenu { forward, at },
-                Some(window),
-                cx,
-            );
+            let root = this.root_view.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = root.request(
+                    RootRequest::OpenNavigationMenu { forward, at },
+                    Some(window),
+                    cx,
+                );
+            });
         };
         let view = cx.weak_entity();
         button
@@ -821,7 +824,7 @@ impl BarItemOwner for ActionBarView {
                 let _ = this.root_view.request(RootRequest::NavigateBack, None, cx);
             });
         let nav_back = self
-            .lists_places(nav_back, false, nav_can_back, cx)
+            .lists_places(nav_back, false, nav_can_back && !self.canvas_covered, cx)
             .gitcomet_tooltip(
                 theme,
                 format!(

@@ -243,6 +243,7 @@ pub(super) fn editor_return_target(repo: &RepoState) -> Option<(&DiffTarget, boo
     }
     match &repo.diff_state.edit_return_view {
         Some(view) => Some((&view.target, view.content_preview)),
+        None if repo.navigation.removed_live_editor => None,
         None => repo
             .diff_state
             .diff_target
@@ -282,12 +283,7 @@ pub(super) fn exit_diff_edit_mode(
     repo_state.diff_state.edit_return_view = None;
 
     let Some(target) = target else {
-        let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) else {
-            return Vec::new();
-        };
-        repo_state.diff_state.edit_mode = false;
-        repo_state.diff_state.content_preview = true;
-        repo_state.bump_diff_state_rev();
+        repo_state.close_diff();
         return Vec::new();
     };
 
@@ -384,26 +380,6 @@ pub(super) fn viewer_nav(
     effects.into_vec()
 }
 
-/// Move the broad global navigation history onto `entry` and restore its
-/// main-view snapshot without recording it as a new destination.
-pub(super) fn global_nav_seek(
-    inputs: &ReducerInputs,
-    state: &mut AppState,
-    repo_id: RepoId,
-    entry: crate::model::NavEntryId,
-) -> Vec<Effect> {
-    let snapshot = {
-        let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) else {
-            return Vec::new();
-        };
-        repo_state.navigation.main_history.seek(entry)
-    };
-    let Some(snapshot) = snapshot else {
-        return Vec::new();
-    };
-    restore_main_view(inputs, state, repo_id, snapshot)
-}
-
 /// Shows what `snapshot` recorded of the main view: diff/file content or the
 /// history log, the commit selection, a comparison and a worktree row.
 pub(super) fn restore_main_view(
@@ -430,29 +406,12 @@ pub(super) fn restore_main_view(
     match snapshot.selected_commit {
         Some(_) if keeps_comparison => {}
         Some(commit_id) => {
-            let sel_effects = super::effects::select_commit(state, repo_id, commit_id.clone());
-            // `select_commit` no-ops when this commit is already selected, but a
-            // prior nav step or a cancelled load may have left its details
-            // unloaded. Reload unless the details already shown are for this
-            // exact commit. We deliberately do NOT skip merely because a load is
-            // in flight: that load may be for a *different* commit (a stale or
-            // cancelled select) whose result the id-guard will drop, which would
-            // otherwise leave the details pane stuck Loading forever. A redundant
-            // load for the same commit is cheap — this runs once per nav step —
-            // and idempotent.
-            let select_was_noop = sel_effects.is_empty();
-            effects.extend(sel_effects);
-            if select_was_noop
+            effects = super::effects::select_commit(state, repo_id, commit_id);
+            // A stale load for a different commit cannot supply this one's details.
+            if effects.is_empty()
                 && let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id)
             {
-                let needs_load = !matches!(
-                    &repo_state.history_state.commit_details,
-                    Loadable::Ready(details) if details.id == commit_id
-                );
-                if needs_load {
-                    repo_state.set_commit_details(Loadable::NotLoaded);
-                    effects.push(Effect::LoadCommitDetails { repo_id, commit_id });
-                }
+                effects = super::effects::reconcile_selected_commit_details(repo_state, repo_id);
             }
         }
         None => {
@@ -607,6 +566,7 @@ pub(super) fn fill_select_diff_inline(
     clear_inline_submodule_diff_state(repo_state);
     repo_state.diff_state.content_preview = content_preview;
     repo_state.diff_state.edit_mode = mode == ContentViewMode::Edit;
+    repo_state.navigation.removed_live_editor = false;
     if mode != ContentViewMode::Edit {
         repo_state.diff_state.edit_return_view = None;
     }

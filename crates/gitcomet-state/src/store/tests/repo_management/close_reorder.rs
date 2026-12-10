@@ -223,7 +223,6 @@ fn close_repo_selects_right_neighbor_when_closing_first_active_tab() {
         &mut state,
         Msg::SetActiveRepo {
             repo_id: RepoId(20),
-            at: None,
         },
     );
     let old_epoch = state
@@ -335,10 +334,7 @@ fn close_repos_selects_left_neighbor_when_active_repo_is_closed() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: RepoId(2),
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: RepoId(2) },
     );
 
     reduce(
@@ -376,10 +372,7 @@ fn close_repos_uses_requested_active_repo_after_batch_close() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: RepoId(1),
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: RepoId(1) },
     );
 
     reduce(

@@ -675,12 +675,7 @@ fn a_cancelled_session_load_keeps_its_content_until_the_repository_is_active_aga
     ));
 
     // Back on the tab, both load again.
-    let effects = reduce(
-        &mut repos,
-        &ids,
-        &mut state,
-        Msg::SetActiveRepo { repo_id, at: None },
-    );
+    let effects = reduce(&mut repos, &ids, &mut state, Msg::SetActiveRepo { repo_id });
     let resumed: Vec<_> = effects
         .iter()
         .filter_map(|effect| match effect {

@@ -275,10 +275,7 @@ fn activating_repo_rebuilds_retained_deleted_gitlink_classification() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: RepoId(1),
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: RepoId(1) },
     );
 
     assert!(state.repos[0].head_gitlink_paths.contains(&submodule_path));

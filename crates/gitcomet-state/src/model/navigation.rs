@@ -1,9 +1,9 @@
 //! File browsing and back/forward navigation history.
 
-use super::{Loadable, RangeSelection, RepoState};
+use super::{Loadable, RangeSelection, RepoId, RepoState};
 use gitcomet_core::domain::*;
 use rustc_hash::FxHashSet;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 // ── File browser ────────────────────────────────────────────────
@@ -116,9 +116,12 @@ pub struct ViewHistoryEntry {
 /// is a full-content preview, the selected commit, and any active two-point
 /// comparison. Replaying a snapshot only restores view/selection state; it never
 /// re-runs operations like a checkout.
-#[derive(Clone, Debug)]
+#[derive(Clone, Debug, Default)]
 pub struct MainViewSnapshot {
     pub diff_target: Option<DiffTarget>,
+    /// Retained when the status listing goes away: an unstaged deletion names the
+    /// index path, while an untracked diff reads the file at its working-tree path.
+    pub unstaged_kind: Option<FileStatusKind>,
     pub content_preview: bool,
     /// Whether the file was open in the editor rather than the read-only
     /// content view. Recorded so back/forward can step *into* and *out of* edit
@@ -145,6 +148,7 @@ impl PartialEq for MainViewSnapshot {
     fn eq(&self, other: &Self) -> bool {
         let Self {
             diff_target,
+            unstaged_kind,
             content_preview,
             edit_mode,
             selected_commit,
@@ -152,6 +156,7 @@ impl PartialEq for MainViewSnapshot {
             worktree_selection,
         } = self;
         *diff_target == other.diff_target
+            && *unstaged_kind == other.unstaged_kind
             && *content_preview == other.content_preview
             && *edit_mode == other.edit_mode
             && *selected_commit == other.selected_commit
@@ -163,23 +168,127 @@ impl PartialEq for MainViewSnapshot {
     }
 }
 
-/// Names one entry of a [`NavStack`] for as long as the stack holds it: kept
-/// when the entry is rewritten in place, and never given to another entry.
+impl MainViewSnapshot {
+    fn live_content_path(&self) -> Option<&Path> {
+        match &self.diff_target {
+            Some(DiffTarget::WorkingTree {
+                path,
+                area: DiffArea::Unstaged,
+                worktree: None,
+                ..
+            }) if self.content_preview
+                || self.edit_mode
+                || matches!(
+                    self.unstaged_kind,
+                    Some(FileStatusKind::Untracked | FileStatusKind::Added)
+                ) =>
+            {
+                Some(path)
+            }
+            _ => None,
+        }
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct NavEntryId(u64);
 
-/// Names one [`Msg::AcknowledgeNavigation`](crate::msg::Msg) of a window;
-/// the window mints them in rising order.
+/// A window issues navigation requests in rising order.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct NavRequestId(pub u64);
+
+/// A window-local place recorded at its position in the store's FIFO.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub struct NavInputId(pub u64);
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NavigationTarget {
+    HistoryRoot,
+    HistoryEntry(NavEntryId),
+    KeepHistory,
+}
+
+impl NavigationTarget {
+    /// Whether this repository's current History can show the exact target.
+    pub fn available_in(self, repo: &RepoState) -> bool {
+        match self {
+            Self::HistoryEntry(id) => repo.navigation.main_history.get(id).is_some_and(|entry| {
+                // Linked-file diffs belong to hosted sessions. History owns the repository's
+                // own working tree, and can separately select a linked-worktree summary row.
+                if entry
+                    .diff_target
+                    .as_ref()
+                    .is_some_and(|diff| diff.worktree().is_some())
+                {
+                    return false;
+                }
+                let needs_worktree = matches!(
+                    entry.diff_target,
+                    Some(
+                        DiffTarget::WorkingTree { .. }
+                            | DiffTarget::CommitRange {
+                                to_commit_id: None,
+                                ..
+                            }
+                    )
+                ) || entry
+                    .range_selection
+                    .as_ref()
+                    .is_some_and(|range| range.to.is_none());
+                !needs_worktree || repo.worktree_unavailable_reason().is_none()
+            }),
+            Self::HistoryRoot | Self::KeepHistory => true,
+        }
+    }
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum NavigationOutcome {
+    Applied,
+    Declined,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub struct NavigationResult {
+    pub request: NavRequestId,
+    pub outcome: NavigationOutcome,
+    pub through_visit: u64,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum NavigationVisitKind {
+    History,
+    /// The reference requested by the user, including an abbreviated commit ID.
+    CommitRevealed(CommitId),
+    RepositoryActivated,
+    WindowInput(NavInputId),
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct NavigationVisit {
+    pub seq: u64,
+    pub repo_id: RepoId,
+    pub lifetime: u64,
+    pub entry: Option<NavEntryId>,
+    pub kind: NavigationVisitKind,
+}
 
 /// Browser-style back/forward stack. `cursor` indexes the currently shown
 /// entry.
 #[derive(Clone, Debug)]
 pub struct NavStack<T> {
-    entries: Vec<(NavEntryId, T)>,
+    entries: Vec<NavEntry<T>>,
     pub cursor: usize,
     next_id: u64,
+    initial_id: NavEntryId,
+    unrecorded_tail: Option<Box<T>>,
+}
+
+#[derive(Clone, Debug)]
+struct NavEntry<T> {
+    id: NavEntryId,
+    value: T,
+    retired: bool,
 }
 
 impl<T> Default for NavStack<T> {
@@ -188,6 +297,8 @@ impl<T> Default for NavStack<T> {
             entries: Vec::new(),
             cursor: 0,
             next_id: 0,
+            initial_id: NavEntryId(0),
+            unrecorded_tail: None,
         }
     }
 }
@@ -203,11 +314,22 @@ impl<T> NavStack<T> {
 
     /// The entries, oldest first.
     pub fn entries(&self) -> impl DoubleEndedIterator<Item = &T> + ExactSizeIterator {
-        self.entries.iter().map(|(_, entry)| entry)
+        self.entries.iter().map(|entry| &entry.value)
     }
 
-    pub fn entries_mut(&mut self) -> impl Iterator<Item = &mut T> {
-        self.entries.iter_mut().map(|(_, entry)| entry)
+    /// A known move preserves an identity. A removed target remains unavailable even if its path returns.
+    pub(crate) fn update_live_entries(&mut self, mut update: impl FnMut(&mut T) -> bool) {
+        for entry in &mut self.entries {
+            if !entry.retired {
+                entry.retired = !update(&mut entry.value);
+            }
+        }
+    }
+
+    pub(crate) fn current_is_retired(&self) -> bool {
+        self.entries
+            .get(self.cursor)
+            .is_some_and(|entry| entry.retired)
     }
 
     /// The entry at the cursor; `None` while the stack is empty.
@@ -215,23 +337,23 @@ impl<T> NavStack<T> {
         self.at(self.cursor)
     }
 
-    /// The id of the entry at the cursor; `None` while the stack is empty.
+    /// The id of the entry at the cursor, if this position was recorded.
     pub fn current_id(&self) -> Option<NavEntryId> {
-        self.id_at(self.cursor)
+        self.entries.get(self.cursor).map(|entry| entry.id)
     }
 
     fn at(&self, index: usize) -> Option<&T> {
-        self.entries.get(index).map(|(_, entry)| entry)
-    }
-
-    fn id_at(&self, index: usize) -> Option<NavEntryId> {
-        self.entries.get(index).map(|(id, _)| *id)
+        if index == self.entries.len() {
+            self.unrecorded_tail.as_deref()
+        } else {
+            self.entries.get(index).map(|entry| &entry.value)
+        }
     }
 
     fn index_of(&self, id: NavEntryId) -> Option<usize> {
         self.entries
             .iter()
-            .position(|(candidate, _)| *candidate == id)
+            .position(|entry| entry.id == id && !entry.retired)
     }
 
     /// The entry `id` names, while the stack still holds it.
@@ -240,15 +362,28 @@ impl<T> NavStack<T> {
     }
 
     fn push(&mut self, entry: T) {
-        self.entries.push((NavEntryId(self.next_id), entry));
+        self.entries.push(NavEntry {
+            id: NavEntryId(self.next_id),
+            value: entry,
+            retired: false,
+        });
         self.next_id += 1;
     }
 
     /// Drops the forward history, appends `entry`, caps the length and parks
     /// the cursor on it.
     fn branch(&mut self, entry: T) {
+        if let Some(tail) = self.unrecorded_tail.take()
+            && self.cursor == self.entries.len()
+        {
+            self.push(*tail);
+        }
         self.entries.truncate(self.cursor.saturating_add(1));
         self.push(entry);
+        self.bound_tail();
+    }
+
+    fn bound_tail(&mut self) {
         if self.entries.len() > NAV_HISTORY_CAP {
             let overflow = self.entries.len() - NAV_HISTORY_CAP;
             self.entries.drain(0..overflow);
@@ -261,14 +396,17 @@ impl<T> NavStack<T> {
     /// revisions that no longer resolve, so back/forward must start fresh.
     pub fn clear(&mut self) {
         self.entries.clear();
+        self.initial_id = NavEntryId(self.next_id);
+        self.unrecorded_tail = None;
         self.cursor = 0;
     }
 
     fn step_index(&self, dir: ViewNavDir) -> Option<usize> {
+        let end = self.entries.len() + usize::from(self.unrecorded_tail.is_some());
+        let live = |i: &usize| self.entries.get(*i).is_none_or(|entry| !entry.retired);
         match dir {
-            ViewNavDir::Back if self.can_back() => Some(self.cursor - 1),
-            ViewNavDir::Forward if self.can_forward() => Some(self.cursor + 1),
-            _ => None,
+            ViewNavDir::Back => (0..self.cursor.min(end)).rev().find(live),
+            ViewNavDir::Forward => (self.cursor.saturating_add(1)..end).find(live),
         }
     }
 
@@ -277,11 +415,11 @@ impl<T> NavStack<T> {
     }
 
     pub fn can_back(&self) -> bool {
-        self.cursor > 0
+        self.step_index(ViewNavDir::Back).is_some()
     }
 
     pub fn can_forward(&self) -> bool {
-        self.cursor + 1 < self.entries.len()
+        self.step_index(ViewNavDir::Forward).is_some()
     }
 }
 
@@ -290,7 +428,7 @@ impl<T: Clone + PartialEq> NavStack<T> {
     /// repeat of the current entry, and caps the total length. `true` when
     /// the entry is a new step.
     pub fn record(&mut self, entry: T) -> bool {
-        if self.current() == Some(&entry) {
+        if self.current() == Some(&entry) && !self.current_is_retired() {
             return false;
         }
         self.branch(entry);
@@ -313,10 +451,10 @@ impl<T: Clone + PartialEq> NavStack<T> {
     ///
     /// `true` when a `push` navigation appended a step.
     pub fn reconcile(&mut self, cur: T, push: bool) -> bool {
-        if self.current() == Some(&cur) {
+        if self.current() == Some(&cur) && !(push && self.current_is_retired()) {
             return false;
         }
-        if self.entries.is_empty() {
+        if self.entries.is_empty() && self.unrecorded_tail.is_none() {
             self.push(cur);
             self.cursor = 0;
             return push;
@@ -327,7 +465,7 @@ impl<T: Clone + PartialEq> NavStack<T> {
         }
         // Non-`push` (background) change. Only fold it into the live tail; when
         // parked mid-stack leave saved history untouched.
-        if self.cursor + 1 < self.entries.len() {
+        if self.at(self.cursor + 1).is_some() {
             return false;
         }
         self.replace_tail(cur);
@@ -337,11 +475,19 @@ impl<T: Clone + PartialEq> NavStack<T> {
     /// Rewrites the live tail entry in place; a rewrite that matches the entry
     /// before it removes the tail instead of leaving a duplicate.
     fn replace_tail(&mut self, entry: T) {
-        if self.cursor > 0 && self.at(self.cursor - 1) == Some(&entry) {
-            self.entries.remove(self.cursor);
+        if self.unrecorded_tail.take().is_none() {
+            self.entries.pop();
+        }
+        if self.cursor > 0
+            && self
+                .entries
+                .get(self.cursor - 1)
+                .is_some_and(|previous| !previous.retired && previous.value == entry)
+        {
             self.cursor -= 1;
         } else {
-            self.entries[self.cursor].1 = entry;
+            self.push(entry);
+            self.bound_tail();
         }
     }
 
@@ -365,7 +511,10 @@ impl<T: Clone + PartialEq> NavStack<T> {
     /// in-viewer file-version history follows along when the global (mouse)
     /// back/forward navigation lands on a file-content view.
     pub fn seek_or_record(&mut self, entry: T) {
-        let found = self.entries().position(|e| *e == entry);
+        let found = self
+            .entries
+            .iter()
+            .position(|stored| !stored.retired && stored.value == entry);
         match found {
             Some(idx) => self.cursor = idx,
             None => {
@@ -375,37 +524,80 @@ impl<T: Clone + PartialEq> NavStack<T> {
     }
 }
 
-impl RepoNavigationState {
-    /// Syncs the global history with the main view shown, as
-    /// [`NavStack::reconcile`] does, and counts the step a `push` adds.
-    pub(crate) fn reconcile_main(&mut self, shown: MainViewSnapshot, push: bool) {
-        if self.main_history.reconcile(shown, push) {
-            self.steps = self.steps.wrapping_add(1);
+impl NavStack<MainViewSnapshot> {
+    pub(crate) fn reconcile_view(
+        &mut self,
+        view: MainViewSnapshot,
+        push: bool,
+        reopened_file: bool,
+    ) -> bool {
+        let keep_retired = self.current_is_retired()
+            && !reopened_file
+            && view.live_content_path().is_some_and(|path| {
+                self.current().and_then(MainViewSnapshot::live_content_path) == Some(path)
+            });
+        if keep_retired && self.current() == Some(&view) {
+            return false;
+        }
+        let added = self.reconcile(view, push);
+        if keep_retired && let Some(entry) = self.entries.get_mut(self.cursor) {
+            entry.retired = true;
+        }
+        added
+    }
+
+    pub(crate) fn reset_on_open(&mut self, first_open: bool) {
+        if first_open && self.initial_root().is_some() {
+            self.entries.truncate(1);
+            self.unrecorded_tail = None;
+            self.cursor = 0;
+        } else {
+            self.clear();
         }
     }
 
-    /// Records the main view a repository's tab is entered with, a step of
-    /// its own unless the tab was left there.
-    pub(crate) fn record_main_entered(&mut self, shown: MainViewSnapshot) {
-        if self.main_history.record(shown) {
-            self.steps = self.steps.wrapping_add(1);
+    fn initial_root(&self) -> Option<NavEntryId> {
+        let initial = self.entries.first()?;
+        (initial.id == self.initial_id && initial.value == MainViewSnapshot::default())
+            .then_some(initial.id)
+    }
+
+    pub(crate) fn seek_root(&mut self) -> MainViewSnapshot {
+        let root = MainViewSnapshot::default();
+        if self.initial_root().is_some() {
+            self.cursor = 0;
+        } else {
+            self.cursor = self.entries.len();
+            self.unrecorded_tail = Some(Box::new(root.clone()));
         }
+        root
+    }
+}
+
+impl RepoNavigationState {
+    pub fn history_entry(&self) -> Option<NavEntryId> {
+        self.main_history.current_id()
+    }
+
+    /// Once the initial unrecorded History root has been saved, its exact identity.
+    pub fn initial_history_entry(&self) -> Option<NavEntryId> {
+        self.main_history.initial_root()
     }
 }
 
 /// The navigation state owned by one repository.
 #[derive(Clone, Debug, Default)]
 pub struct RepoNavigationState {
+    /// The displayed editor can outlive its working file; it then has no disk preview to return to.
+    pub(crate) removed_live_editor: bool,
+    /// An exact restore can select a commit outside the loaded log page.
+    pub(crate) restored_selection_rev: Option<u64>,
     /// Commits browsed through the file browser during this session.
     pub browse_history: Vec<CommitId>,
     /// Back/forward history within the file viewer.
     pub view_history: NavStack<ViewHistoryEntry>,
     /// Back/forward history across the entire main content view.
     pub main_history: NavStack<MainViewSnapshot>,
-    /// Bumped each time the user's own move adds an entry to `main_history`:
-    /// a navigation that pushes, and entering the repository's tab. Seeking
-    /// and background rewrites leave it.
-    pub steps: u64,
     /// A commit, branch, or tag waiting to be compared with another target.
     pub comparison_mark: Option<ComparisonMark>,
     /// Bumped each time the user asks for the repository's canvas, for the
@@ -423,11 +615,37 @@ pub struct ComparisonMark {
 }
 
 impl RepoState {
+    pub(crate) fn selected_unstaged_kind(&self) -> Option<FileStatusKind> {
+        if self.diff_state.content_preview || self.diff_state.edit_mode {
+            return None;
+        }
+        let target = self.diff_state.diff_target.as_ref()?;
+        let DiffTarget::WorkingTree {
+            path,
+            area: DiffArea::Unstaged,
+            worktree: None,
+            ..
+        } = target
+        else {
+            return None;
+        };
+        self.status_entry_for_path(DiffArea::Unstaged, path)
+            .map(|file| file.kind)
+            .or_else(|| {
+                self.navigation
+                    .main_history
+                    .current()
+                    .filter(|entry| entry.diff_target.as_ref() == Some(target))
+                    .and_then(|entry| entry.unstaged_kind)
+            })
+    }
+
     /// Snapshot the state that decides what the main content pane shows, for the
     /// global back/forward history.
     pub(crate) fn main_view_snapshot(&self) -> MainViewSnapshot {
         MainViewSnapshot {
             diff_target: self.diff_state.diff_target.clone(),
+            unstaged_kind: self.selected_unstaged_kind(),
             content_preview: self.diff_state.content_preview,
             edit_mode: self.diff_state.edit_mode,
             selected_commit: self.history_state.selected_commit.clone(),
@@ -442,6 +660,7 @@ impl RepoState {
     pub(crate) fn main_view_snapshot_matches(&self, other: &MainViewSnapshot) -> bool {
         let MainViewSnapshot {
             diff_target,
+            unstaged_kind: _,
             content_preview,
             edit_mode,
             selected_commit,

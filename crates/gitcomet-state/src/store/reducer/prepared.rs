@@ -8,15 +8,17 @@
 
 use super::{diff_selection, util};
 use crate::model::{
-    AppState, AuthRetryOperation, GitOperationOuterOutcome, Loadable, NavEntryId, RepoId,
-    RepoLifetime, RepoState, ViewNavDir,
+    AppState, AuthRetryOperation, GitOperationOuterOutcome, Loadable, NavEntryId, NavigationTarget,
+    RepoId, RepoLifetime, RepoState, ViewNavDir,
 };
-use crate::msg::{InternalMsg, Msg, RepoActionKind, RepoCommandKind, RepoExternalChange};
+use crate::msg::{
+    InternalMsg, Msg, NavigationMsg, RepoActionKind, RepoCommandKind, RepoExternalChange,
+};
 use crate::session::RepoSessionPreferences;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileStatusKind};
 use gitcomet_core::error::ErrorKind;
-use gitcomet_core::services::GitRepository;
+use gitcomet_core::services::{CancellationToken, GitRepository};
 use smallvec::SmallVec;
 use std::path::{Path, PathBuf};
 use std::sync::{Arc, RwLock};
@@ -96,6 +98,7 @@ struct InputQueries {
     needs_preferences: bool,
     head: SmallVec<[HeadQuery; 1]>,
     markers: SmallVec<[PathFact<PathBuf>; 1]>,
+    cancellation: Option<CancellationToken>,
 }
 
 struct HeadQuery {
@@ -106,6 +109,11 @@ struct HeadQuery {
 
 impl InputQueries {
     fn resolve(self, now: SystemTime) -> ReducerInputs {
+        let cancelled = || {
+            self.cancellation
+                .as_ref()
+                .is_some_and(CancellationToken::is_cancelled)
+        };
         ReducerInputs {
             now,
             auth_worktree_path: None,
@@ -117,6 +125,7 @@ impl InputQueries {
             head: self
                 .head
                 .into_iter()
+                .take_while(|_| !cancelled())
                 .map(|fact| {
                     let value = fact
                         .repository
@@ -131,6 +140,7 @@ impl InputQueries {
             markers: self
                 .markers
                 .into_iter()
+                .take_while(|_| !cancelled())
                 .map(|fact| {
                     let value = std::fs::metadata(fact.value)
                         .is_ok_and(|metadata| metadata.is_file() || metadata.is_dir());
@@ -249,10 +259,7 @@ impl InputQueries {
         }
     }
 
-    /// As [`Self::seek`] for a tab being entered at `entry`. Entering resets
-    /// the selection before the entry is restored, so which classifications
-    /// the restore reads cannot be told from the state it is prepared on:
-    /// both are resolved.
+    /// An inactive tab may have missed filesystem changes since it was left.
     fn seek_on_activation(
         &mut self,
         state: &AppState,
@@ -266,6 +273,60 @@ impl InputQueries {
         {
             self.queue_head(repos, repo, path);
             self.queue_marker(repo, path);
+        }
+    }
+
+    fn navigation(
+        &mut self,
+        state: &AppState,
+        repos: &RepositoryRuntimes,
+        message: &NavigationMsg,
+    ) {
+        let Some((repo_id, target)) = super::navigation::destination(state, message) else {
+            return;
+        };
+        if let NavigationMsg::Restore { cancellation, .. } = message {
+            self.cancellation = Some(cancellation.clone());
+        }
+        match target {
+            NavigationTarget::HistoryEntry(id) if state.active_repo == Some(repo_id) => {
+                self.seek(state, repos, repo_id, id)
+            }
+            NavigationTarget::HistoryEntry(id) => {
+                self.seek_on_activation(state, repos, repo_id, id)
+            }
+            NavigationTarget::KeepHistory => self.activation(state, repos, repo_id),
+            NavigationTarget::HistoryRoot => {}
+        }
+    }
+
+    fn resume_parked(
+        &mut self,
+        state: &AppState,
+        repos: &RepositoryRuntimes,
+        repo_id: RepoId,
+        repository: &Arc<dyn GitRepository>,
+    ) {
+        let Some(repo) = state
+            .repos
+            .iter()
+            .find(|repo| repo.id == repo_id && repo.resumes_parked_backend())
+        else {
+            return;
+        };
+        if let Some(target) = &repo.diff_state.diff_target {
+            self.head(repos, repo, target, false);
+            if repo.diff_state.content_preview
+                || util::selected_conflict_target(repo, target).is_none()
+            {
+                self.marker(repo, target);
+            }
+        }
+        // The freshly opened handle has not yet been installed in the runtime map.
+        for query in &mut self.head {
+            if query.lifetime == repo.lifetime_id() {
+                query.repository = Some(Arc::clone(repository));
+            }
         }
     }
 
@@ -285,7 +346,8 @@ impl InputQueries {
                 self.queue_head(repos, repo, path);
             }
             if matches!(repo.open, Loadable::Ready(()))
-                && util::selected_conflict_target(repo, target).is_none()
+                && (repo.diff_state.content_preview
+                    || util::selected_conflict_target(repo, target).is_none())
                 && matches!(
                     util::worktree_submodule_source_for_entry(repo, path, entry),
                     util::WorktreeSubmoduleSource::Marker
@@ -326,21 +388,18 @@ impl InputQueries {
 impl PreparedReduction {
     pub(in crate::store) fn for_repo_switch(
         repo_id: RepoId,
-        at: Option<NavEntryId>,
         state: &RwLock<Arc<AppState>>,
         repos: &RepositoryRuntimes,
         unchanged: bool,
     ) -> Self {
         let now = SystemTime::now();
-        let message = Msg::SetActiveRepo { repo_id, at };
+        let message = Msg::SetActiveRepo { repo_id };
         let queries = {
             let state = state.read().unwrap_or_else(|error| error.into_inner());
             let mut queries = InputQueries::default();
             if !super::repo_management::repo_switch_reuses_selected_diff(&state, repo_id, unchanged)
             {
                 capture_message(&message, &state, repos, &mut queries);
-            } else if let Some(entry) = at {
-                queries.seek_on_activation(&state, repos, repo_id, entry);
             }
             queries
         };
@@ -666,12 +725,8 @@ fn capture_queries(
             }
         }
         Msg::RestoreSession { .. } => inputs.load_preferences(),
-        Msg::SetActiveRepo { repo_id, at } => {
-            inputs.activation(state, repos, *repo_id);
-            if let Some(entry) = at {
-                inputs.seek_on_activation(state, repos, *repo_id, *entry);
-            }
-        }
+        Msg::SetActiveRepo { repo_id } => inputs.activation(state, repos, *repo_id),
+        Msg::Navigation(message) => inputs.navigation(state, repos, message),
         Msg::CloseRepo { repo_id } | Msg::MoveRepoOut { repo_id } => {
             if state.active_repo == Some(*repo_id)
                 && let Some(next) = adjacent_after_close(state, *repo_id)
@@ -744,7 +799,6 @@ fn capture_queries(
                 inputs.selection(state, repos, *repo_id, &target, true);
             }
         }
-        Msg::GlobalNavSeek { repo_id, entry } => inputs.seek(state, repos, *repo_id, *entry),
         Msg::ReloadRepo { repo_id } => {
             if let Some(repo) = state.repos.iter().find(|repo| repo.id == *repo_id)
                 && let Some(target) = &repo.diff_state.diff_target
@@ -773,8 +827,12 @@ fn capture_queries(
                 inputs.marker(repo, target);
             }
         }
-        Msg::FilesystemPathsChanged(changes) => capture_filesystem(state, inputs, changes),
-        Msg::FilesystemFinished(result) => capture_filesystem(state, inputs, &result.changes),
+        Msg::FilesystemPathsChanged { operation, changes } => {
+            capture_filesystem(state, inputs, *operation, changes)
+        }
+        Msg::FilesystemFinished(result) => {
+            capture_filesystem(state, inputs, result.id, &result.changes)
+        }
         Msg::Internal(message) => capture_internal(message, state, repos, inputs),
         _ => missing_arm(message.into()),
     }
@@ -804,8 +862,12 @@ fn adjacent_after_close(state: &AppState, repo_id: RepoId) -> Option<RepoId> {
 fn capture_filesystem(
     state: &AppState,
     inputs: &mut InputQueries,
+    operation: gitcomet_core::filesystem::OperationId,
     changes: &[gitcomet_core::filesystem::PathChange],
 ) {
+    if changes.is_empty() || state.filesystem.path_changes_applied(operation) {
+        return;
+    }
     for repo in &state.repos {
         let target = super::filesystem::selected_target_after_changes(repo, changes);
         if target != repo.diff_state.diff_target
@@ -847,27 +909,7 @@ fn capture_internal(
             repo_id,
             repo: repository,
             ..
-        } => {
-            if let Some(repo) = state
-                .repos
-                .iter()
-                .find(|repo| repo.id == *repo_id && repo.resumes_parked_backend())
-            {
-                if let Some(target) = &repo.diff_state.diff_target {
-                    inputs.head(repos, repo, target, false);
-                    if util::selected_conflict_target(repo, target).is_none() {
-                        inputs.marker(repo, target);
-                    }
-                }
-                // The handle in this completion is not installed in the
-                // runtime map yet. Resolve HEAD facts against that handle.
-                for query in &mut inputs.head {
-                    if query.lifetime == repo.lifetime_id() {
-                        query.repository = Some(Arc::clone(repository));
-                    }
-                }
-            }
-        }
+        } => inputs.resume_parked(state, repos, *repo_id, repository),
         InternalMsg::GitOperationFinished {
             repo_id,
             outer_outcome,

@@ -268,6 +268,7 @@ impl GitCometView {
             overlays.borrow_mut().set_view(key, index, view);
         }
         if self.active_repo().map(repo_key) == Some(key) {
+            self.cancel_navigation();
             if self.documents_active {
                 self.show_repository_canvas(cx);
             }

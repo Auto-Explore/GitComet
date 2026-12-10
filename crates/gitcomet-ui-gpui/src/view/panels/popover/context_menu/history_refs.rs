@@ -1,5 +1,27 @@
 use super::*;
 
+impl PopoverHost {
+    pub(super) fn toggle_history_ref_group(
+        &mut self,
+        target: HistoryMenuRef,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.expanded_history_ref =
+            (self.expanded_history_ref.as_ref() != Some(&target)).then(|| target.clone());
+        if let Some(kind) = self.popover.as_ref()
+            && let Some(model) = self.context_menu_model(kind, cx)
+        {
+            self.context_menu_selected_ix = model.items.iter().position(|item| {
+                let ContextMenuItem::Entry { action, .. } = item else {
+                    return false;
+                };
+                matches!(action.as_ref(), ContextMenuAction::ToggleHistoryRefGroup { target: candidate } if candidate == &target)
+            });
+        }
+        cx.notify();
+    }
+}
+
 /// The row context, listing the commit's refs that `refs` admits.
 pub(super) fn model(
     this: &PopoverHost,

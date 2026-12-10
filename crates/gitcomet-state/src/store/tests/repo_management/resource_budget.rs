@@ -432,10 +432,7 @@ fn parked_tab_reopens_without_resetting_its_lifetime_or_navigation() {
         &mut repos,
         &ids,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: id,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: id },
     );
     assert_eq!(
         effects
@@ -498,10 +495,7 @@ fn a_file_selected_during_cold_reopen_reloads_its_decoding_attributes() {
         &mut repos,
         &ids,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: id,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: id },
     );
     reduce(
         &mut repos,
@@ -586,10 +580,7 @@ fn exhausted_open_retries_once_and_keeps_an_unvalidated_drop_tab() {
         &mut repos,
         &ids,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: id,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: id },
     );
     assert!(
         effects
@@ -1024,10 +1015,7 @@ fn a_cancelled_open_settles_waiting_hosted_reads_until_the_next_open() {
         &mut repos,
         &ids,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: id,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: id },
     );
     let effects = reduce(
         &mut repos,
@@ -1130,7 +1118,6 @@ fn background_hosted_use_keeps_the_budget_warm_without_skipping_the_switch_refre
         &mut state,
         Msg::SetActiveRepo {
             repo_id: background,
-            at: None,
         },
     );
     assert!(
@@ -1156,10 +1143,7 @@ fn a_resumed_history_walk_streams_into_a_loading_log() {
         &mut repos,
         &ids,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: id,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: id },
     );
     let effects = reduce(
         &mut repos,
@@ -1265,10 +1249,7 @@ fn a_parked_tab_whose_repository_is_gone_stays_open_with_its_error() {
         &mut repos,
         &ids,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: id,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: id },
     );
     let failure = || {
         Msg::Internal(InternalMsg::RepoOpenedErr {
@@ -1291,10 +1272,7 @@ fn a_parked_tab_whose_repository_is_gone_stays_open_with_its_error() {
         &mut repos,
         &ids,
         &mut state,
-        Msg::SetActiveRepo {
-            repo_id: id,
-            at: None,
-        },
+        Msg::SetActiveRepo { repo_id: id },
     );
     assert!(
         effects

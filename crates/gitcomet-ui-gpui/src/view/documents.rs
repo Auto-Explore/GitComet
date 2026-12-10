@@ -1556,6 +1556,8 @@ impl GitCometView {
     }
 
     fn show_documents_canvas(&mut self, cx: &mut gpui::Context<Self>) {
+        self.cancel_navigation();
+        self.sync_timeline_navigation(cx);
         self.documents_active = true;
         // A document takes the main slot from an overlay too.
         self.hide_active_canvas_overlay(cx);
@@ -1748,10 +1750,7 @@ impl GitCometView {
             let path = relative_path;
             if display {
                 self.documents_active = false;
-                self.store.dispatch(Msg::SetActiveRepo {
-                    repo_id: repo.id,
-                    at: None,
-                });
+                self.store.dispatch(Msg::SetActiveRepo { repo_id: repo.id });
                 self.store.dispatch(Msg::SetSidebarMode {
                     mode: SidebarMode::Files,
                 });

@@ -111,6 +111,7 @@ fn nav_stack_reconcile_seeds_origin_pushes_and_updates_in_place() {
         selected_commit: None,
         range_selection: None,
         worktree_selection: None,
+        unstaged_kind: None,
     };
     let commit_view = MainViewSnapshot {
         diff_target: None,
@@ -119,6 +120,7 @@ fn nav_stack_reconcile_seeds_origin_pushes_and_updates_in_place() {
         selected_commit: Some(CommitId("aaa".into())),
         range_selection: None,
         worktree_selection: None,
+        unstaged_kind: None,
     };
     let file_view = MainViewSnapshot {
         diff_target: Some(DiffTarget::commit(
@@ -130,6 +132,7 @@ fn nav_stack_reconcile_seeds_origin_pushes_and_updates_in_place() {
         selected_commit: Some(CommitId("aaa".into())),
         range_selection: None,
         worktree_selection: None,
+        unstaged_kind: None,
     };
 
     let mut h: NavStack<MainViewSnapshot> = NavStack::default();
@@ -321,6 +324,7 @@ fn reconcile_fold_collapses_consecutive_duplicate() {
         selected_commit: None,
         range_selection: None,
         worktree_selection: None,
+        unstaged_kind: None,
     };
     let commit_view = MainViewSnapshot {
         diff_target: None,
@@ -329,6 +333,7 @@ fn reconcile_fold_collapses_consecutive_duplicate() {
         selected_commit: Some(CommitId("aaa".into())),
         range_selection: None,
         worktree_selection: None,
+        unstaged_kind: None,
     };
     let file_diff = MainViewSnapshot {
         diff_target: Some(DiffTarget::commit(
@@ -340,6 +345,7 @@ fn reconcile_fold_collapses_consecutive_duplicate() {
         selected_commit: Some(CommitId("aaa".into())),
         range_selection: None,
         worktree_selection: None,
+        unstaged_kind: None,
     };
 
     let mut h: NavStack<MainViewSnapshot> = NavStack::default();
@@ -370,6 +376,7 @@ fn reconcile_fold_no_collapse_when_not_adjacent_duplicate() {
         selected_commit: None,
         range_selection: None,
         worktree_selection: None,
+        unstaged_kind: None,
     };
     let view_b = MainViewSnapshot {
         diff_target: Some(DiffTarget::working_tree(
@@ -381,6 +388,7 @@ fn reconcile_fold_no_collapse_when_not_adjacent_duplicate() {
         selected_commit: None,
         range_selection: None,
         worktree_selection: None,
+        unstaged_kind: None,
     };
 
     let mut h: NavStack<MainViewSnapshot> = NavStack::default();
@@ -391,6 +399,7 @@ fn reconcile_fold_no_collapse_when_not_adjacent_duplicate() {
         selected_commit: None,
         range_selection: None,
         worktree_selection: None,
+        unstaged_kind: None,
     };
     h.reconcile(empty.clone(), false);
     h.reconcile(view_a.clone(), true);
@@ -1773,9 +1782,11 @@ fn nav_stack_entry_id_names_one_entry_until_it_is_dropped() {
     let second = stack.current_id().expect("an entry has an id");
     assert_ne!(first, second);
 
-    // A background rewrite of the live tail is still that entry.
     stack.reconcile(3, false);
-    assert_eq!(stack.current_id(), Some(second));
+    let rewritten = stack.current_id().unwrap();
+    assert_ne!(rewritten, second);
+    assert_eq!(stack.get(second), None);
+    assert_eq!(stack.get(rewritten), Some(&3));
 
     // Stepping moves between the same entries.
     stack.step(ViewNavDir::Back);
@@ -1790,7 +1801,7 @@ fn nav_stack_entry_id_names_one_entry_until_it_is_dropped() {
     stack.clear();
     stack.record(1);
     let after_clear = stack.current_id().expect("an entry has an id");
-    assert!(![first, second, third].contains(&after_clear));
+    assert!(![first, second, rewritten, third].contains(&after_clear));
 }
 
 #[test]

@@ -1,4 +1,4 @@
-use super::*;
+use super::{ContextMenuAction, ContextMenuItem, ContextMenuModel};
 use crate::view::nav_timeline::NavigationRow;
 
 /// The places Back or Forward leads to, nearest first: each row's label is

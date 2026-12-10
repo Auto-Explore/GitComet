@@ -191,20 +191,8 @@ fn defaults_off_and_disabled_targets_allocate_no_scheduler_state() {
             workdir: PathBuf::from("/tmp/other"),
         },
     ));
-    assert!(
-        f.send(Msg::SetActiveRepo {
-            repo_id: RepoId(2),
-            at: None
-        })
-        .is_none()
-    );
-    assert!(
-        f.send(Msg::SetActiveRepo {
-            repo_id: RepoId(1),
-            at: None
-        })
-        .is_none()
-    );
+    assert!(f.send(Msg::SetActiveRepo { repo_id: RepoId(2) }).is_none());
+    assert!(f.send(Msg::SetActiveRepo { repo_id: RepoId(1) }).is_none());
     let h = &f.state.repos[0].history_state;
     assert!(Arc::ptr_eq(&attempts, &h.commit_signatures_requested));
     assert!(Arc::ptr_eq(&visible, &h.commit_signatures_visible));

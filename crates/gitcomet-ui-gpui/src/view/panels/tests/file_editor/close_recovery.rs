@@ -80,7 +80,7 @@ fn edit_repository_file(
     cx.update(|_, app| {
         view.read(app)
             .store
-            .dispatch(Msg::SetActiveRepo { repo_id, at: None });
+            .dispatch(Msg::SetActiveRepo { repo_id });
     });
     await_close_fixture(view, cx, "selected repository did not open", |view, _| {
         view.state.active_repo == Some(repo_id)
