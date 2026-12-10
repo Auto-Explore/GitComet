@@ -725,6 +725,49 @@ fn a_rebuild_keeps_a_held_restored_commit_only_until_an_index_lists_it() {
 }
 
 #[test]
+fn an_exact_restore_of_a_commit_only_the_index_lists_lets_a_rebuild_drop_it() {
+    let (mut state, index) = fixture();
+    let lifetime = state.repos[0].lifetime();
+    let mut repos = crate::store::repository_runtime::RepositoryRuntimes::default();
+    let ids = std::sync::atomic::AtomicU64::new(2);
+    let mut dispatch = |state: &mut AppState, message: crate::msg::Msg| {
+        super::super::reduce(&mut repos, &ids, state, message);
+    };
+    let [restored, other] = [5, 1].map(|row| index.commit_id(row).unwrap());
+    let select = |commit_id| crate::msg::Msg::SelectCommit {
+        request_id: None,
+        repo_id: RepoId(1),
+        commit_id,
+    };
+    dispatch(&mut state, select(restored.clone()));
+    let entry = state.repos[0].navigation.history_entry().unwrap();
+    dispatch(&mut state, select(other));
+    dispatch(
+        &mut state,
+        crate::msg::NavigationMsg::Restore {
+            request: crate::model::NavRequestId(1),
+            repo_id: RepoId(1),
+            lifetime,
+            target: crate::model::NavigationTarget::HistoryEntry(entry),
+            cancellation: CancellationToken::new(),
+        }
+        .into(),
+    );
+    assert_eq!(
+        state.repos[0].history_state.selected_commit.as_ref(),
+        Some(&restored)
+    );
+    assert!(!matches!(
+        state.repos[0].history_state.log,
+        crate::model::Loadable::Ready(_)
+    ));
+
+    rebuild_with_rows(&mut state, 4);
+
+    assert_eq!(state.repos[0].history_state.selected_commit, None);
+}
+
+#[test]
 fn a_rebuild_that_drops_a_compared_commit_leaves_the_selection_comparison() {
     use crate::model::ComparisonSource;
     for source in [
