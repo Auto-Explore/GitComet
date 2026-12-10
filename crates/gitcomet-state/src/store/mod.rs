@@ -397,6 +397,65 @@ impl WorkerLoopContext<'_> {
             .sync_auto_fetch(registrations, settings, sign_in_open, self.backend);
     }
 
+    /// Native notifications can be lost (including across sandbox mounts).
+    /// Always check working changes, but compare Git metadata before making
+    /// every focus event reload the same history and reference lists.
+    fn refresh_activated_repo(
+        &mut self,
+        repos: &mut RepositoryRuntimes,
+        id_alloc: &AtomicU64,
+        repo_id: RepoId,
+    ) {
+        let (context, unwatched_linked) = {
+            let state = self.thread_state.read().unwrap_or_else(|e| e.into_inner());
+            let unwatched_linked: Vec<_> = wanted_worktree_monitors(&state, repos)
+                .into_iter()
+                .filter(|key| key.0 == repo_id && self.repo_monitors.linked_needs_activation(key))
+                .collect();
+            let context = state
+                .repos
+                .iter()
+                .find(|repo| repo.id == repo_id)
+                .map(repo_monitor::ActivationContext::for_repo);
+            (context, unwatched_linked)
+        };
+        let refresh_message = if context
+            .is_some_and(|context| self.repo_monitors.refresh_on_activation(repo_id, context))
+        {
+            // The monitor will report the checked change.
+            Msg::RepoActivated { repo_id }
+        } else {
+            Msg::RepoExternallyChanged {
+                repo_id,
+                change: RepoExternalChange::all(),
+            }
+        };
+        let (message, inputs) =
+            PreparedReduction::for_worker(refresh_message, self.thread_state, repos).into_parts();
+        self.reduce_and_handle(repos, id_alloc, |app_state, repos, id| {
+            let mut effects = reduce_prepared(&inputs, repos, id, app_state, message);
+            // The activation's own scan of every checkout covers their dirty state.
+            for (_, lifetime, path) in &unwatched_linked {
+                effects.extend(reducer::repo_watch::linked_worktree_reloads(
+                    app_state,
+                    repo_id,
+                    *lifetime,
+                    path,
+                    &RepoExternalChange::all(),
+                ));
+            }
+            effects.push(crate::msg::Effect::Control(
+                crate::msg::ControlEffect::RefreshRepositoryMode { repo_id },
+            ));
+            // A day-long session gets its daily check on focus; the reducer
+            // throttles it hourly.
+            effects.extend(reducer::maintenance::request_check(
+                &inputs, app_state, repo_id,
+            ));
+            effects
+        });
+    }
+
     /// Runs one reducer under the write lock, records its pass, and dispatches
     /// its effects.
     ///
@@ -1175,44 +1234,7 @@ impl AppStore {
                         });
                     }
                     Msg::RepoActivated { repo_id } => {
-                        // Native notifications can be lost (including across sandbox mounts).
-                        // Always check working changes, but compare Git metadata before making
-                        // every focus event reload the same history and reference lists.
-                        let context = {
-                            let state = worker_ctx.thread_state.read().unwrap_or_else(|e| e.into_inner());
-                            for (_, lifetime, path) in wanted_worktree_monitors(&state, &repos).into_iter()
-                                .filter(|key| key.0 == repo_id && worker_ctx.repo_monitors.linked_needs_activation(key))
-                            {
-                                deferred_commands.push_back(StoreWorkerCommand::Msg(Box::new(
-                                    Msg::WorktreeExternallyChanged { repo_id, lifetime, path, change: RepoExternalChange::all() },
-                                )));
-                            }
-                            state.repos.iter().find(|repo| repo.id == repo_id).map(repo_monitor::ActivationContext::for_repo)
-                        };
-                        let refresh_message = if context.is_some_and(|context| worker_ctx.repo_monitors.refresh_on_activation(repo_id, context)) {
-                            // The monitor will report the checked change. Retain
-                            // the cheap periodic maintenance request below.
-                            Msg::RepoActivated { repo_id }
-                        } else {
-                            Msg::RepoExternallyChanged { repo_id, change: RepoExternalChange::all() }
-                        };
-                        let (message, inputs) = PreparedReduction::for_worker(
-                            refresh_message, worker_ctx.thread_state, &repos,
-                        ).into_parts();
-                        worker_ctx.reduce_and_handle(
-                            &mut repos,
-                            &id_alloc,
-                            |app_state, repos, id| {
-                                let mut effects = reduce_prepared(&inputs, repos, id, app_state, message);
-                                effects.push(crate::msg::Effect::Control(crate::msg::ControlEffect::RefreshRepositoryMode { repo_id }));
-                                // A day-long session gets its daily check on
-                                // focus; the reducer throttles it hourly.
-                                effects.extend(reducer::maintenance::request_check(
-                                    &inputs, app_state, repo_id,
-                                ));
-                                effects
-                            },
-                        );
+                        worker_ctx.refresh_activated_repo(&mut repos, &id_alloc, repo_id);
                     }
                     msg => {
                         let (msg, inputs) = PreparedReduction::for_worker(msg, worker_ctx.thread_state, &repos).into_parts();

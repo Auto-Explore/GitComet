@@ -38,7 +38,7 @@ pub(super) mod maintenance;
 mod nav_history_tests;
 pub(super) mod prepared;
 mod repo_management;
-mod repo_watch;
+pub(super) mod repo_watch;
 mod repository_preferences;
 mod reword;
 mod settings;
