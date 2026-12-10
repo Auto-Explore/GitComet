@@ -772,8 +772,13 @@ fn visual_kinds_for_file_diff_plan(
     }
 
     // Case is ignored a line at a time: a modified pair that differs only in
-    // case shows as context, even among lines that really changed.
+    // case shows as context, even among lines that really changed. The last
+    // row carries a final newline added or removed, a whitespace change.
     if ignore_case {
+        let final_newline_row = plan
+            .eof_newline
+            .filter(|_| comparison.whitespace == DiffWhitespaceMode::Show)
+            .map(|_| plan.row_count.saturating_sub(1));
         for (run_ix, run) in plan.runs.iter().enumerate() {
             let FileDiffPlanRun::Modify {
                 old_start,
@@ -786,6 +791,9 @@ fn visual_kinds_for_file_diff_plan(
             let split_start = starts.split.get(run_ix).copied().unwrap_or(0);
             let inline_start = starts.inline.get(run_ix).copied().unwrap_or(0);
             for offset in 0..len {
+                if final_newline_row == Some(split_start.saturating_add(offset)) {
+                    continue;
+                }
                 let (Some(old), Some(new)) = (
                     old_source.line_text(old_start.saturating_add(offset)),
                     new_source.line_text(new_start.saturating_add(offset)),

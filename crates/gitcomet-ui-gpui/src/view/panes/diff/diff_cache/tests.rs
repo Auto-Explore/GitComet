@@ -182,6 +182,79 @@ fn patch_visual_line_kinds_ignoring_case_keep_whitespace_and_unpaired_changes() 
     );
 }
 
+/// `OLD\n` to `old` with no final newline, and the reverse: the pair differs
+/// in its line end, so it stays a change while whitespace changes show.
+#[test]
+fn patch_visual_line_kinds_ignoring_case_keep_a_final_newline_change() {
+    let removed_newline = patch_diff_for_visual_tests(vec![
+        (DiffLineKind::Hunk, "@@ -1 +1 @@"),
+        (DiffLineKind::Remove, "-OLD"),
+        (DiffLineKind::Add, "+old"),
+        (DiffLineKind::Context, "\\ No newline at end of file"),
+    ]);
+    let added_newline = patch_diff_for_visual_tests(vec![
+        (DiffLineKind::Hunk, "@@ -1 +1 @@"),
+        (DiffLineKind::Remove, "-OLD"),
+        (DiffLineKind::Context, "\\ No newline at end of file"),
+        (DiffLineKind::Add, "+old"),
+    ]);
+
+    for diff in [removed_newline, added_newline] {
+        let exact = diff.lines.iter().map(|line| line.kind).collect::<Vec<_>>();
+        assert_eq!(visual_line_kinds_for_patch_diff(&diff, IGNORE_CASE), exact);
+    }
+
+    // Ignoring whitespace also ignores the line end, even beside a line that
+    // really changed.
+    let diff = patch_diff_for_visual_tests(vec![
+        (DiffLineKind::Hunk, "@@ -1,2 +1,2 @@"),
+        (DiffLineKind::Remove, "-a"),
+        (DiffLineKind::Remove, "-OLD"),
+        (DiffLineKind::Add, "+b"),
+        (DiffLineKind::Add, "+old"),
+        (DiffLineKind::Context, "\\ No newline at end of file"),
+    ]);
+    assert_eq!(
+        visual_line_kinds_for_patch_diff(
+            &diff,
+            DiffComparison {
+                whitespace: DiffWhitespaceMode::Ignore,
+                case: DiffCaseMode::Ignore,
+            },
+        ),
+        vec![
+            DiffLineKind::Hunk,
+            DiffLineKind::Remove,
+            DiffLineKind::Context,
+            DiffLineKind::Add,
+            DiffLineKind::Context,
+            DiffLineKind::Context,
+        ]
+    );
+}
+
+/// Both sides lack a final newline, so git puts a marker between the removed
+/// and added lines; each pair still differs only in case.
+#[test]
+fn patch_visual_line_kinds_ignore_case_across_a_no_newline_marker() {
+    let diff = patch_diff_for_visual_tests(vec![
+        (DiffLineKind::Hunk, "@@ -1,2 +1,2 @@"),
+        (DiffLineKind::Remove, "-KEEP"),
+        (DiffLineKind::Remove, "-OLD"),
+        (DiffLineKind::Context, "\\ No newline at end of file"),
+        (DiffLineKind::Add, "+keep"),
+        (DiffLineKind::Add, "+old"),
+        (DiffLineKind::Context, "\\ No newline at end of file"),
+    ]);
+
+    let mut neutral = vec![DiffLineKind::Context; diff.lines.len()];
+    neutral[0] = DiffLineKind::Hunk;
+    assert_eq!(
+        visual_line_kinds_for_patch_diff(&diff, IGNORE_CASE),
+        neutral
+    );
+}
+
 #[test]
 fn patch_visual_line_kinds_ignore_case_and_whitespace_together() {
     let diff = patch_diff_for_visual_tests(vec![

@@ -293,6 +293,53 @@ fn file_diff_visual_kinds_ignoring_case_keep_whitespace_changes() {
     );
 }
 
+/// The last pair carries a final newline added or removed, so ignoring case
+/// alone must not hide it.
+#[test]
+fn file_diff_visual_kinds_ignoring_case_keep_a_final_newline_change() {
+    use gitcomet_core::domain::DiffLineKind as DK;
+    use gitcomet_core::file_diff::FileDiffRowKind as RK;
+
+    for (old, new) in [
+        ("keep\nOLD\n", "keep\nold"),
+        ("keep\nOLD", "keep\nold\n"),
+        ("keep\nsame\n", "keep\nsame"),
+    ] {
+        assert_eq!(
+            visual_kinds_for_test(old, new, IGNORE_CASE),
+            (
+                vec![RK::Context, RK::Modify],
+                vec![DK::Context, DK::Remove, DK::Add]
+            ),
+            "{old:?} -> {new:?}"
+        );
+    }
+    // Both sides lack the final newline: only case differs.
+    assert_eq!(
+        visual_kinds_for_test("keep\nOLD", "keep\nold", IGNORE_CASE),
+        (
+            vec![RK::Context, RK::Context],
+            vec![DK::Context, DK::Context, DK::Context]
+        )
+    );
+    // Ignoring whitespace also ignores the line end, even beside a line that
+    // really changed.
+    assert_eq!(
+        visual_kinds_for_test(
+            "a\nOLD\n",
+            "b\nold",
+            DiffComparison {
+                whitespace: DiffWhitespaceMode::Ignore,
+                case: DiffCaseMode::Ignore,
+            },
+        ),
+        (
+            vec![RK::Modify, RK::Context],
+            vec![DK::Remove, DK::Add, DK::Context, DK::Context]
+        )
+    );
+}
+
 #[test]
 fn file_diff_visual_kinds_ignore_line_break_only_changes() {
     let source = streamed_file_diff_source_for_test_with_mode(
