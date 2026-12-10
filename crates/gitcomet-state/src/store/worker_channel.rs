@@ -32,6 +32,11 @@ impl StoreWorkerCommand {
     }
 }
 
+pub(super) enum WatchCoverageReport {
+    Repository(crate::model::RepoWatchCoverage),
+    LinkedWorktreeNotice(crate::msg::RepoWatchDegradedReason),
+}
+
 pub(super) enum StoreWorkerCommand {
     Msg(Box<Msg>),
     SetAutoFetchAllowed(bool),
@@ -48,7 +53,7 @@ pub(super) enum StoreWorkerCommand {
         repo_id: RepoId,
         lifetime: u64,
         enabled: Arc<AtomicBool>,
-        message: Box<Msg>,
+        report: WatchCoverageReport,
     },
     Shutdown,
     Repository {
@@ -383,16 +388,13 @@ impl StoreWorkerSender {
         if !self.is_alive() {
             return;
         }
-        let notice = coverage
-            .partial_notice_since(previous)
-            .map(|reason| Msg::RepoWatchDegraded { repo_id, reason });
+        let notice = coverage.partial_notice_since(previous);
         match &self.inner {
             StoreWorkerSenderInner::Command(tx) => {
-                let message = if linked {
-                    let Some(notice) = notice else { return };
-                    notice
-                } else {
-                    Msg::RepoWatchCoverageChanged { repo_id, coverage }
+                let report = match (linked, notice) {
+                    (false, _) => WatchCoverageReport::Repository(coverage),
+                    (true, Some(reason)) => WatchCoverageReport::LinkedWorktreeNotice(reason),
+                    (true, None) => return,
                 };
                 send_diagnostics::send_or_log(
                     tx,
@@ -400,7 +402,7 @@ impl StoreWorkerSender {
                         repo_id,
                         lifetime,
                         enabled: enabled.clone(),
-                        message: Box::new(message),
+                        report,
                     },
                     SendFailureKind::RepoMonitorMessage,
                     "repository watch coverage",
@@ -408,8 +410,11 @@ impl StoreWorkerSender {
             }
             #[cfg(test)]
             StoreWorkerSenderInner::MsgForTest(_) => {
-                if let Some(notice) = notice {
-                    self.send_repo_monitor_or_log(notice, "repository watch coverage");
+                if let Some(reason) = notice {
+                    self.send_repo_monitor_or_log(
+                        Msg::RepoWatchDegraded { repo_id, reason },
+                        "repository watch coverage",
+                    );
                 }
             }
         }
