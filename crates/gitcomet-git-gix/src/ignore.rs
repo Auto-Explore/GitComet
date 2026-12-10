@@ -193,13 +193,26 @@ pub(crate) fn repository_watch_info(
         namespaces.extend([dir.join("modules"), dir.join("worktrees")]);
     }
     let mut seen = std::collections::HashSet::new();
+    let mut discovery_failure = |operation: &str, path: &Path, cause: &dyn std::fmt::Display| {
+        if !info.discovery_incomplete {
+            gitcomet_core::process::write_stderr_line(format_args!(
+                "gitcomet: {operation} at {}: {cause}",
+                path.display()
+            ));
+        }
+        info.discovery_incomplete = true;
+    };
     while let Some(dir) = namespaces.pop() {
         let dir = normalize(&dir);
         if !seen.insert(dir.clone()) {
             continue;
         }
         if seen.len() > 4096 {
-            info.discovery_incomplete = true;
+            discovery_failure(
+                "discover Git watch directories",
+                &dir,
+                &"exceeded 4096 directories",
+            );
             break;
         }
         if dir.join("HEAD").is_file()
@@ -223,14 +236,20 @@ pub(crate) fn repository_watch_info(
                         Ok(entry) => match entry.file_type() {
                             Ok(kind) if kind.is_dir() => namespaces.push(entry.path()),
                             Ok(_) => {}
-                            Err(_) => info.discovery_incomplete = true,
+                            Err(error) => discovery_failure(
+                                "read Git watch entry type",
+                                &entry.path(),
+                                &error,
+                            ),
                         },
-                        Err(_) => info.discovery_incomplete = true,
+                        Err(error) => {
+                            discovery_failure("read Git watch directory entry", &dir, &error)
+                        }
                     }
                 }
             }
             Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => info.discovery_incomplete = true,
+            Err(error) => discovery_failure("enumerate Git watch directory", &dir, &error),
         }
     }
     for dir in &info.git_dirs {

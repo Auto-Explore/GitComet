@@ -1,0 +1,85 @@
+use crate::msg::RepoWatchDegradedReason;
+use std::path::Path;
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum WatchDisabledReason {
+    WslShare,
+    NativeUnavailable,
+}
+
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub enum RepoWatchCoverage {
+    #[default]
+    Unknown,
+    Full,
+    Partial(RepoWatchDegradedReason),
+    Disabled(WatchDisabledReason),
+}
+
+impl RepoWatchCoverage {
+    pub(crate) fn partial_notice_since(self, previous: Self) -> Option<RepoWatchDegradedReason> {
+        match (self, previous) {
+            (Self::Partial(reason), previous) if !matches!(previous, Self::Partial(_)) => {
+                Some(reason)
+            }
+            _ => None,
+        }
+    }
+
+    pub(crate) fn for_path(path: &Path) -> Self {
+        #[cfg(windows)]
+        {
+            use std::path::{Component, Prefix};
+            if let Some(Component::Prefix(prefix)) = path.components().next()
+                && let Prefix::UNC(server, _) | Prefix::VerbatimUNC(server, _) = prefix.kind()
+                && (server.eq_ignore_ascii_case("wsl.localhost")
+                    || server.eq_ignore_ascii_case("wsl$"))
+            {
+                return Self::Disabled(WatchDisabledReason::WslShare);
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = path;
+        Self::Unknown
+    }
+
+    pub fn disabled_reason(self) -> Option<WatchDisabledReason> {
+        match self {
+            Self::Disabled(reason) => Some(reason),
+            Self::Unknown | Self::Full | Self::Partial(_) => None,
+        }
+    }
+}
+
+#[cfg(all(test, windows))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_wsl_unc_servers_disable_native_watching() {
+        for path in [
+            r"\\wsl$\Ubuntu\home\repo",
+            r"\\WsL.LoCaLhOsT\Debian\repo",
+            r"\\?\UNC\WSL$\Ubuntu\repo",
+            r"\\?\UNC\wsl.localhost\Ubuntu\repo",
+        ] {
+            assert_eq!(
+                RepoWatchCoverage::for_path(Path::new(path)),
+                RepoWatchCoverage::Disabled(WatchDisabledReason::WslShare),
+                "{path}"
+            );
+        }
+        for path in [
+            r"C:\wsl.localhost\repo",
+            r"\\nas\wsl$\repo",
+            r"\\wsl.localhost.example\share\repo",
+            r"\\?\UNC\nas\share\repo",
+        ] {
+            assert_eq!(
+                RepoWatchCoverage::for_path(Path::new(path)),
+                RepoWatchCoverage::Unknown,
+                "{path}"
+            );
+        }
+    }
+}

@@ -44,6 +44,12 @@ pub(super) enum StoreWorkerCommand {
         stamp: Option<op_trace::Stamp>,
     },
     ActivationRefresh(Box<super::repo_monitor::CheckedActivation>),
+    WatchCoverage {
+        repo_id: RepoId,
+        lifetime: u64,
+        enabled: Arc<AtomicBool>,
+        message: Box<Msg>,
+    },
     Shutdown,
     Repository {
         repo_id: RepoId,
@@ -363,6 +369,50 @@ impl StoreWorkerSender {
             true,
             None,
         );
+    }
+
+    pub(super) fn send_watch_coverage(
+        &self,
+        repo_id: RepoId,
+        lifetime: u64,
+        enabled: &Arc<AtomicBool>,
+        linked: bool,
+        previous: crate::model::RepoWatchCoverage,
+        coverage: crate::model::RepoWatchCoverage,
+    ) {
+        if !self.is_alive() {
+            return;
+        }
+        let notice = coverage
+            .partial_notice_since(previous)
+            .map(|reason| Msg::RepoWatchDegraded { repo_id, reason });
+        match &self.inner {
+            StoreWorkerSenderInner::Command(tx) => {
+                let message = if linked {
+                    let Some(notice) = notice else { return };
+                    notice
+                } else {
+                    Msg::RepoWatchCoverageChanged { repo_id, coverage }
+                };
+                send_diagnostics::send_or_log(
+                    tx,
+                    StoreWorkerCommand::WatchCoverage {
+                        repo_id,
+                        lifetime,
+                        enabled: enabled.clone(),
+                        message: Box::new(message),
+                    },
+                    SendFailureKind::RepoMonitorMessage,
+                    "repository watch coverage",
+                );
+            }
+            #[cfg(test)]
+            StoreWorkerSenderInner::MsgForTest(_) => {
+                if let Some(notice) = notice {
+                    self.send_repo_monitor_or_log(notice, "repository watch coverage");
+                }
+            }
+        }
     }
 
     pub(super) fn send_activation_refresh_or_log(

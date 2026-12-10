@@ -889,49 +889,56 @@ fn gitignore_change_reinit_unwatches_newly_ignored_dir() {
 }
 
 #[test]
-fn watch_degraded_transition_fires_once_per_degraded_episode() {
-    let mut degraded = false;
-    // Entering the skipped state warns, carrying the folder count.
+fn partial_watch_warns_once_per_episode_and_unavailable_is_inline_only() {
+    let skipped = WatchSetupOutcome::WorktreeSubdirsSkipped { dir_count: 9000 }.coverage();
+    let failures = WatchSetupOutcome::Watching { failed_dirs: 7 }.coverage();
+    let full = WatchSetupOutcome::Watching { failed_dirs: 0 }.coverage();
+    let unavailable = WatchSetupOutcome::Unavailable.coverage();
     assert_eq!(
-        watch_degraded_transition(
-            &mut degraded,
-            WatchSetupOutcome::WorktreeSubdirsSkipped { dir_count: 9000 }
-        ),
+        skipped.partial_notice_since(RepoWatchCoverage::Unknown),
         Some(RepoWatchDegradedReason::TooManyFolders { dir_count: 9000 })
     );
-    // Staying degraded (e.g. a .gitignore rebuild that is still over budget) does not re-warn.
+    assert_eq!(failures.partial_notice_since(skipped), None);
+    assert_eq!(full.partial_notice_since(failures), None);
+    assert_eq!(unavailable.partial_notice_since(full), None);
     assert_eq!(
-        watch_degraded_transition(
-            &mut degraded,
-            WatchSetupOutcome::WorktreeSubdirsSkipped { dir_count: 9001 }
-        ),
-        None
+        unavailable.disabled_reason(),
+        Some(WatchDisabledReason::NativeUnavailable)
     );
-    // Recovering to full watching clears the flag without warning.
-    assert_eq!(
-        watch_degraded_transition(
-            &mut degraded,
-            WatchSetupOutcome::Watching { failed_dirs: 0 }
-        ),
-        None
-    );
-    assert!(!degraded);
-    // A partial watch failure is also a degraded transition and warns with the unwatched count.
-    assert_eq!(
-        watch_degraded_transition(
-            &mut degraded,
-            WatchSetupOutcome::Watching { failed_dirs: 7 }
-        ),
-        Some(RepoWatchDegradedReason::WatchLimitReached { unwatched_dirs: 7 })
-    );
-    // Still partially failing on a rebuild does not re-warn.
-    assert_eq!(
-        watch_degraded_transition(
-            &mut degraded,
-            WatchSetupOutcome::Watching { failed_dirs: 3 }
-        ),
-        None
-    );
+    for previous in [full, unavailable] {
+        assert_eq!(
+            failures.partial_notice_since(previous),
+            Some(RepoWatchDegradedReason::WatchLimitReached { unwatched_dirs: 7 })
+        );
+    }
+}
+
+#[test]
+fn coverage_requires_a_registered_worktree_location() {
+    use super::native_watcher::{WatchMode, has_worktree_watch};
+    let root = Path::new("checkouts").join("main");
+    let child = root.join("src");
+    let worktree_dirs = [root.clone(), child.clone()].into_iter().collect();
+    let mut watched = [root.join(".git"), PathBuf::from("linked.git")]
+        .into_iter()
+        .collect();
+    for mode in [WatchMode::Recursive, WatchMode::Shallow] {
+        assert!(!has_worktree_watch(mode, &watched, &root, &worktree_dirs));
+    }
+    watched.insert(child);
+    assert!(has_worktree_watch(
+        WatchMode::Shallow,
+        &watched,
+        &root,
+        &worktree_dirs
+    ));
+    watched.insert(root.parent().unwrap().to_path_buf());
+    assert!(has_worktree_watch(
+        WatchMode::Recursive,
+        &watched,
+        &root,
+        &worktree_dirs
+    ));
 }
 
 #[test]
