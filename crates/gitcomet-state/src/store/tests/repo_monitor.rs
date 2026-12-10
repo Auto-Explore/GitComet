@@ -41,6 +41,7 @@ impl RepoActivationCallCounts {
 struct RepoActivationRecordingRepo {
     spec: RepoSpec,
     calls: std::sync::Arc<RepoActivationCallCounts>,
+    linked: Option<PathBuf>,
 }
 
 impl RepoActivationRecordingRepo {
@@ -48,7 +49,35 @@ impl RepoActivationRecordingRepo {
         Self {
             spec: RepoSpec { workdir },
             calls,
+            linked: None,
         }
+    }
+
+    fn with_linked(self, linked: PathBuf) -> Self {
+        Self {
+            linked: Some(linked),
+            ..self
+        }
+    }
+}
+
+/// Opens only the linked checkout, recording what is asked of it.
+struct LinkedCheckoutBackend {
+    linked: PathBuf,
+    calls: std::sync::Arc<RepoActivationCallCounts>,
+}
+
+impl GitBackend for LinkedCheckoutBackend {
+    fn open(&self, path: &Path) -> Result<std::sync::Arc<dyn GitRepository>> {
+        if path != self.linked {
+            return Err(Error::new(ErrorKind::Unsupported(
+                "only the linked checkout opens",
+            )));
+        }
+        Ok(std::sync::Arc::new(RepoActivationRecordingRepo::new(
+            self.linked.clone(),
+            self.calls.clone(),
+        )))
     }
 }
 
@@ -168,15 +197,18 @@ impl GitRepository for RepoActivationRecordingRepo {
             self.calls
                 .worktree_lists
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            Ok(vec![gitcomet_core::domain::Worktree {
+            let worktree = |path: &PathBuf, branch: &str| gitcomet_core::domain::Worktree {
                 bare: false,
-                path: self.spec.workdir.clone(),
+                path: path.clone(),
                 head: None,
-                branch: Some("main".into()),
+                branch: Some(branch.into()),
                 detached: false,
                 last_activity: None,
                 missing: false,
-            }])
+            };
+            Ok(std::iter::once(worktree(&self.spec.workdir, "main"))
+                .chain(self.linked.iter().map(|path| worktree(path, "feature")))
+                .collect())
         };
         let result = result?;
         cancellation.check_cancelled()?;
@@ -557,6 +589,42 @@ fn repo_monitor_manager_reports_running_enabled_monitors() {
     exited_rx
         .recv_timeout(std::time::Duration::from_secs(1))
         .expect("test monitor thread should exit after release");
+}
+
+#[test]
+fn activation_scans_an_unwatched_selected_linked_checkout_once() {
+    let main = tempfile::tempdir().unwrap();
+    let linked = tempfile::tempdir().unwrap();
+    let main = canonicalize_or_original(main.path().to_path_buf());
+    let linked = canonicalize_or_original(linked.path().to_path_buf());
+    let linked_calls = std::sync::Arc::new(RepoActivationCallCounts::default());
+    let (store, _events) = AppStore::new_test(std::sync::Arc::new(LinkedCheckoutBackend {
+        linked: linked.clone(),
+        calls: linked_calls.clone(),
+    }));
+    store.disable_repo_monitors_for_test();
+    let id = RepoId(1);
+    let mut state = active_ready_repo_state(id, main.clone());
+    state.repos[0].history_state.worktree_selection = Some(linked.clone());
+    store.replace_snapshot_for_test(std::sync::Arc::new(state));
+    store.insert_repo_for_test(
+        id,
+        std::sync::Arc::new(
+            RepoActivationRecordingRepo::new(main, Default::default()).with_linked(linked),
+        ),
+    );
+
+    store.dispatch(Msg::RepoActivated { repo_id: id });
+
+    let linked_scans = || {
+        linked_calls
+            .status
+            .load(std::sync::atomic::Ordering::Relaxed)
+    };
+    super::worktree_redirect::wait_until("the activation refresh to settle", || {
+        linked_scans() > 0 && !store.snapshot().repos[0].loads_in_flight.any_in_flight()
+    });
+    assert_eq!(linked_scans(), 1);
 }
 
 #[test]

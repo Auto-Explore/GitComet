@@ -39,7 +39,7 @@ mod nav_history_tests;
 pub(super) mod navigation;
 pub(super) mod prepared;
 mod repo_management;
-mod repo_watch;
+pub(super) mod repo_watch;
 mod repository_preferences;
 mod reword;
 mod settings;
