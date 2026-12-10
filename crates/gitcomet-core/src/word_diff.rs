@@ -636,20 +636,26 @@ pub fn eq_ignoring_case(a: &str, b: &str) -> bool {
                 .eq(b.chars().map(fold_case_char)))
 }
 
-/// Lowercases `c` where that keeps its encoded length, so folded text has the
-/// byte offsets of the original and ranges found in one apply to the other.
-/// The few characters whose lowercase form is longer or shorter stay as they
-/// are and compare by exact value.
+/// Folds `c` to the lowercase of its uppercase, so `ς` meets `σ` and `µ`
+/// meets `μ`, else to its lowercase, and only where that keeps its encoded
+/// length: folded text keeps the original's byte offsets. A character whose
+/// folds change length compares by exact value.
 #[inline]
 fn fold_case_char(c: char) -> char {
     if c.is_ascii() {
         return c.to_ascii_lowercase();
     }
-    let mut lower = c.to_lowercase();
-    match (lower.next(), lower.next()) {
-        (Some(folded), None) if folded.len_utf8() == c.len_utf8() => folded,
-        _ => c,
-    }
+    let same_length = |folded: &char| folded.len_utf8() == c.len_utf8();
+    single_char(c.to_uppercase())
+        .and_then(|upper| single_char(upper.to_lowercase()))
+        .filter(same_length)
+        .or_else(|| single_char(c.to_lowercase()).filter(same_length))
+        .unwrap_or(c)
+}
+
+fn single_char(mut chars: impl Iterator<Item = char>) -> Option<char> {
+    let first = chars.next();
+    first.filter(|_| chars.next().is_none())
 }
 
 fn fold_case(text: &str) -> std::borrow::Cow<'_, str> {
@@ -1047,6 +1053,38 @@ mod tests {
         assert_eq!(fold_case("\u{212A}elvin"), "\u{212A}elvin");
         assert!(!eq_ignoring_case("\u{212A}", "k"));
         assert!(eq_ignoring_case("\u{212A}A", "\u{212A}a"));
+    }
+
+    /// Lowercasing alone left final sigma `ς` apart from `σ`, the lowercase
+    /// of `Σ`, so `ΟΣ` and `ος` differed.
+    #[test]
+    fn ignoring_case_matches_greek_final_sigma() {
+        assert!(eq_ignoring_case("ΟΣ", "ος"));
+        assert!(eq_ignoring_case("σ", "ς"));
+
+        let (old_ranges, new_ranges) = capped_word_diff_ranges_ignoring_case("ΟΣ x", "ος y");
+        assert_eq!(changed("ΟΣ x", &old_ranges), vec!["x"]);
+        assert_eq!(changed("ος y", &new_ranges), vec!["y"]);
+    }
+
+    /// Every single-character upper or lower form that keeps a character's
+    /// encoded length folds with it.
+    #[test]
+    fn fold_case_char_joins_every_same_length_case_form() {
+        for c in (0..=u32::from(char::MAX)).filter_map(char::from_u32) {
+            for form in [single_char(c.to_lowercase()), single_char(c.to_uppercase())] {
+                let Some(form) = form.filter(|form| form.len_utf8() == c.len_utf8()) else {
+                    continue;
+                };
+                assert_eq!(
+                    fold_case_char(c),
+                    fold_case_char(form),
+                    "U+{:04X} and U+{:04X}",
+                    u32::from(c),
+                    u32::from(form)
+                );
+            }
+        }
     }
 
     #[test]
