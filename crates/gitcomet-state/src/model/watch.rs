@@ -7,6 +7,25 @@ pub enum WatchDisabledReason {
     NativeUnavailable,
 }
 
+impl WatchDisabledReason {
+    pub(crate) fn for_path(path: &Path) -> Option<Self> {
+        #[cfg(windows)]
+        {
+            use std::path::{Component, Prefix};
+            if let Some(Component::Prefix(prefix)) = path.components().next()
+                && let Prefix::UNC(server, _) | Prefix::VerbatimUNC(server, _) = prefix.kind()
+                && (server.eq_ignore_ascii_case("wsl.localhost")
+                    || server.eq_ignore_ascii_case("wsl$"))
+            {
+                return Some(Self::WslShare);
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = path;
+        None
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum RepoWatchCoverage {
     #[default]
@@ -27,20 +46,7 @@ impl RepoWatchCoverage {
     }
 
     pub(crate) fn for_path(path: &Path) -> Self {
-        #[cfg(windows)]
-        {
-            use std::path::{Component, Prefix};
-            if let Some(Component::Prefix(prefix)) = path.components().next()
-                && let Prefix::UNC(server, _) | Prefix::VerbatimUNC(server, _) = prefix.kind()
-                && (server.eq_ignore_ascii_case("wsl.localhost")
-                    || server.eq_ignore_ascii_case("wsl$"))
-            {
-                return Self::Disabled(WatchDisabledReason::WslShare);
-            }
-        }
-        #[cfg(not(windows))]
-        let _ = path;
-        Self::Unknown
+        WatchDisabledReason::for_path(path).map_or(Self::Unknown, Self::Disabled)
     }
 
     pub fn disabled_reason(self) -> Option<WatchDisabledReason> {

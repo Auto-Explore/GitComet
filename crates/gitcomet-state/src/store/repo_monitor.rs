@@ -535,11 +535,7 @@ impl RepoMonitorManager {
         {
             self.stop(repo_id);
         }
-        if self.disabled
-            || RepoWatchCoverage::for_path(&workdir)
-                .disabled_reason()
-                .is_some()
-        {
+        if self.disabled || WatchDisabledReason::for_path(&workdir).is_some() {
             return;
         }
         let std::collections::hash_map::Entry::Vacant(entry) = self.handles.entry(repo_id) else {
@@ -580,10 +576,7 @@ impl RepoMonitorManager {
             }
         }
         for key in wanted {
-            if RepoWatchCoverage::for_path(&key.2)
-                .disabled_reason()
-                .is_some()
-            {
+            if WatchDisabledReason::for_path(&key.2).is_some() {
                 continue;
             }
             let std::collections::hash_map::Entry::Vacant(entry) =

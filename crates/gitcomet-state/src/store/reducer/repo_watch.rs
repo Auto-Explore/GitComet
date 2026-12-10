@@ -1,8 +1,8 @@
-//! File watching: leases that keep an open repository watched, and the
-//! warning shown when watching is degraded.
+//! File watching: leases that keep an open repository watched, its coverage,
+//! and the warning shown when watching is degraded.
 
 use super::util;
-use crate::model::{AppState, RepoId};
+use crate::model::{AppState, RepoId, RepoWatchCoverage};
 use crate::msg::{Effect, RepoWatchDegradedReason};
 use crate::store::reducer::prepared::ReducerInputs;
 use std::sync::Arc;
@@ -45,6 +45,22 @@ pub(super) fn release_lease(state: &mut AppState, repo_id: RepoId, lifetime: u64
     Vec::new()
 }
 
+pub(super) fn coverage_changed(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_id: RepoId,
+    coverage: RepoWatchCoverage,
+) -> Vec<Effect> {
+    let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
+        return Vec::new();
+    };
+    let previous = std::mem::replace(&mut repo.watch_coverage, coverage);
+    match coverage.partial_notice_since(previous) {
+        Some(reason) => watch_degraded(inputs, state, reason),
+        None => Vec::new(),
+    }
+}
+
 pub(super) fn watch_degraded(
     inputs: &ReducerInputs,
     state: &mut AppState,
@@ -53,14 +69,14 @@ pub(super) fn watch_degraded(
     let message = match reason {
         RepoWatchDegradedReason::DiscoveryIncomplete =>
             "GitComet could not check every location for live file watching. Changes refresh when the window regains focus. Watching will retry automatically.".into(),
-        crate::msg::RepoWatchDegradedReason::IgnorePolicyFailed =>
+        RepoWatchDegradedReason::IgnorePolicyFailed =>
             "Live file watching is limited because repository ignore rules could not be read. Changes refresh when the window regains focus; watching will retry automatically.".into(),
-        crate::msg::RepoWatchDegradedReason::TooManyFolders { dir_count } => format!(
+        RepoWatchDegradedReason::TooManyFolders { dir_count } => format!(
             "This repository has at least {dir_count} folders outside its ignore rules. \
              Live watching of subfolders is limited. Add generated folders to .gitignore \
              to reduce coverage. Changes also refresh when the window regains focus."
         ),
-        crate::msg::RepoWatchDegradedReason::WatchLimitReached { unwatched_dirs } => {
+        RepoWatchDegradedReason::WatchLimitReached { unwatched_dirs } => {
             format!(
                 "Live file watching is partial: {unwatched_dirs} locations could not be watched \
              because a native watch could not be registered. Changes in them refresh when the window \

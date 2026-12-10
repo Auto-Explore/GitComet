@@ -926,13 +926,7 @@ fn reduce_inner(
             repo_watch::watch_degraded(inputs, state, reason)
         }
         Msg::RepoWatchCoverageChanged { repo_id, coverage } => {
-            if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
-                let previous = std::mem::replace(&mut repo.watch_coverage, coverage);
-                if let Some(reason) = coverage.partial_notice_since(previous) {
-                    return repo_watch::watch_degraded(inputs, state, reason);
-                }
-            }
-            Vec::new()
+            repo_watch::coverage_changed(inputs, state, repo_id, coverage)
         }
         Msg::UpdateRepositoryPreference { repo_id, update } => {
             repository_preferences::update(state, repo_id, update)
