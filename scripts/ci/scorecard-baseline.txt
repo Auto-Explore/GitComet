@@ -5,7 +5,7 @@
 clock-calls gitcomet-core 10 -
 clock-calls gitcomet-git-gix 57 -
 clock-calls gitcomet-state 56 -
-clock-calls gitcomet-ui-gpui 88 -
+clock-calls gitcomet-ui-gpui 89 a Refresh click joins the refresh its window activation started
 diff-renderer-refs gitcomet-ui-gpui 1663 -
 enum-variants gitcomet-state::Effect 74 -
 enum-variants gitcomet-state::InternalMsg 81 -
