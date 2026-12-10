@@ -430,6 +430,50 @@ fn a_follow_does_not_also_reload_the_diff_it_replaces() {
     );
 }
 
+/// Details of a commit the diff does not show say nothing about how to load
+/// it. An Added file's diff was re-planned as a patch and reloaded while it
+/// waited for the next commit's first row, or kept that plan with no row.
+#[test]
+fn details_without_the_open_file_keep_its_load_plan() {
+    for next_files in [vec![change("bar.rs")], Vec::new()] {
+        let mut state = available_state_with_repo();
+        let (a, b) = (id("a"), id("b"));
+        select(&mut state, &a);
+        details_loaded(
+            &mut state,
+            &a,
+            vec![CommitFileChange::new(
+                PathBuf::from("src/foo.rs"),
+                FileStatusKind::Added,
+            )],
+        );
+        let open = commit_diff(&a, "src/foo.rs");
+        open_diff(&mut state, open.clone());
+        assert!(
+            matches!(repo(&state).diff_state.diff, Loadable::NotLoaded),
+            "an Added file loads no patch"
+        );
+        select(&mut state, &b);
+
+        let effects = details_loaded(&mut state, &b, next_files.clone());
+        assert!(
+            !effects
+                .iter()
+                .any(|effect| reload_target(effect) == Some(&open)),
+            "{next_files:?}: b's details do not reload a's diff: {effects:?}"
+        );
+        assert!(
+            matches!(repo(&state).diff_state.diff, Loadable::NotLoaded),
+            "{next_files:?}: a's diff keeps its one-sided plan"
+        );
+        if next_files.is_empty() {
+            answer_first_row(&mut state, &b, None);
+            assert_eq!(shown(&state), Some(&open));
+            assert!(matches!(repo(&state).diff_state.diff, Loadable::NotLoaded));
+        }
+    }
+}
+
 fn reload_target(effect: &Effect) -> Option<&DiffTarget> {
     match effect {
         Effect::LoadDiff { target, .. }

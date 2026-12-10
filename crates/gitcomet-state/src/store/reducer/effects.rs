@@ -3235,8 +3235,11 @@ pub(super) fn commit_details_loaded(
 
         let mut effects = session_effects;
         let follow = super::diff_follow::settle_loaded(repo_state);
+        // Only the diff's own commit lists how to load it; another commit's
+        // details would plan it as an unknown file.
         if follow.is_none()
             && let Some(target @ gitcomet_core::domain::DiffTarget::Commit { .. }) = selected_target
+            && repo_state.history_state.listed_files(&target).is_some()
         {
             let next_plan = selected_diff_load_plan(inputs, repo_state, &target);
             if previous_plan != Some(next_plan) {
