@@ -1,4 +1,4 @@
-use crate::msg::Msg;
+use crate::msg::{Msg, WatchReport};
 use gitcomet_core::op_trace;
 use gitcomet_core::services::CancellationToken;
 use gitcomet_core::services::GitRepository;
@@ -32,11 +32,6 @@ impl StoreWorkerCommand {
     }
 }
 
-pub(super) enum WatchCoverageReport {
-    Repository(crate::model::RepoWatchCoverage),
-    LinkedWorktreeNotice(crate::msg::RepoWatchDegradedReason),
-}
-
 pub(super) enum StoreWorkerCommand {
     Msg(Box<Msg>),
     SetAutoFetchAllowed(bool),
@@ -48,7 +43,7 @@ pub(super) enum StoreWorkerCommand {
         repo_id: RepoId,
         lifetime: u64,
         enabled: Arc<AtomicBool>,
-        report: WatchCoverageReport,
+        report: WatchReport,
     },
     Shutdown,
     Repository {
@@ -355,8 +350,8 @@ impl StoreWorkerSender {
         match &self.inner {
             StoreWorkerSenderInner::Command(tx) => {
                 let report = match (linked, notice) {
-                    (false, _) => WatchCoverageReport::Repository(coverage),
-                    (true, Some(reason)) => WatchCoverageReport::LinkedWorktreeNotice(reason),
+                    (false, _) => WatchReport::Coverage(coverage),
+                    (true, Some(reason)) => WatchReport::Degraded(reason),
                     (true, None) => return,
                 };
                 send_diagnostics::send_or_log(
@@ -375,7 +370,10 @@ impl StoreWorkerSender {
             StoreWorkerSenderInner::MsgForTest(_) => {
                 if let Some(reason) = notice {
                     self.send_repo_monitor_or_log(
-                        Msg::RepoWatchDegraded { repo_id, reason },
+                        Msg::RepoWatchReport {
+                            repo_id,
+                            report: WatchReport::Degraded(reason),
+                        },
                         "repository watch coverage",
                     );
                 }

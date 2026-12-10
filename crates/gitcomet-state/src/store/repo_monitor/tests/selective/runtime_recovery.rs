@@ -170,8 +170,8 @@ fn runtime_ignore_failure_warns_and_recovers_without_another_edit() {
     fs::write(root.join("source/file.txt"), "edit during lookup failure").unwrap();
     assert!(matches!(
         monitor.rx.recv_timeout(Duration::from_secs(10)),
-        Ok(Msg::RepoWatchDegraded {
-            reason: RepoWatchDegradedReason::IgnorePolicyFailed,
+        Ok(Msg::RepoWatchReport {
+            report: crate::msg::WatchReport::Degraded(RepoWatchDegradedReason::IgnorePolicyFailed),
             ..
         })
     ));

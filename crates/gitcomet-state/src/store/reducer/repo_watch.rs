@@ -2,8 +2,8 @@
 //! and the warning shown when watching is degraded.
 
 use super::util;
-use crate::model::{AppState, RepoId, RepoWatchCoverage};
-use crate::msg::{Effect, RepoWatchDegradedReason};
+use crate::model::{AppState, RepoId};
+use crate::msg::{Effect, RepoWatchDegradedReason, WatchReport};
 use crate::store::reducer::prepared::ReducerInputs;
 use std::sync::Arc;
 
@@ -45,23 +45,29 @@ pub(super) fn release_lease(state: &mut AppState, repo_id: RepoId, lifetime: u64
     Vec::new()
 }
 
-pub(super) fn coverage_changed(
+pub(super) fn watch_reported(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
-    coverage: RepoWatchCoverage,
+    report: WatchReport,
 ) -> Vec<Effect> {
-    let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
-        return Vec::new();
+    let reason = match report {
+        WatchReport::Degraded(reason) => reason,
+        WatchReport::Coverage(coverage) => {
+            let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
+                return Vec::new();
+            };
+            let previous = std::mem::replace(&mut repo.watch_coverage, coverage);
+            let Some(reason) = coverage.partial_notice_since(previous) else {
+                return Vec::new();
+            };
+            reason
+        }
     };
-    let previous = std::mem::replace(&mut repo.watch_coverage, coverage);
-    match coverage.partial_notice_since(previous) {
-        Some(reason) => watch_degraded(inputs, state, reason),
-        None => Vec::new(),
-    }
+    watch_degraded(inputs, state, reason)
 }
 
-pub(super) fn watch_degraded(
+fn watch_degraded(
     inputs: &ReducerInputs,
     state: &mut AppState,
     reason: RepoWatchDegradedReason,

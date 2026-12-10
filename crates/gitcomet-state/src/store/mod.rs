@@ -1,5 +1,5 @@
 use crate::model::{AppState, RepoId};
-use crate::msg::{Msg, RepoExternalChange, StoreEvent};
+use crate::msg::{Msg, RepoExternalChange, StoreEvent, WatchReport};
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::{GitBackend, GitRepository};
 use rustc_hash::FxHashMap;
@@ -49,7 +49,7 @@ use reducer::{
 use repo_monitor::RepoMonitorManager;
 use repository_runtime::RepositoryRuntimes;
 use send_diagnostics::try_send_state_changed_or_log;
-use worker_channel::{StoreInstanceId, StoreWorkerCommand, StoreWorkerSender, WatchCoverageReport};
+use worker_channel::{StoreInstanceId, StoreWorkerCommand, StoreWorkerSender};
 
 pub use reducer_diagnostics::StoreReducerDiagnostics;
 
@@ -175,23 +175,21 @@ fn wanted_worktree_monitors(
     wanted
 }
 
-fn watch_coverage_msg(
+fn watch_report_msg(
     state: &AppState,
     repo_id: RepoId,
     lifetime: u64,
-    report: WatchCoverageReport,
+    report: WatchReport,
 ) -> Option<Msg> {
     let repo = state
         .repos
         .iter()
         .find(|repo| repo.id == repo_id && repo.lifetime() == lifetime)?;
-    match report {
-        WatchCoverageReport::Repository(coverage) => (coverage != repo.watch_coverage)
-            .then_some(Msg::RepoWatchCoverageChanged { repo_id, coverage }),
-        WatchCoverageReport::LinkedWorktreeNotice(reason) => {
-            Some(Msg::RepoWatchDegraded { repo_id, reason })
-        }
-    }
+    let repeated = match report {
+        WatchReport::Coverage(coverage) => coverage == repo.watch_coverage,
+        WatchReport::Degraded(_) => false,
+    };
+    (!repeated).then_some(Msg::RepoWatchReport { repo_id, report })
 }
 
 fn make_mut_state_with_diagnostics(state: &mut Arc<AppState>) -> &mut AppState {
@@ -928,7 +926,7 @@ impl AppStore {
                             continue;
                         }
                         let state = thread_state.read().unwrap_or_else(|e| e.into_inner());
-                        let Some(msg) = watch_coverage_msg(&state, repo_id, lifetime, report) else {
+                        let Some(msg) = watch_report_msg(&state, repo_id, lifetime, report) else {
                             continue;
                         };
                         (msg, None)

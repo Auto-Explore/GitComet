@@ -82,7 +82,10 @@ fn native_sync_degraded_coverage_is_not_a_successful_checkpoint() {
     );
     assert!(matches!(
         monitor.rx.try_recv(),
-        Ok(Msg::RepoWatchDegraded { .. })
+        Ok(Msg::RepoWatchReport {
+            report: crate::msg::WatchReport::Degraded(_),
+            ..
+        })
     ));
     assert!(matches!(
         monitor.checkpoint_native(Instant::now() + SYNC_TIMEOUT),
@@ -421,7 +424,10 @@ fn partial_watch_recovers_to_full_coverage() {
     );
     assert!(matches!(
         monitor.rx.try_recv(),
-        Ok(Msg::RepoWatchDegraded { .. })
+        Ok(Msg::RepoWatchReport {
+            report: crate::msg::WatchReport::Degraded(_),
+            ..
+        })
     ));
     assert_eq!(
         coverage.get(),

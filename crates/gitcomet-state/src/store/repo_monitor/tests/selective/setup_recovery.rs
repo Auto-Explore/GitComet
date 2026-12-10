@@ -290,7 +290,13 @@ fn replacement_reconciles_all_state(ignore_trigger: bool, recovery: bool) {
     );
     // Startup may report the deliberately injected degraded state.
     for msg in monitor.rx.try_iter() {
-        assert!(matches!(msg, Msg::RepoWatchDegraded { .. }));
+        assert!(matches!(
+            msg,
+            Msg::RepoWatchReport {
+                report: crate::msg::WatchReport::Degraded(_),
+                ..
+            }
+        ));
     }
     armed.store(true, Ordering::Relaxed);
     if recovery {
