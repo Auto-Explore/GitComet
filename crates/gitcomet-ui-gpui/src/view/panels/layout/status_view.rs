@@ -603,14 +603,16 @@ impl DetailsPaneView {
         reason: WatchDisabledReason,
         cx: &mut gpui::Context<Self>,
     ) -> Div {
-        let explanation = match reason {
-            WatchDisabledReason::WslShare => {
-                "Windows can’t receive file change notifications from this WSL share. Refocus GitComet or select Refresh to check for changes."
-            }
-            WatchDisabledReason::NativeUnavailable => {
-                "GitComet couldn’t watch this working tree and will retry automatically. You can refresh now."
-            }
-        };
+        let product = crate::view::product_name();
+        let explanation = SharedString::from(match reason {
+            WatchDisabledReason::WslShare => format!(
+                "Windows can’t receive file change notifications from this WSL share. Refocus {product} or select Refresh to check for changes."
+            ),
+            WatchDisabledReason::NativeUnavailable => format!(
+                "{product} couldn’t watch this working tree and will retry automatically. You can refresh now."
+            ),
+        });
+        let toast = explanation.clone();
         let theme = v.theme;
         let icon = |id, path| {
             components::Button::new(id, "")
@@ -629,12 +631,12 @@ impl DetailsPaneView {
             .child(
                 icon("watcher_off_indicator", "icons/eye_off.svg")
                     .on_click(theme, cx, move |this, _, _, cx| {
-                        this.push_toast(components::ToastKind::Warning, explanation, cx);
+                        this.push_toast(components::ToastKind::Warning, &toast, cx);
                     })
                     .role(gpui::Role::Button)
                     .aria_label("File watcher disabled")
-                    .aria_description(explanation)
-                    .gitcomet_tooltip(theme, explanation.into()),
+                    .aria_description(explanation.clone())
+                    .gitcomet_tooltip(theme, explanation),
             )
             .child(
                 icon("refresh_repository_changes", "icons/refresh.svg")
