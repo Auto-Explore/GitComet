@@ -2198,6 +2198,29 @@ fn repository_command_shortcuts_resolve_from_views_and_text_inputs(cx: &mut gpui
     }
 }
 
+/// Alt+Shift+Up/Down select by paragraph in a macOS text field. They ran
+/// Previous/Next Commit from one too, moving History while the user typed.
+#[gpui::test]
+fn commit_step_shortcuts_leave_text_inputs_alone(cx: &mut gpui::TestAppContext) {
+    for (context, expected) in [
+        (None, vec!["command:previous-commit", "command:next-commit"]),
+        (Some("TextInput"), Vec::new()),
+    ] {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let (view, cx) =
+            cx.add_window_view(|_, cx| KeyBindingProbe::new(context, Arc::clone(&observed), cx));
+        cx.update(|window, app| {
+            app.clear_key_bindings();
+            bind_app_keys(app);
+            bind_text_input_keys(app);
+            window.focus(&view.read(app).focus_handle(), app);
+            let _ = window.draw(app);
+        });
+        cx.simulate_keystrokes("alt-shift-up alt-shift-down");
+        assert_eq!(*observed.lock().unwrap(), expected, "in {context:?}");
+    }
+}
+
 #[gpui::test]
 fn repository_command_shortcuts_leave_terminal_and_nested_prompt_inputs_alone(
     cx: &mut gpui::TestAppContext,
