@@ -221,92 +221,21 @@ impl DetailsPaneView {
         let watch_disabled = self
             .active_repo()
             .and_then(RepoState::disabled_worktree_watch_reason);
-        let labels_for =
-            |title_chars: usize, section: StatusSection, action_label_chars: &[usize]| {
-                let width = if watch_controls_for(section, watch_disabled).is_some() {
-                    let button = components::control_height(ui_scale)
-                        .max(ui_scale.px(16.0) + components::icon_pad_x(ui_scale) * 2.0);
-                    (header_width - button * 2.0 - ui_scale.px(12.0)).max(px(1.0))
-                } else {
-                    header_width
-                };
-                status_action_labels_for_width(
-                    width,
-                    title_chars,
-                    section != StatusSection::Staged,
-                    action_label_chars,
-                    local_actions_in_flight,
-                    ui_scale_percent,
-                    theme.metrics,
-                )
+        let labels_for = |section: StatusSection, selected: usize| {
+            let width = if watch_controls_for(section, watch_disabled).is_some() {
+                (header_width - watch_controls_width(ui_scale)).max(px(1.0))
+            } else {
+                header_width
             };
-        let count_chars =
-            |word: &str, count: usize| word.chars().count() + 3 + count.to_string().len();
-        let unstaged_labels = if selected_combined_unstaged > 0 {
-            labels_for(
-                "Unstaged".len(),
-                StatusSection::CombinedUnstaged,
-                &[
-                    count_chars("Stage", selected_combined_unstaged),
-                    count_chars("Discard", selected_combined_unstaged),
-                    "Stage all changes".len(),
-                ],
-            )
-        } else {
-            labels_for(
-                "Unstaged".len(),
-                StatusSection::CombinedUnstaged,
-                &["Stage all changes".len()],
-            )
-        };
-        let untracked_labels = if selected_untracked > 0 {
-            labels_for(
-                "Untracked".len(),
-                StatusSection::Untracked,
-                &[
-                    count_chars("Stage", selected_untracked),
-                    count_chars("Discard", selected_untracked),
-                    "Stage all".len(),
-                ],
-            )
-        } else {
-            labels_for(
-                "Untracked".len(),
-                StatusSection::Untracked,
-                &["Stage all".len()],
-            )
-        };
-        let split_unstaged_labels = if selected_split_unstaged > 0 {
-            labels_for(
-                "Unstaged".len(),
-                StatusSection::Unstaged,
-                &[
-                    count_chars("Stage", selected_split_unstaged),
-                    count_chars("Discard", selected_split_unstaged),
-                    "Stage all".len(),
-                ],
-            )
-        } else {
-            labels_for(
-                "Unstaged".len(),
-                StatusSection::Unstaged,
-                &["Stage all".len()],
-            )
-        };
-        let staged_labels = if selected_staged > 0 {
-            labels_for(
-                "Staged".len(),
-                StatusSection::Staged,
-                &[
-                    count_chars("Unstage", selected_staged),
-                    "Unstage all changes".len(),
-                ],
-            )
-        } else {
-            labels_for(
-                "Staged".len(),
-                StatusSection::Staged,
-                &["Unstage all changes".len()],
+            let (title_chars, action_label_chars) = status_action_label_chars(section, selected);
+            status_action_labels_for_width(
+                width,
+                title_chars,
+                section != StatusSection::Staged,
+                &action_label_chars,
+                local_actions_in_flight,
+                ui_scale_percent,
+                theme.metrics,
             )
         };
 
@@ -324,25 +253,25 @@ impl DetailsPaneView {
                 count: unstaged_count,
                 selected: selected_combined_unstaged,
                 loading: unstaged_loading,
-                labels: unstaged_labels,
+                labels: labels_for(StatusSection::CombinedUnstaged, selected_combined_unstaged),
             },
             untracked: StatusSectionState {
                 count: untracked_count,
                 selected: selected_untracked,
                 loading: untracked_loading,
-                labels: untracked_labels,
+                labels: labels_for(StatusSection::Untracked, selected_untracked),
             },
             split_unstaged: StatusSectionState {
                 count: split_unstaged_count,
                 selected: selected_split_unstaged,
                 loading: split_unstaged_loading,
-                labels: split_unstaged_labels,
+                labels: labels_for(StatusSection::Unstaged, selected_split_unstaged),
             },
             staged: StatusSectionState {
                 count: staged_count,
                 selected: selected_staged,
                 loading: staged_loading,
-                labels: staged_labels,
+                labels: labels_for(StatusSection::Staged, selected_staged),
             },
         }
     }
@@ -620,7 +549,7 @@ impl DetailsPaneView {
                 .start_slot(svg_icon(
                     path,
                     theme.colors.foreground.secondary,
-                    v.ui_scale.px(14.0),
+                    v.ui_scale.px(WATCH_ICON_PX),
                 ))
         };
         div()
@@ -1217,7 +1146,7 @@ impl DetailsPaneView {
 }
 
 /// A section header: the title takes the slack and clips, the actions keep
-/// their width.
+/// their width. With watch controls, the actions wrap below the title instead.
 fn status_section_header(
     v: &StatusViewInputs,
     id: &'static str,
@@ -1282,6 +1211,31 @@ fn watch_controls_for(
             StatusSection::CombinedUnstaged | StatusSection::Untracked
         )
     })
+}
+
+const WATCH_ICON_PX: f32 = 14.0;
+
+/// What `watch_controls` takes: two icon buttons with a 1px border each side,
+/// the `gap_1` between them and the `gap_2` before them.
+fn watch_controls_width(ui_scale: ui_scale::UiScale) -> Pixels {
+    let button = components::control_height(ui_scale)
+        .max(ui_scale.px(WATCH_ICON_PX + 2.0) + components::icon_pad_x(ui_scale) * 2.0);
+    button * 2.0 + ui_scale.px(4.0 + 8.0)
+}
+
+/// A section title's width in characters, and those of the action buttons its
+/// header can show for `selected` files.
+fn status_action_label_chars(section: StatusSection, selected: usize) -> (usize, Vec<usize>) {
+    let (title, verbs, all): (&str, &[&str], &str) = match section {
+        StatusSection::CombinedUnstaged => ("Unstaged", &["Stage", "Discard"], "Stage all changes"),
+        StatusSection::Untracked => ("Untracked", &["Stage", "Discard"], "Stage all"),
+        StatusSection::Unstaged => ("Unstaged", &["Stage", "Discard"], "Stage all"),
+        StatusSection::Staged => ("Staged", &["Unstage"], "Unstage all changes"),
+    };
+    // "Stage (3)": the verb, " (", the count and ")".
+    let counted = |verb: &&str| verb.chars().count() + 3 + selected.to_string().len();
+    let selection = verbs.iter().filter(|_| selected > 0).map(counted);
+    (title.len(), selection.chain([all.len()]).collect())
 }
 
 /// A plain bold section title (the staged section's).
