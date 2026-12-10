@@ -255,6 +255,34 @@ fn patch_visual_line_kinds_ignore_case_across_a_no_newline_marker() {
     );
 }
 
+/// The marker belongs to the last line of its side only: earlier lines of
+/// that side still end in a newline.
+#[test]
+fn patch_visual_line_kinds_ignoring_case_mark_only_the_last_line_without_newline() {
+    let diff = patch_diff_for_visual_tests(vec![
+        (DiffLineKind::Hunk, "@@ -1,2 +1,3 @@"),
+        (DiffLineKind::Remove, "-KEEP"),
+        (DiffLineKind::Remove, "-OLD"),
+        (DiffLineKind::Context, "\\ No newline at end of file"),
+        (DiffLineKind::Add, "+keep"),
+        (DiffLineKind::Add, "+old"),
+        (DiffLineKind::Add, "+new"),
+    ]);
+
+    assert_eq!(
+        visual_line_kinds_for_patch_diff(&diff, IGNORE_CASE),
+        vec![
+            DiffLineKind::Hunk,
+            DiffLineKind::Context,
+            DiffLineKind::Remove,
+            DiffLineKind::Context,
+            DiffLineKind::Context,
+            DiffLineKind::Add,
+            DiffLineKind::Add,
+        ]
+    );
+}
+
 #[test]
 fn patch_visual_line_kinds_ignore_case_and_whitespace_together() {
     let diff = patch_diff_for_visual_tests(vec![

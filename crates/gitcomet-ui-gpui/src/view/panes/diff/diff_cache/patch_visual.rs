@@ -108,10 +108,10 @@ pub(super) fn visual_line_kinds_for_patch_diff(
     visual
 }
 
-/// Case is ignored a line at a time. A run of removed lines followed by added
-/// lines pairs them in order, as the split view and the word highlights do; a
-/// pair that differs only in case shows as context. A pair whose final newline
-/// differs stays a change unless whitespace is ignored too.
+/// Case is ignored a line at a time. A run of removed lines pairs in order with
+/// the added run after it, read across a no-newline marker as the whitespace
+/// grouping does; a pair that differs only in case shows as context. A pair
+/// whose final newline differs stays a change unless whitespace is ignored too.
 fn neutralize_case_only_patch_pairs(
     diff: &gitcomet_core::domain::Diff,
     visual: &mut [gitcomet_core::domain::DiffLineKind],
