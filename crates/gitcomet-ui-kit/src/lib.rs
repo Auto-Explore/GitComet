@@ -30,6 +30,7 @@ pub mod drag_autoscroll;
 pub mod file_icons;
 pub mod focus_order;
 pub mod font_preferences;
+pub mod hold;
 pub mod icons;
 pub mod interaction;
 pub mod interaction_paint;

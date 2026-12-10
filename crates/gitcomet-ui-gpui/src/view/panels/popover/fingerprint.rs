@@ -166,6 +166,7 @@ fn repo_for_popover<'a>(
 ) -> Option<&'a RepoState> {
     let repo_id = match popover {
         PopoverKind::RepoPicker { .. }
+        | PopoverKind::NavigationMenu { .. }
         | PopoverKind::CloneRepo
         | PopoverKind::DiffContentModeSettings
         | PopoverKind::TextFormatMenu { .. }
@@ -456,6 +457,7 @@ fn hash_repo_for_popover<H: Hasher>(
 
         // Most prompt-style popovers don't require live state updates.
         PopoverKind::InteractiveRebaseActionMenu { .. }
+        | PopoverKind::NavigationMenu { .. }
         | PopoverKind::InteractiveRebaseAutosquashMenu
         | PopoverKind::RebaseReword { .. }
         | PopoverKind::RebaseOntoConfirm { .. }

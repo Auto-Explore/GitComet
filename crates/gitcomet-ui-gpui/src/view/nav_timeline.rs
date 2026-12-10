@@ -66,6 +66,17 @@ pub(in crate::view) enum Opens {
     },
 }
 
+/// A place Back or Forward leads to, as their list shows it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub(in crate::view) struct NavigationRow {
+    /// The timeline entry the row opens.
+    pub(in crate::view) entry: usize,
+    /// The place's name.
+    pub(in crate::view) label: SharedString,
+    /// Its repository and view.
+    pub(in crate::view) context: SharedString,
+}
+
 /// A move the host started that reaches the timeline as several
 /// observations: what is recorded while it is open is where the move landed,
 /// not a step after it.

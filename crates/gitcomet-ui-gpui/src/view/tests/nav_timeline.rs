@@ -597,3 +597,168 @@ fn a_place_recorded_off_screen_is_only_remembered(cx: &mut gpui::TestAppContext)
         "the view's tab was entered at the place it had recorded"
     );
 }
+
+fn rows(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+    forward: bool,
+) -> Vec<(String, String)> {
+    cx.update(|_, app| {
+        view.read(app)
+            .navigation_rows(forward, app)
+            .into_iter()
+            .map(|row| (row.label.to_string(), row.context.to_string()))
+            .collect()
+    })
+}
+
+fn row(label: &str, context: &str) -> (String, String) {
+    (label.to_string(), context.to_string())
+}
+
+fn listed_menu(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+) -> Option<(bool, usize)> {
+    cx.update(
+        |_, app| match test_support::popover_kind(view.read(app), app) {
+            Some(PopoverKind::NavigationMenu { forward, rows }) => Some((forward, rows.len())),
+            _ => None,
+        },
+    )
+}
+
+/// A window that has been to five places: the tip and a commit in the first
+/// tab, then the tip of the second, its trail view, and a place in it.
+fn window_with_places(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    Views,
+    gpui::Entity<GitCometView>,
+    &mut gpui::VisualTestContext,
+) {
+    let (views, view, cx) = open_window_with_views(cx, 2);
+    select_commit(&view, cx, 1, "0123456789abcdef");
+    switch_tab(&view, cx, 2);
+    select_view(&view, cx, Some(TRAIL));
+    record_place(&view, cx, 2, place("first", 1));
+    record_place(&view, cx, 2, place("second", 2));
+    (views, view, cx)
+}
+
+/// The list names every place Back leads to, nearest first, with its
+/// repository and view; a place that cannot be shown is left out.
+#[gpui::test]
+fn the_list_names_each_place_with_its_repository_and_view(cx: &mut gpui::TestAppContext) {
+    let (views, view, cx) = window_with_places(cx);
+    assert_eq!(
+        rows(&view, cx, false),
+        [
+            row("Place 1", "nav-timeline-2 · Trail"),
+            row("Working tree", "nav-timeline-2 · History"),
+            row("01234567", "nav-timeline-1 · History"),
+            row("Working tree", "nav-timeline-1 · History"),
+        ]
+    );
+    assert_eq!(rows(&view, cx, true), []);
+
+    views.gone.borrow_mut().push("first");
+    assert_eq!(rows(&view, cx, false).len(), 3);
+    assert_eq!(
+        rows(&view, cx, false)[0],
+        row("Working tree", "nav-timeline-2 · History")
+    );
+}
+
+/// Choosing a far row goes straight there: the rows passed are ahead of it
+/// afterwards.
+#[gpui::test]
+fn choosing_a_far_row_goes_to_that_place(cx: &mut gpui::TestAppContext) {
+    let (_views, view, cx) = window_with_places(cx);
+    let far = cx.update(|_, app| view.read(app).navigation_rows(false, app)[2].clone());
+    assert_eq!(far.label.as_ref(), "01234567");
+
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.navigate_to_row(false, far.clone(), window, cx)
+        })
+    });
+    settle(&view, cx);
+    assert_eq!(shown(&view, cx), (1, None, Some("0123456789abcdef".into())));
+    assert_eq!(rows(&view, cx, false).len(), 1);
+    assert_eq!(rows(&view, cx, true).len(), 3);
+
+    // The row is of a list that is no longer the timeline's: it does nothing.
+    cx.update(|window, app| {
+        view.update(app, |this, cx| this.navigate_to_row(false, far, window, cx))
+    });
+    settle(&view, cx);
+    assert_eq!(shown(&view, cx), (1, None, Some("0123456789abcdef".into())));
+}
+
+/// Holding Back lists its places instead of going back; a short press
+/// still goes back.
+#[gpui::test]
+fn holding_back_lists_its_places(cx: &mut gpui::TestAppContext) {
+    let (_views, view, cx) = window_with_places(cx);
+    let before = shown(&view, cx);
+    let back = cx
+        .debug_bounds("global_nav_back")
+        .expect("Back is drawn")
+        .center();
+
+    cx.simulate_mouse_move(back, None, gpui::Modifiers::default());
+    cx.simulate_mouse_down(back, gpui::MouseButton::Left, gpui::Modifiers::default());
+    cx.executor()
+        .advance_clock(crate::kit::hold::HOLD_DELAY - Duration::from_millis(1));
+    cx.run_until_parked();
+    assert_eq!(listed_menu(&view, cx), None, "not held long enough yet");
+    cx.executor().advance_clock(Duration::from_millis(1));
+    cx.run_until_parked();
+    assert_eq!(listed_menu(&view, cx), Some((false, 4)));
+
+    cx.simulate_mouse_up(back, gpui::MouseButton::Left, gpui::Modifiers::default());
+    settle(&view, cx);
+    assert_eq!(shown(&view, cx), before, "the release is not a click");
+}
+
+#[gpui::test]
+fn right_clicking_forward_lists_its_places(cx: &mut gpui::TestAppContext) {
+    let (_views, view, cx) = window_with_places(cx);
+    step(&view, cx, false);
+    step(&view, cx, false);
+    let forward = cx
+        .debug_bounds("global_nav_forward")
+        .expect("Forward is drawn")
+        .center();
+
+    cx.simulate_mouse_move(forward, None, gpui::Modifiers::default());
+    cx.simulate_mouse_down(
+        forward,
+        gpui::MouseButton::Right,
+        gpui::Modifiers::default(),
+    );
+    cx.simulate_mouse_up(
+        forward,
+        gpui::MouseButton::Right,
+        gpui::Modifiers::default(),
+    );
+    cx.run_until_parked();
+    assert_eq!(listed_menu(&view, cx), Some((true, 2)));
+}
+
+/// A button that leads nowhere lists nothing.
+#[gpui::test]
+fn holding_a_button_that_leads_nowhere_opens_no_list(cx: &mut gpui::TestAppContext) {
+    let (_views, view, cx) = window_with_places(cx);
+    let forward = cx
+        .debug_bounds("global_nav_forward")
+        .expect("Forward is drawn")
+        .center();
+    cx.simulate_mouse_move(forward, None, gpui::Modifiers::default());
+    cx.simulate_mouse_down(forward, gpui::MouseButton::Left, gpui::Modifiers::default());
+    cx.executor()
+        .advance_clock(crate::kit::hold::HOLD_DELAY * 2);
+    cx.run_until_parked();
+    assert_eq!(listed_menu(&view, cx), None);
+}
