@@ -1405,6 +1405,9 @@ impl GitCometView {
         view.schedule_after_initial_frame(window, cx);
 
         view.sync_workspace_and_registry(cx);
+        if view.repository_views.is_some() && view.active_repo().is_some() {
+            view.sync_extension_navigation(cx);
+        }
         if view.is_home_screen_active() {
             let focus = view.home.read(cx).search_focus_handle(cx);
             window.focus(&focus, cx);
