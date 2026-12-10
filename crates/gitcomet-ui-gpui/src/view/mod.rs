@@ -108,6 +108,9 @@ impl PopoverKind {
 }
 
 const REPO_ACTIVATION_THROTTLE: Duration = Duration::from_secs(5);
+/// Clicking Refresh in an unfocused window activates it first, and that
+/// activation's refresh already answers the click.
+const REFRESH_CLICK_THROTTLE: Duration = Duration::from_secs(1);
 
 /// How long after requesting an interactive move/resize grab a deactivation is
 /// still attributed to that grab. Compositors hand over focus within a frame;
@@ -210,6 +213,7 @@ fn repo_activation_msg(
     state: &AppState,
     last_activation_dispatch: &mut FxHashMap<RepoId, Instant>,
     now: Instant,
+    throttle: Duration,
 ) -> Option<Msg> {
     let repo_id = state.active_repo?;
     let repo = state.repos.iter().find(|repo| repo.id == repo_id)?;
@@ -218,7 +222,7 @@ fn repo_activation_msg(
     }
     if last_activation_dispatch
         .get(&repo_id)
-        .is_some_and(|last| now.saturating_duration_since(*last) < REPO_ACTIVATION_THROTTLE)
+        .is_some_and(|last| now.saturating_duration_since(*last) < throttle)
     {
         return None;
     }
