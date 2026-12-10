@@ -8,6 +8,7 @@ use crate::view::{
     DiffPlacement, DiffRenderer, GitCometView, PopoverHost, TooltipHost, stable_cached_fill_view,
     stable_overlay_view, tooltip,
 };
+use gitcomet_state::model::RepoId;
 use gitcomet_state::session;
 use gpui::prelude::*;
 use gpui::{App, Entity, MouseDownEvent, MouseMoveEvent, WeakEntity, Window, div};
@@ -18,6 +19,9 @@ pub(super) struct ExternalDiff {
     pub(super) placement: Option<session::PortableWindowPlacement>,
     /// A window gate covers the app.
     blocked: bool,
+    /// The diff whose window the user closed, by repository and target
+    /// revision: it opens no window while the store clears it.
+    closed: Option<(RepoId, u64)>,
 }
 
 impl ExternalDiff {
@@ -27,6 +31,7 @@ impl ExternalDiff {
             window: None,
             placement: None,
             blocked: false,
+            closed: None,
         }
     }
 }
@@ -159,7 +164,16 @@ impl Render for ExternalDiffView {
 impl MainPaneView {
     fn external_diff_wanted(&self, cx: &App) -> bool {
         !self.external.blocked
+            && self
+                .external
+                .closed
+                .is_none_or(|closed| self.shown_diff_rev() != Some(closed))
             && self.diff_renderer.read(cx).effective_placement() == DiffPlacement::ExternalWindow
+    }
+
+    fn shown_diff_rev(&self) -> Option<(RepoId, u64)> {
+        self.active_repo()
+            .map(|repo| (repo.id, repo.diff_state.diff_target_rev))
     }
 
     /// Opens or closes the window after the current update: a window cannot
@@ -324,6 +338,9 @@ impl MainPaneView {
         if !cx.windows().contains(&self.external.main_window) {
             return;
         }
+        // The diff still shows until the store clears it, and a renderer
+        // notify before then would open a new window for it.
+        self.external.closed = self.shown_diff_rev();
         if let Some(repo_id) = self.active_repo_id() {
             self.diff_renderer.update(cx, |pane, cx| {
                 pane.clear_status_multi_selection(repo_id, cx);

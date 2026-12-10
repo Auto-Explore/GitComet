@@ -259,6 +259,27 @@ fn every_way_of_closing_closes_the_diff_and_its_window(cx: &mut gpui::TestAppCon
     assert_eq!(windows(cx).len(), count);
 }
 
+/// The window's own close opens no other window while the store clears the
+/// diff. Releasing the closed window's view notified the renderer, which
+/// still drew the diff with no window, and a new window opened and closed.
+#[gpui::test]
+fn closing_the_window_opens_no_other(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let window = fixture.open_external(cx, 0);
+    let mut external = drawn(window, cx);
+    let opened = std::rc::Rc::new(std::cell::Cell::new(0));
+    let _watch = cx.update(|_, app| {
+        let opened = opened.clone();
+        app.observe_new::<crate::view::pop_out::PopOutView>(move |_, _, _| {
+            opened.set(opened.get() + 1)
+        })
+    });
+
+    external.update(|window, _| window.remove_window());
+    fixture.wait_for_closed_diff(cx, "the window's own close");
+    assert_eq!(opened.get(), 0, "no window opens on the way to closing");
+}
+
 /// Switching to a repository with no open diff closes the window and keeps
 /// the first repository's diff, which opens a window again on the way back.
 #[gpui::test]
