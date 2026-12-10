@@ -42,6 +42,7 @@ struct RepoActivationRecordingRepo {
     spec: RepoSpec,
     calls: std::sync::Arc<RepoActivationCallCounts>,
     linked: Option<PathBuf>,
+    unstaged: Vec<gitcomet_core::domain::FileStatus>,
 }
 
 impl RepoActivationRecordingRepo {
@@ -50,6 +51,7 @@ impl RepoActivationRecordingRepo {
             spec: RepoSpec { workdir },
             calls,
             linked: None,
+            unstaged: Vec::new(),
         }
     }
 
@@ -65,6 +67,7 @@ impl RepoActivationRecordingRepo {
 struct LinkedCheckoutBackend {
     linked: PathBuf,
     calls: std::sync::Arc<RepoActivationCallCounts>,
+    unstaged: Vec<gitcomet_core::domain::FileStatus>,
 }
 
 impl GitBackend for LinkedCheckoutBackend {
@@ -74,10 +77,10 @@ impl GitBackend for LinkedCheckoutBackend {
                 "only the linked checkout opens",
             )));
         }
-        Ok(std::sync::Arc::new(RepoActivationRecordingRepo::new(
-            self.linked.clone(),
-            self.calls.clone(),
-        )))
+        Ok(std::sync::Arc::new(RepoActivationRecordingRepo {
+            unstaged: self.unstaged.clone(),
+            ..RepoActivationRecordingRepo::new(self.linked.clone(), self.calls.clone())
+        }))
     }
 }
 
@@ -180,7 +183,7 @@ impl GitRepository for RepoActivationRecordingRepo {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Ok(RepoStatus {
                 staged: std::sync::Arc::new(Vec::new()),
-                unstaged: std::sync::Arc::new(Vec::new()),
+                unstaged: std::sync::Arc::new(self.unstaged.clone()),
             })
         };
         let result = result?;
@@ -598,6 +601,7 @@ fn activation_scans_an_unwatched_selected_linked_checkout_once() {
     let (store, _events) = AppStore::new_test(std::sync::Arc::new(LinkedCheckoutBackend {
         linked: linked.clone(),
         calls: linked_calls.clone(),
+        unstaged: Vec::new(),
     }));
     store.disable_repo_monitors_for_test();
     let id = RepoId(1);
@@ -622,6 +626,85 @@ fn activation_scans_an_unwatched_selected_linked_checkout_once() {
         linked_scans() > 0 && !store.snapshot().repos[0].loads_in_flight.any_in_flight()
     });
     assert_eq!(linked_scans(), 1);
+}
+
+#[test]
+fn activation_loads_an_open_unwatched_linked_diff_once() {
+    let main = tempfile::tempdir().unwrap();
+    let linked = tempfile::tempdir().unwrap();
+    let main = canonicalize_or_original(main.path().to_path_buf());
+    let linked = canonicalize_or_original(linked.path().to_path_buf());
+    let changed = gitcomet_core::domain::FileStatus {
+        path: PathBuf::from("changed.txt"),
+        kind: gitcomet_core::domain::FileStatusKind::Modified,
+        conflict: None,
+    };
+    let linked_calls = std::sync::Arc::new(RepoActivationCallCounts::default());
+    let (store, _events) = AppStore::new_test(std::sync::Arc::new(LinkedCheckoutBackend {
+        linked: linked.clone(),
+        calls: linked_calls.clone(),
+        unstaged: vec![changed.clone()],
+    }));
+    store.disable_repo_monitors_for_test();
+    let id = RepoId(1);
+    let mut state = active_ready_repo_state(id, main.clone());
+    state.repos[0].history_state.worktree_selection = Some(linked.clone());
+    store.replace_snapshot_for_test(std::sync::Arc::new(state));
+    store.insert_repo_for_test(
+        id,
+        std::sync::Arc::new(
+            RepoActivationRecordingRepo::new(main, Default::default()).with_linked(linked.clone()),
+        ),
+    );
+    let entries =
+        crate::model::worktree_inline_diff_entries(&gitcomet_core::domain::WorktreeDirtySummary {
+            path: linked.clone(),
+            head: None,
+            branch: Some("feature".into()),
+            detached: false,
+            added: 0,
+            modified: 1,
+            deleted: 0,
+            staged: Vec::new(),
+            unstaged: vec![changed],
+            line_stats: Default::default(),
+        });
+    store.dispatch(Msg::OpenInlineSubmoduleDiff {
+        repo_id: id,
+        origin: crate::model::ForeignDiffOrigin::Worktree {
+            branch: Some("feature".into()),
+            detached: false,
+        },
+        submodule_repo_path: linked.clone(),
+        parent_submodule_path: linked,
+        entries: entries.into(),
+        selected_ix: 0,
+    });
+    let settled = || {
+        store.barrier_for_test().recv().unwrap();
+        !store.snapshot().repos[0].loads_in_flight.any_in_flight()
+    };
+    super::worktree_redirect::wait_until("the opened diff to settle", settled);
+    let loads = || {
+        store.snapshot().repos[0]
+            .diff_state
+            .inline_submodule_diff
+            .as_ref()
+            .expect("the linked diff stays open")
+            .rev
+    };
+    let before = loads();
+
+    store.dispatch(Msg::RepoActivated { repo_id: id });
+
+    super::worktree_redirect::wait_until("the activation refresh to settle", || {
+        linked_calls
+            .status
+            .load(std::sync::atomic::Ordering::Relaxed)
+            > 0
+            && settled()
+    });
+    assert_eq!(loads() - before, 1);
 }
 
 #[test]

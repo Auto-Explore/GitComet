@@ -144,57 +144,50 @@ pub(super) fn worktree_changed(
     else {
         return Vec::new();
     };
-    let mut effects: Vec<_> =
-        super::effects::request_worktree_dirty_path_effect(repo, path.clone())
-            .into_iter()
-            .collect();
-    effects.extend(linked_worktree_reloads(
-        state, repo_id, lifetime, &path, &change,
-    ));
-    effects
-}
-
-/// Reloads what reads a changed linked checkout, apart from its dirty scan.
-pub(in crate::store) fn linked_worktree_reloads(
-    state: &mut AppState,
-    repo_id: RepoId,
-    lifetime: u64,
-    path: &std::path::Path,
-    change: &crate::msg::RepoExternalChange,
-) -> Vec<Effect> {
-    let Some(repo) = state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id && repo.lifetime() == lifetime)
-    else {
-        return Vec::new();
-    };
     let refresh_diff = repo
         .diff_state
         .inline_submodule_diff
         .as_ref()
         .is_some_and(|inline| {
             inline.submodule_repo_path == path
-                && super::external_and_history::external_change_reloads_diff(&inline.target, change)
+                && super::external_and_history::external_change_reloads_diff(
+                    &inline.target,
+                    &change,
+                )
         });
-    let mut effects = Vec::new();
+    let mut effects: Vec<_> =
+        super::effects::request_worktree_dirty_path_effect(repo, path.clone())
+            .into_iter()
+            .collect();
     if refresh_diff {
         effects
             .extend(super::diff_selection::refresh_inline_submodule_selected_diff(state, repo_id));
     }
-    // Hosted sessions and lists reading this linked worktree.
+    effects.extend(reload_linked_worktree_sessions(
+        state, repo_id, lifetime, &path, &change,
+    ));
+    effects
+}
+
+/// Reloads the hosted sessions and lists reading a changed linked checkout.
+pub(in crate::store) fn reload_linked_worktree_sessions(
+    state: &mut AppState,
+    repo_id: RepoId,
+    lifetime: u64,
+    path: &std::path::Path,
+    change: &crate::msg::RepoExternalChange,
+) -> Vec<Effect> {
     let linked = gitcomet_core::domain::normalize_worktree_path(path);
-    if let Some(repo) = state
+    match state
         .repos
         .iter_mut()
         .find(|repo| repo.id == repo_id && repo.lifetime() == lifetime)
-        && (change.worktree || change.index || change.git_state || change.text_attributes)
     {
-        effects.extend(super::diff_session::reload_worktree_sessions(
-            repo,
-            change,
-            Some(&linked),
-        ));
+        Some(repo)
+            if change.worktree || change.index || change.git_state || change.text_attributes =>
+        {
+            super::diff_session::reload_worktree_sessions(repo, change, Some(&linked))
+        }
+        _ => Vec::new(),
     }
-    effects
 }
