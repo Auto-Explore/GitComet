@@ -209,7 +209,7 @@ the main canvas. An open diff preview stays open.
 | Next / previous pane | `F6`, `Shift-F6` | `F6`, `Shift-F6` | Visible panes only; terminal input and modal dialogs keep focus. |
 | Graph: focus changed files | `Enter` | `Enter` | Opens the details pane if hidden. |
 | Graph: show working-copy changes | `Escape` | `Escape` | Closes the active search first; otherwise replaces Commit details with Unstaged/Staged while keeping the graph selection. |
-| Previous / next commit | `Option-Shift-Up`, `Option-Shift-Down` | `Alt-Shift-Up`, `Alt-Shift-Down` | Also the ↑ and ↓ buttons in the Commit details header. Passes over uncommitted-changes rows; works while the diff hides the graph and keeps the diff open. |
+| Previous / next commit | `Option-Shift-Up`, `Option-Shift-Down` | `Alt-Shift-Up`, `Alt-Shift-Down` | Also the ↑ and ↓ buttons in the Commit details header. Passes over uncommitted-changes rows; works while the diff hides the graph and keeps the diff open. Does nothing from a commit the graph does not list (for example one a filter hides). |
 | File list: previous / next row | `Up`, `Down` | `Up`, `Down` | Previews files and keeps focus in the list. |
 | File list: previous / next page | `PageUp`, `PageDown` | `PageUp`, `PageDown` | Uses the visible list height. |
 | File list: first / last row | `Home`, `End` | `Home`, `End` | Stops at the ends. |

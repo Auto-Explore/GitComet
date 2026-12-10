@@ -624,6 +624,60 @@ fn indexed_history_commit_arrows_dim_and_stop_at_either_end(cx: &mut gpui::TestA
     commit_arrows_dim_and_stop_at_either_end(cx, true);
 }
 
+impl NavigationFixture {
+    /// Waits for the store to reduce every key's message, then reads the
+    /// selection it holds.
+    fn settled_selection(&self, cx: &mut gpui::VisualTestContext) -> Option<CommitId> {
+        self.store
+            .barrier_for_test()
+            .recv_timeout(Duration::from_secs(2))
+            .unwrap();
+        sync_view_with_store(cx, &self.root);
+        self.selected()
+    }
+}
+
+/// A selected commit History does not list, as a filter or a reveal still
+/// paging leaves it, has no row to step from. The commit steps read it as
+/// no selection and jumped to the list's edge.
+fn commit_steps_need_the_selection_listed(cx: &mut gpui::TestAppContext, indexed: bool) {
+    let (fixture, cx) = mount_navigation(cx, indexed, 6);
+    let unlisted = CommitId("f".repeat(40).into());
+    let select_unlisted = |cx: &mut gpui::VisualTestContext| {
+        let mut state = (*fixture.store.snapshot()).clone();
+        let history = &mut state.repos[0].history_state;
+        history.selected_commit = Some(unlisted.clone());
+        history.selected_commit_rev += 1;
+        fixture
+            .store
+            .replace_snapshot_for_test(Arc::new(state.clone()));
+        set_history_view_state_for_tests(cx, &fixture.root, Arc::new(state));
+    };
+
+    select_unlisted(cx);
+    let buttons = fixture.step_buttons(cx);
+    let after_keys = ["alt-shift-down", "alt-shift-up"].map(|key| {
+        select_unlisted(cx);
+        cx.simulate_keystrokes(key);
+        fixture.settled_selection(cx)
+    });
+    assert_eq!(
+        (buttons, after_keys),
+        ((false, false), [Some(unlisted.clone()), Some(unlisted)]),
+        "no commit step from a commit History does not list"
+    );
+}
+
+#[gpui::test]
+fn cached_history_commit_steps_need_the_selection_listed(cx: &mut gpui::TestAppContext) {
+    commit_steps_need_the_selection_listed(cx, false);
+}
+
+#[gpui::test]
+fn indexed_history_commit_steps_need_the_selection_listed(cx: &mut gpui::TestAppContext) {
+    commit_steps_need_the_selection_listed(cx, true);
+}
+
 #[gpui::test]
 fn the_diff_badge_marks_and_selects_a_commit_other_than_the_selection(
     cx: &mut gpui::TestAppContext,

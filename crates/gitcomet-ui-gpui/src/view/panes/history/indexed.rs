@@ -146,6 +146,8 @@ impl Drop for PendingPresentation {
 
 pub(super) struct IndexedPosition {
     pub(super) current: Option<usize>,
+    /// The selection is a commit the projection does not hold.
+    unlisted_commit: bool,
     total: usize,
 }
 
@@ -158,6 +160,11 @@ impl IndexedPosition {
         paging: bool,
         step: super::HistoryStep,
     ) -> Option<usize> {
+        // A commit with no row has no neighbour. The arms below would read
+        // it as no selection and enter near row 0.
+        if step == super::HistoryStep::CommitRow && self.unlisted_commit {
+            return None;
+        }
         let last = self.total - 1;
         let row = match self.current {
             // Home/End (`rows == usize::MAX`) go to the list edge, even with no selection.
@@ -1565,7 +1572,8 @@ impl HistoryView {
         let shown = self.indexed.presentation.as_ref()?;
         let repo = self.active_repo()?;
         let plan = &self.indexed.plan;
-        let current = match self.history_navigation_selection(repo) {
+        let selection = self.history_navigation_selection(repo);
+        let current = match &selection {
             Some(HistoryPrimarySelection::Commit(id)) => shown
                 .graph
                 .projection
@@ -1576,13 +1584,19 @@ impl HistoryView {
                 self.indexed
                     .worktrees
                     .iter()
-                    .position(|summary| summary.path == path)
+                    .position(|summary| summary.path == *path)
                     .and_then(|ix| plan.list_ix_for_worktree(ix))?,
             ),
             None => None,
         };
+        let unlisted_commit =
+            current.is_none() && matches!(selection, Some(HistoryPrimarySelection::Commit(_)));
         let total = plan.list_len(shown.graph.projection.len());
-        (total > 0).then_some(IndexedPosition { current, total })
+        (total > 0).then_some(IndexedPosition {
+            current,
+            unlisted_commit,
+            total,
+        })
     }
 
     pub(super) fn select_indexed_by_rows(

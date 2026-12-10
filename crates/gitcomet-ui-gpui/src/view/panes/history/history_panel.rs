@@ -12,6 +12,8 @@ struct PagedPosition {
     repo_id: RepoId,
     plan: HistoryListPlan,
     current: Option<usize>,
+    /// The selection is a commit with no row: filtered out, or not loaded.
+    unlisted_commit: bool,
     list_len: usize,
     log_rev: u64,
     stashes_rev: u64,
@@ -26,6 +28,11 @@ impl PagedPosition {
         paging: bool,
         step: HistoryStep,
     ) -> Option<usize> {
+        // A commit with no row has no neighbour. The `None` arms below would
+        // read it as no selection and enter at an edge.
+        if step == HistoryStep::CommitRow && self.unlisted_commit {
+            return None;
+        }
         let (list_len, offset) = (
             self.list_len,
             usize::from(self.plan.show_working_tree_summary_row()),
@@ -564,9 +571,10 @@ impl HistoryView {
         (
             available(-1),
             available(1)
-                || self
-                    .paged_log_for_commit_steps()
-                    .is_some_and(|(_, page)| page.next_cursor.is_some()),
+                || (!position.unlisted_commit
+                    && self
+                        .paged_log_for_commit_steps()
+                        .is_some_and(|(_, page)| page.next_cursor.is_some())),
         )
     }
 
@@ -669,6 +677,7 @@ impl HistoryView {
             edge => {
                 return (direction > 0
                     && step == HistoryStep::CommitRow
+                    && !position.unlisted_commit
                     && self.step_onto_next_page())
                     || edge.is_some();
             }
@@ -786,11 +795,17 @@ impl HistoryView {
         if current_list_ix.is_none() && selected_worktree.is_some() {
             return None;
         }
+        let unlisted_commit = current_list_ix.is_none()
+            && matches!(
+                primary_selection,
+                Some(super::HistoryPrimarySelection::Commit(_))
+            );
 
         Some(PagedPosition {
             repo_id,
             plan,
             current: current_list_ix,
+            unlisted_commit,
             list_len,
             log_rev,
             stashes_rev,
