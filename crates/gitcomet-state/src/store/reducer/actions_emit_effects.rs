@@ -15,7 +15,7 @@ use crate::store::reducer::prepared::ReducerInputs;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::conflict_session::{ConflictRegionResolution, ConflictResolverStrategy};
-use gitcomet_core::domain::{DiffTarget, FileConflictKind};
+use gitcomet_core::domain::{CommitId, DiffTarget, FileConflictKind};
 use gitcomet_core::error::Error;
 use gitcomet_core::services::{
     CheckoutRemoteBranchMode, CommandOutput, GitHooks, InteractiveRebaseEntry, PullMode,
@@ -1370,18 +1370,25 @@ pub(super) fn repo_command_finished(
     let mut effects = refresh_full_effects(repo_state, state.git_log_settings);
     effects.extend(extra_effects);
     if let Some(commit_id) = reselect {
-        effects.extend(super::effects::select_commit(
-            inputs, state, repo_id, commit_id,
-        ));
-        if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
-            // This id has no row in the old history. Clear its row hints before
-            // the detail load captures the selection revision; the fresh page
-            // must not change that revision merely by clearing stale hints.
-            let mut selection = repo.history_state.multi_selection.clone();
-            selection.anchor_index = None;
-            selection.anchor_log_rev = None;
-            repo.set_commit_multi_selection(selection);
-        }
+        effects.extend(reselect_rewritten_commit(inputs, state, repo_id, commit_id));
+    }
+    effects
+}
+
+fn reselect_rewritten_commit(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_id: RepoId,
+    commit_id: CommitId,
+) -> Vec<Effect> {
+    let effects = super::effects::select_commit(inputs, state, repo_id, commit_id);
+    if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
+        // A rewritten commit has no row in the old history. Drop its row hints
+        // before the detail load captures the selection revision.
+        let mut selection = repo.history_state.multi_selection.clone();
+        selection.anchor_index = None;
+        selection.anchor_log_rev = None;
+        repo.set_commit_multi_selection(selection);
     }
     effects
 }

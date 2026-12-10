@@ -1,5 +1,9 @@
-use super::*;
-use crate::model::{DiffFollowRow, DiffFollowStage, PendingDiffFollow, RepoState};
+use super::diff_selection;
+use super::prepared::ReducerInputs;
+use crate::model::{
+    AppState, DiffFollowRow, DiffFollowStage, Loadable, PendingDiffFollow, RepoId, RepoState,
+};
+use crate::msg::Effect;
 use gitcomet_core::domain::{CommitDetails, CommitId, DiffTarget};
 
 pub(super) fn arm(repo: &mut RepoState, commit_id: &CommitId) {

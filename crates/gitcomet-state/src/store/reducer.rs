@@ -59,6 +59,8 @@ use crate::msg::{
     ConflictRegionChoice, Effect, Msg, RepoPath, ViewNavigation, WorktreeSaveBaseline,
 };
 use auth::{annex_adjusted_refusal, annex_takeover};
+use diff_selection::remember_file_content;
+use gitcomet_core::domain::FileSource;
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
 use std::sync::Arc;
@@ -747,15 +749,7 @@ fn reduce_inner(
             repo_management::open_document_repository(inputs, id_alloc, state, path, activate)
         }
         Msg::RememberDocumentInRepository { repo_id, path } => {
-            if let Some(repo) = state.repos.iter_mut().find(|r| r.id == repo_id) {
-                repo.navigation
-                    .view_history
-                    .record(crate::model::ViewHistoryEntry {
-                        source: gitcomet_core::domain::FileSource::WorkingDirectory,
-                        path,
-                        old_path: None,
-                    });
-            }
+            remember_file_content(state, repo_id, FileSource::WorkingDirectory, path);
             vec![]
         }
         Msg::FilesystemRequest(request) => {
