@@ -31,12 +31,12 @@ fn traversal_budget_only_degrades_per_directory_coverage() {
             if worktree {
                 WatchSetupOutcome::WorktreeSubdirsSkipped { dir_count: 2 }
             } else {
-                WatchSetupOutcome::Watching { failed_dirs: 1 }
+                WatchSetupOutcome::DiscoveryIncomplete
             },
         );
         let outcome = plan.outcome(&rules, &rules.state.inputs, WatchMode::Recursive);
         assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 0 });
-        assert!(watch_degraded_reason(outcome).is_none());
+        assert_eq!(outcome.coverage(), RepoWatchCoverage::Full);
 
         // A successful recursive root watch is required: real registration
         // failures and incomplete root discovery must still trigger recovery.
@@ -49,7 +49,7 @@ fn traversal_budget_only_degrades_per_directory_coverage() {
         rules.state.inputs.info.discovery_incomplete = true;
         assert_eq!(
             plan.outcome(&rules, &rules.state.inputs, WatchMode::Recursive),
-            WatchSetupOutcome::Watching { failed_dirs: 1 },
+            WatchSetupOutcome::DiscoveryIncomplete,
         );
         rules.failed = true;
         assert_eq!(

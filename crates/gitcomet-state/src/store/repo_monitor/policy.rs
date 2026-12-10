@@ -496,7 +496,12 @@ fn expand_watch_paths_with_metadata(
                 }
             }
             if hop == 64 {
-                *incomplete = true;
+                record_discovery_failure(
+                    incomplete,
+                    "resolve watch input",
+                    &current,
+                    "exceeded 64 symbolic links",
+                );
                 break;
             }
             let mut prefix = PathBuf::new();
@@ -532,7 +537,12 @@ fn expand_watch_paths_with_metadata(
                                 };
                                 target = Some(resolved.join(components.as_path()));
                             }
-                            Err(_) => *incomplete = true,
+                            Err(error) => record_discovery_failure(
+                                incomplete,
+                                "read watch input symlink",
+                                &prefix,
+                                error,
+                            ),
                         }
                         break;
                     }
@@ -542,7 +552,12 @@ fn expand_watch_paths_with_metadata(
                             error.kind(),
                             std::io::ErrorKind::NotFound | std::io::ErrorKind::NotADirectory
                         ) {
-                            *incomplete = true;
+                            record_discovery_failure(
+                                incomplete,
+                                "read watch input metadata",
+                                &prefix,
+                                error,
+                            );
                         }
                         break;
                     }

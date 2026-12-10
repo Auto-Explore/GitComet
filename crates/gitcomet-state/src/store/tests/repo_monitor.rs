@@ -323,6 +323,7 @@ fn repo_monitor_start_failures_are_recorded_for_missing_workdir() {
 
     monitors.start(
         RepoId(1),
+        1,
         missing_workdir,
         msg_tx,
         std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1)),
@@ -342,6 +343,7 @@ fn repo_monitor_thread_has_its_own_name() {
 
     monitors.start(
         RepoId(1),
+        1,
         workdir.path().to_path_buf(),
         msg_tx,
         std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1)),
@@ -376,6 +378,89 @@ fn linked_worktree_monitor_threads_have_the_same_name() {
         Some("gitcomet-watch")
     );
     monitors.stop_all();
+}
+
+#[cfg(windows)]
+#[test]
+fn wsl_checkouts_never_spawn_primary_or_linked_monitor_threads() {
+    let mut monitors = monitor_impl::RepoMonitorManager::new();
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let sender = StoreWorkerSender::for_test_msg_sender(tx);
+    let active = Arc::new(AtomicU64::new(1));
+    for path in [
+        r"\\wsl.localhost\Ubuntu\home\repo",
+        r"\\?\UNC\WSL$\Debian\repo",
+    ] {
+        let state = active_ready_repo_state(RepoId(1), path.into());
+        let repo = &state.repos[0];
+        assert_eq!(
+            repo.watch_coverage.disabled_reason(),
+            Some(crate::model::WatchDisabledReason::WslShare)
+        );
+        let key = (repo.id, repo.lifetime(), repo.spec.workdir.clone());
+        monitors.start(
+            key.0,
+            key.1,
+            key.2.clone(),
+            sender.clone(),
+            active.clone(),
+            Arc::new(FailingBackend),
+        );
+        monitors.reconcile_worktrees(
+            vec![key.clone()],
+            sender.clone(),
+            active.clone(),
+            Arc::new(FailingBackend),
+        );
+        assert!(monitors.running_repo_ids().is_empty());
+        assert!(monitors.worktree_thread_name_for_test(&key).is_none());
+        assert!(monitors.linked_needs_activation(&key));
+        assert!(
+            !monitors
+                .refresh_on_activation(repo.id, monitor_impl::ActivationContext::for_repo(repo))
+        );
+    }
+}
+
+#[test]
+fn only_current_primary_monitor_reports_change_the_repository_indicator() {
+    use crate::model::{RepoWatchCoverage as Coverage, WatchDisabledReason};
+    use std::sync::atomic::AtomicBool;
+    let id = RepoId(1);
+    let state = active_ready_repo_state(id, PathBuf::from("checkout"));
+    let lifetime = state.repos[0].lifetime();
+    let (store, _events) = AppStore::new_test(Arc::new(FailingBackend));
+    store.disable_repo_monitors_for_test();
+    store.replace_snapshot_for_test(Arc::new(state));
+    let disabled = Coverage::Disabled(WatchDisabledReason::NativeUnavailable);
+    let send = |lifetime, running, linked, coverage| {
+        store.msg_tx.send_watch_coverage(
+            id,
+            lifetime,
+            &Arc::new(AtomicBool::new(running)),
+            linked,
+            Coverage::Unknown,
+            coverage,
+        );
+        store
+            .barrier_for_test()
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap();
+        store.snapshot().repos[0].watch_coverage
+    };
+    assert_eq!(send(lifetime, true, true, disabled), Coverage::Unknown);
+    assert_eq!(send(lifetime, true, false, disabled), disabled);
+    assert!(store.snapshot().notifications.is_empty());
+    assert_eq!(send(lifetime, false, false, Coverage::Full), disabled);
+    assert_eq!(
+        send(lifetime.wrapping_add(1), true, false, Coverage::Full),
+        disabled
+    );
+    let partial = Coverage::Partial(crate::msg::RepoWatchDegradedReason::DiscoveryIncomplete);
+    assert_eq!(send(lifetime, true, false, partial), partial);
+    assert_eq!(send(lifetime, true, false, partial), partial);
+    assert_eq!(store.snapshot().notifications.len(), 1);
+    assert_eq!(send(lifetime, true, false, Coverage::Full), Coverage::Full);
 }
 
 #[test]
@@ -1038,10 +1123,19 @@ fn repo_monitor_manager_reports_unchanged_since_inactive_once() {
     assert!(!monitors.unchanged_since_inactive(RepoId(7)));
 
     // Degraded coverage may have missed a change.
-    monitors.mark_inactive(RepoId(7));
-    monitors.set_degraded_for_test(RepoId(7), true);
-    assert!(!monitors.unchanged_since_inactive(RepoId(7)));
-    monitors.set_degraded_for_test(RepoId(7), false);
+    use crate::model::{RepoWatchCoverage as Coverage, WatchDisabledReason};
+    for incomplete in [
+        Coverage::Unknown,
+        Coverage::Partial(crate::msg::RepoWatchDegradedReason::DiscoveryIncomplete),
+        Coverage::Disabled(WatchDisabledReason::NativeUnavailable),
+    ] {
+        monitors.mark_inactive(RepoId(7));
+        monitors.set_coverage_for_test(RepoId(7), incomplete);
+        assert!(!monitors.unchanged_since_inactive(RepoId(7)));
+        monitors.mark_inactive(RepoId(7));
+        monitors.set_coverage_for_test(RepoId(7), Coverage::Full);
+        assert!(!monitors.unchanged_since_inactive(RepoId(7)));
+    }
 
     // A stopped monitor proves nothing.
     monitors.mark_inactive(RepoId(7));

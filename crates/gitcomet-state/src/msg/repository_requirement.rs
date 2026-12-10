@@ -103,6 +103,7 @@ impl Msg {
             | Self::WorktreeExternallyChanged { repo_id, .. }
             | Self::RepoExternallyChanged { repo_id, .. }
             | Self::RepoWatchDegraded { repo_id, .. }
+            | Self::RepoWatchCoverageChanged { repo_id, .. }
             | Self::UpdateRepositoryPreference { repo_id, .. }
             | Self::LoadMoreHistory { repo_id, .. }
             | Self::SelectCommit { repo_id, .. }

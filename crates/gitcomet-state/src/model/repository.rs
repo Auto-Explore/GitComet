@@ -80,6 +80,7 @@ pub struct RepoState {
     /// Unique per repository opened in this process, including across stores.
     lifetime: RepoLifetime,
     session_workdir_key: Arc<str>,
+    pub watch_coverage: super::RepoWatchCoverage,
     /// A loading tab created from an external folder drop. It remains visible
     /// while the backend validates it, but session persistence must ignore it
     /// until [`Self::commit_external_drop_open`] is called.
@@ -387,6 +388,7 @@ impl RepoState {
         let session_workdir_key = session::path_storage_key_shared(&spec.workdir);
         Self {
             id,
+            watch_coverage: super::RepoWatchCoverage::for_path(&spec.workdir),
             spec,
             lifetime: RepoLifetime::allocate(),
             session_workdir_key,
@@ -527,6 +529,14 @@ impl RepoState {
         self.repository_mode == Some(RepositoryMode::WorkingTree)
     }
 
+    pub fn disabled_worktree_watch_reason(&self) -> Option<super::WatchDisabledReason> {
+        if self.has_working_tree() && matches!(self.open, Loadable::Ready(())) {
+            self.watch_coverage.disabled_reason()
+        } else {
+            None
+        }
+    }
+
     pub fn live_file_source(&self) -> Option<FileSource> {
         if self.is_bare() {
             return self.head_commit.clone().map(FileSource::Commit);
@@ -571,6 +581,9 @@ impl RepoState {
     }
 
     pub(crate) fn set_spec(&mut self, spec: RepoSpec) {
+        if self.spec.workdir != spec.workdir {
+            self.watch_coverage = super::RepoWatchCoverage::for_path(&spec.workdir);
+        }
         self.session_workdir_key = session::path_storage_key_shared(&spec.workdir);
         self.spec = spec;
     }

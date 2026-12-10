@@ -51,6 +51,8 @@ pub(super) fn watch_degraded(
     reason: RepoWatchDegradedReason,
 ) -> Vec<Effect> {
     let message = match reason {
+        RepoWatchDegradedReason::DiscoveryIncomplete =>
+            "GitComet could not check every location for live file watching. Changes refresh when the window regains focus. Watching will retry automatically.".into(),
         crate::msg::RepoWatchDegradedReason::IgnorePolicyFailed =>
             "Live file watching is limited because repository ignore rules could not be read. Changes refresh when the window regains focus; watching will retry automatically.".into(),
         crate::msg::RepoWatchDegradedReason::TooManyFolders { dir_count } => format!(
