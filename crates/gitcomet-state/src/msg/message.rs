@@ -285,19 +285,16 @@ pub use gitcomet_core::conflict_session::ConflictAutosolveStats;
 /// Why the file-system watcher is in a degraded state (carried by [`Msg::RepoWatchDegraded`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum RepoWatchDegradedReason {
+    /// Some locations to watch could not be listed, so their changes can be missed.
     DiscoveryIncomplete,
     /// Ignore/configuration inputs could not be read; existing selective coverage is retained.
     IgnorePolicyFailed,
     /// The worktree exceeds its watch budget; only the worktree root and Git
     /// metadata retain coverage. Carries a lower bound on the folder count.
-    TooManyFolders {
-        dir_count: usize,
-    },
+    TooManyFolders { dir_count: usize },
     /// Some native registrations failed, so coverage is incomplete. Carries the
     /// number of locations that could not be watched.
-    WatchLimitReached {
-        unwatched_dirs: usize,
-    },
+    WatchLimitReached { unwatched_dirs: usize },
 }
 
 // Dispatch keeps internal messages inline so the hot reducer path does not
