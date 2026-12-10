@@ -9,15 +9,14 @@
 
 use super::extension_panels::RepoKey;
 use gitcomet_extension_api::ContributionId;
-use gitcomet_extension_api::navigation::{Place, PlaceRestoreWatch};
+use gitcomet_extension_api::navigation::Place;
 use gitcomet_state::model::{NAV_HISTORY_CAP, NavEntryId, NavRequestId, ViewNavDir};
 use gpui::SharedString;
+use std::ops::Range;
 
 /// Where an entry leads inside its repository.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::view) enum Destination {
-    /// An entry of the repository's global history; `None` is the tab as it
-    /// is, which is also what an entry the history dropped opens.
     History(Option<NavEntryId>),
     /// An extension's repository view, at the place it last recorded; `None`
     /// is the view as it is, for one that has recorded no place.
@@ -25,23 +24,6 @@ pub(in crate::view) enum Destination {
         id: ContributionId,
         place: Option<Place>,
     },
-}
-
-impl Destination {
-    /// Whether `self` is a view shown before it recorded a place, and
-    /// `other` that view's first place: the same visit, now named.
-    fn awaits_place_of(&self, other: &Self) -> bool {
-        match (self, other) {
-            (
-                Self::View { id, place: None },
-                Self::View {
-                    id: named,
-                    place: Some(_),
-                },
-            ) => id == named,
-            _ => false,
-        }
-    }
 }
 
 /// One place of the timeline.
@@ -70,537 +52,502 @@ pub(in crate::view) enum Opens {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(in crate::view) struct NavigationRow {
     /// The timeline entry the row opens.
-    pub(in crate::view) entry: usize,
+    pub(in crate::view) entry: VisitId,
     /// The place's name.
     pub(in crate::view) label: SharedString,
     /// Its repository and view.
     pub(in crate::view) context: SharedString,
 }
 
-/// A move the host started that reaches the timeline as several
-/// observations: what is recorded while it is open is where the move landed,
-/// not a step after it.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
+pub(in crate::view) struct VisitId(pub(in crate::view) u64);
+
 #[derive(Debug)]
-struct Act {
-    repo: RepoKey,
-    /// Acknowledged by the store once it has handled the move's messages;
-    /// `None` once it has.
-    request: Option<NavRequestId>,
-    /// A view still showing the place the move asked it for.
-    restore: Option<PlaceRestoreWatch>,
+struct Visit {
+    id: VisitId,
+    entry: Entry,
+    declined: bool,
 }
 
-impl Act {
-    fn open(&self) -> bool {
-        self.request.is_some()
-            || self
-                .restore
-                .as_ref()
-                .is_some_and(PlaceRestoreWatch::pending)
+impl Visit {
+    fn opens(&self, shown: bool, resolve: &impl Fn(&Entry) -> Option<Opens>) -> Option<Opens> {
+        if shown {
+            return Some(
+                self.entry
+                    .resolve(resolve)
+                    .unwrap_or_else(|| self.entry.as_recorded()),
+            );
+        }
+        if self.declined {
+            return None;
+        }
+        self.entry.resolve(resolve)
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::view) struct Pending {
+    pub(in crate::view) request: NavRequestId,
+    pub(in crate::view) target: Option<VisitId>,
+    pub(in crate::view) entry: Entry,
+    pub(in crate::view) direction: Option<ViewNavDir>,
+}
+
+#[derive(Clone, Copy, Debug)]
+struct HistoryJump {
+    request: NavRequestId,
+    repo: RepoKey,
+    origin: Option<VisitId>,
+}
+
+impl HistoryJump {
+    fn groups(self, entry: &Entry) -> bool {
+        self.repo == entry.repo
     }
 }
 
 #[derive(Debug, Default)]
 pub(in crate::view) struct NavTimeline {
-    entries: Vec<Entry>,
+    visits: Vec<Visit>,
     cursor: usize,
-    act: Option<Act>,
+    next_visit: u64,
     next_request: u64,
+    pending: Option<Pending>,
+    jump: Option<HistoryJump>,
+}
+
+impl Entry {
+    fn resolve(&self, opens: &impl Fn(&Entry) -> Option<Opens>) -> Option<Opens> {
+        opens(self).filter(|resolved| match (&self.destination, resolved) {
+            (Destination::History(expected), Opens::History { repo, entry }) => {
+                *repo == self.repo && (expected.is_none() || expected == entry)
+            }
+            (Destination::History(_), _) => false,
+            (Destination::View { .. }, _) => true,
+        })
+    }
+
+    fn as_recorded(&self) -> Opens {
+        match &self.destination {
+            Destination::History(entry) => Opens::History {
+                repo: self.repo,
+                entry: *entry,
+            },
+            Destination::View { id, place } => Opens::View {
+                repo: self.repo,
+                id: id.clone(),
+                place: place.as_ref().map(|place| place.key.clone()),
+            },
+        }
+    }
+
+    fn is_view(&self, repo: RepoKey, view: &ContributionId) -> bool {
+        self.repo == repo && matches!(&self.destination, Destination::View { id, .. } if id == view)
+    }
+
+    fn refresh_place(
+        &mut self,
+        repo: RepoKey,
+        view: &ContributionId,
+        place: &Place,
+        name_root: bool,
+    ) {
+        if self.repo == repo
+            && let Destination::View { id, place: old } = &mut self.destination
+            && id == view
+            && old.as_ref().map_or(name_root, |old| old.key == place.key)
+        {
+            *old = Some(place.clone());
+        }
+    }
 }
 
 impl NavTimeline {
-    pub(in crate::view) fn entry(&self, index: usize) -> Option<&Entry> {
-        self.entries.get(index)
+    fn index_of(&self, visit: VisitId) -> Option<usize> {
+        self.visits
+            .binary_search_by_key(&visit, |visit| visit.id)
+            .ok()
+    }
+
+    pub(in crate::view) fn entry(&self, visit: VisitId) -> Option<&Entry> {
+        Some(&self.visits[self.index_of(visit)?].entry)
     }
 
     pub(in crate::view) fn current(&self) -> Option<&Entry> {
-        self.entries.get(self.cursor)
+        self.visits.get(self.cursor).map(|visit| &visit.entry)
     }
 
-    /// Closes an act nothing holds open any more, joining the entry it
-    /// landed on with an equal one before it.
-    fn settle(&mut self) {
-        if self.act.as_ref().is_none_or(Act::open) {
-            return;
-        }
-        self.act = None;
-        if self.cursor > 0 && self.entries[self.cursor - 1] == self.entries[self.cursor] {
-            self.entries.remove(self.cursor);
-            self.cursor -= 1;
-        }
+    pub(in crate::view) fn current_id(&self) -> Option<VisitId> {
+        self.visits.get(self.cursor).map(|visit| visit.id)
     }
 
-    /// The user is at `entry`: a new step that drops what was ahead, unless
-    /// it is the place already current or a move is still landing.
-    pub(in crate::view) fn record(&mut self, entry: Entry) {
-        self.settle();
-        match self.entries.get_mut(self.cursor) {
-            Some(current)
-                if self.act.is_some()
-                    || *current == entry
-                    || (current.repo == entry.repo
-                        && current.destination.awaits_place_of(&entry.destination)) =>
-            {
-                *current = entry
-            }
-            _ => self.push(entry),
-        }
+    pub(in crate::view) fn pending(&self) -> Option<&Pending> {
+        self.pending.as_ref()
     }
 
-    /// The place the user is at is now `entry`, with no step taken: the
-    /// current entry, while it is of `entry`'s repository, is rewritten.
-    pub(in crate::view) fn rewrite_current(&mut self, entry: Entry) {
-        match self.entries.get_mut(self.cursor) {
-            Some(current) if current.repo == entry.repo => *current = entry,
-            Some(_) => {}
-            None => self.record(entry),
-        }
-    }
-
-    /// Moves to entry `index` at once and opens an act for the messages that
-    /// take the window there; the request is the one to acknowledge after
-    /// them.
-    pub(in crate::view) fn go_to(&mut self, index: usize) -> Option<NavRequestId> {
-        let repo = self.entries.get(index)?.repo;
-        self.cursor = index;
-        Some(self.open_act(repo))
-    }
-
-    /// Adds `entry` as a step at once and opens an act for the messages
-    /// that take the window there. The step is added even from a place equal
-    /// to it, since those messages may make a step of their own that then
-    /// lands on it; one that stays equal is joined when the act closes.
-    pub(in crate::view) fn jump_to(&mut self, entry: Entry) -> NavRequestId {
-        let repo = entry.repo;
-        self.act = None;
-        self.push(entry);
-        self.open_act(repo)
+    fn mint_request(&mut self) -> NavRequestId {
+        self.next_request = self
+            .next_request
+            .checked_add(1)
+            .expect("exhausted window request IDs");
+        NavRequestId(self.next_request)
     }
 
     fn push(&mut self, entry: Entry) {
-        self.entries.truncate(self.cursor + 1);
-        self.entries.push(entry);
-        if self.entries.len() > NAV_HISTORY_CAP {
-            let overflow = self.entries.len() - NAV_HISTORY_CAP;
-            self.entries.drain(0..overflow);
-        }
-        self.cursor = self.entries.len() - 1;
-    }
-
-    fn open_act(&mut self, repo: RepoKey) -> NavRequestId {
-        self.next_request += 1;
-        let request = NavRequestId(self.next_request);
-        self.act = Some(Act {
-            repo,
-            request: Some(request),
-            restore: None,
+        self.next_visit = self
+            .next_visit
+            .checked_add(1)
+            .expect("exhausted window visit IDs");
+        self.visits.truncate(self.cursor + 1);
+        self.visits.push(Visit {
+            id: VisitId(self.next_visit),
+            entry,
+            declined: false,
         });
-        request
-    }
-
-    /// Keeps the open act open while a view shows the place it was asked
-    /// for.
-    pub(in crate::view) fn hold(&mut self, restore: PlaceRestoreWatch) {
-        if let Some(act) = &mut self.act {
-            act.restore = Some(restore);
+        if self.visits.len() > NAV_HISTORY_CAP {
+            self.visits.remove(0);
         }
+        self.cursor = self.visits.len() - 1;
     }
 
-    /// The store has handled every message sent before `handled`.
-    pub(in crate::view) fn acknowledge(&mut self, handled: Option<NavRequestId>) {
-        if let Some(act) = &mut self.act
-            && act.request.is_some_and(|request| handled >= Some(request))
+    pub(in crate::view) fn prepare_existing(
+        &mut self,
+        visit: VisitId,
+        direction: Option<ViewNavDir>,
+    ) -> Option<Pending> {
+        let index = self.index_of(visit)?;
+        if self.is_current_stop(index) {
+            self.cancel_pending();
+            return None;
+        }
+        if let Some(pending) = &mut self.pending
+            && pending.target == Some(visit)
         {
-            act.request = None;
+            pending.direction = direction;
+            return None;
         }
-        self.settle();
+        let target = &self.visits[index];
+        if target.declined {
+            return None;
+        }
+        let entry = target.entry.clone();
+        Some(self.prepare(Some(visit), entry, direction))
     }
 
-    /// Drops the entries of repositories no longer open. The cursor stays on
-    /// its entry, or moves to the nearest one before it.
-    pub(in crate::view) fn retain_repos(&mut self, open: impl Fn(RepoKey) -> bool) {
-        if self.act.as_ref().is_some_and(|act| !open(act.repo)) {
-            self.act = None;
+    pub(in crate::view) fn prepare_new(&mut self, entry: Entry) -> Pending {
+        self.prepare(None, entry, None)
+    }
+
+    fn prepare(
+        &mut self,
+        target: Option<VisitId>,
+        entry: Entry,
+        direction: Option<ViewNavDir>,
+    ) -> Pending {
+        self.jump = None;
+        let pending = Pending {
+            request: self.mint_request(),
+            target,
+            entry,
+            direction,
+        };
+        self.pending = Some(pending.clone());
+        pending
+    }
+
+    pub(in crate::view) fn cancel_pending(&mut self) -> Option<Pending> {
+        self.pending.take()
+    }
+
+    pub(in crate::view) fn interrupt(&mut self) {
+        self.cancel_pending();
+        self.jump = None;
+    }
+
+    pub(in crate::view) fn accept(&mut self, request: NavRequestId) -> Option<Pending> {
+        let pending = self.pending.take_if(|pending| pending.request == request)?;
+        if let Some(visit) = pending.target {
+            let index = self.index_of(visit)?;
+            if self.visits[index].entry != pending.entry {
+                return None;
+            }
+            self.cursor = index;
+        } else {
+            self.record(pending.entry.clone());
         }
-        if self.entries.iter().all(|entry| open(entry.repo)) {
+        Some(pending)
+    }
+
+    pub(in crate::view) fn decline(&mut self, request: NavRequestId) -> Option<Pending> {
+        let pending = self.pending.take_if(|pending| pending.request == request)?;
+        if let Some(visit) = pending.target {
+            let index = self.index_of(visit)?;
+            self.visits[index].declined = true;
+        }
+        Some(pending)
+    }
+
+    pub(in crate::view) fn place_visited(&mut self, entry: &Entry) {
+        for visit in &mut self.visits {
+            if &visit.entry == entry {
+                visit.declined = false;
+            }
+        }
+    }
+
+    pub(in crate::view) fn places_changed(&mut self, repo: RepoKey, view: &ContributionId) {
+        for visit in &mut self.visits {
+            if visit.entry.is_view(repo, view) {
+                visit.declined = false;
+            }
+        }
+    }
+
+    pub(in crate::view) fn bind_initial_history(&mut self, repo: RepoKey, id: NavEntryId) {
+        let visits = self.visits.iter_mut().map(|visit| &mut visit.entry);
+        let pending = self.pending.as_mut().map(|pending| &mut pending.entry);
+        for entry in visits.chain(pending) {
+            if entry.repo == repo && matches!(entry.destination, Destination::History(None)) {
+                entry.destination = Destination::History(Some(id));
+            }
+        }
+    }
+
+    pub(in crate::view) fn update_place(
+        &mut self,
+        repo: RepoKey,
+        view: &ContributionId,
+        place: &Place,
+        name_current_root: bool,
+    ) {
+        for (index, visit) in self.visits.iter_mut().enumerate() {
+            visit
+                .entry
+                .refresh_place(repo, view, place, name_current_root && index == self.cursor);
+        }
+        if let Some(pending) = &mut self.pending {
+            pending
+                .entry
+                .refresh_place(repo, view, place, pending.target.is_none());
+        }
+        self.cancel_redundant_target();
+    }
+
+    fn replace_current(&mut self, entry: Entry) {
+        let current = &mut self.visits[self.cursor];
+        if current.entry != entry {
+            current.declined = false;
+        }
+        current.entry = entry;
+        if let Some(previous) = self.cursor.checked_sub(1)
+            && self
+                .jump
+                .is_some_and(|jump| jump.origin == Some(self.visits[previous].id))
+            && self.visits[previous].entry == self.visits[self.cursor].entry
+        {
+            let landed = self.visits.remove(self.cursor);
+            self.cursor = previous;
+            self.visits[previous].entry = landed.entry;
+        }
+        self.cancel_redundant_target();
+    }
+
+    pub(in crate::view) fn record(&mut self, entry: Entry) {
+        self.cancel_pending();
+        self.jump = self.jump.filter(|jump| jump.groups(&entry));
+        if self.current() == Some(&entry) {
+            self.visits[self.cursor].entry = entry;
+        } else if self
+            .jump
+            .is_some_and(|jump| jump.origin != self.current_id())
+        {
+            self.replace_current(entry);
+        } else {
+            self.push(entry);
+        }
+    }
+
+    pub(in crate::view) fn rewrite_current(&mut self, entry: Entry) {
+        match self.current() {
+            None => self.record(entry),
+            Some(current) if current.repo != entry.repo => {}
+            Some(_) if self.jump.is_some_and(|jump| jump.groups(&entry)) => self.record(entry),
+            Some(_) => {
+                self.jump = None;
+                self.replace_current(entry);
+            }
+        }
+    }
+
+    pub(in crate::view) fn jump_to(&mut self, entry: Entry) -> NavRequestId {
+        self.jump = None;
+        let jump = HistoryJump {
+            request: self.mint_request(),
+            repo: entry.repo,
+            origin: self.current_id(),
+        };
+        self.record(entry);
+        self.jump = Some(jump);
+        jump.request
+    }
+
+    pub(in crate::view) fn acknowledge(&mut self, handled: Option<NavRequestId>) {
+        if self.jump.is_some_and(|jump| handled >= Some(jump.request)) {
+            self.jump = None;
+        }
+    }
+
+    fn is_current_stop(&self, index: usize) -> bool {
+        let current = &self.visits[self.cursor].entry;
+        self.visits[index.min(self.cursor)..=index.max(self.cursor)]
+            .iter()
+            .all(|visit| &visit.entry == current)
+    }
+
+    fn cancel_redundant_target(&mut self) {
+        if let Some(target) = self.pending().and_then(|pending| pending.target)
+            && self
+                .index_of(target)
+                .is_none_or(|index| self.is_current_stop(index))
+        {
+            self.cancel_pending();
+        }
+    }
+
+    pub(in crate::view) fn retain_repos(&mut self, open: impl Fn(RepoKey) -> bool) {
+        self.jump = self.jump.filter(|jump| open(jump.repo));
+        if self
+            .pending
+            .as_ref()
+            .is_some_and(|pending| !open(pending.entry.repo))
+        {
+            self.cancel_pending();
+        }
+        let Some(current) = self.current_id() else {
+            return;
+        };
+        let len = self.visits.len();
+        self.visits.retain(|visit| open(visit.entry.repo));
+        if self.visits.len() == len {
             return;
         }
-        let mut kept: Vec<Entry> = Vec::with_capacity(self.entries.len());
-        let mut cursor = 0;
-        for (index, entry) in std::mem::take(&mut self.entries).into_iter().enumerate() {
-            if !open(entry.repo) {
-                continue;
-            }
-            if kept.last() != Some(&entry) {
-                kept.push(entry);
-            }
-            if index <= self.cursor {
-                cursor = kept.len() - 1;
-            }
+        self.cursor = self
+            .visits
+            .partition_point(|visit| visit.id <= current)
+            .saturating_sub(1);
+        if self.current_id() != Some(current) {
+            self.interrupt();
+        } else {
+            self.cancel_redundant_target();
         }
-        self.entries = kept;
-        self.cursor = cursor;
     }
 
-    /// The entries Back or Forward leads to, nearest first: each entry that
-    /// opens, once per run of entries that open the same thing, the place the
-    /// user is at included.
     pub(in crate::view) fn steps<'a>(
         &'a self,
         dir: ViewNavDir,
         opens: impl Fn(&Entry) -> Option<Opens> + 'a,
-    ) -> impl Iterator<Item = (usize, Opens)> + 'a {
-        let indices: Box<dyn Iterator<Item = usize>> = match dir {
-            ViewNavDir::Back => Box::new((0..self.cursor.min(self.entries.len())).rev()),
-            ViewNavDir::Forward => Box::new(self.cursor + 1..self.entries.len()),
-        };
-        let mut last = self.current().and_then(&opens);
-        indices.filter_map(move |index| {
-            let here = opens(&self.entries[index])?;
-            if last.as_ref() == Some(&here) {
-                return None;
+    ) -> impl Iterator<Item = (VisitId, Opens)> + 'a {
+        let (range, last) = match self.pending() {
+            Some(Pending {
+                target: Some(visit),
+                ..
+            }) => self.after_visit(*visit, dir, &opens),
+            Some(Pending {
+                target: None,
+                entry,
+                ..
+            }) if self.current() != Some(entry) => {
+                let range = match dir {
+                    ViewNavDir::Back => 0..(self.cursor + 1).min(self.visits.len()),
+                    ViewNavDir::Forward => 0..0,
+                };
+                (range, entry.resolve(&opens))
             }
-            last = Some(here.clone());
-            Some((index, here))
+            _ => (
+                self.range_after(self.cursor, dir),
+                self.visits
+                    .get(self.cursor)
+                    .and_then(|visit| visit.opens(true, &opens)),
+            ),
+        };
+        self.distinct_steps(range, dir, last, opens)
+    }
+
+    pub(in crate::view) fn steps_after<'a>(
+        &'a self,
+        visit: VisitId,
+        dir: ViewNavDir,
+        opens: impl Fn(&Entry) -> Option<Opens> + 'a,
+    ) -> impl Iterator<Item = (VisitId, Opens)> + 'a {
+        let (range, last) = self.after_visit(visit, dir, &opens);
+        self.distinct_steps(range, dir, last, opens)
+    }
+
+    fn after_visit(
+        &self,
+        visit: VisitId,
+        dir: ViewNavDir,
+        opens: &impl Fn(&Entry) -> Option<Opens>,
+    ) -> (Range<usize>, Option<Opens>) {
+        let Some(index) = self.index_of(visit) else {
+            return (0..0, None);
+        };
+        let current = self.visits[self.cursor].id;
+        let available = |visit: &Visit| visit.opens(visit.id == current, opens);
+        let last = match dir {
+            ViewNavDir::Back => self.visits[index..].iter().find_map(available),
+            ViewNavDir::Forward => self.visits[..=index].iter().rev().find_map(available),
+        };
+        (self.range_after(index, dir), last)
+    }
+
+    fn range_after(&self, index: usize, dir: ViewNavDir) -> Range<usize> {
+        match dir {
+            ViewNavDir::Back => 0..index,
+            ViewNavDir::Forward => (index + 1).min(self.visits.len())..self.visits.len(),
+        }
+    }
+
+    fn distinct_steps<'a>(
+        &'a self,
+        range: Range<usize>,
+        dir: ViewNavDir,
+        mut last: Option<Opens>,
+        opens: impl Fn(&Entry) -> Option<Opens> + 'a,
+    ) -> impl Iterator<Item = (VisitId, Opens)> + 'a {
+        let current = self.current_id().filter(|_| range.contains(&self.cursor));
+        let mut visits = self.visits[range].iter();
+        let mut resolved = std::iter::from_fn(move || match dir {
+            ViewNavDir::Back => visits.next_back(),
+            ViewNavDir::Forward => visits.next(),
+        })
+        .filter_map(move |visit| Some((visit.id, visit.opens(Some(visit.id) == current, &opens)?)))
+        .peekable();
+        let mut approaching = current;
+        std::iter::from_fn(move || {
+            loop {
+                let (mut visit, here) = resolved.next()?;
+                if let Some(committed) = approaching {
+                    while visit != committed
+                        && let Some((equal, _)) = resolved.next_if(|(_, next)| *next == here)
+                    {
+                        if equal == committed {
+                            visit = committed;
+                        }
+                    }
+                    if visit == committed {
+                        approaching = None;
+                    }
+                }
+                if Some(visit) != current && last.as_ref() == Some(&here) {
+                    continue;
+                }
+                last = Some(here.clone());
+                return Some((visit, here));
+            }
         })
     }
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-    use gitcomet_state::model::{NavStack, RepoId};
-
-    const A: RepoKey = (RepoId(1), 1);
-    const B: RepoKey = (RepoId(2), 1);
-
-    /// Ids of a history's entries, oldest first.
-    fn history_ids(count: usize) -> Vec<NavEntryId> {
-        let mut stack = NavStack::<usize>::default();
-        (0..count)
-            .map(|entry| {
-                stack.record(entry);
-                stack.current_id().expect("a recorded entry has an id")
-            })
-            .collect()
-    }
-
-    fn history(repo: RepoKey, id: NavEntryId) -> Entry {
-        Entry {
-            repo,
-            destination: Destination::History(Some(id)),
-        }
-    }
-
-    fn view(repo: RepoKey, local: &'static str) -> Entry {
-        Entry {
-            repo,
-            destination: Destination::View {
-                id: gitcomet_extension_api::ExtensionId::new("com.example.timeline")
-                    .unwrap()
-                    .contribution(local)
-                    .unwrap(),
-                place: None,
-            },
-        }
-    }
-
-    fn view_at(repo: RepoKey, local: &'static str, place: &'static str) -> Entry {
-        let mut entry = view(repo, local);
-        if let Destination::View { place: at, .. } = &mut entry.destination {
-            *at = Some(Place::new(place, place));
-        }
-        entry
-    }
-
-    /// Every entry opens, as itself.
-    fn as_recorded(entry: &Entry) -> Option<Opens> {
-        Some(match &entry.destination {
-            Destination::History(id) => Opens::History {
-                repo: entry.repo,
-                entry: *id,
-            },
-            Destination::View { id, place } => Opens::View {
-                repo: entry.repo,
-                id: id.clone(),
-                place: place.as_ref().map(|place| place.key.clone()),
-            },
-        })
-    }
-
-    fn back(timeline: &NavTimeline) -> Vec<usize> {
-        timeline
-            .steps(ViewNavDir::Back, as_recorded)
-            .map(|(index, _)| index)
-            .collect()
-    }
-
-    fn forward(timeline: &NavTimeline) -> Vec<usize> {
-        timeline
-            .steps(ViewNavDir::Forward, as_recorded)
-            .map(|(index, _)| index)
-            .collect()
-    }
-
-    fn timeline_of(entries: impl IntoIterator<Item = Entry>) -> NavTimeline {
-        let mut timeline = NavTimeline::default();
-        for entry in entries {
-            timeline.record(entry);
-        }
-        timeline
-    }
-
-    #[test]
-    fn test_record_adds_a_step_and_collapses_a_repeat() {
-        let ids = history_ids(2);
-        let mut timeline = timeline_of([history(A, ids[0]), history(B, ids[0])]);
-        timeline.record(history(B, ids[0]));
-        assert_eq!(back(&timeline), [0]);
-        timeline.record(history(B, ids[1]));
-        assert_eq!(back(&timeline), [1, 0]);
-        assert_eq!(timeline.current(), Some(&history(B, ids[1])));
-    }
-
-    #[test]
-    fn test_record_after_stepping_back_drops_what_was_ahead() {
-        let ids = history_ids(3);
-        let mut timeline = timeline_of(ids.iter().map(|id| history(A, *id)));
-        timeline.go_to(0);
-        timeline.acknowledge(Some(NavRequestId(1)));
-        assert_eq!(forward(&timeline), [1, 2]);
-
-        timeline.record(view(A, "review"));
-        assert_eq!(forward(&timeline), [] as [usize; 0]);
-        assert_eq!(back(&timeline), [0]);
-    }
-
-    #[test]
-    fn test_record_caps_the_timeline_at_the_oldest_end() {
-        let ids = history_ids(NAV_HISTORY_CAP + 3);
-        let timeline = timeline_of(ids.iter().map(|id| history(A, *id)));
-        assert_eq!(back(&timeline).len(), NAV_HISTORY_CAP - 1);
-        assert_eq!(
-            timeline.entries.first(),
-            Some(&history(A, ids[3])),
-            "the oldest entries are the ones dropped"
-        );
-        assert_eq!(timeline.current(), Some(&history(A, *ids.last().unwrap())));
-    }
-
-    #[test]
-    fn test_record_while_an_act_is_open_replaces_the_place_it_moved_to() {
-        let ids = history_ids(3);
-        let mut timeline = timeline_of(ids.iter().map(|id| history(A, *id)));
-        let request = timeline.go_to(1).expect("the entry exists");
-
-        // What the move's messages change lands on the entry moved to.
-        timeline.record(history(B, ids[0]));
-        assert_eq!(timeline.current(), Some(&history(B, ids[0])));
-        assert_eq!(forward(&timeline), [2], "Forward survives the move");
-
-        // An older acknowledgement leaves the act open.
-        timeline.acknowledge(None);
-        timeline.record(view(B, "review"));
-        assert_eq!(forward(&timeline), [2]);
-
-        timeline.acknowledge(Some(request));
-        timeline.record(history(B, ids[1]));
-        assert_eq!(forward(&timeline), [] as [usize; 0]);
-        assert_eq!(back(&timeline), [1, 0]);
-    }
-
-    #[test]
-    fn test_jump_to_is_one_step_however_many_observations_follow() {
-        let ids = history_ids(2);
-        let mut timeline = timeline_of([view(A, "explore")]);
-        let request = timeline.jump_to(history(A, ids[0]));
-        timeline.record(history(B, ids[0]));
-        timeline.record(history(B, ids[1]));
-        timeline.acknowledge(Some(request));
-
-        assert_eq!(timeline.current(), Some(&history(B, ids[1])));
-        assert_eq!(back(&timeline), [0]);
-    }
-
-    #[test]
-    fn test_jump_to_a_place_equal_to_the_current_one_keeps_a_step_made_on_the_way() {
-        let ids = history_ids(2);
-        let mut timeline = timeline_of([view(A, "explore"), history(A, ids[0])]);
-        let request = timeline.jump_to(history(A, ids[0]));
-        timeline.record(history(A, ids[1]));
-        timeline.acknowledge(Some(request));
-        assert_eq!(back(&timeline), [1, 0], "Back returns to the place left");
-
-        // A jump that changes nothing leaves no second entry.
-        let request = timeline.jump_to(history(A, ids[1]));
-        timeline.acknowledge(Some(request));
-        assert_eq!(back(&timeline), [1, 0]);
-        assert_eq!(timeline.current(), Some(&history(A, ids[1])));
-    }
-
-    #[test]
-    fn test_a_views_first_place_names_the_visit_and_later_ones_are_steps() {
-        let ids = history_ids(1);
-        let mut timeline = timeline_of([history(A, ids[0]), view(A, "review")]);
-        timeline.record(view_at(A, "review", "pull/7"));
-        assert_eq!(
-            back(&timeline),
-            [0],
-            "the visit and its first place are one"
-        );
-
-        timeline.record(view_at(A, "review", "pull/7"));
-        assert_eq!(back(&timeline), [0], "the same key is the same place");
-        timeline.record(view_at(A, "review", "pull/8"));
-        assert_eq!(back(&timeline), [1, 0]);
-
-        // Another view's place does not name this visit.
-        timeline.record(view(A, "explore"));
-        timeline.record(view_at(A, "review", "pull/9"));
-        assert_eq!(back(&timeline), [3, 2, 1, 0]);
-    }
-
-    #[test]
-    fn test_places_recorded_during_a_restore_replace_the_place_restored() {
-        let mut timeline = timeline_of([
-            view_at(A, "review", "pull/7"),
-            view_at(A, "review", "pull/8"),
-            view_at(A, "review", "pull/9"),
-        ]);
-        let request = timeline.go_to(1).expect("the entry exists");
-        let (restore, watch) = gitcomet_extension_api::PlaceRestore::begin();
-        timeline.hold(watch);
-        timeline.acknowledge(Some(request));
-
-        // The view loads, then lands beside the place asked for.
-        timeline.record(view_at(A, "review", "pull/8b"));
-        assert_eq!(timeline.current(), Some(&view_at(A, "review", "pull/8b")));
-        assert_eq!(forward(&timeline), [2], "Forward survives the restore");
-
-        drop(restore);
-        timeline.record(view_at(A, "review", "pull/10"));
-        assert_eq!(forward(&timeline), [] as [usize; 0]);
-        assert_eq!(back(&timeline), [1, 0]);
-    }
-
-    #[test]
-    fn test_a_later_acknowledgement_closes_an_earlier_act() {
-        let ids = history_ids(2);
-        let mut timeline = timeline_of(ids.iter().map(|id| history(A, *id)));
-        let request = timeline.go_to(0).expect("the entry exists");
-        timeline.acknowledge(Some(NavRequestId(request.0 + 5)));
-        timeline.record(view(A, "review"));
-        assert_eq!(back(&timeline), [0], "the record is a step again");
-    }
-
-    #[test]
-    fn test_rewrite_current_changes_the_place_without_a_step() {
-        let ids = history_ids(3);
-        let mut timeline = timeline_of([history(A, ids[0]), history(A, ids[1])]);
-        timeline.rewrite_current(history(A, ids[2]));
-        assert_eq!(timeline.current(), Some(&history(A, ids[2])));
-        assert_eq!(back(&timeline), [0]);
-
-        timeline.rewrite_current(history(B, ids[0]));
-        assert_eq!(
-            timeline.current(),
-            Some(&history(A, ids[2])),
-            "another repository's place is not this entry's"
-        );
-    }
-
-    #[test]
-    fn test_steps_skip_entries_that_do_not_open() {
-        let ids = history_ids(1);
-        let timeline = timeline_of([
-            history(A, ids[0]),
-            view(B, "gone"),
-            view(A, "review"),
-            history(B, ids[0]),
-        ]);
-        let registered = |entry: &Entry| {
-            as_recorded(entry)
-                .filter(|opens| !matches!(opens, Opens::View { id, .. } if id.local() == "gone"))
-        };
-        let steps: Vec<usize> = timeline
-            .steps(ViewNavDir::Back, registered)
-            .map(|(index, _)| index)
-            .collect();
-        assert_eq!(steps, [2, 0]);
-    }
-
-    #[test]
-    fn test_steps_take_entries_that_open_the_same_thing_as_one() {
-        let ids = history_ids(4);
-        let timeline = timeline_of([
-            history(B, ids[0]),
-            history(A, ids[0]),
-            history(A, ids[1]),
-            view(A, "review"),
-            history(A, ids[2]),
-            history(A, ids[3]),
-        ]);
-        // A's history kept only its newest entry: every older one opens the
-        // tab as it is.
-        let dropped = |entry: &Entry| {
-            Some(match as_recorded(entry)? {
-                Opens::History { repo, .. } if repo == A => Opens::History {
-                    repo,
-                    entry: Some(ids[3]),
-                },
-                opens => opens,
-            })
-        };
-        let steps: Vec<usize> = timeline
-            .steps(ViewNavDir::Back, dropped)
-            .map(|(index, _)| index)
-            .collect();
-        assert_eq!(
-            steps,
-            [3, 2, 0],
-            "the entry beside the current place opens what is shown; the two before the view are one step"
-        );
-    }
-
-    #[test]
-    fn test_retain_repos_drops_a_closed_tabs_entries_and_keeps_the_cursor() {
-        let ids = history_ids(2);
-        let mut timeline = timeline_of([
-            history(A, ids[0]),
-            history(B, ids[0]),
-            history(A, ids[1]),
-            history(B, ids[1]),
-        ]);
-        timeline.go_to(2);
-        timeline.acknowledge(Some(NavRequestId(1)));
-
-        timeline.retain_repos(|repo| repo == A);
-        assert_eq!(timeline.current(), Some(&history(A, ids[1])));
-        assert_eq!(back(&timeline), [0]);
-        assert_eq!(forward(&timeline), [] as [usize; 0]);
-    }
-
-    #[test]
-    fn test_retain_repos_moves_the_cursor_off_a_closed_tab_and_joins_equal_neighbours() {
-        let ids = history_ids(1);
-        let mut timeline = timeline_of([
-            history(A, ids[0]),
-            history(B, ids[0]),
-            history(A, ids[0]),
-            history(B, ids[0]),
-        ]);
-        timeline.retain_repos(|repo| repo == A);
-        assert_eq!(timeline.current(), Some(&history(A, ids[0])));
-        assert_eq!(back(&timeline), [] as [usize; 0], "the two entries are one");
-    }
-
-    #[test]
-    fn test_retain_repos_closes_the_act_of_a_closed_tab() {
-        let ids = history_ids(2);
-        let mut timeline = timeline_of([history(A, ids[0]), history(B, ids[0])]);
-        timeline.go_to(1);
-        timeline.retain_repos(|repo| repo == A);
-        timeline.record(history(A, ids[1]));
-        assert_eq!(back(&timeline), [0], "the record is a step again");
-    }
-}
+mod tests;
