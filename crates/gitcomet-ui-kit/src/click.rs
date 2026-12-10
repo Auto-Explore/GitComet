@@ -4,6 +4,10 @@
 //! Movement with a button held retains the original target until release.
 //! Focusing presses participate in the same press/release pairing.
 use gpui::{prelude::*, *};
+use std::cell::RefCell;
+use std::rc::{Rc, Weak};
+
+use crate::hold::HoldAction;
 
 /// A text subtarget can observe a press without taking selection away from
 /// its editor. Both endpoints must identify the same link, and selection
@@ -60,12 +64,90 @@ struct PendingClick {
     consumed: bool,
     released_on: Option<ClickTarget>,
     cleanup_scheduled: bool,
+    hold: Option<Rc<HoldPress>>,
 }
 
 #[derive(Clone, PartialEq)]
 enum ClickTarget {
     Element(GlobalElementId),
     Canvas(ElementId),
+}
+
+pub(crate) struct ElementClick {
+    target: ClickTarget,
+    hold: RefCell<Weak<HoldAction>>,
+}
+
+impl ElementClick {
+    fn for_control(window: &mut Window) -> Rc<Self> {
+        window.with_global_id("gitcomet-click".into(), |id, window| {
+            window.with_element_state(id, |previous: Option<Rc<Self>>, _| {
+                let element = previous.unwrap_or_else(|| {
+                    Rc::new(Self {
+                        target: ClickTarget::Element(id.clone()),
+                        hold: RefCell::default(),
+                    })
+                });
+                (element.clone(), element)
+            })
+        })
+    }
+
+    pub(crate) fn bind_hold(window: &mut Window, action: &Rc<HoldAction>) {
+        *Self::for_control(window).hold.borrow_mut() = Rc::downgrade(action);
+    }
+
+    pub(crate) fn hold(&self) -> Option<Rc<HoldAction>> {
+        self.hold.borrow().upgrade()
+    }
+}
+
+pub(crate) struct HoldPress(Weak<ElementClick>);
+
+impl HoldPress {
+    pub(crate) fn action(&self) -> Option<Rc<HoldAction>> {
+        self.0.upgrade()?.hold()
+    }
+
+    pub(crate) fn leave(action: &Rc<HoldAction>, window: &Window, cx: &mut App) {
+        if let Some(pending) = cx
+            .try_global::<ClickOrigin>()
+            .and_then(|state| state.pending.as_ref())
+            && pending.window == window.window_handle().window_id()
+            && pending
+                .hold
+                .as_ref()
+                .and_then(|press| press.action())
+                .is_some_and(|bound| Rc::ptr_eq(&bound, action))
+        {
+            cx.global_mut::<ClickOrigin>()
+                .pending
+                .as_mut()
+                .unwrap()
+                .hold = None;
+        }
+    }
+
+    pub(crate) fn consume(self: &Rc<Self>, window: &Window, cx: &mut App) -> bool {
+        if cx.has_active_drag() {
+            return false;
+        }
+        let Some(pending) = cx.global_mut::<ClickOrigin>().pending.as_mut() else {
+            return false;
+        };
+        if pending.window != window.window_handle().window_id()
+            || pending.cleanup_scheduled
+            || pending
+                .hold
+                .as_ref()
+                .is_none_or(|press| !Rc::ptr_eq(press, self))
+        {
+            return false;
+        }
+        pending.hold = None;
+        pending.consumed = true;
+        true
+    }
 }
 
 impl Global for ClickOrigin {}
@@ -106,16 +188,9 @@ pub fn is_pending(cx: &App) -> bool {
         .is_some_and(|state| state.pending.is_some())
 }
 
-/// Whether the press that began at `position` is still in flight.
-pub fn is_pending_from(position: Point<Pixels>, cx: &App) -> bool {
-    cx.try_global::<ClickOrigin>()
-        .and_then(|state| state.pending.as_ref())
-        .is_some_and(|pending| pending.down.position == position)
-}
-
-fn begin(target: ClickTarget, down: &MouseDownEvent, window: &Window, cx: &mut App) {
+fn begin(target: ClickTarget, down: &MouseDownEvent, window: &Window, cx: &mut App) -> bool {
     if is_pending(cx) {
-        return;
+        return false;
     }
     cx.set_global(ClickOrigin {
         pending: Some(PendingClick {
@@ -125,8 +200,10 @@ fn begin(target: ClickTarget, down: &MouseDownEvent, window: &Window, cx: &mut A
             consumed: false,
             released_on: None,
             cleanup_scheduled: false,
+            hold: None,
         }),
     });
+    true
 }
 
 /// Capture visits outer controls first. The innermost hovered control replaces
@@ -190,14 +267,12 @@ pub fn on_click<E: Element + InteractiveElement>(
 ) -> Stateful<E> {
     #[cfg(any(test, feature = "test-support"))]
     CLICK_TARGETS.with(|count| count.set(count.get() + 1));
-    let target = std::rc::Rc::new(std::cell::RefCell::new(None));
+    let target = Rc::new(RefCell::new(None));
     let rendered_target = target.clone();
     control.interactivity().on_prepaint(move |_, window, _| {
         // Local ids are reusable in different subtrees. Capture the full path
         // during layout, so even identically named nested actions stay distinct.
-        window.with_global_id("gitcomet-click".into(), |id, _| {
-            *rendered_target.borrow_mut() = Some(ClickTarget::Element(id.clone()));
-        });
+        *rendered_target.borrow_mut() = Some(ElementClick::for_control(window));
     });
     let press_target = target.clone();
     let release_target = target.clone();
@@ -216,14 +291,29 @@ pub fn on_click<E: Element + InteractiveElement>(
             if button == MouseButton::Right {
                 crate::text_selection_owner::preserve(cx);
             }
-            if let Some(target) = press_target.borrow().clone() {
-                begin(target, event, window, cx);
+            if let Some(owner) = press_target.borrow().as_ref()
+                && begin(owner.target.clone(), event, window, cx)
+                && button == MouseButton::Left
+                && let Some(action) = owner.hold()
+            {
+                let press = Rc::new(HoldPress(Rc::downgrade(owner)));
+                cx.global_mut::<ClickOrigin>()
+                    .pending
+                    .as_mut()
+                    .unwrap()
+                    .hold = Some(press.clone());
+                action.start(press, event.position, window, cx);
             }
         })
         .on_mouse_up_all(move |event, phase, hitbox, window, cx| {
             if phase == DispatchPhase::Capture {
                 let target = (event.button == button && hitbox.is_hovered(window))
-                    .then(|| release_target.borrow().clone())
+                    .then(|| {
+                        release_target
+                            .borrow()
+                            .as_ref()
+                            .map(|owner| owner.target.clone())
+                    })
                     .flatten();
                 release_over(target, cx);
             }
@@ -234,7 +324,7 @@ pub fn on_click<E: Element + InteractiveElement>(
                 || target
                     .borrow()
                     .as_ref()
-                    .is_none_or(|target| complete(target, &mouse.up, window, cx).is_none()))
+                    .is_none_or(|owner| complete(&owner.target, &mouse.up, window, cx).is_none()))
         {
             return;
         }

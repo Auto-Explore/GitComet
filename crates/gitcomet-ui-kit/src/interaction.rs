@@ -505,6 +505,28 @@ fn is_activation_key(stroke: &gpui::Keystroke) -> bool {
     !stroke.modifiers.modified() && matches!(stroke.key.as_str(), "enter" | "space")
 }
 
+impl<E: InteractiveElement> crate::hold::HoldExt for Stateful<E> {
+    fn on_hold(
+        mut self,
+        gesture: &crate::hold::HoldGesture,
+        handler: impl Fn(gpui::Point<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) + 'static,
+    ) -> Self {
+        let action = std::rc::Rc::new(crate::hold::HoldAction::new(gesture, handler));
+        let rendered = action.clone();
+        self.interactivity().on_prepaint(move |layout, window, _| {
+            rendered.bounds.set(layout.bounds);
+            crate::click::ElementClick::bind_hold(window, &rendered);
+        });
+        self.on_mouse_move_all(move |event, phase, hitbox, window, cx| {
+            if phase == gpui::DispatchPhase::Capture
+                && (!hitbox.is_hovered(window) || !hitbox.bounds.contains(&event.position))
+            {
+                crate::click::HoldPress::leave(&action, window, cx);
+            }
+        })
+    }
+}
+
 #[cfg(test)]
 #[path = "interaction_tests.rs"]
 mod tests;

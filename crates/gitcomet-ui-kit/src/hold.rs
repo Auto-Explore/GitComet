@@ -5,8 +5,9 @@
 //! The hold fires once, [`HOLD_DELAY`] after the press, while the button is
 //! still down. The press is then the hold's: its release completes no click.
 
-use gpui::{App, MouseButton, Pixels, Point, Stateful, Task, Window, prelude::*};
-use std::cell::RefCell;
+use crate::click::HoldPress;
+use gpui::{App, Bounds, Pixels, Point, Task, Window};
+use std::cell::{Cell, RefCell};
 use std::rc::Rc;
 use std::time::Duration;
 
@@ -31,31 +32,46 @@ pub trait HoldExt: Sized {
     ) -> Self;
 }
 
-impl<E: InteractiveElement> HoldExt for Stateful<E> {
-    fn on_hold(
-        self,
+type HoldHandler = dyn Fn(Point<Pixels>, &mut Window, &mut App);
+
+pub(crate) struct HoldAction {
+    gesture: HoldGesture,
+    handler: Box<HoldHandler>,
+    pub(crate) bounds: Cell<Bounds<Pixels>>,
+}
+
+impl HoldAction {
+    pub(crate) fn new(
         gesture: &HoldGesture,
         handler: impl Fn(Point<Pixels>, &mut Window, &mut App) + 'static,
     ) -> Self {
-        let handler = Rc::new(handler);
-        let gesture = gesture.clone();
-        self.on_mouse_down(MouseButton::Left, move |event, window, cx| {
-            let position = event.position;
-            let handler = handler.clone();
-            // A new press replaces, and so cancels, the wait of the last.
-            *gesture.waiting.borrow_mut() = Some(window.spawn(cx, async move |cx| {
-                cx.background_executor().timer(HOLD_DELAY).await;
-                let _ = cx.update(|window, cx| {
-                    // The click layer forgets the press when it is released;
-                    // a press it holds now may be a later one elsewhere.
-                    if !crate::click::is_pending_from(position, cx) {
-                        return;
-                    }
-                    crate::click::reset(cx);
-                    handler(position, window, cx);
-                });
-            }));
-        })
+        Self {
+            gesture: gesture.clone(),
+            handler: Box::new(handler),
+            bounds: Cell::default(),
+        }
+    }
+
+    pub(crate) fn start(
+        &self,
+        press: Rc<HoldPress>,
+        position: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut App,
+    ) {
+        let gesture = Rc::downgrade(&self.gesture.waiting);
+        *self.gesture.waiting.borrow_mut() = Some(window.spawn(cx, async move |cx| {
+            cx.background_executor().timer(HOLD_DELAY).await;
+            let _ = cx.update(|window, cx| {
+                if let Some(action) = press.action()
+                    && gesture.ptr_eq(&Rc::downgrade(&action.gesture.waiting))
+                    && action.bounds.get().contains(&window.mouse_position())
+                    && press.consume(window, cx)
+                {
+                    (action.handler)(position, window, cx);
+                }
+            });
+        }));
     }
 }
 
@@ -63,13 +79,17 @@ impl<E: InteractiveElement> HoldExt for Stateful<E> {
 mod tests {
     use super::*;
     use crate::test_support::refresh_and_draw;
-    use gpui::{Context, Modifiers, Render, TestAppContext, div, point, px};
+    use gpui::{
+        Context, Modifiers, MouseButton, Render, TestAppContext, div, point, prelude::*, px,
+    };
 
     #[derive(Default)]
     struct Fixture {
         gesture: HoldGesture,
         clicks: usize,
         holds: usize,
+        child: bool,
+        child_clicks: usize,
     }
 
     impl Render for Fixture {
@@ -82,6 +102,13 @@ mod tests {
             )
             .on_hold(&self.gesture, move |_, _, cx| {
                 view.update(cx, |this, _| this.holds += 1)
+            });
+            let control = control.when(self.child, |control| {
+                control.child(crate::click::on_click(
+                    div().id("child").size_full(),
+                    MouseButton::Left,
+                    cx.listener(|this, _, _, _| this.child_clicks += 1),
+                ))
             });
             div().size_full().child(control)
         }
@@ -109,6 +136,8 @@ mod tests {
         let inside = point(px(20.0), px(20.0));
 
         press(cx, inside);
+        view.update(cx, |_, cx| cx.notify());
+        refresh_and_draw(cx);
         held_for(cx, HOLD_DELAY - Duration::from_millis(1));
         assert_eq!(view.read_with(cx, |this, _| this.holds), 0);
         held_for(cx, Duration::from_millis(1));
@@ -140,19 +169,21 @@ mod tests {
     }
 
     #[gpui::test]
-    fn test_a_later_press_elsewhere_is_not_the_hold(cx: &mut TestAppContext) {
+    fn test_an_old_timer_cannot_take_a_repeated_press_at_the_same_position(
+        cx: &mut TestAppContext,
+    ) {
         let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
         refresh_and_draw(cx);
-        let (first, second) = (point(px(20.0), px(20.0)), point(px(60.0), px(20.0)));
+        let at = point(px(20.0), px(20.0));
 
-        press(cx, first);
+        press(cx, at);
         held_for(cx, HOLD_DELAY / 2);
-        release(cx, first);
+        release(cx, at);
         // The second press is on a control with a wait of its own, and is
         // still down when the first press would have become a hold.
         let first_wait = view.update(cx, |this, _| std::mem::take(&mut this.gesture));
         refresh_and_draw(cx);
-        press(cx, second);
+        press(cx, at);
         held_for(cx, HOLD_DELAY * 3 / 4);
         drop(first_wait);
         assert_eq!(
@@ -160,8 +191,72 @@ mod tests {
             0,
             "the first press was released"
         );
-        release(cx, second);
+        release(cx, at);
         assert_eq!(view.read_with(cx, |this, _| this.clicks), 2);
+    }
+
+    #[gpui::test]
+    fn a_hold_cannot_consume_the_next_windows_press(cx: &mut TestAppContext) {
+        let mut other = cx.clone();
+        let (first, left) = cx.add_window_view(|_, _| Fixture::default());
+        let (second, right) = other.add_window_view(|_, _| Fixture::default());
+        refresh_and_draw(left);
+        refresh_and_draw(right);
+        let at = point(px(20.0), px(20.0));
+        press(left, at);
+        held_for(left, HOLD_DELAY / 2);
+        release(left, at);
+        press(right, at);
+        held_for(right, HOLD_DELAY / 2);
+        assert_eq!(
+            first.read_with(left, |view, _| (view.clicks, view.holds)),
+            (1, 0)
+        );
+        assert_eq!(second.read_with(right, |view, _| view.holds), 0);
+        held_for(right, HOLD_DELAY / 2);
+        release(right, at);
+        assert_eq!(
+            second.read_with(right, |view, _| (view.clicks, view.holds)),
+            (0, 1)
+        );
+    }
+
+    #[gpui::test]
+    fn a_childs_click_cannot_start_its_parents_hold(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| Fixture {
+            child: true,
+            ..Fixture::default()
+        });
+        refresh_and_draw(cx);
+        let at = point(px(20.0), px(20.0));
+        press(cx, at);
+        held_for(cx, HOLD_DELAY);
+        release(cx, at);
+        assert_eq!(
+            view.read_with(cx, |view, _| (view.child_clicks, view.clicks, view.holds)),
+            (1, 0, 0)
+        );
+    }
+
+    #[gpui::test]
+    fn dragging_off_cancels_the_hold_even_after_returning(cx: &mut TestAppContext) {
+        let (view, cx) = cx.add_window_view(|_, _| Fixture::default());
+        refresh_and_draw(cx);
+        let at = point(px(20.0), px(20.0));
+        press(cx, at);
+        held_for(cx, HOLD_DELAY / 2);
+        cx.simulate_mouse_move(
+            point(px(300.0), px(300.0)),
+            Some(MouseButton::Left),
+            Modifiers::default(),
+        );
+        cx.simulate_mouse_move(at, Some(MouseButton::Left), Modifiers::default());
+        held_for(cx, HOLD_DELAY);
+        release(cx, at);
+        assert_eq!(
+            view.read_with(cx, |view, _| (view.clicks, view.holds)),
+            (1, 0)
+        );
     }
 
     #[gpui::test]
