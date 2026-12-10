@@ -953,10 +953,7 @@ pub(super) fn repo_monitor_thread(
                     reason,
                     repo_id
                 );
-                if !outcome.degraded() {
-                    config.coverage.replace(RepoWatchCoverage::Unknown);
-                }
-                change_generation.fetch_add(1, Ordering::SeqCst);
+                config.begin_rebuild(outcome);
                 drop(watcher.take());
                 last_recovery = Some(now);
                 match state.setup(

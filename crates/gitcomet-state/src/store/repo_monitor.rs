@@ -809,6 +809,15 @@ impl MonitorConfig {
             );
         }
     }
+
+    /// The watcher is gone until the rebuild publishes again, so neither its
+    /// coverage nor an unchanged count can vouch for this gap.
+    fn begin_rebuild(&self, outcome: WatchSetupOutcome) {
+        if !outcome.degraded() {
+            self.coverage.replace(RepoWatchCoverage::Unknown);
+        }
+        self.change_generation.fetch_add(1, Ordering::SeqCst);
+    }
 }
 
 /// While degraded (worktree over budget), re-check for recovery at most this often rather than on
