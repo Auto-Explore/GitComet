@@ -623,6 +623,11 @@ impl RepoMonitorManager {
     }
 
     #[cfg(test)]
+    pub(super) fn thread_id_for_test(&self, repo_id: RepoId) -> Option<thread::ThreadId> {
+        Some(self.handles.get(&repo_id)?.join.thread().id())
+    }
+
+    #[cfg(test)]
     pub(super) fn worktree_thread_name_for_test(
         &self,
         key: &(RepoId, u64, PathBuf),

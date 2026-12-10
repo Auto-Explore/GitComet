@@ -766,6 +766,28 @@ fn set_spec_refreshes_session_workdir_key() {
     assert_eq!(repo.session_workdir_key().as_ref(), "/tmp/repo-b");
 }
 
+#[test]
+fn set_spec_forgets_the_watch_coverage_of_another_workdir() {
+    let mut repo = RepoState::new_opening(
+        RepoId(1),
+        RepoSpec {
+            workdir: PathBuf::from("/tmp/repo-a"),
+        },
+    );
+    let unavailable = RepoWatchCoverage::Disabled(WatchDisabledReason::NativeUnavailable);
+    repo.watch_coverage = unavailable;
+
+    repo.set_spec(RepoSpec {
+        workdir: PathBuf::from("/tmp/repo-a"),
+    });
+    assert_eq!(repo.watch_coverage, unavailable);
+
+    repo.set_spec(RepoSpec {
+        workdir: PathBuf::from("/tmp/repo-b"),
+    });
+    assert_eq!(repo.watch_coverage, RepoWatchCoverage::Unknown);
+}
+
 // --- Setter rev-bump tests ---
 
 #[test]

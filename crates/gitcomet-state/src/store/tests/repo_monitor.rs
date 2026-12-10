@@ -359,6 +359,47 @@ fn repo_monitor_thread_has_its_own_name() {
 }
 
 #[test]
+fn a_new_lifetime_or_workdir_restarts_the_repository_monitor() {
+    let mut monitors = monitor_impl::RepoMonitorManager::new();
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let (msg_tx, _msg_rx) = std::sync::mpsc::channel::<Msg>();
+    let msg_tx = super::super::worker_channel::StoreWorkerSender::for_test_msg_sender(msg_tx);
+    let mut start = |lifetime, workdir: &Path| {
+        monitors.start(
+            RepoId(1),
+            lifetime,
+            workdir.to_path_buf(),
+            msg_tx.clone(),
+            std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1)),
+            std::sync::Arc::new(FailingBackend),
+        );
+        monitors
+            .thread_id_for_test(RepoId(1))
+            .expect("a running monitor")
+    };
+    let running = start(1, first.path());
+    assert_eq!(start(1, first.path()), running);
+    let reopened = start(2, first.path());
+    assert_ne!(reopened, running);
+    assert_ne!(start(2, second.path()), reopened);
+    monitors.stop_all();
+}
+
+#[test]
+fn a_running_monitor_reports_its_coverage_to_the_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    run_git(dir.path(), &["init", "-q"]);
+    let (store, _events) = AppStore::new_test(Arc::new(gitcomet_git_gix::GixBackend));
+    let id = super::worktree_redirect::open_repo_and_wait(&store, dir.path());
+    super::worktree_redirect::wait_until("the monitor's coverage report", || {
+        store.snapshot().repos.iter().any(|repo| {
+            repo.id == id && repo.watch_coverage == crate::model::RepoWatchCoverage::Full
+        })
+    });
+}
+
+#[test]
 fn linked_worktree_monitor_threads_have_the_same_name() {
     let mut monitors = monitor_impl::RepoMonitorManager::new();
     let workdir = tempfile::tempdir().unwrap();
