@@ -196,7 +196,8 @@ pub(crate) fn repository_watch_info(
     let mut discovery_failure = |operation: &str, path: &Path, cause: &dyn std::fmt::Display| {
         if !info.discovery_incomplete {
             gitcomet_core::process::write_stderr_line(format_args!(
-                "gitcomet: {operation} at {}: {cause}",
+                "{}: {operation} at {}: {cause}",
+                gitcomet_core::identity::current().executable_name(),
                 path.display()
             ));
         }
