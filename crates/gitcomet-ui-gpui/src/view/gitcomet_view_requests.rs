@@ -119,7 +119,10 @@ pub(in crate::view) enum RootRequest {
         prompt_id: u64,
         choice: FilesystemUnsavedEditsChoice,
     },
-    SetActiveContextMenuInvoker(Option<SharedString>),
+    SetActiveContextMenuInvoker {
+        window: gpui::WindowId,
+        next: Option<SharedString>,
+    },
     MinimizeHookActivity {
         repo_id: RepoId,
         active_chains: Vec<(RepoId, GitOperationId)>,
@@ -132,6 +135,7 @@ pub(in crate::view) enum RootRequest {
     },
     /// Whether the next force-delete prompt for a branch opens centered.
     SetForceDeleteBranchCentered(bool),
+    ScheduleWorkspacePersist,
     /// The popover changed display preferences; record and persist them.
     PersistDisplayPreferences {
         theme_mode: ThemeMode,
@@ -235,8 +239,14 @@ impl GitCometView {
             } => self.request_move_repo_to_workspace(repo_id, path, target, cx),
             RootRequest::SetChangeTrackingView(view) => self.set_change_tracking_view(view, cx),
             RootRequest::ReportError(report) => self.report_error(report, cx),
-            RootRequest::SetActiveContextMenuInvoker(next) => {
-                self.set_active_context_menu_invoker(next, cx)
+            RootRequest::SetActiveContextMenuInvoker { window, next } => {
+                if window == self.window_handle.window_id() {
+                    self.set_active_context_menu_invoker(next, cx);
+                } else if window == self.diff_window(cx).window_id() {
+                    self.diff_renderer.update(cx, |pane, cx| {
+                        pane.set_active_context_menu_invoker(next, cx)
+                    });
+                }
             }
             RootRequest::MinimizeHookActivity {
                 repo_id,
@@ -258,6 +268,7 @@ impl GitCometView {
             RootRequest::SetForceDeleteBranchCentered(centered) => {
                 self.pending_force_delete_branch_centered = centered;
             }
+            RootRequest::ScheduleWorkspacePersist => self.schedule_workspace_persist(cx),
             RootRequest::PersistDisplayPreferences {
                 theme_mode,
                 date_time_format,
@@ -410,10 +421,7 @@ impl GitCometView {
                 self.toggle_document_picker(bounds, window, cx)
             }
             RootRequest::ToggleShortcutHelp => self.toggle_shortcut_help(window, cx),
-            RootRequest::FocusDiffPanel => {
-                let handle = self.diff_renderer.read(cx).diff_panel_focus_handle.clone();
-                window.focus(&handle, cx);
-            }
+            RootRequest::FocusDiffPanel => self.focus_diff_panel(window, cx),
             RootRequest::FocusHistoryPanel => {
                 let history = self.main_pane.read(cx).history_view.clone();
                 let handle = history.read(cx).history_panel_focus_handle.clone();

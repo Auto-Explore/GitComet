@@ -1203,6 +1203,7 @@ fn the_diff_panel_button_opens_its_placement_menu(cx: &mut gpui::TestAppContext)
         "context_menu_full_screen",
         "context_menu_split_above",
         "context_menu_split_below",
+        "context_menu_external_window",
     ] {
         assert!(cx.debug_bounds(entry).is_some(), "{entry}");
     }
@@ -1288,6 +1289,7 @@ fn the_diff_panel_commands_place_the_diff(cx: &mut gpui::TestAppContext) {
     for (command, placement) in [
         ("diff-panel-split-above", DiffPlacement::SplitAbove),
         ("diff-panel-split-below", DiffPlacement::SplitBelow),
+        ("diff-panel-external-window", DiffPlacement::ExternalWindow),
         ("diff-panel-full-screen", DiffPlacement::FullScreen),
     ] {
         let placed = cx.update(|window, app| {

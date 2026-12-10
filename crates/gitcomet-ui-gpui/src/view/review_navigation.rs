@@ -80,13 +80,40 @@ impl GitCometView {
             .cloned()
     }
 
-    pub(crate) fn defer_review_cycle(&self, backwards: bool, cx: &mut gpui::Context<Self>) {
+    pub(in crate::view) fn focus_after_external_diff(
+        &self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.background_hovers_blocked(cx) {
+            return;
+        }
+        let mounted = self.mounted_main_focus(cx);
+        let diff = &self.diff_renderer.read(cx).diff_panel_focus_handle;
+        if let Some(focus) = mounted
+            .iter()
+            .find(|focus| *focus == diff)
+            .or(mounted.first())
+        {
+            window.focus(focus, cx);
+        }
+    }
+
+    pub(crate) fn defer_review_cycle(
+        &self,
+        backwards: bool,
+        origin: gpui::AnyWindowHandle,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let root = cx.weak_entity();
-        let window = self.window_handle;
         cx.defer(move |cx| {
-            let _ = window.update(cx, |_, window, cx| {
+            let _ = origin.update(cx, |_, window, cx| {
                 let _ = root.update(cx, |root, cx| {
-                    root.navigate_review(ReviewNavigation::Cycle(backwards), window, cx)
+                    if origin == root.window_handle {
+                        root.navigate_review(ReviewNavigation::Cycle(backwards), window, cx);
+                    } else if root.external_diff_accepts_keys(window, cx) {
+                        root.focus_diff_panel(window, cx);
+                    }
                 });
             });
         });
@@ -143,8 +170,7 @@ impl GitCometView {
             ReviewNavigation::Diff => {
                 // The selected file may still be arriving from the store.
                 // Its focus handle is stable across loading and loaded views.
-                let focus = self.diff_renderer.read(cx).diff_panel_focus_handle.clone();
-                window.focus(&focus, cx);
+                self.focus_diff_panel(window, cx);
             }
             ReviewNavigation::Graph => {
                 self.focus_review_graph(window, cx);

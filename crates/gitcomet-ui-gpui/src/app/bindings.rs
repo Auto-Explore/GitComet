@@ -8,18 +8,17 @@ pub(super) fn install_app_actions(cx: &mut App, backend: Arc<dyn GitBackend>) {
 
     cx.on_action(
         |action: &crate::view::command_shortcuts::RunBuiltinCommand, cx| {
-            let window_id = cx
-                .current_window_id()
-                .or_else(|| cx.active_window().map(|window| window.window_id()));
-            let Some(entry) = window_id.and_then(|id| normal_gitcomet_window_by_id(cx, id)) else {
+            let Some(origin) = shortcut_window(cx) else {
                 return;
             };
+            let Some(owner) = shortcut_owner(origin, cx) else {
+                return;
+            };
+            let owner = owner.view.clone();
             let id = action.id.clone();
             cx.defer(move |cx| {
-                let _ = entry.handle.update(cx, |_, window, cx| {
-                    let _ = entry
-                        .view
-                        .update(cx, |view, cx| view.run_builtin_shortcut(&id, window, cx));
+                let _ = origin.update(cx, |_, window, cx| {
+                    let _ = owner.update(cx, |view, cx| view.run_builtin_shortcut(&id, window, cx));
                 });
             });
         },
@@ -184,48 +183,72 @@ fn step_window_ui_scale(cx: &mut App, step: fn(u32) -> u32) {
 /// window's view tree. A window handler stops propagation when it acts.
 pub(super) fn install_global_diff_navigation_actions(cx: &mut App) {
     cx.on_action(|_: &crate::view::FocusNextReviewPane, cx| {
-        defer_global_diff_navigation(cx, |view, cx| view.defer_review_cycle(false, cx));
+        defer_global_diff_navigation(cx, |view, origin, cx| {
+            view.defer_review_cycle(false, origin, cx)
+        });
     });
     cx.on_action(|_: &crate::view::FocusPreviousReviewPane, cx| {
-        defer_global_diff_navigation(cx, |view, cx| view.defer_review_cycle(true, cx));
+        defer_global_diff_navigation(cx, |view, origin, cx| {
+            view.defer_review_cycle(true, origin, cx)
+        });
     });
     cx.on_action(|_: &DiffPrevFile, cx| {
-        defer_global_diff_navigation(cx, |view, cx| {
-            view.defer_adjacent_diff_file_navigation(-1, cx);
+        defer_global_diff_navigation(cx, |view, origin, cx| {
+            view.defer_adjacent_diff_file_navigation(-1, origin, cx);
         });
     });
     cx.on_action(|_: &DiffNextFile, cx| {
-        defer_global_diff_navigation(cx, |view, cx| {
-            view.defer_adjacent_diff_file_navigation(1, cx);
+        defer_global_diff_navigation(cx, |view, origin, cx| {
+            view.defer_adjacent_diff_file_navigation(1, origin, cx);
         });
     });
     cx.on_action(|_: &DiffPrevChange, cx| {
-        defer_global_diff_navigation(cx, |view, cx| {
-            view.defer_diff_change_navigation(true, cx);
+        defer_global_diff_navigation(cx, |view, origin, cx| {
+            view.defer_diff_change_navigation(true, origin, cx);
         });
     });
     cx.on_action(|_: &DiffNextChange, cx| {
-        defer_global_diff_navigation(cx, |view, cx| {
-            view.defer_diff_change_navigation(false, cx);
+        defer_global_diff_navigation(cx, |view, origin, cx| {
+            view.defer_diff_change_navigation(false, origin, cx);
         });
     });
 }
 
 fn defer_global_diff_navigation(
     cx: &mut App,
-    navigate: impl FnOnce(&mut GitCometView, &mut gpui::Context<GitCometView>) + 'static,
+    navigate: impl FnOnce(&mut GitCometView, gpui::AnyWindowHandle, &mut gpui::Context<GitCometView>)
+    + 'static,
 ) {
-    // Capture the dispatching window before deferring. A keystroke belongs
-    // to that window even if native activation has not caught up yet.
-    let window_id = cx
-        .current_window_id()
-        .or_else(|| cx.active_window().map(|window| window.window_id()));
-    let Some(window) = window_id.and_then(|id| normal_gitcomet_window_by_id(cx, id)) else {
+    let Some(origin) = shortcut_window(cx) else {
         return;
     };
+    let Some(owner) = shortcut_owner(origin, cx) else {
+        return;
+    };
+    let view = owner.view.clone();
     cx.defer(move |cx| {
-        let _ = window.view.update(cx, navigate);
+        let _ = view.update(cx, |view, cx| navigate(view, origin, cx));
     });
+}
+
+fn shortcut_window(cx: &App) -> Option<gpui::AnyWindowHandle> {
+    match cx.current_window_id() {
+        Some(id) => cx
+            .windows()
+            .into_iter()
+            .find(|window| window.window_id() == id),
+        None => cx.active_window(),
+    }
+}
+
+fn shortcut_owner(origin: gpui::AnyWindowHandle, cx: &App) -> Option<&GitCometWindowEntry> {
+    let registry = cx.try_global::<GitCometWindowRegistry>()?;
+    let id = origin.window_id();
+    let owner = registry.external_diff_windows.get(&id).unwrap_or(&id);
+    registry
+        .windows
+        .get(owner)
+        .filter(|entry| entry.view_mode == GitCometViewMode::Normal)
 }
 
 pub(super) fn install_global_diff_shortcut_fallback(cx: &mut App) {
@@ -253,11 +276,19 @@ pub(super) fn install_global_diff_shortcut_fallback(cx: &mut App) {
             return;
         }
 
-        let window_id = window.window_handle().window_id();
-        let Some(entry) = cx
-            .try_global::<GitCometWindowRegistry>()
-            .and_then(|registry| registry.windows.get(&window_id))
-            .filter(|entry| entry.diff_fallback_enabled)
+        // In the diff's own window the keys are still its main window's diff's.
+        let origin = window.window_handle();
+        let Some(entry) = shortcut_owner(origin, cx)
+            .filter(|entry| {
+                if origin == entry.handle {
+                    entry.diff_fallback_enabled
+                } else {
+                    entry
+                        .view
+                        .read_with(cx, |view, cx| view.external_diff_accepts_keys(window, cx))
+                        .unwrap_or(false)
+                }
+            })
             .cloned()
         else {
             return;
@@ -283,7 +314,11 @@ pub(super) fn install_global_diff_shortcut_fallback(cx: &mut App) {
         let handled = entry
             .diff_renderer
             .update(cx, |pane, cx| {
-                let handled = pane.handle_diff_shortcut_from_outside(&event.keystroke, window, cx);
+                let handled = if origin != entry.handle {
+                    pane.handle_diff_shortcut(&event.keystroke, window, cx)
+                } else {
+                    pane.handle_diff_shortcut_from_outside(&event.keystroke, window, cx)
+                };
                 if handled {
                     cx.notify();
                 }

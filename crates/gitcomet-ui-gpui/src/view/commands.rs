@@ -70,6 +70,7 @@ commands! {
     DiffPanelFullScreen => "diff-panel-full-screen",
     DiffPanelSplitAbove => "diff-panel-split-above",
     DiffPanelSplitBelow => "diff-panel-split-below",
+    DiffPanelExternalWindow => "diff-panel-external-window",
     ToggleDiffView => "toggle-diff-view",
     ToggleDiffWordWrap => "toggle-diff-word-wrap",
     ToggleLineNumbers => "toggle-line-numbers",
@@ -177,6 +178,7 @@ impl Command {
             | Self::DiffPanelFullScreen
             | Self::DiffPanelSplitAbove
             | Self::DiffPanelSplitBelow
+            | Self::DiffPanelExternalWindow
             | Self::ToggleDiffView
             | Self::ToggleDiffWordWrap
             | Self::ToggleLineNumbers

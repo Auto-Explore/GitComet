@@ -1524,7 +1524,12 @@ pub(crate) enum DiffPlacement {
 
 impl DiffPlacement {
     /// What the menu lists and a saved key may name.
-    pub(crate) const ALL: [Self; 3] = [Self::FullScreen, Self::SplitAbove, Self::SplitBelow];
+    pub(crate) const ALL: [Self; 4] = [
+        Self::FullScreen,
+        Self::SplitAbove,
+        Self::SplitBelow,
+        Self::ExternalWindow,
+    ];
 
     pub(crate) const fn key(self) -> &'static str {
         match self {

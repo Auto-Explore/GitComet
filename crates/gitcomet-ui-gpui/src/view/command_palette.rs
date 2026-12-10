@@ -554,6 +554,15 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         needs: Needs::Nothing,
     },
     CommandEntry {
+        id: Command::DiffPanelExternalWindow.id(),
+        label: "Diff Panel: External Window",
+        shortcut: Shortcut::None,
+        category: "View",
+        keywords: "pop out second screen monitor separate window layout placement",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
         id: Command::ToggleDiffView.id(),
         label: "Toggle Diff View (Split/Inline)",
         shortcut: Shortcut::None,

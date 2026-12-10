@@ -1,8 +1,16 @@
 //! The diff in a window of its own, for the External window placement. The
 //! window is open exactly while that placement is in effect.
 
-use super::super::super::*;
 use super::MainPaneView;
+use crate::theme::AppTheme;
+use crate::view::gitcomet_view_requests::{RootRequest, RootRequests};
+use crate::view::{
+    DiffPlacement, DiffRenderer, GitCometView, PopoverHost, TooltipHost, stable_cached_fill_view,
+    stable_overlay_view, tooltip,
+};
+use gitcomet_state::session;
+use gpui::prelude::*;
+use gpui::{App, Entity, MouseDownEvent, MouseMoveEvent, WeakEntity, Window, div};
 
 pub(super) struct ExternalDiff {
     main_window: gpui::AnyWindowHandle,
@@ -26,15 +34,123 @@ impl ExternalDiff {
 /// The window's content: the main window's own diff renderer.
 struct ExternalDiffView {
     diff: Entity<DiffRenderer>,
+    root: WeakEntity<GitCometView>,
+    tooltip: Entity<TooltipHost>,
+    popover: Option<Entity<PopoverHost>>,
+}
+
+impl GitCometView {
+    pub(in crate::view) fn external_diff_menu_open(window: &Window, cx: &App) -> bool {
+        crate::view::pop_out::content::<ExternalDiffView>(window, cx)
+            .is_some_and(|view| view.read(cx).menu_open(cx))
+    }
+
+    pub(in crate::view) fn diff_popover_host(
+        &self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Entity<PopoverHost> {
+        let Some(view) = crate::view::pop_out::content::<ExternalDiffView>(window, cx) else {
+            return self.popover_host.clone();
+        };
+        view.update(cx, |view, cx| {
+            let editor_available = self.popover_host.read(cx).extension_editor_available;
+            let host = view.popover.get_or_insert_with(|| {
+                let init = self
+                    .popover_host
+                    .read(cx)
+                    .diff_window_init(view.tooltip.downgrade());
+                cx.notify();
+                cx.new(|cx| {
+                    PopoverHost::new(self.store.clone(), self.ui_model.clone(), init, window, cx)
+                })
+            });
+            host.update(cx, |host, _| {
+                host.extension_editor_available = editor_available
+            });
+            host.clone()
+        })
+    }
+}
+
+impl ExternalDiffView {
+    fn new(
+        diff: Entity<DiffRenderer>,
+        root: Entity<GitCometView>,
+        owner: WeakEntity<MainPaneView>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Self {
+        let focus = diff.read(cx).diff_panel_focus_handle.clone();
+        window.focus(&focus, cx);
+        let main_tooltip = root.read(cx).tooltip_host.downgrade();
+        let tooltip = cx.new(|_| TooltipHost::default());
+        diff.update(cx, |pane, cx| {
+            pane.use_tooltip_host(tooltip.downgrade(), cx)
+        });
+        cx.observe_window_bounds(window, move |_, window, cx| {
+            let _ = owner.update(cx, |pane, cx| pane.save_external_diff_bounds(window, cx));
+        })
+        .detach();
+        cx.on_release(move |view: &mut Self, cx| {
+            if let Some(host) = view.popover.take().filter(|host| host.read(cx).is_open()) {
+                host.update(cx, |host, cx| host.close_popover(cx));
+            }
+            view.diff.update(cx, |diff, cx| {
+                if diff.tooltip_host == view.tooltip.downgrade() {
+                    diff.use_tooltip_host(main_tooltip, cx);
+                }
+            });
+        })
+        .detach();
+        Self {
+            diff,
+            root: root.downgrade(),
+            tooltip,
+            popover: None,
+        }
+    }
+
+    fn menu_open(&self, cx: &App) -> bool {
+        self.popover
+            .as_ref()
+            .is_some_and(|host| host.read(cx).is_open())
+    }
 }
 
 impl Render for ExternalDiffView {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        let root = self.root.clone();
+        let content =
+            crate::view::gitcomet_view_render::with_diff_actions(div().size_full(), &self.root)
+                .on_action(
+                    move |action: &crate::view::command_shortcuts::RunBuiltinCommand,
+                          window,
+                          cx| {
+                        let _ = root.update(cx, |root, cx| {
+                            root.run_builtin_shortcut(&action.id, window, cx)
+                        });
+                    },
+                )
+                .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    tooltip::dismiss_tooltips_on_mouse_down(cx);
+                    this.tooltip.update(cx, |host, cx| host.clear_tooltip(cx));
+                }))
+                .on_mouse_move(cx.listener(|this, event: &MouseMoveEvent, _, cx| {
+                    this.tooltip
+                        .update(cx, |host, cx| host.on_mouse_moved(event.position, cx));
+                }))
+                .child(stable_cached_fill_view(self.diff.clone()));
+        let overlays = div()
+            .absolute()
+            .inset_0()
+            .children(self.popover.clone().map(stable_overlay_view))
+            .child(stable_overlay_view(self.tooltip.clone()));
         crate::kit::window_chrome::window_frame(
             AppTheme::current(cx),
             window.window_decorations(),
-            stable_cached_fill_view(self.diff.clone()),
-            None,
+            content.into_any_element(),
+            Some(overlays.into_any_element()),
             crate::ui_scale::UiScale::current(cx).percent(),
         )
     }
@@ -62,9 +178,13 @@ impl MainPaneView {
         match (self.external_diff_wanted(cx), self.external.window) {
             (true, None) => self.open_external_diff(cx),
             (false, Some(window)) => {
+                let return_focus = !self.external.blocked && cx.active_window() == Some(window);
                 // Forgotten first, so its close reads as ours, not the user's.
                 self.external.window = None;
                 let _ = window.update(cx, |_, window, _| window.remove_window());
+                if return_focus {
+                    self.return_focus_to_main(true, cx);
+                }
             }
             (true, Some(_)) | (false, None) => return,
         }
@@ -74,28 +194,128 @@ impl MainPaneView {
     fn open_external_diff(&mut self, cx: &mut gpui::Context<Self>) {
         let diff = self.diff_renderer.clone();
         let pane = cx.weak_entity();
+        let owner = pane.clone();
+        let native_close_had_focus = std::rc::Rc::new(std::cell::Cell::new(false));
+        let closing = native_close_had_focus.clone();
+        let main_window = self.external.main_window;
+        let Some(root) = self.root_view.upgrade() else {
+            return;
+        };
+        // The window takes the keyboard only from a main window that had it
+        // in the diff, which leaves for History.
+        let diff_focus = diff.read(cx).diff_panel_focus_handle.clone();
+        let history_focus = self
+            .history_view
+            .read(cx)
+            .history_panel_focus_handle
+            .clone();
+        let Ok(focus) = main_window.update(cx, |_, window, cx| {
+            let in_diff = diff_focus.is_focused(window) || diff_focus.contains_focused(window, cx);
+            if in_diff {
+                window.focus(&history_focus, cx);
+            }
+            in_diff && cx.active_window() == Some(main_window)
+        }) else {
+            return;
+        };
         self.external.window = crate::view::pop_out::open_window(
-            self.external.main_window.window_id(),
+            main_window.window_id(),
             "Diff".into(),
-            true,
+            focus,
             self.external.placement.as_ref(),
-            Box::new(move |_, cx| cx.new(|_| ExternalDiffView { diff }).into()),
+            Box::new(move |window, cx| {
+                window.on_window_should_close(cx, move |window, cx| {
+                    closing.set(cx.active_window() == Some(window.window_handle()));
+                    true
+                });
+                cx.new(|cx| ExternalDiffView::new(diff, root, owner, window, cx))
+                    .into()
+            }),
             // Deferred: closing the diff reaches the root view.
             Box::new(move |closed, cx| {
+                crate::app::set_external_diff_window(closed, None, cx);
                 cx.defer(move |cx| {
-                    let _ = pane.update(cx, |pane, cx| pane.external_diff_closed(closed, cx));
+                    let _ = pane.update(cx, |pane, cx| {
+                        pane.external_diff_closed(closed, native_close_had_focus.get(), cx)
+                    });
                 });
             }),
             cx,
         );
-        if self.external.window.is_none() {
+        match self.external.window {
+            Some(window) => {
+                crate::app::set_external_diff_window(
+                    window.window_id(),
+                    Some(main_window.window_id()),
+                    cx,
+                );
+                if self
+                    .external
+                    .placement
+                    .as_ref()
+                    .is_none_or(|saved| saved.normal_frame.is_none())
+                    && let Ok(initial) = window.update(cx, |_, window, cx| {
+                        crate::app::capture_window_placement(window, cx, None)
+                    })
+                {
+                    self.record_external_diff_placement(initial, cx);
+                }
+            }
             // Never leave the diff with nowhere to draw.
-            self.set_diff_placement(DiffPlacement::FullScreen, cx);
+            None => self.set_diff_placement(DiffPlacement::FullScreen, cx),
         }
     }
 
+    fn save_external_diff_bounds(&mut self, window: &Window, cx: &mut gpui::Context<Self>) {
+        if !self.is_external_diff_window(window) {
+            return;
+        }
+        let placement =
+            crate::app::capture_window_placement(window, cx, self.external.placement.as_ref());
+        self.record_external_diff_placement(placement, cx);
+    }
+
+    fn record_external_diff_placement(
+        &mut self,
+        placement: session::PortableWindowPlacement,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.external.placement.as_ref() == Some(&placement) {
+            return;
+        }
+        self.external.placement = Some(placement.clone());
+        crate::workspaces::record_window_placement(
+            cx,
+            self.external.main_window.window_id(),
+            crate::workspaces::WorkspaceWindow::ExternalDiff,
+            placement,
+        );
+        self.root_view
+            .request(RootRequest::ScheduleWorkspacePersist, None, cx);
+    }
+
+    fn return_focus_to_main(&self, activate: bool, cx: &mut gpui::Context<Self>) {
+        let owner = self.external.main_window;
+        let root = self.root_view.clone();
+        cx.defer(move |cx| {
+            let _ = owner.update(cx, |_, window, cx| {
+                if activate {
+                    window.activate();
+                }
+                if activate || window.focused(cx).is_none() {
+                    let _ = root.update(cx, |root, cx| root.focus_after_external_diff(window, cx));
+                }
+            });
+        });
+    }
+
     /// The user closed the window: that closes the diff, as its × does.
-    fn external_diff_closed(&mut self, closed: gpui::WindowId, cx: &mut gpui::Context<Self>) {
+    fn external_diff_closed(
+        &mut self,
+        closed: gpui::WindowId,
+        native_close_had_focus: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
         if self.external.window.map(|window| window.window_id()) != Some(closed) {
             return;
         }
@@ -110,6 +330,13 @@ impl MainPaneView {
                 pane.clear_diff_selection_or_exit(repo_id, cx)
             });
         }
+        let active = cx.active_window();
+        let owner_active = active == Some(self.external.main_window);
+        let return_focus = active.is_some_and(|window| window.window_id() == closed)
+            || (native_close_had_focus && (active.is_none() || owner_active));
+        if return_focus || owner_active {
+            self.return_focus_to_main(return_focus, cx);
+        }
         cx.notify();
     }
 
@@ -122,7 +349,6 @@ impl MainPaneView {
         self.schedule_external_diff_sync(cx);
     }
 
-    #[cfg(test)]
     pub(in crate::view) fn external_diff_window(&self) -> Option<gpui::AnyWindowHandle> {
         self.external.window
     }
@@ -131,6 +357,10 @@ impl MainPaneView {
         &self,
     ) -> Option<&session::PortableWindowPlacement> {
         self.external.placement.as_ref()
+    }
+
+    pub(super) fn is_external_diff_window(&self, window: &Window) -> bool {
+        self.external.window == Some(window.window_handle())
     }
 
     #[cfg(test)]

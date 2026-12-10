@@ -115,7 +115,7 @@ impl GitCometView {
         kind.new_source = true;
         self.dismiss_hover_popovers(cx);
         self.set_hook_activity_dialog_repo(Self::hook_activity_workflow_repo(&kind.kind), cx);
-        self.popover_host.update(cx, |host, cx| {
+        self.diff_popover_host(window, cx).update(cx, |host, cx| {
             host.restore_history_binding();
             host.open_popover_at(kind, anchor, window, cx)
         });
@@ -185,7 +185,7 @@ impl GitCometView {
         kind.new_source = true;
         self.dismiss_hover_popovers(cx);
         self.set_hook_activity_dialog_repo(Self::hook_activity_workflow_repo(&kind.kind), cx);
-        self.popover_host.update(cx, |host, cx| {
+        self.diff_popover_host(window, cx).update(cx, |host, cx| {
             host.restore_history_binding();
             host.open_popover_for_bounds(kind, anchor_bounds, window, cx)
         });
@@ -545,7 +545,8 @@ impl GitCometView {
         self.active_context_menu_invoker = next.clone();
 
         let sidebar_pane = self.sidebar_pane.clone();
-        let diff_renderer = self.diff_renderer.clone();
+        let diff_renderer =
+            (self.diff_window(cx) == self.window_handle).then(|| self.diff_renderer.clone());
         let main_pane = self.main_pane.clone();
         let details_pane = self.details_pane.clone();
         let repo_tabs_bar = self.repo_tabs_bar.clone();
@@ -556,9 +557,11 @@ impl GitCometView {
             sidebar_pane.update(cx, |pane, cx| {
                 pane.set_active_context_menu_invoker(next.clone(), cx);
             });
-            diff_renderer.update(cx, |pane, cx| {
-                pane.set_active_context_menu_invoker(next.clone(), cx);
-            });
+            if let Some(diff) = diff_renderer {
+                diff.update(cx, |pane, cx| {
+                    pane.set_active_context_menu_invoker(next.clone(), cx)
+                });
+            }
             main_pane.update(cx, |pane, cx| {
                 pane.set_active_context_menu_invoker(next.clone(), cx);
             });
@@ -2491,14 +2494,56 @@ impl GitCometView {
         window: &Window,
         cx: &App,
     ) -> Option<Entity<DiffRenderer>> {
-        let scope = match self.main_slot() {
-            MainSlot::Document | MainSlot::History => return Some(self.diff_renderer.clone()),
+        if window.window_handle() != self.window_handle {
+            return self
+                .external_diff_accepts_keys(window, cx)
+                .then(|| self.diff_renderer.clone());
+        }
+        let slot = self.main_slot();
+        let scope = match slot {
+            MainSlot::Document | MainSlot::History => {
+                let main = self.main_pane.read(cx);
+                return (main.external_diff_window().is_none()
+                    || (slot == MainSlot::History && main.history_takes_search(window, cx)))
+                .then(|| self.diff_renderer.clone());
+            }
             MainSlot::Overlay(_) => &self.canvas_overlay_focus,
             MainSlot::View(_) => &self.repository_view_focus,
         };
         self.extension_window
             .as_ref()?
             .diff_pane_for_keys(scope, window, cx)
+    }
+
+    /// The window that draws this window's diff: its own under the
+    /// External window placement.
+    pub(super) fn diff_window(&self, cx: &App) -> gpui::AnyWindowHandle {
+        self.main_pane
+            .read(cx)
+            .external_diff_window()
+            .unwrap_or(self.window_handle)
+    }
+
+    pub(crate) fn external_diff_accepts_keys(&self, window: &Window, cx: &App) -> bool {
+        !self.window_gated
+            && self.main_pane.read(cx).external_diff_window() == Some(window.window_handle())
+            && !Self::external_diff_menu_open(window, cx)
+    }
+
+    /// Focuses the diff where it is drawn, bringing its own window forward.
+    pub(super) fn focus_diff_panel(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        let focus = self.diff_renderer.read(cx).diff_panel_focus_handle.clone();
+        let diff_window = self.diff_window(cx);
+        if diff_window == window.window_handle() {
+            window.focus(&focus, cx);
+            return;
+        }
+        cx.defer(move |cx| {
+            let _ = diff_window.update(cx, |_, window, cx| {
+                window.focus(&focus, cx);
+                window.activate();
+            });
+        });
     }
 
     pub(in crate::view) fn set_diff_placement(
@@ -2572,7 +2617,9 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if self.documents_active {
+        if self.diff_window(cx) != window.window_handle()
+            || (self.documents_active && window.window_handle() == self.window_handle)
+        {
             return false;
         }
         self.diff_renderer.update(cx, |pane, cx| {
@@ -2583,14 +2630,16 @@ impl GitCometView {
         })
     }
 
+    /// Steps the search, or the diff's changes, for a key pressed in `window`.
     pub(super) fn defer_search_match_navigation(
         &self,
         forward: bool,
         pressed_in: NavKeyFocus,
+        window: &Window,
         cx: &mut gpui::Context<Self>,
     ) {
         let view = cx.weak_entity();
-        let window_handle = self.window_handle;
+        let window_handle = window.window_handle();
         cx.defer(move |cx| {
             let _ = window_handle.update(cx, |_, window, cx| {
                 let Ok((Some(target), main, primary)) = view.read_with(cx, |view, cx| {
@@ -2608,6 +2657,9 @@ impl GitCometView {
                     let drawn_by = match pane.active_content(cx) {
                         MainPaneContent::Split if !in_diff => pane.history_view.entity_id(),
                         MainPaneContent::Split => target.entity_id(),
+                        _ if pane.external_diff_window() == Some(window_handle) => {
+                            target.entity_id()
+                        }
                         _ => main.entity_id(),
                     };
                     let handled = main.update(cx, |main, cx| {
@@ -2638,8 +2690,9 @@ impl GitCometView {
         });
     }
 
-    pub(super) fn defer_text_input_main_pane_action<F>(
+    pub(super) fn defer_diff_pane_action<F>(
         &self,
+        origin: gpui::AnyWindowHandle,
         cx: &mut gpui::Context<Self>,
         action: F,
     ) where
@@ -2647,12 +2700,12 @@ impl GitCometView {
             + 'static,
     {
         let view = cx.weak_entity();
-        let window_handle = self.window_handle;
         cx.defer(move |cx| {
-            let _ = window_handle.update(cx, |_, window, cx| {
-                let Ok(Some(pane)) =
-                    view.read_with(cx, |view, cx| view.diff_shortcut_target(window, cx))
-                else {
+            let _ = origin.update(cx, |_, window, cx| {
+                let Ok(Some(pane)) = view.read_with(cx, |view, cx| {
+                    let pane = view.diff_shortcut_target(window, cx)?;
+                    (pane != view.diff_renderer || view.diff_window(cx) == origin).then_some(pane)
+                }) else {
                     return;
                 };
                 pane.update(cx, |pane, cx| {
@@ -2667,9 +2720,10 @@ impl GitCometView {
     pub(super) fn defer_text_input_adjacent_diff_file_navigation(
         &self,
         direction: i8,
+        origin: gpui::AnyWindowHandle,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.defer_text_input_main_pane_action(cx, move |pane, window, cx| {
+        self.defer_diff_pane_action(origin, cx, move |pane, window, cx| {
             let Some(repo_id) = pane.active_repo_id() else {
                 return false;
             };
@@ -2680,12 +2734,13 @@ impl GitCometView {
     pub(crate) fn defer_adjacent_diff_file_navigation(
         &self,
         direction: i8,
+        origin: gpui::AnyWindowHandle,
         cx: &mut gpui::Context<Self>,
     ) {
         if !self.shell_action_allowed(super::shell_policy::ShellAction::Repository) {
             return;
         }
-        self.defer_text_input_main_pane_action(cx, move |pane, window, cx| {
+        self.defer_diff_pane_action(origin, cx, move |pane, window, cx| {
             let Some(repo_id) = pane.active_repo_id() else {
                 return false;
             };
@@ -2696,12 +2751,13 @@ impl GitCometView {
     pub(crate) fn defer_diff_change_navigation(
         &self,
         previous: bool,
+        origin: gpui::AnyWindowHandle,
         cx: &mut gpui::Context<Self>,
     ) {
         if !self.shell_action_allowed(super::shell_policy::ShellAction::Repository) {
             return;
         }
-        self.defer_text_input_main_pane_action(cx, move |pane, window, cx| {
+        self.defer_diff_pane_action(origin, cx, move |pane, window, cx| {
             let handled = if previous {
                 pane.navigate_prev_diff_change(cx)
             } else {

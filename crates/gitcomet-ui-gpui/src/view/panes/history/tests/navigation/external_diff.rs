@@ -3,6 +3,8 @@
 use super::*;
 use crate::view::panes::main::MainPaneContent;
 
+mod keys;
+
 fn windows(cx: &mut gpui::VisualTestContext) -> Vec<gpui::AnyWindowHandle> {
     cx.cx.update(|app| app.windows())
 }
@@ -55,14 +57,95 @@ impl NavigationFixture {
     }
 
     fn diff_width(&self, cx: &mut gpui::VisualTestContext) -> Pixels {
-        cx.update(|_, app| {
-            self.root
-                .read(app)
-                .diff_renderer
-                .read(app)
-                .main_pane_content_width()
-        })
+        cx.update(|_, app| self.diff.read(app).main_pane_content_width())
     }
+}
+
+#[gpui::test]
+fn the_placement_menu_can_detach_and_reattach_the_diff(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    fixture.open_diff_of(cx, 0);
+    fixture.click(cx, "diff_placement");
+    fixture.click(cx, "context_menu_external_window");
+    let handle = fixture.external_window(cx).expect("detached diff");
+    let mut external = drawn(handle, cx);
+    let button = external.debug_bounds("diff_placement").unwrap().center();
+    external.simulate_click(button, gpui::Modifiers::default());
+    let mut external = drawn(handle, cx);
+    let split = external
+        .debug_bounds("context_menu_split_below")
+        .expect("menu in the diff window");
+    assert!(fixture.drawn(cx, "context_menu_split_below").is_none());
+    assert!(external.update(|_, app| crate::view::tooltip::tooltips_suppressed_by_overlay(app)));
+    assert!(!cx.update(|_, app| crate::view::tooltip::tooltips_suppressed_by_overlay(app)));
+    external.simulate_click(split.center(), gpui::Modifiers::default());
+    assert_eq!(fixture.external_window(cx), None);
+    assert_eq!(fixture.placement(cx), DiffPlacement::SplitBelow);
+    assert!(fixture.drawn(cx, "main_split_diff").is_some());
+}
+
+#[gpui::test]
+fn canvas_tooltips_follow_the_diff_to_its_window_and_back(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let handle = fixture.open_external(cx, 0);
+    let mut external = drawn(handle, cx);
+    let hover = |window: &mut gpui::VisualTestContext, row| {
+        window.simulate_mouse_move(
+            gpui::point(px(100.0), px(100.0)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        window.update(|_, app| {
+            fixture.diff.update(app, |pane, cx| {
+                pane.update_blame_annot_hover(
+                    Some((row, crate::view::rows::AnnotArea::Message)),
+                    Some("Commit message".into()),
+                    cx,
+                )
+            });
+        });
+        window.run_until_parked();
+        window.update(|window, app| {
+            let _ = window.draw(app);
+        });
+    };
+    hover(&mut external, 0);
+    assert!(external.debug_bounds("tooltip_content").is_some());
+    assert!(fixture.drawn(cx, "tooltip_content").is_none());
+    fixture.place_diff(cx, DiffPlacement::SplitBelow);
+    hover(cx, 1);
+    assert!(cx.debug_bounds("tooltip_content").is_some());
+}
+
+#[gpui::test]
+fn the_detached_settings_menu_toggles_the_current_diff_preference(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let handle = fixture.open_external(cx, 0);
+    let mut external = drawn(handle, cx);
+    let diff = &fixture.diff;
+    external.update(|window, app| {
+        diff.update(app, |pane, cx| {
+            pane.open_popover_at(
+                PopoverKind::DiffMenu(DiffMenu::Actions),
+                gpui::point(px(60.0), px(60.0)),
+                window,
+                cx,
+            )
+        });
+    });
+    let initial = cx.update(|_, app| diff.read(app).diff_word_wrap);
+    cx.update(|_, app| {
+        fixture
+            .root
+            .update(app, |root, cx| root.set_diff_word_wrap(!initial, cx))
+    });
+    let mut external = drawn(handle, cx);
+    let item = external
+        .debug_bounds("context_menu_word_wrap")
+        .expect("word wrap option");
+    external.simulate_click(item.center(), gpui::Modifiers::default());
+    external.run_until_parked();
+    assert_eq!(cx.update(|_, app| diff.read(app).diff_word_wrap), initial);
 }
 
 /// The diff opens in a window of its own once there is one to show, and
@@ -87,6 +170,35 @@ fn the_diff_opens_in_its_own_window_and_history_stays(cx: &mut gpui::TestAppCont
         external.debug_bounds("diff_placement").is_some(),
         "the diff draws in its window"
     );
+}
+
+#[gpui::test]
+fn reopening_the_diff_restores_its_frame(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let first = fixture.open_external(cx, 0);
+    let mut external = drawn(first, cx);
+    let initial =
+        external.update(|window, app| crate::app::capture_window_placement(window, app, None));
+    assert_eq!(
+        cx.update(|_, app| fixture
+            .root
+            .read(app)
+            .current_workspace_layout(app)
+            .external_diff_window),
+        Some(initial),
+        "the first normal frame is available even if the first resize maximizes the window"
+    );
+    let frame = Bounds::new(
+        gpui::point(px(65.0), px(42.0)),
+        gpui::size(px(740.0), px(420.0)),
+    );
+    external.cx.test_window(first).simulate_move(frame.origin);
+    external.simulate_resize(frame.size);
+    external.run_until_parked();
+    external.update(|window, _| window.remove_window());
+    fixture.wait_for_closed_diff(cx, "closing the moved diff");
+    let second = fixture.open_external(cx, 1);
+    assert_eq!(drawn(second, cx).update(|window, _| window.bounds()), frame);
 }
 
 /// Another diff, and a commit clicked in History, keep the one window.
@@ -128,13 +240,7 @@ fn every_way_of_closing_closes_the_diff_and_its_window(cx: &mut gpui::TestAppCon
     let window = fixture.open_external(cx, 1);
     let mut external = drawn(window, cx);
     external.update(|window, app| {
-        let focus = fixture
-            .root
-            .read(app)
-            .diff_renderer
-            .read(app)
-            .diff_panel_focus_handle
-            .clone();
+        let focus = fixture.diff.read(app).diff_panel_focus_handle.clone();
         window.focus(&focus, app);
     });
     external.simulate_keystrokes("escape");
@@ -262,8 +368,7 @@ fn a_diff_key_in_the_main_window_leaves_the_external_diff_alone(cx: &mut gpui::T
     let key = gpui::Keystroke::parse("escape").expect("keystroke");
     let pressed_outside = |cx: &mut gpui::VisualTestContext| {
         cx.update(|window, app| {
-            let diff = fixture.root.read(app).diff_renderer.clone();
-            diff.update(app, |diff, cx| {
+            fixture.diff.update(app, |diff, cx| {
                 diff.handle_diff_shortcut_from_outside(&key, window, cx)
             })
         })

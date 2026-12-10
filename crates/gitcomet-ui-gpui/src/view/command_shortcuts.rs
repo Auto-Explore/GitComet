@@ -117,6 +117,19 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if window.window_handle() != self.window_handle {
+            if matches!(
+                super::commands::Command::from_id(id),
+                Some(
+                    super::commands::Command::PreviousCommit | super::commands::Command::NextCommit
+                )
+            ) && self.external_diff_accepts_keys(window, cx)
+                && !self.keystroke_types_character
+            {
+                self.execute_command(id, Some(window), cx);
+            }
+            return;
+        }
         if id == super::commands::Command::KeyboardShortcuts.id() {
             self.toggle_shortcut_help(window, cx);
             return;

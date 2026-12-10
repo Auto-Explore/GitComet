@@ -231,18 +231,20 @@ shows that commit's short SHA; click it to select that commit.
 
 ### Diff panel placement
 
-The panel button in the diff header, beside the settings cog, opens a menu that
-places an open diff:
+Use the panel button beside the settings cog in the diff header to choose where
+the diff appears.
 
-- **Full screen**: the diff replaces History. This is the default.
-- **Split above**: the diff sits above History.
-- **Split below**: the diff sits below History.
+- **Full screen** shows the diff in place of History. This is the default.
+- **Split above** puts the diff above History.
+- **Split below** puts the diff below History.
+- **External window** opens the diff in its own window and keeps History in the
+  main window. Use the same panel button in the diff window to move it back.
 
-The button's icon shows the current choice. The command palette's "Diff Panel:
-Full Screen", "Diff Panel: Split Above" and "Diff Panel: Split Below" do the
-same; they have no default shortcuts. Each workspace remembers its choice and
-where the split's divider sits; drag the divider to resize. Closing the diff
-gives History the whole pane again.
+The button's icon shows the current choice. You can also search for “Diff Panel”
+in the command palette to choose any of the four placements. Each workspace
+remembers its choice, the divider height, and the external window's position and
+size. Closing the external window closes the diff. The next diff opens in a new
+window in the saved position.
 
 In a split:
 

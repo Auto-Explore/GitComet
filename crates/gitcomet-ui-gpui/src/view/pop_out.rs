@@ -26,6 +26,17 @@ pub(crate) struct PopOutView {
     _released: gpui::Subscription,
 }
 
+pub(in crate::view) fn content<V: Render>(window: &Window, cx: &App) -> Option<Entity<V>> {
+    window
+        .root::<PopOutView>()
+        .flatten()?
+        .read(cx)
+        .content
+        .clone()
+        .downcast()
+        .ok()
+}
+
 impl Render for PopOutView {
     fn render(&mut self, _window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         // The window follows its opener's theme.

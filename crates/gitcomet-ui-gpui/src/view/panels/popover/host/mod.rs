@@ -43,6 +43,24 @@ fn stale_checkout_remote_branch_prompt(
 }
 
 impl PopoverHost {
+    pub(in crate::view) fn diff_window_init(
+        &self,
+        tooltip_host: WeakEntity<TooltipHost>,
+    ) -> PopoverHostInit {
+        PopoverHostInit {
+            root_view: self.root_view.clone(),
+            root_view_mode: self.root_view_mode,
+            tooltip_host,
+            diff_renderer: self.primary_diff_renderer.clone(),
+            main_pane: self.main_pane.clone(),
+            details_pane: self.details_pane.clone(),
+            reflog_pane: self.reflog_pane.clone(),
+            sidebar_pane: self.sidebar_pane.clone(),
+            pinned_branches_by_repo: self.pinned_branches_by_repo.clone(),
+            collapsed_items_by_repo: self.collapsed_items_by_repo.clone(),
+        }
+    }
+
     pub(in crate::view) fn external_editor_available(&self) -> bool {
         self.extension_editor_available || crate::external_editor::configured_setting().is_some()
     }
@@ -100,11 +118,16 @@ impl PopoverHost {
     fn publish_active_context_menu_invoker(&self, cx: &mut gpui::Context<Self>) {
         let host = cx.entity().downgrade();
         let root_view = self.root_view.clone();
+        let window = self.window_id;
         cx.defer(move |cx| {
             let next = host
                 .upgrade()
                 .and_then(|host| host.read(cx).active_invoker.clone());
-            let _ = root_view.request(RootRequest::SetActiveContextMenuInvoker(next), None, cx);
+            let _ = root_view.request(
+                RootRequest::SetActiveContextMenuInvoker { window, next },
+                None,
+                cx,
+            );
         });
     }
 
