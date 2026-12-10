@@ -590,7 +590,8 @@ impl RepoNavigationState {
 pub struct RepoNavigationState {
     /// The displayed editor can outlive its working file; it then has no disk preview to return to.
     pub(crate) removed_live_editor: bool,
-    /// An exact restore can select a commit outside the loaded log page.
+    /// An exact restore can select commits beyond the loaded log page. Reloads keep that
+    /// selection until the loaded history lists all of it.
     pub(crate) restored_selection_rev: Option<u64>,
     /// Commits browsed through the file browser during this session.
     pub browse_history: Vec<CommitId>,

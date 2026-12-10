@@ -703,6 +703,28 @@ fn a_rebuild_that_drops_the_stray_selected_commit_keeps_an_explicit_comparison()
 }
 
 #[test]
+fn a_rebuild_keeps_a_held_restored_commit_only_until_an_index_lists_it() {
+    let (mut state, index) = fixture();
+    let restored = index.commit_id(5).unwrap();
+    let repo = &mut state.repos[0];
+    repo.history_state.multi_selection = crate::model::CommitMultiSelection {
+        commits: vec![restored.clone()].into(),
+        ..Default::default()
+    };
+    repo.history_state.selected_commit = Some(restored.clone());
+    repo.navigation.restored_selection_rev = Some(repo.history_state.selected_commit_rev);
+
+    for (rows, selected) in [(4, Some(&restored)), (8, Some(&restored)), (4, None)] {
+        rebuild_with_rows(&mut state, rows);
+        assert_eq!(
+            state.repos[0].history_state.selected_commit.as_ref(),
+            selected,
+            "after a rebuild with {rows} rows"
+        );
+    }
+}
+
+#[test]
 fn a_rebuild_that_drops_a_compared_commit_leaves_the_selection_comparison() {
     use crate::model::ComparisonSource;
     for source in [

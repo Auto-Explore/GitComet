@@ -53,13 +53,13 @@ fn apply(
     let mut effects =
         repo_management::restore_navigation(inputs, state, repo_id, target, unchanged);
     effects::follow_history_selection(state, &mut effects);
-    if let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) {
-        repo.navigation.restored_selection_rev = Some(repo.history_state.selected_commit_rev);
+    if target != NavigationTarget::KeepHistory
+        && let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id)
+    {
         // The restored preview names its own revision independently of the selected row.
         repo.file_browser.pending_reopen = None;
-        if target != NavigationTarget::KeepHistory {
-            repo.set_reveal_target(None);
-        }
+        repo.set_reveal_target(None);
+        effects::hold_restored_selection(repo);
     }
     finalize_reduced_state(state);
     effects

@@ -724,6 +724,7 @@ pub(super) fn log_loaded(
             // One set over the page: the selection can hold thousands of ids
             // and the page tens of thousands of commits, so a scan per id was
             // quadratic on every reload, and reloads arrive in bursts.
+            let page = Arc::clone(page);
             let page_ids: FxHashSet<&str> = page.commits.iter().map(|c| c.id.as_ref()).collect();
             if let Some(pruned) =
                 prune_multi_selection(repo_state, |id| page_ids.contains(id.as_ref()))

@@ -1055,3 +1055,177 @@ fn exact_replay_follows_a_known_live_rename_and_opens_a_deleted_historical_file(
         }
     )));
 }
+
+fn reload_log(state: &mut AppState, ids: &[&str]) {
+    let repo = &mut state.repos[0];
+    repo.loads_in_flight.clear();
+    let seq = repo
+        .loads_in_flight
+        .request_log(crate::model::PendingLogLoad {
+            walk: LogScope::CurrentBranch.into(),
+            author: None,
+            focus: Default::default(),
+            limit: 200,
+            cursor: None,
+        })
+        .unwrap();
+    let commits = ids
+        .iter()
+        .map(|id| Commit {
+            id: CommitId((*id).into()),
+            parent_ids: gitcomet_core::domain::CommitParentIds::new(),
+            summary: "s".into(),
+            author: "a".into(),
+            time: SystemTime::UNIX_EPOCH,
+        })
+        .collect();
+    dispatch(
+        state,
+        Msg::Internal(crate::msg::InternalMsg::LogLoaded {
+            repo_id: A,
+            seq,
+            scope: LogScope::CurrentBranch,
+            cursor: None,
+            result: Ok(Arc::new(LogPage {
+                commits,
+                next_cursor: None,
+            })
+            .into()),
+        }),
+    );
+}
+
+fn enter_a_without_restoring(state: &mut AppState, by_window: bool) {
+    let lifetime = state.repos[0].lifetime();
+    dispatch(state, Msg::SetActiveRepo { repo_id: B });
+    let enter = if by_window {
+        NavigationMsg::WindowVisit {
+            input: NavInputId(1),
+            repo_id: A,
+            lifetime,
+        }
+        .into()
+    } else {
+        restore(A, lifetime, 1, NavigationTarget::KeepHistory)
+    };
+    dispatch(state, enter);
+    assert_eq!(state.active_repo, Some(A));
+}
+
+#[test]
+fn entering_a_tab_without_a_restore_lets_a_reload_drop_vanished_selected_commits() {
+    for by_window in [false, true] {
+        let mut state = tabs();
+        reload_log(&mut state, &["kept", "gone"]);
+        select(&mut state, "kept");
+        dispatch(
+            &mut state,
+            Msg::SelectCommitMulti {
+                request_id: None,
+                repo_id: A,
+                commit_id: CommitId("gone".into()),
+                mode: crate::msg::CommitSelectMode::Toggle,
+                clicked_index: None,
+                visible_order: None,
+            },
+        );
+        assert_eq!(
+            state.repos[0].history_state.multi_selection.commits.len(),
+            2
+        );
+        enter_a_without_restoring(&mut state, by_window);
+        reload_log(&mut state, &["kept"]);
+        assert_eq!(
+            *state.repos[0].history_state.multi_selection.commits,
+            vec![CommitId("kept".into())],
+            "entered by window visit: {by_window}"
+        );
+    }
+}
+
+#[test]
+fn entering_a_tab_without_a_restore_keeps_the_preview_following_the_browse_point() {
+    use gitcomet_core::domain::{FileEntry, FileEntryKind, FileSource};
+    for by_window in [false, true] {
+        let mut state = tabs();
+        state.sidebar_mode = crate::model::SidebarMode::Files;
+        state.file_browser_settings.follow_selected_commit = true;
+        state.repos[0].file_browser.set_active(true);
+        select(&mut state, "first");
+        let path = PathBuf::from("one.rs");
+        dispatch(
+            &mut state,
+            Msg::OpenFileContent {
+                repo_id: A,
+                source: FileSource::Commit(CommitId("first".into())),
+                path: path.clone(),
+            },
+        );
+        select(&mut state, "second");
+        let second = FileSource::Commit(CommitId("second".into()));
+        assert_eq!(state.repos[0].file_browser.source, second);
+        enter_a_without_restoring(&mut state, by_window);
+        dispatch(
+            &mut state,
+            Msg::Internal(crate::msg::InternalMsg::FileBrowserLoaded {
+                cancellation: None,
+                repo_id: A,
+                source: second,
+                result: Ok(vec![FileEntry {
+                    name: "one.rs".into(),
+                    path: Arc::new(path.clone()),
+                    kind: FileEntryKind::File,
+                    depth: 0,
+                    ignored: false,
+                }]),
+            }),
+        );
+        assert_eq!(
+            state.repos[0].diff_state.diff_target,
+            Some(DiffTarget::commit(CommitId("second".into()), path)),
+            "entered by window visit: {by_window}"
+        );
+    }
+}
+
+#[test]
+fn an_exact_restore_of_a_listed_commit_lets_a_reload_drop_it_once_it_vanishes() {
+    let mut state = tabs();
+    let lifetime = state.repos[0].lifetime();
+    reload_log(&mut state, &["old", "new"]);
+    let entry = select(&mut state, "old");
+    select(&mut state, "new");
+    dispatch(
+        &mut state,
+        restore(A, lifetime, 1, NavigationTarget::HistoryEntry(entry)),
+    );
+    assert_eq!(
+        state.repos[0].history_state.selected_commit,
+        Some(CommitId("old".into()))
+    );
+    reload_log(&mut state, &["new"]);
+    let history = &state.repos[0].history_state;
+    assert!(history.multi_selection.commits.is_empty());
+    assert_eq!(history.selected_commit, None);
+}
+
+#[test]
+fn an_exact_restore_beyond_the_loaded_page_survives_reloads_until_one_lists_it() {
+    let mut state = tabs();
+    let lifetime = state.repos[0].lifetime();
+    reload_log(&mut state, &["tip", "deep"]);
+    let entry = select(&mut state, "deep");
+    select(&mut state, "tip");
+    reload_log(&mut state, &["tip"]);
+    dispatch(
+        &mut state,
+        restore(A, lifetime, 1, NavigationTarget::HistoryEntry(entry)),
+    );
+    let deep = Some(CommitId("deep".into()));
+    reload_log(&mut state, &["tip"]);
+    assert_eq!(state.repos[0].history_state.selected_commit, deep);
+    reload_log(&mut state, &["tip", "deep"]);
+    assert_eq!(state.repos[0].history_state.selected_commit, deep);
+    reload_log(&mut state, &["tip"]);
+    assert_eq!(state.repos[0].history_state.selected_commit, None);
+}

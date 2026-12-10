@@ -523,6 +523,38 @@ fn enter_selection_comparison(
     )
 }
 
+/// Keeps a restored selection through reloads until a listing names all of it, which
+/// the loaded history may do already.
+pub(super) fn hold_restored_selection(repo: &mut RepoState) {
+    repo.navigation.restored_selection_rev = Some(repo.history_state.selected_commit_rev);
+    if let Some(index) = repo.history_state.indexed.index.clone() {
+        release_restored_selection(repo, |id| index.position(id.as_ref()).is_some());
+    } else if let Loadable::Ready(page) = &repo.history_state.log {
+        let page = Arc::clone(page);
+        let ids: FxHashSet<&str> = page.commits.iter().map(|c| c.id.as_ref()).collect();
+        release_restored_selection(repo, |id| ids.contains(id.as_ref()));
+    }
+}
+
+/// Ends a restore's hold once `listed` names every selected commit: from then on a
+/// listing without one means it is gone. `false` while the hold still keeps them.
+fn release_restored_selection(repo: &mut RepoState, listed: impl Fn(&CommitId) -> bool) -> bool {
+    if repo.navigation.restored_selection_rev != Some(repo.history_state.selected_commit_rev) {
+        return true;
+    }
+    if !repo
+        .history_state
+        .multi_selection
+        .commits
+        .iter()
+        .all(listed)
+    {
+        return false;
+    }
+    repo.navigation.restored_selection_rev = None;
+    true
+}
+
 /// The multi-selection without the commits a reloaded log no longer lists.
 pub(super) struct PrunedSelection {
     selection: CommitMultiSelection,
@@ -533,13 +565,14 @@ pub(super) struct PrunedSelection {
 /// Drops the selected commits `listed` rejects. A reveal's target is exempt:
 /// it is selected ahead of the page that will contain it. So is an owned
 /// reword's target until its continuation settles. `None` for an empty
-/// selection: an explicit comparison's, whose stray focus is left alone.
+/// selection: an explicit comparison's, whose stray focus is left alone; and
+/// for a restored selection `listed` does not name in full yet.
 pub(super) fn prune_multi_selection(
-    repo: &RepoState,
+    repo: &mut RepoState,
     listed: impl Fn(&CommitId) -> bool,
 ) -> Option<PrunedSelection> {
-    if repo.history_state.multi_selection.commits.is_empty()
-        || repo.navigation.restored_selection_rev == Some(repo.history_state.selected_commit_rev)
+    if !release_restored_selection(repo, &listed)
+        || repo.history_state.multi_selection.commits.is_empty()
     {
         return None;
     }
