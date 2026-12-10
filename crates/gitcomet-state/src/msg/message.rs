@@ -287,8 +287,16 @@ pub use gitcomet_core::conflict_session::ConflictAutosolveStats;
 pub enum WatchReport {
     /// The repository's coverage, shown beside its changes.
     Coverage(crate::model::RepoWatchCoverage),
-    /// Watching became partial and the user is warned once.
-    Degraded(RepoWatchDegradedReason),
+    /// Watching got worse and the user is warned once.
+    Degraded(WatchWarning),
+}
+
+/// What a watch warning tells the user.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WatchWarning {
+    Partial(RepoWatchDegradedReason),
+    /// A linked worktree's watcher could not start. It has no indicator.
+    LinkedUnavailable,
 }
 
 /// Why the file-system watcher is in a degraded state.

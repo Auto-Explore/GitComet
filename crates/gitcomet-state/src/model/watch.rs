@@ -1,4 +1,4 @@
-use crate::msg::RepoWatchDegradedReason;
+use crate::msg::{RepoWatchDegradedReason, WatchWarning};
 use std::path::Path;
 
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
@@ -36,10 +36,18 @@ pub enum RepoWatchCoverage {
 }
 
 impl RepoWatchCoverage {
-    pub(crate) fn partial_notice_since(self, previous: Self) -> Option<RepoWatchDegradedReason> {
-        match (self, previous) {
-            (Self::Partial(reason), previous) if !matches!(previous, Self::Partial(_)) => {
-                Some(reason)
+    /// The warning shown on entering this coverage from `previous`. A disabled
+    /// watcher warns only on a linked worktree: the main checkout's header
+    /// shows it.
+    pub(crate) fn warning_since(self, previous: Self, linked: bool) -> Option<WatchWarning> {
+        match self {
+            Self::Partial(reason) if !matches!(previous, Self::Partial(_)) => {
+                Some(WatchWarning::Partial(reason))
+            }
+            Self::Disabled(WatchDisabledReason::NativeUnavailable)
+                if linked && previous != self =>
+            {
+                Some(WatchWarning::LinkedUnavailable)
             }
             _ => None,
         }

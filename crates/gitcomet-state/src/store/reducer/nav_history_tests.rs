@@ -349,9 +349,9 @@ fn repo_watch_degraded_pushes_warning_notification() {
         &mut state,
         Msg::RepoWatchReport {
             repo_id: RepoId(1),
-            report: crate::msg::WatchReport::Degraded(
+            report: crate::msg::WatchReport::Degraded(crate::msg::WatchWarning::Partial(
                 crate::msg::RepoWatchDegradedReason::TooManyFolders { dir_count: 9000 },
-            ),
+            )),
         },
     );
     assert_eq!(state.notifications.len(), 1);
@@ -368,9 +368,9 @@ fn repo_watch_degraded_pushes_warning_notification() {
         &mut state,
         Msg::RepoWatchReport {
             repo_id: RepoId(1),
-            report: crate::msg::WatchReport::Degraded(
+            report: crate::msg::WatchReport::Degraded(crate::msg::WatchWarning::Partial(
                 crate::msg::RepoWatchDegradedReason::WatchLimitReached { unwatched_dirs: 42 },
-            ),
+            )),
         },
     );
     assert_eq!(state.notifications.len(), 2);

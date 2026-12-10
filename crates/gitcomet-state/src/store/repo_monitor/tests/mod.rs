@@ -889,28 +889,82 @@ fn gitignore_change_reinit_unwatches_newly_ignored_dir() {
 }
 
 #[test]
-fn partial_watch_warns_once_per_episode_and_unavailable_is_inline_only() {
+fn watch_warnings_show_once_per_episode() {
+    use crate::msg::WatchWarning;
     let skipped = WatchSetupOutcome::WorktreeSubdirsSkipped { dir_count: 9000 }.coverage();
     let failures = WatchSetupOutcome::Watching { failed_dirs: 7 }.coverage();
     let full = WatchSetupOutcome::Watching { failed_dirs: 0 }.coverage();
     let unavailable = WatchSetupOutcome::Unavailable.coverage();
-    assert_eq!(
-        skipped.partial_notice_since(RepoWatchCoverage::Unknown),
-        Some(RepoWatchDegradedReason::TooManyFolders { dir_count: 9000 })
-    );
-    assert_eq!(failures.partial_notice_since(skipped), None);
-    assert_eq!(full.partial_notice_since(failures), None);
-    assert_eq!(unavailable.partial_notice_since(full), None);
+    for linked in [false, true] {
+        assert_eq!(
+            skipped.warning_since(RepoWatchCoverage::Unknown, linked),
+            Some(WatchWarning::Partial(
+                RepoWatchDegradedReason::TooManyFolders { dir_count: 9000 }
+            ))
+        );
+        assert_eq!(failures.warning_since(skipped, linked), None);
+        assert_eq!(full.warning_since(failures, linked), None);
+        for previous in [full, unavailable] {
+            assert_eq!(
+                failures.warning_since(previous, linked),
+                Some(WatchWarning::Partial(
+                    RepoWatchDegradedReason::WatchLimitReached { unwatched_dirs: 7 }
+                ))
+            );
+        }
+    }
     assert_eq!(
         unavailable.disabled_reason(),
         Some(WatchDisabledReason::NativeUnavailable)
     );
-    for previous in [full, unavailable] {
-        assert_eq!(
-            failures.partial_notice_since(previous),
-            Some(RepoWatchDegradedReason::WatchLimitReached { unwatched_dirs: 7 })
-        );
-    }
+    assert_eq!(unavailable.warning_since(full, false), None);
+    assert_eq!(
+        unavailable.warning_since(full, true),
+        Some(WatchWarning::LinkedUnavailable)
+    );
+    assert_eq!(unavailable.warning_since(unavailable, true), None);
+}
+
+#[test]
+fn an_unavailable_linked_watcher_warns_once_per_failure() {
+    let id = RepoId(1);
+    let mut repo = crate::model::RepoState::new_opening(
+        id,
+        gitcomet_core::domain::RepoSpec {
+            workdir: PathBuf::from("checkout"),
+        },
+    );
+    repo.set_open(crate::model::Loadable::Ready(()));
+    let config = MonitorConfig {
+        lifetime: repo.lifetime(),
+        linked_worktree: Some(PathBuf::from("linked")),
+        ..Default::default()
+    };
+    let (store, _events) =
+        crate::store::AppStore::new_test(Arc::new(crate::store::tests::FailingBackend));
+    store.disable_repo_monitors_for_test();
+    store.replace_snapshot_for_test(Arc::new(crate::model::AppState {
+        repos: vec![repo],
+        ..crate::model::AppState::test_default()
+    }));
+    let unavailable = WatchSetupOutcome::Unavailable;
+    let watching = WatchSetupOutcome::Watching { failed_dirs: 0 };
+    let retry = |from, to| {
+        config.begin_rebuild(from);
+        config.publish_coverage(&store.msg_tx, id, to);
+    };
+    let warnings = || {
+        store.barrier_for_test().recv().unwrap();
+        store.snapshot().notifications.len()
+    };
+
+    config.publish_coverage(&store.msg_tx, id, unavailable);
+    retry(unavailable, unavailable);
+    retry(unavailable, unavailable);
+    assert_eq!(warnings(), 1);
+    retry(unavailable, watching);
+    retry(watching, unavailable);
+    assert_eq!(warnings(), 2);
 }
 
 #[test]

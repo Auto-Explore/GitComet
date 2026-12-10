@@ -3,7 +3,7 @@
 
 use super::util;
 use crate::model::{AppState, RepoId};
-use crate::msg::{Effect, RepoWatchDegradedReason, WatchReport};
+use crate::msg::{Effect, RepoWatchDegradedReason, WatchReport, WatchWarning};
 use crate::store::reducer::prepared::ReducerInputs;
 use std::sync::Arc;
 
@@ -51,38 +51,40 @@ pub(super) fn watch_reported(
     repo_id: RepoId,
     report: WatchReport,
 ) -> Vec<Effect> {
-    let reason = match report {
-        WatchReport::Degraded(reason) => reason,
+    let warning = match report {
+        WatchReport::Degraded(warning) => warning,
         WatchReport::Coverage(coverage) => {
             let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
                 return Vec::new();
             };
             let previous = std::mem::replace(&mut repo.watch_coverage, coverage);
-            let Some(reason) = coverage.partial_notice_since(previous) else {
+            let Some(warning) = coverage.warning_since(previous, false) else {
                 return Vec::new();
             };
-            reason
+            warning
         }
     };
-    watch_degraded(inputs, state, reason)
+    watch_degraded(inputs, state, warning)
 }
 
 fn watch_degraded(
     inputs: &ReducerInputs,
     state: &mut AppState,
-    reason: RepoWatchDegradedReason,
+    warning: WatchWarning,
 ) -> Vec<Effect> {
-    let message = match reason {
-        RepoWatchDegradedReason::DiscoveryIncomplete =>
+    let message = match warning {
+        WatchWarning::LinkedUnavailable =>
+            "Live file watching could not start for a linked worktree. Its changes refresh when the window regains focus. Watching will retry automatically.".into(),
+        WatchWarning::Partial(RepoWatchDegradedReason::DiscoveryIncomplete) =>
             "Some locations could not be checked for live file watching. Changes refresh when the window regains focus. Watching will retry automatically.".into(),
-        RepoWatchDegradedReason::IgnorePolicyFailed =>
+        WatchWarning::Partial(RepoWatchDegradedReason::IgnorePolicyFailed) =>
             "Live file watching is limited because repository ignore rules could not be read. Changes refresh when the window regains focus; watching will retry automatically.".into(),
-        RepoWatchDegradedReason::TooManyFolders { dir_count } => format!(
+        WatchWarning::Partial(RepoWatchDegradedReason::TooManyFolders { dir_count }) => format!(
             "This repository has at least {dir_count} folders outside its ignore rules. \
              Live watching of subfolders is limited. Add generated folders to .gitignore \
              to reduce coverage. Changes also refresh when the window regains focus."
         ),
-        RepoWatchDegradedReason::WatchLimitReached { unwatched_dirs } => {
+        WatchWarning::Partial(RepoWatchDegradedReason::WatchLimitReached { unwatched_dirs }) => {
             format!(
                 "Live file watching is partial: {unwatched_dirs} locations could not be watched \
              because a native watch could not be registered. Changes in them refresh when the window \
