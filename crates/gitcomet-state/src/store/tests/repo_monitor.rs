@@ -464,6 +464,39 @@ fn only_current_primary_monitor_reports_change_the_repository_indicator() {
 }
 
 #[test]
+fn repeated_watch_coverage_report_publishes_nothing() {
+    use crate::model::{RepoWatchCoverage as Coverage, WatchDisabledReason};
+    use std::sync::atomic::AtomicBool;
+    let id = RepoId(1);
+    let mut state = active_ready_repo_state(id, PathBuf::from("checkout"));
+    state.repos[0].watch_coverage = Coverage::Full;
+    let lifetime = state.repos[0].lifetime();
+    let (store, _events) = AppStore::new_test(Arc::new(FailingBackend));
+    store.disable_repo_monitors_for_test();
+    store.replace_snapshot_for_test(Arc::new(state));
+    let running = Arc::new(AtomicBool::new(true));
+    let report = |coverage| {
+        store.msg_tx.send_watch_coverage(
+            id,
+            lifetime,
+            &running,
+            false,
+            Coverage::Unknown,
+            coverage,
+        );
+        store
+            .barrier_for_test()
+            .recv_timeout(Duration::from_secs(3))
+            .unwrap()
+    };
+    let publication = report(Coverage::Full);
+    assert_eq!(report(Coverage::Full), publication);
+    let unavailable = Coverage::Disabled(WatchDisabledReason::NativeUnavailable);
+    assert!(report(unavailable) > publication);
+    assert_eq!(store.snapshot().repos[0].watch_coverage, unavailable);
+}
+
+#[test]
 fn repo_monitor_manager_reports_running_enabled_monitors() {
     let mut monitors = monitor_impl::RepoMonitorManager::new();
     let (release_tx, release_rx) = std::sync::mpsc::channel();

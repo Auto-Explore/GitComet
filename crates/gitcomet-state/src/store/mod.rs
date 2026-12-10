@@ -49,7 +49,7 @@ use reducer::{
 use repo_monitor::RepoMonitorManager;
 use repository_runtime::RepositoryRuntimes;
 use send_diagnostics::try_send_state_changed_or_log;
-use worker_channel::{StoreInstanceId, StoreWorkerCommand, StoreWorkerSender};
+use worker_channel::{StoreInstanceId, StoreWorkerCommand, StoreWorkerSender, WatchCoverageReport};
 
 pub use reducer_diagnostics::StoreReducerDiagnostics;
 
@@ -173,6 +173,25 @@ fn wanted_worktree_monitors(
         }
     }
     wanted
+}
+
+fn watch_coverage_msg(
+    state: &AppState,
+    repo_id: RepoId,
+    lifetime: u64,
+    report: WatchCoverageReport,
+) -> Option<Msg> {
+    let repo = state
+        .repos
+        .iter()
+        .find(|repo| repo.id == repo_id && repo.lifetime() == lifetime)?;
+    match report {
+        WatchCoverageReport::Repository(coverage) => (coverage != repo.watch_coverage)
+            .then_some(Msg::RepoWatchCoverageChanged { repo_id, coverage }),
+        WatchCoverageReport::LinkedWorktreeNotice(reason) => {
+            Some(Msg::RepoWatchDegraded { repo_id, reason })
+        }
+    }
 }
 
 fn make_mut_state_with_diagnostics(state: &mut Arc<AppState>) -> &mut AppState {
@@ -845,11 +864,15 @@ impl AppStore {
                         (Msg::SetRemoteSettings(settings), None)
                     }
                     StoreWorkerCommand::Traced(msg, stamp) => (*msg, Some(stamp)),
-                    StoreWorkerCommand::WatchCoverage { repo_id, lifetime, enabled, message } => {
-                        if !enabled.load(Ordering::Acquire) || !thread_state.read().unwrap_or_else(|e| e.into_inner()).repos.iter().any(|repo| repo.id == repo_id && repo.lifetime() == lifetime) {
+                    StoreWorkerCommand::WatchCoverage { repo_id, lifetime, enabled, report } => {
+                        if !enabled.load(Ordering::Acquire) {
                             continue;
                         }
-                        (*message, None)
+                        let state = thread_state.read().unwrap_or_else(|e| e.into_inner());
+                        let Some(msg) = watch_coverage_msg(&state, repo_id, lifetime, report) else {
+                            continue;
+                        };
+                        (msg, None)
                     }
                     StoreWorkerCommand::ActivationRefresh(refresh) => {
                         let state = thread_state.read().unwrap_or_else(|e| e.into_inner());
