@@ -51,7 +51,7 @@ pub struct RepositoryViewContext {
 }
 
 /// A view of a repository, selectable next to History from the tabs in the
-/// action bar. The view is built when first selected in a window and kept
+/// action bar. The host can build it offscreen to prepare a place and keeps it
 /// while the repository stays open there.
 #[derive(Clone)]
 #[non_exhaustive]

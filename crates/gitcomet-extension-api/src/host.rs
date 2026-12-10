@@ -198,6 +198,23 @@ pub trait WindowHostImpl {
     ) -> Result<(), HostError> {
         Err(HostError::Unsupported)
     }
+    fn update_place(
+        &self,
+        _repository: &RepositoryHandle,
+        _view: &ContributionId,
+        _place: crate::Place,
+        _cx: &mut App,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unsupported)
+    }
+    fn places_changed(
+        &self,
+        _repository: &RepositoryHandle,
+        _view: &ContributionId,
+        _cx: &mut App,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unsupported)
+    }
     fn open_settings_at(
         &self,
         target: crate::SettingsTarget,
@@ -616,11 +633,10 @@ impl WindowHost {
         self.0.notifier()
     }
 
-    /// Shows `target` for `repository`, at `place` when one is given and
-    /// the view has a [`PlaceHandler`](crate::PlaceHandler): a jump, one step
-    /// of Back and Forward while the repository is the one shown. The host
-    /// selects the view, asks it to show the place, and records it. A place
-    /// given for History, or for a view without a handler, is dropped.
+    /// Requests History or a registered view. Pass `None` to open the view.
+    /// Named places require a registered [`PlaceHandler`](crate::PlaceHandler).
+    /// Unsupported targets return [`HostError::Unsupported`]. A successful
+    /// request for a named place still awaits the owner's decision.
     pub fn navigate(
         &self,
         repository: &RepositoryHandle,
@@ -632,10 +648,10 @@ impl WindowHost {
         self.0.navigate(repository, target, place, cx)
     }
 
-    /// Tells the host the user is at `place` in repository view `view`. It
-    /// is a step of Back and Forward while `repository` is the one shown and
-    /// `view` fills its main area; otherwise the host only remembers it as
-    /// where the view is, for when the view is shown again.
+    /// Records a deliberate visit in a view with a place handler. A visible
+    /// visit can branch the timeline. The host remembers offscreen visits
+    /// for the next time it shows the view. A missing handler returns
+    /// [`HostError::Unsupported`].
     pub fn record_place(
         &self,
         repository: &RepositoryHandle,
@@ -645,6 +661,33 @@ impl WindowHost {
     ) -> Result<(), HostError> {
         self.check(repository, cx)?;
         self.0.record_place(repository, view, place, cx)
+    }
+
+    /// Refreshes a known place's label and data by key, or names an unnamed
+    /// initial root. A new key under preparation stays staged until acceptance.
+    /// The cursor and forward visits stay in place. A missing
+    /// handler returns [`HostError::Unsupported`].
+    pub fn update_place(
+        &self,
+        repository: &RepositoryHandle,
+        view: &ContributionId,
+        place: crate::Place,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.check(repository, cx)?;
+        self.0.update_place(repository, view, place, cx)
+    }
+
+    /// Reconsiders declined places for this repository and view after the
+    /// owner's availability changes. A missing handler returns [`HostError::Unsupported`].
+    pub fn places_changed(
+        &self,
+        repository: &RepositoryHandle,
+        view: &ContributionId,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.check(repository, cx)?;
+        self.0.places_changed(repository, view, cx)
     }
 
     pub fn open_settings_at(

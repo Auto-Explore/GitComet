@@ -2,17 +2,14 @@
 //! Back and Forward know them.
 //!
 //! The window keeps one timeline of places across its repository tabs and
-//! their views. A view takes part by telling the host where the user is
-//! ([`WindowHost::record_place`](crate::WindowHost::record_place)) and by
-//! showing a place again when the host asks ([`PlaceHandler`]). The host
-//! remembers the last place each view recorded for each repository, so it
-//! never asks a view where it is. A view without a handler is one place,
-//! named by its title.
+//! their views. A view reports visits with [`WindowHost::record_place`](crate::WindowHost::record_place)
+//! and refreshes the current place with [`WindowHost::update_place`](crate::WindowHost::update_place).
+//! Its [`PlaceHandler`] prepares a requested place before the host selects it.
+//! A view without a handler is one place, named by its title.
 
 use crate::contributions::RepositoryViewContext;
 use gitcomet_ui_kit::gpui::{App, SharedString, Window};
 use std::any::Any;
-use std::cell::Cell;
 use std::fmt;
 use std::rc::Rc;
 
@@ -66,42 +63,36 @@ impl PartialEq for Place {
 
 impl Eq for Place {}
 
-/// Held by a view while it shows the place the host asked for. Places the
-/// view records while it is alive are where the restore landed, so a view
-/// that loads first, or lands on the nearest place because the one asked for
-/// is gone, takes no step of its own and keeps what Forward leads to.
-/// Dropping it ends the restore.
-#[derive(Debug)]
-pub struct PlaceRestore {
-    pending: Rc<Cell<bool>>,
+/// Applies the prepared content after the host selects the destination.
+pub type ShowPlace = Box<dyn FnOnce(&mut Window, &mut App)>;
+
+/// The owner's response to a request for a named place.
+pub enum PlaceDecision {
+    Show(ShowPlace),
+    Decline,
 }
+
+/// The owner's single decision about a requested place. Dropping it cancels the request.
+#[must_use = "dropping the restore cancels the request"]
+pub struct PlaceRestore(Box<dyn FnOnce(PlaceDecision)>);
 
 impl PlaceRestore {
-    #[doc(hidden)]
-    pub fn begin() -> (Self, PlaceRestoreWatch) {
-        let pending = Rc::new(Cell::new(true));
-        let watch = PlaceRestoreWatch(Rc::clone(&pending));
-        (Self { pending }, watch)
+    pub fn new(decide: impl FnOnce(PlaceDecision) + 'static) -> Self {
+        Self(Box::new(decide))
     }
 
-    /// Ends the restore; the same as dropping it.
-    pub fn complete(self) {}
-}
+    pub fn show(self, show: impl FnOnce(&mut Window, &mut App) + 'static) {
+        (self.0)(PlaceDecision::Show(Box::new(show)));
+    }
 
-impl Drop for PlaceRestore {
-    fn drop(&mut self) {
-        self.pending.set(false);
+    pub fn decline(self) {
+        (self.0)(PlaceDecision::Decline);
     }
 }
 
-/// The host's end of a [`PlaceRestore`].
-#[doc(hidden)]
-#[derive(Debug)]
-pub struct PlaceRestoreWatch(Rc<Cell<bool>>);
-
-impl PlaceRestoreWatch {
-    pub fn pending(&self) -> bool {
-        self.0.get()
+impl fmt::Debug for PlaceRestore {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.debug_struct("PlaceRestore").finish_non_exhaustive()
     }
 }
 
@@ -113,12 +104,11 @@ pub type PlaceAvailable = Rc<dyn Fn(&RepositoryViewContext, &Place, &App) -> boo
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct PlaceHandler {
-    /// Shows the place. Called once the host has built and selected the
-    /// view.
+    /// Prepares the place before selection. The host can build the view offscreen.
+    /// Put changes to the displayed view in the closure passed to [`PlaceRestore::show`].
     pub restore: RestorePlace,
-    /// Whether the place can still be shown; Back and Forward pass one that
-    /// cannot. Every place is available unless
-    /// [`Self::with_availability`] says otherwise.
+    /// A cheap owner hint for the host's navigation controls. Defaults to true.
+    /// Preparation can still decline a place that passed this hint.
     pub available: PlaceAvailable,
 }
 
@@ -162,14 +152,28 @@ mod tests {
     }
 
     #[test]
-    fn test_place_restore_is_pending_until_dropped_or_completed() {
-        let (restore, watch) = PlaceRestore::begin();
-        assert!(watch.pending());
-        restore.complete();
-        assert!(!watch.pending());
+    fn only_the_receiver_can_apply_a_show_decision() {
+        let (send, receive) = std::sync::mpsc::channel();
+        let decide = send.clone();
+        PlaceRestore::new(move |decision| decide.send(decision).unwrap())
+            .show(|_, _| panic!("the host discarded this closure"));
+        assert!(matches!(receive.try_recv(), Ok(PlaceDecision::Show(_))));
+        PlaceRestore::new(move |decision| send.send(decision).unwrap()).decline();
+        assert!(matches!(receive.try_recv(), Ok(PlaceDecision::Decline)));
+    }
 
-        let (restore, watch) = PlaceRestore::begin();
+    #[test]
+    fn dropping_a_restore_disconnects_the_receiver_without_a_decision() {
+        let (send, receive) = std::sync::mpsc::channel();
+        let restore = PlaceRestore::new(move |decision| send.send(decision).unwrap());
+        assert!(matches!(
+            receive.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Empty)
+        ));
         drop(restore);
-        assert!(!watch.pending());
+        assert!(matches!(
+            receive.try_recv(),
+            Err(std::sync::mpsc::TryRecvError::Disconnected)
+        ));
     }
 }

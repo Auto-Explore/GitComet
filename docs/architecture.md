@@ -12,13 +12,39 @@ The extension [`Registry`](../crates/gitcomet-extension-api/src/registry.rs) val
 
 A [canvas overlay](../crates/gitcomet-ui-gpui/src/view/canvas_overlays.rs) replaces one repository's main slot with an extension's view, at most one per repository, while the action bar, sidebar, details, bottom panel and status bar stay. History or the selected repository view stays built behind it and is drawn again unchanged when the overlay hides; showing and hiding never emit `ViewChanged` or `MainViewChanged`. Anything that asks for the main canvas hides it: a view tab, including the one behind, navigation, Back, choosing a commit or file (the one shown included), or a document taking the slot. Background changes such as reloads never do.
 
-Back and Forward follow one [timeline of places](../crates/gitcomet-ui-gpui/src/view/nav_timeline.rs) per window: every switch of a repository tab or a view tab, every step of a repository's History, and every place an extension's repository view records. A canvas overlay and a standalone document are not places.
+Back and Forward follow repository tabs, view tabs, History steps and deliberate visits inside extension views on one timeline per window. Closing a repository removes its visits. Canvas overlays and standalone documents sit outside the timeline. [Window timeline](../crates/gitcomet-ui-gpui/src/view/nav_timeline.rs)
 
-A view takes part through [places](../crates/gitcomet-extension-api/src/navigation.rs). A place is a key, a label and the view's own data, recorded with `WindowHost::record_place`; the view's `PlaceHandler` shows it again when Back or Forward leads to it, and says whether it still can. The host remembers the last place each view recorded for each repository and never asks a view where it is. A view without a handler is one place, and `WindowHost::navigate` with a place is one step.
+### Migrating a repository view from `ViewNavigation`
 
-Entries that no longer open are passed: a closed tab's, an unregistered view's, or a place its view reports unavailable. A closed tab's entries are dropped.
+The window timeline and each repository’s built-in History keep at most 64 entries. A History visit names the root or an exact snapshot entry ID within that open repository’s lifetime. A new visit after Back truncates the Forward branch. Each menu row keeps its visit ID through renames and position changes. If that visit disappears before activation, the current selection stays in place. [History snapshots](../crates/gitcomet-state/src/model/navigation.rs)
 
-The extension API's `test-support` feature provides [`FakeWindowHost`](../crates/gitcomet-extension-api/src/fake_host.rs). Register canvas overlay descriptors with `register_canvas_overlay` before exercising them. The fake rejects unknown overlay IDs and delivers visibility callbacks after the request, including `Dropped` when an overlay is forgotten or its repository closes. `close_repository` takes the GPUI app context to deliver those callbacks.
+Replace `RepositoryViewDescriptor::with_navigation(ViewNavigation::new(can_back, can_forward, back, forward))` with `with_places(PlaceHandler::new(restore))`. The window now owns the cursor, step direction and menu of visits. Give each destination a stable `Place::new(key, label)` and attach any data the owner needs with `with_data`. The host remembers the last place for each repository handle and view ID. [Extension navigation API](../crates/gitcomet-extension-api/src/navigation.rs)
+
+- Call `window.update_place(&repo, &view, place, cx)` to name the initial root, or to refresh a known key's label and payload. The cursor and Forward entries stay in place. For a new key under preparation, the update travels with the request and becomes current only on acceptance. Use an explicit visit to change keys.
+- Call `window.record_place(&repo, &view, place, cx)` when the user deliberately visits a place inside the view. A visible visit to a different key takes a step and can branch the timeline. An offscreen report updates where that view is for its repository.
+- Call `window.navigate(&repo, ViewTarget::Extension(view), Some(place), cx)` to request a jump. `Ok(())` admits the request for preparation. The host commits the visit only after acceptance. History and registered views without a handler accept plain navigation with `None`. A named jump to either, or a jump to an unregistered view, returns `HostError::Unsupported`. Recording, updating and signaling availability also require a registered place handler.
+
+The host can build the destination view offscreen. Its restore callback receives `(context, &place, restore, window, cx)` while the origin is still visible. Prepare any cached or loaded content there. Put changes to the displayed page in `restore.show(move |window, cx| ...)`. The host selects the accepted destination and invokes that closure once if the request is still current. A newer navigation or a closed repository can discard the closure.
+
+For a delayed decision, retain the handle until the lookup resolves. For example, an owner whose cache returns an owned future and a prepared review can register this handler.
+
+```rust
+PlaceHandler::new(move |context, place, restore, _, cx| {
+    let lookup = cache.load(context.repository, place.key.clone());
+    cx.spawn(async move |_| {
+        match lookup.await {
+            Some(review) => restore.show(move |window, cx| review.display(window, cx)),
+            None => restore.decline(),
+        }
+    }).detach();
+})
+```
+
+`restore.decline()` rejects the destination. A directional step can continue to the next eligible visit. A rejected direct jump or menu choice leaves the origin in place. The host never selects a rejected destination or reselects the origin to undo a rejection. Dropping an undecided handle drops the sender and cancels that attempt. Keep `PlaceHandler::with_availability` cheap enough for menu and button queries. Its default is true. When the owner's data changes, `window.places_changed(&repo, &view, cx)` makes declined visits eligible for reconsideration.
+
+The example product's Review view keeps the latest marked revision per repository handle and saves a snapshot with each visit. It can show either while offline. It declines a cache miss and signals when marking a revision reviewed makes it available. Pro will migrate separately. [Example place handler](../crates/gitcomet-extension-example/src/review/places.rs)
+
+The extension API's `test-support` feature provides `FakeWindowHost`. Register the descriptor with `register_repository_view` and use a GPUI test window's ID to exercise preparation. After running pending GPUI tasks, `requests()` reports actual selections, declines and cancellations. Register canvas overlays with `register_canvas_overlay` to receive visibility callbacks, including `Dropped` when an overlay is forgotten or its repository closes. [Fake host](../crates/gitcomet-extension-api/src/fake_host.rs)
 
 Extension commands declare working-file access with `CommandDescriptor::requiring_working_tree()`. The default requirement permits repository-only and generic commands in bare mode. The host applies declared requirements in palettes, menus and deferred key-command dispatch, then rechecks the selected repository before invoking the handler. Backend guards also protect extensions that obtain an `Arc<dyn GitRepository>` directly. Extensions can place the mode indicator with `BuiltinBarItem::RepositoryMode`; its default location is `ActionBarStart`, beside `Worktree`, and it remains visible in extension repository views.
 
