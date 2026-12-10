@@ -579,6 +579,12 @@ fn word_diff_ranges_with_bufs(
     )
 }
 
+fn exceeds_word_diff_cap(old_len: usize, new_len: usize) -> bool {
+    old_len > WORD_DIFF_MAX_BYTES_PER_SIDE
+        || new_len > WORD_DIFF_MAX_BYTES_PER_SIDE
+        || old_len.saturating_add(new_len) > WORD_DIFF_MAX_TOTAL_BYTES
+}
+
 pub fn capped_word_diff_ranges(old: &str, new: &str) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
     let (old_ranges, new_ranges) = compact_capped_word_diff_ranges(old, new);
     (old_ranges.into_vec(), new_ranges.into_vec())
@@ -588,10 +594,7 @@ pub fn capped_word_diff_ranges_for_file_diff_texts(
     old: &crate::file_diff::FileDiffLineText,
     new: &crate::file_diff::FileDiffLineText,
 ) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
-    if old.len() > WORD_DIFF_MAX_BYTES_PER_SIDE
-        || new.len() > WORD_DIFF_MAX_BYTES_PER_SIDE
-        || old.len().saturating_add(new.len()) > WORD_DIFF_MAX_TOTAL_BYTES
-    {
+    if exceeds_word_diff_cap(old.len(), new.len()) {
         return (Vec::new(), Vec::new());
     }
 
@@ -604,6 +607,11 @@ pub fn capped_word_diff_ranges_ignoring_case(
     old: &str,
     new: &str,
 ) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+    // Folding copies the line, so an oversized one is refused first.
+    if exceeds_word_diff_cap(old.len(), new.len()) {
+        return (Vec::new(), Vec::new());
+    }
+
     capped_word_diff_ranges(&fold_case(old), &fold_case(new))
 }
 
@@ -612,10 +620,7 @@ pub fn capped_word_diff_ranges_for_file_diff_texts_ignoring_case(
     old: &crate::file_diff::FileDiffLineText,
     new: &crate::file_diff::FileDiffLineText,
 ) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
-    if old.len() > WORD_DIFF_MAX_BYTES_PER_SIDE
-        || new.len() > WORD_DIFF_MAX_BYTES_PER_SIDE
-        || old.len().saturating_add(new.len()) > WORD_DIFF_MAX_TOTAL_BYTES
-    {
+    if exceeds_word_diff_cap(old.len(), new.len()) {
         return (Vec::new(), Vec::new());
     }
 
@@ -670,10 +675,7 @@ fn fold_case(text: &str) -> std::borrow::Cow<'_, str> {
 }
 
 pub fn compact_capped_word_diff_ranges(old: &str, new: &str) -> CompactWordDiffRangePair {
-    if old.len() > WORD_DIFF_MAX_BYTES_PER_SIDE
-        || new.len() > WORD_DIFF_MAX_BYTES_PER_SIDE
-        || old.len().saturating_add(new.len()) > WORD_DIFF_MAX_TOTAL_BYTES
-    {
+    if exceeds_word_diff_cap(old.len(), new.len()) {
         return (WordDiffRanges::Empty, WordDiffRanges::Empty);
     }
 
