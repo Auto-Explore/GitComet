@@ -1520,6 +1520,11 @@ impl DetailsPaneView {
             .request(RootRequest::Toast(kind, message.into()), None, cx);
     }
 
+    pub(in crate::view) fn refresh_active_repo(&self, cx: &mut gpui::Context<Self>) {
+        self.root_view
+            .request(RootRequest::RefreshActiveRepo, None, cx);
+    }
+
     pub(in super::super) fn open_popover_for_bounds(
         &mut self,
         kind: impl Into<PopoverRequest>,

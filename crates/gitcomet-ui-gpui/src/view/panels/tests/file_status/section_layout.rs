@@ -78,25 +78,26 @@ fn disabled_watcher_controls_follow_coverage_in_both_change_layouts(cx: &mut gpu
     }
 }
 
-#[gpui::test]
-fn disabled_watcher_refresh_button_finds_new_files_and_toasts_once(cx: &mut gpui::TestAppContext) {
+/// An empty checkout on a WSL share, its opening refresh settled long ago.
+fn settled_wsl_share_checkout<'a>(
+    cx: &'a mut gpui::TestAppContext,
+    workdir: &Path,
+    id: RepoId,
+    prepare: impl FnOnce(&mut gitcomet_state::model::RepoState),
+) -> (
+    AppStore,
+    gpui::Entity<GitCometView>,
+    &'a mut gpui::VisualTestContext,
+) {
     use gitcomet_core::services::GitBackend;
     use gitcomet_state::model::{RepoWatchCoverage, WatchDisabledReason};
-    let dir = tempfile::tempdir().unwrap();
-    crate::test_support::git(dir.path(), &["init", "-q"]);
-    let backend = gitcomet_git_gix::GixBackend.open(dir.path()).unwrap();
-    let id = RepoId(31);
-    let mut repo = opening_repo_state(id, dir.path());
+    crate::test_support::git(workdir, &["init", "-q"]);
+    let mut repo = opening_repo_state(id, workdir);
     repo.open = Loadable::Ready(());
     repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
     repo.worktree_status = Loadable::Ready(Arc::new(Vec::new()));
     repo.watch_coverage = RepoWatchCoverage::Disabled(WatchDisabledReason::WslShare);
-    let prior = gitcomet_state::model::ViewHistoryEntry {
-        source: gitcomet_core::domain::FileSource::WorkingDirectory,
-        path: "previous.txt".into(),
-        old_path: None,
-    };
-    repo.navigation.view_history.record(prior.clone());
+    prepare(&mut repo);
     let (store, events) = AppStore::new_test(Arc::new(gitcomet_git_gix::GixBackend));
     store.disable_repo_monitors_for_test();
     let (view, cx) =
@@ -106,32 +107,48 @@ fn disabled_watcher_refresh_button_finds_new_files_and_toasts_once(cx: &mut gpui
             push_test_state(this, app_state_with_repo(repo, id), cx)
         })
     });
-    store.insert_repo_for_test(id, backend);
-    let toast_count = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_, app| {
-            view.read(app)
-                .toast_host
-                .read(app)
-                .toasts_for_tests(app)
-                .iter()
-                .filter(|(_, text)| text == "Refreshing repository…")
-                .count()
-        })
-    };
+    store.insert_repo_for_test(id, gitcomet_git_gix::GixBackend.open(workdir).unwrap());
     store.dispatch(Msg::RepoActivated { repo_id: id });
     super::super::shortcuts::wait_until(cx, "automatic refresh to settle", |_| {
         let snapshot = store.snapshot();
         snapshot.repos[0].worktree_change_rev > 0
             && !snapshot.repos[0].loads_in_flight.any_in_flight()
     });
-    assert_eq!(toast_count(cx), 0);
+    cx.update(|_, app| view.update(app, |this, _| this.last_repo_activation_dispatch_at.clear()));
+    (store, view, cx)
+}
+
+fn refresh_toasts(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) -> usize {
+    cx.update(|_, app| {
+        view.read(app)
+            .toast_host
+            .read(app)
+            .toasts_for_tests(app)
+            .iter()
+            .filter(|(_, text)| text == "Refreshing repository…")
+            .count()
+    })
+}
+
+#[gpui::test]
+fn disabled_watcher_refresh_button_finds_new_files_and_toasts_once(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let prior = gitcomet_state::model::ViewHistoryEntry {
+        source: gitcomet_core::domain::FileSource::WorkingDirectory,
+        path: "previous.txt".into(),
+        old_path: None,
+    };
+    let (store, view, cx) = settled_wsl_share_checkout(cx, dir.path(), RepoId(31), |repo| {
+        repo.navigation.view_history.record(prior.clone())
+    });
+    assert_eq!(refresh_toasts(cx, &view), 0);
     std::fs::write(dir.path().join("from-wsl.txt"), "new").unwrap();
     let button = cx
         .debug_bounds("refresh_repository_changes")
         .expect("refresh button")
         .center();
     cx.simulate_click(button, Default::default());
-    assert_eq!(toast_count(cx), 1);
+    assert_eq!(refresh_toasts(cx, &view), 1);
     super::super::shortcuts::wait_until(cx, "manual refresh to discover the new file", |_| {
         store.snapshot().repos[0]
             .worktree_status_entries()
@@ -145,7 +162,32 @@ fn disabled_watcher_refresh_button_finds_new_files_and_toasts_once(cx: &mut gpui
         store.snapshot().repos[0].navigation.view_history.entries,
         [prior]
     );
-    assert_eq!(toast_count(cx), 1);
+    assert_eq!(refresh_toasts(cx, &view), 1);
+}
+
+#[gpui::test]
+fn refresh_click_that_focuses_the_window_refreshes_once(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, view, cx) = settled_wsl_share_checkout(cx, dir.path(), RepoId(32), |_| {});
+    let refreshes = store.snapshot().repos[0].worktree_change_rev;
+    let button = cx
+        .debug_bounds("refresh_repository_changes")
+        .expect("refresh button")
+        .center();
+
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate());
+    cx.simulate_click(button, Default::default());
+
+    store
+        .barrier_for_test()
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .unwrap();
+    assert_eq!(store.snapshot().repos[0].worktree_change_rev, refreshes + 1);
+    assert_eq!(refresh_toasts(cx, &view), 1);
+    super::super::shortcuts::wait_until(cx, "the refresh to settle", |_| {
+        !store.snapshot().repos[0].loads_in_flight.any_in_flight()
+    });
 }
 
 #[gpui::test]

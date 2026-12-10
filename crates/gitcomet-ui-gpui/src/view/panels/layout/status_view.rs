@@ -639,18 +639,7 @@ impl DetailsPaneView {
             )
             .child(
                 icon("refresh_repository_changes", "icons/refresh.svg")
-                    .on_click(theme, cx, |this, _, _, cx| {
-                        if let Some(repo) = this.active_repo()
-                            && repo.disabled_worktree_watch_reason().is_some()
-                        {
-                            this.store.dispatch(Msg::RepoActivated { repo_id: repo.id });
-                            this.push_toast(
-                                components::ToastKind::Success,
-                                "Refreshing repository…",
-                                cx,
-                            );
-                        }
-                    })
+                    .on_click(theme, cx, |this, _, _, cx| this.refresh_active_repo(cx))
                     .role(gpui::Role::Button)
                     .aria_label("Refresh repository")
                     .gitcomet_tooltip(theme, "Refresh repository".into()),

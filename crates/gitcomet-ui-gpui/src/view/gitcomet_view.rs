@@ -1004,9 +1004,12 @@ impl GitCometView {
             if !git_available {
                 return;
             }
-            if let Some(msg) =
-                repo_activation_msg(&this.state, &mut this.last_repo_activation_dispatch_at, now)
-            {
+            if let Some(msg) = repo_activation_msg(
+                &this.state,
+                &mut this.last_repo_activation_dispatch_at,
+                now,
+                REPO_ACTIVATION_THROTTLE,
+            ) {
                 // The full refresh already requests the other worktrees' scan.
                 // Requesting it here too schedules a redundant trailing scan.
                 this.store.dispatch(msg);

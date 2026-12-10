@@ -1089,8 +1089,13 @@ fn window_activation_dispatches_repo_activated_message() {
     let mut last_activation_dispatch = FxHashMap::default();
     let now = Instant::now();
 
-    let msg = repo_activation_msg(&state, &mut last_activation_dispatch, now)
-        .expect("ready active repo should produce activation message");
+    let msg = repo_activation_msg(
+        &state,
+        &mut last_activation_dispatch,
+        now,
+        REPO_ACTIVATION_THROTTLE,
+    )
+    .expect("ready active repo should produce activation message");
 
     assert!(matches!(msg, Msg::RepoActivated { repo_id: got } if got == repo_id));
     assert!(!matches!(msg, Msg::RepoExternallyChanged { .. }));
@@ -1103,12 +1108,21 @@ fn window_activation_dispatch_is_throttled_per_repo() {
     let mut last_activation_dispatch = FxHashMap::default();
     let now = Instant::now();
 
-    assert!(repo_activation_msg(&state, &mut last_activation_dispatch, now).is_some());
+    assert!(
+        repo_activation_msg(
+            &state,
+            &mut last_activation_dispatch,
+            now,
+            REPO_ACTIVATION_THROTTLE
+        )
+        .is_some()
+    );
     assert!(
         repo_activation_msg(
             &state,
             &mut last_activation_dispatch,
             now + Duration::from_secs(1),
+            REPO_ACTIVATION_THROTTLE,
         )
         .is_none()
     );
@@ -1117,6 +1131,7 @@ fn window_activation_dispatch_is_throttled_per_repo() {
             &state,
             &mut last_activation_dispatch,
             now + REPO_ACTIVATION_THROTTLE,
+            REPO_ACTIVATION_THROTTLE,
         ),
         Some(Msg::RepoActivated { repo_id: got }) if got == repo_id
     ));
@@ -1129,11 +1144,19 @@ fn opening_repository_satisfies_initial_window_activation_refresh() {
     let mut recent = FxHashMap::default();
     let now = Instant::now();
     note_activation(&AppState::test_default(), &state, &mut recent, now);
-    assert!(repo_activation_msg(&state, &mut recent, now).is_none());
+    assert!(repo_activation_msg(&state, &mut recent, now, REPO_ACTIVATION_THROTTLE).is_none());
 
     // Unrelated snapshots must not postpone a genuine later focus refresh.
     note_activation(&state, &state, &mut recent, now + REPO_ACTIVATION_THROTTLE);
-    assert!(repo_activation_msg(&state, &mut recent, now + REPO_ACTIVATION_THROTTLE).is_some());
+    assert!(
+        repo_activation_msg(
+            &state,
+            &mut recent,
+            now + REPO_ACTIVATION_THROTTLE,
+            REPO_ACTIVATION_THROTTLE
+        )
+        .is_some()
+    );
     note_activation(&state, &AppState::test_default(), &mut recent, now);
     assert!(
         recent.is_empty(),
@@ -1163,7 +1186,7 @@ fn opening_repository_does_not_throttle_focus_until_its_load_starts() {
     assert!(recent.is_empty());
     let ready = view_state_with_active_ready_repo(repo_id);
     note_activation(&state, &ready, &mut recent, now);
-    assert!(repo_activation_msg(&ready, &mut recent, now).is_none());
+    assert!(repo_activation_msg(&ready, &mut recent, now, REPO_ACTIVATION_THROTTLE).is_none());
 }
 
 #[test]
@@ -1234,7 +1257,7 @@ fn unsuppressed_activation_still_dispatches_repo_activated() {
     let mut suppressed_at = None;
     assert!(!consume_window_grab_activation(&mut suppressed_at, now));
     assert!(matches!(
-        repo_activation_msg(&state, &mut last_activation_dispatch, now),
+        repo_activation_msg(&state, &mut last_activation_dispatch, now, REPO_ACTIVATION_THROTTLE),
         Some(Msg::RepoActivated { repo_id: got }) if got == repo_id
     ));
 }
