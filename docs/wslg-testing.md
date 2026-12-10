@@ -25,7 +25,12 @@ Source of truth:
 
 Notes:
 - This covers the Linux `gitcomet` binary launched from a WSL 2 distro.
-- This does not cover the native Windows build.
+- When the Windows build opens a repository through `\\wsl.localhost\<distro>` or
+  `\\wsl$\<distro>`, edits made inside WSL do not reliably produce Windows file
+  change notifications. GitComet shows a crossed-out eye in the Unstaged header
+  (Untracked in the split view). Hover over it for details. Refocus the window
+  or click the adjacent Refresh button to pick up edits. Clicking Refresh also
+  shows a “Refreshing repository…” toast.
 - Prefer repositories inside the distro filesystem such as `~/src/repo`.
 - Repositories under `/mnt/c/...` are best-effort only.
 

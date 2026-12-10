@@ -2,6 +2,7 @@
 //! actions and resize handles, and the commit box.
 
 use super::*;
+use gitcomet_state::model::WatchDisabledReason;
 
 /// One status section's numbers, as its header and body read them.
 #[derive(Clone, Copy)]
@@ -18,6 +19,7 @@ struct StatusViewInputs {
     ui_scale: ui_scale::UiScale,
     ui_scale_percent: u32,
     repo_id: Option<RepoId>,
+    watch_disabled: Option<WatchDisabledReason>,
     repo_key: u64,
     local_actions_in_flight: bool,
     split_change_tracking: bool,
@@ -216,12 +218,22 @@ impl DetailsPaneView {
             .current_status_sections_bounds()
             .map(|bounds| bounds.size.width)
             .unwrap_or(Pixels::MAX);
+        let watch_disabled = self
+            .active_repo()
+            .and_then(RepoState::disabled_worktree_watch_reason);
         let labels_for =
-            |title_chars: usize, title_is_dropdown: bool, action_label_chars: &[usize]| {
+            |title_chars: usize, section: StatusSection, action_label_chars: &[usize]| {
+                let width = if watch_disabled.is_some() && shows_watch_controls(section) {
+                    let button = components::control_height(ui_scale)
+                        .max(ui_scale.px(16.0) + components::icon_pad_x(ui_scale) * 2.0);
+                    (header_width - button * 2.0 - ui_scale.px(12.0)).max(px(1.0))
+                } else {
+                    header_width
+                };
                 status_action_labels_for_width(
-                    header_width,
+                    width,
                     title_chars,
-                    title_is_dropdown,
+                    section != StatusSection::Staged,
                     action_label_chars,
                     local_actions_in_flight,
                     ui_scale_percent,
@@ -233,7 +245,7 @@ impl DetailsPaneView {
         let unstaged_labels = if selected_combined_unstaged > 0 {
             labels_for(
                 "Unstaged".len(),
-                true,
+                StatusSection::CombinedUnstaged,
                 &[
                     count_chars("Stage", selected_combined_unstaged),
                     count_chars("Discard", selected_combined_unstaged),
@@ -241,12 +253,16 @@ impl DetailsPaneView {
                 ],
             )
         } else {
-            labels_for("Unstaged".len(), true, &["Stage all changes".len()])
+            labels_for(
+                "Unstaged".len(),
+                StatusSection::CombinedUnstaged,
+                &["Stage all changes".len()],
+            )
         };
         let untracked_labels = if selected_untracked > 0 {
             labels_for(
                 "Untracked".len(),
-                true,
+                StatusSection::Untracked,
                 &[
                     count_chars("Stage", selected_untracked),
                     count_chars("Discard", selected_untracked),
@@ -254,12 +270,16 @@ impl DetailsPaneView {
                 ],
             )
         } else {
-            labels_for("Untracked".len(), true, &["Stage all".len()])
+            labels_for(
+                "Untracked".len(),
+                StatusSection::Untracked,
+                &["Stage all".len()],
+            )
         };
         let split_unstaged_labels = if selected_split_unstaged > 0 {
             labels_for(
                 "Unstaged".len(),
-                true,
+                StatusSection::Unstaged,
                 &[
                     count_chars("Stage", selected_split_unstaged),
                     count_chars("Discard", selected_split_unstaged),
@@ -267,19 +287,27 @@ impl DetailsPaneView {
                 ],
             )
         } else {
-            labels_for("Unstaged".len(), true, &["Stage all".len()])
+            labels_for(
+                "Unstaged".len(),
+                StatusSection::Unstaged,
+                &["Stage all".len()],
+            )
         };
         let staged_labels = if selected_staged > 0 {
             labels_for(
                 "Staged".len(),
-                false,
+                StatusSection::Staged,
                 &[
                     count_chars("Unstage", selected_staged),
                     "Unstage all changes".len(),
                 ],
             )
         } else {
-            labels_for("Staged".len(), false, &["Unstage all changes".len()])
+            labels_for(
+                "Staged".len(),
+                StatusSection::Staged,
+                &["Unstage all changes".len()],
+            )
         };
 
         StatusViewInputs {
@@ -287,6 +315,7 @@ impl DetailsPaneView {
             ui_scale,
             ui_scale_percent,
             repo_id,
+            watch_disabled,
             repo_key,
             local_actions_in_flight,
             split_change_tracking,
@@ -448,7 +477,10 @@ impl DetailsPaneView {
                 cx,
             )
         });
-        let mut actions = div().flex().items_center().gap_2();
+        let mut actions = div().flex().items_center().gap_2().when(
+            v.watch_disabled.is_some() && shows_watch_controls(names.section),
+            |row| row.max_w_full().flex_wrap().justify_end().ml_auto(),
+        );
         if let Some(controls) = controls {
             actions = actions.child(controls);
         }
@@ -550,6 +582,9 @@ impl DetailsPaneView {
                 v,
                 names.header_id,
                 title,
+                v.watch_disabled
+                    .filter(|_| shows_watch_controls(names.section))
+                    .map(|reason| Self::watch_controls(v, reason, cx)),
                 v.state(names.section).count > 0,
                 actions,
             ))
@@ -561,6 +596,64 @@ impl DetailsPaneView {
                     .min_h(px(0.0))
                     .overflow_hidden()
                     .child(body),
+            )
+    }
+
+    fn watch_controls(
+        v: &StatusViewInputs,
+        reason: WatchDisabledReason,
+        cx: &mut gpui::Context<Self>,
+    ) -> Div {
+        let explanation = match reason {
+            WatchDisabledReason::WslShare => {
+                "Windows can’t receive file change notifications from this WSL share. Refocus GitComet or select Refresh to check for changes."
+            }
+            WatchDisabledReason::NativeUnavailable => {
+                "GitComet couldn’t watch this working tree and will retry automatically. You can refresh now."
+            }
+        };
+        let theme = v.theme;
+        let icon = |id, path| {
+            components::Button::new(id, "")
+                .style(components::ButtonStyle::Transparent)
+                .start_slot(svg_icon(
+                    path,
+                    theme.colors.foreground.secondary,
+                    v.ui_scale.px(14.0),
+                ))
+        };
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(
+                icon("watcher_off_indicator", "icons/eye_off.svg")
+                    .on_click(theme, cx, move |this, _, _, cx| {
+                        this.push_toast(components::ToastKind::Warning, explanation, cx);
+                    })
+                    .role(gpui::Role::Button)
+                    .aria_label("File watcher disabled")
+                    .aria_description(explanation)
+                    .gitcomet_tooltip(theme, explanation.into()),
+            )
+            .child(
+                icon("refresh_repository_changes", "icons/refresh.svg")
+                    .on_click(theme, cx, |this, _, _, cx| {
+                        if let Some(repo) = this.active_repo()
+                            && repo.disabled_worktree_watch_reason().is_some()
+                        {
+                            this.store.dispatch(Msg::RepoActivated { repo_id: repo.id });
+                            this.push_toast(
+                                components::ToastKind::Success,
+                                "Refreshing repository…",
+                                cx,
+                            );
+                        }
+                    })
+                    .role(gpui::Role::Button)
+                    .aria_label("Refresh repository")
+                    .gitcomet_tooltip(theme, "Refresh repository".into()),
             )
     }
 
@@ -1139,21 +1232,41 @@ fn status_section_header(
     v: &StatusViewInputs,
     id: &'static str,
     title: AnyElement,
+    watch_controls: Option<Div>,
     show_action: bool,
     action: AnyElement,
 ) -> AnyElement {
-    div()
+    let height = components::content_header_height(
+        ui_scale::UiScale::from_percent(v.ui_scale_percent).with_appearance(v.theme.metrics),
+    );
+    let header = div()
         .id(id)
         .debug_selector(move || id.to_string())
         .flex()
         .items_center()
         .justify_between()
-        .gap_2()
-        .h(components::content_header_height(
-            ui_scale::UiScale::from_percent(v.ui_scale_percent).with_appearance(v.theme.metrics),
-        ))
+        .gap_x_2()
         .px_2()
-        .overflow_hidden()
+        .overflow_hidden();
+    if let Some(controls) = watch_controls {
+        return header
+            .flex_none()
+            .flex_wrap()
+            .min_h(height)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_h(height)
+                    .child(title)
+                    .child(controls),
+            )
+            .when(show_action, |d| d.child(action))
+            .into_any_element();
+    }
+    header
+        .h(height)
         // The labels shrink before this matters, but a UI zoom or a font
         // wider than the budget assumes can still overrun the header —
         // and then the title, not the actions, is what gives way.
@@ -1167,6 +1280,13 @@ fn status_section_header(
         )
         .when(show_action, |d| d.child(div().flex_none().child(action)))
         .into_any_element()
+}
+
+fn shows_watch_controls(section: StatusSection) -> bool {
+    matches!(
+        section,
+        StatusSection::CombinedUnstaged | StatusSection::Untracked
+    )
 }
 
 /// A plain bold section title (the staged section's).

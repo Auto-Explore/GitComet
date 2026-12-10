@@ -322,6 +322,7 @@ impl DetailsPaneView {
         state.active_repo.hash(&mut hasher);
         if let Some(repo) = repo {
             repo.worktree_status_cache_rev().hash(&mut hasher);
+            repo.disabled_worktree_watch_reason().hash(&mut hasher);
             repo.repository_mode.hash(&mut hasher);
             repo.staged_status_cache_rev().hash(&mut hasher);
             // Counts arrive after the list is drawn; without these the pane
@@ -1507,6 +1508,16 @@ impl DetailsPaneView {
                     root_view.request(RootRequest::OpenPopoverAt(kind, anchor), Some(window), cx);
             });
         });
+    }
+
+    pub(in crate::view) fn push_toast(
+        &self,
+        kind: components::ToastKind,
+        message: &str,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.root_view
+            .request(RootRequest::Toast(kind, message.into()), None, cx);
     }
 
     pub(in super::super) fn open_popover_for_bounds(
