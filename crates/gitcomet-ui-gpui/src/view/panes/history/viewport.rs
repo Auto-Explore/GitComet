@@ -16,25 +16,58 @@ pub(super) struct PresentedHistory {
     height: Pixels,
 }
 
+/// An append preserves the drawn edge, even if its projection is still building.
+pub(super) fn extends_history_page(shown: &LogPage, live: &LogPage) -> bool {
+    let len = shown.commits.len();
+    (live.commits.len() > len
+        || (live.commits.len() == len && live.next_cursor != shown.next_cursor))
+        && shown
+            .commits
+            .last()
+            .is_none_or(|edge| live.commits[len - 1].id == edge.id)
+}
+
 impl HistoryView {
     pub(super) fn next_history_page(&self) -> Option<(RepoId, &Arc<LogPage>)> {
-        let repo = self.active_repo()?;
+        let (repo, page) = self.current_paged_log()?;
         let history = &repo.history_state;
-        let Loadable::Ready(page) = &history.log else {
-            return None;
-        };
-        if history.log_loading_more
+        if page.next_cursor.is_none()
+            || history.log_loading_more
             || repo.loads_in_flight.log_in_flight()
             || history.indexed.loading
-            || history.indexed.index.is_some()
-            || page.next_cursor.is_none()
+            || history
+                .indexed
+                .index
+                .as_ref()
+                .is_some_and(|index| history.log_snapshot.as_ref() == Some(&index.snapshot))
         {
             return None;
         }
-        self.history_cache
-            .as_ref()
-            .filter(|cache| cache.base.request.repo_id == repo.id && Arc::ptr_eq(&cache.page, page))
-            .map(|_| (repo.id, page))
+        Some((repo.id, page))
+    }
+
+    pub(super) fn paged_log_for_commit_steps(&self) -> Option<(&RepoState, &Arc<LogPage>)> {
+        let (repo, shown, live) = self.paged_log_sources()?;
+        (Arc::ptr_eq(shown, live) || extends_history_page(shown, live)).then_some((repo, shown))
+    }
+
+    pub(super) fn current_paged_log(&self) -> Option<(&RepoState, &Arc<LogPage>)> {
+        let (repo, shown, live) = self.paged_log_sources()?;
+        Arc::ptr_eq(shown, live).then_some((repo, live))
+    }
+
+    fn paged_log_sources(&self) -> Option<(&RepoState, &Arc<LogPage>, &Arc<LogPage>)> {
+        let repo = self.active_repo()?;
+        let Loadable::Ready(page) = &repo.history_state.log else {
+            return None;
+        };
+        let cache = self.history_cache.as_ref()?;
+        let request = &cache.base.request;
+        (request.repo_id == repo.id
+            && request.history_scope == repo.history_state.history_scope
+            && request.history_author_filter == repo.history_state.history_author_filter
+            && request.history_focus == repo.history_state.history_focus)
+            .then_some((repo, &cache.page, page))
     }
 
     pub(super) fn load_next_history_page(&mut self, repo_id: RepoId, page: &Arc<LogPage>) {

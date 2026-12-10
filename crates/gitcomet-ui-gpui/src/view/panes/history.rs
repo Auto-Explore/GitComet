@@ -229,6 +229,18 @@ struct PendingHistorySelection {
     multi_selection: PendingHistoryMembers,
 }
 
+struct PendingCommitStep {
+    repo_id: RepoId,
+    epoch: gitcomet_state::model::RepoLoadEpoch,
+    walk: gitcomet_core::services::HistoryWalk,
+    author: Option<String>,
+    focus: gitcomet_core::domain::HistoryFocusSet,
+    from: HistoryPrimarySelection,
+    page: Arc<LogPage>,
+    snapshot: Option<gitcomet_core::services::HistorySnapshot>,
+    log_rev: u64,
+}
+
 /// Keep a pending indexed range compact: shift-clicking across a large
 /// history must not materialize its commit IDs on the UI thread. Membership
 /// is only needed if another modifier click arrives before the acknowledgment.
@@ -641,6 +653,7 @@ pub(in super::super) struct HistoryView {
     history_selected_list_index_cache: Option<HistorySelectedListIndexCache>,
     selected_branch: Option<SelectedBranch>,
     pending_history_reveal: Option<PendingHistoryReveal>,
+    pending_commit_step: Option<PendingCommitStep>,
     last_page_request: std::sync::Weak<AppState>,
     /// Last browse-point commit we scrolled to, so a new one is revealed only when
     /// the historical browse point actually changes.
@@ -905,6 +918,7 @@ impl HistoryView {
         if switched_repo {
             self.history_find_repo_changed();
             self.pending_history_selections.clear();
+            self.pending_commit_step = None;
         } else if selection_ack_changed
             && let Some(ix) = self
                 .pending_history_selections
@@ -916,6 +930,11 @@ impl HistoryView {
             self.pending_history_selections.drain(..=ix);
         }
         self.state = next;
+        if self.pending_commit_step.is_some() {
+            // An unchanged refresh can release the page reader without changing
+            // the History fingerprint or causing the pane to render.
+            self.finish_pending_commit_step(cx);
+        }
         self.guess_unpublished_lane(cx);
         self.prune_retained_indexed_history();
         if selected_remote_branch_is_missing(&self.state, self.selected_branch.as_ref()) {
@@ -1069,6 +1088,7 @@ impl HistoryView {
             history_selected_list_index_cache: None,
             selected_branch: None,
             pending_history_reveal: None,
+            pending_commit_step: None,
             last_page_request: Default::default(),
             last_browse_commit: None,
             history_worktree_summary_cache: None,

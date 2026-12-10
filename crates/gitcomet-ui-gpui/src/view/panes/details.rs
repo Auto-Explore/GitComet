@@ -400,6 +400,19 @@ impl DetailsPaneView {
         cx.notify();
     }
 
+    fn observe_history(&mut self, history: Entity<HistoryView>, cx: &mut gpui::Context<Self>) {
+        let query = history.read(cx).history_find_query();
+        if self.history_find_query.as_ref() != query {
+            self.history_find_query = query.cloned();
+            cx.notify();
+        }
+        let steps = history.update(cx, HistoryView::commit_step_availability);
+        if steps != self.commit_step_availability {
+            self.commit_step_availability = steps;
+            cx.notify();
+        }
+    }
+
     pub(in super::super) fn new(
         store: Arc<AppStore>,
         ui_model: Entity<AppUiModel>,
@@ -510,19 +523,8 @@ impl DetailsPaneView {
 
         let history_find_query = history_view.read(cx).history_find_query().cloned();
         let commit_step_availability =
-            history_view.update(cx, |history, _| history.commit_step_availability());
-        let history_find_subscription = cx.observe(&history_view, |this, history, cx| {
-            let query = history.read(cx).history_find_query();
-            if this.history_find_query.as_ref() != query {
-                this.history_find_query = query.cloned();
-                cx.notify();
-            }
-            let steps = history.update(cx, |history, _| history.commit_step_availability());
-            if steps != this.commit_step_availability {
-                this.commit_step_availability = steps;
-                cx.notify();
-            }
-        });
+            history_view.update(cx, HistoryView::commit_step_availability);
+        let history_find_subscription = cx.observe(&history_view, Self::observe_history);
         let review_search_input = cx.new(|cx| {
             components::TextInput::new(
                 components::TextInputOptions {

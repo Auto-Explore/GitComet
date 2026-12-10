@@ -5,6 +5,7 @@ mod external_diff;
 struct NavigationFixture {
     root: Entity<GitCometView>,
     history: Entity<HistoryView>,
+    diff: Entity<DiffRenderer>,
     store: AppStore,
     commits: Vec<Commit>,
 }
@@ -26,7 +27,10 @@ fn mount_navigation(
     }
     store.replace_snapshot_for_test(Arc::new(state.clone()));
     set_history_view_state_for_tests(cx, &root, Arc::new(state));
-    let history = cx.update(|_, app| root.read(app).main_pane.read(app).history_view.clone());
+    let (history, diff) = cx.update(|_, app| {
+        let main = root.read(app).main_pane.read(app);
+        (main.history_view.clone(), main.diff_renderer.clone())
+    });
     if indexed {
         wait_until(cx, "indexed navigation layout and publication", |cx| {
             cx.debug_bounds("indexed_history_viewport").is_some()
@@ -52,6 +56,7 @@ fn mount_navigation(
         NavigationFixture {
             root,
             history,
+            diff,
             store,
             commits,
         },
@@ -525,13 +530,7 @@ impl NavigationFixture {
 
     fn focus_diff(&self, cx: &mut gpui::VisualTestContext) {
         cx.update(|window, app| {
-            let focus = self
-                .root
-                .read(app)
-                .diff_renderer
-                .read(app)
-                .diff_panel_focus_handle
-                .clone();
+            let focus = self.diff.read(app).diff_panel_focus_handle.clone();
             window.focus(&focus, app);
             let _ = window.draw(app);
         });
@@ -642,14 +641,9 @@ fn the_diff_badge_marks_and_selects_a_commit_other_than_the_selection(
         cx.debug_bounds("diff_unselected_commit_badge").is_none(),
         "no badge while the diff waits to follow"
     );
-    cx.update(|_, app| {
-        fixture.root.update(app, |root, cx| {
-            let mut state = (*root.store.snapshot()).clone();
-            state.repos[0].history_state.pending_diff_follow = None;
-            root.store.replace_snapshot_for_test(Arc::new(state));
-            crate::view::test_support::sync_store_snapshot(root, cx);
-        });
-    });
+    let mut state = (*fixture.store.snapshot()).clone();
+    state.repos[0].history_state.pending_diff_follow = None;
+    fixture.store.replace_snapshot_for_test(Arc::new(state));
     sync_view_with_store(cx, &fixture.root);
 
     fixture.click(cx, "diff_unselected_commit_badge");
@@ -856,10 +850,9 @@ impl NavigationFixture {
 
     fn focus_stop(&self, cx: &mut gpui::VisualTestContext, stop: MainStop) {
         cx.update(|window, app| {
-            let main = self.root.read(app).main_pane.read(app);
             let focus = match stop {
                 MainStop::History => self.history.read(app).history_panel_focus_handle.clone(),
-                MainStop::Diff => main.diff_renderer.read(app).diff_panel_focus_handle.clone(),
+                MainStop::Diff => self.diff.read(app).diff_panel_focus_handle.clone(),
                 MainStop::Other => unreachable!("no handle to focus"),
             };
             window.focus(&focus, app);
@@ -869,7 +862,6 @@ impl NavigationFixture {
 
     fn focused_stop(&self, cx: &mut gpui::VisualTestContext) -> MainStop {
         cx.update(|window, app| {
-            let main = self.root.read(app).main_pane.read(app);
             if self
                 .history
                 .read(app)
@@ -877,8 +869,8 @@ impl NavigationFixture {
                 .contains_focused(window, app)
             {
                 MainStop::History
-            } else if main
-                .diff_renderer
+            } else if self
+                .diff
                 .read(app)
                 .diff_panel_focus_handle
                 .contains_focused(window, app)
@@ -995,14 +987,7 @@ fn search_opens_in_the_split_stop_holding_focus(cx: &mut gpui::TestAppContext) {
         cx.update(|_, app| fixture.history.read(app).history_find_is_open())
     };
     let diff_search = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_, app| {
-            fixture
-                .root
-                .read(app)
-                .diff_renderer
-                .read(app)
-                .diff_search_active
-        })
+        cx.update(|_, app| fixture.diff.read(app).diff_search_active)
     };
 
     fixture.focus_stop(cx, MainStop::Diff);
@@ -1313,4 +1298,291 @@ fn the_diff_panel_commands_place_the_diff(cx: &mut gpui::TestAppContext) {
         });
         assert_eq!(placed, placement, "{command}");
     }
+}
+
+/// Commit stepping reads the active repository's rows. A diff that hides
+/// History also keeps it from installing them, so after another
+/// repository's History was the last one drawn, the steps install their own.
+fn commit_steps_work_after_another_repository_was_shown(
+    cx: &mut gpui::TestAppContext,
+    indexed: bool,
+) {
+    let (fixture, cx) = mount_navigation(cx, indexed, 6);
+    fixture.open_diff_of(cx, 0);
+    let activate = |cx: &mut gpui::VisualTestContext, repo: RepoId| {
+        let mut state = (*fixture.store.snapshot()).clone();
+        if state.repos.len() == 1 {
+            let mut other = state.repos[0].clone();
+            other.id = RepoId(2);
+            other.diff_state.diff_target = None;
+            other.history_state.indexed = Default::default();
+            other.history_state.selected_commit = None;
+            other.history_state.log = Loadable::Ready(Arc::new(log_page(
+                vec![commit("o1", &["o0"], "other"), commit("o0", &[], "root")],
+                None,
+            )));
+            other.history_state.log_rev += 1;
+            state.repos.push(other);
+        }
+        state.active_repo = Some(repo);
+        fixture.store.replace_snapshot_for_test(Arc::new(state));
+        sync_view_with_store(cx, &fixture.root);
+    };
+    activate(cx, RepoId(2));
+    assert!(
+        !fixture.history_hidden(cx),
+        "the other repository's History"
+    );
+    activate(cx, RepoId(1));
+    assert!(
+        fixture.history_hidden(cx),
+        "back behind the first one's diff"
+    );
+
+    wait_until(cx, "the steps know the first repository's rows", |cx| {
+        fixture.step_buttons(cx) == (false, true)
+    });
+    fixture.click(cx, "commit_details_next_commit");
+    fixture.assert_commit(cx, 1);
+}
+
+#[gpui::test]
+fn cached_commit_steps_work_after_another_repository_was_shown(cx: &mut gpui::TestAppContext) {
+    commit_steps_work_after_another_repository_was_shown(cx, false);
+}
+
+#[gpui::test]
+fn indexed_commit_steps_work_after_another_repository_was_shown(cx: &mut gpui::TestAppContext) {
+    commit_steps_work_after_another_repository_was_shown(cx, true);
+}
+
+fn at_last_loaded_commit(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    NavigationFixture,
+    &mut gpui::VisualTestContext,
+    tempfile::TempDir,
+    Arc<dyn GitRepository>,
+) {
+    use gitcomet_core::services::{CancellationToken, HistoryReadRequest, HistoryReadResult};
+    use gitcomet_core::test_support::git_fixture::{
+        LinearCommit, git_command, import_linear_history,
+    };
+
+    let dir = tempfile::tempdir().unwrap();
+    assert!(
+        git_command()
+            .current_dir(dir.path())
+            .args(["init", "-q", "-b", "main"])
+            .status()
+            .unwrap()
+            .success()
+    );
+    import_linear_history(
+        git_command().current_dir(dir.path()),
+        "main",
+        (0..6)
+            .zip(["zero", "one", "two", "three", "four", "five"])
+            .map(|(row, contents)| LinearCommit {
+                author: "Test <test@example.com>",
+                timestamp: 1_600_000_000 + row,
+                message: "commit",
+                path: "a.rs",
+                contents,
+            }),
+    );
+    let backend = gitcomet_git_gix::GixBackend.open(dir.path()).unwrap();
+    let token = CancellationToken::new();
+    let HistoryReadResult::Page {
+        page: first,
+        snapshot,
+    } = backend
+        .read_history(
+            &LogScope::AllBranches.into(),
+            None,
+            &Default::default(),
+            &HistoryReadRequest::Page {
+                limit: 4,
+                cursor: None,
+                snapshot: None,
+            },
+            &token,
+            &mut |_| {},
+        )
+        .unwrap()
+    else {
+        panic!("first page of the log")
+    };
+    assert!(first.next_cursor.is_some());
+    let (mut fixture, cx) = mount_navigation(cx, false, 4);
+    fixture.commits = backend
+        .log_all_branches_page(6, None, &token)
+        .unwrap()
+        .commits
+        .clone();
+    fixture.open_diff_of(cx, 3);
+    let mut state = (*fixture.store.snapshot()).clone();
+    state.repos[0].spec = backend.spec().clone();
+    let repo = &mut state.repos[0];
+    let history = &mut repo.history_state;
+    history.log = Loadable::Ready(first);
+    history.log_snapshot.clone_from(&snapshot);
+    history.indexed.requested = snapshot;
+    history.indexed.epoch = repo.load_epoch;
+    history.log_rev += 1;
+    history.selected_commit = Some(fixture.commits[3].id.clone());
+    history.selected_commit_rev += 1;
+    fixture
+        .store
+        .insert_repo_for_test(RepoId(1), Arc::clone(&backend));
+    fixture.store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_with_store(cx, &fixture.root);
+
+    wait_until(cx, "the next step stays available", |cx| {
+        fixture.step_buttons(cx).1
+    });
+    let snapshot = fixture.store.snapshot();
+    assert!(
+        matches!(&snapshot.repos[0].history_state.log, Loadable::Ready(page) if page.commits.len() == 4)
+    );
+    assert!(!snapshot.repos[0].loads_in_flight.log_in_flight());
+    fixture.focus_diff(cx);
+    (fixture, cx, dir, backend)
+}
+
+#[gpui::test]
+fn one_commit_step_selects_the_first_commit_on_the_next_page(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx, _dir, _) = at_last_loaded_commit(cx);
+    cx.simulate_keystrokes("alt-shift-down");
+    fixture.assert_commit(cx, 4);
+    cx.simulate_keystrokes("alt-shift-down");
+    fixture.assert_commit(cx, 5);
+    assert_eq!(fixture.step_buttons(cx), (true, false));
+}
+
+#[gpui::test]
+fn a_commit_step_waits_for_the_appended_rows_to_be_installed(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx, _dir, _) = at_last_loaded_commit(cx);
+    cx.update(|_, app| {
+        fixture
+            .history
+            .read(app)
+            .scroll_interaction
+            .borrow_mut()
+            .dragging = true;
+    });
+    fixture
+        .store
+        .dispatch(Msg::LoadMoreHistory { repo_id: RepoId(1) });
+    wait_for_store(
+        cx,
+        &fixture.root,
+        "page appended behind the drawn rows",
+        || matches!(&fixture.store.snapshot().repos[0].history_state.log, Loadable::Ready(page) if page.commits.len() == 6),
+    );
+    assert!(fixture.step_buttons(cx).1);
+    cx.simulate_keystrokes("alt-shift-down");
+    cx.update(|_, app| {
+        fixture.history.update(app, |history, cx| {
+            history.scroll_interaction.borrow_mut().dragging = false;
+            cx.notify();
+        });
+    });
+    fixture.assert_commit(cx, 4);
+}
+
+fn step_while_the_index_builds(cx: &mut gpui::TestAppContext, publish_index: bool) {
+    let (fixture, cx, _dir, backend) = at_last_loaded_commit(cx);
+    let mut state = (*fixture.store.snapshot()).clone();
+    let history = &mut state.repos[0].history_state;
+    history.indexed.loading = true;
+    history.indexed.status_rev += 1;
+    fixture.store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_with_store(cx, &fixture.root);
+    assert!(fixture.step_buttons(cx).1);
+    cx.simulate_keystrokes("alt-shift-down");
+
+    let mut state = (*fixture.store.snapshot()).clone();
+    state.repos[0].history_state.indexed.loading = false;
+    state.repos[0].history_state.indexed.status_rev += 1;
+    if publish_index {
+        let index = backend
+            .build_history_index(
+                &LogScope::AllBranches.into(),
+                None,
+                &Default::default(),
+                &gitcomet_core::services::CancellationToken::new(),
+                &mut |_| {},
+            )
+            .unwrap()
+            .unwrap();
+        install_index(&mut state, index);
+    }
+    fixture.store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_with_store(cx, &fixture.root);
+    fixture.assert_commit(cx, 4);
+    let state = fixture.store.snapshot();
+    let expected_page_len = if publish_index { 4 } else { 6 };
+    assert!(
+        matches!(&state.repos[0].history_state.log, Loadable::Ready(page) if page.commits.len() == expected_page_len)
+    );
+}
+
+#[gpui::test]
+fn a_commit_step_at_the_page_edge_waits_for_the_index(cx: &mut gpui::TestAppContext) {
+    step_while_the_index_builds(cx, true);
+}
+
+#[gpui::test]
+fn a_commit_step_reads_the_next_page_when_the_index_is_unavailable(cx: &mut gpui::TestAppContext) {
+    step_while_the_index_builds(cx, false);
+}
+
+#[gpui::test]
+fn a_newer_commit_step_wins_while_the_next_page_loads(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx, _dir, _) = at_last_loaded_commit(cx);
+    cx.simulate_keystrokes("alt-shift-down alt-shift-up");
+    wait_for_older_page(cx, &fixture);
+    fixture.assert_commit(cx, 2);
+}
+
+fn wait_for_older_page(cx: &mut gpui::VisualTestContext, fixture: &NavigationFixture) {
+    wait_until(cx, "older commits available to navigation", |cx| {
+        sync_view_with_store(cx, &fixture.root);
+        cx.update(|_, app| {
+            let history = fixture.history.read(app);
+            history.indexed.presentation.is_some()
+                || history
+                    .current_paged_log()
+                    .is_some_and(|(_, page)| page.commits.len() == 6)
+        })
+    });
+    fixture
+        .store
+        .barrier_for_test()
+        .recv_timeout(Duration::from_secs(2))
+        .unwrap();
+}
+
+#[gpui::test]
+fn a_failed_page_load_cancels_the_commit_step(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx, dir, backend) = at_last_loaded_commit(cx);
+    let repo_id = RepoId(1);
+    fixture.store.insert_repo_for_test(
+        repo_id,
+        Arc::new(gitcomet_core::test_support::UnconfiguredRepository::new(
+            dir.path(),
+        )),
+    );
+    let before = fixture.store.snapshot().repos[0].history_state.log_rev;
+    cx.simulate_keystrokes("alt-shift-down");
+    wait_for_store(cx, &fixture.root, "page load failed", || {
+        let state = fixture.store.snapshot();
+        let repo = &state.repos[0];
+        repo.history_state.log_rev != before && !repo.loads_in_flight.log_in_flight()
+    });
+    fixture.store.insert_repo_for_test(repo_id, backend);
+    fixture.store.dispatch(Msg::LoadMoreHistory { repo_id });
+    wait_for_older_page(cx, &fixture);
+    fixture.assert_commit(cx, 3);
 }
