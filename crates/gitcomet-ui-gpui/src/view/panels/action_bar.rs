@@ -438,9 +438,9 @@ impl ActionBarView {
         forward: bool,
         leads_somewhere: bool,
         cx: &mut gpui::Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
+    ) -> gpui::Div {
         if !leads_somewhere {
-            return button;
+            return button.into_element();
         }
         let open = move |this: &mut Self, at, window: &mut Window, cx: &mut gpui::Context<Self>| {
             let root = this.root_view.clone();
@@ -454,12 +454,6 @@ impl ActionBarView {
         };
         let view = cx.weak_entity();
         button
-            .on_hold(
-                &self.navigation_holds[usize::from(forward)],
-                move |at, window, cx| {
-                    let _ = view.update(cx, |this, cx| open(this, at, window, cx));
-                },
-            )
             .on_pointer_click(
                 MouseButton::Right,
                 cx.listener(move |this, event: &MouseDownEvent, window, cx| {
@@ -467,6 +461,13 @@ impl ActionBarView {
                     open(this, event.position, window, cx);
                 }),
             )
+            .on_hold(
+                &self.navigation_holds[usize::from(forward)],
+                move |at, window, cx| {
+                    let _ = view.update(cx, |this, cx| open(this, at, window, cx));
+                },
+            )
+            .into_element()
     }
 
     /// Shows History (`None`) or view `index`. Deferred: the root updates
@@ -822,9 +823,7 @@ impl BarItemOwner for ActionBarView {
             .disabled(!nav_can_back)
             .on_click(theme, cx, |this, _e, _w, cx| {
                 let _ = this.root_view.request(RootRequest::NavigateBack, None, cx);
-            });
-        let nav_back = self
-            .lists_places(nav_back, false, nav_can_back && !self.canvas_covered, cx)
+            })
             .gitcomet_tooltip(
                 theme,
                 format!(
@@ -833,6 +832,7 @@ impl BarItemOwner for ActionBarView {
                 )
                 .into(),
             );
+        let nav_back = self.lists_places(nav_back, false, nav_can_back && !self.canvas_covered, cx);
         let nav_forward = components::Button::new("global_nav_forward", "")
             .start_slot(icon(
                 "icons/arrow_right.svg",
@@ -848,9 +848,7 @@ impl BarItemOwner for ActionBarView {
                 let _ = this
                     .root_view
                     .request(RootRequest::NavigateForward, None, cx);
-            });
-        let nav_forward = self
-            .lists_places(nav_forward, true, nav_can_forward, cx)
+            })
             .gitcomet_tooltip(
                 theme,
                 format!(
@@ -859,6 +857,7 @@ impl BarItemOwner for ActionBarView {
                 )
                 .into(),
             );
+        let nav_forward = self.lists_places(nav_forward, true, nav_can_forward, cx);
         let global_nav = div()
             .id("global_nav")
             .debug_selector(|| "global_nav".to_string())
