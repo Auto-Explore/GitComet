@@ -230,10 +230,15 @@ impl DiffRenderer {
         theme: AppTheme,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
-        if self.store.binding.is_some() || self.is_file_preview_active() {
+        if self.store.binding.is_some() {
             return None;
         }
         let repo = self.active_repo()?;
+        // Opened content shows the viewer's own badge. A commit's added or
+        // deleted file also draws whole, and is still that commit's diff.
+        if self.bound_diff_state(repo).content_preview {
+            return None;
+        }
         let commit_id = Self::unselected_shown_commit(repo, self.rendered_diff_target())?;
         let repo_id = repo.id;
         let commit = commit_id.clone();
