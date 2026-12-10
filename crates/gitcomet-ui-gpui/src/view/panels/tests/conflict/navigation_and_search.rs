@@ -501,6 +501,85 @@ fn conflict_navigation_settles_without_a_second_jump(cx: &mut gpui::TestAppConte
     std::fs::remove_dir_all(&workdir).expect("cleanup resolver nav-center fixture");
 }
 
+/// The resolver's divider moves as far as the pointer does, also where the
+/// diff pane is shorter than the window: split below History.
+#[gpui::test]
+fn the_resolver_divider_follows_the_pointer_in_a_split(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let repo_id = gitcomet_state::model::RepoId(195);
+    let workdir = tempfile::tempdir().expect("workdir");
+    let file_rel = std::path::PathBuf::from("fixtures/conflict_divider.txt");
+    let abs_path = workdir.path().join(&file_rel);
+    let (base_text, ours_text, theirs_text, current_text) = build_multi_conflict_sides();
+    std::fs::create_dir_all(abs_path.parent().expect("fixture parent")).expect("fixture dir");
+    std::fs::write(&abs_path, &current_text).expect("write fixture");
+    seed_unresolved_conflict_state(
+        cx,
+        &view,
+        repo_id,
+        workdir.path(),
+        &file_rel,
+        &base_text,
+        &ours_text,
+        &theirs_text,
+        &current_text,
+    );
+    wait_for_main_pane_condition(
+        cx,
+        &view,
+        "the resolver shows the conflict",
+        |pane| pane.conflict_resolver.path.as_ref() == Some(&file_rel),
+        |pane| format!("path={:?}", pane.conflict_resolver.path),
+    );
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.set_diff_placement(DiffPlacement::SplitBelow, cx);
+        });
+    });
+    cx.simulate_resize(gpui::size(px(1400.0), px(1000.0)));
+    draw_and_drain_test_window(cx);
+    draw_and_drain_test_window(cx);
+
+    let handle = |cx: &mut gpui::VisualTestContext| {
+        cx.debug_bounds("conflict_resolver_vsplit_handle")
+            .expect("the resolver's divider")
+            .center()
+    };
+    let drag = |cx: &mut gpui::VisualTestContext, dy: f32| {
+        let start = handle(cx);
+        let left = gpui::MouseButton::Left;
+        cx.simulate_mouse_down(start, left, gpui::Modifiers::default());
+        for step in 1..=8 {
+            let at = start + gpui::point(px(0.0), px(dy * step as f32 / 8.0));
+            cx.simulate_mouse_move(at, Some(left), gpui::Modifiers::default());
+        }
+        cx.simulate_mouse_up(
+            start + gpui::point(px(0.0), px(dy)),
+            left,
+            gpui::Modifiers::default(),
+        );
+        draw_and_drain_test_window(cx);
+        handle(cx).y - start.y
+    };
+    let moved = drag(cx, 40.0);
+    assert!(
+        (moved - px(40.0)).abs() <= px(1.0),
+        "a 40px drag moved the divider {moved:?}"
+    );
+
+    drag(cx, 200.0);
+    cx.simulate_resize(gpui::size(px(1400.0), px(900.0)));
+    draw_and_drain_test_window(cx);
+    let moved = drag(cx, -30.0);
+    assert!(
+        (moved - px(-30.0)).abs() <= px(1.0),
+        "dragging back from the output's minimum moved the divider {moved:?}"
+    );
+}
+
 /// The resolved output washes the conflict being resolved in yellow, and the
 /// wash has to follow conflict navigation.
 ///

@@ -821,12 +821,13 @@ fn split_test_shell(
 #[gpui::test]
 fn the_split_repaints_history_and_the_diff_separately(cx: &mut gpui::TestAppContext) {
     let (view, cx, _divider, _cache_guard) = split_test_shell(cx);
+    let diff = crate::view::test_support::diff_renderer(cx, &view);
     let counts = |cx: &mut gpui::VisualTestContext| {
         cx.update(|_window, app| {
             let main = view.read(app).main_pane.read(app);
             (
                 main.history_view.read(app).render_count,
-                main.diff_renderer.read(app).render_count,
+                diff.read(app).render_count,
             )
         })
     };
@@ -839,7 +840,6 @@ fn the_split_repaints_history_and_the_diff_separately(cx: &mut gpui::TestAppCont
 
     let before = counts(cx);
     cx.update(|_window, app| {
-        let diff = view.read(app).main_pane.read(app).diff_renderer.clone();
         diff.update(app, |_, cx| cx.notify());
     });
     draw(cx);
@@ -857,11 +857,43 @@ fn the_split_repaints_history_and_the_diff_separately(cx: &mut gpui::TestAppCont
     assert_eq!(last.1, after.1, "a History repaint leaves the diff alone");
 }
 
+#[gpui::test]
+fn the_split_uses_its_new_height_on_the_first_frame(cx: &mut gpui::TestAppContext) {
+    let (_view, cx, divider, _cache_guard) = split_test_shell(cx);
+    cx.update(|window, app| {
+        let growth = px(300.0);
+        let mut size = window.viewport_size();
+        size.height += growth;
+        window.resize(size);
+        window.bounds_changed(app);
+        let _ = window.draw(app);
+
+        // Hit-test this frame before GPUI flushes any notifications from its paint.
+        let position = divider.center() + gpui::point(px(0.0), growth * 0.4);
+        window.dispatch_event(
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position,
+                pressed_button: None,
+                modifiers: Default::default(),
+            }),
+            app,
+        );
+        let hits = window.mouse_hit_test();
+        assert!(
+            hits.iter_hovered()
+                .filter_map(|id| hits.entry(id))
+                .any(|hit| hit.tags().iter().any(|tag| tag == "main_split_divider")),
+            "the first frame must put the divider at {position:?}"
+        );
+    });
+}
+
 /// A diff in its own window repaints there: History, in the main window,
 /// keeps its frame.
 #[gpui::test]
 fn an_external_diff_repaints_without_history(cx: &mut gpui::TestAppContext) {
     let (view, cx, _divider, _cache_guard) = split_test_shell(cx);
+    let diff = crate::view::test_support::diff_renderer(cx, &view);
     cx.update(|_window, app| {
         view.update(app, |root, cx| {
             root.set_diff_placement(DiffPlacement::ExternalWindow, cx)
@@ -884,7 +916,7 @@ fn an_external_diff_repaints_without_history(cx: &mut gpui::TestAppContext) {
             let main = view.read(app).main_pane.read(app);
             (
                 main.history_view.read(app).render_count,
-                main.diff_renderer.read(app).render_count,
+                diff.read(app).render_count,
             )
         })
     };
@@ -893,7 +925,6 @@ fn an_external_diff_repaints_without_history(cx: &mut gpui::TestAppContext) {
 
     let before = counts(cx);
     cx.update(|_window, app| {
-        let diff = view.read(app).main_pane.read(app).diff_renderer.clone();
         diff.update(app, |_, cx| cx.notify());
     });
     draw(cx);

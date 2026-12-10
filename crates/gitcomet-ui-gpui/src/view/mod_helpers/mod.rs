@@ -700,7 +700,7 @@ pub(super) enum ConflictVSplitResizeHandle {
 #[derive(Clone, Copy, Debug)]
 pub(super) struct ConflictVSplitResizeState {
     pub(super) start_y: Pixels,
-    pub(super) start_ratio: f32,
+    pub(super) start_height: Pixels,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
