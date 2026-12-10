@@ -1161,7 +1161,7 @@ impl DiffRenderer {
                 .selected_bg(theme.colors.interaction.pressed_background)
                 .on_click(theme, cx, move |this, e, window, cx| {
                     this.open_popover_at(
-                        PopoverKind::DiffPlacementMenu.invoked_by(invoker.clone()),
+                        PopoverKind::DiffMenu(DiffMenu::Placement).invoked_by(invoker.clone()),
                         e.position(),
                         window,
                         cx,
@@ -1899,7 +1899,7 @@ impl DiffRenderer {
                             controls::ControlActivation::Action,
                             cx.listener(move |this, e: &ClickEvent, window, cx| {
                                 this.open_popover_at(
-                                    PopoverKind::DiffContentModeSettings
+                                    PopoverKind::DiffMenu(DiffMenu::ContentMode)
                                         .invoked_by(diff_mode_invoker.clone()),
                                     e.position(),
                                     window,
@@ -2095,16 +2095,14 @@ impl DiffRenderer {
                 } else {
                     (
                         "diff_action_menu",
-                        PopoverKind::DiffActionMenu,
+                        PopoverKind::DiffMenu(DiffMenu::Actions),
                         "Diff actions",
                     )
                 };
             controls = controls.children(self.diff_placement_button(theme, cx));
             let diff_action_invoker: SharedString = cog_id.into();
-            let diff_action_active = self
-                .active_context_menu_invoker
-                .as_ref()
-                .is_some_and(|id| id == &diff_action_invoker);
+            let diff_action_active =
+                self.active_context_menu_invoker.as_ref() == Some(&diff_action_invoker);
             controls = controls.child(
                 components::Button::new(cog_id, "")
                     .start_slot(

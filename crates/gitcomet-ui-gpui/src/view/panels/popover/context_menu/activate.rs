@@ -769,7 +769,6 @@ impl PopoverHost {
                     .update(cx, |pane, _| pane.add_text_encoding_rule(rule));
             }
             ContextMenuAction::SetDiffContentMode { mode } => {
-                self.diff_content_mode = mode;
                 let diff_renderer = self.diff_renderer.clone();
                 cx.defer(move |cx| {
                     diff_renderer.update(cx, |pane, cx| {
@@ -778,17 +777,13 @@ impl PopoverHost {
                 });
             }
             ContextMenuAction::SetDiffPlacement { placement } => {
-                self.primary_diff_renderer.update(cx, |pane, cx| {
-                    pane.commands.defer(
-                        crate::view::panes::diff::services::DiffCommand::SetPlacement(placement),
-                        cx,
-                    )
-                });
+                use crate::view::panes::diff::services::DiffCommand;
+                let commands = self.primary_diff_renderer.read(cx).commands.clone();
+                commands.defer(DiffCommand::SetPlacement(placement), cx);
             }
             ContextMenuAction::SetDiffWhitespaceMode { mode } => {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
-                self.diff_whitespace_mode = mode;
                 let diff_renderer = self.diff_renderer.clone();
                 cx.defer(move |cx| {
                     diff_renderer.update(cx, |pane, cx| {
@@ -806,7 +801,6 @@ impl PopoverHost {
             ContextMenuAction::SetDiffRevealWhitespaceChars { enabled } => {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
-                self.diff_reveal_whitespace_chars = enabled;
                 let diff_renderer = self.diff_renderer.clone();
                 cx.defer(move |cx| {
                     diff_renderer.update(cx, |pane, cx| {
@@ -817,7 +811,6 @@ impl PopoverHost {
             ContextMenuAction::SetDiffWordWrap { enabled } => {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
-                self.diff_word_wrap = enabled;
                 let diff_renderer = self.diff_renderer.clone();
                 cx.defer(move |cx| {
                     diff_renderer.update(cx, |pane, cx| {
@@ -828,7 +821,6 @@ impl PopoverHost {
             ContextMenuAction::SetDiffShowLineNumbers { enabled } => {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
-                self.diff_show_line_numbers = enabled;
                 let diff_renderer = self.diff_renderer.clone();
                 cx.defer(move |cx| {
                     diff_renderer.update(cx, |pane, cx| {

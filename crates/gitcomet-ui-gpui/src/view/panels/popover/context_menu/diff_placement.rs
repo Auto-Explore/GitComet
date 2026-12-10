@@ -1,6 +1,7 @@
-use super::*;
+use super::{ContextMenuAction, ContextMenuItem, ContextMenuModel, DiffPlacement, PopoverHost};
+use gpui::App;
 
-pub(super) fn model(host: &PopoverHost, cx: &gpui::Context<PopoverHost>) -> ContextMenuModel {
+pub(super) fn model(host: &PopoverHost, cx: &App) -> ContextMenuModel {
     model_for(host.primary_diff_renderer.read(cx).placement())
 }
 

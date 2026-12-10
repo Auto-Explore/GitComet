@@ -1737,7 +1737,7 @@ fn diff_action_menu_contains_whitespace_setting(cx: &mut gpui::TestAppContext) {
     });
     assert_eq!(
         popover_kind,
-        Some(PopoverKind::DiffActionMenu),
+        Some(PopoverKind::DiffMenu(DiffMenu::Actions)),
         "expected clicking the cog to open the diff action menu"
     );
     assert!(
@@ -1765,7 +1765,7 @@ fn diff_action_menu_contains_whitespace_setting(cx: &mut gpui::TestAppContext) {
                 .read(app)
                 .popover_kind_for_tests()
         }),
-        Some(PopoverKind::DiffActionMenu),
+        Some(PopoverKind::DiffMenu(DiffMenu::Actions)),
         "expected reopening the cog menu to show diff actions"
     );
 

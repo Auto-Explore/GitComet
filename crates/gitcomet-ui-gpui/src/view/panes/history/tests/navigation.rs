@@ -1194,7 +1194,7 @@ fn the_diff_panel_button_opens_its_placement_menu(cx: &mut gpui::TestAppContext)
     assert_eq!(
         menu(cx),
         (
-            Some(PopoverKind::DiffPlacementMenu),
+            Some(PopoverKind::DiffMenu(DiffMenu::Placement)),
             Some("diff_placement".into())
         ),
         "the menu is open and its button lit"

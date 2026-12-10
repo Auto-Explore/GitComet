@@ -103,6 +103,13 @@ pub(crate) enum TextFormatMenuSection {
     TabSize,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DiffMenu {
+    Actions,
+    ContentMode,
+    Placement,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum PopoverKind {
     /// A dialog an extension opened; its content lives on the popover host.
@@ -347,7 +354,7 @@ pub(crate) enum PopoverKind {
         session_seq: u64,
         context: TerminalMenuContext,
     },
-    DiffActionMenu,
+    DiffMenu(DiffMenu),
     MergetoolSettingsMenu,
     DiffHunkMenu {
         repo_id: RepoId,
@@ -548,8 +555,6 @@ pub(crate) enum PopoverKind {
     HistoryAuthorFilter {
         repo_id: RepoId,
     },
-    DiffContentModeSettings,
-    DiffPlacementMenu,
     /// A chip of the file views' status strip.
     TextFormatMenu {
         section: TextFormatMenuSection,

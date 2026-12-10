@@ -168,12 +168,10 @@ fn repo_for_popover<'a>(
         PopoverKind::RepoPicker { .. }
         | PopoverKind::NavigationMenu { .. }
         | PopoverKind::CloneRepo
-        | PopoverKind::DiffContentModeSettings
-        | PopoverKind::DiffPlacementMenu
         | PopoverKind::TextFormatMenu { .. }
         | PopoverKind::CommitFileSortMenu { .. }
         | PopoverKind::WebLinkMenu { .. }
-        | PopoverKind::DiffActionMenu
+        | PopoverKind::DiffMenu(_)
         | PopoverKind::MergetoolSettingsMenu
         | PopoverKind::ChangeTrackingSettings
         | PopoverKind::UiScalePicker
@@ -482,15 +480,13 @@ fn hash_repo_for_popover<H: Hasher>(
         // text input. Re-hashing status would rebuild the dialog under the
         // user's cursor when a refresh lands mid-edit.
         | PopoverKind::AddToGitignorePrompt { .. }
-        | PopoverKind::DiffContentModeSettings
-        | PopoverKind::DiffPlacementMenu
         | PopoverKind::TextFormatMenu { .. }
         | PopoverKind::CommitFileSortMenu { .. }
         | PopoverKind::FileListLayoutMenu { .. }
         | PopoverKind::WebLinkMenu { .. }
         | PopoverKind::LocalFileLinkMenu { .. }
         | PopoverKind::CommitShaLinkMenu { .. }
-        | PopoverKind::DiffActionMenu
+        | PopoverKind::DiffMenu(_)
         | PopoverKind::MergetoolSettingsMenu
         | PopoverKind::ChangeTrackingSettings
         | PopoverKind::UiScalePicker

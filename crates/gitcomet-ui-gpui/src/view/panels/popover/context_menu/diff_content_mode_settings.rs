@@ -1,7 +1,7 @@
 use super::*;
 
-pub(super) fn model(host: &PopoverHost) -> ContextMenuModel {
-    model_for_mode(host.diff_content_mode)
+pub(super) fn model(host: &PopoverHost, cx: &App) -> ContextMenuModel {
+    model_for_mode(host.diff_renderer.read(cx).diff_content_mode)
 }
 
 fn model_for_mode(mode: DiffContentMode) -> ContextMenuModel {

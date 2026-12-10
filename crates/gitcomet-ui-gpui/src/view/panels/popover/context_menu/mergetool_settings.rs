@@ -14,8 +14,8 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
         collapse_context,
         output_scroll_sync,
         show_line_numbers,
-        host.diff_whitespace_mode,
-        host.diff_reveal_whitespace_chars,
+        pane.diff_whitespace_mode,
+        pane.reveal_whitespace_chars,
     )
 }
 

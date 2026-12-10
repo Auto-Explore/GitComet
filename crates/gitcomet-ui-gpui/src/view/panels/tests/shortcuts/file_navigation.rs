@@ -1042,7 +1042,7 @@ fn switching_diff_content_mode_restores_diff_panel_focus_for_change_navigation(
         "expected the diff panel to be focused before opening diff mode settings"
     );
 
-    open_popover_for_test(cx, &view, PopoverKind::DiffContentModeSettings);
+    open_popover_for_test(cx, &view, PopoverKind::DiffMenu(DiffMenu::ContentMode));
     assert!(
         popover_is_open(cx, &view),
         "expected the diff mode settings popover to open"

@@ -320,6 +320,16 @@ pub(in super::super) fn context_menu_shortcut_entry_ix(
     })
 }
 
+impl DiffMenu {
+    fn model(self, host: &PopoverHost, cx: &App) -> ContextMenuModel {
+        match self {
+            Self::Actions => diff_actions::model(host, cx),
+            Self::ContentMode => diff_content_mode_settings::model(host, cx),
+            Self::Placement => diff_placement::model(host, cx),
+        }
+    }
+}
+
 impl PopoverHost {
     pub(super) fn sidebar_pin_overflow_view(
         &mut self,
@@ -984,13 +994,11 @@ impl PopoverHost {
             PopoverKind::HistoryBranchFilter { repo_id } => {
                 Some(history_branch_filter::model(self, *repo_id))
             }
-            PopoverKind::DiffActionMenu => Some(diff_actions::model(self, cx)),
+            PopoverKind::DiffMenu(menu) => Some(menu.model(self, cx)),
             PopoverKind::ExplorerSettingsMenu { repo_id } => {
                 Some(explorer_settings::model(self, *repo_id))
             }
             PopoverKind::MergetoolSettingsMenu => Some(mergetool_settings::model(self, cx)),
-            PopoverKind::DiffContentModeSettings => Some(diff_content_mode_settings::model(self)),
-            PopoverKind::DiffPlacementMenu => Some(diff_placement::model(self, cx)),
             PopoverKind::TextFormatMenu { section } => {
                 Some(text_format_menu::model(self, *section, cx))
             }

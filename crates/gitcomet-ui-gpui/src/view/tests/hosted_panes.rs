@@ -3482,7 +3482,7 @@ fn hosted_settings_follow_the_invoker_and_restore_the_primary_pane(
             );
             renderer.update(app, |pane, cx| {
                 pane.open_popover_for_bounds(
-                    PopoverKind::DiffActionMenu,
+                    PopoverKind::DiffMenu(DiffMenu::Actions),
                     gpui::Bounds::new(point(px(20.0), px(20.0)), gpui::size(px(20.0), px(20.0))),
                     window,
                     cx,
