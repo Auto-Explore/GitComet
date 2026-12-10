@@ -771,7 +771,7 @@ mod worktree_tooltip_tests {
         );
         assert_eq!(
             tooltip.plain_text().as_ref(),
-            "gone\n/work/gone\nThis directory does not exist on disk.\n\
+            "gone\n/work/gone\nThis directory is missing or is no longer a Git worktree.\n\
              Remove the worktree to clear it from Git.\nDetached HEAD"
         );
     }

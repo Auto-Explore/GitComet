@@ -482,3 +482,146 @@ fn a_worktree_whose_directory_was_deleted_is_listed_as_missing() {
     assert!(!missing(&kept));
     assert!(missing(&gone));
 }
+
+/// A repository with three linked worktrees: `kept` intact, `gone` deleted
+/// outright, and `husk` whose directory outlived its `.git` link, as a temp
+/// cleaner leaves it. Returns the resolved root.
+fn repo_with_stale_worktrees(dir: &tempfile::TempDir) -> std::path::PathBuf {
+    let root = canonicalize_or_original(dir.path().to_path_buf());
+    let repo = root.join("repo");
+    fs::create_dir_all(&repo).expect("create repo directory");
+    run_git(&repo, &["init"]);
+    run_git(&repo, &["config", "user.email", "you@example.com"]);
+    run_git(&repo, &["config", "user.name", "You"]);
+    fs::write(repo.join("seed.txt"), "seed\n").expect("write seed file");
+    run_git(&repo, &["add", "seed.txt"]);
+    run_git(
+        &repo,
+        &["-c", "commit.gpgsign=false", "commit", "-m", "seed"],
+    );
+    for branch in ["kept", "gone", "husk"] {
+        run_git(
+            &repo,
+            &[
+                "worktree",
+                "add",
+                "-b",
+                branch,
+                root.join(branch).to_str().expect("utf-8 path"),
+            ],
+        );
+    }
+    fs::remove_dir_all(root.join("gone")).expect("delete worktree directory");
+    fs::remove_file(root.join("husk/.git")).expect("delete worktree link");
+    root
+}
+
+/// Git refuses to remove a worktree whose directory survives without its
+/// `.git` link, even with `--force`; removing it still clears that one
+/// registration and nothing else.
+#[test]
+fn worktree_remove_clears_a_registration_whose_directory_lost_its_link() {
+    for force in [false, true] {
+        let dir = tempfile::tempdir().expect("create tempdir");
+        let root = repo_with_stale_worktrees(&dir);
+        let (repo, husk) = (root.join("repo"), root.join("husk"));
+        fs::write(husk.join("untracked.txt"), "work\n").expect("write untracked file");
+        let git = git_output(&repo, &["worktree", "remove", "--force", "--", "../husk"]);
+        assert!(!git.status.success(), "git itself refuses: {git:?}");
+
+        let opened = GixBackend.open(&repo).expect("open repository");
+        // A relative path names the worktree it would name for Git.
+        let output = if force {
+            opened.force_remove_worktree_with_output(Path::new("../husk"))
+        } else {
+            opened.remove_worktree_with_output(&husk)
+        }
+        .expect("remove the stale worktree");
+        assert_eq!(output.exit_code, Some(0));
+        assert!(output.stdout.contains("left in place"), "{}", output.stdout);
+
+        let listed = opened
+            .list_worktrees(&gitcomet_core::services::CancellationToken::new())
+            .expect("list worktrees");
+        let is_listed = |path: &Path| {
+            listed
+                .iter()
+                .any(|worktree| same_path(&worktree.path, path))
+        };
+        assert!(!is_listed(&husk), "the registration is cleared");
+        assert!(is_listed(&root.join("kept")));
+        assert!(
+            is_listed(&root.join("gone")),
+            "another stale worktree is not pruned along with it"
+        );
+        assert!(!repo.join(".git/worktrees/husk").exists());
+        assert!(
+            husk.join("untracked.txt").exists(),
+            "what is left of the directory is not deleted"
+        );
+        // The branch is free again, as after any removal.
+        run_git(&repo, &["branch", "-D", "husk"]);
+    }
+}
+
+/// When only empty folders are left of the directory, nothing can be lost by
+/// deleting it along with the registration.
+#[test]
+fn worktree_remove_deletes_a_directory_left_with_only_empty_folders() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let root = repo_with_stale_worktrees(&dir);
+    let (repo, husk) = (root.join("repo"), root.join("husk"));
+    fs::remove_file(husk.join("seed.txt")).expect("delete checked-out file");
+    fs::create_dir_all(husk.join("crates/core/src")).expect("create empty folders");
+    fs::create_dir_all(husk.join("docs")).expect("create empty folder");
+
+    let output = GixBackend
+        .open(&repo)
+        .expect("open repository")
+        .remove_worktree_with_output(&husk)
+        .expect("remove the stale worktree");
+    assert_eq!(output.exit_code, Some(0));
+    assert!(!repo.join(".git/worktrees/husk").exists());
+    assert!(!husk.exists(), "{}", output.stdout);
+    assert!(output.stdout.contains("deleted too"), "{}", output.stdout);
+    assert!(root.join("kept/seed.txt").exists());
+}
+
+/// A symlink is not an empty folder, whatever it points at.
+#[cfg(unix)]
+#[test]
+fn worktree_remove_keeps_a_directory_left_with_a_symlink() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let root = repo_with_stale_worktrees(&dir);
+    let (repo, husk) = (root.join("repo"), root.join("husk"));
+    fs::remove_file(husk.join("seed.txt")).expect("delete checked-out file");
+    fs::create_dir_all(husk.join("nested")).expect("create empty folder");
+    std::os::unix::fs::symlink(root.join("kept"), husk.join("nested/link")).expect("symlink");
+
+    GixBackend
+        .open(&repo)
+        .expect("open repository")
+        .remove_worktree_with_output(&husk)
+        .expect("remove the stale worktree");
+    assert!(!repo.join(".git/worktrees/husk").exists());
+    assert!(husk.join("nested/link").exists());
+    assert!(root.join("kept/seed.txt").exists());
+}
+
+/// A lock is the user's word that a worktree must stay registered.
+#[test]
+fn worktree_remove_keeps_a_locked_registration_whose_directory_lost_its_link() {
+    let dir = tempfile::tempdir().expect("create tempdir");
+    let root = repo_with_stale_worktrees(&dir);
+    let (repo, husk) = (root.join("repo"), root.join("husk"));
+    fs::write(repo.join(".git/worktrees/husk/locked"), "portable\n").expect("lock worktree");
+
+    let opened = GixBackend.open(&repo).expect("open repository");
+    opened
+        .remove_worktree_with_output(&husk)
+        .expect_err("a locked worktree is not removed");
+    opened
+        .force_remove_worktree_with_output(&husk)
+        .expect_err("a locked worktree is not force-removed");
+    assert!(repo.join(".git/worktrees/husk").exists());
+}
