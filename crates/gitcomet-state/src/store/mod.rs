@@ -432,9 +432,10 @@ impl WorkerLoopContext<'_> {
             PreparedReduction::for_worker(refresh_message, self.thread_state, repos).into_parts();
         self.reduce_and_handle(repos, id_alloc, |app_state, repos, id| {
             let mut effects = reduce_prepared(&inputs, repos, id, app_state, message);
-            // The activation's own scan of every checkout covers their dirty state.
+            // The activation's own scan of every checkout covers their dirty
+            // state and reloads an open diff of theirs when it lands.
             for (_, lifetime, path) in &unwatched_linked {
-                effects.extend(reducer::repo_watch::linked_worktree_reloads(
+                effects.extend(reducer::repo_watch::reload_linked_worktree_sessions(
                     app_state,
                     repo_id,
                     *lifetime,
