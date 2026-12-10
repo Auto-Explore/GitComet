@@ -1,4 +1,4 @@
-# GitComet WSLg Testing
+# GitComet WSL Testing
 
 ### WSLg
 
@@ -63,7 +63,9 @@ When GitComet opens a repository through `\\wsl.localhost\<distro>` or `\\wsl$\<
    ```
 
    Keep GitComet focused. After ten seconds, click **Refresh** once. A single “Refreshing repository…” toast should appear immediately, and `manual-refresh.txt` should appear in the list.
-4. In the WSL shell, run `mv "$watch_repo/manual-refresh.txt" "$watch_repo/focus-refresh.txt"`. Refocus GitComet and check that the new name replaces the old one automatically. Only the button click should show the refresh toast.
+4. Wait at least five seconds after the click, because a focus within five seconds of a refresh does not refresh again.
+5. In the WSL shell, run `mv "$watch_repo/manual-refresh.txt" "$watch_repo/focus-refresh.txt"`.
+6. Refocus GitComet and check that the new name replaces the old one automatically. Only the button click should show the refresh toast.
 
 ## Host Setup
 
