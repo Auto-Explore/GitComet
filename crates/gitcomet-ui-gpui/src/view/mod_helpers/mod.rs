@@ -1040,6 +1040,10 @@ pub struct GitCometView {
     /// Present only when an extension registers a sidebar tab.
     pub(super) sidebar_tabs:
         Option<super::repository_views::ViewRouter<gitcomet_extension_api::SidebarTabDescriptor>>,
+    /// Each repository's jumps between views, by workdir.
+    pub(super) view_jumps: FxHashMap<std::path::PathBuf, super::view_jumps::ViewJumps>,
+    /// The next jump's id; one counter for the window, so no id is reused.
+    pub(super) next_jump: u64,
     pub(super) tooltip_host: Entity<TooltipHost>,
     pub(super) toast_host: Entity<ToastHost>,
     pub(super) history_refs_hover_host: Entity<HistoryRefsHoverHost>,

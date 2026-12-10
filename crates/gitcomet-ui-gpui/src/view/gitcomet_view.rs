@@ -1233,6 +1233,8 @@ impl GitCometView {
             repository_views: Self::repository_view_router(cx),
             details_tabs: Self::details_tab_router(cx),
             sidebar_tabs: Self::sidebar_tab_router(cx),
+            view_jumps: Default::default(),
+            next_jump: 0,
             tooltip_host,
             toast_host,
             history_refs_hover_host,
@@ -2683,7 +2685,7 @@ impl GitCometView {
             }
             MainSlot::Document | MainSlot::View(_) | MainSlot::History => {}
         }
-        if self.route_extension_navigation(forward, cx) {
+        if self.route_jump(forward, cx) || self.route_extension_navigation(forward, cx) {
             return;
         }
         let Some(repo_id) = self.diff_renderer.read(cx).active_repo_id() else {

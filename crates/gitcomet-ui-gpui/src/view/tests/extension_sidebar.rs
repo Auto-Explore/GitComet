@@ -655,8 +655,8 @@ fn row_buttons_menus_and_decorator_menus_reach_their_rows(cx: &mut gpui::TestApp
         host.update(app, |host, cx| host.open_menu_labels_for_test(cx))
     });
     assert!(
-        labels.len() > 1 && labels.last().map(String::as_str) == Some("Review worktree"),
-        "the worktree's own menu, then the decorator's entry: {labels:?}"
+        labels.len() > 2 && labels[labels.len() - 2..] == ["Review worktree", "Remove worktree"],
+        "the worktree's own menu, then the decorator's entry above Remove worktree: {labels:?}"
     );
 }
 

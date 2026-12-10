@@ -3,6 +3,7 @@ use super::*;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use crate::view::repository_views::{MORE_VIEWS_INVOKER, RoutedArea, ViewTabs};
+use crate::view::view_jumps::JumpProbe;
 use gitcomet_extension_api::{BarItemLocation, BuiltinBarItem};
 use rustc_hash::FxHasher;
 use std::cell::RefCell;
@@ -255,6 +256,9 @@ pub(in super::super) struct ActionBarView {
     /// An extension's canvas overlay covers the active repository's view:
     /// Back is enabled to uncover it, and Forward waits.
     canvas_covered: bool,
+    /// The jumps between views Back and Forward would cross, each while the
+    /// place shown is that jump's end.
+    jump_probes: [Option<JumpProbe>; 2],
     store: Arc<AppStore>,
     state: Arc<AppState>,
     active_repo_index: ActiveRepoIndex,
@@ -331,6 +335,7 @@ impl ActionBarView {
             extension_slot: None,
             view_tabs: None,
             canvas_covered: false,
+            jump_probes: [None, None],
             store,
             state,
             active_repo_index: ui_model.read(cx).active_repo_index.clone(),
@@ -423,6 +428,19 @@ impl ActionBarView {
             return;
         }
         self.canvas_covered = covered;
+        cx.notify();
+    }
+
+    pub(in crate::view) fn set_jump_probes(
+        &mut self,
+        probes: [Option<JumpProbe>; 2],
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let any = |probes: &[Option<JumpProbe>; 2]| probes.iter().any(Option::is_some);
+        if !any(&self.jump_probes) && !any(&probes) {
+            return;
+        }
+        self.jump_probes = probes;
         cx.notify();
     }
 
@@ -780,6 +798,14 @@ impl BarItemOwner for ActionBarView {
                 })
             },
         );
+        let [jump_back, jump_forward] = self.jump_probes.each_ref().map(|probe| {
+            probe
+                .as_ref()
+                .zip(self.active_repo())
+                .is_some_and(|(probe, repo)| probe.holds(repo, cx))
+        });
+        let (nav_can_back, nav_can_forward) =
+            (nav_can_back || jump_back, nav_can_forward || jump_forward);
         let (nav_can_back, nav_can_forward) = if self.canvas_covered {
             (true, false)
         } else {
