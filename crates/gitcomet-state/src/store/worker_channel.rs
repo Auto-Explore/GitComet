@@ -346,12 +346,12 @@ impl StoreWorkerSender {
         if !self.is_alive() {
             return;
         }
-        let notice = coverage.partial_notice_since(previous);
+        let warning = coverage.warning_since(previous, linked);
         match &self.inner {
             StoreWorkerSenderInner::Command(tx) => {
-                let report = match (linked, notice) {
+                let report = match (linked, warning) {
                     (false, _) => WatchReport::Coverage(coverage),
-                    (true, Some(reason)) => WatchReport::Degraded(reason),
+                    (true, Some(warning)) => WatchReport::Degraded(warning),
                     (true, None) => return,
                 };
                 send_diagnostics::send_or_log(
@@ -368,11 +368,11 @@ impl StoreWorkerSender {
             }
             #[cfg(test)]
             StoreWorkerSenderInner::MsgForTest(_) => {
-                if let Some(reason) = notice {
+                if let Some(warning) = warning {
                     self.send_repo_monitor_or_log(
                         Msg::RepoWatchReport {
                             repo_id,
-                            report: WatchReport::Degraded(reason),
+                            report: WatchReport::Degraded(warning),
                         },
                         "repository watch coverage",
                     );

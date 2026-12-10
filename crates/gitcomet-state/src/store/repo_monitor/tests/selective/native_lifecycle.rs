@@ -125,11 +125,11 @@ fn replacing_repository_root_detaches_old_tree_and_watches_replacement() {
             {
                 Ok(Msg::RepoWatchReport {
                     report:
-                        crate::msg::WatchReport::Degraded(
+                        crate::msg::WatchReport::Degraded(crate::msg::WatchWarning::Partial(
                             RepoWatchDegradedReason::IgnorePolicyFailed
                             | RepoWatchDegradedReason::DiscoveryIncomplete
                             | RepoWatchDegradedReason::WatchLimitReached { .. },
-                        ),
+                        )),
                     ..
                 }) => {}
                 Ok(Msg::RepoExternallyChanged { .. })

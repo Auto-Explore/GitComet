@@ -171,7 +171,9 @@ fn runtime_ignore_failure_warns_and_recovers_without_another_edit() {
     assert!(matches!(
         monitor.rx.recv_timeout(Duration::from_secs(10)),
         Ok(Msg::RepoWatchReport {
-            report: crate::msg::WatchReport::Degraded(RepoWatchDegradedReason::IgnorePolicyFailed),
+            report: crate::msg::WatchReport::Degraded(crate::msg::WatchWarning::Partial(
+                RepoWatchDegradedReason::IgnorePolicyFailed
+            )),
             ..
         })
     ));

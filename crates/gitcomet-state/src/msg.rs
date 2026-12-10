@@ -31,7 +31,7 @@ pub use message::{
     BranchExistsChoice, CommitSelectMode, ConflictAutosolveMode, ConflictAutosolveStats,
     ConflictBulkChoice, ConflictBulkScope, ConflictRegionChoice, ConflictRegionResolutionUpdate,
     ContentBytes, InternalMsg, LoadedRemotes, Msg, RepoActionKind, RepoWatchDegradedReason,
-    WatchReport, WorktreeListRead, WorktreeSaveBaseline,
+    WatchReport, WatchWarning, WorktreeListRead, WorktreeSaveBaseline,
 };
 pub use repo_command_kind::RepoCommandKind;
 pub(crate) use repo_command_kind::worktree_checkout_label;

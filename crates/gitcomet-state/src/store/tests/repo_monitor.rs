@@ -525,9 +525,9 @@ fn only_current_primary_monitor_reports_change_the_repository_indicator() {
     let partial = Coverage::Partial(crate::msg::RepoWatchDegradedReason::DiscoveryIncomplete);
     assert_eq!(send(lifetime, true, true, disabled), Coverage::Unknown);
     assert_eq!(send(lifetime, true, true, partial), Coverage::Unknown);
-    assert_eq!(notifications(), 1);
+    assert_eq!(notifications(), 2);
     assert_eq!(send(lifetime, true, false, disabled), disabled);
-    assert_eq!(notifications(), 1);
+    assert_eq!(notifications(), 2);
     assert_eq!(send(lifetime, false, false, Coverage::Full), disabled);
     assert_eq!(
         send(lifetime.wrapping_add(1), true, false, Coverage::Full),
@@ -535,8 +535,42 @@ fn only_current_primary_monitor_reports_change_the_repository_indicator() {
     );
     assert_eq!(send(lifetime, true, false, partial), partial);
     assert_eq!(send(lifetime, true, false, partial), partial);
-    assert_eq!(notifications(), 2);
+    assert_eq!(notifications(), 3);
     assert_eq!(send(lifetime, true, false, Coverage::Full), Coverage::Full);
+}
+
+#[test]
+fn a_linked_worktree_whose_watcher_cannot_start_warns() {
+    use crate::model::{AppNotificationKind, RepoWatchCoverage as Coverage, WatchDisabledReason};
+    use std::sync::atomic::AtomicBool;
+    let id = RepoId(1);
+    let state = active_ready_repo_state(id, PathBuf::from("checkout"));
+    let lifetime = state.repos[0].lifetime();
+    let (store, _events) = AppStore::new_test(Arc::new(FailingBackend));
+    store.disable_repo_monitors_for_test();
+    store.replace_snapshot_for_test(Arc::new(state));
+
+    store.msg_tx.send_watch_coverage(
+        id,
+        lifetime,
+        &Arc::new(AtomicBool::new(true)),
+        true,
+        Coverage::Full,
+        Coverage::Disabled(WatchDisabledReason::NativeUnavailable),
+    );
+    store.barrier_for_test().recv().unwrap();
+
+    let state = store.snapshot();
+    assert_eq!(state.repos[0].watch_coverage, Coverage::Unknown);
+    let [warning] = state.notifications.as_slice() else {
+        panic!("expected one warning, got {:?}", state.notifications);
+    };
+    assert_eq!(warning.kind, AppNotificationKind::Warning);
+    assert_eq!(
+        warning.message,
+        "Live file watching could not start for a linked worktree. Its changes refresh when \
+         the window regains focus. Watching will retry automatically."
+    );
 }
 
 #[test]
