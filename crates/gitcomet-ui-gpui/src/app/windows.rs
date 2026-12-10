@@ -104,6 +104,7 @@ pub(crate) fn pause_filesystem_editors(id: gitcomet_core::filesystem::OperationI
 pub(crate) fn finish_filesystem_editors(
     id: gitcomet_core::filesystem::OperationId,
     changes: &[gitcomet_core::filesystem::PathChange],
+    journal: Option<gitcomet_core::filesystem::JournalMove>,
     versions: &std::collections::BTreeMap<PathBuf, gitcomet_core::filesystem::DiskVersion>,
     undo: bool,
     redo: bool,
@@ -122,7 +123,7 @@ pub(crate) fn finish_filesystem_editors(
         // re-entrantly while broadcasting a cross-window path change.
         cx.defer(move |cx| {
             let _ = view.update(cx, |view, cx| {
-                view.notify_filesystem_paths_changed(id, changes, undo, redo, cx)
+                view.notify_filesystem_paths_changed(id, changes, journal, undo, redo, cx)
             });
         });
     }

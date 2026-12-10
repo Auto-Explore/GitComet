@@ -827,9 +827,9 @@ fn capture_queries(
                 inputs.marker(repo, target);
             }
         }
-        Msg::FilesystemPathsChanged { operation, changes } => {
-            capture_filesystem(state, inputs, *operation, changes)
-        }
+        Msg::FilesystemPathsChanged {
+            operation, changes, ..
+        } => capture_filesystem(state, inputs, *operation, changes),
         Msg::FilesystemFinished(result) => {
             capture_filesystem(state, inputs, result.id, &result.changes)
         }

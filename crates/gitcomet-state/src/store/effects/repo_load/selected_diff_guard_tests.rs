@@ -66,6 +66,7 @@ fn finish_filesystem_rename(thread_state: &Arc<RwLock<Arc<AppState>>>) -> Vec<cr
         &mut state,
         Msg::FilesystemPathsChanged {
             operation: gitcomet_core::filesystem::OperationId::allocate(),
+            journal: None,
             changes,
         },
     );

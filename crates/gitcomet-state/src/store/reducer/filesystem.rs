@@ -3,7 +3,7 @@ use crate::msg::Effect;
 use crate::msg::StatusEffect;
 use crate::store::reducer::prepared::ReducerInputs;
 use gitcomet_core::domain::{DiffArea, DiffTarget, FileSource, FileStatusKind};
-use gitcomet_core::filesystem::{OperationId, OperationResult, PathChange};
+use gitcomet_core::filesystem::{JournalMove, OperationId, OperationResult, PathChange};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -116,7 +116,7 @@ pub(super) fn finished(
         if result.saved_version.is_none() {
             filesystem.awaiting_path_broadcast.insert(result.id);
         }
-        apply_paths(inputs, state, &result.changes)
+        apply_paths(inputs, state, &result.changes, result.journal)
     };
     state.filesystem.completed.push_back(result);
     effects
@@ -127,6 +127,7 @@ pub(super) fn paths_changed(
     state: &mut AppState,
     operation: OperationId,
     changes: &[PathChange],
+    journal: Option<JournalMove>,
 ) -> Vec<Effect> {
     if changes.is_empty() {
         return Vec::new();
@@ -136,14 +137,16 @@ pub(super) fn paths_changed(
     if filesystem.last_path_broadcast.replace(operation) == Some(operation) || local {
         return Vec::new();
     }
-    apply_paths(inputs, state, changes)
+    apply_paths(inputs, state, changes, journal)
 }
 
 fn apply_paths(
     inputs: &ReducerInputs,
     state: &mut AppState,
     changes: &[PathChange],
+    journal: Option<JournalMove>,
 ) -> Vec<Effect> {
+    let restored_by = journal.map(JournalMove::inverse);
     let mut effects = vec![];
     for repo in &mut state.repos {
         let root = &repo.spec.workdir;
@@ -203,16 +206,18 @@ fn apply_paths(
                     repo.file_browser.pending_reopen = None;
                 }
             }
-            repo.navigation.view_history.update_live_entries(|entry| {
-                if entry.source != FileSource::WorkingDirectory {
-                    return true;
-                }
-                let Some(next) = retarget_live(&entry.path) else {
-                    return false;
-                };
-                entry.path = next;
-                true
-            });
+            repo.navigation
+                .view_history
+                .update_live_entries(restored_by, |entry| {
+                    if entry.source != FileSource::WorkingDirectory {
+                        return true;
+                    }
+                    let Some(next) = retarget_live(&entry.path) else {
+                        return false;
+                    };
+                    entry.path = next;
+                    true
+                });
             if let Some(view) = &mut repo.diff_state.edit_return_view {
                 let mut kind = repo
                     .navigation
@@ -230,16 +235,27 @@ fn apply_paths(
                     repo.diff_state.edit_return_view = None;
                 }
             }
-            repo.navigation.main_history.update_live_entries(|entry| {
-                entry.diff_target.as_mut().is_none_or(|target| {
-                    retarget_diff(
-                        target,
-                        entry.content_preview || entry.edit_mode,
-                        &mut entry.unstaged_kind,
-                        retarget_live,
-                    )
-                })
-            });
+            repo.navigation
+                .main_history
+                .update_live_entries(restored_by, |entry| {
+                    entry.diff_target.as_mut().is_none_or(|target| {
+                        retarget_diff(
+                            target,
+                            entry.content_preview || entry.edit_mode,
+                            &mut entry.unstaged_kind,
+                            retarget_live,
+                        )
+                    })
+                });
+            if let (Some(journal), Some(new)) = (journal, &change.new) {
+                let restores = |path: &Path| root.join(path).starts_with(new);
+                repo.navigation.view_history.revive(journal, |entry| {
+                    entry.source == FileSource::WorkingDirectory && restores(&entry.path)
+                });
+                repo.navigation.main_history.revive(journal, |entry| {
+                    entry.live_content_path().is_some_and(restores)
+                });
+            }
         }
         repo.file_browser.stale = true;
         repo.file_browser.bump_rev();
@@ -283,9 +299,10 @@ mod tests {
             crate::msg::Msg::FilesystemPathsChanged {
                 operation,
                 changes: changes.to_vec(),
+                journal: None,
             },
         );
-        super::paths_changed(&inputs, state, operation, changes);
+        super::paths_changed(&inputs, state, operation, changes, None);
     }
 
     fn selected_repo(root: &Path) -> AppState {

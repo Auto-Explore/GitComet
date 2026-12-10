@@ -340,6 +340,7 @@ impl Filesystem {
                     outcome: ItemOutcome::Failed(error.to_string()),
                 }],
                 changes: Vec::new(),
+                journal: None,
                 undo_available: !self.undo.is_empty(),
                 redo_available: !self.redo.is_empty(),
             };
@@ -490,6 +491,7 @@ impl Filesystem {
                 saved_version: None,
                 items: vec![],
                 changes: vec![],
+                journal: None,
                 undo_available: !self.undo.is_empty(),
                 redo_available: !self.redo.is_empty(),
             };
@@ -577,6 +579,7 @@ impl Filesystem {
                     destination: Some(target),
                     outcome,
                 }],
+                journal: None,
                 undo_available: !self.undo.is_empty(),
                 redo_available: !self.redo.is_empty(),
             };
@@ -588,6 +591,7 @@ impl Filesystem {
             id: request.id,
             items: vec![],
             changes: vec![],
+            journal: None,
             undo_available: false,
             redo_available: false,
         };
@@ -655,6 +659,7 @@ impl Filesystem {
         });
         if !entry.steps.is_empty() && !request.native_source_move {
             self.redo.clear();
+            result.journal = Some(JournalMove::Applied(request.logical_id));
             if let Some(index) = self
                 .undo
                 .iter()
@@ -761,6 +766,13 @@ impl Filesystem {
             id: request.id,
             items: vec![],
             changes: vec![],
+            journal: entry.as_ref().and_then(|entry| entry.logical_id).map(|id| {
+                if redo {
+                    JournalMove::Applied(id)
+                } else {
+                    JournalMove::Undone(id)
+                }
+            }),
             undo_available: false,
             redo_available: false,
         };

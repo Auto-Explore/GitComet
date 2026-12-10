@@ -36,6 +36,7 @@ fn a_saved_file_row_follows_a_rename_and_expires_when_its_file_is_replaced(
         cx,
         Msg::FilesystemPathsChanged {
             operation: OperationId::allocate(),
+            journal: None,
             changes: vec![PathChange {
                 old: Some(directory.join("old.txt")),
                 new: Some(renamed.clone()),
@@ -68,6 +69,7 @@ fn a_saved_file_row_follows_a_rename_and_expires_when_its_file_is_replaced(
         cx,
         Msg::FilesystemPathsChanged {
             operation: OperationId::allocate(),
+            journal: None,
             changes: vec![
                 PathChange {
                     old: Some(renamed.clone()),

@@ -72,6 +72,7 @@ fn move_over_a_preview_keeps_only_the_source_identity_even_after_the_local_broad
                     id: operation,
                     items: Vec::new(),
                     changes: changes.clone(),
+                    journal: None,
                     saved_version: None,
                     moved_versions: Default::default(),
                     undo_available: true,
@@ -91,6 +92,7 @@ fn move_over_a_preview_keeps_only_the_source_identity_even_after_the_local_broad
         }
         let notify = |operation| Msg::FilesystemPathsChanged {
             operation,
+            journal: None,
             changes: changes.clone(),
         };
         dispatch(&mut state, notify(operation));
@@ -170,6 +172,7 @@ fn directory_move_preserves_the_index_path_for_a_deletion_and_retires_removed_un
         &mut state,
         Msg::FilesystemPathsChanged {
             operation: gitcomet_core::filesystem::OperationId::allocate(),
+            journal: None,
             changes: vec![PathChange {
                 old: Some(root.join("folder")),
                 new: Some(root.join("moved")),
@@ -197,6 +200,7 @@ fn directory_move_preserves_the_index_path_for_a_deletion_and_retires_removed_un
         &mut state,
         Msg::FilesystemPathsChanged {
             operation: gitcomet_core::filesystem::OperationId::allocate(),
+            journal: None,
             changes: vec![PathChange {
                 old: Some(root.join(new_path)),
                 new: None,
@@ -243,6 +247,7 @@ fn leaving_a_removed_editor_does_not_restore_its_missing_file_to_viewer_history(
         &mut state,
         Msg::FilesystemPathsChanged {
             operation: gitcomet_core::filesystem::OperationId::allocate(),
+            journal: None,
             changes: vec![PathChange {
                 old: Some(root.join("removed")),
                 new: None,
@@ -299,6 +304,7 @@ fn reopening_a_recreated_file_in_an_inactive_tab_records_a_new_identity() {
             id: op,
             items: Vec::new(),
             changes: deletion.clone(),
+            journal: None,
             saved_version: None,
             moved_versions: Default::default(),
             undo_available: true,
@@ -309,6 +315,7 @@ fn reopening_a_recreated_file_in_an_inactive_tab_records_a_new_identity() {
         &mut state,
         Msg::FilesystemPathsChanged {
             operation: gitcomet_core::filesystem::OperationId::allocate(),
+            journal: None,
             changes: vec![PathChange {
                 old: None,
                 new: Some(root.join("name")),
@@ -320,6 +327,7 @@ fn reopening_a_recreated_file_in_an_inactive_tab_records_a_new_identity() {
     dispatch(&mut state, Msg::AcknowledgeFilesystemResults(vec![op]));
     let repeat = || Msg::FilesystemPathsChanged {
         operation: op,
+        journal: None,
         changes: deletion.clone(),
     };
     dispatch(&mut state, repeat());

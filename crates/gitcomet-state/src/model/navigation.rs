@@ -2,6 +2,7 @@
 
 use super::{Loadable, RangeSelection, RepoId, RepoState};
 use gitcomet_core::domain::*;
+use gitcomet_core::filesystem::JournalMove;
 use rustc_hash::FxHashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -169,7 +170,7 @@ impl PartialEq for MainViewSnapshot {
 }
 
 impl MainViewSnapshot {
-    fn live_content_path(&self) -> Option<&Path> {
+    pub(crate) fn live_content_path(&self) -> Option<&Path> {
         match &self.diff_target {
             Some(DiffTarget::WorkingTree {
                 path,
@@ -288,7 +289,13 @@ pub struct NavStack<T> {
 struct NavEntry<T> {
     id: NavEntryId,
     value: T,
-    retired: bool,
+    retired: Option<Retirement>,
+}
+
+/// A retired entry comes back only when `restored_by` returns its own file to its path.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct Retirement {
+    restored_by: Option<JournalMove>,
 }
 
 impl<T> Default for NavStack<T> {
@@ -317,11 +324,27 @@ impl<T> NavStack<T> {
         self.entries.iter().map(|entry| &entry.value)
     }
 
-    /// A known move preserves an identity. A removed target remains unavailable even if its path returns.
-    pub(crate) fn update_live_entries(&mut self, mut update: impl FnMut(&mut T) -> bool) {
+    /// A known move preserves an identity. A removed target stays unavailable when another
+    /// file takes its path; only `restored_by`, the inverse of its removal, brings it back.
+    pub(crate) fn update_live_entries(
+        &mut self,
+        restored_by: Option<JournalMove>,
+        mut update: impl FnMut(&mut T) -> bool,
+    ) {
         for entry in &mut self.entries {
-            if !entry.retired {
-                entry.retired = !update(&mut entry.value);
+            if entry.retired.is_none() && !update(&mut entry.value) {
+                entry.retired = Some(Retirement { restored_by });
+            }
+        }
+    }
+
+    pub(crate) fn revive(&mut self, restored_by: JournalMove, restored: impl Fn(&T) -> bool) {
+        let retirement = Some(Retirement {
+            restored_by: Some(restored_by),
+        });
+        for entry in &mut self.entries {
+            if entry.retired == retirement && restored(&entry.value) {
+                entry.retired = None;
             }
         }
     }
@@ -329,7 +352,7 @@ impl<T> NavStack<T> {
     pub(crate) fn current_is_retired(&self) -> bool {
         self.entries
             .get(self.cursor)
-            .is_some_and(|entry| entry.retired)
+            .is_some_and(|entry| entry.retired.is_some())
     }
 
     /// The entry at the cursor; `None` while the stack is empty.
@@ -353,7 +376,7 @@ impl<T> NavStack<T> {
     fn index_of(&self, id: NavEntryId) -> Option<usize> {
         self.entries
             .iter()
-            .position(|entry| entry.id == id && !entry.retired)
+            .position(|entry| entry.id == id && entry.retired.is_none())
     }
 
     /// The entry `id` names, while the stack still holds it.
@@ -365,7 +388,7 @@ impl<T> NavStack<T> {
         self.entries.push(NavEntry {
             id: NavEntryId(self.next_id),
             value: entry,
-            retired: false,
+            retired: None,
         });
         self.next_id += 1;
     }
@@ -403,7 +426,11 @@ impl<T> NavStack<T> {
 
     fn step_index(&self, dir: ViewNavDir) -> Option<usize> {
         let end = self.entries.len() + usize::from(self.unrecorded_tail.is_some());
-        let live = |i: &usize| self.entries.get(*i).is_none_or(|entry| !entry.retired);
+        let live = |i: &usize| {
+            self.entries
+                .get(*i)
+                .is_none_or(|entry| entry.retired.is_none())
+        };
         match dir {
             ViewNavDir::Back => (0..self.cursor.min(end)).rev().find(live),
             ViewNavDir::Forward => (self.cursor.saturating_add(1)..end).find(live),
@@ -482,7 +509,7 @@ impl<T: Clone + PartialEq> NavStack<T> {
             && self
                 .entries
                 .get(self.cursor - 1)
-                .is_some_and(|previous| !previous.retired && previous.value == entry)
+                .is_some_and(|previous| previous.retired.is_none() && previous.value == entry)
         {
             self.cursor -= 1;
         } else {
@@ -514,7 +541,7 @@ impl<T: Clone + PartialEq> NavStack<T> {
         let found = self
             .entries
             .iter()
-            .position(|stored| !stored.retired && stored.value == entry);
+            .position(|stored| stored.retired.is_none() && stored.value == entry);
         match found {
             Some(idx) => self.cursor = idx,
             None => {
@@ -531,17 +558,24 @@ impl NavStack<MainViewSnapshot> {
         push: bool,
         reopened_file: bool,
     ) -> bool {
-        let keep_retired = self.current_is_retired()
-            && !reopened_file
-            && view.live_content_path().is_some_and(|path| {
-                self.current().and_then(MainViewSnapshot::live_content_path) == Some(path)
+        let kept = self
+            .entries
+            .get(self.cursor)
+            .and_then(|entry| entry.retired)
+            .filter(|_| {
+                !reopened_file
+                    && view.live_content_path().is_some_and(|path| {
+                        self.current().and_then(MainViewSnapshot::live_content_path) == Some(path)
+                    })
             });
-        if keep_retired && self.current() == Some(&view) {
+        if kept.is_some() && self.current() == Some(&view) {
             return false;
         }
         let added = self.reconcile(view, push);
-        if keep_retired && let Some(entry) = self.entries.get_mut(self.cursor) {
-            entry.retired = true;
+        if kept.is_some()
+            && let Some(entry) = self.entries.get_mut(self.cursor)
+        {
+            entry.retired = kept;
         }
         added
     }

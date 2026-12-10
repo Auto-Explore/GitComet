@@ -200,6 +200,7 @@ fn explicitly_revealed_ignored_files_remain_listed_after_file_or_parent_renames(
             &mut state,
             Msg::FilesystemPathsChanged {
                 operation: result.id,
+                journal: result.journal,
                 changes: result.changes,
             },
         ));

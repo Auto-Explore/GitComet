@@ -901,6 +901,7 @@ fn known_removal_retires_live_preview_and_editor_ids_even_after_same_name_recrea
             &mut state,
             Msg::FilesystemPathsChanged {
                 operation: gitcomet_core::filesystem::OperationId::allocate(),
+                journal: None,
                 changes: vec![PathChange {
                     old: Some(absolute.clone()),
                     new: moved_to,
@@ -919,6 +920,7 @@ fn known_removal_retires_live_preview_and_editor_ids_even_after_same_name_recrea
             &mut state,
             Msg::FilesystemPathsChanged {
                 operation: gitcomet_core::filesystem::OperationId::allocate(),
+                journal: None,
                 changes: vec![PathChange {
                     old: None,
                     new: Some(absolute),
@@ -950,6 +952,126 @@ fn known_removal_retires_live_preview_and_editor_ids_even_after_same_name_recrea
         }
         assert!(state.repos[0].navigation.main_history.get(editor).is_none());
     }
+}
+
+#[test]
+fn undoing_a_move_out_of_the_repository_brings_back_the_visits_it_retired() {
+    use gitcomet_core::domain::FileSource;
+    use gitcomet_core::filesystem::{Filesystem, Operation, Request, TransferIntent};
+    let directory = tempfile::tempdir().unwrap();
+    let base = canonicalize_or_original(directory.path().to_path_buf());
+    let root = base.join("repo");
+    let outside = base.join("outside");
+    std::fs::create_dir(&root).unwrap();
+    std::fs::create_dir(&outside).unwrap();
+    let mut state = tabs();
+    state.repos[0].set_spec(RepoSpec {
+        workdir: root.clone(),
+    });
+    let lifetime = state.repos[0].lifetime();
+    let absolute = root.join("a.rs");
+    std::fs::write(&absolute, "contents").unwrap();
+    std::fs::write(root.join("b.rs"), "other").unwrap();
+    let open = |path: &str| Msg::OpenFileContent {
+        repo_id: A,
+        source: FileSource::WorkingDirectory,
+        path: path.into(),
+    };
+    dispatch(&mut state, open("a.rs"));
+    let visit = state.repos[0].navigation.history_entry().unwrap();
+    let file = state.repos[0].navigation.view_history.current_id().unwrap();
+    dispatch(&mut state, open("b.rs"));
+    let available = |state: &AppState| {
+        let repo = &state.repos[0];
+        (
+            NavigationTarget::HistoryEntry(visit).available_in(repo),
+            repo.navigation.view_history.get(file).is_some(),
+        )
+    };
+    let mut filesystem = Filesystem::default();
+    let mut run = |state: &mut AppState, operation| {
+        let result = filesystem.execute(Request::new(operation), |_| {});
+        assert!(result.succeeded(), "{:#?}", result.items);
+        dispatch(state, Msg::FilesystemFinished(result));
+    };
+    run(
+        &mut state,
+        Operation::Transfer {
+            sources: vec![absolute.clone()],
+            destination: outside,
+            intent: TransferIntent::Move,
+        },
+    );
+    assert_eq!(available(&state), (false, false));
+    run(&mut state, Operation::Undo);
+    assert_eq!(std::fs::read_to_string(&absolute).unwrap(), "contents");
+    assert_eq!(available(&state), (true, true));
+    dispatch(
+        &mut state,
+        restore(A, lifetime, 1, NavigationTarget::HistoryEntry(visit)),
+    );
+    assert_eq!(
+        state.repos[0].diff_state.diff_target,
+        Some(DiffTarget::working_tree("a.rs".into(), DiffArea::Unstaged))
+    );
+    run(&mut state, Operation::Redo);
+    assert_eq!(available(&state), (false, false));
+}
+
+#[test]
+fn undoing_a_trash_brings_back_its_visits_but_a_file_created_in_its_place_does_not() {
+    use gitcomet_core::domain::FileSource;
+    use gitcomet_core::filesystem::{JournalMove, OperationId, PathChange};
+    let directory = tempfile::tempdir().unwrap();
+    let root = directory.path().to_path_buf();
+    let mut state = tabs();
+    state.repos[0].set_spec(RepoSpec {
+        workdir: root.clone(),
+    });
+    let absolute = root.join("a.rs");
+    std::fs::write(&absolute, "contents").unwrap();
+    std::fs::write(root.join("b.rs"), "other").unwrap();
+    let open = |path: &str| Msg::OpenFileContent {
+        repo_id: A,
+        source: FileSource::WorkingDirectory,
+        path: path.into(),
+    };
+    dispatch(&mut state, open("a.rs"));
+    let visit = state.repos[0].navigation.history_entry().unwrap();
+    let file = state.repos[0].navigation.view_history.current_id().unwrap();
+    dispatch(&mut state, open("b.rs"));
+    let available = |state: &AppState| {
+        let repo = &state.repos[0];
+        (
+            NavigationTarget::HistoryEntry(visit).available_in(repo),
+            repo.navigation.view_history.get(file).is_some(),
+        )
+    };
+    let (trash, create) = (OperationId::allocate(), OperationId::allocate());
+    let removed = (Some(absolute.clone()), None);
+    let returned = (None, Some(absolute.clone()));
+    for (journal, (old, new), expected) in [
+        (JournalMove::Applied(trash), removed.clone(), false),
+        (JournalMove::Applied(create), returned.clone(), false),
+        (JournalMove::Undone(create), removed, false),
+        (JournalMove::Undone(trash), returned, true),
+    ] {
+        dispatch(
+            &mut state,
+            Msg::FilesystemPathsChanged {
+                operation: OperationId::allocate(),
+                changes: vec![PathChange { old, new }],
+                journal: Some(journal),
+            },
+        );
+        assert_eq!(available(&state), (expected, expected), "after {journal:?}");
+    }
+    let history = &state.repos[0].navigation;
+    assert_eq!(
+        history.main_history.peek_step(ViewNavDir::Back),
+        history.main_history.get(visit)
+    );
+    assert!(history.view_history.can_back());
 }
 
 #[test]
@@ -1003,6 +1125,7 @@ fn exact_replay_follows_a_known_live_rename_and_opens_a_deleted_historical_file(
         &mut state,
         Msg::FilesystemPathsChanged {
             operation: gitcomet_core::filesystem::OperationId::allocate(),
+            journal: None,
             changes: vec![gitcomet_core::filesystem::PathChange {
                 old: Some(from),
                 new: Some(to.clone()),
@@ -1026,6 +1149,7 @@ fn exact_replay_follows_a_known_live_rename_and_opens_a_deleted_historical_file(
         &mut state,
         Msg::FilesystemPathsChanged {
             operation: gitcomet_core::filesystem::OperationId::allocate(),
+            journal: None,
             changes: vec![gitcomet_core::filesystem::PathChange {
                 old: Some(to),
                 new: None,

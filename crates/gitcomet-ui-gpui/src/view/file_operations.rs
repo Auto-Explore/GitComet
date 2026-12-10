@@ -239,12 +239,16 @@ impl GitCometView {
         &mut self,
         operation: OperationId,
         changes: Vec<gitcomet_core::filesystem::PathChange>,
+        journal: Option<gitcomet_core::filesystem::JournalMove>,
         undo: bool,
         redo: bool,
         _cx: &mut gpui::Context<Self>,
     ) {
-        self.store
-            .dispatch(Msg::FilesystemPathsChanged { operation, changes });
+        self.store.dispatch(Msg::FilesystemPathsChanged {
+            operation,
+            changes,
+            journal,
+        });
         self.store
             .dispatch(Msg::FilesystemJournalUpdated { undo, redo });
     }
@@ -427,6 +431,7 @@ impl GitCometView {
             crate::app::finish_filesystem_editors(
                 result.id,
                 &result.changes,
+                result.journal,
                 &result.moved_versions,
                 result.undo_available,
                 result.redo_available,

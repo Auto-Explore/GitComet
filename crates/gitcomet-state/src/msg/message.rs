@@ -319,6 +319,7 @@ pub enum Msg {
     FilesystemPathsChanged {
         operation: gitcomet_core::filesystem::OperationId,
         changes: Vec<gitcomet_core::filesystem::PathChange>,
+        journal: Option<gitcomet_core::filesystem::JournalMove>,
     },
     SelectExplorerPath {
         repo_id: RepoId,

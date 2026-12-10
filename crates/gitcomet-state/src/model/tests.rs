@@ -169,6 +169,34 @@ fn nav_stack_reconcile_seeds_origin_pushes_and_updates_in_place() {
 }
 
 #[test]
+fn a_retired_view_rewritten_in_place_comes_back_when_its_removal_is_undone() {
+    use gitcomet_core::filesystem::{JournalMove, OperationId};
+    let preview = MainViewSnapshot {
+        diff_target: Some(DiffTarget::working_tree(
+            PathBuf::from("a.rs"),
+            DiffArea::Unstaged,
+        )),
+        content_preview: true,
+        ..Default::default()
+    };
+    let undo = JournalMove::Undone(OperationId(7));
+    let mut h: NavStack<MainViewSnapshot> = NavStack::default();
+    h.reconcile_view(preview.clone(), true, false);
+    h.update_live_entries(Some(undo), |_| false);
+    let rewritten = MainViewSnapshot {
+        unstaged_kind: Some(FileStatusKind::Deleted),
+        ..preview.clone()
+    };
+    h.reconcile_view(rewritten.clone(), false, false);
+    assert_eq!(h.current(), Some(&rewritten));
+    assert!(h.current_is_retired());
+    h.revive(undo, |view| {
+        view.live_content_path() == preview.live_content_path()
+    });
+    assert!(!h.current_is_retired());
+}
+
+#[test]
 fn view_history_records_and_navigates() {
     let mut h: NavStack<ViewHistoryEntry> = NavStack::default();
     assert!(!h.can_back());

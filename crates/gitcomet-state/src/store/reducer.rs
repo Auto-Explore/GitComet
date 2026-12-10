@@ -777,9 +777,11 @@ fn reduce_inner(
             vec![]
         }
         Msg::FilesystemFinished(result) => filesystem::finished(inputs, state, result),
-        Msg::FilesystemPathsChanged { operation, changes } => {
-            filesystem::paths_changed(inputs, state, operation, &changes)
-        }
+        Msg::FilesystemPathsChanged {
+            operation,
+            changes,
+            journal,
+        } => filesystem::paths_changed(inputs, state, operation, &changes, journal),
         Msg::SelectExplorerPath {
             repo_id,
             path,
