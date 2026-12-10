@@ -3,6 +3,7 @@
     reason = "deletes the crash log the user dismissed"
 )]
 
+use super::panes::main::MainPaneContent;
 use super::repository_views::MainSlot;
 use super::*;
 
@@ -2602,11 +2603,17 @@ impl GitCometView {
                     return;
                 };
                 let (handled, in_diff, drawn_by) = if target.entity_id() == primary {
-                    let in_diff = !main.read(cx).history_takes_search(window, cx);
+                    let pane = main.read(cx);
+                    let in_diff = !pane.history_takes_search(window, cx);
+                    let drawn_by = match pane.active_content(cx) {
+                        MainPaneContent::Split if !in_diff => pane.history_view.entity_id(),
+                        MainPaneContent::Split => target.entity_id(),
+                        _ => main.entity_id(),
+                    };
                     let handled = main.update(cx, |main, cx| {
                         main.navigate_search_match(forward, window, cx)
                     });
-                    (handled, in_diff, main.entity_id())
+                    (handled, in_diff, drawn_by)
                 } else {
                     let handled = target.update(cx, |pane, cx| {
                         if forward {
