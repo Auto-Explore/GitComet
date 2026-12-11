@@ -49,7 +49,7 @@ fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_wor
 fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailable_git_effect_result 539 -
 fn-lines crates/gitcomet-state/src/store/mod.rs::handle_effects 167 -
 fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 471 -
-fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1589 -
+fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1555 -
 fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 306 -
 fn-lines crates/gitcomet-state/src/store/reducer/auth.rs::retry_msg_for_repo_command 297 -
 fn-lines crates/gitcomet-state/src/store/reducer/diff_selection.rs::global_nav 165 -

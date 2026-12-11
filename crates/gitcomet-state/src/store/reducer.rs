@@ -42,6 +42,7 @@ mod repo_management;
 mod repo_watch;
 mod repository_preferences;
 mod reword;
+mod sequencer;
 mod settings;
 mod submodule_trust;
 #[cfg(test)]
@@ -201,28 +202,6 @@ fn track_sequencer_effects(state: &mut AppState, effects: &[Effect]) {
             repo_state.bump_ops_rev();
         }
     }
-}
-
-/// Continue and Abort act on sequencer state another command may still be
-/// writing: a revert shows REVERT_HEAD while its commit step waits on a slow
-/// signer, and an Abort then would reset under the commit. Only such commands
-/// count — a merge tool or a submodule clone can run for minutes without
-/// touching it.
-fn sequencer_step_blocked(inputs: &ReducerInputs, state: &mut AppState, repo_id: RepoId) -> bool {
-    let busy = state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .is_some_and(|repo| repo.sequencer_actions_in_flight > 0);
-    if busy {
-        util::push_notification(
-            inputs,
-            state,
-            crate::model::AppNotificationKind::Warning,
-            "Wait for the running Git operation to finish, then continue or abort.".to_string(),
-        );
-    }
-    busy
 }
 
 fn begin_commit_action(state: &mut AppState, repo_id: RepoId) {
@@ -1871,36 +1850,8 @@ fn reduce_inner(
                 onto,
             })]
         }
-        Msg::RebaseContinue { repo_id } => {
-            if let Some(request_id) = state
-                .repos
-                .iter()
-                .find(|repo| repo.id == repo_id)
-                .and_then(|repo| repo.reword.continuation)
-            {
-                return reword::resume(inputs, state, repo_id, request_id);
-            }
-            if !state.git_runtime.is_available() {
-                return Vec::new();
-            }
-            if sequencer_step_blocked(inputs, state, repo_id) {
-                return Vec::new();
-            }
-            begin_local_action(state, repo_id);
-            vec![Effect::RepoCommand(RepoCommandEffect::RebaseContinue {
-                repo_id,
-                auth: None,
-            })]
-        }
-        Msg::RebaseAbort { repo_id } => {
-            if sequencer_step_blocked(inputs, state, repo_id) {
-                return Vec::new();
-            }
-            begin_local_action(state, repo_id);
-            vec![Effect::RepoCommand(RepoCommandEffect::RebaseAbort {
-                repo_id,
-            })]
-        }
+        Msg::RebaseContinue { repo_id } => sequencer::rebase_continue(inputs, state, repo_id),
+        Msg::RebaseAbort { repo_id } => sequencer::rebase_abort(inputs, state, repo_id),
         Msg::LoadInteractiveRebaseSetup { repo_id, base } => {
             actions_emit_effects::load_interactive_rebase_setup(state, repo_id, base)
         }
@@ -1951,13 +1902,7 @@ fn reduce_inner(
         Msg::CancelInteractiveCherryPickSetup { repo_id } => {
             actions_emit_effects::cancel_interactive_cherry_pick_setup(state, repo_id)
         }
-        Msg::MergeAbort { repo_id } if sequencer_step_blocked(inputs, state, repo_id) => Vec::new(),
-        Msg::MergeAbort { repo_id } => {
-            begin_local_action(state, repo_id);
-            vec![Effect::RepoCommand(RepoCommandEffect::MergeAbort {
-                repo_id,
-            })]
-        }
+        Msg::MergeAbort { repo_id } => sequencer::merge_abort(inputs, state, repo_id),
         Msg::CreateTag {
             repo_id,
             name,
