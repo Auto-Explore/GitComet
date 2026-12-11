@@ -458,6 +458,43 @@ impl RepoCommandEffect {
 }
 
 impl RepoCommandEffect {
+    /// The failure reply of a submodule trust check; `None` for other commands.
+    fn submodule_trust_failed(self, error: gitcomet_core::error::Error) -> Option<InternalMsg> {
+        match self {
+            RepoCommandEffect::CheckSubmoduleAddTrust {
+                repo_id,
+                url,
+                path,
+                branch,
+                name,
+                force,
+                ..
+            } => Some(InternalMsg::SubmoduleAddTrustChecked {
+                repo_id,
+                url,
+                path,
+                branch,
+                name,
+                force,
+                result: Err(error),
+            }),
+            RepoCommandEffect::CheckSubmoduleUpdateTrust { repo_id, .. } => {
+                Some(InternalMsg::SubmoduleUpdateTrustChecked {
+                    repo_id,
+                    result: Err(error),
+                })
+            }
+            RepoCommandEffect::CheckSubmoduleLoadTrust { repo_id, path, .. } => {
+                Some(InternalMsg::SubmoduleLoadTrustChecked {
+                    repo_id,
+                    path,
+                    result: Err(error),
+                })
+            }
+            _ => None,
+        }
+    }
+
     pub(crate) fn failed(self, error: gitcomet_core::error::Error) -> Option<InternalMsg> {
         match self {
             RepoCommandEffect::SaveWorktreeFile {
@@ -568,35 +605,10 @@ impl RepoCommandEffect {
                 }
                 .finished(repo_id, Err(error)),
             ),
-            RepoCommandEffect::CheckSubmoduleAddTrust {
-                repo_id,
-                url,
-                path,
-                branch,
-                name,
-                force,
-                ..
-            } => Some(InternalMsg::SubmoduleAddTrustChecked {
-                repo_id,
-                url,
-                path,
-                branch,
-                name,
-                force,
-                result: Err(error),
-            }),
-            RepoCommandEffect::CheckSubmoduleUpdateTrust { repo_id, .. } => {
-                Some(InternalMsg::SubmoduleUpdateTrustChecked {
-                    repo_id,
-                    result: Err(error),
-                })
-            }
-            RepoCommandEffect::CheckSubmoduleLoadTrust { repo_id, path, .. } => {
-                Some(InternalMsg::SubmoduleLoadTrustChecked {
-                    repo_id,
-                    path,
-                    result: Err(error),
-                })
+            effect @ (RepoCommandEffect::CheckSubmoduleAddTrust { .. }
+            | RepoCommandEffect::CheckSubmoduleUpdateTrust { .. }
+            | RepoCommandEffect::CheckSubmoduleLoadTrust { .. }) => {
+                effect.submodule_trust_failed(error)
             }
             RepoCommandEffect::AddSubmodule {
                 repo_id,

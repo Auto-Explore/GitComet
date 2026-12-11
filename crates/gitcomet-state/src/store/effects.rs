@@ -531,19 +531,13 @@ pub(super) fn schedule_effect(
                 );
             }
         }
-        Effect::LoadLargeFileSupport { repo_id } => {
-            if let Some((msg_tx, cancellation)) =
-                repo_load_context(thread_state, repos, msg_tx, repo_id)
-            {
-                repo_load::schedule_load_large_file_support(
-                    metadata_executor,
-                    repos,
-                    msg_tx,
-                    repo_id,
-                    cancellation,
-                );
-            }
-        }
+        Effect::LoadLargeFileSupport { repo_id } => repo_load::schedule_load_large_file_support(
+            metadata_executor,
+            thread_state,
+            repos,
+            msg_tx,
+            repo_id,
+        ),
         Effect::LoadFileBrowser { repo_id, source } => {
             if let Some((msg_tx, cancellation)) =
                 load_tokens::file_browser_load_context(thread_state, repos, msg_tx, repo_id)
