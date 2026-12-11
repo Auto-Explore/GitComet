@@ -2,21 +2,15 @@
 
 use crate::git_flow::config::{FlowConfig, FlowProblem};
 use crate::git_flow::inputs::{GitFlowInputs, SharedFlowFile};
+use crate::git_flow::record::PausedOperation;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct GitFlowSnapshot {
     /// `None` when the repository does not use Git Flow.
     pub config: Option<FlowConfig>,
     pub problems: Vec<FlowProblem>,
-    pub state_files: FlowStateFilePresence,
-}
-
-/// Which records of a paused Git Flow operation exist.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub struct FlowStateFilePresence {
-    pub own_operation: bool,
-    pub next_merge: bool,
-    pub avh_merge_base: bool,
+    /// The finish paused in this worktree, which Continue and Abort act on.
+    pub paused: Option<PausedOperation>,
 }
 
 impl GitFlowSnapshot {
@@ -28,15 +22,15 @@ impl GitFlowSnapshot {
                 message: message.clone(),
             });
         }
-        let files = &inputs.state_files;
+        let paused =
+            PausedOperation::from_state_files(&inputs.state_files).unwrap_or_else(|message| {
+                problems.push(FlowProblem::StateFileUnreadable { message });
+                None
+            });
         Self {
             config: parsed.config,
             problems,
-            state_files: FlowStateFilePresence {
-                own_operation: files.own_operation.is_some(),
-                next_merge: files.next_merge.is_some(),
-                avh_merge_base: files.avh_merge_base.is_some(),
-            },
+            paused,
         }
     }
 }
@@ -45,18 +39,19 @@ impl GitFlowSnapshot {
 mod tests {
     use crate::git_flow::config::{FlowProblem, FlowSource};
     use crate::git_flow::inputs::{ConfigEntry, FlowStateFiles, GitFlowInputs, SharedFlowFile};
-    use crate::git_flow::snapshot::{FlowStateFilePresence, GitFlowSnapshot};
+    use crate::git_flow::record::PausedOperation;
+    use crate::git_flow::snapshot::GitFlowSnapshot;
 
     #[test]
-    fn test_from_inputs_parses_config_and_notes_files() {
+    fn test_from_inputs_parses_config_and_the_paused_operation() {
         let snapshot = GitFlowSnapshot::from_inputs(&GitFlowInputs {
             config: vec![ConfigEntry::new("gitflow.branch.master", Some("main"))],
             core_hooks_path: None,
             shared_file: SharedFlowFile::Unreadable("bad line 3".to_owned()),
             state_files: FlowStateFiles {
                 own_operation: None,
-                next_merge: Some(b"{}".to_vec()),
-                avh_merge_base: Some(Vec::new()),
+                next_merge: None,
+                avh_merge_base: Some(b"develop\n".to_vec()),
             },
         });
         assert_eq!(
@@ -70,12 +65,26 @@ mod tests {
             }]
         );
         assert_eq!(
-            snapshot.state_files,
-            FlowStateFilePresence {
-                own_operation: false,
-                next_merge: true,
-                avh_merge_base: true,
-            }
+            snapshot.paused,
+            Some(PausedOperation::Avh {
+                target: "develop".to_owned()
+            })
         );
+    }
+
+    #[test]
+    fn test_an_unreadable_state_file_is_a_problem_not_a_pause() {
+        let snapshot = GitFlowSnapshot::from_inputs(&GitFlowInputs {
+            state_files: FlowStateFiles {
+                own_operation: Some(b"{".to_vec()),
+                ..FlowStateFiles::default()
+            },
+            ..GitFlowInputs::default()
+        });
+        assert_eq!(snapshot.paused, None);
+        assert!(matches!(
+            snapshot.problems.as_slice(),
+            [FlowProblem::StateFileUnreadable { .. }]
+        ));
     }
 }

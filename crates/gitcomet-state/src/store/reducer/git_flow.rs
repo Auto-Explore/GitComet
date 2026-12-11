@@ -75,7 +75,7 @@ fn flow_config(repo_state: &RepoState) -> Option<&FlowConfig> {
 }
 
 fn facts_effect(repo_state: &RepoState) -> Option<Effect> {
-    let config = flow_config(repo_state)?.clone();
+    let config = Box::new(flow_config(repo_state)?.clone());
     let request = repo_state.git_flow_facts.as_ref()?.request.clone();
     Some(Effect::GitFlow(GitFlowEffect::LoadFacts {
         repo_id: repo_state.id,

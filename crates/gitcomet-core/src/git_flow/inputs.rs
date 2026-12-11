@@ -1,7 +1,11 @@
 //! The raw reads Git Flow settings and state are built from.
 
+use crate::git_flow::settings::FlowKey;
+
 /// The committed settings file at the repository root.
 pub const SHARED_FILE_NAME: &str = ".gitflow";
+/// The branch property Start records the base branch in.
+pub(crate) const BASE: &str = "base";
 
 /// One config value. `key` is `gitflow.<subsection>.<name>` with the section
 /// and name lower-cased, as Git compares them; the subsection keeps its case.
@@ -28,6 +32,18 @@ pub struct GitFlowInputs {
     pub core_hooks_path: Option<String>,
     pub shared_file: SharedFlowFile,
     pub state_files: FlowStateFiles,
+}
+
+impl GitFlowInputs {
+    /// `gitflow.branch.<branch>.base`, the branch it was started from.
+    pub fn branch_base(&self, branch: &str) -> Option<String> {
+        let key = FlowKey::branch(branch, BASE).to_string();
+        self.config
+            .iter()
+            .rev()
+            .find(|entry| entry.key == key)
+            .and_then(|entry| entry.value.clone())
+    }
 }
 
 /// The committed `.gitflow` file at the repository root.

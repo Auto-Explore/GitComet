@@ -5,15 +5,21 @@ use crate::branch_name::is_valid_branch_name;
 use crate::domain::CommitId;
 use crate::git_flow::classify::{FlowRole, classify};
 use crate::git_flow::config::{FlowConfig, TopicType};
-use crate::git_flow::facts::{FactsRequest, FlowFacts, LocalBranch};
+use crate::git_flow::facts::{FactsRequest, FlowFacts, GitOperation, LocalBranch};
+use crate::git_flow::finish::{FinishOptions, finish_plan};
+use crate::services::{GitHooks, MergeFastForward, TagSigning};
+use serde::{Deserialize, Serialize};
 use std::fmt;
+use std::path::PathBuf;
 
 /// The type `gitflow.multi-hotfix` lets open more than once.
 const HOTFIX: &str = "hotfix";
 
 /// One step of a command. Each carries every commit id it consumes or
-/// produces, so two plans are equal only when they would do the same thing.
-#[derive(Clone, Debug, Eq, PartialEq)]
+/// produces that the facts know, so two plans are equal only when they would
+/// do the same thing.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum FlowStep {
     /// Moves a local branch to its remote copy's tip as the facts read it.
     FastForward {
@@ -35,9 +41,121 @@ pub enum FlowStep {
     Checkout {
         branch: String,
     },
+    /// Checks out `branch` and rebases it onto `onto`.
+    Rebase {
+        branch: String,
+        onto: String,
+        from: CommitId,
+    },
+    /// Checks out `into` and merges `branch`.
+    Merge {
+        branch: String,
+        into: String,
+        fast_forward: MergeFastForward,
+        message: String,
+        hooks: GitHooks,
+    },
+    /// Checks out `into`, squashes `branch` onto it and commits.
+    Squash {
+        branch: String,
+        into: String,
+        message: String,
+        hooks: GitHooks,
+    },
+    /// Tags `on`'s tip with an annotated tag.
+    Tag {
+        tag: String,
+        on: String,
+        message: String,
+        signing: TagSigning,
+    },
+    /// Checks out `branch` and merges `source` with a merge commit.
+    Update {
+        branch: String,
+        source: UpdateSource,
+        message: String,
+        hooks: GitHooks,
+    },
+    /// Deletes the local branch and its `base` and `managed` keys.
+    DeleteBranch {
+        branch: String,
+    },
+    /// One atomic push.
+    Push {
+        remote: String,
+        branches: Vec<PushBranch>,
+        tag: Option<String>,
+        delete: Option<RemoteDelete>,
+    },
+}
+
+/// What a finish's steps 5 and 6 merge.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum UpdateSource {
+    Tag(String),
+    Branch(String),
+}
+
+impl fmt::Display for UpdateSource {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        match self {
+            Self::Tag(tag) => write!(f, "tag {tag}"),
+            Self::Branch(branch) => f.write_str(branch),
+        }
+    }
+}
+
+/// A local branch the push sends, with the remote value its lease expects;
+/// `None` when the remote lacks it.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct PushBranch {
+    pub branch: String,
+    pub expected: Option<CommitId>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct RemoteDelete {
+    pub branch: String,
+    pub expected: CommitId,
+}
+
+/// "a", "a and b", "a, b and c".
+fn and_list(items: &[&str]) -> String {
+    match items {
+        [] => String::new(),
+        [only] => (*only).to_owned(),
+        [rest @ .., last] => format!("{} and {last}", rest.join(", ")),
+    }
+}
+
+fn merge_kind(fast_forward: MergeFastForward) -> &'static str {
+    match fast_forward {
+        MergeFastForward::Never => "merge commit",
+        MergeFastForward::Allow => "fast-forward when possible",
+        MergeFastForward::Only => "fast-forward only",
+    }
 }
 
 impl FlowStep {
+    /// The local branch the step can move, which Abort puts back.
+    pub fn moved_branch(&self) -> Option<&str> {
+        match self {
+            Self::FastForward { branch, .. }
+            | Self::Rebase { branch, .. }
+            | Self::Update { branch, .. }
+            | Self::DeleteBranch { branch } => Some(branch),
+            Self::Merge { into, .. } | Self::Squash { into, .. } => Some(into),
+            Self::CreateBranch { .. }
+            | Self::RecordBase { .. }
+            | Self::Checkout { .. }
+            | Self::Tag { .. }
+            | Self::Push { .. } => None,
+        }
+    }
+
     /// The step as the preview lists it.
     pub fn describe(&self) -> String {
         match self {
@@ -49,26 +167,62 @@ impl FlowStep {
             } => format!("Create {branch} from {start_point}"),
             Self::RecordBase { branch, base } => format!("Record {base} as the base of {branch}"),
             Self::Checkout { branch } => format!("Check out {branch}"),
+            Self::Rebase { branch, onto, .. } => format!("Rebase {branch} onto {onto}"),
+            Self::Merge {
+                branch,
+                into,
+                fast_forward,
+                ..
+            } => format!("Merge {branch} into {into} ({})", merge_kind(*fast_forward)),
+            Self::Squash { branch, into, .. } => format!("Squash {branch} into {into}"),
+            Self::Tag { tag, .. } => format!("Tag {tag}"),
+            Self::Update { branch, source, .. } => format!("Merge {source} into {branch}"),
+            Self::DeleteBranch { branch } => format!("Delete {branch}"),
+            Self::Push {
+                remote,
+                branches,
+                tag,
+                delete,
+            } => {
+                let pushed: Vec<&str> = branches
+                    .iter()
+                    .map(|branch| branch.branch.as_str())
+                    .chain(tag.as_deref())
+                    .collect();
+                match (pushed.is_empty(), delete) {
+                    (false, None) => format!("Push {} to {remote}", and_list(&pushed)),
+                    (false, Some(delete)) => format!(
+                        "Push {} to {remote} and delete {} there",
+                        and_list(&pushed),
+                        delete.branch
+                    ),
+                    (true, Some(delete)) => format!("Delete {} on {remote}", delete.branch),
+                    (true, None) => format!("Push nothing to {remote}"),
+                }
+            }
         }
     }
 }
 
 /// What a plan does, for the command log and the hooks.
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum FlowCommand {
     Start { type_id: String, branch: String },
+    Finish { type_id: String, branch: String },
 }
 
 impl FlowCommand {
     /// The branch the command works on.
     pub fn branch(&self) -> &str {
         match self {
-            Self::Start { branch, .. } => branch,
+            Self::Start { branch, .. } | Self::Finish { branch, .. } => branch,
         }
     }
 }
 
-#[derive(Clone, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct FlowPlan {
     pub command: FlowCommand,
     pub steps: Vec<FlowStep>,
@@ -103,6 +257,7 @@ impl StartOptions {
     pub fn facts_request(&self) -> FactsRequest {
         FactsRequest {
             revisions: vec![self.start_point.trim().to_owned()],
+            ..FactsRequest::default()
         }
     }
 }
@@ -111,18 +266,21 @@ impl StartOptions {
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum FlowOptions {
     Start(StartOptions),
+    Finish(FinishOptions),
 }
 
 impl FlowOptions {
     pub fn facts_request(&self) -> FactsRequest {
         match self {
             Self::Start(options) => options.facts_request(),
+            Self::Finish(options) => options.facts_request(),
         }
     }
 
     pub fn plan(&self, config: &FlowConfig, facts: &FlowFacts) -> PlanResult {
         match self {
             Self::Start(options) => start_plan(config, facts, options),
+            Self::Finish(options) => finish_plan(config, facts, options),
         }
     }
 }
@@ -189,6 +347,37 @@ pub enum FlowBlocker {
         type_id: String,
         open: Vec<String>,
     },
+    /// The type, like AVH's support, is never finished.
+    NotFinishable {
+        type_id: String,
+    },
+    MissingBranch {
+        branch: String,
+    },
+    MissingTag {
+        tag: String,
+    },
+    WrongType {
+        branch: String,
+        type_id: String,
+    },
+    DirtyWorktree,
+    OperationInProgress {
+        operation: GitOperation,
+    },
+    CheckedOutElsewhere {
+        branch: String,
+        worktree: PathBuf,
+    },
+    /// Behind its remote copy, or diverged from it when `diverged`.
+    BehindRemote {
+        branch: String,
+        diverged: bool,
+    },
+    CannotFastForward {
+        branch: String,
+        into: String,
+    },
 }
 
 impl fmt::Display for FlowBlocker {
@@ -206,6 +395,35 @@ impl fmt::Display for FlowBlocker {
                 write!(f, "\"{start_point}\" is not a branch, tag or commit.")
             }
             Self::AnotherOpen { open, .. } => write!(f, "{} is still open.", open.join(", ")),
+            Self::NotFinishable { type_id } => {
+                write!(f, "{type_id} branches are never finished.")
+            }
+            Self::MissingBranch { branch } => write!(f, "{branch} doesn't exist."),
+            Self::MissingTag { tag } => write!(f, "The tag {tag} doesn't exist."),
+            Self::WrongType { branch, type_id } => {
+                write!(f, "{branch} is not a {type_id} branch.")
+            }
+            Self::DirtyWorktree => write!(f, "Commit or stash your changes first."),
+            Self::OperationInProgress { operation } => {
+                write!(f, "Finish or abort the {operation} in progress first.")
+            }
+            Self::CheckedOutElsewhere { branch, worktree } => write!(
+                f,
+                "{branch} is checked out in {}. Finish from there.",
+                worktree.display()
+            ),
+            Self::BehindRemote {
+                branch,
+                diverged: false,
+            } => write!(f, "{branch} is behind its remote copy. Pull first."),
+            Self::BehindRemote {
+                branch,
+                diverged: true,
+            } => write!(f, "{branch} and its remote copy have diverged. Pull first."),
+            Self::CannotFastForward { branch, into } => write!(
+                f,
+                "{into} can't fast-forward to {branch}. Rebase first or choose another merge method."
+            ),
         }
     }
 }

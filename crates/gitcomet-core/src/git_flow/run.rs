@@ -1,14 +1,23 @@
-//! The engine: re-reads the facts, stops when the plan no longer matches the
-//! one the user confirmed, then runs its steps in order.
+//! The engine. A fresh run re-reads the facts, stops when the plan no longer
+//! matches the one the user confirmed, records the run, then runs its steps
+//! in order. A step whose done check passes is skipped and the record is
+//! saved after each step, so a run cut off anywhere can continue or abort.
 
-use crate::error::{Error, ErrorKind};
+use crate::domain::CommitId;
+use crate::error::{Error, ErrorKind, GitFailureId};
 use crate::git_flow::config::FlowConfig;
 use crate::git_flow::facts::{FlowFacts, gather};
-use crate::git_flow::plan::{FlowBlocker, FlowOptions, FlowPlan, FlowStep};
+use crate::git_flow::inputs::{BASE, GitFlowInputs};
+use crate::git_flow::plan::{FlowBlocker, FlowCommand, FlowOptions, FlowPlan, FlowStep};
+use crate::git_flow::record::{BranchPosition, FlowOperationRecord, FlowPause, PausedOperation};
 use crate::git_flow::settings::{ConfigEdit, FlowKey};
 use crate::services::{
-    BranchUpdate, CancellationToken, CommandOutput, GitRepository, RefUpdate, Result,
+    BranchUpdate, CancellationToken, CommandOutput, GitHooks, GitRepository, RefUpdate, ResetMode,
+    Result, SequencerState,
 };
+
+mod resume;
+mod steps;
 
 const COMMAND: &str = "git flow";
 
@@ -24,6 +33,16 @@ pub enum FlowRefusal {
     PlanChanged,
     #[error("{}", blockers_text(.0))]
     Blocked(Vec<FlowBlocker>),
+    #[error("A Git Flow finish is paused in this worktree. Continue or abort it first.")]
+    OperationPaused,
+    #[error("No Git Flow finish is paused in this worktree.")]
+    NothingPaused,
+    #[error("The paused Git Flow finish can't be read: {0}")]
+    RecordUnreadable(String),
+    /// AVH's state names the target only, and no topic branch is being
+    /// merged into it.
+    #[error("The paused finish into {target} doesn't say which branch it was finishing.")]
+    PausedBranchUnknown { target: String },
 }
 
 fn blockers_text(blockers: &[FlowBlocker]) -> String {
@@ -38,82 +57,387 @@ fn refused(refusal: FlowRefusal) -> Error {
     Error::new(ErrorKind::GitFlow(refusal))
 }
 
+fn blocked(blocker: FlowBlocker) -> Error {
+    refused(FlowRefusal::Blocked(vec![blocker]))
+}
+
+/// What a run did.
+#[derive(Debug)]
+pub enum FlowOutcome {
+    Completed(CommandOutput),
+    /// Every local step is done and only the push failed, so nothing reached
+    /// the remote. The record is paused at the push: Continue retries it.
+    PushFailed {
+        local: CommandOutput,
+        error: Error,
+    },
+}
+
+impl FlowOutcome {
+    /// The output, or the push's error.
+    pub fn into_result(self) -> Result<CommandOutput> {
+        match self {
+            Self::Completed(output) => Ok(output),
+            Self::PushFailed { error, .. } => Err(error),
+        }
+    }
+}
+
 /// The settings as the repository holds them now.
-fn current_config(
-    repo: &dyn GitRepository,
-    cancellation: &CancellationToken,
-) -> Result<FlowConfig> {
-    let inputs = repo.git_flow_inputs(cancellation)?;
+fn current_config(inputs: &GitFlowInputs) -> Result<FlowConfig> {
     FlowConfig::parse(&inputs.config)
         .config
         .ok_or_else(|| refused(FlowRefusal::NotConfigured))
 }
 
-/// Rebuilds the plan from freshly read local refs; any difference from the
-/// confirmed plan stops the run before anything changes.
-fn admit(
-    repo: &dyn GitRepository,
-    options: &FlowOptions,
-    confirmed: &FlowPlan,
-    cancellation: &CancellationToken,
-) -> Result<FlowFacts> {
-    let config = current_config(repo, cancellation)?;
-    let facts = gather(repo, &config, &options.facts_request(), cancellation)?;
-    match options.plan(&config, &facts) {
-        Ok(plan) if plan == *confirmed => Ok(facts),
-        Ok(_) => Err(refused(FlowRefusal::PlanChanged)),
-        Err(blockers) => Err(refused(FlowRefusal::Blocked(blockers))),
-    }
+/// This worktree's unfinished record; `None` when there is none or it
+/// finished.
+fn unfinished_record(inputs: &GitFlowInputs) -> Result<Option<FlowOperationRecord>> {
+    let Some(bytes) = &inputs.state_files.own_operation else {
+        return Ok(None);
+    };
+    let record = FlowOperationRecord::parse(bytes)
+        .map_err(|message| refused(FlowRefusal::RecordUnreadable(message)))?;
+    Ok(record.is_unfinished().then_some(record))
 }
 
-fn run_step(repo: &dyn GitRepository, step: &FlowStep, facts: &FlowFacts) -> Result<CommandOutput> {
-    match step {
-        FlowStep::FastForward { branch, from, to } => {
-            repo.apply_branch_updates_with_output(&[BranchUpdate {
-                update: RefUpdate {
-                    reference: format!("refs/heads/{branch}"),
-                    expected: Some(from.clone()),
-                    new: to.clone(),
-                },
-                worktrees: facts.worktrees_of(branch),
-            }])
-        }
-        FlowStep::CreateBranch { branch, at, .. } => {
-            repo.create_branch(branch, at)?;
-            Ok(CommandOutput::empty_success(COMMAND))
-        }
-        FlowStep::RecordBase { branch, base } => {
-            repo.apply_git_flow_config(&[ConfigEdit::Set {
-                key: FlowKey::branch(branch, "base"),
-                value: base.clone(),
-            }])?;
-            Ok(CommandOutput::empty_success(COMMAND))
-        }
-        FlowStep::Checkout { branch } => {
-            repo.checkout_branch(branch)?;
-            Ok(CommandOutput::empty_success(COMMAND))
+/// Where each branch the plan can move is now.
+fn original_positions(plan: &FlowPlan, facts: &FlowFacts) -> Vec<(String, CommitId)> {
+    let mut positions: Vec<(String, CommitId)> = Vec::new();
+    for branch in plan.steps.iter().filter_map(FlowStep::moved_branch) {
+        if positions.iter().all(|(known, _)| known != branch)
+            && let Some(local) = facts.branch(branch)
+        {
+            positions.push((branch.to_owned(), local.tip.clone()));
         }
     }
+    positions
 }
 
-/// Runs a confirmed plan under one operation lease. The pre-flow hook runs
-/// after admission and the post-flow hook after the last step.
+/// Runs a confirmed plan under one operation lease. It rebuilds the plan from
+/// freshly read local refs and stops, before anything changes, when it
+/// differs from `confirmed` or a finish is paused here.
 pub fn execute(
     repo: &dyn GitRepository,
     options: &FlowOptions,
     confirmed: &FlowPlan,
     cancellation: &CancellationToken,
+) -> Result<FlowOutcome> {
+    let _lease = repo.acquire_operation_lease()?;
+    let inputs = repo.git_flow_inputs(cancellation)?;
+    match PausedOperation::from_state_files(&inputs.state_files) {
+        Ok(None) => {}
+        Ok(Some(_)) => return Err(refused(FlowRefusal::OperationPaused)),
+        Err(message) => return Err(refused(FlowRefusal::RecordUnreadable(message))),
+    }
+    let config = current_config(&inputs)?;
+    let facts = gather(repo, &config, &options.facts_request(), cancellation)?;
+    match options.plan(&config, &facts) {
+        Ok(plan) if plan == *confirmed => {}
+        Ok(_) => return Err(refused(FlowRefusal::PlanChanged)),
+        Err(blockers) => return Err(refused(FlowRefusal::Blocked(blockers))),
+    }
+    let record = FlowOperationRecord::new(confirmed.clone(), original_positions(confirmed, &facts));
+    Run::new(repo, record, cancellation).run_remaining()
+}
+
+/// Continues the finish paused in this worktree: GitComet's own from its
+/// record, or another tool's in resume mode. A merge in progress is
+/// committed, a rebase continued and a paused squash committed first; then
+/// the remaining steps run, each skipped when already done.
+pub fn continue_operation(
+    repo: &dyn GitRepository,
+    cancellation: &CancellationToken,
+) -> Result<FlowOutcome> {
+    let _lease = repo.acquire_operation_lease()?;
+    let inputs = repo.git_flow_inputs(cancellation)?;
+    if let Some(record) = unfinished_record(&inputs)? {
+        let mut run = Run::new(repo, record, cancellation);
+        run.resolve_pause()?;
+        return run.run_remaining();
+    }
+    match PausedOperation::from_state_files(&inputs.state_files)
+        .map_err(|message| refused(FlowRefusal::RecordUnreadable(message)))?
+    {
+        Some(PausedOperation::GitFlowNext(state)) => resume::resume(
+            repo,
+            &inputs,
+            resume::Foreign::GitFlowNext(state),
+            cancellation,
+        ),
+        Some(PausedOperation::Avh { target }) => {
+            resume::resume(repo, &inputs, resume::Foreign::Avh { target }, cancellation)
+        }
+        Some(PausedOperation::Own { .. }) | None => Err(refused(FlowRefusal::NothingPaused)),
+    }
+}
+
+/// Aborts the finish paused in this worktree, in §5.4's order: abort Git's
+/// operation in progress, put back every branch the finish moved that is
+/// still where the finish left it, delete the tag it created and check the
+/// branch out. Nothing reached the remote, since the push is the last step.
+/// Another tool's paused finish records nothing to put back: its operation
+/// in progress is aborted and its state file removed.
+pub fn abort_operation(
+    repo: &dyn GitRepository,
+    cancellation: &CancellationToken,
 ) -> Result<CommandOutput> {
     let _lease = repo.acquire_operation_lease()?;
-    let facts = admit(repo, options, confirmed, cancellation)?;
-    let mut outputs = Vec::with_capacity(confirmed.steps.len() * 2);
-    for step in &confirmed.steps {
-        cancellation.check_cancelled()?;
-        outputs.push(CommandOutput {
-            stdout: step.describe(),
+    let inputs = repo.git_flow_inputs(cancellation)?;
+    let Some(record) = unfinished_record(&inputs)? else {
+        return match PausedOperation::from_state_files(&inputs.state_files) {
+            Ok(Some(PausedOperation::GitFlowNext(_) | PausedOperation::Avh { .. })) => {
+                resume::abandon(repo, cancellation)
+            }
+            Ok(_) => Err(refused(FlowRefusal::NothingPaused)),
+            Err(message) => Err(refused(FlowRefusal::RecordUnreadable(message))),
+        };
+    };
+    let mut run = Run::new(repo, record, cancellation);
+    run.abort()?;
+    Ok(CommandOutput::combine(COMMAND, &run.outputs))
+}
+
+/// One run of a recorded plan.
+struct Run<'a> {
+    repo: &'a dyn GitRepository,
+    record: FlowOperationRecord,
+    cancellation: &'a CancellationToken,
+    outputs: Vec<CommandOutput>,
+}
+
+impl<'a> Run<'a> {
+    fn new(
+        repo: &'a dyn GitRepository,
+        record: FlowOperationRecord,
+        cancellation: &'a CancellationToken,
+    ) -> Self {
+        Self {
+            repo,
+            record,
+            cancellation,
+            outputs: Vec::new(),
+        }
+    }
+
+    fn save(&self) -> Result<()> {
+        self.repo
+            .store_git_flow_operation(Some(&self.record.to_json()?))
+    }
+
+    fn note(&mut self, text: String) {
+        self.outputs.push(CommandOutput {
+            stdout: text,
             ..CommandOutput::empty_success(COMMAND)
         });
-        outputs.push(run_step(repo, step, &facts)?);
     }
-    Ok(CommandOutput::combine(COMMAND, &outputs))
+
+    fn run_remaining(mut self) -> Result<FlowOutcome> {
+        self.save()?;
+        while let Some(step) = self.record.plan.steps.get(self.record.next_step).cloned() {
+            self.cancellation.check_cancelled()?;
+            if !self.is_done(&step)? {
+                self.note(step.describe());
+                if let Err(error) = self.run_step(&step) {
+                    return self.stopped(&step, error);
+                }
+            }
+            self.record.next_step += 1;
+            self.track(&step)?;
+            self.save()?;
+        }
+        Ok(FlowOutcome::Completed(CommandOutput::combine(
+            COMMAND,
+            &self.outputs,
+        )))
+    }
+
+    /// Records where the step left the branch it moves.
+    fn track(&mut self, step: &FlowStep) -> Result<()> {
+        let Some(branch) = step.moved_branch() else {
+            return Ok(());
+        };
+        let tip = self.tip(branch)?;
+        if let Some(position) = self
+            .record
+            .branches
+            .iter_mut()
+            .find(|position| position.branch == branch)
+        {
+            position.current = tip;
+        }
+        Ok(())
+    }
+
+    /// A step failed: conflicts and a failed push pause the run; anything
+    /// else leaves it at the step for Continue or Abort.
+    fn stopped(mut self, step: &FlowStep, error: Error) -> Result<FlowOutcome> {
+        let conflicts = matches!(
+            error.kind(),
+            ErrorKind::Git(failure) if failure.id() == GitFailureId::StoppedAtConflicts
+        );
+        self.record.pause = match step {
+            FlowStep::Push { .. } => Some(FlowPause::Push),
+            FlowStep::Merge { .. } | FlowStep::Update { .. } if conflicts => Some(FlowPause::Merge),
+            FlowStep::Squash { .. } if conflicts => Some(FlowPause::Squash),
+            FlowStep::Rebase { .. }
+                if self.repo.sequencer_state(self.cancellation)?
+                    == SequencerState::RebaseOrApply =>
+            {
+                Some(FlowPause::Rebase)
+            }
+            _ => None,
+        };
+        self.save()?;
+        if self.record.pause == Some(FlowPause::Push) {
+            return Ok(FlowOutcome::PushFailed {
+                local: CommandOutput::combine(COMMAND, &self.outputs),
+                error,
+            });
+        }
+        Err(error)
+    }
+
+    /// Finishes what a pause left: commits a merge in progress, continues a
+    /// rebase, commits a paused squash. A rebase that stops again stays
+    /// paused.
+    fn resolve_pause(&mut self) -> Result<()> {
+        let Some(pause) = self.record.pause else {
+            return Ok(());
+        };
+        let step = self.record.plan.steps.get(self.record.next_step).cloned();
+        match (pause, &step) {
+            (
+                FlowPause::Merge,
+                Some(FlowStep::Merge { hooks, .. } | FlowStep::Update { hooks, .. }),
+            ) => self.commit_merge_in_progress(*hooks)?,
+            (FlowPause::Rebase, _) => {
+                if self.repo.sequencer_state(self.cancellation)? == SequencerState::RebaseOrApply {
+                    let output = self.repo.rebase_continue_with_output()?;
+                    self.outputs.push(output);
+                }
+            }
+            (FlowPause::Squash, Some(step @ FlowStep::Squash { message, hooks, .. }))
+                if !self.is_done(step)? =>
+            {
+                self.repo.commit_with_hooks(message, None, *hooks)?;
+                self.note(format!("Commit the squash: {message}"));
+            }
+            _ => {}
+        }
+        self.record.pause = None;
+        Ok(())
+    }
+
+    fn commit_merge_in_progress(&mut self, hooks: GitHooks) -> Result<()> {
+        if let Some(message) = self.repo.merge_commit_message(self.cancellation)? {
+            self.repo.commit_with_hooks(&message, None, hooks)?;
+            self.note(format!("Commit the merge: {message}"));
+        }
+        Ok(())
+    }
+
+    fn abort(&mut self) -> Result<()> {
+        let restoring = match self.record.restoring.clone() {
+            Some(restoring) => {
+                let updates = self.restore_updates(&restoring)?;
+                if !updates.is_empty() {
+                    let output = self.repo.recover_branch_updates_with_output(&updates)?;
+                    self.outputs.push(output);
+                }
+                restoring
+            }
+            None => {
+                self.abort_git_operation()?;
+                let restoring = self.branches_to_restore()?;
+                self.record.restoring = Some(restoring.clone());
+                self.save()?;
+                let updates = self.restore_updates(&restoring)?;
+                if !updates.is_empty() {
+                    let output = self.repo.apply_branch_updates_with_output(&updates)?;
+                    self.outputs.push(output);
+                }
+                restoring
+            }
+        };
+        if let Some(created) = self.record.created_tag.clone()
+            && self.tag_commit(&created.name)?.as_ref() == Some(&created.target)
+        {
+            let output = self.repo.delete_tag_with_output(&created.name)?;
+            self.outputs.push(output);
+        }
+        if let FlowCommand::Finish { branch, .. } = self.record.plan.command.clone()
+            && self.tip(&branch)?.is_some()
+        {
+            let recreated = restoring
+                .iter()
+                .any(|position| position.branch == branch && position.current.is_none());
+            if let Some(base) = self.record.deleted_base.clone().filter(|_| recreated) {
+                self.repo.apply_git_flow_config(&[ConfigEdit::Set {
+                    key: FlowKey::branch(&branch, BASE),
+                    value: base,
+                }])?;
+            }
+            self.repo.checkout_branch(&branch)?;
+            self.note(format!("Check out {branch}"));
+        }
+        self.repo.store_git_flow_operation(None)
+    }
+
+    fn abort_git_operation(&mut self) -> Result<()> {
+        let rebasing =
+            self.repo.sequencer_state(self.cancellation)? == SequencerState::RebaseOrApply;
+        let output = if rebasing {
+            self.repo.rebase_abort_with_output()?
+        } else if self.repo.merge_commit_message(self.cancellation)?.is_some() {
+            self.repo.merge_abort_with_output()?
+        } else if self.record.pause == Some(FlowPause::Squash)
+            && let Some(base) = &self.record.squash_base
+        {
+            // The finish started on a clean tree, so the squash's changes are
+            // all a hard reset drops.
+            self.repo
+                .reset_with_output(base.as_ref(), ResetMode::Hard)?
+        } else {
+            return Ok(());
+        };
+        self.outputs.push(output);
+        Ok(())
+    }
+
+    /// The moved branches still where the finish left them; the others are
+    /// left alone and reported.
+    fn branches_to_restore(&mut self) -> Result<Vec<BranchPosition>> {
+        let mut restoring = Vec::new();
+        for position in self.record.branches.clone() {
+            if position.current.as_ref() == Some(&position.original) {
+                continue;
+            }
+            if self.tip(&position.branch)? == position.current {
+                restoring.push(position);
+            } else {
+                self.note(format!(
+                    "Left {} where it is: it moved after the finish.",
+                    position.branch
+                ));
+            }
+        }
+        Ok(restoring)
+    }
+
+    fn restore_updates(&self, restoring: &[BranchPosition]) -> Result<Vec<BranchUpdate>> {
+        restoring
+            .iter()
+            .map(|position| {
+                Ok(BranchUpdate {
+                    update: RefUpdate {
+                        reference: format!("refs/heads/{}", position.branch),
+                        expected: position.current.clone(),
+                        new: position.original.clone(),
+                    },
+                    worktrees: self.worktrees_of(&position.branch)?,
+                })
+            })
+            .collect()
+    }
 }

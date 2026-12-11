@@ -58,6 +58,8 @@ fn facts() -> FlowFacts {
             ("v1.0.0".to_owned(), Some(id('a'))),
             ("dddd".to_owned(), Some(id('d'))),
         ],
+        topic: None,
+        worktree: None,
     }
 }
 

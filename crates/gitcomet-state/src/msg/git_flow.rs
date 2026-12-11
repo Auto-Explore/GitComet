@@ -107,7 +107,7 @@ pub enum GitFlowEffect {
     /// Local reads only; the dialog's fetch already ran.
     LoadFacts {
         repo_id: RepoId,
-        config: FlowConfig,
+        config: Box<FlowConfig>,
         request: FactsRequest,
     },
 }

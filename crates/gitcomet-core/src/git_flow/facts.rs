@@ -1,10 +1,11 @@
 //! What a Git Flow command reads from the repository before it plans. Only
 //! local reads: the dialog's fetch runs before, as a fetch command.
 
-use crate::domain::{CommitId, HeadTracking, Upstream, UpstreamDivergence};
+use crate::domain::{Branch, CommitId, FileStatusKind, HeadTracking, Upstream, UpstreamDivergence};
 use crate::error::ErrorKind;
 use crate::git_flow::config::FlowConfig;
-use crate::services::{CancellationToken, GitRepository, Result};
+use crate::services::{CancellationToken, GitRepository, Result, SequencerState};
+use std::fmt;
 use std::path::PathBuf;
 
 /// What a command needs read beyond the branches, tags and worktrees.
@@ -12,6 +13,48 @@ use std::path::PathBuf;
 pub struct FactsRequest {
     /// Revisions to resolve, such as a start point given as a tag or commit.
     pub revisions: Vec<String>,
+    /// The topic branch a finish works on, read against its possible targets.
+    pub topic: Option<String>,
+    /// Read whether the worktree is clean and what Git operation is running.
+    pub working_tree: bool,
+}
+
+/// What the plan reads about the branch a finish works on.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct TopicFacts {
+    pub branch: String,
+    /// `gitflow.branch.<branch>.base`.
+    pub base: Option<String>,
+    /// The branch against each local base branch and its recorded base:
+    /// `ahead` counts the commits that branch lacks.
+    pub against: Vec<(String, UpstreamDivergence)>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct WorktreeFacts {
+    /// No staged or unstaged change to a tracked file.
+    pub clean: bool,
+    pub operation: Option<GitOperation>,
+}
+
+/// A Git operation in progress in this worktree.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum GitOperation {
+    Merge,
+    Rebase,
+    CherryPick,
+    Revert,
+}
+
+impl fmt::Display for GitOperation {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Merge => "merge",
+            Self::Rebase => "rebase",
+            Self::CherryPick => "cherry-pick",
+            Self::Revert => "revert",
+        })
+    }
 }
 
 /// A local branch's copy on the Git Flow remote, when the branch tracks it.
@@ -55,6 +98,10 @@ pub struct FlowFacts {
     pub worktrees: Vec<(String, PathBuf)>,
     /// The request's revisions in order; `None` for one that names nothing.
     pub revisions: Vec<(String, Option<CommitId>)>,
+    /// Read when the request names a topic.
+    pub topic: Option<TopicFacts>,
+    /// Read when the request asks for the working tree.
+    pub worktree: Option<WorktreeFacts>,
 }
 
 impl FlowFacts {
@@ -79,6 +126,25 @@ impl FlowFacts {
             .find(|(asked, _)| asked == revision)?
             .1
             .as_ref()
+    }
+
+    /// The topic against `target`, when the facts read it.
+    pub fn topic_divergence(&self, target: &str) -> Option<UpstreamDivergence> {
+        self.topic
+            .as_ref()?
+            .against
+            .iter()
+            .find(|(name, _)| name == target)
+            .map(|(_, divergence)| *divergence)
+    }
+
+    /// The other worktree with `branch` checked out. Git checks a branch out
+    /// in one worktree at a time, so any but this one's HEAD is another.
+    pub fn other_worktree(&self, branch: &str) -> Option<PathBuf> {
+        if self.head.as_deref() == Some(branch) {
+            return None;
+        }
+        self.worktrees_of(branch).into_iter().next()
     }
 
     /// The worktrees with `branch` checked out.
@@ -118,33 +184,22 @@ pub fn gather(
                 })
                 .collect::<Vec<_>>()
         });
-    let branches = repo
-        .list_branches(cancellation)?
-        .into_iter()
-        .map(|branch| {
-            let tracks_copy = branch.upstream
-                == Some(Upstream {
-                    remote: config.remote.clone(),
-                    branch: branch.name.clone(),
-                });
-            let copy = remote_branches
-                .iter()
-                .flatten()
-                .find(|copy| copy.name == branch.name)
-                .filter(|_| tracks_copy);
-            let remote = copy
-                .zip(branch.divergence)
-                .map(|(copy, divergence)| RemoteCopy {
-                    tip: copy.tip.clone(),
-                    divergence,
-                });
-            LocalBranch {
-                name: branch.name,
-                tip: branch.target,
-                remote,
-            }
-        })
-        .collect();
+    let mut branches = Vec::new();
+    for branch in repo.list_branches(cancellation)? {
+        let copy = remote_branches
+            .iter()
+            .flatten()
+            .find(|copy| copy.name == branch.name);
+        let remote = match copy {
+            Some(copy) => Some(remote_copy(repo, config, &branch, copy, cancellation)?),
+            None => None,
+        };
+        branches.push(LocalBranch {
+            name: branch.name,
+            tip: branch.target,
+            remote,
+        });
+    }
     let tags = repo
         .list_tags(cancellation)?
         .into_iter()
@@ -170,6 +225,14 @@ pub fn gather(
             Ok((revision.clone(), resolved))
         })
         .collect::<Result<_>>()?;
+    let topic = match &request.topic {
+        Some(topic) => topic_facts(repo, config, &branches, topic, cancellation)?,
+        None => None,
+    };
+    let worktree = match request.working_tree {
+        true => Some(worktree_facts(repo, cancellation)?),
+        false => None,
+    };
     cancellation.check_cancelled()?;
     Ok(FlowFacts {
         head,
@@ -178,5 +241,87 @@ pub fn gather(
         tags,
         worktrees,
         revisions,
+        topic,
+        worktree,
     })
+}
+
+/// The branch against its copy on the Git Flow remote: from its upstream
+/// when it tracks that copy, else from a walk.
+fn remote_copy(
+    repo: &dyn GitRepository,
+    config: &FlowConfig,
+    branch: &Branch,
+    copy: &NamedTip,
+    cancellation: &CancellationToken,
+) -> Result<RemoteCopy> {
+    let tracks_copy = branch.upstream
+        == Some(Upstream {
+            remote: config.remote.clone(),
+            branch: branch.name.clone(),
+        });
+    let divergence = match branch.divergence.filter(|_| tracks_copy) {
+        Some(divergence) => divergence,
+        None => repo.ref_divergence(&branch.target, &copy.tip, cancellation)?,
+    };
+    Ok(RemoteCopy {
+        tip: copy.tip.clone(),
+        divergence,
+    })
+}
+
+/// `None` when the topic is not a local branch.
+fn topic_facts(
+    repo: &dyn GitRepository,
+    config: &FlowConfig,
+    branches: &[LocalBranch],
+    topic: &str,
+    cancellation: &CancellationToken,
+) -> Result<Option<TopicFacts>> {
+    let Some(tip) = branches.iter().find(|branch| branch.name == topic) else {
+        return Ok(None);
+    };
+    let base = repo.git_flow_inputs(cancellation)?.branch_base(topic);
+    let mut against = Vec::new();
+    let candidates = config
+        .bases
+        .iter()
+        .map(|base| base.name.as_str())
+        .chain(base.as_deref());
+    for name in candidates {
+        let Some(other) = branches.iter().find(|branch| branch.name == name) else {
+            continue;
+        };
+        if against.iter().any(|(known, _)| known == name) {
+            continue;
+        }
+        let divergence = repo.ref_divergence(&tip.tip, &other.tip, cancellation)?;
+        against.push((name.to_owned(), divergence));
+    }
+    Ok(Some(TopicFacts {
+        branch: topic.to_owned(),
+        base,
+        against,
+    }))
+}
+
+fn worktree_facts(
+    repo: &dyn GitRepository,
+    cancellation: &CancellationToken,
+) -> Result<WorktreeFacts> {
+    let status = repo.status(cancellation)?;
+    let clean = status.staged.is_empty()
+        && status
+            .unstaged
+            .iter()
+            .all(|file| file.kind == FileStatusKind::Untracked);
+    let operation = match repo.sequencer_state(cancellation)? {
+        SequencerState::RebaseOrApply => Some(GitOperation::Rebase),
+        SequencerState::CherryPick => Some(GitOperation::CherryPick),
+        SequencerState::Revert => Some(GitOperation::Revert),
+        SequencerState::None => repo
+            .merge_commit_message(cancellation)?
+            .map(|_| GitOperation::Merge),
+    };
+    Ok(WorktreeFacts { clean, operation })
 }

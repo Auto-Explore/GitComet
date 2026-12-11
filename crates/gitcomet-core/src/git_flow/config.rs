@@ -115,6 +115,10 @@ pub enum FlowProblem {
     SharedFileUnreadable {
         message: String,
     },
+    /// A record of a paused finish in this worktree cannot be read.
+    StateFileUnreadable {
+        message: String,
+    },
 }
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
@@ -264,6 +268,14 @@ impl FlowConfig {
     pub fn bool_option(&self, type_id: &str, command: &str, option: &str) -> Option<bool> {
         let value = self.options.get(&format!("{type_id}.{command}.{option}"))?;
         parse_bool(value.as_deref())
+    }
+
+    /// `gitflow.<type>.<command>.<option>` as written; `None` when unset or
+    /// written without `=`.
+    pub fn string_option(&self, type_id: &str, command: &str, option: &str) -> Option<&str> {
+        self.options
+            .get(&format!("{type_id}.{command}.{option}"))?
+            .as_deref()
     }
 
     pub fn missing_bases<'a>(

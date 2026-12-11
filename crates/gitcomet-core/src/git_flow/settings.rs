@@ -227,6 +227,14 @@ impl FlowKey {
             name: property.to_owned(),
         }
     }
+
+    /// `gitflow.worktree.<branch>.<property>`.
+    pub(crate) fn worktree(branch: &str, property: &str) -> Self {
+        Self {
+            subsection: Some(format!("{WORKTREE}.{branch}")),
+            name: property.to_owned(),
+        }
+    }
 }
 
 impl fmt::Display for FlowKey {

@@ -44,6 +44,7 @@ fn configured_state() -> AppState {
 fn request(start_point: &str) -> FactsRequest {
     FactsRequest {
         revisions: vec![start_point.to_owned()],
+        ..FactsRequest::default()
     }
 }
 
@@ -70,6 +71,8 @@ fn facts() -> FlowFacts {
         tags: Vec::new(),
         worktrees: Vec::new(),
         revisions: Vec::new(),
+        topic: None,
+        worktree: None,
     }
 }
 

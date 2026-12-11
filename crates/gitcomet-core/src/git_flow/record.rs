@@ -1,0 +1,217 @@
+//! The record of a Git Flow operation, kept per worktree beside `MERGE_HEAD`,
+//! and the state files git-flow-next and git-flow AVH leave for a paused
+//! finish.
+
+use crate::domain::CommitId;
+use crate::error::{Error, ErrorKind};
+use crate::git_flow::inputs::FlowStateFiles;
+use crate::git_flow::plan::{FlowCommand, FlowPlan};
+use serde::{Deserialize, Serialize};
+
+/// The record format this build writes and reads.
+const RECORD_VERSION: u32 = 1;
+/// The git-flow-next action that is a finish.
+const NEXT_FINISH_ACTION: &str = "finish";
+
+/// Written before the first changing step and after each step, so a run cut
+/// off anywhere can be continued or aborted. It stays after the run
+/// finishes, holding what Undo needs.
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct FlowOperationRecord {
+    pub version: u32,
+    pub plan: FlowPlan,
+    /// The first step not yet done.
+    pub next_step: usize,
+    pub pause: Option<FlowPause>,
+    /// Each branch a step can move: where it was before the first step and
+    /// where the run has left it so far.
+    pub branches: Vec<BranchPosition>,
+    /// The target's tip just before a squash, for its done check and Abort.
+    pub squash_base: Option<CommitId>,
+    pub created_tag: Option<CreatedTag>,
+    /// The deleted branch's `gitflow.branch.<branch>.base`.
+    pub deleted_base: Option<String>,
+    /// The push reached the remote.
+    pub pushed: bool,
+    /// The branch restore Abort journalled before applying it.
+    pub restoring: Option<Vec<BranchPosition>>,
+}
+
+/// Why a run stopped before its last step.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum FlowPause {
+    /// A merge stopped at conflicts; Git's merge stays in progress.
+    Merge,
+    Rebase,
+    /// A squash stopped at conflicts. Git records nothing for it.
+    Squash,
+    /// Every local step is done and the push failed; nothing reached the
+    /// remote.
+    Push,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct BranchPosition {
+    pub branch: String,
+    pub original: CommitId,
+    /// `None` once the branch is deleted.
+    pub current: Option<CommitId>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CreatedTag {
+    pub name: String,
+    /// The commit the tag names.
+    pub target: CommitId,
+}
+
+impl FlowOperationRecord {
+    /// A record of `plan` before its first step, with where each branch it
+    /// can move is now.
+    pub fn new(plan: FlowPlan, original: Vec<(String, CommitId)>) -> Self {
+        Self {
+            version: RECORD_VERSION,
+            plan,
+            next_step: 0,
+            pause: None,
+            branches: original
+                .into_iter()
+                .map(|(branch, tip)| BranchPosition {
+                    branch,
+                    current: Some(tip.clone()),
+                    original: tip,
+                })
+                .collect(),
+            squash_base: None,
+            created_tag: None,
+            deleted_base: None,
+            pushed: false,
+            restoring: None,
+        }
+    }
+
+    pub fn parse(bytes: &[u8]) -> Result<Self, String> {
+        let record: Self = serde_json::from_slice(bytes).map_err(|error| error.to_string())?;
+        if record.version != RECORD_VERSION {
+            return Err(format!("unknown record version {}", record.version));
+        }
+        if record.next_step > record.plan.steps.len() {
+            return Err(format!("step {} is past the plan's end", record.next_step));
+        }
+        Ok(record)
+    }
+
+    pub fn to_json(&self) -> crate::services::Result<String> {
+        serde_json::to_string_pretty(self).map_err(|error| {
+            Error::new(ErrorKind::Backend(format!(
+                "write the Git Flow operation record: {error}"
+            )))
+        })
+    }
+
+    /// Steps remain, or the run paused; Continue and Abort apply.
+    pub fn is_unfinished(&self) -> bool {
+        self.pause.is_some() || self.next_step < self.plan.steps.len()
+    }
+}
+
+/// git-flow-next's `gitflow/state/merge.json`, read loosely: only the fields
+/// a finish uses, with empty strings read as absent.
+#[derive(Clone, Debug, Default, Eq, PartialEq, Deserialize)]
+#[serde(default, rename_all = "camelCase")]
+pub struct NextMergeState {
+    pub action: String,
+    pub branch_type: String,
+    pub current_step: String,
+    pub parent_branch: String,
+    pub merge_strategy: String,
+    pub full_branch_name: String,
+    pub child_branches: Vec<String>,
+    pub updated_branches: Vec<String>,
+    #[serde(deserialize_with = "non_empty")]
+    pub squash_message: Option<String>,
+    #[serde(deserialize_with = "non_empty")]
+    pub merge_message: Option<String>,
+    #[serde(deserialize_with = "non_empty")]
+    pub update_message: Option<String>,
+    pub should_tag: bool,
+    #[serde(deserialize_with = "non_empty")]
+    pub tag_name: Option<String>,
+    #[serde(deserialize_with = "non_empty")]
+    pub tag_message: Option<String>,
+    pub should_sign: bool,
+    #[serde(deserialize_with = "non_empty")]
+    pub signing_key: Option<String>,
+    pub no_verify: bool,
+}
+
+fn non_empty<'de, D: serde::Deserializer<'de>>(
+    deserializer: D,
+) -> Result<Option<String>, D::Error> {
+    Ok(Option::<String>::deserialize(deserializer)?.filter(|value| !value.is_empty()))
+}
+
+impl NextMergeState {
+    pub fn parse(bytes: &[u8]) -> Result<Self, String> {
+        serde_json::from_slice(bytes).map_err(|error| error.to_string())
+    }
+}
+
+/// AVH's `.gitflow/MERGE_BASE` holds the branch a feature was merging into.
+pub fn parse_avh_merge_base(bytes: &[u8]) -> Option<String> {
+    let target = String::from_utf8_lossy(bytes)
+        .lines()
+        .next()?
+        .trim()
+        .to_owned();
+    (!target.is_empty()).then_some(target)
+}
+
+/// A finish that stopped part-way in this worktree. Only a state file marks
+/// one; a merge alone never does.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum PausedOperation {
+    Own {
+        command: FlowCommand,
+        pause: Option<FlowPause>,
+    },
+    GitFlowNext(Box<NextMergeState>),
+    /// AVH names only the target; the branch is the one being merged.
+    Avh {
+        target: String,
+    },
+}
+
+impl PausedOperation {
+    /// The paused operation the state files record, this app's own first.
+    /// `Err` names a file that cannot be read.
+    pub fn from_state_files(files: &FlowStateFiles) -> Result<Option<Self>, String> {
+        if let Some(bytes) = &files.own_operation {
+            let record = FlowOperationRecord::parse(bytes)?;
+            if record.is_unfinished() {
+                return Ok(Some(Self::Own {
+                    command: record.plan.command,
+                    pause: record.pause,
+                }));
+            }
+        }
+        if let Some(bytes) = &files.next_merge {
+            let state = NextMergeState::parse(bytes)?;
+            if state.action == NEXT_FINISH_ACTION && !state.full_branch_name.is_empty() {
+                return Ok(Some(Self::GitFlowNext(Box::new(state))));
+            }
+        }
+        Ok(files
+            .avh_merge_base
+            .as_deref()
+            .and_then(parse_avh_merge_base)
+            .map(|target| Self::Avh { target }))
+    }
+}
+
+#[cfg(test)]
+mod tests;

@@ -40,6 +40,9 @@ pub(super) fn problem_text(problem: &FlowProblem) -> String {
         FlowProblem::SharedFileUnreadable { message } => {
             format!(".gitflow can't be read: {message}")
         }
+        FlowProblem::StateFileUnreadable { message } => {
+            format!("The paused Git Flow finish can't be read: {message}")
+        }
     }
 }
 

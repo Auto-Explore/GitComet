@@ -550,7 +550,10 @@ pub struct RewordCommitOutcome {
 /// Whether Git runs the repository's client-side verification hooks for one
 /// operation. `Skip` is Git's `--no-verify`: a commit bypasses `pre-commit`
 /// and `commit-msg`, a push bypasses `pre-push`. Other hooks still run.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq, Hash)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, PartialEq, Hash, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum GitHooks {
     #[default]
     Run,
@@ -654,7 +657,8 @@ pub enum TagKind {
     },
 }
 
-#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize)]
+#[serde(rename_all = "snake_case")]
 pub enum TagSigning {
     /// Git's `tag.gpgSign` decides.
     #[default]
@@ -2368,7 +2372,10 @@ pub enum PullMode {
     Rebase,
 }
 
-#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+#[derive(
+    Clone, Copy, Debug, Default, Eq, Hash, PartialEq, serde::Serialize, serde::Deserialize,
+)]
+#[serde(rename_all = "snake_case")]
 pub enum MergeFastForward {
     #[default]
     Allow,

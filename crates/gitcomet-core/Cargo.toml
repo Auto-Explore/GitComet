@@ -32,6 +32,7 @@ process-wrap = { workspace = true }
 regex = { workspace = true }
 rustc-hash = { workspace = true }
 serde = { workspace = true }
+serde_json = { workspace = true }
 smallvec = { workspace = true }
 strsim = { workspace = true, optional = true }
 tempfile = { workspace = true }
@@ -53,7 +54,6 @@ jiff = { workspace = true }
 filetime = { workspace = true }
 # Make the shared fixture helpers available to this crate's integration tests.
 gitcomet-core = { workspace = true, features = ["test-support"] }
-serde_json = { workspace = true }
 # A test oracle for the scratch Levenshtein distance.
 strsim = { workspace = true }
 tempfile = { workspace = true }

@@ -57,13 +57,12 @@ pub(in crate::view) fn checked_out_branch(repo: &RepoState) -> Option<&str> {
         .filter(|_| !crate::view::head_is_detached(repo))
 }
 
-/// A record of a paused finish exists in this worktree.
+/// A finish is paused in this worktree.
 pub(in crate::view) fn finish_paused(repo: &RepoState) -> bool {
     let Loadable::Ready(snapshot) = &repo.git_flow else {
         return false;
     };
-    let files = snapshot.state_files;
-    files.own_operation || files.next_merge || files.avh_merge_base
+    snapshot.paused.is_some()
 }
 
 /// The branch type a Start action starts; `None` for every other action.

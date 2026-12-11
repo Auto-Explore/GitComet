@@ -1,0 +1,270 @@
+//! Each step's done check and how it runs.
+
+use crate::domain::CommitId;
+use crate::git_flow::inputs::BASE;
+use crate::git_flow::plan::{FlowBlocker, FlowStep, UpdateSource};
+use crate::git_flow::record::CreatedTag;
+use crate::git_flow::run::{Run, blocked};
+use crate::git_flow::settings::{ConfigEdit, FlowKey};
+use crate::services::{
+    BranchUpdate, CommandOutput, MergeFastForward, MergeOptions, RefUpdate, RemoteRefUpdate,
+    Result, TagKind,
+};
+use std::path::PathBuf;
+
+/// `gitflow.worktree.<branch>.managed`: Git Flow made the branch's worktree.
+const MANAGED: &str = "managed";
+
+impl Run<'_> {
+    /// The local branch's tip; `None` when it does not exist.
+    pub(super) fn tip(&self, branch: &str) -> Result<Option<CommitId>> {
+        Ok(self
+            .repo
+            .list_branches(self.cancellation)?
+            .into_iter()
+            .find(|local| local.name == branch)
+            .map(|local| local.target))
+    }
+
+    fn required_tip(&self, branch: &str) -> Result<CommitId> {
+        self.tip(branch)?.ok_or_else(|| {
+            blocked(FlowBlocker::MissingBranch {
+                branch: branch.to_owned(),
+            })
+        })
+    }
+
+    /// The commit the tag names; `None` when there is no such tag.
+    pub(super) fn tag_commit(&self, tag: &str) -> Result<Option<CommitId>> {
+        Ok(self
+            .repo
+            .list_tags(self.cancellation)?
+            .into_iter()
+            .find(|found| found.name == tag)
+            .map(|found| found.target))
+    }
+
+    pub(super) fn worktrees_of(&self, branch: &str) -> Result<Vec<PathBuf>> {
+        Ok(self
+            .repo
+            .list_worktrees(self.cancellation)?
+            .into_iter()
+            .filter(|worktree| worktree.branch.as_deref() == Some(branch))
+            .map(|worktree| worktree.path)
+            .collect())
+    }
+
+    fn contains(&self, branch_tip: &CommitId, commit: &CommitId) -> Result<bool> {
+        self.repo.commit_is_ancestor(commit, branch_tip)
+    }
+
+    fn source_commit(&self, source: &UpdateSource) -> Result<CommitId> {
+        match source {
+            UpdateSource::Branch(branch) => self.required_tip(branch),
+            UpdateSource::Tag(tag) => self
+                .tag_commit(tag)?
+                .ok_or_else(|| blocked(FlowBlocker::MissingTag { tag: tag.clone() })),
+        }
+    }
+
+    /// Whether the step's effect is already in the repository, so a run cut
+    /// off anywhere, or finished by hand, skips it.
+    pub(super) fn is_done(&self, step: &FlowStep) -> Result<bool> {
+        match step {
+            FlowStep::FastForward { branch, to, .. } => Ok(self.tip(branch)?.as_ref() == Some(to)),
+            FlowStep::CreateBranch { branch, .. } => Ok(self.tip(branch)?.is_some()),
+            FlowStep::RecordBase { .. } | FlowStep::Checkout { .. } | FlowStep::Push { .. } => {
+                Ok(false)
+            }
+            FlowStep::Rebase { branch, onto, .. } => {
+                self.contains(&self.required_tip(branch)?, &self.required_tip(onto)?)
+            }
+            FlowStep::Merge { branch, into, .. } => {
+                self.contains(&self.required_tip(into)?, &self.required_tip(branch)?)
+            }
+            FlowStep::Update { branch, source, .. } => {
+                self.contains(&self.required_tip(branch)?, &self.source_commit(source)?)
+            }
+            FlowStep::Squash { branch, into, .. } => {
+                let into_tip = self.required_tip(into)?;
+                if self.contains(&into_tip, &self.required_tip(branch)?)? {
+                    return Ok(true);
+                }
+                let Some(base) = &self.record.squash_base else {
+                    return Ok(false);
+                };
+                if into_tip == *base {
+                    return Ok(false);
+                }
+                let parents = self.repo.resolve_commit(&into_tip)?.parent_ids;
+                Ok(parents.first() == Some(base))
+            }
+            FlowStep::Tag { tag, on, .. } => match self.tag_commit(tag)? {
+                None => Ok(false),
+                Some(commit) if commit == self.required_tip(on)? => Ok(true),
+                Some(_) => Err(blocked(FlowBlocker::TagExists { tag: tag.clone() })),
+            },
+            FlowStep::DeleteBranch { branch } => Ok(self.tip(branch)?.is_none()),
+        }
+    }
+
+    pub(super) fn run_step(&mut self, step: &FlowStep) -> Result<()> {
+        let output = match step {
+            FlowStep::FastForward { branch, from, to } => {
+                self.repo.apply_branch_updates_with_output(&[BranchUpdate {
+                    update: RefUpdate {
+                        reference: format!("refs/heads/{branch}"),
+                        expected: Some(from.clone()),
+                        new: to.clone(),
+                    },
+                    worktrees: self.worktrees_of(branch)?,
+                }])?
+            }
+            FlowStep::CreateBranch { branch, at, .. } => {
+                self.repo.create_branch(branch, at)?;
+                return Ok(());
+            }
+            FlowStep::RecordBase { branch, base } => {
+                self.repo.apply_git_flow_config(&[ConfigEdit::Set {
+                    key: FlowKey::branch(branch, BASE),
+                    value: base.clone(),
+                }])?;
+                return Ok(());
+            }
+            FlowStep::Checkout { branch } => {
+                self.repo.checkout_branch(branch)?;
+                return Ok(());
+            }
+            FlowStep::Rebase { branch, onto, .. } => {
+                self.repo.checkout_branch(branch)?;
+                self.repo.rebase_with_output(onto)?
+            }
+            FlowStep::Merge {
+                branch,
+                into,
+                fast_forward,
+                message,
+                hooks,
+            } => {
+                self.repo.checkout_branch(into)?;
+                let options = MergeOptions {
+                    fast_forward: *fast_forward,
+                    message: Some(message.clone()),
+                    hooks: *hooks,
+                };
+                self.repo.merge_ref_with_output(branch, &options)?
+            }
+            FlowStep::Squash {
+                branch,
+                into,
+                message,
+                hooks,
+            } => {
+                self.repo.checkout_branch(into)?;
+                self.record.squash_base = Some(self.required_tip(into)?);
+                self.save()?;
+                let output = self.repo.squash_ref_with_output(branch)?;
+                self.repo.commit_with_hooks(message, None, *hooks)?;
+                output
+            }
+            FlowStep::Tag {
+                tag,
+                on,
+                message,
+                signing,
+            } => {
+                let target = self.required_tip(on)?;
+                let kind = TagKind::Annotated {
+                    message: message.clone(),
+                    signing: signing.clone(),
+                };
+                let output = self
+                    .repo
+                    .create_tag_with_output(tag, target.as_ref(), &kind)?;
+                self.record.created_tag = Some(CreatedTag {
+                    name: tag.clone(),
+                    target,
+                });
+                output
+            }
+            FlowStep::Update {
+                branch,
+                source,
+                message,
+                hooks,
+            } => {
+                self.repo.checkout_branch(branch)?;
+                let reference = match source {
+                    UpdateSource::Tag(tag) => format!("refs/tags/{tag}"),
+                    UpdateSource::Branch(branch) => branch.clone(),
+                };
+                let options = MergeOptions {
+                    fast_forward: MergeFastForward::Never,
+                    message: Some(message.clone()),
+                    hooks: *hooks,
+                };
+                self.repo.merge_ref_with_output(&reference, &options)?
+            }
+            FlowStep::DeleteBranch { branch } => {
+                self.delete_branch(branch)?;
+                return Ok(());
+            }
+            FlowStep::Push {
+                remote,
+                branches,
+                tag,
+                delete,
+            } => {
+                let mut updates = Vec::with_capacity(branches.len() + 2);
+                for pushed in branches {
+                    updates.push(RemoteRefUpdate::Branch {
+                        branch: pushed.branch.clone(),
+                        expected: pushed.expected.clone(),
+                        new: self.required_tip(&pushed.branch)?,
+                    });
+                }
+                updates.extend(
+                    tag.iter()
+                        .map(|tag| RemoteRefUpdate::Tag { tag: tag.clone() }),
+                );
+                updates.extend(delete.iter().map(|delete| RemoteRefUpdate::DeleteBranch {
+                    branch: delete.branch.clone(),
+                    expected: delete.expected.clone(),
+                }));
+                let output = self
+                    .repo
+                    .push_refs_with_lease_with_output(remote, &updates, true)?;
+                self.record.pushed = true;
+                output
+            }
+        };
+        self.outputs.push(output);
+        Ok(())
+    }
+
+    /// Clears the branch's `base` and `managed` keys, keeping the base in the
+    /// record first, then deletes the branch: its done check is that the
+    /// branch is gone, so the keys go before it.
+    fn delete_branch(&mut self, branch: &str) -> Result<()> {
+        if self.record.deleted_base.is_none() {
+            self.record.deleted_base = self
+                .repo
+                .git_flow_inputs(self.cancellation)?
+                .branch_base(branch);
+            self.save()?;
+        }
+        self.repo.apply_git_flow_config(&[
+            ConfigEdit::Unset {
+                key: FlowKey::branch(branch, BASE),
+            },
+            ConfigEdit::Unset {
+                key: FlowKey::worktree(branch, MANAGED),
+            },
+        ])?;
+        self.repo.delete_branch_force(branch)?;
+        self.outputs.push(CommandOutput::empty_success(format!(
+            "git branch -D {branch}"
+        )));
+        Ok(())
+    }
+}

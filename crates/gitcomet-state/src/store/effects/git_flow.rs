@@ -7,7 +7,7 @@ use crate::store::repository_runtime::RepositoryRuntimes;
 use crate::store::worker_channel::StoreWorkerSender;
 use gitcomet_core::git_flow::facts::gather;
 use gitcomet_core::git_flow::plan::FlowOptions;
-use gitcomet_core::git_flow::run::execute;
+use gitcomet_core::git_flow::run::{FlowOutcome, execute};
 use gitcomet_core::git_flow::setup::save_settings;
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_core::services::{CancellationToken, GitRepository};
@@ -100,7 +100,8 @@ pub(super) fn schedule_command(
                 &FlowOptions::Start(options),
                 &plan,
                 &CancellationToken::new(),
-            ),
+            )
+            .and_then(FlowOutcome::into_result),
         },
     );
 }

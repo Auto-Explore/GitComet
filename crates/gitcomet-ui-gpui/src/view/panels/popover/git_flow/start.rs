@@ -568,6 +568,8 @@ mod tests {
             tags: Vec::new(),
             worktrees: Vec::new(),
             revisions: vec![("develop".to_owned(), Some(CommitId("b".repeat(40).into())))],
+            topic: None,
+            worktree: None,
         }
     }
 
@@ -581,6 +583,7 @@ mod tests {
         repo.git_flow_facts = asked.map(|(start_point, facts)| GitFlowFacts {
             request: FactsRequest {
                 revisions: vec![start_point.to_owned()],
+                ..FactsRequest::default()
             },
             fetch: FlowFetchState::Skipped,
             facts,
