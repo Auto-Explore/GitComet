@@ -67,8 +67,8 @@ installing a font. [Noto font downloads](https://fonts.google.com/noto)
 
 **Settings → Diff → Render comments as italic** draws code comments, documentation
 comments included, in italics wherever GitComet highlights code. It is off by
-default, so comments are upright like the rest of the code. The cog menu in a
-diff's header has the same option; both change one saved setting. Changes apply
+default, so comments are upright like the rest of the code. The diff viewer's
+cog has the same option; both change one saved setting. Changes apply
 immediately across open windows and are saved across restarts.
 
 ## Git log graph

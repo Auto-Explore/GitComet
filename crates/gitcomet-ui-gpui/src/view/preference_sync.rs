@@ -3,20 +3,26 @@ use super::*;
 
 pub(in crate::view) fn publish_appearance(next: crate::appearance::Appearance, cx: &mut App) {
     cx.set_global(next);
-    let settings = session::UiSettings {
-        ui_density: Some(next.density.key().to_string()),
-        ui_font_size_px: Some(next.ui_font_size_px),
-        editor_font_size_px: Some(next.editor_font_size_px),
-        markdown_preview_font_size_px: Some(next.markdown_preview_font_size_px),
-        italic_comments: Some(next.italic_comments),
-        ..session::UiSettings::default()
-    };
-    cx.background_spawn(async move {
-        let _ = session::persist_ui_settings(settings);
-    })
-    .detach();
+    if crate::ui_runtime::current().persists_ui_settings() {
+        let settings = appearance_ui_settings(next);
+        cx.background_spawn(async move {
+            let _ = session::persist_ui_settings(settings);
+        })
+        .detach();
+    }
     apply_to_main_windows_after_this_update(PreferenceChange::Fonts, cx);
     cx.refresh_windows();
+}
+
+fn appearance_ui_settings(appearance: crate::appearance::Appearance) -> session::UiSettings {
+    session::UiSettings {
+        ui_density: Some(appearance.density.key().to_string()),
+        ui_font_size_px: Some(appearance.ui_font_size_px),
+        editor_font_size_px: Some(appearance.editor_font_size_px),
+        markdown_preview_font_size_px: Some(appearance.markdown_preview_font_size_px),
+        italic_comments: Some(appearance.italic_comments),
+        ..session::UiSettings::default()
+    }
 }
 
 pub(in crate::view) fn apply_to_main_windows_after_this_update(
@@ -1205,6 +1211,30 @@ impl GitCometView {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn published_appearance_persists_every_appearance_field() {
+        for italic_comments in [false, true] {
+            let appearance = crate::appearance::Appearance {
+                density: crate::appearance::UiDensity::Spacious,
+                ui_font_size_px: 15,
+                editor_font_size_px: 17,
+                markdown_preview_font_size_px: 19,
+                italic_comments,
+            };
+            assert_eq!(
+                appearance_ui_settings(appearance),
+                session::UiSettings {
+                    ui_density: Some("spacious".to_string()),
+                    ui_font_size_px: Some(15),
+                    editor_font_size_px: Some(17),
+                    markdown_preview_font_size_px: Some(19),
+                    italic_comments: Some(italic_comments),
+                    ..session::UiSettings::default()
+                }
+            );
+        }
+    }
 
     struct Blank;
 
