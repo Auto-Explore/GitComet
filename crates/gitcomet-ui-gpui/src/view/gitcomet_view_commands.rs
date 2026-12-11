@@ -11,6 +11,7 @@ use super::{
 };
 use crate::kit::search_keys::OpenActiveViewSearch;
 use crate::view::panels::popover::git_flow::availability as git_flow_availability;
+use gitcomet_core::large_files::LargeFileCommand;
 
 /// The palette's git-annex commands that run without a dialog, one per
 /// palette command, so a new one needs its own arm.
@@ -132,32 +133,39 @@ impl GitCometView {
         }
     }
 
+    fn run_large_file_command(&mut self, command: LargeFileCommand) {
+        if let Some(repo_id) = self.active_repo_id() {
+            self.store
+                .dispatch(Msg::RunLargeFileCommand { repo_id, command });
+        }
+    }
+
     fn run_annex_command(&mut self, command: AnnexRun) {
-        use gitcomet_core::large_files::LargeFileCommand as C;
         let content = self.state.large_file_settings.annex_sync_content;
         let base = self
             .active_repo()
             .and_then(|repo| repo.annex_adjusted_branch())
             .map(|(base, _)| base.to_string());
         let command = match command {
-            AnnexRun::Sync => Some(C::AnnexSync { content }),
-            AnnexRun::Pull => Some(C::AnnexPull { content }),
-            AnnexRun::Push => Some(C::AnnexPush { content }),
-            AnnexRun::GetAll => Some(C::AnnexGet {
+            AnnexRun::Sync => Some(LargeFileCommand::AnnexSync { content }),
+            AnnexRun::Pull => Some(LargeFileCommand::AnnexPull { content }),
+            AnnexRun::Push => Some(LargeFileCommand::AnnexPush { content }),
+            AnnexRun::GetAll => Some(LargeFileCommand::AnnexGet {
                 paths: vec![std::path::PathBuf::from(".")],
                 from: None,
             }),
-            AnnexRun::Fsck => Some(C::AnnexFsck),
-            AnnexRun::Restage => Some(C::AnnexRestage),
-            AnnexRun::AdjustUnlocked => Some(C::AnnexAdjust {
+            AnnexRun::Fsck => Some(LargeFileCommand::AnnexFsck),
+            AnnexRun::Restage => Some(LargeFileCommand::AnnexRestage),
+            AnnexRun::AdjustUnlocked => Some(LargeFileCommand::AnnexAdjust {
                 mode: gitcomet_core::large_files::AnnexAdjustMode::Unlock,
             }),
-            AnnexRun::LeaveAdjusted => base.map(|base| C::AnnexLeaveAdjusted { base }),
-            AnnexRun::Init => Some(C::AnnexInit),
+            AnnexRun::LeaveAdjusted => {
+                base.map(|base| LargeFileCommand::AnnexLeaveAdjusted { base })
+            }
+            AnnexRun::Init => Some(LargeFileCommand::AnnexInit),
         };
-        if let (Some(repo_id), Some(command)) = (self.active_repo_id(), command) {
-            self.store
-                .dispatch(Msg::RunLargeFileCommand { repo_id, command });
+        if let Some(command) = command {
+            self.run_large_file_command(command);
         }
     }
 
@@ -282,24 +290,13 @@ impl GitCometView {
                         .dispatch(Msg::Fetch(gitcomet_state::msg::FetchMsg::All { repo_id }));
                 }
             }
-            Command::LfsDownloadAll
-            | Command::LfsFetchAll
-            | Command::LfsPrune
-            | Command::LfsFsck
-            | Command::LfsInstall => {
-                use gitcomet_core::large_files::LargeFileCommand as C;
-                let command = match command {
-                    Command::LfsDownloadAll => C::LfsPull { paths: Vec::new() },
-                    Command::LfsFetchAll => C::LfsFetchAll,
-                    Command::LfsPrune => C::LfsPrune,
-                    Command::LfsFsck => C::LfsFsck,
-                    _ => C::LfsInstall,
-                };
-                if let Some(repo_id) = self.active_repo_id() {
-                    self.store
-                        .dispatch(Msg::RunLargeFileCommand { repo_id, command });
-                }
+            Command::LfsDownloadAll => {
+                self.run_large_file_command(LargeFileCommand::LfsPull { paths: Vec::new() })
             }
+            Command::LfsFetchAll => self.run_large_file_command(LargeFileCommand::LfsFetchAll),
+            Command::LfsPrune => self.run_large_file_command(LargeFileCommand::LfsPrune),
+            Command::LfsFsck => self.run_large_file_command(LargeFileCommand::LfsFsck),
+            Command::LfsInstall => self.run_large_file_command(LargeFileCommand::LfsInstall),
             Command::AnnexSync => self.run_annex_command(AnnexRun::Sync),
             Command::AnnexPull => self.run_annex_command(AnnexRun::Pull),
             Command::AnnexPush => self.run_annex_command(AnnexRun::Push),
