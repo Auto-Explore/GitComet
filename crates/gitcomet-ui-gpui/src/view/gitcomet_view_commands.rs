@@ -391,6 +391,14 @@ impl GitCometView {
             Command::ToggleWhitespaceChars => {
                 self.set_diff_reveal_whitespace_chars(!self.diff_reveal_whitespace_chars, cx);
             }
+            Command::ToggleItalicComments => cx.defer(|cx| {
+                let current = crate::appearance::current(cx);
+                let next = crate::appearance::Appearance {
+                    italic_comments: !current.italic_comments,
+                    ..current
+                };
+                super::preference_sync::publish_appearance(next, cx);
+            }),
             Command::CreateBranch => {
                 if let Some(repo_id) = self.active_repo_id()
                     && let Some(window) = window

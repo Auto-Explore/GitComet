@@ -1802,3 +1802,36 @@ fn command_palette_enables_abort_merge_during_a_merge(cx: &mut gpui::TestAppCont
         );
     });
 }
+
+#[gpui::test]
+fn toggle_italic_comments_command_flips_the_shared_appearance(cx: &mut gpui::TestAppContext) {
+    assert!(
+        crate::view::command_palette::filtered_commands(false, "italic")
+            .iter()
+            .any(|command| command.id == crate::view::commands::Command::ToggleItalicComments.id()),
+        "the palette finds the italic comments toggle without a repository"
+    );
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    for enabled in [true, false] {
+        cx.update(|window, app| {
+            view.update(app, |view, cx| {
+                view.execute_command(
+                    crate::view::commands::Command::ToggleItalicComments.id(),
+                    Some(window),
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_window, app| {
+            assert_eq!(crate::appearance::current(app).italic_comments, enabled);
+            let diff_renderer = view.read(app).diff_renderer.clone();
+            assert_eq!(
+                diff_renderer.read(app).theme.metrics.italic_comments,
+                enabled
+            );
+        });
+    }
+}
