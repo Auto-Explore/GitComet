@@ -224,6 +224,18 @@ pub enum NavigationTarget {
 }
 
 impl NavigationTarget {
+    /// The target as `repo`'s History holds it now: an entry rewritten in place
+    /// since it was named resolves to the rewrite.
+    pub(crate) fn followed_in(self, repo: &RepoState) -> Self {
+        match self {
+            Self::HistoryEntry(id) => match repo.navigation.main_history.fate(id) {
+                EntryFate::Replaced(to) => Self::HistoryEntry(to),
+                EntryFate::Held | EntryFate::Dropped | EntryFate::Unissued => self,
+            },
+            Self::HistoryRoot | Self::KeepHistory => self,
+        }
+    }
+
     /// Whether this repository's current History can show the exact target.
     pub fn available_in(self, repo: &RepoState) -> bool {
         match self {

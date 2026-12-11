@@ -1433,6 +1433,37 @@ fn entering_a_tab_without_a_restore_keeps_the_preview_following_the_browse_point
 }
 
 #[test]
+fn a_restore_naming_a_step_rewritten_in_place_since_lands_on_the_rewrite() {
+    let mut state = tabs();
+    let lifetime = state.repos[0].lifetime();
+    let named = select(&mut state, "first");
+    dispatch(
+        &mut state,
+        Msg::SelectCommitMulti {
+            request_id: None,
+            repo_id: A,
+            commit_id: CommitId("second".into()),
+            mode: crate::msg::CommitSelectMode::Toggle,
+            clicked_index: None,
+            visible_order: None,
+        },
+    );
+    let rewrite = state.repos[0].navigation.history_entry().unwrap();
+    assert_ne!(rewrite, named, "the toggle rewrites the step in place");
+    select(&mut state, "third");
+
+    dispatch(
+        &mut state,
+        restore(A, lifetime, 1, NavigationTarget::HistoryEntry(named)),
+    );
+    assert_eq!(
+        state.nav_result.map(|result| result.outcome),
+        Some(NavigationOutcome::Applied)
+    );
+    assert_eq!(state.repos[0].navigation.history_entry(), Some(rewrite));
+}
+
+#[test]
 fn an_exact_restore_of_a_listed_commit_lets_a_reload_drop_it_once_it_vanishes() {
     let mut state = tabs();
     let lifetime = state.repos[0].lifetime();

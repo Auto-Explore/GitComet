@@ -237,15 +237,19 @@ impl AppState {
             .is_some_and(|publication| publication.0.is_cancelled())
     }
 
-    pub(crate) fn navigation_repo(
+    /// `target` as that repository's History holds it now, while it can show it.
+    pub(crate) fn navigation_target(
         &self,
         repo_id: RepoId,
         lifetime: u64,
         target: NavigationTarget,
-    ) -> Option<&RepoState> {
-        self.repos.iter().find(|repo| {
-            repo.id == repo_id && repo.lifetime() == lifetime && target.available_in(repo)
-        })
+    ) -> Option<NavigationTarget> {
+        let repo = self
+            .repos
+            .iter()
+            .find(|repo| repo.id == repo_id && repo.lifetime() == lifetime)?;
+        let target = target.followed_in(repo);
+        target.available_in(repo).then_some(target)
     }
 
     pub fn nav_visits_after(&self, after: u64) -> &[NavigationVisit] {

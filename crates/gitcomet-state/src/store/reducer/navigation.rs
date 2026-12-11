@@ -38,7 +38,7 @@ pub(super) fn destination(
         } => (*repo_id, *lifetime, NavigationTarget::KeepHistory),
         NavigationMsg::Acknowledge { .. } | NavigationMsg::WindowInput { .. } => return None,
     };
-    state.navigation_repo(repo_id, lifetime, target)?;
+    let target = state.navigation_target(repo_id, lifetime, target)?;
     Some((repo_id, target))
 }
 
