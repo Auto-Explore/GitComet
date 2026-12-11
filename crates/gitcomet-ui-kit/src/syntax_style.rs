@@ -60,16 +60,8 @@ pub fn syntax_highlight_style(
         color: Some(fg.into_color()),
         ..gpui::HighlightStyle::default()
     };
-    match kind {
-        // Doc comments render italic to distinguish from regular comments.
-        SyntaxTokenKind::CommentDoc => {
-            style.font_style = Some(gpui::FontStyle::Italic);
-        }
-        // Control-flow keywords (if/else/for/while/return/match) render semibold.
-        SyntaxTokenKind::KeywordControl => {
-            style.font_weight = Some(gpui::FontWeight::SEMIBOLD);
-        }
-        _ => {}
+    if kind == SyntaxTokenKind::CommentDoc {
+        style.font_style = Some(gpui::FontStyle::Italic);
     }
     Some(style)
 }
@@ -123,15 +115,12 @@ mod tests {
     }
 
     #[test]
-    fn keyword_control_renders_semibold() {
+    fn keyword_control_is_told_apart_by_colour_alone() {
         let theme = AppTheme::gitcomet_dark();
-        let style = syntax_highlight_style(theme, SyntaxTokenKind::KeywordControl);
-        assert!(style.is_some());
-        let style = style.unwrap();
-        assert_eq!(style.font_weight, Some(gpui::FontWeight::SEMIBOLD));
-        // Regular keywords should not have font weight.
-        let plain = syntax_highlight_style(theme, SyntaxTokenKind::Keyword).unwrap();
-        assert_eq!(plain.font_weight, None);
+        let style = syntax_highlight_style(theme, SyntaxTokenKind::KeywordControl)
+            .expect("control keywords are styled");
+        assert_eq!(style.font_weight, None);
+        assert_eq!(style.color, Some(theme.syntax.keyword_control.into_color()));
     }
 
     #[test]
