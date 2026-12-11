@@ -94,6 +94,36 @@ impl GitCometView {
         }
     }
 
+    /// The palette's git-annex commands that run without a dialog.
+    fn run_annex_command(&mut self, command: Command) {
+        use gitcomet_core::large_files::LargeFileCommand as C;
+        let content = self.state.large_file_settings.annex_sync_content;
+        let base = self
+            .active_repo()
+            .and_then(|repo| repo.annex_adjusted_branch())
+            .map(|(base, _)| base.to_string());
+        let command = match command {
+            Command::AnnexSync => Some(C::AnnexSync { content }),
+            Command::AnnexPull => Some(C::AnnexPull { content }),
+            Command::AnnexPush => Some(C::AnnexPush { content }),
+            Command::AnnexGetAll => Some(C::AnnexGet {
+                paths: vec![std::path::PathBuf::from(".")],
+                from: None,
+            }),
+            Command::AnnexFsck => Some(C::AnnexFsck),
+            Command::AnnexRestage => Some(C::AnnexRestage),
+            Command::AnnexAdjustUnlocked => Some(C::AnnexAdjust {
+                mode: gitcomet_core::large_files::AnnexAdjustMode::Unlock,
+            }),
+            Command::AnnexLeaveAdjusted => base.map(|base| C::AnnexLeaveAdjusted { base }),
+            _ => Some(C::AnnexInit),
+        };
+        if let (Some(repo_id), Some(command)) = (self.active_repo_id(), command) {
+            self.store
+                .dispatch(Msg::RunLargeFileCommand { repo_id, command });
+        }
+    }
+
     fn execute_builtin_command(
         &mut self,
         command: Command,
@@ -241,34 +271,7 @@ impl GitCometView {
             | Command::AnnexAdjustUnlocked
             | Command::AnnexLeaveAdjusted
             | Command::AnnexInit
-            | Command::AnnexRestage => {
-                use gitcomet_core::large_files::LargeFileCommand as C;
-                let content = self.state.large_file_settings.annex_sync_content;
-                let base = self
-                    .active_repo()
-                    .and_then(|repo| repo.annex_adjusted_branch())
-                    .map(|(base, _)| base.to_string());
-                let command = match command {
-                    Command::AnnexSync => Some(C::AnnexSync { content }),
-                    Command::AnnexPull => Some(C::AnnexPull { content }),
-                    Command::AnnexPush => Some(C::AnnexPush { content }),
-                    Command::AnnexGetAll => Some(C::AnnexGet {
-                        paths: vec![std::path::PathBuf::from(".")],
-                        from: None,
-                    }),
-                    Command::AnnexFsck => Some(C::AnnexFsck),
-                    Command::AnnexRestage => Some(C::AnnexRestage),
-                    Command::AnnexAdjustUnlocked => Some(C::AnnexAdjust {
-                        mode: gitcomet_core::large_files::AnnexAdjustMode::Unlock,
-                    }),
-                    Command::AnnexLeaveAdjusted => base.map(|base| C::AnnexLeaveAdjusted { base }),
-                    _ => Some(C::AnnexInit),
-                };
-                if let (Some(repo_id), Some(command)) = (self.active_repo_id(), command) {
-                    self.store
-                        .dispatch(Msg::RunLargeFileCommand { repo_id, command });
-                }
-            }
+            | Command::AnnexRestage => self.run_annex_command(command),
             Command::AnnexUnused | Command::AnnexWebapp => {
                 let prompt = if command == Command::AnnexUnused {
                     AnnexPrompt::Unused

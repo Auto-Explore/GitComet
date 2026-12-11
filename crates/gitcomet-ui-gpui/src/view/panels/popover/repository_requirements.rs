@@ -40,41 +40,9 @@ impl PopoverKind {
                 | BranchExistsPromptOperation::CheckoutRemoteBranch { .. } => Some(*repo_id),
                 BranchExistsPromptOperation::RenameBranch { .. } => None,
             },
-            Self::Repo { repo_id, kind } => match kind {
-                RepoPopoverKind::Submodule(
-                    SubmodulePopoverKind::AddPrompt
-                    | SubmodulePopoverKind::ChangePointerPrompt { .. }
-                    | SubmodulePopoverKind::TrustConfirm
-                    | SubmodulePopoverKind::OpenPicker
-                    | SubmodulePopoverKind::RemovePicker
-                    | SubmodulePopoverKind::RemoveConfirm { .. },
-                ) => Some(*repo_id),
-                RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::Webapp)) => {
-                    Some(*repo_id)
-                }
-                RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::ForceDrop {
-                    paths,
-                })) => (!paths.is_empty()).then_some(*repo_id),
-                RepoPopoverKind::RepositoryModeMenu
-                | RepoPopoverKind::DisableBareModeConfirm
-                | RepoPopoverKind::Remote(_)
-                | RepoPopoverKind::Worktree(_)
-                | RepoPopoverKind::Submodule(
-                    SubmodulePopoverKind::SectionMenu | SubmodulePopoverKind::Menu { .. },
-                )
-                | RepoPopoverKind::Annex(
-                    AnnexPopoverKind::SectionMenu
-                    | AnnexPopoverKind::RepositoryMenu { .. }
-                    | AnnexPopoverKind::Prompt(
-                        AnnexPrompt::AddSpecialRemote
-                        | AnnexPrompt::EnableSpecialRemote { .. }
-                        | AnnexPrompt::Describe { .. }
-                        | AnnexPrompt::Numcopies { .. }
-                        | AnnexPrompt::Trust { .. }
-                        | AnnexPrompt::Unused,
-                    ),
-                ) => None,
-            },
+            Self::Repo { repo_id, kind } => {
+                repo_popover_needs_working_tree(kind).then_some(*repo_id)
+            }
             Self::Hosted { .. }
             | Self::HookActivity { .. }
             | Self::ErrorDetails { .. }
@@ -437,5 +405,42 @@ impl PopoverHost {
             }
         }
         model
+    }
+}
+
+/// Whether the repository popover acts on files in a working tree.
+fn repo_popover_needs_working_tree(kind: &RepoPopoverKind) -> bool {
+    match kind {
+        RepoPopoverKind::Submodule(
+            SubmodulePopoverKind::AddPrompt
+            | SubmodulePopoverKind::ChangePointerPrompt { .. }
+            | SubmodulePopoverKind::TrustConfirm
+            | SubmodulePopoverKind::OpenPicker
+            | SubmodulePopoverKind::RemovePicker
+            | SubmodulePopoverKind::RemoveConfirm { .. },
+        ) => true,
+        RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::Webapp)) => true,
+        RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(AnnexPrompt::ForceDrop { paths })) => {
+            !paths.is_empty()
+        }
+        RepoPopoverKind::RepositoryModeMenu
+        | RepoPopoverKind::DisableBareModeConfirm
+        | RepoPopoverKind::Remote(_)
+        | RepoPopoverKind::Worktree(_)
+        | RepoPopoverKind::Submodule(
+            SubmodulePopoverKind::SectionMenu | SubmodulePopoverKind::Menu { .. },
+        )
+        | RepoPopoverKind::Annex(
+            AnnexPopoverKind::SectionMenu
+            | AnnexPopoverKind::RepositoryMenu { .. }
+            | AnnexPopoverKind::Prompt(
+                AnnexPrompt::AddSpecialRemote
+                | AnnexPrompt::EnableSpecialRemote { .. }
+                | AnnexPrompt::Describe { .. }
+                | AnnexPrompt::Numcopies { .. }
+                | AnnexPrompt::Trust { .. }
+                | AnnexPrompt::Unused,
+            ),
+        ) => false,
     }
 }

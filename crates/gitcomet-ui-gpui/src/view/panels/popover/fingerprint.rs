@@ -320,50 +320,12 @@ fn hash_repo_for_popover<H: Hasher>(
             repo.staged_status_cache_rev().hash(hasher);
         }
 
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::Remote(_),
-            ..
-        } => {
-            repo.remotes_rev.hash(hasher);
-            repo.remote_branches_rev.hash(hasher);
-        }
+        PopoverKind::Repo { kind, .. } => hash_repo_popover_kind(repo, kind, hasher),
 
         // Its worktree note reads the worktree list and HEAD.
         PopoverKind::BranchExistsPrompt { .. } => {
             repo.worktrees_rev.hash(hasher);
             repo.head_branch_rev.hash(hasher);
-        }
-
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::Worktree(_),
-            ..
-        } => {
-            repo.worktrees_rev.hash(hasher);
-            // The badge picker's create row reads HEAD for its "Based off <ref>"
-            // line (`worktree_badge_picker::create_base_ref`), so a checkout landing
-            // while the picker is open has to repaint it — otherwise the row keeps
-            // promising a base the Add dialog will no longer use.
-            repo.head_branch_rev.hash(hasher);
-            // The Add dialog refuses a new branch name that already exists.
-            repo.branches_rev.hash(hasher);
-            // A history row's worktree menu leaves out dirty worktrees.
-            repo.worktree_dirty_rev.hash(hasher);
-        }
-
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::Submodule(_),
-            ..
-        } => {
-            repo.submodules_rev.hash(hasher);
-        }
-
-        // Annex menus list repositories and remotes from the support summary.
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::Annex(_),
-            ..
-        } => {
-            repo.large_file_support_rev.hash(hasher);
-            repo.annex_unused_rev.hash(hasher);
         }
 
         PopoverKind::StashPrompt => {
@@ -509,10 +471,6 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::Hosted { .. }
         | PopoverKind::CommitPrompt { .. }
         // A menu repaints when its model changes, whatever state that read.
-        | PopoverKind::Repo {
-            kind: RepoPopoverKind::RepositoryModeMenu,
-            ..
-        }
         | PopoverKind::BranchMenu { .. }
         | PopoverKind::BranchSectionMenu { .. }
         | PopoverKind::BranchGroupMenu { .. }
@@ -536,19 +494,46 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::WorktreeFileMenu { .. }
         | PopoverKind::CommitRangeFileMenu { .. }
         | PopoverKind::ExplorerSettingsMenu { .. } => {}
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::DisableBareModeConfirm,
-            ..
-        } => {
-            match &repo.bare_mode_conversion {
-                gitcomet_state::model::BareModeConversionState::AwaitingConfirmation(preview) => Arc::as_ptr(preview).hash(hasher),
-                gitcomet_state::model::BareModeConversionState::Failed(error) => Arc::as_ptr(error).hash(hasher),
-                gitcomet_state::model::BareModeConversionState::Idle
-                | gitcomet_state::model::BareModeConversionState::Previewing
-                | gitcomet_state::model::BareModeConversionState::Converting
-                | gitcomet_state::model::BareModeConversionState::Reopening => {}
-            }
+    }
+}
+
+fn hash_repo_popover_kind<H: Hasher>(repo: &RepoState, kind: &RepoPopoverKind, hasher: &mut H) {
+    use gitcomet_state::model::BareModeConversionState;
+    match kind {
+        RepoPopoverKind::Remote(_) => {
+            repo.remotes_rev.hash(hasher);
+            repo.remote_branches_rev.hash(hasher);
         }
+        RepoPopoverKind::Worktree(_) => {
+            repo.worktrees_rev.hash(hasher);
+            // The badge picker's create row reads HEAD for its "Based off <ref>"
+            // line (`worktree_badge_picker::create_base_ref`), so a checkout landing
+            // while the picker is open has to repaint it — otherwise the row keeps
+            // promising a base the Add dialog will no longer use.
+            repo.head_branch_rev.hash(hasher);
+            // The Add dialog refuses a new branch name that already exists.
+            repo.branches_rev.hash(hasher);
+            // A history row's worktree menu leaves out dirty worktrees.
+            repo.worktree_dirty_rev.hash(hasher);
+        }
+        RepoPopoverKind::Submodule(_) => repo.submodules_rev.hash(hasher),
+        // Annex menus list repositories and remotes from the support summary.
+        RepoPopoverKind::Annex(_) => {
+            repo.large_file_support_rev.hash(hasher);
+            repo.annex_unused_rev.hash(hasher);
+        }
+        // A menu repaints when its model changes, whatever state that read.
+        RepoPopoverKind::RepositoryModeMenu => {}
+        RepoPopoverKind::DisableBareModeConfirm => match &repo.bare_mode_conversion {
+            BareModeConversionState::AwaitingConfirmation(preview) => {
+                Arc::as_ptr(preview).hash(hasher)
+            }
+            BareModeConversionState::Failed(error) => Arc::as_ptr(error).hash(hasher),
+            BareModeConversionState::Idle
+            | BareModeConversionState::Previewing
+            | BareModeConversionState::Converting
+            | BareModeConversionState::Reopening => {}
+        },
     }
 }
 

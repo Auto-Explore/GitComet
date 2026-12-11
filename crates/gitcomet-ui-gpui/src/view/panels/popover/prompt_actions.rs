@@ -195,34 +195,9 @@ impl PopoverHost {
                         annex_prompt::panel(self, repo_id, &prompt, cx)
                     }
                 },
-                RepoPopoverKind::Submodule(submodule_kind) => match submodule_kind {
-                    SubmodulePopoverKind::SectionMenu => self.context_menu_view(
-                        PopoverKind::submodule(repo_id, SubmodulePopoverKind::SectionMenu),
-                        cx,
-                    ),
-                    SubmodulePopoverKind::Menu { path } => self.context_menu_view(
-                        PopoverKind::submodule(repo_id, SubmodulePopoverKind::Menu { path }),
-                        cx,
-                    ),
-                    SubmodulePopoverKind::AddPrompt => {
-                        submodule_add_prompt::panel(self, repo_id, cx)
-                    }
-                    SubmodulePopoverKind::ChangePointerPrompt { path } => {
-                        submodule_change_pointer_prompt::panel(self, repo_id, &path, cx)
-                    }
-                    SubmodulePopoverKind::TrustConfirm => {
-                        submodule_trust_confirm::panel(self, repo_id, cx)
-                    }
-                    SubmodulePopoverKind::OpenPicker => {
-                        submodule_picker::panel(self, repo_id, false, cx)
-                    }
-                    SubmodulePopoverKind::RemovePicker => {
-                        submodule_picker::panel(self, repo_id, true, cx)
-                    }
-                    SubmodulePopoverKind::RemoveConfirm { path } => {
-                        submodule_remove_confirm::panel(self, repo_id, path, cx)
-                    }
-                },
+                RepoPopoverKind::Submodule(submodule_kind) => {
+                    self.submodule_popover_view(repo_id, submodule_kind, cx)
+                }
             },
             PopoverKind::PushSetUpstreamPrompt {
                 repo_id,
@@ -929,6 +904,33 @@ impl PopoverHost {
                 .offset(point(px(0.0), offset_y))
                 .child(popover_container)
                 .into_any_element()
+        }
+    }
+    fn submodule_popover_view(
+        &mut self,
+        repo_id: RepoId,
+        submodule_kind: SubmodulePopoverKind,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        match submodule_kind {
+            SubmodulePopoverKind::SectionMenu => self.context_menu_view(
+                PopoverKind::submodule(repo_id, SubmodulePopoverKind::SectionMenu),
+                cx,
+            ),
+            SubmodulePopoverKind::Menu { path } => self.context_menu_view(
+                PopoverKind::submodule(repo_id, SubmodulePopoverKind::Menu { path }),
+                cx,
+            ),
+            SubmodulePopoverKind::AddPrompt => submodule_add_prompt::panel(self, repo_id, cx),
+            SubmodulePopoverKind::ChangePointerPrompt { path } => {
+                submodule_change_pointer_prompt::panel(self, repo_id, &path, cx)
+            }
+            SubmodulePopoverKind::TrustConfirm => submodule_trust_confirm::panel(self, repo_id, cx),
+            SubmodulePopoverKind::OpenPicker => submodule_picker::panel(self, repo_id, false, cx),
+            SubmodulePopoverKind::RemovePicker => submodule_picker::panel(self, repo_id, true, cx),
+            SubmodulePopoverKind::RemoveConfirm { path } => {
+                submodule_remove_confirm::panel(self, repo_id, path, cx)
+            }
         }
     }
 }

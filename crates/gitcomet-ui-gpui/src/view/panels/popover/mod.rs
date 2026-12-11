@@ -1136,14 +1136,7 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
 
 pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<PopoverWidthSpec> {
     match kind {
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::RepositoryModeMenu,
-            ..
-        } => Some(DEFAULT_CONTEXT_MENU_WIDTH),
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::DisableBareModeConfirm,
-            ..
-        } => Some(DIALOG_540_WIDTH),
+        PopoverKind::Repo { kind, .. } => repo_popover_width_spec(kind),
         PopoverKind::RepoPicker { .. }
         | PopoverKind::BranchPicker {
             purpose: BranchPickerPurpose::Delete | BranchPickerPurpose::RebaseOnto,
@@ -1168,22 +1161,6 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::StashBranchPrompt { .. }
         | PopoverKind::CheckoutRemoteBranchPrompt { .. } => Some(DIALOG_540_WIDTH),
         PopoverKind::StashDropConfirm { .. }
-        | PopoverKind::Repo {
-            kind:
-                RepoPopoverKind::Remote(
-                    RemotePopoverKind::RemoveConfirm { .. }
-                    | RemotePopoverKind::DeleteBranchConfirm { .. },
-                ),
-            ..
-        }
-        | PopoverKind::Repo {
-            kind: RepoPopoverKind::Worktree(WorktreePopoverKind::RemoveConfirm { .. }),
-            ..
-        }
-        | PopoverKind::Repo {
-            kind: RepoPopoverKind::Submodule(SubmodulePopoverKind::RemoveConfirm { .. }),
-            ..
-        }
         | PopoverKind::ForcePushConfirm { .. }
         | PopoverKind::ForceDeleteBranchConfirm(_)
         | PopoverKind::DeleteBranchesConfirm { .. }
@@ -1206,49 +1183,6 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::PullReconcilePrompt { .. } | PopoverKind::AddToGitignorePrompt { .. } => {
             Some(DIALOG_440_WIDTH)
         }
-        PopoverKind::Repo {
-            kind:
-                RepoPopoverKind::Remote(
-                    RemotePopoverKind::AddPrompt | RemotePopoverKind::EditUrlPrompt { .. },
-                ),
-            ..
-        }
-        | PopoverKind::Repo {
-            kind: RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt),
-            ..
-        }
-        | PopoverKind::Repo {
-            kind: RepoPopoverKind::Submodule(SubmodulePopoverKind::AddPrompt),
-            ..
-        } => Some(DIALOG_640_WIDTH),
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::Submodule(SubmodulePopoverKind::TrustConfirm),
-            ..
-        } => Some(DIALOG_460_WIDTH),
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::Submodule(SubmodulePopoverKind::ChangePointerPrompt { .. }),
-            ..
-        } => Some(DIALOG_420_WIDTH),
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(_)),
-            ..
-        } => Some(DIALOG_460_WIDTH),
-        PopoverKind::Repo {
-            kind:
-                RepoPopoverKind::Worktree(
-                    WorktreePopoverKind::OpenPicker
-                    | WorktreePopoverKind::RemovePicker
-                    | WorktreePopoverKind::BadgePicker,
-                ),
-            ..
-        }
-        | PopoverKind::Repo {
-            kind:
-                RepoPopoverKind::Submodule(
-                    SubmodulePopoverKind::OpenPicker | SubmodulePopoverKind::RemovePicker,
-                ),
-            ..
-        } => Some(LARGE_PICKER_WIDTH),
         PopoverKind::AppMenu => Some(APP_MENU_WIDTH),
         PopoverKind::AddRepoMenu => Some(DEFAULT_CONTEXT_MENU_WIDTH),
         PopoverKind::TerminalShutdownConfirm(_)
@@ -1281,33 +1215,6 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::BranchMenu { .. }
         | PopoverKind::BranchSectionMenu { .. }
         | PopoverKind::SubmoduleInnerDiffMenu { .. }
-        | PopoverKind::Repo {
-            kind: RepoPopoverKind::Remote(RemotePopoverKind::Menu { .. }),
-            ..
-        }
-        | PopoverKind::Repo {
-            kind:
-                RepoPopoverKind::Worktree(
-                    WorktreePopoverKind::SectionMenu
-                    | WorktreePopoverKind::Menu { .. }
-                    | WorktreePopoverKind::CommitMenu { .. },
-                ),
-            ..
-        }
-        | PopoverKind::Repo {
-            kind:
-                RepoPopoverKind::Submodule(
-                    SubmodulePopoverKind::SectionMenu | SubmodulePopoverKind::Menu { .. },
-                ),
-            ..
-        }
-        | PopoverKind::Repo {
-            kind:
-                RepoPopoverKind::Annex(
-                    AnnexPopoverKind::SectionMenu | AnnexPopoverKind::RepositoryMenu { .. },
-                ),
-            ..
-        }
         | PopoverKind::CommitFileMenu { .. }
         | PopoverKind::WorktreeFileMenu { .. }
         | PopoverKind::CommitRangeFileMenu { .. }
@@ -1321,10 +1228,6 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::FileListFolderMenu { .. }
         | PopoverKind::BrowseHistoryMenu { .. } => Some(DEFAULT_CONTEXT_MENU_WIDTH),
         PopoverKind::RepoTabMenu { .. } => Some(REPO_TAB_MENU_WIDTH),
-        PopoverKind::Repo {
-            kind: RepoPopoverKind::Remote(RemotePopoverKind::OpenInBrowserMenu),
-            ..
-        } => Some(REMOTE_WEB_PICKER_WIDTH),
         PopoverKind::CommitFileSortMenu { .. } => Some(SORT_CONTEXT_MENU_WIDTH),
         PopoverKind::FileListLayoutMenu { .. } => Some(NARROW_CONTEXT_MENU_WIDTH),
         PopoverKind::HistoryBranchFilter { .. }
@@ -1344,6 +1247,51 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::RebaseReword { .. } | PopoverKind::Hosted { .. } => Some(DIALOG_440_WIDTH),
         PopoverKind::InteractiveRebaseActionMenu { .. } => Some(REBASE_ACTION_MENU_WIDTH),
         PopoverKind::InteractiveRebaseAutosquashMenu => Some(REBASE_AUTOSQUASH_MENU_WIDTH),
+    }
+}
+
+fn repo_popover_width_spec(kind: &RepoPopoverKind) -> Option<PopoverWidthSpec> {
+    match kind {
+        RepoPopoverKind::RepositoryModeMenu
+        | RepoPopoverKind::Remote(RemotePopoverKind::Menu { .. })
+        | RepoPopoverKind::Worktree(
+            WorktreePopoverKind::SectionMenu
+            | WorktreePopoverKind::Menu { .. }
+            | WorktreePopoverKind::CommitMenu { .. },
+        )
+        | RepoPopoverKind::Submodule(
+            SubmodulePopoverKind::SectionMenu | SubmodulePopoverKind::Menu { .. },
+        )
+        | RepoPopoverKind::Annex(
+            AnnexPopoverKind::SectionMenu | AnnexPopoverKind::RepositoryMenu { .. },
+        ) => Some(DEFAULT_CONTEXT_MENU_WIDTH),
+        RepoPopoverKind::DisableBareModeConfirm => Some(DIALOG_540_WIDTH),
+        RepoPopoverKind::Remote(
+            RemotePopoverKind::RemoveConfirm { .. } | RemotePopoverKind::DeleteBranchConfirm { .. },
+        )
+        | RepoPopoverKind::Worktree(WorktreePopoverKind::RemoveConfirm { .. })
+        | RepoPopoverKind::Submodule(
+            SubmodulePopoverKind::RemoveConfirm { .. }
+            | SubmodulePopoverKind::ChangePointerPrompt { .. },
+        ) => Some(DIALOG_420_WIDTH),
+        RepoPopoverKind::Remote(
+            RemotePopoverKind::AddPrompt | RemotePopoverKind::EditUrlPrompt { .. },
+        )
+        | RepoPopoverKind::Worktree(WorktreePopoverKind::AddPrompt)
+        | RepoPopoverKind::Submodule(SubmodulePopoverKind::AddPrompt) => Some(DIALOG_640_WIDTH),
+        RepoPopoverKind::Submodule(SubmodulePopoverKind::TrustConfirm)
+        | RepoPopoverKind::Annex(AnnexPopoverKind::Prompt(_)) => Some(DIALOG_460_WIDTH),
+        RepoPopoverKind::Worktree(
+            WorktreePopoverKind::OpenPicker
+            | WorktreePopoverKind::RemovePicker
+            | WorktreePopoverKind::BadgePicker,
+        )
+        | RepoPopoverKind::Submodule(
+            SubmodulePopoverKind::OpenPicker | SubmodulePopoverKind::RemovePicker,
+        ) => Some(LARGE_PICKER_WIDTH),
+        RepoPopoverKind::Remote(RemotePopoverKind::OpenInBrowserMenu) => {
+            Some(REMOTE_WEB_PICKER_WIDTH)
+        }
     }
 }
 
