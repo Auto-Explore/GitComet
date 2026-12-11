@@ -196,3 +196,26 @@ fn closing_the_active_diff_returns_the_keyboard_to_history(cx: &mut gpui::TestAp
         Some(cx.update(|window, _| window.window_handle()))
     );
 }
+
+/// The title bar's close closes the diff as the window's own close does,
+/// and the keyboard goes back to History in the main window.
+#[gpui::test]
+fn the_title_bar_close_closes_the_diff(cx: &mut gpui::TestAppContext) {
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let handle = fixture.open_external(cx, 0);
+    fixture.navigate(cx, ReviewNavigation::Diff);
+    let mut external = drawn(handle, cx);
+    let close = external
+        .debug_bounds("titlebar_win_close")
+        .expect("a close control");
+    external.simulate_click(close.center(), gpui::Modifiers::default());
+    fixture.wait_for_closed_diff(cx, "the title bar's close");
+    assert_eq!(fixture.focused_stop(cx), MainStop::History);
+    assert_eq!(
+        cx.cx.update(|app| app.active_window()),
+        Some(cx.update(|window, _| window.window_handle()))
+    );
+}

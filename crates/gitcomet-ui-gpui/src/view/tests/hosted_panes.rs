@@ -3783,6 +3783,10 @@ fn the_example_pops_its_pane_out_and_back(cx: &mut gpui::TestAppContext) {
     }
     assert!(pop_cx.debug_bounds("extension_pop_out").is_some());
     assert!(
+        pop_cx.debug_bounds("titlebar_drag").is_some(),
+        "the window has a title bar to move it by"
+    );
+    assert!(
         pop_cx.debug_bounds(row).is_some(),
         "the pane draws in its window"
     );

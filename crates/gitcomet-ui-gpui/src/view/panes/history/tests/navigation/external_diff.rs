@@ -280,6 +280,25 @@ fn closing_the_window_opens_no_other(cx: &mut gpui::TestAppContext) {
     assert_eq!(opened.get(), 0, "no window opens on the way to closing");
 }
 
+/// The window has the title bar of every other window, above the diff: a
+/// strip to move it by and, off macOS, the window controls.
+#[gpui::test]
+fn the_window_has_the_title_bar_of_every_other_window(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let mut external = drawn(fixture.open_external(cx, 0), cx);
+    let bar = external
+        .debug_bounds("titlebar_drag")
+        .expect("a title bar to move the window by");
+    let diff = external.debug_bounds("diff_placement").expect("the diff");
+    assert!(diff.top() >= bar.bottom(), "the diff draws below the bar");
+    if cfg!(target_os = "macos") {
+        return;
+    }
+    for control in ["titlebar_win_min", "titlebar_win_max", "titlebar_win_close"] {
+        assert!(external.debug_bounds(control).is_some(), "{control}");
+    }
+}
+
 /// Switching to a repository with no open diff closes the window and keeps
 /// the first repository's diff, which opens a window again on the way back.
 #[gpui::test]
