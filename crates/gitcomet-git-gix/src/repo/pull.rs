@@ -1,6 +1,6 @@
 use super::GixRepo;
 use super::remotes::{
-    NO_COLOR_CONFIG, remote_name_is_config_key_safe, tracking_refs_for_remote_branch,
+    Integration, NO_COLOR_CONFIG, remote_name_is_config_key_safe, tracking_refs_for_remote_branch,
 };
 use crate::util::{run_git_simple, validate_ref_like_arg};
 use gitcomet_core::domain::Upstream;
@@ -194,7 +194,7 @@ impl GixRepo {
                 },
             );
         }
-        self.run_integrating_git(command, &label)
+        self.run_integrating_git(command, &label, Integration::MergeOrRebase)
     }
 
     fn configured_remote_scope(

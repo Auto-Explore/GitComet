@@ -215,9 +215,9 @@ impl GixRepo {
         // commit, so a branch moving after the checks cannot alter the push.
         self.push_refs_impl(
             &lease.remote,
-            &[gitcomet_core::services::RemoteRefUpdate {
+            &[gitcomet_core::services::RemoteRefUpdate::Branch {
                 branch: lease.branch.clone(),
-                expected: lease.expected.clone(),
+                expected: Some(lease.expected.clone()),
                 new: lease.local_head.clone(),
             }],
             false,

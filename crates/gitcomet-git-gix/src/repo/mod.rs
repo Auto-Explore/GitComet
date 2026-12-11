@@ -13,8 +13,8 @@ use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
     BlameLine, CancellationToken, CheckoutRemoteBranchMode, CommandOutput, CommitOperationOutcome,
     ConflictFileStages, ConflictSide, ForcePushLease, GitHooks, GitRepository,
-    InteractiveRebaseEntry, MergeFastForward, MergetoolResult, PullFetchScope, PullMode,
-    RemoteUrlKind, ResetMode, Result, RewordCommitOutcome, SafePushAfterCommitContext,
+    InteractiveRebaseEntry, MergeOptions, MergetoolResult, PullFetchScope, PullMode, RemoteUrlKind,
+    ResetMode, Result, RewordCommitOutcome, SafePushAfterCommitContext,
     SafePushAfterCommitDecision, SafePushAfterCommitTarget, SequencerState, SubmoduleTrustDecision,
     SubmoduleTrustTarget, WorktreeCheckout,
 };
@@ -1264,11 +1264,11 @@ impl GitRepository for GixRepo {
     fn merge_ref_with_output(
         &self,
         reference: &str,
-        fast_forward: MergeFastForward,
+        options: &MergeOptions,
     ) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.merge_ref_with_output_impl(reference, fast_forward)
+        self.merge_ref_with_output_impl(reference, options)
     }
 
     fn squash_ref_with_output(&self, reference: &str) -> Result<CommandOutput> {
@@ -1831,11 +1831,10 @@ impl GitRepository for GixRepo {
         &self,
         name: &str,
         target: &str,
-        message: Option<&str>,
-        annotated: bool,
+        kind: &gitcomet_core::services::TagKind,
     ) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
-        self.create_tag_with_output_impl(name, target, message, annotated)
+        self.create_tag_with_output_impl(name, target, kind)
     }
 
     fn delete_tag_with_output(&self, name: &str) -> Result<CommandOutput> {

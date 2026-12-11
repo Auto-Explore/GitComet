@@ -4,7 +4,7 @@ use gitcomet_core::domain::{
 };
 use gitcomet_core::error::{GitFailure, GitFailureId, WorktreeRemovalBlocker};
 use gitcomet_core::path_utils::canonicalize_or_original;
-use gitcomet_core::services::{CommandOutput, PullMode};
+use gitcomet_core::services::{CommandOutput, MergeOptions, PullMode};
 use gitcomet_state::model::Loadable;
 use gitcomet_state::msg::{Msg, StoreEvent};
 use rustc_hash::FxHashMap;
@@ -552,9 +552,12 @@ impl GitRepository for TrackingRepo {
     fn merge_ref_with_output(
         &self,
         reference: &str,
-        fast_forward: MergeFastForward,
+        options: &MergeOptions,
     ) -> Result<CommandOutput> {
-        self.record(format!("merge:{reference}:{}", fast_forward.git_flag()));
+        self.record(format!(
+            "merge:{reference}:{}",
+            options.fast_forward.git_flag()
+        ));
         Ok(CommandOutput::empty_success("git merge"))
     }
 
@@ -589,8 +592,7 @@ impl GitRepository for TrackingRepo {
         &self,
         name: &str,
         target: &str,
-        _message: Option<&str>,
-        _annotated: bool,
+        _kind: &gitcomet_core::services::TagKind,
     ) -> Result<CommandOutput> {
         self.actions
             .lock()

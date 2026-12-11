@@ -5,7 +5,7 @@ use gitcomet_core::large_files::{AnnexAdjustMode, LargeFileCommand};
 use gitcomet_core::patch_action::{PatchOperation, SourceLineSelection};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
-    ComparisonOptions, GitHooks, GitRepository, MergeFastForward, PullMode, RebaseRange, ResetMode,
+    ComparisonOptions, GitHooks, GitRepository, MergeOptions, PullMode, RebaseRange, ResetMode,
     Result, WorktreeCheckout,
 };
 use std::collections::{BTreeMap, BTreeSet};
@@ -103,7 +103,7 @@ fn direct_worktree_mutations_and_reads_refuse_bare_without_changing_git_data() {
         gitcomet_core::services::PullFetchScope::UpstreamBranch
     ));
     reject!(repo.pull_branch_with_output("origin", "main"));
-    reject!(repo.merge_ref_with_output("HEAD", MergeFastForward::Allow));
+    reject!(repo.merge_ref_with_output("HEAD", &MergeOptions::default()));
     reject!(repo.squash_ref_with_output("HEAD"));
     reject!(repo.merge_abort_with_output());
     reject!(repo.rebase_with_output("HEAD"));
@@ -198,8 +198,12 @@ fn bare_history_refs_and_committed_files_remain_usable() {
     repo.create_branch("topic", &head).unwrap();
     repo.rename_branch("topic", "renamed").unwrap();
     repo.delete_branch_force("renamed").unwrap();
-    repo.create_tag_with_output("bare-tag", head.as_ref(), None, false)
-        .unwrap();
+    repo.create_tag_with_output(
+        "bare-tag",
+        head.as_ref(),
+        &gitcomet_core::services::TagKind::Lightweight,
+    )
+    .unwrap();
     assert_eq!(repo.list_tags(&cancel).unwrap().len(), 1);
     repo.delete_tag_with_output("bare-tag").unwrap();
     let export = tempfile::tempdir().unwrap();

@@ -42,7 +42,7 @@ fn-lines crates/gitcomet-state/src/store/effects.rs::schedule_effect 929 -
 fn-lines crates/gitcomet-state/src/store/effects/clone.rs::schedule_clone_repo 243 -
 fn-lines crates/gitcomet-state/src/store/effects/conflict_load.rs::schedule_load_conflict_file 171 -
 fn-lines crates/gitcomet-state/src/store/effects/diff_session.rs::schedule 163 -
-fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::repo_command_context 179 -
+fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::repo_command_context 176 -
 fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::schedule 615 -
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_selected_diff 184 -
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_worktree_dirty 173 -

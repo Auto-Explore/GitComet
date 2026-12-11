@@ -627,11 +627,43 @@ pub struct BranchUpdate {
     pub worktrees: Vec<PathBuf>,
 }
 
+/// One ref a push with exact leases writes on the remote.
 #[derive(Clone, Debug, Eq, PartialEq)]
-pub struct RemoteRefUpdate {
-    pub branch: String,
-    pub expected: CommitId,
-    pub new: CommitId,
+pub enum RemoteRefUpdate {
+    /// Writes `new` to the remote branch, which must hold `expected`; `None`
+    /// requires the branch to be absent.
+    Branch {
+        branch: String,
+        expected: Option<CommitId>,
+        new: CommitId,
+    },
+    /// Pushes the local tag, which must be absent on the remote.
+    Tag { tag: String },
+    /// Deletes the remote branch, which must hold `expected`.
+    DeleteBranch { branch: String, expected: CommitId },
+}
+
+/// What kind of tag [`GitRepository::create_tag_with_output`] makes.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub enum TagKind {
+    /// Never signed, whatever `tag.gpgSign` says.
+    Lightweight,
+    Annotated {
+        message: String,
+        signing: TagSigning,
+    },
+}
+
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
+pub enum TagSigning {
+    /// Git's `tag.gpgSign` decides.
+    #[default]
+    FromConfig,
+    /// Signs with the given key, or Git's default signing key.
+    Sign {
+        key: Option<String>,
+    },
+    Unsigned,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1646,8 +1678,7 @@ pub trait GitRepository: Send + Sync {
         &self,
         _name: &str,
         _target: &str,
-        _message: Option<&str>,
-        _annotated: bool,
+        _kind: &TagKind,
     ) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "git tag creation is not implemented for this backend",
@@ -1939,13 +1970,15 @@ pub trait GitRepository: Send + Sync {
     fn merge_ref_with_output(
         &self,
         _reference: &str,
-        _fast_forward: MergeFastForward,
+        _options: &MergeOptions,
     ) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "merging a specific ref is not implemented for this backend",
         )))
     }
 
+    /// Stages `reference`'s changes onto HEAD without committing. A conflict
+    /// fails with `StoppedAtConflicts`, though Git records no merge for it.
     fn squash_ref_with_output(&self, _reference: &str) -> Result<CommandOutput> {
         Err(Error::new(ErrorKind::Unsupported(
             "squashing a specific ref is not implemented for this backend",
@@ -2303,6 +2336,8 @@ pub enum MergeFastForward {
     #[default]
     Allow,
     Never,
+    /// Refuses a merge that cannot fast-forward.
+    Only,
 }
 
 impl MergeFastForward {
@@ -2310,8 +2345,18 @@ impl MergeFastForward {
         match self {
             Self::Allow => "--ff",
             Self::Never => "--no-ff",
+            Self::Only => "--ff-only",
         }
     }
+}
+
+/// How [`GitRepository::merge_ref_with_output`] merges.
+#[derive(Clone, Debug, Default, Eq, Hash, PartialEq)]
+pub struct MergeOptions {
+    pub fast_forward: MergeFastForward,
+    /// The merge commit's message; `None` keeps Git's own.
+    pub message: Option<String>,
+    pub hooks: GitHooks,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]

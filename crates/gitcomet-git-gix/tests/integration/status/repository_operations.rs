@@ -1,5 +1,5 @@
 use super::*;
-use gitcomet_core::services::MergeFastForward;
+use gitcomet_core::services::MergeOptions;
 
 #[test]
 fn stage_and_unstage_paths_update_status() {
@@ -539,7 +539,7 @@ fn merge_creates_merge_commit_when_branches_diverged() {
     let opened = backend.open(repo).unwrap();
 
     opened
-        .merge_ref_with_output("feature", MergeFastForward::Allow)
+        .merge_ref_with_output("feature", &MergeOptions::default())
         .unwrap();
 
     let parents = git_command()
@@ -595,7 +595,7 @@ fn merge_fast_forwards_when_possible_even_if_merge_ff_is_disabled() {
     let opened = backend.open(repo).unwrap();
 
     opened
-        .merge_ref_with_output("feature", MergeFastForward::Allow)
+        .merge_ref_with_output("feature", &MergeOptions::default())
         .unwrap();
 
     let parents = git_command()
@@ -731,7 +731,7 @@ fn merge_commit_message_is_available_during_conflict() {
 
     assert!(
         opened
-            .merge_ref_with_output("feature", MergeFastForward::Allow)
+            .merge_ref_with_output("feature", &MergeOptions::default())
             .is_err()
     );
 
@@ -796,7 +796,7 @@ fn commit_finishes_merge_when_resolved_tree_matches_head() {
 
     assert!(
         opened
-            .merge_ref_with_output("feature", MergeFastForward::Allow)
+            .merge_ref_with_output("feature", &MergeOptions::default())
             .is_err()
     );
     run_git(repo, &["checkout", "--ours", "a.txt"]);
@@ -1207,7 +1207,7 @@ fn merge_abort_with_output_clears_conflict_state() {
 
     assert!(
         opened
-            .merge_ref_with_output("feature", MergeFastForward::Allow)
+            .merge_ref_with_output("feature", &MergeOptions::default())
             .is_err()
     );
     assert!(
@@ -2374,7 +2374,11 @@ fn create_and_delete_local_tag() {
     // No message => lightweight tag (a ref pointing straight at the commit),
     // matching `git tag <name>` semantics.
     opened
-        .create_tag_with_output("v1.0.0", "HEAD", None, false)
+        .create_tag_with_output(
+            "v1.0.0",
+            "HEAD",
+            &gitcomet_core::services::TagKind::Lightweight,
+        )
         .unwrap();
     run_git(
         repo,
@@ -2430,7 +2434,14 @@ fn create_annotated_tag_includes_message() {
 
     // A message => annotated tag object that stores the message.
     opened
-        .create_tag_with_output("v1.0.0", "HEAD", Some("Release 1.0"), true)
+        .create_tag_with_output(
+            "v1.0.0",
+            "HEAD",
+            &gitcomet_core::services::TagKind::Annotated {
+                message: "Release 1.0".to_owned(),
+                signing: gitcomet_core::services::TagSigning::FromConfig,
+            },
+        )
         .unwrap();
 
     let tag_type = git_command()
@@ -2493,7 +2504,14 @@ fn create_tag_respects_tag_gpgsign_config() {
     let opened = backend.open(repo).unwrap();
     // Signing only applies to annotated tags, so request one with a message.
     let err = opened
-        .create_tag_with_output("v1.0.0", "HEAD", Some("Release 1.0"), true)
+        .create_tag_with_output(
+            "v1.0.0",
+            "HEAD",
+            &gitcomet_core::services::TagKind::Annotated {
+                message: "Release 1.0".to_owned(),
+                signing: gitcomet_core::services::TagSigning::FromConfig,
+            },
+        )
         .expect_err("tag creation should fail when signing is required and gpg is missing");
 
     match err.kind() {
@@ -2523,6 +2541,66 @@ fn create_tag_respects_tag_gpgsign_config() {
         !tag_present.success(),
         "tag should not exist when signing failed"
     );
+}
+
+#[test]
+fn annotated_tags_sign_as_asked_whatever_tag_gpgsign_says() {
+    test_git_env::ensure_initialized();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    run_git(repo, &["init"]);
+    run_git(repo, &["config", "user.email", "you@example.com"]);
+    run_git(repo, &["config", "user.name", "You"]);
+    run_git(repo, &["config", "commit.gpgsign", "false"]);
+    run_git(repo, &["config", "tag.gpgsign", "true"]);
+    run_git(
+        repo,
+        &["config", "gpg.program", "gitcomet-missing-gpg-program"],
+    );
+    write(repo, "a.txt", "one\n");
+    run_git(repo, &["add", "a.txt"]);
+    run_git(repo, &["commit", "-m", "init"]);
+    let opened = GixBackend.open(repo).unwrap();
+    let annotated = |signing| gitcomet_core::services::TagKind::Annotated {
+        message: "Release 1.0".to_owned(),
+        signing,
+    };
+
+    let error = opened
+        .create_tag_with_output(
+            "signed",
+            "HEAD",
+            &annotated(gitcomet_core::services::TagSigning::Sign {
+                key: Some("ABC123".to_owned()),
+            }),
+        )
+        .expect_err("the named key cannot sign without gpg");
+    match error.kind() {
+        ErrorKind::Git(failure) => assert_eq!(
+            failure.command(),
+            "git tag -m <message> --local-user=ABC123 -- signed HEAD"
+        ),
+        other => panic!("expected structured git error, got {other:?}"),
+    }
+    let output = opened
+        .create_tag_with_output(
+            "unsigned",
+            "HEAD",
+            &annotated(gitcomet_core::services::TagSigning::Unsigned),
+        )
+        .expect("an unsigned tag needs no gpg");
+
+    assert_eq!(
+        output.command,
+        "git tag -m <message> --no-sign -- unsigned HEAD"
+    );
+    let tag_type = git_command()
+        .arg("-C")
+        .arg(repo)
+        .args(["cat-file", "-t", "refs/tags/unsigned"])
+        .output()
+        .expect("cat-file");
+    assert_eq!(String::from_utf8_lossy(&tag_type.stdout).trim(), "tag");
 }
 
 #[test]
@@ -2661,7 +2739,11 @@ fn push_and_delete_remote_tag() {
     let opened = backend.open(&repo).unwrap();
 
     opened
-        .create_tag_with_output("v1.0.0", "HEAD", None, false)
+        .create_tag_with_output(
+            "v1.0.0",
+            "HEAD",
+            &gitcomet_core::services::TagKind::Lightweight,
+        )
         .unwrap();
     opened.push_tag_with_output("origin", "v1.0.0").unwrap();
     run_git(

@@ -368,8 +368,12 @@ fn reftable_branch_writes_work_without_identity_and_respect_linked_worktrees() {
             "main"
         );
         repo.delete_branch_force("linked").unwrap();
-        repo.create_tag_with_output("light", root.as_ref(), None, false)
-            .unwrap();
+        repo.create_tag_with_output(
+            "light",
+            root.as_ref(),
+            &gitcomet_core::services::TagKind::Lightweight,
+        )
+        .unwrap();
         assert_eq!(
             repo.list_tags(&gitcomet_core::services::CancellationToken::new())
                 .unwrap()[0]

@@ -8,8 +8,9 @@ use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
     CommandOutput, ConflictSide, ForcePushLease, GitBackend, GitHooks, GitRepository,
-    InteractiveRebaseEntry, MergeFastForward, PullFetchScope, PullMode, RemoteUrlKind, ResetMode,
-    SafePushAfterCommitContext, SafePushAfterCommitTarget, SubmoduleTrustTarget, WorktreeCheckout,
+    InteractiveRebaseEntry, MergeFastForward, MergeOptions, PullFetchScope, PullMode,
+    RemoteUrlKind, ResetMode, SafePushAfterCommitContext, SafePushAfterCommitTarget,
+    SubmoduleTrustTarget, TagKind, TagSigning, WorktreeCheckout,
 };
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
@@ -131,10 +132,7 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
         RepoCommandKind::MergeRef {
             reference,
             fast_forward,
-        } => match fast_forward {
-            MergeFastForward::Allow => format!("{reference} → current branch"),
-            MergeFastForward::Never => format!("{reference} → current branch · no fast-forward"),
-        },
+        } => merge_ref_context(reference, *fast_forward),
         RepoCommandKind::SquashRef { reference } => reference.clone(),
         RepoCommandKind::PushWithTags { request } => format!(
             "{} → {}/{} · {}",
@@ -1361,6 +1359,14 @@ fn schedule_pull_branch(
     );
 }
 
+fn merge_ref_context(reference: &str, fast_forward: MergeFastForward) -> String {
+    match fast_forward {
+        MergeFastForward::Allow => format!("{reference} → current branch"),
+        MergeFastForward::Never => format!("{reference} → current branch · no fast-forward"),
+        MergeFastForward::Only => format!("{reference} → current branch · fast-forward only"),
+    }
+}
+
 fn schedule_merge_ref(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
@@ -1379,7 +1385,15 @@ fn schedule_merge_ref(
             reference: command_reference,
             fast_forward,
         },
-        move |repo| repo.merge_ref_with_output(&reference, fast_forward),
+        move |repo| {
+            repo.merge_ref_with_output(
+                &reference,
+                &MergeOptions {
+                    fast_forward,
+                    ..MergeOptions::default()
+                },
+            )
+        },
     );
 }
 
@@ -2098,7 +2112,17 @@ fn schedule_create_tag(
             message: command_message,
             annotated,
         },
-        move |repo| repo.create_tag_with_output(&name, &target, message.as_deref(), annotated),
+        move |repo| {
+            let kind = if annotated {
+                TagKind::Annotated {
+                    message: message.unwrap_or_default(),
+                    signing: TagSigning::FromConfig,
+                }
+            } else {
+                TagKind::Lightweight
+            };
+            repo.create_tag_with_output(&name, &target, &kind)
+        },
     );
 }
 

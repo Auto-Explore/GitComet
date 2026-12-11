@@ -8,7 +8,7 @@ use gitcomet_core::domain::{CommitId, Remote, RemoteBranch, Upstream};
 use gitcomet_core::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use gitcomet_core::remote_url::{RemoteUrlPolicy, validate_remote_url_with_policy};
 use gitcomet_core::services::{
-    CancellationToken, CommandOutput, MergeFastForward, RemoteUrlKind, Result,
+    CancellationToken, CommandOutput, MergeOptions, RemoteUrlKind, Result,
 };
 use gitcomet_core::text_utils::redact_url_userinfo;
 use gix::bstr::ByteSlice as _;
@@ -294,6 +294,39 @@ fn normalize_remote_url(url: &str) -> String {
     // gix serializes Windows drive-letter file remotes as `file://C:/...`.
     let normalized_path = path.replace('\\', "/");
     format!("file:///{normalized_path}")
+}
+
+/// What [`GixRepo::run_integrating_git`] runs.
+#[derive(Clone, Copy)]
+pub(super) enum Integration {
+    MergeOrRebase,
+    /// `merge --squash`, which leaves no operation in progress.
+    Squash,
+}
+
+/// What a conflict stopped.
+#[derive(Clone, Copy)]
+enum Stopped {
+    Merge,
+    Rebase,
+    Squash,
+}
+
+/// The index's unmerged paths, read fresh: the cached index may predate the
+/// merge on a filesystem whose timestamps are too coarse to show the rewrite.
+fn unmerged_paths(repo: &gix::Repository) -> Vec<Vec<u8>> {
+    repo.open_index()
+        .map(|index| {
+            let mut paths: Vec<Vec<u8>> = index
+                .entries()
+                .iter()
+                .filter(|entry| entry.stage_raw() != 0)
+                .map(|entry| entry.path(&index).to_vec())
+                .collect();
+            paths.dedup();
+            paths
+        })
+        .unwrap_or_default()
 }
 
 /// `Some(is_rebase)` while a merge or rebase is in progress. An unreadable ref
@@ -1398,70 +1431,80 @@ impl GixRepo {
     pub(super) fn merge_ref_with_output_impl(
         &self,
         reference: &str,
-        fast_forward: MergeFastForward,
+        options: &MergeOptions,
     ) -> Result<CommandOutput> {
         validate_ref_like_arg(reference, "reference")?;
         let reference_arg = crate::refs::local_branch_rev_arg(&self.repo(), reference)?;
 
-        let ff_flag = fast_forward.git_flag();
-        let command_str = format!("git merge {ff_flag} --no-edit {reference}");
+        let ff_flag = options.fast_forward.git_flag();
+        let mut command_str = format!("git merge {ff_flag} --no-edit");
         let mut cmd = self.git_workdir_cmd();
         cmd.args(NO_COLOR_CONFIG)
             .arg("--no-pager")
             .arg("merge")
             .arg(ff_flag)
-            .arg("--no-edit")
-            .arg("--")
-            .arg(reference_arg);
-        self.run_integrating_git(cmd, &command_str)
+            .arg("--no-edit");
+        if options.hooks.skipped() {
+            cmd.arg("--no-verify");
+            command_str.push_str(" --no-verify");
+        }
+        if let Some(message) = &options.message {
+            cmd.arg("-m").arg(message);
+            command_str.push_str(" -m <message>");
+        }
+        cmd.arg("--").arg(reference_arg);
+        command_str.push(' ');
+        command_str.push_str(reference);
+        self.run_integrating_git(cmd, &command_str, Integration::MergeOrRebase)
     }
 
-    /// Runs a pull or merge. A failure that leaves a new merge or rebase
-    /// stopped at conflicts says so, instead of echoing git's fetch output.
-    pub(super) fn run_integrating_git(&self, cmd: Command, label: &str) -> Result<CommandOutput> {
-        // A merge or rebase already in progress makes git refuse; that stays a failure.
-        let integrating_before = integration_in_progress(&self.repo()).is_some();
+    /// Runs a pull, merge or squash. A failure that leaves a new merge or
+    /// rebase, or a squash, stopped at conflicts says so, instead of echoing
+    /// git's fetch output.
+    pub(super) fn run_integrating_git(
+        &self,
+        cmd: Command,
+        label: &str,
+        integration: Integration,
+    ) -> Result<CommandOutput> {
+        // A merge or rebase already in progress makes git refuse, as do
+        // unmerged files; that stays a failure.
+        let repo = self.repo();
+        let integrating_before =
+            integration_in_progress(&repo).is_some() || !unmerged_paths(&repo).is_empty();
+        drop(repo);
         run_git_with_output(cmd, label).map_err(|error| {
             if integrating_before {
                 error
             } else {
-                self.stopped_at_conflicts_error(error)
+                self.stopped_at_conflicts_error(error, integration)
             }
         })
     }
 
-    fn stopped_at_conflicts_error(&self, error: Error) -> Error {
+    fn stopped_at_conflicts_error(&self, error: Error, integration: Integration) -> Error {
         let ErrorKind::Git(failure) = error.kind() else {
             return error;
         };
         let repo = self.repo();
-        let Some(rebase) = integration_in_progress(&repo) else {
-            return error;
+        let stopped = match integration {
+            Integration::MergeOrRebase => match integration_in_progress(&repo) {
+                Some(true) => Stopped::Rebase,
+                Some(false) => Stopped::Merge,
+                None => return error,
+            },
+            Integration::Squash => Stopped::Squash,
         };
         if failure.id() != GitFailureId::CommandFailed {
             return error;
         }
-        // Read fresh: the cached index may predate the merge on a filesystem
-        // whose timestamps are too coarse to show the rewrite.
-        let unmerged: Vec<Vec<u8>> = repo
-            .open_index()
-            .map(|index| {
-                let mut paths: Vec<Vec<u8>> = index
-                    .entries()
-                    .iter()
-                    .filter(|entry| entry.stage_raw() != 0)
-                    .map(|entry| entry.path(&index).to_vec())
-                    .collect();
-                paths.dedup();
-                paths
-            })
-            .unwrap_or_default();
+        let unmerged = unmerged_paths(&repo);
         // rerere with autoUpdate stages the recorded resolutions, leaving no
         // unmerged entries, only MERGE_MSG's conflict list.
-        let (paths, rerere) = if unmerged.is_empty() {
-            (merge_msg_conflict_paths(repo.path()), true)
-        } else {
-            (unmerged, false)
+        let (paths, rerere) = match (unmerged.is_empty(), stopped) {
+            (false, _) => (unmerged, false),
+            (true, Stopped::Squash) => return error,
+            (true, _) => (merge_msg_conflict_paths(repo.path()), true),
         };
         if paths.is_empty() {
             return error;
@@ -1473,19 +1516,22 @@ impl GixRepo {
         } else {
             ("them", "conflicts")
         };
-        let lead = match (rebase, rerere) {
-            (false, false) => format!(
-                "Merge {} in {files}. Resolve {them}, then commit, or abort the merge.",
-                if one { "conflict" } else { "conflicts" }
+        let conflicts = if one { "conflict" } else { "conflicts" };
+        let lead = match (stopped, rerere) {
+            (Stopped::Merge, false) => format!(
+                "Merge {conflicts} in {files}. Resolve {them}, then commit, or abort the merge."
             ),
-            (false, true) => format!(
+            (Stopped::Merge, true) => format!(
                 "Merge conflicts in {files} were resolved from recorded resolutions. Review them, then commit, or abort the merge."
             ),
-            (true, false) => format!(
+            (Stopped::Rebase, false) => format!(
                 "Rebase stopped at {it_conflicts} in {files}. Resolve {them} and continue the rebase, or abort it."
             ),
-            (true, true) => format!(
+            (Stopped::Rebase, true) => format!(
                 "Rebase stopped at conflicts in {files}, resolved from recorded resolutions. Review them and continue the rebase, or abort it."
+            ),
+            (Stopped::Squash, _) => format!(
+                "Squash {conflicts} in {files}. Resolve {them}, then commit, or reset the changes."
             ),
         };
         let output = [failure.stdout(), failure.stderr()]
@@ -1526,7 +1572,7 @@ impl GixRepo {
             .arg("--no-commit")
             .arg("--")
             .arg(reference_arg);
-        run_git_with_output(cmd, &command_str)
+        self.run_integrating_git(cmd, &command_str, Integration::Squash)
     }
 
     pub(super) fn add_remote_with_output_impl(
@@ -1685,17 +1731,26 @@ impl GixRepo {
             .arg(remote)
             .arg(format!("refs/heads/{branch}"));
         let output = run_git_with_output(cmd, &label)?;
+        Ok(self.forget_pushed_deletes(remote, &[branch.to_string()], output))
+    }
 
-        let deleted = [branch.to_string()];
+    /// After a push deleted `branches` on `remote`, removes their tracking
+    /// refs and unlinks the local branches that tracked them, noting both in
+    /// the push's output.
+    pub(super) fn forget_pushed_deletes(
+        &self,
+        remote: &str,
+        branches: &[String],
+        output: CommandOutput,
+    ) -> CommandOutput {
         let deleted_from_fetch =
-            self.prune_tracking_refs_after_successful_push_delete(remote, &deleted);
+            self.prune_tracking_refs_after_successful_push_delete(remote, branches);
         let unlinked =
             self.unlink_configured_remote_upstreams(UpstreamCleanupScope::RemoteBranches {
                 remote,
                 branches: &deleted_from_fetch,
             });
-
-        Ok(append_unlinked_upstreams(output, &unlinked))
+        append_unlinked_upstreams(output, &unlinked)
     }
 
     /// Delete several branches on `remote` with one `git push --delete`.
@@ -1724,16 +1779,7 @@ impl GixRepo {
         }
 
         match run_git_with_output(cmd, &label) {
-            Ok(output) => {
-                let deleted_from_fetch =
-                    self.prune_tracking_refs_after_successful_push_delete(remote, branches);
-                let unlinked =
-                    self.unlink_configured_remote_upstreams(UpstreamCleanupScope::RemoteBranches {
-                        remote,
-                        branches: &deleted_from_fetch,
-                    });
-                Ok(append_unlinked_upstreams(output, &unlinked))
-            }
+            Ok(output) => Ok(self.forget_pushed_deletes(remote, branches, output)),
             // How much a failed batch deleted depends on why it failed: a
             // refspec naming a ref the remote does not have is rejected before
             // anything is pushed, while a per-ref hook rejection lets the other
