@@ -136,6 +136,24 @@ fn back_and_forward_hand_each_history_visit_what_was_kept_there_last(
 }
 
 #[gpui::test]
+fn choosing_a_history_visit_from_the_back_menu_hands_back_its_data(cx: &mut gpui::TestAppContext) {
+    let (visits, view, cx) = open_window_with_visits(cx, 1);
+    select_commit(&view, cx, 1, "first");
+    keep(&view, cx, 1, "lens", "first");
+    let first = cursor(&view, cx);
+    select_commit(&view, cx, 1, "second");
+    select_commit(&view, cx, 1, "third");
+
+    let row = menu_rows(&view, cx, false)
+        .into_iter()
+        .find(|row| row.entry == first)
+        .expect("Back lists the first step");
+    choose_row(&view, cx, false, row);
+    assert_eq!(assert_history(&view, cx, 1, Some("first")), first);
+    assert_eq!(visits.restored(), [restoring(1, "lens", "first")]);
+}
+
+#[gpui::test]
 fn data_kept_while_a_view_is_in_front_comes_back_when_back_leaves_the_view(
     cx: &mut gpui::TestAppContext,
 ) {
