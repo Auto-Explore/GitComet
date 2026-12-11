@@ -62,6 +62,7 @@ mod conflict_stages;
 mod diff;
 mod discard;
 mod file_browser;
+mod git_flow;
 mod git_ops;
 mod history;
 mod history_rebase;
@@ -1070,6 +1071,14 @@ impl GitRepository for GixRepo {
     ) -> Result<gitcomet_core::large_files::LargeFileSupport> {
         let _operation = self.operation_lease()?;
         self.large_file_support_impl(cancellation)
+    }
+
+    fn git_flow_inputs(
+        &self,
+        cancellation: &CancellationToken,
+    ) -> Result<gitcomet_core::git_flow::inputs::GitFlowInputs> {
+        let _operation = self.operation_lease()?;
+        self.git_flow_inputs_impl(cancellation)
     }
 
     fn uncommitted_large_files_for_status(

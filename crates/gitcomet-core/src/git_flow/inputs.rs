@@ -1,5 +1,8 @@
 //! The raw reads Git Flow settings and state are built from.
 
+/// The committed settings file at the repository root.
+pub const SHARED_FILE_NAME: &str = ".gitflow";
+
 /// One config value. `key` is `gitflow.<subsection>.<name>` with the section
 /// and name lower-cased, as Git compares them; the subsection keeps its case.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -40,7 +43,7 @@ pub enum SharedFlowFile {
 /// Raw contents of the files that record a paused Git Flow operation.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct FlowStateFiles {
-    /// GitComet's own record in the common git directory.
+    /// GitComet's own record in the worktree's git directory.
     pub own_operation: Option<Vec<u8>>,
     /// git-flow-next's `gitflow/state/merge.json` in the worktree's git directory.
     pub next_merge: Option<Vec<u8>>,

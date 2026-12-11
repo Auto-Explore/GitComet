@@ -1041,6 +1041,15 @@ pub trait GitRepository: Send + Sync {
         Ok(Default::default())
     }
 
+    /// Git Flow's settings, shared `.gitflow` file and paused-operation
+    /// records, read without running Git.
+    fn git_flow_inputs(
+        &self,
+        _cancellation: &CancellationToken,
+    ) -> Result<crate::git_flow::inputs::GitFlowInputs> {
+        Ok(Default::default())
+    }
+
     /// Large-file state for the rows of a status snapshot the caller just
     /// collected. Must not run either tool.
     fn uncommitted_large_files_for_status(
