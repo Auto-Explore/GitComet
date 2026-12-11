@@ -14,7 +14,8 @@ use gitcomet_core::git_flow::finish::{FinishOptions, MergeMethod, finish_plan};
 use gitcomet_core::git_flow::plan::{FlowBlocker, FlowOptions, FlowPlan};
 use gitcomet_core::git_flow::record::{FlowPause, PausedOperation};
 use gitcomet_core::git_flow::run::{
-    FlowOutcome, FlowRefusal, abort_operation, continue_operation, execute,
+    FlowOutcome, FlowRefusal, abort_operation, continue_operation, discard_unreadable_record,
+    execute,
 };
 use gitcomet_core::git_flow::settings::FlowPreset;
 use gitcomet_core::git_flow::setup::save_settings;
@@ -1039,6 +1040,44 @@ fn abort_gives_up_another_tools_paused_finish_without_moving_branches() {
         (tip, develop)
     );
     assert_eq!(snapshot(repo).paused, None);
+}
+
+#[test]
+fn only_an_unreadable_record_is_discarded() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    let discard = || discard_unreadable_record(open(repo).as_ref(), &CancellationToken::new());
+    assert_eq!(refusal(discard().unwrap_err()), FlowRefusal::NothingPaused);
+    let record = repo
+        .join(".git")
+        .join(gitcomet_core::identity::current().directory_name())
+        .join("flow-operation.json");
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    fs::write(&record, "{").unwrap();
+    let error = abort_operation(open(repo).as_ref(), &CancellationToken::new()).unwrap_err();
+    assert!(matches!(refusal(error), FlowRefusal::RecordUnreadable(_)));
+
+    discard().unwrap();
+
+    assert!(!record.exists());
+    assert!(snapshot(repo).problems.is_empty());
+
+    conflicting_feature(repo);
+    let opened = open(repo);
+    let (options, plan) = preview(opened.as_ref(), "feature/x", |options| {
+        options.method = MergeMethod::MergeCommit;
+    });
+    stopped_at_conflicts(execute(
+        opened.as_ref(),
+        &FlowOptions::Finish(options),
+        &plan.unwrap(),
+        &CancellationToken::new(),
+    ));
+    assert_eq!(
+        refusal(discard().unwrap_err()),
+        FlowRefusal::OperationPaused
+    );
+    assert_eq!(paused(repo), Some(FlowPause::Merge));
 }
 
 #[test]

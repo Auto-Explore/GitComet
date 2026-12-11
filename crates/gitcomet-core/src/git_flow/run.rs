@@ -198,6 +198,28 @@ pub fn abort_operation(
     Ok(CommandOutput::combine(COMMAND, &run.outputs))
 }
 
+/// Deletes this worktree's paused-finish state when it can't be read, so an
+/// unreadable record never blocks Git Flow. Nothing is put back. A readable
+/// paused finish is refused: Abort puts its branches back.
+pub fn discard_unreadable_record(
+    repo: &dyn GitRepository,
+    cancellation: &CancellationToken,
+) -> Result<CommandOutput> {
+    let _lease = repo.acquire_operation_lease()?;
+    let inputs = repo.git_flow_inputs(cancellation)?;
+    match PausedOperation::from_state_files(&inputs.state_files) {
+        Ok(Some(_)) => return Err(refused(FlowRefusal::OperationPaused)),
+        Ok(None) => return Err(refused(FlowRefusal::NothingPaused)),
+        Err(_) => {}
+    }
+    repo.store_git_flow_operation(None)?;
+    repo.clear_foreign_git_flow_state()?;
+    Ok(CommandOutput {
+        stdout: "Discard the unreadable Git Flow record".to_owned(),
+        ..CommandOutput::empty_success(COMMAND)
+    })
+}
+
 /// One run of a recorded plan.
 struct Run<'a> {
     repo: &'a dyn GitRepository,

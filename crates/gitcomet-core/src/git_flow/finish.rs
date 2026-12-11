@@ -484,6 +484,24 @@ fn plan(
     })
 }
 
+/// The target and chosen step 5–6 branches strictly behind their remote
+/// copies: what "Fast-forward first" moves, whether or not it is ticked.
+/// Empty when the options name no finishable branch.
+pub fn stale_finish_branches(
+    config: &FlowConfig,
+    facts: &FlowFacts,
+    options: &FinishOptions,
+) -> Vec<String> {
+    let Ok(subject) = subject(config, facts, options) else {
+        return Vec::new();
+    };
+    std::iter::once(subject.target)
+        .chain(subject.updates)
+        .filter(|local| is_strictly_behind(local))
+        .map(|local| local.name.clone())
+        .collect()
+}
+
 fn is_strictly_behind(local: &LocalBranch) -> bool {
     local
         .remote

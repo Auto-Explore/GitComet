@@ -5,7 +5,8 @@ use crate::git_flow::facts::{
 };
 use crate::git_flow::finish::{
     FinishOptions, FinishTag, MergeMethod, default_merge_method, default_rebase_first,
-    finish_fetch, finish_plan, finish_target, resume_finish_plan, update_candidates,
+    finish_fetch, finish_plan, finish_target, resume_finish_plan, stale_finish_branches,
+    update_candidates,
 };
 use crate::git_flow::plan::{
     FlowBlocker, FlowCommand, FlowFetch, FlowStep, PushBranch, RemoteDelete, UpdateSource,
@@ -667,6 +668,39 @@ fn test_stale_target_and_updates_fast_forward_first_unless_unticked() {
         finish_plan(&config, &facts, &unticked).unwrap().steps[0],
         FlowStep::Merge { .. }
     ));
+}
+
+#[test]
+fn test_stale_branches_are_the_target_and_chosen_updates_behind_their_copies() {
+    let config = config();
+    let mut facts = facts("release/1.4", "develop", 2, 0);
+    facts.branches[0] = with_copy(local("main", 'a'), 'e', 0, 1);
+    facts.branches[1] = with_copy(local("develop", 'b'), 'f', 0, 2);
+    let options = defaults(&config, "release/1.4", &facts);
+    let unticked = FinishOptions {
+        fast_forward_stale: false,
+        ..options.clone()
+    };
+    assert_eq!(
+        stale_finish_branches(&config, &facts, &unticked),
+        ["main", "develop"]
+    );
+    let main_only = FinishOptions {
+        update: Vec::new(),
+        ..options.clone()
+    };
+    assert_eq!(stale_finish_branches(&config, &facts, &main_only), ["main"]);
+    facts.branches[0] = with_copy(local("main", 'a'), 'e', 1, 1);
+    assert_eq!(
+        stale_finish_branches(&config, &facts, &options),
+        ["develop"],
+        "a diverged target is refused, not fast-forwarded"
+    );
+    let missing = FinishOptions {
+        branch: "release/9".to_owned(),
+        ..options
+    };
+    assert!(stale_finish_branches(&config, &facts, &missing).is_empty());
 }
 
 #[test]
