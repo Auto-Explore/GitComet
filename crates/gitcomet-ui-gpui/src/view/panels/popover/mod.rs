@@ -40,6 +40,7 @@ mod fingerprint;
 mod force_delete_branch_confirm;
 mod force_push_confirm;
 mod force_remove_worktree_confirm;
+pub(in crate::view) mod git_flow;
 mod hook_activity;
 mod interactive_cherry_pick_confirm;
 mod keyboard_shortcuts;
@@ -471,6 +472,7 @@ pub(in super::super) struct PopoverHost {
     rebase_reword_input: Entity<components::TextInput>,
     rebase_reword_description_input: Entity<components::TextInput>,
     rebase_reword_description_scroll: ScrollHandle,
+    git_flow_form: Option<git_flow::form::SettingsForm>,
 }
 
 type PinMenuEntries = std::rc::Rc<[(SharedString, SharedString)]>;
@@ -543,8 +545,8 @@ pub(super) fn popover_scaled_px_fn(
 }
 
 pub(in super::super) fn focusable_toggle_row<V: 'static>(
-    id: &'static str,
-    debug_selector: &'static str,
+    id: impl Into<ElementId>,
+    debug_selector: impl Into<SharedString>,
     theme: AppTheme,
     focus_handle: &FocusHandle,
     cx: &mut gpui::Context<V>,
@@ -552,6 +554,7 @@ pub(in super::super) fn focusable_toggle_row<V: 'static>(
     // Callers pass a `focus_order::field`, so Tab reaches the row like any
     // other control of the popover.
     let focus_handle = focus_handle.clone();
+    let debug_selector = debug_selector.into();
     div()
         .id(id)
         .debug_selector(move || debug_selector.to_string())
@@ -579,8 +582,8 @@ pub(in super::super) fn focusable_toggle_row<V: 'static>(
 
 /// A check box with its label. The caller toggles it from `on_activate`.
 pub(super) fn checkbox_row(
-    id: &'static str,
-    debug_selector: &'static str,
+    id: impl Into<ElementId>,
+    debug_selector: impl Into<SharedString>,
     label: impl Into<SharedString>,
     checked: bool,
     focus_handle: &FocusHandle,
@@ -606,6 +609,9 @@ pub(super) fn checkbox_row(
     // explicitly so the box's slot can match it and a one-line row keeps its
     // height.
     let line_height = theme.ui_text(14.0 * 1.618);
+    let debug_selector: SharedString = debug_selector.into();
+    let box_selector = format!("{debug_selector}_box");
+    let label_selector = format!("{debug_selector}_label");
 
     // A long label (the branch name in "Also delete local branch '…'") is
     // wider than the dialog. The box must not shrink to make room, or it
@@ -625,7 +631,7 @@ pub(super) fn checkbox_row(
                 .items_center()
                 .child(
                     div()
-                        .debug_selector(move || format!("{debug_selector}_box"))
+                        .debug_selector(move || box_selector)
                         .size(scaled_px(16.0))
                         .flex_none()
                         .flex()
@@ -646,7 +652,7 @@ pub(super) fn checkbox_row(
         )
         .child(
             div()
-                .debug_selector(move || format!("{debug_selector}_label"))
+                .debug_selector(move || label_selector)
                 .flex_1()
                 .min_w(px(0.0))
                 .text_size(theme.ui_text(14.0))
@@ -776,6 +782,12 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             | PopoverKind::DeletePermanentlyConfirm(_)
             | PopoverKind::FilesystemUnsavedEditsConfirm(_)
             | PopoverKind::CloseGuardConfirm(_)
+            | PopoverKind::Repo {
+                kind: RepoPopoverKind::GitFlow(
+                    GitFlowPopoverKind::Setup | GitFlowPopoverKind::Settings
+                ),
+                ..
+            }
             | PopoverKind::Repo {
                 kind: RepoPopoverKind::Remote(RemotePopoverKind::RemoveConfirm { .. }),
                 ..
@@ -1266,6 +1278,7 @@ fn repo_popover_width_spec(kind: &RepoPopoverKind) -> Option<PopoverWidthSpec> {
             AnnexPopoverKind::SectionMenu | AnnexPopoverKind::RepositoryMenu { .. },
         ) => Some(DEFAULT_CONTEXT_MENU_WIDTH),
         RepoPopoverKind::DisableBareModeConfirm => Some(DIALOG_540_WIDTH),
+        RepoPopoverKind::GitFlow(_) => Some(DIALOG_900_WIDTH),
         RepoPopoverKind::Remote(
             RemotePopoverKind::RemoveConfirm { .. } | RemotePopoverKind::DeleteBranchConfirm { .. },
         )

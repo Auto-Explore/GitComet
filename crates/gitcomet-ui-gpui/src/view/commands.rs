@@ -42,6 +42,8 @@ commands! {
     RenameBranch => "rename-branch",
     Rebase => "rebase",
     PruneMergedBranches => "prune-merged-branches",
+    SetUpGitFlow => "set-up-git-flow",
+    GitFlowSettings => "git-flow-settings",
     AbortMerge => "abort-merge",
     ContinueRebase => "continue-rebase",
     AbortRebase => "abort-rebase",
@@ -146,7 +148,9 @@ impl Command {
             | Self::LfsDownloadAll
             | Self::AnnexAdjustUnlocked
             | Self::AnnexLeaveAdjusted
-            | Self::AnnexWebapp => WorkingTree,
+            | Self::AnnexWebapp
+            | Self::SetUpGitFlow
+            | Self::GitFlowSettings => WorkingTree,
             Self::CreateBranch
             | Self::DeleteBranch
             | Self::RenameBranch

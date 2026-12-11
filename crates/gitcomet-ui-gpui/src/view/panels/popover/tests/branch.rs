@@ -230,6 +230,23 @@ impl GitRepository for TrackingRepo {
         )))
     }
 
+    fn apply_git_flow_config(
+        &self,
+        edits: &[gitcomet_core::git_flow::settings::ConfigEdit],
+    ) -> Result<()> {
+        use gitcomet_core::git_flow::settings::ConfigEdit;
+        let mut actions = self
+            .actions
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        for edit in edits {
+            if let ConfigEdit::Set { key, value } = edit {
+                actions.push(format!("config:{key}={value}"));
+            }
+        }
+        Ok(())
+    }
+
     fn create_branch(&self, name: &str, target: &CommitId) -> Result<()> {
         self.create_attempts
             .lock()

@@ -871,6 +871,7 @@ impl PopoverHost {
             rebase_reword_input,
             rebase_reword_description_input,
             rebase_reword_description_scroll,
+            git_flow_form: None,
         }
     }
 
@@ -2273,6 +2274,11 @@ impl PopoverHost {
                     self.worktree_remove_delete_branch = false;
                     window.focus(self.tab_scope.container(), cx);
                 }
+                // Above the generic confirm-dialog arm, like the next one.
+                PopoverKind::Repo {
+                    repo_id,
+                    kind: RepoPopoverKind::GitFlow(kind),
+                } => self.prepare_git_flow_dialog(*repo_id, *kind, window, cx),
                 // Must sit above the generic confirm-dialog arm below, which
                 // would otherwise swallow it and park focus on the tab scope's
                 // container instead of the pattern field.

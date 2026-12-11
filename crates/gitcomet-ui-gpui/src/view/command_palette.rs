@@ -4,6 +4,7 @@ use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::kit::{Scrollbar, ScrollbarAxis};
 use crate::theme::AppTheme;
 use crate::ui_scale;
+use crate::view::panels::popover::git_flow::availability as git_flow_availability;
 use gpui::prelude::*;
 use gpui::{
     AnyElement, Entity, FocusHandle, FontWeight, MouseButton, MouseDownEvent, ScrollStrategy,
@@ -76,6 +77,10 @@ pub(crate) enum Needs {
     GitAnnexInitialized,
     /// As `GitAnnexInitialized`, on an adjusted branch.
     GitAnnexAdjusted,
+    /// The repository has a commit to start Git Flow's branches from.
+    FirstCommit,
+    /// The repository is set up for Git Flow.
+    GitFlow,
 }
 
 /// The app state commands are enabled against, taken from the root view.
@@ -109,6 +114,8 @@ pub(crate) struct PaletteContext {
     pub(crate) annex_adjusted: bool,
     /// "Check for updates" has a check to run, as the menus decide.
     pub(crate) update_check: bool,
+    pub(crate) has_commits: bool,
+    pub(crate) uses_git_flow: bool,
 }
 
 const GIT_LFS_MISSING: &str = "Install Git LFS where Git can find it first";
@@ -171,6 +178,8 @@ pub(crate) fn unavailable_reason(needs: Needs, ctx: &PaletteContext) -> Option<&
                 None
             }
         }
+        Needs::FirstCommit => (!ctx.has_commits).then_some(git_flow_availability::NO_COMMITS),
+        Needs::GitFlow => (!ctx.uses_git_flow).then_some(git_flow_availability::NOT_SET_UP),
         Needs::GitLfsRepo => {
             if ctx.git_lfs_missing {
                 Some(GIT_LFS_MISSING)
@@ -277,6 +286,24 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         keywords: "delete cleanup merged local branches",
         requires_repo: true,
         needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::SetUpGitFlow.id(),
+        label: "Set Up Git Flow",
+        shortcut: Shortcut::None,
+        category: "Branch",
+        keywords: "git flow gitflow init initialize feature release hotfix develop",
+        requires_repo: true,
+        needs: Needs::FirstCommit,
+    },
+    CommandEntry {
+        id: Command::GitFlowSettings.id(),
+        label: "Git Flow Settings",
+        shortcut: Shortcut::None,
+        category: "Branch",
+        keywords: "git flow gitflow prefixes branch types configure",
+        requires_repo: true,
+        needs: Needs::GitFlow,
     },
     CommandEntry {
         id: Command::AbortMerge.id(),

@@ -6,10 +6,19 @@ pub(super) fn model(
     section: BranchSection,
 ) -> ContextMenuModel {
     let pins = this.pinned_branch_count(repo_id, section);
-    model_for_section(repo_id, section, pins)
+    let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
+    let git_flow =
+        (section == BranchSection::Local).then(|| super::git_flow::section_entry(repo_id, repo));
+    model_for_section(repo_id, section, pins, git_flow)
 }
 
-fn model_for_section(repo_id: RepoId, section: BranchSection, pins: usize) -> ContextMenuModel {
+/// `git_flow` is the Local section's Git Flow entry and its off reason.
+fn model_for_section(
+    repo_id: RepoId,
+    section: BranchSection,
+    pins: usize,
+    git_flow: Option<(ContextMenuItem, Option<SharedString>)>,
+) -> ContextMenuModel {
     let header: SharedString = match section {
         BranchSection::Local => "Local".into(),
         BranchSection::Remote => "Remote".into(),
@@ -61,6 +70,15 @@ fn model_for_section(repo_id: RepoId, section: BranchSection, pins: usize) -> Co
         });
     }
 
+    let mut tooltips = FxHashMap::default();
+    if let Some((entry, reason)) = git_flow {
+        items.push(ContextMenuItem::Separator);
+        items.push(entry);
+        if let Some(reason) = reason {
+            tooltips.insert(items.len() - 1, reason);
+        }
+    }
+
     items.push(ContextMenuItem::Separator);
     let section_name = match section {
         BranchSection::Local => "local",
@@ -73,7 +91,7 @@ fn model_for_section(repo_id: RepoId, section: BranchSection, pins: usize) -> Co
         disabled: pins == 0,
         action: Box::new(ContextMenuAction::UnpinAllBranches { repo_id, section }),
     });
-    ContextMenuModel::new(items)
+    ContextMenuModel::new(items).with_entry_tooltips(tooltips)
 }
 
 #[cfg(test)]
@@ -83,7 +101,7 @@ mod tests {
     #[test]
     fn remote_section_header_omits_remote_specific_actions() {
         let repo_id = RepoId(7);
-        let model = super::model_for_section(repo_id, BranchSection::Remote, 0);
+        let model = super::model_for_section(repo_id, BranchSection::Remote, 0, None);
 
         let labels: Vec<&str> = model.entry_labels().into_iter().collect();
 

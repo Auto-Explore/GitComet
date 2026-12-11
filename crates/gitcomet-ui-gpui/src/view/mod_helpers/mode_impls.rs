@@ -576,6 +576,14 @@ pub(crate) enum RepoPopoverKind {
     Worktree(WorktreePopoverKind),
     Submodule(SubmodulePopoverKind),
     Annex(AnnexPopoverKind),
+    GitFlow(GitFlowPopoverKind),
+}
+
+/// Git Flow's dialogs.
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub(crate) enum GitFlowPopoverKind {
+    Setup,
+    Settings,
 }
 
 /// The git-annex sidebar section's menus and its one text prompt.
@@ -700,6 +708,13 @@ impl PopoverKind {
         Self::Repo {
             repo_id,
             kind: RepoPopoverKind::Annex(kind),
+        }
+    }
+
+    pub(crate) fn git_flow(repo_id: RepoId, kind: GitFlowPopoverKind) -> Self {
+        Self::Repo {
+            repo_id,
+            kind: RepoPopoverKind::GitFlow(kind),
         }
     }
 }

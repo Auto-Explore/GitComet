@@ -9,7 +9,7 @@ use rustc_hash::{FxHashMap, FxHashSet};
 
 /// Checked in order; the first that exists names the production branch.
 const PRODUCTION_CANDIDATES: [&str; 3] = ["production", "main", "master"];
-const FALLBACK_PRODUCTION: &str = "main";
+pub const FALLBACK_PRODUCTION: &str = "main";
 const SAVE_COMMAND: &str = "git flow init";
 
 /// The first of `production`, `main` and `master` that exists locally or on

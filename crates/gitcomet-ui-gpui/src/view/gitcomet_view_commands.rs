@@ -3,10 +3,11 @@
 use super::commands::Command;
 use super::{
     AnnexPopoverKind, AnnexPrompt, BranchPickerPurpose, CloseWindow, DecreaseUiScale, DiffArea,
-    DiffViewMode, GitCometView, IncreaseUiScale, Loadable, Msg, NewWindow, OpenRepository,
-    PopoverKind, PullMode, PushRequest, RemotePopoverKind, RepoPopoverKind, ResetUiScale,
-    StashPickerPurpose, SubmodulePopoverKind, ToggleRevealCommit, Window, WorktreePopoverKind,
-    command_palette, components, head_branch_has_live_upstream, head_is_detached, push_request,
+    DiffViewMode, GitCometView, GitFlowPopoverKind, IncreaseUiScale, Loadable, Msg, NewWindow,
+    OpenRepository, PopoverKind, PullMode, PushRequest, RemotePopoverKind, RepoPopoverKind,
+    ResetUiScale, StashPickerPurpose, SubmodulePopoverKind, ToggleRevealCommit, Window,
+    WorktreePopoverKind, command_palette, components, head_branch_has_live_upstream,
+    head_is_detached, push_request,
 };
 use crate::kit::search_keys::OpenActiveViewSearch;
 
@@ -327,6 +328,16 @@ impl GitCometView {
             Command::OpenRemoteInBrowser => {
                 if let Some(window) = window {
                     self.open_remote_in_browser(window, cx);
+                }
+            }
+            Command::SetUpGitFlow | Command::GitFlowSettings => {
+                let kind = if command == Command::SetUpGitFlow {
+                    GitFlowPopoverKind::Setup
+                } else {
+                    GitFlowPopoverKind::Settings
+                };
+                if let (Some(window), Some(repo_id)) = (window, self.active_repo_id()) {
+                    self.open_popover_centered(PopoverKind::git_flow(repo_id, kind), window, cx);
                 }
             }
             Command::PruneMergedBranches => {

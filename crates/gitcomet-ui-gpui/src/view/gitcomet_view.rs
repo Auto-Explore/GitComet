@@ -3,6 +3,7 @@
     reason = "deletes the crash log the user dismissed"
 )]
 
+use super::panels::popover::git_flow::availability as git_flow_availability;
 use super::repository_views::MainSlot;
 use super::*;
 
@@ -234,6 +235,9 @@ impl GitCometView {
             update_check: !super::manual_update_check_unavailable(
                 super::extension_host::provides_update_check(cx),
             ),
+            has_commits: repo.is_some_and(git_flow_availability::has_commits),
+            uses_git_flow: repo
+                .is_some_and(|repo| git_flow_availability::flow_config(repo).is_some()),
         }
     }
 

@@ -160,6 +160,9 @@ impl fmt::Display for SettingsError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match self {
             Self::NoBaseBranch => write!(f, "Add at least one base branch."),
+            Self::InvalidName { name } if name.is_empty() => {
+                write!(f, "Give every base branch and branch type a name.")
+            }
             Self::InvalidName { name } => write!(f, "\"{name}\" is not a valid branch name."),
             Self::DuplicateName { name } => write!(f, "\"{name}\" is used twice."),
             Self::EmptyPrefix { topic } => write!(f, "Give {topic} a prefix."),

@@ -316,6 +316,8 @@ fn bare_palette_refuses_working_file_actions_but_keeps_repository_and_tool_prere
         Command::AnnexAdjustUnlocked,
         Command::AnnexLeaveAdjusted,
         Command::AnnexWebapp,
+        Command::SetUpGitFlow,
+        Command::GitFlowSettings,
     ] {
         assert_eq!(
             reason(command, &context),

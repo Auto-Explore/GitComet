@@ -31,6 +31,7 @@ pub(super) mod file_history_commit;
 mod file_list_folder;
 mod file_list_layout;
 mod focus;
+mod git_flow;
 mod history_branch_filter;
 mod history_refs;
 mod large_file;
