@@ -713,6 +713,9 @@ struct StorePublicLifetime {
     navigation_input: std::sync::Mutex<navigation_input::NavigationInput>,
     #[cfg(any(test, feature = "test-support"))]
     history_find_dispatches: AtomicU64,
+    /// Lets a test's state hold go; see [`AppStore::hold_state_for_test`].
+    #[cfg(any(test, feature = "test-support"))]
+    state_hold: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
 }
 
 impl StorePublicLifetime {
@@ -722,6 +725,8 @@ impl StorePublicLifetime {
             navigation_input: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             history_find_dispatches: AtomicU64::new(0),
+            #[cfg(any(test, feature = "test-support"))]
+            state_hold: Default::default(),
         }
     }
 }
@@ -1329,6 +1334,8 @@ impl AppStore {
     }
 
     pub fn snapshot(&self) -> Arc<AppState> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.release_state_hold_for_test();
         let state = self.state.read().unwrap_or_else(|e| e.into_inner());
         Arc::clone(&state)
     }

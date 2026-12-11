@@ -86,6 +86,43 @@ impl AppStore {
         self.msg_tx.pause_worker_for_test()
     }
 
+    /// Hold the state write lock on another thread, as a reduce in progress
+    /// does. The holder lets go when the next [`Self::snapshot`] would wait
+    /// for it, or when the guard drops.
+    #[must_use]
+    pub fn hold_state_for_test(&self) -> impl Drop + use<> {
+        let (release, released) = mpsc::channel();
+        *self
+            .public_lifetime
+            .state_hold
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some(release.clone());
+        let (held, holding) = mpsc::channel();
+        let state = Arc::clone(&self.state);
+        let holder = std::thread::spawn(move || {
+            let _reducing = state.write().unwrap_or_else(|e| e.into_inner());
+            held.send(()).expect("the test waits for the hold");
+            let _ = released.recv();
+        });
+        holding.recv().expect("the holder took the state lock");
+        StateHold {
+            release,
+            holder: Some(holder),
+        }
+    }
+
+    pub(super) fn release_state_hold_for_test(&self) {
+        let hold = self
+            .public_lifetime
+            .state_hold
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .take();
+        if let Some(release) = hold {
+            let _ = release.send(());
+        }
+    }
+
     /// Stop this store and acknowledge its worker, private pools, and effects.
     /// This stops all clones of the store; shared pools remain available.
     pub fn shutdown_for_test(&self) -> mpsc::Receiver<()> {
@@ -150,5 +187,19 @@ impl AppStore {
     #[doc(hidden)]
     pub fn disable_repo_monitors_for_test(&self) {
         self.msg_tx.disable_repo_monitors_for_test();
+    }
+}
+
+struct StateHold {
+    release: mpsc::Sender<()>,
+    holder: Option<std::thread::JoinHandle<()>>,
+}
+
+impl Drop for StateHold {
+    fn drop(&mut self) {
+        let _ = self.release.send(());
+        if let Some(holder) = self.holder.take() {
+            let _ = holder.join();
+        }
     }
 }

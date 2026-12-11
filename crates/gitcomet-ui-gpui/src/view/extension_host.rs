@@ -719,7 +719,7 @@ impl WindowHostImpl for HostWindow {
         }
         let shown = Arc::clone(&self.state.borrow());
         let state = match self.store.upgrade() {
-            Some(store) => super::nav_timeline_host::navigation_snapshot(&store, &shown),
+            Some(store) => super::nav_timeline_host::newest_navigation_snapshot(&store, &shown),
             None => shown,
         };
         let repo = repo_for(&state, repository).ok_or(HostError::RepositoryClosed)?;

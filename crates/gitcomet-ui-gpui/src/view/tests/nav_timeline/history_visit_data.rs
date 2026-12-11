@@ -344,9 +344,7 @@ fn kept_with(
 }
 
 #[gpui::test]
-fn an_update_names_the_step_the_store_is_on_before_the_window_shows_it(
-    cx: &mut gpui::TestAppContext,
-) {
+fn an_update_names_the_step_the_store_is_on_even_mid_reduce(cx: &mut gpui::TestAppContext) {
     let (visits, view, cx) = open_window_with_visits(cx, 1);
     select_commit(&view, cx, 1, "first");
     let store = ready_store(&view, cx, 1);
@@ -354,7 +352,12 @@ fn an_update_names_the_step_the_store_is_on_before_the_window_shows_it(
         store.dispatch(select(1, "second"));
         reduced(&store);
     });
-    keep(&view, cx, 1, "lens", "second");
+    let (host, repository) = host_and_repository(&view, cx, 1);
+    cx.update(|_, app| {
+        let _reducing = store.hold_state_for_test();
+        host.update_history_visit(&repository, &contribution("lens"), "second".to_owned(), app)
+            .unwrap();
+    });
     settle(&view, cx);
     select_commit(&view, cx, 1, "third");
 

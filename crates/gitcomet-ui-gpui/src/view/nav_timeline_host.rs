@@ -94,10 +94,20 @@ impl WindowNavigation {
 }
 
 /// The state a navigation input acts on: the store's newest, unless its
-/// navigation publication was cancelled, else the one shown.
-pub(super) fn navigation_snapshot(store: &AppStore, shown: &Arc<AppState>) -> Arc<AppState> {
-    store
-        .try_snapshot()
+/// navigation publication was cancelled or a reduce holds it, else the one
+/// shown.
+fn navigation_snapshot(store: &AppStore, shown: &Arc<AppState>) -> Arc<AppState> {
+    unless_cancelled(store.try_snapshot(), shown)
+}
+
+/// [`navigation_snapshot`] that waits out a reduce in progress, for an
+/// update that must name the store's newest History entry.
+pub(super) fn newest_navigation_snapshot(store: &AppStore, shown: &Arc<AppState>) -> Arc<AppState> {
+    unless_cancelled(Some(store.snapshot()), shown)
+}
+
+fn unless_cancelled(newest: Option<Arc<AppState>>, shown: &Arc<AppState>) -> Arc<AppState> {
+    newest
         .filter(|state| !state.navigation_publication_cancelled())
         .unwrap_or_else(|| Arc::clone(shown))
 }
