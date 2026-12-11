@@ -191,7 +191,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panes/sidebar/explorer_operations.rs::
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/sidebar/file_browser_view.rs::render_file_browser_content 166 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/sidebar/file_browser_view.rs::render_file_browser_rows 602 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/sidebar/header.rs::render_tab_bar 176 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panes/sidebar/search.rs::render_sidebar_search 209 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panes/sidebar/search.rs::render_sidebar_search 166 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/sidebar/sticky.rs::render_rows 222 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panes/sidebar/sticky.rs::update_sticky_context 172 -
 fn-lines crates/gitcomet-ui-gpui/src/view/preferences.rs::from_session 176 -
