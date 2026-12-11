@@ -300,6 +300,7 @@ mod tests {
             show_hidden_files: false,
             show_ignored_files: true,
             history_hidden_remotes: BTreeSet::from(["upstream".into()]),
+            flow_delete_remote: BTreeMap::from([("release".into(), true)]),
         };
         persist_repository_preference_updates(
             &path,

@@ -373,6 +373,22 @@ fn preferences_sync_across_tabs_and_windows_without_lost_fields_or_clone_leakage
             },
         );
     }
+    // The last of one window's choices for a type wins.
+    for (store, repo_id, type_id, delete) in [
+        (&first, linked_id, "release", true),
+        (&first, main_id, "feature", true),
+        (&second, second_id, "hotfix", true),
+        (&first, linked_id, "feature", false),
+    ] {
+        update(
+            store,
+            repo_id,
+            RepositoryPreferenceUpdate::FlowDeleteRemote {
+                type_id: type_id.into(),
+                delete,
+            },
+        );
+    }
     let sorts = BTreeMap::from([
         (RepositoryListKind::CommitFiles, RepositoryFileSort::Edits),
         (
@@ -415,6 +431,11 @@ fn preferences_sync_across_tabs_and_windows_without_lost_fields_or_clone_leakage
         show_hidden_files: false,
         show_ignored_files: true,
         history_hidden_remotes: BTreeSet::from(["upstream".into()]),
+        flow_delete_remote: BTreeMap::from([
+            ("release".into(), true),
+            ("feature".into(), false),
+            ("hotfix".into(), true),
+        ]),
     };
     wait_until("all tabs and windows share all preferences", || {
         [

@@ -184,7 +184,12 @@ fn git_flow(message: &GitFlowMsg) -> MsgClass {
     match message {
         GitFlowMsg::SaveSettings { .. }
         | GitFlowMsg::LoadFacts { .. }
-        | GitFlowMsg::Start { .. } => GIT,
+        | GitFlowMsg::Start { .. }
+        | GitFlowMsg::Finish { .. }
+        | GitFlowMsg::Continue { .. }
+        | GitFlowMsg::Abort { .. }
+        | GitFlowMsg::RetryPush { .. }
+        | GitFlowMsg::DiscardRecord { .. } => GIT,
     }
 }
 

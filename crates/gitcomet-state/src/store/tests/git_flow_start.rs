@@ -2,8 +2,8 @@
 
 use crate::model::{AppState, FlowFetchState, GitFlowFacts, Loadable, RepoId, RepoState};
 use crate::msg::{
-    Effect, GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, GitFlowMsg, InternalMsg, Msg,
-    RepoCommandEffect, RepoCommandKind,
+    Effect, GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, GitFlowMsg, GitFlowRun,
+    InternalMsg, Msg, RepoCommandEffect, RepoCommandKind,
 };
 use crate::store::reduce;
 use crate::store::repository_runtime::RepositoryRuntimes;
@@ -359,7 +359,7 @@ fn start_runs_one_head_changing_command() {
     assert!(
         matches!(
             effects.as_slice(),
-            [Effect::RepoCommand(RepoCommandEffect::GitFlow { repo_id: REPO, command })]
+            [Effect::RepoCommand(RepoCommandEffect::GitFlow(GitFlowRun { repo_id: REPO, command, auth: None }))]
                 if *command == expected
         ),
         "{effects:?}"

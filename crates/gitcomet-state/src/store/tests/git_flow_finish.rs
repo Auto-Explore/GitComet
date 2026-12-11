@@ -1,0 +1,542 @@
+//! Finishing a Git Flow branch from the store: the commands, their routing
+//! from the merge and rebase controls, the remembered remote-delete choice
+//! and the retry after a sign-in prompt.
+
+use crate::model::{
+    AppState, CommandLogKind, FlowFetchState, GitFlowFacts, Loadable, RepoId, RepoState,
+    RepositoryPreferenceUpdate,
+};
+use crate::msg::{
+    Effect, GitFlowCommandKind, GitFlowMsg, GitFlowRun, Msg, PersistenceEffect, ReferenceEffect,
+    RepoCommandEffect, RepoCommandKind,
+};
+use crate::store::reduce;
+use crate::store::reducer::repo_command_replay_msg_for_test;
+use crate::store::repository_runtime::RepositoryRuntimes;
+use gitcomet_core::domain::{CommitId, RepoSpec, RepositoryRequirement};
+use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::git_flow::facts::{FlowFacts, LocalBranch, NamedTip};
+use gitcomet_core::git_flow::finish::FinishOptions;
+use gitcomet_core::git_flow::inputs::{ConfigEntry, GitFlowInputs};
+use gitcomet_core::git_flow::plan::{FlowCommand, FlowPlan, FlowStep};
+use gitcomet_core::git_flow::record::{FlowPause, PausedOperation};
+use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
+use gitcomet_core::services::CommandOutput;
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::sync::atomic::AtomicU64;
+
+const REPO: RepoId = RepoId(1);
+
+fn state_with(paused: Option<PausedOperation>) -> AppState {
+    let mut state = AppState::test_default();
+    state.repos.push(RepoState::new_opening(
+        REPO,
+        RepoSpec {
+            workdir: "/tmp/repo".into(),
+        },
+    ));
+    let repo = &mut state.repos[0];
+    repo.set_open(Loadable::Ready(()));
+    repo.set_head_branch(Loadable::Ready("feature/x".into()));
+    let snapshot = GitFlowSnapshot::from_inputs(&GitFlowInputs {
+        config: vec![ConfigEntry::new("gitflow.branch.master", Some("main"))],
+        ..GitFlowInputs::default()
+    });
+    repo.set_git_flow(Loadable::Ready(GitFlowSnapshot { paused, ..snapshot }));
+    state.active_repo = Some(REPO);
+    state
+}
+
+fn paused_finish() -> Option<PausedOperation> {
+    Some(PausedOperation::Own {
+        command: FlowCommand::Finish {
+            type_id: "feature".to_owned(),
+            branch: "feature/x".to_owned(),
+        },
+        pause: Some(FlowPause::Merge),
+    })
+}
+
+fn tip() -> CommitId {
+    CommitId("a".repeat(40).into())
+}
+
+fn finish_command() -> (FinishOptions, FlowPlan) {
+    let options = FinishOptions {
+        type_id: "feature".to_owned(),
+        branch: "feature/x".to_owned(),
+        method: gitcomet_core::git_flow::finish::MergeMethod::MergeCommit,
+        rebase_first: false,
+        tag: None,
+        update: Vec::new(),
+        update_from_branch: false,
+        delete_branch: true,
+        delete_remote: true,
+        push: false,
+        fast_forward_stale: true,
+        merge_message: None,
+        update_message: None,
+        squash_message: None,
+        hooks: gitcomet_core::services::GitHooks::Run,
+    };
+    let plan = FlowPlan {
+        command: FlowCommand::Finish {
+            type_id: "feature".to_owned(),
+            branch: "feature/x".to_owned(),
+        },
+        steps: vec![
+            FlowStep::Checkout {
+                branch: "develop".to_owned(),
+            },
+            FlowStep::DeleteBranch {
+                branch: "feature/x".to_owned(),
+            },
+        ],
+    };
+    (options, plan)
+}
+
+fn finish_msg() -> Msg {
+    let (options, plan) = finish_command();
+    Msg::GitFlow(GitFlowMsg::Finish {
+        repo_id: REPO,
+        options,
+        plan,
+    })
+}
+
+fn kind(command: GitFlowCommandKind) -> RepoCommandKind {
+    RepoCommandKind::GitFlow(command)
+}
+
+fn every_command() -> Vec<(Msg, GitFlowCommandKind)> {
+    let (options, plan) = finish_command();
+    vec![
+        (
+            finish_msg(),
+            GitFlowCommandKind::Finish {
+                options: Box::new(options),
+                plan,
+                push_failed: false,
+            },
+        ),
+        (
+            Msg::GitFlow(GitFlowMsg::Continue { repo_id: REPO }),
+            GitFlowCommandKind::Continue { push_failed: false },
+        ),
+        (
+            Msg::GitFlow(GitFlowMsg::Abort { repo_id: REPO }),
+            GitFlowCommandKind::Abort,
+        ),
+        (
+            Msg::GitFlow(GitFlowMsg::RetryPush { repo_id: REPO }),
+            GitFlowCommandKind::RetryPush { push_failed: false },
+        ),
+        (
+            Msg::GitFlow(GitFlowMsg::DiscardRecord { repo_id: REPO }),
+            GitFlowCommandKind::DiscardRecord,
+        ),
+    ]
+}
+
+fn run(state: &mut AppState, message: Msg) -> Vec<Effect> {
+    let mut repos = RepositoryRuntimes::default();
+    reduce(&mut repos, &AtomicU64::new(2), state, message)
+}
+
+#[test]
+fn each_command_message_runs_exactly_its_command() {
+    for (message, expected) in every_command() {
+        let mut state = state_with(None);
+        state.repos[0]
+            .head_gitlink_paths
+            .insert(PathBuf::from("vendor/lib"));
+        assert!(message.class().requires_git);
+        assert_eq!(
+            message.repository_requirement(),
+            Some((REPO, RepositoryRequirement::WorkingTree))
+        );
+
+        let effects = run(&mut state, message);
+
+        assert!(
+            matches!(
+                effects.as_slice(),
+                [Effect::RepoCommand(RepoCommandEffect::GitFlow(GitFlowRun {
+                    repo_id: REPO,
+                    command,
+                    auth: None,
+                }))] if *command == expected
+            ),
+            "{expected:?}: {effects:?}"
+        );
+        let repo = &state.repos[0];
+        assert_eq!(repo.local_actions_in_flight, 1, "{expected:?}");
+        assert_eq!(
+            repo.head_gitlink_paths.is_empty(),
+            expected != GitFlowCommandKind::DiscardRecord,
+            "only head-changing commands clear head caches: {expected:?}"
+        );
+    }
+}
+
+#[test]
+fn a_finished_command_releases_its_count_and_reloads_the_snapshot_and_tags() {
+    for ix in 0..every_command().len() {
+        for result in [
+            Ok(CommandOutput::empty_success("git flow")),
+            Err(Error::new(ErrorKind::Backend("refused".into()))),
+        ] {
+            let (message, command) = every_command().swap_remove(ix);
+            let mut state = state_with(None);
+            run(&mut state, message);
+
+            let effects = run(
+                &mut state,
+                Msg::Internal(kind(command.clone()).finished(REPO, result)),
+            );
+
+            assert_eq!(state.repos[0].local_actions_in_flight, 0, "{command:?}");
+            assert!(
+                effects.iter().any(|effect| matches!(
+                    effect,
+                    Effect::GitFlow(crate::msg::GitFlowEffect::Load { repo_id: REPO })
+                )),
+                "{command:?}: {effects:?}"
+            );
+            let tags = effects.iter().any(|effect| {
+                matches!(
+                    effect,
+                    Effect::References(ReferenceEffect::LoadTags { repo_id: REPO })
+                )
+            });
+            assert_eq!(
+                tags,
+                command != GitFlowCommandKind::DiscardRecord,
+                "{command:?}"
+            );
+        }
+    }
+}
+
+#[test]
+fn a_finish_lists_its_steps_and_a_failed_push_is_marked_for_retry() {
+    let (options, plan) = finish_command();
+    let mut state = state_with(None);
+    run(&mut state, finish_msg());
+    run(
+        &mut state,
+        Msg::Internal(
+            kind(GitFlowCommandKind::Finish {
+                options: Box::new(options.clone()),
+                plan: plan.clone(),
+                push_failed: false,
+            })
+            .finished(REPO, Ok(CommandOutput::empty_success("git flow"))),
+        ),
+    );
+    let entry = state.repos[0].feedback.command_log.last().expect("logged");
+    assert_eq!(
+        entry.summary,
+        "Git Flow: Finished feature/x\n• Check out develop\n• Delete feature/x"
+    );
+    assert_eq!(entry.kind, CommandLogKind::Other);
+
+    run(&mut state, finish_msg());
+    run(
+        &mut state,
+        Msg::Internal(
+            kind(GitFlowCommandKind::Finish {
+                options: Box::new(options),
+                plan,
+                push_failed: true,
+            })
+            .finished(REPO, Err(Error::new(ErrorKind::Backend("rejected".into())))),
+        ),
+    );
+    let entry = state.repos[0].feedback.command_log.last().expect("logged");
+    assert_eq!(entry.kind, CommandLogKind::GitFlowPushFailed);
+    assert!(
+        entry
+            .summary
+            .starts_with("Git Flow: Finished locally, but the push failed"),
+        "{}",
+        entry.summary
+    );
+}
+
+#[test]
+fn continue_and_abort_of_a_merge_or_rebase_act_on_a_paused_finish() {
+    for (message, expected) in [
+        (
+            Msg::RebaseContinue { repo_id: REPO },
+            GitFlowCommandKind::Continue { push_failed: false },
+        ),
+        (
+            Msg::RebaseAbort { repo_id: REPO },
+            GitFlowCommandKind::Abort,
+        ),
+        (Msg::MergeAbort { repo_id: REPO }, GitFlowCommandKind::Abort),
+    ] {
+        let mut state = state_with(paused_finish());
+
+        let effects = run(&mut state, message);
+
+        assert!(
+            matches!(
+                effects.as_slice(),
+                [Effect::RepoCommand(RepoCommandEffect::GitFlow(GitFlowRun { command, .. }))]
+                    if *command == expected
+            ),
+            "{expected:?}: {effects:?}"
+        );
+    }
+}
+
+#[test]
+fn a_plain_merge_or_rebase_is_never_taken_for_a_paused_finish() {
+    for message in [
+        Msg::RebaseContinue { repo_id: REPO },
+        Msg::RebaseAbort { repo_id: REPO },
+        Msg::MergeAbort { repo_id: REPO },
+    ] {
+        let mut state = state_with(None);
+        state.repos[0].set_merge_commit_message(Loadable::Ready(Some("Merge".into())));
+        let name: &'static str = (&message).into();
+
+        let effects = run(&mut state, message);
+
+        assert!(
+            matches!(
+                effects.as_slice(),
+                [Effect::RepoCommand(
+                    RepoCommandEffect::RebaseContinue { .. }
+                        | RepoCommandEffect::RebaseAbort { .. }
+                        | RepoCommandEffect::MergeAbort { .. }
+                )]
+            ),
+            "{name}: {effects:?}"
+        );
+    }
+}
+
+fn facts_listing_remote_branch(state: &mut AppState, listed: bool) {
+    let (options, _) = finish_command();
+    let tip = tip();
+    state.repos[0].set_git_flow_facts(Some(GitFlowFacts {
+        request: options.facts_request(),
+        fetch: FlowFetchState::Succeeded,
+        facts: Loadable::Ready(Arc::new(FlowFacts {
+            head: Some("feature/x".to_owned()),
+            branches: vec![LocalBranch {
+                name: "feature/x".to_owned(),
+                tip: tip.clone(),
+                remote: None,
+            }],
+            remote_branches: Some(
+                listed
+                    .then(|| NamedTip {
+                        name: "feature/x".to_owned(),
+                        tip,
+                    })
+                    .into_iter()
+                    .collect(),
+            ),
+            tags: Vec::new(),
+            worktrees: Vec::new(),
+            revisions: Vec::new(),
+            topic: None,
+            worktree: None,
+        })),
+    }));
+}
+
+#[test]
+fn a_finish_remembers_the_remote_delete_choice_only_when_it_was_offered() {
+    for listed in [true, false] {
+        let mut state = state_with(None);
+        facts_listing_remote_branch(&mut state, listed);
+
+        let effects = run(&mut state, finish_msg());
+
+        let remembered: Vec<_> = effects
+            .iter()
+            .filter_map(|effect| match effect {
+                Effect::Persistence(PersistenceEffect::UpdateRepositoryPreferences {
+                    update: RepositoryPreferenceUpdate::FlowDeleteRemote { type_id, delete },
+                    ..
+                }) => Some((type_id.as_str(), *delete)),
+                _ => None,
+            })
+            .collect();
+        let expected: &[(&str, bool)] = if listed { &[("feature", true)] } else { &[] };
+        assert_eq!(remembered, expected, "listed: {listed}");
+        assert_eq!(effects.len(), 1 + usize::from(listed));
+    }
+}
+
+#[test]
+fn a_retry_after_sign_in_continues_once_the_finish_recorded_progress() {
+    let (options, plan) = finish_command();
+    let replay = |command| repo_command_replay_msg_for_test(REPO, kind(command));
+    assert!(matches!(
+        replay(GitFlowCommandKind::Finish {
+            options: Box::new(options.clone()),
+            plan: plan.clone(),
+            push_failed: true,
+        }),
+        Some(Msg::GitFlow(GitFlowMsg::Continue { repo_id: REPO }))
+    ));
+    assert!(matches!(
+        replay(GitFlowCommandKind::Finish {
+            options: Box::new(options.clone()),
+            plan: plan.clone(),
+            push_failed: false,
+        }),
+        Some(Msg::GitFlow(GitFlowMsg::Finish { repo_id: REPO, options: sent_options, plan: sent_plan }))
+            if sent_options == options && sent_plan == plan
+    ));
+    assert!(matches!(
+        replay(GitFlowCommandKind::Continue { push_failed: true }),
+        Some(Msg::GitFlow(GitFlowMsg::Continue { repo_id: REPO }))
+    ));
+    assert!(matches!(
+        replay(GitFlowCommandKind::RetryPush { push_failed: true }),
+        Some(Msg::GitFlow(GitFlowMsg::RetryPush { repo_id: REPO }))
+    ));
+    for local in [GitFlowCommandKind::Abort, GitFlowCommandKind::DiscardRecord] {
+        assert!(replay(local.clone()).is_none(), "{local:?}");
+    }
+}
+
+#[test]
+fn a_retried_command_carries_the_staged_sign_in() {
+    let auth = gitcomet_core::auth::StagedGitAuth {
+        kind: gitcomet_core::auth::GitAuthKind::Passphrase,
+        username: None,
+        secret: "s".into(),
+        challenge: None,
+    };
+    let mut effect = Effect::RepoCommand(RepoCommandEffect::GitFlow(GitFlowRun {
+        repo_id: REPO,
+        command: GitFlowCommandKind::Continue { push_failed: false },
+        auth: None,
+    }));
+    *effect
+        .git_auth_slot()
+        .expect("Git Flow commands take a sign-in") = Some(auth);
+    assert!(matches!(
+        effect,
+        Effect::RepoCommand(RepoCommandEffect::GitFlow(GitFlowRun { auth: Some(_), .. }))
+    ));
+}
+
+fn git(repo: &std::path::Path, args: &[&str]) {
+    let output = gitcomet_core::test_support::git_fixture::git_command()
+        .current_dir(repo)
+        .args(args)
+        .output()
+        .unwrap();
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+}
+
+#[test]
+fn a_finish_whose_push_alone_fails_is_marked_for_retry_push() {
+    use crate::store::executor::TaskExecutor;
+    use crate::store::tests::effects::schedule_effect_with_state_for_test;
+    use gitcomet_core::git_flow::facts::gather;
+    use gitcomet_core::git_flow::finish::{MergeMethod, finish_plan};
+    use gitcomet_core::git_flow::settings::FlowPreset;
+    use gitcomet_core::git_flow::setup::save_settings;
+    use gitcomet_core::services::{CancellationToken, GitBackend};
+
+    let dir = tempfile::tempdir().unwrap();
+    let workdir = dir.path();
+    git(workdir, &["init", "-q", "-b", "main"]);
+    gitcomet_core::test_support::git_fixture::append_config(
+        workdir,
+        &[
+            ("user.name", "Test"),
+            ("user.email", "test@example.com"),
+            ("commit.gpgsign", "false"),
+        ],
+    );
+    git(workdir, &["commit", "-q", "--allow-empty", "-m", "init"]);
+    let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+    let handle = backend.open(workdir).unwrap();
+    let config = FlowPreset::Classic.config("main");
+    let token = CancellationToken::new();
+    save_settings(handle.as_ref(), &config, &token).unwrap();
+    git(workdir, &["checkout", "-q", "-b", "feature/x", "develop"]);
+    git(workdir, &["commit", "-q", "--allow-empty", "-m", "work"]);
+    let missing = workdir.join("missing-remote.git");
+    git(
+        workdir,
+        &["remote", "add", "origin", missing.to_str().unwrap()],
+    );
+    let topic = config.topics.iter().find(|topic| topic.id == "feature");
+    let request = gitcomet_core::git_flow::facts::FactsRequest {
+        topic: Some("feature/x".to_owned()),
+        working_tree: true,
+        ..Default::default()
+    };
+    let facts = gather(handle.as_ref(), &config, &request, &token).unwrap();
+    let options = FinishOptions {
+        method: MergeMethod::MergeCommit,
+        push: true,
+        ..FinishOptions::defaults(&config, topic.unwrap(), "feature/x", &facts, None)
+    };
+    let plan = finish_plan(&config, &facts, &options).unwrap();
+    let mut state = state_with(None);
+    state.repos[0].set_spec(handle.spec().clone());
+    let mut repos = RepositoryRuntimes::default();
+    repos.attach_repository_for_test(REPO, handle);
+    let executor = TaskExecutor::new(1);
+    let (sender, receiver) = std::sync::mpsc::channel();
+
+    schedule_effect_with_state_for_test(
+        &executor,
+        &executor,
+        &backend,
+        &mut repos,
+        state,
+        sender,
+        Effect::RepoCommand(RepoCommandEffect::GitFlow(GitFlowRun {
+            repo_id: REPO,
+            command: GitFlowCommandKind::Finish {
+                options: Box::new(options),
+                plan,
+                push_failed: false,
+            },
+            auth: None,
+        })),
+    );
+    executor.join();
+
+    let (command, result) = receiver
+        .try_iter()
+        .find_map(|message| match message {
+            Msg::Internal(crate::msg::InternalMsg::GitOperationFinished { message, .. }) => {
+                match *message {
+                    crate::msg::InternalMsg::RepoCommandFinished {
+                        command, result, ..
+                    } => Some((command, result)),
+                    _ => None,
+                }
+            }
+            _ => None,
+        })
+        .expect("the command finished");
+    assert!(result.is_err());
+    assert!(
+        matches!(
+            command,
+            RepoCommandKind::GitFlow(GitFlowCommandKind::Finish {
+                push_failed: true,
+                ..
+            })
+        ),
+        "{command:?}"
+    );
+}

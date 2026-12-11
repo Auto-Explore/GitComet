@@ -26,7 +26,7 @@ pub use effect::Effect;
 pub use git_flow::{GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, GitFlowMsg};
 pub use persistence::PersistenceEffect;
 pub use references::ReferenceEffect;
-pub use repo_command::RepoCommandEffect;
+pub use repo_command::{GitFlowRun, RepoCommandEffect};
 pub use status::StatusEffect;
 
 pub use message::{

@@ -300,6 +300,47 @@ fn schedule_repo_command_with_context<F>(
 ) where
     F: FnOnce(Arc<dyn GitRepository>) -> Result<CommandOutput, Error> + Send + 'static,
 {
+    schedule_gated_repo_command(
+        executor,
+        repos,
+        msg_tx,
+        repo_id,
+        command,
+        context_override,
+        move |repo, _command| run(repo),
+    );
+}
+
+/// Like [`schedule_repo_command`], and `run` may record what the command did
+/// in its [`RepoCommandKind`] before the completion reports it.
+pub(super) fn schedule_recording_repo_command<F>(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    command: RepoCommandKind,
+    run: F,
+) where
+    F: FnOnce(Arc<dyn GitRepository>, &mut RepoCommandKind) -> Result<CommandOutput, Error>
+        + Send
+        + 'static,
+{
+    schedule_gated_repo_command(executor, repos, msg_tx, repo_id, command, None, run);
+}
+
+fn schedule_gated_repo_command<F>(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    command: RepoCommandKind,
+    context_override: Option<String>,
+    run: F,
+) where
+    F: FnOnce(Arc<dyn GitRepository>, &mut RepoCommandKind) -> Result<CommandOutput, Error>
+        + Send
+        + 'static,
+{
     let gated = command.holds_mutation_gate();
     let requirement = command.repository_requirement();
     schedule_repo_command_task(
@@ -309,14 +350,14 @@ fn schedule_repo_command_with_context<F>(
         repo_id,
         command,
         context_override,
-        move |repo, _command| {
+        move |repo, command| {
             let gate = gated.then(|| super::super::mutation_gate::for_repo(repo.as_ref()));
             let _mutation = gate
                 .as_ref()
                 .map(|gate| gate.read().unwrap_or_else(|error| error.into_inner()));
             let _operation = repo.acquire_operation_lease()?;
             super::super::repository_requirement::check(repo.as_ref(), requirement)?;
-            run(repo)
+            run(repo, command)
         },
     );
 }
@@ -2948,8 +2989,8 @@ pub(super) fn schedule(
         } => schedule_create_tag(
             executor, repos, msg_tx, repo_id, name, target, message, annotated,
         ),
-        RepoCommandEffect::GitFlow { repo_id, command } => {
-            super::git_flow::schedule_command(executor, repos, msg_tx, repo_id, command)
+        RepoCommandEffect::GitFlow(run) => {
+            super::git_flow::schedule_command(executor, repos, msg_tx, run)
         }
         RepoCommandEffect::DeleteTag { repo_id, name } => {
             schedule_delete_tag(executor, repos, msg_tx, repo_id, name);

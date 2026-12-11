@@ -1,21 +1,26 @@
-use crate::model::{AppState, RepoId};
+use crate::model::AppState;
 use crate::msg::{
-    GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, InternalMsg, Msg, RepoCommandKind,
+    GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, GitFlowRun, InternalMsg, Msg,
+    RepoCommandKind,
 };
 use crate::store::executor::TaskExecutor;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use crate::store::worker_channel::StoreWorkerSender;
 use gitcomet_core::git_flow::facts::gather;
 use gitcomet_core::git_flow::plan::FlowOptions;
-use gitcomet_core::git_flow::run::{FlowOutcome, execute};
+use gitcomet_core::git_flow::run::{
+    FlowOutcome, abort_operation, continue_operation, discard_unreadable_record, execute,
+};
 use gitcomet_core::git_flow::setup::save_settings;
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_core::services::{CancellationToken, GitRepository};
 use std::sync::{Arc, RwLock};
 
 use super::load_tokens::repo_load_context;
-use super::repo_commands::schedule_repo_command;
-use super::util::{missing_repo_error, send_or_log, spawn_detached_with_repo_or_else};
+use super::repo_commands::schedule_recording_repo_command;
+use super::util::{
+    missing_repo_error, run_with_git_auth, send_or_log, spawn_detached_with_repo_or_else,
+};
 
 pub(super) fn schedule(
     metadata_executor: &TaskExecutor,
@@ -77,31 +82,45 @@ fn run(
     }
 }
 
+/// Runs a Git Flow command with the staged sign-in, if any, and records on
+/// its kind when every local step finished and only the push failed.
 pub(super) fn schedule_command(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
     msg_tx: StoreWorkerSender,
-    repo_id: RepoId,
-    command: GitFlowCommandKind,
+    GitFlowRun {
+        repo_id,
+        command,
+        auth,
+    }: GitFlowRun,
 ) {
     let kind = RepoCommandKind::GitFlow(command.clone());
-    schedule_repo_command(
-        executor,
-        repos,
-        msg_tx,
-        repo_id,
-        kind,
-        move |repo| match command {
+    schedule_recording_repo_command(executor, repos, msg_tx, repo_id, kind, move |repo, kind| {
+        let repo = repo.as_ref();
+        let token = CancellationToken::new();
+        let outcome = run_with_git_auth(auth, || match command {
             GitFlowCommandKind::SaveSettings { config } => {
-                save_settings(repo.as_ref(), &config, &CancellationToken::new())
+                save_settings(repo, &config, &token).map(FlowOutcome::Completed)
             }
-            GitFlowCommandKind::Start { options, plan } => execute(
-                repo.as_ref(),
-                &FlowOptions::Start(options),
-                &plan,
-                &CancellationToken::new(),
-            )
-            .and_then(FlowOutcome::into_result),
-        },
-    );
+            GitFlowCommandKind::Start { options, plan } => {
+                execute(repo, &FlowOptions::Start(options), &plan, &token)
+            }
+            GitFlowCommandKind::Finish { options, plan, .. } => {
+                execute(repo, &FlowOptions::Finish(*options), &plan, &token)
+            }
+            GitFlowCommandKind::Continue { .. } | GitFlowCommandKind::RetryPush { .. } => {
+                continue_operation(repo, &token)
+            }
+            GitFlowCommandKind::Abort => abort_operation(repo, &token).map(FlowOutcome::Completed),
+            GitFlowCommandKind::DiscardRecord => {
+                discard_unreadable_record(repo, &token).map(FlowOutcome::Completed)
+            }
+        })?;
+        if let (FlowOutcome::PushFailed { .. }, RepoCommandKind::GitFlow(command)) =
+            (&outcome, kind)
+        {
+            command.mark_push_failed();
+        }
+        outcome.into_result()
+    });
 }

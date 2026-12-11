@@ -59,6 +59,9 @@ pub struct SharedRepositoryPreferences {
     pub show_ignored_files: bool,
     /// Remotes whose branches the history graph leaves out.
     pub history_hidden_remotes: BTreeSet<String>,
+    /// The last "Also delete the remote branch" choice of a Git Flow finish,
+    /// by branch type.
+    pub flow_delete_remote: BTreeMap<String, bool>,
 }
 
 impl Default for SharedRepositoryPreferences {
@@ -71,6 +74,7 @@ impl Default for SharedRepositoryPreferences {
             show_hidden_files: true,
             show_ignored_files: false,
             history_hidden_remotes: BTreeSet::new(),
+            flow_delete_remote: BTreeMap::new(),
         }
     }
 }
@@ -100,6 +104,10 @@ pub enum RepositoryPreferenceUpdate {
     RemoteHistoryVisibility {
         remote: String,
         hidden: bool,
+    },
+    FlowDeleteRemote {
+        type_id: String,
+        delete: bool,
     },
 }
 
@@ -138,6 +146,9 @@ impl SharedRepositoryPreferences {
                 } else {
                     self.history_hidden_remotes.remove(remote);
                 }
+            }
+            RepositoryPreferenceUpdate::FlowDeleteRemote { type_id, delete } => {
+                self.flow_delete_remote.insert(type_id.clone(), *delete);
             }
         }
     }

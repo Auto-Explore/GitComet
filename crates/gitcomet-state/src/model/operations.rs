@@ -89,6 +89,8 @@ pub struct CommandLogEntry {
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum CommandLogKind {
     Pull,
+    /// A Git Flow finish whose local steps are done and whose push failed.
+    GitFlowPushFailed,
     Other,
 }
 

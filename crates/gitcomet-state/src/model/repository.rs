@@ -798,6 +798,17 @@ impl RepoState {
         self.git_flow_rev = self.git_flow_rev.wrapping_add(1);
     }
 
+    /// This repository's remembered "Also delete the remote branch" choice
+    /// for finishing a `type_id` branch.
+    pub fn flow_delete_remote(&self, type_id: &str) -> Option<bool> {
+        let snapshot = self.shared_preferences.as_ref()?;
+        snapshot
+            .preferences
+            .flow_delete_remote
+            .get(type_id)
+            .copied()
+    }
+
     pub(crate) fn set_git_flow_facts(&mut self, facts: Option<super::GitFlowFacts>) {
         if self.git_flow_facts == facts {
             return;

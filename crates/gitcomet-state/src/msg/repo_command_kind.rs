@@ -449,7 +449,7 @@ impl RepoCommandKind {
             | Self::StageHunk
             | Self::UnstageHunk => false,
             Self::LargeFile { command } => command.writes_worktree(),
-            Self::GitFlow(command) => command.writes_worktree(),
+            Self::GitFlow(command) => command.changes_head(),
         }
     }
 

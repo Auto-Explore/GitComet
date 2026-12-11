@@ -1177,6 +1177,9 @@ pub(super) fn push_command_log(
             RepoCommandKind::Pull { .. } | RepoCommandKind::PullBranch { .. } => {
                 CommandLogKind::Pull
             }
+            RepoCommandKind::GitFlow(command) if command.push_failed() => {
+                CommandLogKind::GitFlowPushFailed
+            }
             _ => CommandLogKind::Other,
         },
         command: command_text,

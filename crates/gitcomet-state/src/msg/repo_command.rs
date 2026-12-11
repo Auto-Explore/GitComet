@@ -10,6 +10,14 @@ use gitcomet_core::services::{
 };
 use std::path::PathBuf;
 
+/// A Git Flow command, with the sign-in a retry after a prompt staged.
+#[derive(Clone, Debug)]
+pub struct GitFlowRun {
+    pub repo_id: RepoId,
+    pub command: super::GitFlowCommandKind,
+    pub auth: Option<StagedGitAuth>,
+}
+
 #[derive(Clone, Debug, strum::IntoStaticStr)]
 pub enum RepoCommandEffect {
     SaveWorktreeFile {
@@ -314,10 +322,7 @@ pub enum RepoCommandEffect {
     MergeAbort {
         repo_id: RepoId,
     },
-    GitFlow {
-        repo_id: RepoId,
-        command: super::GitFlowCommandKind,
-    },
+    GitFlow(GitFlowRun),
     CreateTag {
         repo_id: RepoId,
         name: String,
@@ -404,7 +409,8 @@ macro_rules! match_git_auth {
             | RepoCommandEffect::RebaseContinue { auth: $auth, .. }
             | RepoCommandEffect::RewordCommit { auth: $auth, .. }
             | RepoCommandEffect::PushTag { auth: $auth, .. }
-            | RepoCommandEffect::DeleteRemoteTag { auth: $auth, .. } => $then,
+            | RepoCommandEffect::DeleteRemoteTag { auth: $auth, .. }
+            | RepoCommandEffect::GitFlow(GitFlowRun { auth: $auth, .. }) => $then,
             RepoCommandEffect::SaveWorktreeFile { .. }
             | RepoCommandEffect::AppendGitignorePatterns { .. }
             | RepoCommandEffect::AppendGitattributesRule { .. }
@@ -437,7 +443,6 @@ macro_rules! match_git_auth {
             | RepoCommandEffect::InteractiveRebase { .. }
             | RepoCommandEffect::InteractiveCherryPick { .. }
             | RepoCommandEffect::MergeAbort { .. }
-            | RepoCommandEffect::GitFlow { .. }
             | RepoCommandEffect::CreateTag { .. }
             | RepoCommandEffect::DeleteTag { .. }
             | RepoCommandEffect::AddRemote { .. }
@@ -900,8 +905,8 @@ impl RepoCommandEffect {
             RepoCommandEffect::MergeAbort { repo_id } => {
                 Some(RepoCommandKind::MergeAbort.finished(repo_id, Err(error)))
             }
-            RepoCommandEffect::GitFlow { repo_id, command } => {
-                Some(RepoCommandKind::GitFlow(command).finished(repo_id, Err(error)))
+            RepoCommandEffect::GitFlow(run) => {
+                Some(RepoCommandKind::GitFlow(run.command).finished(run.repo_id, Err(error)))
             }
             RepoCommandEffect::CreateTag {
                 repo_id,

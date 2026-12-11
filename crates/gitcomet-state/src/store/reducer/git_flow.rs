@@ -1,12 +1,16 @@
-use crate::model::{AppState, FlowFetchState, GitFlowFacts, LoadKind, Loadable, RepoId, RepoState};
+use crate::model::{
+    AppState, FlowFetchState, GitFlowFacts, LoadKind, Loadable, RepoId, RepoState,
+    RepositoryPreferenceUpdate,
+};
 use crate::msg::{
-    Effect, GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, GitFlowMsg, RepoCommandEffect,
-    RepoCommandKind, RepoExternalChange,
+    Effect, GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, GitFlowMsg, GitFlowRun,
+    ReferenceEffect, RepoCommandEffect, RepoCommandKind, RepoExternalChange,
 };
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::git_flow::config::FlowConfig;
 use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts};
+use gitcomet_core::git_flow::finish::FinishOptions;
 use gitcomet_core::git_flow::inputs::SHARED_FILE_NAME;
 use gitcomet_core::git_flow::plan::FlowFetch;
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
@@ -55,16 +59,95 @@ pub(super) fn reduce_msg(
             options,
             plan,
         } => (repo_id, GitFlowCommandKind::Start { options, plan }),
+        GitFlowMsg::Finish {
+            repo_id,
+            options,
+            plan,
+        } => return finish(state, repo_id, options, plan),
+        GitFlowMsg::Continue { repo_id } => {
+            (repo_id, GitFlowCommandKind::Continue { push_failed: false })
+        }
+        GitFlowMsg::Abort { repo_id } => (repo_id, GitFlowCommandKind::Abort),
+        GitFlowMsg::RetryPush { repo_id } => (
+            repo_id,
+            GitFlowCommandKind::RetryPush { push_failed: false },
+        ),
+        GitFlowMsg::DiscardRecord { repo_id } => (repo_id, GitFlowCommandKind::DiscardRecord),
     };
+    command_effects(state, repo_id, command)
+}
+
+/// Counts the command in flight and runs it.
+pub(super) fn command_effects(
+    state: &mut AppState,
+    repo_id: RepoId,
+    command: GitFlowCommandKind,
+) -> Vec<Effect> {
     if command.changes_head() {
         super::begin_head_changing_local_action(state, repo_id);
     } else {
         super::begin_local_action(state, repo_id);
     }
-    vec![Effect::RepoCommand(RepoCommandEffect::GitFlow {
+    vec![Effect::RepoCommand(RepoCommandEffect::GitFlow(
+        GitFlowRun {
+            repo_id,
+            command,
+            auth: None,
+        },
+    ))]
+}
+
+/// Runs the finish, and remembers the remote-delete choice when the dialog
+/// showed that box.
+fn finish(
+    state: &mut AppState,
+    repo_id: RepoId,
+    options: FinishOptions,
+    plan: gitcomet_core::git_flow::plan::FlowPlan,
+) -> Vec<Effect> {
+    let remembered = state
+        .repos
+        .iter()
+        .find(|repo| repo.id == repo_id)
+        .and_then(|repo| remote_delete_choice(repo, &options));
+    let mut effects = command_effects(
+        state,
         repo_id,
-        command,
-    })]
+        GitFlowCommandKind::Finish {
+            options: Box::new(options),
+            plan,
+            push_failed: false,
+        },
+    );
+    effects.extend(remembered);
+    effects
+}
+
+/// The dialog offers "Also delete <remote>/<branch>" only when the facts it
+/// planned from list that remote branch.
+fn remote_delete_choice(repo: &RepoState, options: &FinishOptions) -> Option<Effect> {
+    let asked = repo.git_flow_facts.as_ref()?;
+    let Loadable::Ready(facts) = &asked.facts else {
+        return None;
+    };
+    if asked.request != options.facts_request() || facts.remote_branch(&options.branch).is_none() {
+        return None;
+    }
+    super::repository_preferences::update_effect(
+        repo,
+        RepositoryPreferenceUpdate::FlowDeleteRemote {
+            type_id: options.type_id.clone(),
+            delete: options.delete_remote,
+        },
+    )
+}
+
+/// The finish paused in this worktree, which Continue and Abort act on.
+pub(super) fn finish_paused(state: &AppState, repo_id: RepoId) -> bool {
+    state.repos.iter().any(|repo| {
+        repo.id == repo_id
+            && matches!(&repo.git_flow, Loadable::Ready(snapshot) if snapshot.paused.is_some())
+    })
 }
 
 fn flow_config(repo_state: &RepoState) -> Option<&FlowConfig> {
@@ -129,8 +212,14 @@ pub(super) fn after_command(
     succeeded: bool,
     handled_by_prompt: bool,
 ) -> Vec<Effect> {
-    if matches!(command, RepoCommandKind::GitFlow(_)) {
-        return request_load(repo_state).into_iter().collect();
+    if let RepoCommandKind::GitFlow(command) = command {
+        let mut effects: Vec<Effect> = request_load(repo_state).into_iter().collect();
+        if command.changes_head() && repo_state.loads_in_flight.request(LoadKind::Tags) {
+            effects.push(Effect::References(ReferenceEffect::LoadTags {
+                repo_id: repo_state.id,
+            }));
+        }
+        return effects;
     }
     let RepoCommandKind::FetchRefspecs { remote, refspecs } = command else {
         return Vec::new();

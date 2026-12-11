@@ -1,12 +1,14 @@
 //! Continue and Abort of the merge, rebase, cherry-pick or revert paused in a
-//! worktree.
+//! worktree. While a Git Flow finish is paused there they continue or abort
+//! that finish instead; a plain merge is never taken for one.
 
 use super::begin_local_action;
+use super::git_flow;
 use super::prepared::ReducerInputs;
 use super::reword;
 use super::util;
 use crate::model::{AppNotificationKind, AppState, RepoId};
-use crate::msg::{Effect, RepoCommandEffect};
+use crate::msg::{Effect, GitFlowCommandKind, RepoCommandEffect};
 
 /// Continue and Abort act on sequencer state another command may still be
 /// writing: a revert shows REVERT_HEAD while its commit step waits on a slow
@@ -49,6 +51,10 @@ pub(super) fn rebase_continue(
     if sequencer_step_blocked(inputs, state, repo_id) {
         return Vec::new();
     }
+    if git_flow::finish_paused(state, repo_id) {
+        let command = GitFlowCommandKind::Continue { push_failed: false };
+        return git_flow::command_effects(state, repo_id, command);
+    }
     begin_local_action(state, repo_id);
     vec![Effect::RepoCommand(RepoCommandEffect::RebaseContinue {
         repo_id,
@@ -64,6 +70,9 @@ pub(super) fn rebase_abort(
     if sequencer_step_blocked(inputs, state, repo_id) {
         return Vec::new();
     }
+    if git_flow::finish_paused(state, repo_id) {
+        return git_flow::command_effects(state, repo_id, GitFlowCommandKind::Abort);
+    }
     begin_local_action(state, repo_id);
     vec![Effect::RepoCommand(RepoCommandEffect::RebaseAbort {
         repo_id,
@@ -77,6 +86,9 @@ pub(super) fn merge_abort(
 ) -> Vec<Effect> {
     if sequencer_step_blocked(inputs, state, repo_id) {
         return Vec::new();
+    }
+    if git_flow::finish_paused(state, repo_id) {
+        return git_flow::command_effects(state, repo_id, GitFlowCommandKind::Abort);
     }
     begin_local_action(state, repo_id);
     vec![Effect::RepoCommand(RepoCommandEffect::MergeAbort {

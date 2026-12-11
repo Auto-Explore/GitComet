@@ -1,7 +1,7 @@
 use crate::model::{AppState, Loadable, RepoId, RepoState};
 use crate::msg::{
     ChangedPaths, Effect, GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, GitFlowMsg,
-    InternalMsg, Msg, RepoCommandEffect, RepoCommandKind, RepoExternalChange,
+    GitFlowRun, InternalMsg, Msg, RepoCommandEffect, RepoCommandKind, RepoExternalChange,
 };
 use crate::store::executor::TaskExecutor;
 use crate::store::reduce;
@@ -235,10 +235,11 @@ fn save_settings_runs_one_command_without_clearing_head_caches() {
     assert!(
         matches!(
             effects.as_slice(),
-            [Effect::RepoCommand(RepoCommandEffect::GitFlow {
+            [Effect::RepoCommand(RepoCommandEffect::GitFlow(GitFlowRun {
                 repo_id: REPO,
                 command: GitFlowCommandKind::SaveSettings { config: sent },
-            })] if *sent == config
+                auth: None,
+            }))] if *sent == config
         ),
         "{effects:?}"
     );
@@ -327,12 +328,13 @@ fn the_save_settings_command_writes_the_settings_through_the_backend() {
         &mut repos,
         state,
         sender,
-        Effect::RepoCommand(RepoCommandEffect::GitFlow {
+        Effect::RepoCommand(RepoCommandEffect::GitFlow(GitFlowRun {
             repo_id: REPO,
             command: GitFlowCommandKind::SaveSettings {
                 config: FlowPreset::Classic.config("main"),
             },
-        }),
+            auth: None,
+        })),
     );
     executor.join();
 
