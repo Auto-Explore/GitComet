@@ -440,6 +440,9 @@ pub(in crate::view) enum ContextMenuAction {
     SetDiffShowLineNumbers {
         enabled: bool,
     },
+    SetItalicComments {
+        enabled: bool,
+    },
     SetExplorerVisibility {
         repo_id: RepoId,
         hidden: Option<bool>,

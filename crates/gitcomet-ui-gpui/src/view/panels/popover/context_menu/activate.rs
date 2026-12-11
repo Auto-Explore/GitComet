@@ -832,6 +832,17 @@ impl PopoverHost {
                     });
                 });
             }
+            ContextMenuAction::SetItalicComments { enabled } => {
+                close_after_action = false;
+                restore_diff_panel_focus_after_action = true;
+                cx.defer(move |cx| {
+                    let next = crate::appearance::Appearance {
+                        italic_comments: enabled,
+                        ..crate::appearance::current(cx)
+                    };
+                    crate::view::preference_sync::publish_appearance(next, cx);
+                });
+            }
             ContextMenuAction::SetExplorerVisibility {
                 repo_id,
                 hidden,
