@@ -12,6 +12,10 @@ The extension [`Registry`](../crates/gitcomet-extension-api/src/registry.rs) val
 
 A [canvas overlay](../crates/gitcomet-ui-gpui/src/view/canvas_overlays.rs) replaces one repository's main slot with an extension's view, at most one per repository, while the action bar, sidebar, details, bottom panel and status bar stay. History or the selected repository view stays built behind it and is drawn again unchanged when the overlay hides; showing and hiding never emit `ViewChanged` or `MainViewChanged`. Anything that asks for the main canvas hides it: a view tab, including the one behind, navigation, Back, choosing a commit or file (the one shown included), or a document taking the slot. Background changes such as reloads never do.
 
+Extension commands declare working-file access with `CommandDescriptor::requiring_working_tree()`. The default requirement permits repository-only and generic commands in bare mode. The host applies declared requirements in palettes, menus and deferred key-command dispatch, then rechecks the selected repository before invoking the handler. Backend guards also protect extensions that obtain an `Arc<dyn GitRepository>` directly. Extensions can place the mode indicator with `BuiltinBarItem::RepositoryMode`; its default location is `ActionBarStart`, beside `Worktree`, and it remains visible in extension repository views.
+
+[Dependency checks](../scripts/ci/boundaries.py) enforce the layering across normal and build dependencies, and [a grammar check](../scripts/ci/grammar_symbols.py) fails when two linked crates define the same tree-sitter language. GPUI revisions and gix features are selected in the [workspace manifest](../Cargo.toml); local dependency patches and grammar changes are documented in [vendor/README.md](../vendor/README.md).
+
 Back and Forward follow repository tabs, view tabs, History steps and deliberate visits inside extension views on one timeline per window. Closing a repository removes its visits. Canvas overlays and standalone documents sit outside the timeline. [Window timeline](../crates/gitcomet-ui-gpui/src/view/nav_timeline.rs)
 
 ### History visits
@@ -26,11 +30,13 @@ Data an extension keeps with a History visit lives as long as the visit's Histor
 
 ### Keeping extension data with History visits
 
-Register `Registrar::history_visit_handler(local, HistoryVisitHandler::new(restore))`, then call `window.update_history_visit(&repo, &contribution, data, cx)` with that contribution's ID. The data goes with the History entry the repository is on in the store's newest state, also while a view tab is in front. A later update from the same contribution replaces it. A contribution without a registered handler gets `HostError::Unsupported`. [Extension navigation API](../crates/gitcomet-extension-api/src/navigation.rs)
+Register a handler with `Registrar::history_visit_handler(local, HistoryVisitHandler::new(restore))`. Keep data with `window.update_history_visit(&repo, &contribution, data, cx)`, passing that handler's contribution ID. A contribution without a registered handler gets `HostError::Unsupported`. [Extension navigation API](../crates/gitcomet-extension-api/src/navigation.rs)
+
+The data goes with the History entry the repository is on in the store's newest state, also while a view tab is in front. A later update from the same contribution replaces it.
 
 The restore callback receives `(context, &data, window, cx)` only when Back, Forward or the history menu returns to that visit. It runs after the window shows the visit and state observers have run. A new visit restores nothing, such as choosing History's tab or a plain `window.navigate` to History.
 
-History creates its own visits, so a new visit starts with no data. To tag every visit, watch the repository's `navigation.history_entry()` with `window.observe_selected` and update when it changes. Arriving by Back or Forward keeps the visit's own data again before the restore, over what such an observer kept on arrival.
+History creates its own visits, so a new visit starts with no data. To tag every visit, watch the repository's `navigation.history_entry()` with `window.observe_selected`. Call `window.update_history_visit` on each change. Each restore first keeps the visit's own data again, over what such an observer kept on arrival.
 
 ### Migrating a repository view from `ViewNavigation`
 
@@ -60,13 +66,11 @@ PlaceHandler::new(move |context, place, restore, _, cx| {
 
 The example product's Review view keeps the latest marked revision per repository handle and saves a snapshot with each visit. It can show either while offline. It declines a cache miss and signals when marking a revision reviewed makes it available. Pro will migrate separately. [Example place handler](../crates/gitcomet-extension-example/src/review/places.rs)
 
+### Testing with FakeWindowHost
+
 The extension API's `test-support` feature provides `FakeWindowHost`. Register the descriptor with `register_repository_view` and use a GPUI test window's ID to exercise preparation. After running pending GPUI tasks, `requests()` reports actual selections, declines and cancellations. Register canvas overlays with `register_canvas_overlay` to receive visibility callbacks, including `Dropped` when an overlay is forgotten or its repository closes. [Fake host](../crates/gitcomet-extension-api/src/fake_host.rs)
 
 Register History visit handlers with `register_history_visit_handler` before calling `update_history_visit`, which `requests()` then records. The fake keeps one History visit per repository. `history_visit_data` returns what a contribution last kept there, to hand to its handler's restore, until the repository closes.
-
-Extension commands declare working-file access with `CommandDescriptor::requiring_working_tree()`. The default requirement permits repository-only and generic commands in bare mode. The host applies declared requirements in palettes, menus and deferred key-command dispatch, then rechecks the selected repository before invoking the handler. Backend guards also protect extensions that obtain an `Arc<dyn GitRepository>` directly. Extensions can place the mode indicator with `BuiltinBarItem::RepositoryMode`; its default location is `ActionBarStart`, beside `Worktree`, and it remains visible in extension repository views.
-
-[Dependency checks](../scripts/ci/boundaries.py) enforce the layering across normal and build dependencies, and [a grammar check](../scripts/ci/grammar_symbols.py) fails when two linked crates define the same tree-sitter language. GPUI revisions and gix features are selected in the [workspace manifest](../Cargo.toml); local dependency patches and grammar changes are documented in [vendor/README.md](../vendor/README.md).
 
 ## Git contracts and errors
 
