@@ -1033,7 +1033,7 @@ fn ignoring_layout_shows_only_a_rewraps_real_edit() {
     let marks = |row: usize, old: bool, line: &str| {
         rebuild
             .row_provider
-            .layout_ranges(row, old)
+            .layout_changed_ranges(row, old)
             .expect("a judged row")
             .iter()
             .map(|range| line[range.clone()].to_string())
@@ -1060,14 +1060,63 @@ fn ignoring_layout_shows_only_a_rewraps_real_edit() {
     assert_eq!(rebuild.inline_row_provider.compared_block_lines(2), block);
 }
 
+/// In Python a break outside brackets ends a statement, so the rewrap's
+/// second line is moved text, not layout.
 #[test]
-fn ignoring_layout_leaves_languages_it_cannot_read() {
+fn ignoring_layout_marks_text_a_risky_break_moved() {
     use gitcomet_core::file_diff::FileDiffRowKind as RK;
 
     let rebuild = layout_rebuild_for_test("report.py", REWRAP_OLD, REWRAP_NEW);
     assert_eq!(split_kinds(&rebuild, 3), [RK::Modify, RK::Add, RK::Context]);
-    assert_eq!(rebuild.row_provider.layout_ranges(0, true), None);
-    assert_eq!(rebuild.row_provider.compared_block_lines(0), None);
+    let texts = |ranges: Arc<[Range<usize>]>, line: &str| {
+        ranges
+            .iter()
+            .map(|range| line[range.clone()].to_string())
+            .collect::<Vec<_>>()
+    };
+    let old = "SELECT Id, Status FROM Messages;";
+    assert_eq!(
+        texts(
+            rebuild
+                .row_provider
+                .layout_changed_ranges(0, true)
+                .expect("a judged row"),
+            old
+        ),
+        ["Status"]
+    );
+    assert_eq!(
+        texts(rebuild.row_provider.layout_moved_ranges(0, true), old),
+        ["FROM Messages;"]
+    );
+    assert_eq!(
+        texts(
+            rebuild.row_provider.layout_moved_ranges(1, false),
+            "FROM Messages;"
+        ),
+        ["FROM Messages;"]
+    );
+    assert_eq!(
+        texts(rebuild.inline_row_provider.layout_moved_ranges(0), old),
+        ["FROM Messages;"]
+    );
+    assert!(rebuild.row_provider.compared_block_lines(0).is_some());
+}
+
+#[test]
+fn ignoring_layout_reads_a_file_without_a_language_as_prose() {
+    use gitcomet_core::file_diff::FileDiffRowKind as RK;
+
+    let rebuild = layout_rebuild_for_test(
+        "notes.txt",
+        "one two three four\nkeep\n",
+        "one two\nthree four\nkeep\n",
+    );
+    assert_eq!(
+        split_kinds(&rebuild, 3),
+        [RK::Context, RK::Context, RK::Context]
+    );
+    assert!(rebuild.row_provider.compared_block_lines(0).is_some());
 }
 
 #[test]

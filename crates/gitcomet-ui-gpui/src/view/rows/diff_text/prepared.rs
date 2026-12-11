@@ -319,12 +319,25 @@ pub(in super::super) fn build_cached_diff_styled_text_for_prepared_document_line
             build: DiffTextBuildRequest {
                 text,
                 word_ranges,
+                moved_ranges: &[],
                 query,
                 syntax,
                 word_kind,
             },
             prepared_line,
         },
+    )
+}
+
+/// [`build_cached_diff_styled_text_for_prepared_document_line_nonblocking`]
+/// for a request that may carry moved words.
+pub(in super::super) fn build_cached_diff_styled_text_for_prepared_request_nonblocking(
+    tab_width: usize,
+    theme: AppTheme,
+    request: PreparedDiffTextBuildRequest<'_>,
+) -> PreparedDocumentLineStyledText {
+    build_cached_diff_styled_text_for_prepared_document_line_nonblocking_with_optional_palette(
+        tab_width, theme, None, request,
     )
 }
 
@@ -350,6 +363,7 @@ fn build_cached_diff_styled_text_for_prepared_document_line_nonblocking_with_opt
 ) -> PreparedDocumentLineStyledText {
     let text = request.build.text;
     let word_ranges = request.build.word_ranges;
+    let moved_ranges = request.build.moved_ranges;
     let query = request.build.query;
     let word_kind = request.build.word_kind;
     let prepared_line = request.prepared_line;
@@ -358,15 +372,13 @@ fn build_cached_diff_styled_text_for_prepared_document_line_nonblocking_with_opt
         mode: syntax_mode,
     } = request.build.syntax;
     let fallback = |mode| {
-        build_cached_diff_styled_text(
+        build_cached_diff_styled_text_for_request(
             tab_width,
             theme,
-            text,
-            word_ranges,
-            query,
-            language,
-            mode,
-            word_kind,
+            DiffTextBuildRequest {
+                syntax: DiffSyntaxConfig { language, mode },
+                ..request.build
+            },
         )
     };
 
@@ -384,7 +396,7 @@ fn build_cached_diff_styled_text_for_prepared_document_line_nonblocking_with_opt
     ) {
         Some(syntax::PreparedSyntaxLineTokensRequest::Ready(tokens)) => {
             let query = normalize_diff_search_query(query);
-            if word_ranges.is_empty() && query.is_empty() {
+            if word_ranges.is_empty() && moved_ranges.is_empty() && query.is_empty() {
                 let build_syntax_only = || {
                     SYNTAX_HIGHLIGHTS_BUF.with_borrow_mut(|buf| {
                         match highlight_palette {
@@ -441,6 +453,7 @@ fn build_cached_diff_styled_text_for_prepared_document_line_nonblocking_with_opt
                         build: DiffTextBuildRequest {
                             text,
                             word_ranges,
+                            moved_ranges,
                             query: query.as_ref(),
                             syntax: DiffSyntaxConfig {
                                 language: None,

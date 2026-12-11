@@ -10,6 +10,7 @@ const C_LIKE: LayoutRules = LayoutRules {
     single_quote: SingleQuoteRole::String,
     backtick_strings: false,
     line_directive: Some("#"),
+    line_breaks: LineBreaks::Whitespace,
 };
 
 const RUST: LayoutRules = LayoutRules {
@@ -21,6 +22,7 @@ const RUST: LayoutRules = LayoutRules {
     single_quote: SingleQuoteRole::CharOrLifetime,
     backtick_strings: false,
     line_directive: None,
+    line_breaks: LineBreaks::Whitespace,
 };
 
 const JAVA: LayoutRules = LayoutRules {
@@ -35,6 +37,7 @@ const JAVA: LayoutRules = LayoutRules {
     single_quote: SingleQuoteRole::String,
     backtick_strings: false,
     line_directive: None,
+    line_breaks: LineBreaks::Whitespace,
 };
 
 const SQL: LayoutRules = LayoutRules {
@@ -46,6 +49,7 @@ const SQL: LayoutRules = LayoutRules {
     single_quote: SingleQuoteRole::String,
     backtick_strings: true,
     line_directive: None,
+    line_breaks: LineBreaks::Whitespace,
 };
 
 const PERL_LIKE: LayoutRules = LayoutRules {
@@ -57,9 +61,48 @@ const PERL_LIKE: LayoutRules = LayoutRules {
     single_quote: SingleQuoteRole::String,
     backtick_strings: false,
     line_directive: None,
+    line_breaks: LineBreaks::EndStatement {
+        joining: &[],
+        continuation: None,
+    },
 };
 
-/// Each line's changed text, per side; `None` when the block can't be judged.
+const PYTHON: LayoutRules = LayoutRules {
+    line_comment: None,
+    hash_comment: true,
+    block_comment: None,
+    nested_block_comments: false,
+    strings: &[
+        StringRule::Triple { quote: '"' },
+        StringRule::Triple { quote: '\'' },
+        StringRule::Quoted { quote: '"' },
+    ],
+    single_quote: SingleQuoteRole::String,
+    backtick_strings: false,
+    line_directive: None,
+    line_breaks: LineBreaks::EndStatement {
+        joining: &[('(', ')'), ('[', ']'), ('{', '}')],
+        continuation: Some('\\'),
+    },
+};
+
+const JAVASCRIPT: LayoutRules = LayoutRules {
+    line_comment: Some("//"),
+    hash_comment: false,
+    block_comment: Some(("/*", "*/")),
+    nested_block_comments: false,
+    strings: &[StringRule::Quoted { quote: '"' }],
+    single_quote: SingleQuoteRole::String,
+    backtick_strings: true,
+    line_directive: None,
+    line_breaks: LineBreaks::EndStatement {
+        joining: &[('(', ')'), ('[', ']')],
+        continuation: None,
+    },
+};
+
+/// Each line's marked text, per side, moved text written `~text`; `None` when
+/// the block can't be judged.
 type Marked = (Vec<Vec<String>>, Vec<Vec<String>>);
 
 fn marked_with(
@@ -84,14 +127,20 @@ fn marked_with(
         &CancellationToken::new(),
     )
     .expect("not cancelled")?;
-    let texts = |lines: &[&str], marks: &[Vec<Range<usize>>]| {
+    let texts = |lines: &[&str], marks: &[Vec<WordSpan>]| {
         lines
             .iter()
             .zip(marks)
-            .map(|(line, ranges)| {
-                ranges
+            .map(|(line, spans)| {
+                spans
                     .iter()
-                    .map(|range| line[range.clone()].to_string())
+                    .map(|span| {
+                        let text = &line[span.range.clone()];
+                        match span.kind {
+                            SpanKind::Changed => text.to_string(),
+                            SpanKind::Moved => format!("~{text}"),
+                        }
+                    })
                     .collect()
             })
             .collect()
@@ -280,7 +329,7 @@ fn a_block_starting_inside_a_block_comment_compares_the_comment() {
     )
     .expect("not cancelled")
     .expect("a comment rewrap is judged");
-    let unmarked = |lines: usize| vec![Vec::<Range<usize>>::new(); lines];
+    let unmarked = |lines: usize| vec![Vec::<WordSpan>::new(); lines];
     assert_eq!(block.old, unmarked(1));
     assert_eq!(block.new, unmarked(2));
 }
@@ -306,9 +355,23 @@ fn line_comments_rewrap_across_their_markers() {
 }
 
 #[test]
-fn a_break_that_moves_text_out_of_a_comment_is_not_judged() {
-    assert_eq!(marked("x(); // y z", "x(); // y\nz", &C_LIKE), None);
-    assert_eq!(marked("x # y z", "x # y\nz", &PERL_LIKE), None);
+fn a_break_that_moves_text_out_of_a_comment_marks_it_moved() {
+    assert_eq!(
+        marked("x(); // y z", "x(); // y\nz", &C_LIKE),
+        Some((lines(&[&["~z"]]), lines(&[&[], &["~z"]])))
+    );
+    assert_eq!(
+        marked("x # y z", "x # y\nz", &PERL_LIKE),
+        Some((lines(&[&["~z"]]), lines(&[&[], &["~z"]])))
+    );
+}
+
+#[test]
+fn a_join_into_a_comment_marks_the_commented_out_code_moved() {
+    assert_eq!(
+        marked("x(); // note\nz();", "x(); // note z();", &C_LIKE),
+        Some((lines(&[&[], &["~z();"]]), lines(&[&["~z();"]])))
+    );
 }
 
 #[test]
@@ -324,10 +387,10 @@ fn a_lifetime_does_not_open_a_string() {
 }
 
 #[test]
-fn a_directive_split_without_a_continuation_is_not_judged() {
+fn a_directive_split_without_a_continuation_marks_the_moved_text() {
     assert_eq!(
         marked("#define M(a) foo(a)", "#define M(a)\nfoo(a)", &C_LIKE),
-        None
+        Some((lines(&[&["~foo(a)"]]), lines(&[&[], &["~foo(a)"]])))
     );
     assert_eq!(
         marked(
@@ -437,5 +500,292 @@ fn an_inserted_line_of_code_is_marked_and_blank_lines_are_not() {
     assert_eq!(
         marked("a();\nb();", "a();\n\nlog();\nb();", &C_LIKE),
         Some((lines(&[&[], &[]]), lines(&[&[], &[], &["log();"], &[]])))
+    );
+}
+
+#[test]
+fn a_python_statement_split_marks_the_moved_text() {
+    assert_eq!(
+        marked("return x", "return\nx", &PYTHON),
+        Some((lines(&[&["~x"]]), lines(&[&[], &["~x"]])))
+    );
+}
+
+#[test]
+fn a_break_inside_joining_brackets_is_layout() {
+    assert_eq!(
+        marked(
+            "total = call(a, b)",
+            "total = call(a,\n             b)",
+            &PYTHON
+        ),
+        Some((lines(&[&[]]), lines(&[&[], &[]])))
+    );
+}
+
+#[test]
+fn a_continued_statement_is_layout() {
+    assert_eq!(
+        marked("x = a + b", "x = a + \\\n    b", &PYTHON),
+        Some((lines(&[&[]]), lines(&[&[], &[]])))
+    );
+}
+
+#[test]
+fn a_python_comment_rewraps_freely() {
+    assert_eq!(
+        marked("# keep the old value", "# keep the\n# old value", &PYTHON),
+        Some((lines(&[&[]]), lines(&[&[], &[]])))
+    );
+}
+
+/// A block body's braces do not join lines in JavaScript, so splitting one
+/// moves its statements.
+#[test]
+fn a_split_block_body_moves_its_statement() {
+    assert_eq!(
+        marked(
+            "if (a) { return value }",
+            "if (a) {\n  return value\n}",
+            &JAVASCRIPT
+        ),
+        Some((
+            lines(&[&["~return value }"]]),
+            lines(&[&[], &["~return value"], &["~}"]])
+        ))
+    );
+}
+
+#[test]
+fn a_paragraph_rewrap_is_layout() {
+    assert_eq!(
+        marked("one two three four", "one two\nthree four", &PROSE),
+        Some((lines(&[&[]]), lines(&[&[], &[]])))
+    );
+}
+
+#[test]
+fn a_removed_blank_line_moves_the_paragraph_it_joined() {
+    assert_eq!(
+        marked(
+            "first para\n\nsecond para",
+            "first para\nsecond para",
+            &PROSE
+        ),
+        Some((
+            lines(&[&[], &[], &["~second para"]]),
+            lines(&[&[], &["~second para"]])
+        ))
+    );
+}
+
+#[test]
+fn a_joined_list_item_is_moved() {
+    assert_eq!(
+        marked("- a\n- b", "- a - b", &PROSE),
+        Some((lines(&[&[], &["~- b"]]), lines(&[&["~- b"]])))
+    );
+}
+
+#[test]
+fn a_join_after_a_hard_break_is_moved() {
+    assert_eq!(
+        marked("first  \nsecond", "first second", &PROSE),
+        Some((lines(&[&[], &["~second"]]), lines(&[&["~second"]])))
+    );
+}
+
+#[test]
+fn a_joined_heading_underline_is_moved() {
+    assert_eq!(
+        marked("Title\n=====", "Title =====", &PROSE),
+        Some((lines(&[&[], &["~====="]]), lines(&[&["~====="]])))
+    );
+}
+
+#[test]
+fn a_fenced_code_rewrap_is_not_judged() {
+    assert_eq!(
+        marked(
+            "```rust\nlet a = b;\n```",
+            "```rust\nlet a =\nb;\n```",
+            &PROSE
+        ),
+        None
+    );
+}
+
+/// A bracket opened above the block is not counted, so a break inside it
+/// still reads as moved: a bracket misread above (one in a regex) can never
+/// hide a break.
+#[test]
+fn joining_depth_counts_from_the_block_start() {
+    assert_eq!(
+        marked("    alpha, beta)", "    alpha,\n    beta)", &PYTHON),
+        Some((lines(&[&["~beta)"]]), lines(&[&[], &["~beta)"]])))
+    );
+}
+
+#[test]
+fn a_continuation_marker_against_the_operator_is_layout() {
+    assert_eq!(
+        marked("x = a + b", "x = a +\\\n    b", &PYTHON),
+        Some((lines(&[&[]]), lines(&[&[], &[]])))
+    );
+}
+
+#[test]
+fn commented_out_code_is_one_changed_mark() {
+    assert_eq!(
+        marked("x(); y();", "x(); // y();", &C_LIKE),
+        Some((lines(&[&["y();"]]), lines(&[&["// y();"]])))
+    );
+}
+
+#[test]
+fn a_comment_changing_style_keeps_its_words() {
+    assert_eq!(
+        marked("x(); // keep it", "x(); /* keep it */", &C_LIKE),
+        Some((lines(&[&["//"]]), lines(&[&["/*", "*/"]])))
+    );
+}
+
+#[test]
+fn an_edit_beside_a_break_does_not_hide_it() {
+    assert_eq!(
+        marked("return x", "return\ny + x", &PYTHON),
+        Some((lines(&[&["~x"]]), lines(&[&[], &["y +", "~x"]])))
+    );
+    assert_eq!(
+        marked("foo(x)", "bar\n(x)", &PYTHON),
+        Some((lines(&[&["foo", "~(x)"]]), lines(&[&["bar"], &["~(x)"]])))
+    );
+}
+
+#[test]
+fn a_line_comment_may_take_a_line_of_its_own() {
+    assert_eq!(
+        marked("x = 1  # note", "x = 1\n# note", &PYTHON),
+        Some((lines(&[&[]]), lines(&[&[], &[]])))
+    );
+}
+
+#[test]
+fn whitespace_inside_moved_text_is_not_marked_again() {
+    assert_eq!(
+        marked("return x  + 1", "return\nx + 1", &PYTHON),
+        Some((lines(&[&["~x  + 1"]]), lines(&[&[], &["~x + 1"]])))
+    );
+}
+
+#[test]
+fn brackets_inside_strings_do_not_join_lines() {
+    assert_eq!(
+        marked("x = \"(\" + y", "x = \"(\" +\ny", &PYTHON),
+        Some((lines(&[&["~y"]]), lines(&[&[], &["~y"]])))
+    );
+}
+
+#[test]
+fn a_joined_numbered_item_is_moved() {
+    assert_eq!(
+        marked("1. a\n2. b", "1. a 2. b", &PROSE),
+        Some((lines(&[&[], &["~2. b"]]), lines(&[&["~2. b"]])))
+    );
+}
+
+#[test]
+fn a_join_after_a_backslash_hard_break_is_moved() {
+    assert_eq!(
+        marked("first\\\nsecond", "first second", &PROSE),
+        Some((lines(&[&["\\"], &["~second"]]), lines(&[&["~second"]])))
+    );
+}
+
+#[test]
+fn a_split_into_paragraphs_is_moved() {
+    assert_eq!(
+        marked("one two", "one\n\ntwo", &PROSE),
+        Some((lines(&[&["~two"]]), lines(&[&[], &[], &["~two"]])))
+    );
+}
+
+const LATEX: LayoutRules = LayoutRules {
+    line_comment: Some("%"),
+    ..PROSE
+};
+
+const VISUAL_BASIC: LayoutRules = LayoutRules {
+    line_comment: Some("'"),
+    hash_comment: false,
+    line_breaks: LineBreaks::EndStatement {
+        joining: &[],
+        continuation: Some('_'),
+    },
+    ..PERL_LIKE
+};
+
+#[test]
+fn a_latex_comment_rewraps_across_its_markers() {
+    assert_eq!(
+        marked("text % one two", "text % one\n% two", &LATEX),
+        Some((lines(&[&[]]), lines(&[&[], &[]])))
+    );
+}
+
+#[test]
+fn text_a_rewrap_takes_out_of_a_latex_comment_is_moved() {
+    assert_eq!(
+        marked("a % b c", "a % b\nc", &LATEX),
+        Some((lines(&[&["~c"]]), lines(&[&[], &["~c"]])))
+    );
+}
+
+#[test]
+fn an_escaped_percent_is_text() {
+    assert_eq!(
+        marked("50\\% of x", "50\\% of\nx", &LATEX),
+        Some((lines(&[&[]]), lines(&[&[], &[]])))
+    );
+}
+
+#[test]
+fn the_continuation_marker_must_stand_alone() {
+    assert_eq!(
+        marked("x = a + b", "x = a + _\nb", &VISUAL_BASIC),
+        Some((lines(&[&[]]), lines(&[&[], &[]])))
+    );
+    assert_eq!(
+        marked("x = foo_ y", "x = foo_\ny", &VISUAL_BASIC),
+        Some((lines(&[&["~y"]]), lines(&[&[], &["~y"]])))
+    );
+}
+
+/// The block ends at the removed blank line when the paragraph after it is
+/// unchanged, so the join is outside what the block can mark.
+#[test]
+fn a_paragraph_break_at_a_blocks_edge_is_not_judged() {
+    assert_eq!(marked("one two\n", "one\ntwo", &PROSE), None);
+    assert_eq!(marked("\none two", "one\ntwo", &PROSE), None);
+    let block = compare_block(
+        &[""],
+        &[],
+        [LexState::default(); 2],
+        LayoutOptions {
+            rules: &PROSE,
+            ignore_case: false,
+            ignore_whitespace: false,
+        },
+        &CancellationToken::new(),
+    )
+    .expect("not cancelled");
+    assert_eq!(block, None, "a blank line removed alone");
+}
+
+#[test]
+fn a_blank_line_at_a_code_blocks_edge_is_layout() {
+    assert_eq!(
+        marked("x = 1\n", "x = 1", &PYTHON),
+        Some((lines(&[&[], &[]]), lines(&[&[]])))
     );
 }

@@ -121,6 +121,7 @@ impl LargeFileDiffScrollFixture {
                     build: super::diff_text::DiffTextBuildRequest {
                         text: line,
                         word_ranges: &[],
+                        moved_ranges: &[],
                         query: "",
                         syntax: super::diff_text::DiffSyntaxConfig {
                             language: self.language,
@@ -145,6 +146,7 @@ impl LargeFileDiffScrollFixture {
                 super::diff_text::DiffTextBuildRequest {
                     text: line,
                     word_ranges: &[],
+                    moved_ranges: &[],
                     query: "",
                     syntax: super::diff_text::DiffSyntaxConfig {
                         language: self.language,

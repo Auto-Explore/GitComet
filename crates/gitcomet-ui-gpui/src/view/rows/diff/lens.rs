@@ -41,16 +41,22 @@ fn lens_scroll_offset(change_x: Option<Pixels>, viewport: Pixels) -> Pixels {
     }
 }
 
-/// A window of a streamed line around its first change, with its spans
+/// A window of a streamed line around its first mark, with its marks
 /// shifted into it; rows paint such lines streamed and cache no text for them.
 fn streamed_line_window(
     tab_width: usize,
     theme: AppTheme,
     text: &str,
     changed: &[Range<usize>],
+    moved: &[Range<usize>],
     kind: crate::theme::DiffColorKind,
 ) -> CachedDiffStyledText {
-    let first = changed.first().map_or(0, |range| range.start);
+    let first = changed
+        .iter()
+        .chain(moved)
+        .map(|range| range.start)
+        .min()
+        .unwrap_or(0);
     let mut start = first.saturating_sub(LENS_STREAMED_WINDOW_BYTES / 4);
     while !text.is_char_boundary(start) {
         start -= 1;
@@ -64,22 +70,29 @@ fn streamed_line_window(
     let lead = if start > 0 { LENS_ELLIPSIS } else { "" };
     let tail = if end < text.len() { LENS_ELLIPSIS } else { "" };
     let window = format!("{lead}{}{tail}", &text[start..end]);
-    let spans = changed
-        .iter()
-        .filter_map(|range| {
-            let (from, to) = (range.start.max(start), range.end.min(end));
-            (from < to).then(|| from - start + lead.len()..to - start + lead.len())
-        })
-        .collect::<Vec<_>>();
-    build_cached_diff_styled_text(
+    let shift = |ranges: &[Range<usize>]| {
+        ranges
+            .iter()
+            .filter_map(|range| {
+                let (from, to) = (range.start.max(start), range.end.min(end));
+                (from < to).then(|| from - start + lead.len()..to - start + lead.len())
+            })
+            .collect::<Vec<_>>()
+    };
+    build_cached_diff_styled_text_for_request(
         tab_width,
         theme,
-        &window,
-        &spans,
-        "",
-        None,
-        DiffSyntaxMode::HeuristicOnly,
-        Some(kind),
+        DiffTextBuildRequest {
+            text: &window,
+            word_ranges: &shift(changed),
+            moved_ranges: &shift(moved),
+            query: "",
+            syntax: DiffSyntaxConfig {
+                language: None,
+                mode: DiffSyntaxMode::HeuristicOnly,
+            },
+            word_kind: Some(kind),
+        },
     )
 }
 
@@ -107,6 +120,7 @@ impl DiffRenderer {
                 self.theme,
                 line.text.as_ref(),
                 &line.changed,
+                &line.moved,
                 kind,
             );
         }
@@ -122,6 +136,7 @@ impl DiffRenderer {
                             style,
                             &line.text,
                             &line.changed,
+                            &line.moved,
                             Some(kind),
                             line.line,
                             cx,
@@ -142,15 +157,20 @@ impl DiffRenderer {
             }
         };
         cached.unwrap_or_else(|| {
-            build_cached_diff_styled_text(
+            build_cached_diff_styled_text_for_request(
                 self.display_tab_width,
                 self.theme,
-                line.text.as_ref(),
-                &line.changed,
-                "",
-                None,
-                DiffSyntaxMode::HeuristicOnly,
-                Some(kind),
+                DiffTextBuildRequest {
+                    text: line.text.as_ref(),
+                    word_ranges: &line.changed,
+                    moved_ranges: &line.moved,
+                    query: "",
+                    syntax: DiffSyntaxConfig {
+                        language: None,
+                        mode: DiffSyntaxMode::HeuristicOnly,
+                    },
+                    word_kind: Some(kind),
+                },
             )
         })
     }
@@ -386,6 +406,7 @@ mod tests {
             AppTheme::gitcomet_dark(),
             &text,
             &changed,
+            &[],
             crate::theme::DiffColorKind::Added,
         );
         assert!(styled.text.len() <= LENS_STREAMED_WINDOW_BYTES + 2 * LENS_ELLIPSIS.len());

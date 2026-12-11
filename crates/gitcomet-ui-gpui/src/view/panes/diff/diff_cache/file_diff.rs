@@ -2176,12 +2176,13 @@ pub(in crate::view) fn build_file_diff_cache_with_engine(
     if let Some(diff) = structural.diff {
         source.apply_structural(diff, &old_line_to_inline_row, &new_line_to_inline_row);
     } else if comparison.layout == DiffLayoutMode::Ignore
-        && let Some(rules) = language.and_then(|language| language.layout_rules())
         && let Some(table) = layout::compare_layout(
             plan.as_ref(),
             &source.old_source,
             &source.new_source,
-            &rules,
+            &language.map_or(gitcomet_core::layout_diff::PROSE, |language| {
+                language.layout_rules()
+            }),
             comparison,
             request.token(),
         )?

@@ -25,7 +25,7 @@ impl DiffRenderer {
             .and_then(|provider| {
                 provider
                     .structural_ranges(inline_ix)
-                    .or_else(|| provider.layout_ranges(inline_ix))
+                    .or_else(|| provider.layout_changed_ranges(inline_ix))
             })
         {
             return ranges;
@@ -76,7 +76,7 @@ impl DiffRenderer {
         if let Some(ranges) = self.file_diff_row_provider.as_ref().and_then(|provider| {
             provider
                 .structural_ranges(row_ix, is_left)
-                .or_else(|| provider.layout_ranges(row_ix, is_left))
+                .or_else(|| provider.layout_changed_ranges(row_ix, is_left))
         }) {
             return ranges;
         }
@@ -124,5 +124,36 @@ impl DiffRenderer {
         };
         self.file_diff_split_word_highlights.put(row_ix, ranges);
         selected
+    }
+
+    /// The words a line break moved on an inline row (#883), washed apart
+    /// from its changed words.
+    pub(in crate::view) fn file_diff_inline_moved_ranges(
+        &self,
+        inline_ix: usize,
+    ) -> Arc<[Range<usize>]> {
+        self.file_diff_inline_row_provider
+            .as_ref()
+            .map_or_else(rows::no_word_ranges, |provider| {
+                provider.layout_moved_ranges(inline_ix)
+            })
+    }
+
+    /// The words a line break moved on one side of a split row (#883).
+    pub(in crate::view) fn file_diff_split_moved_ranges(
+        &self,
+        row_ix: usize,
+        region: DiffTextRegion,
+    ) -> Arc<[Range<usize>]> {
+        let is_left = match region {
+            DiffTextRegion::SplitLeft => true,
+            DiffTextRegion::SplitRight => false,
+            DiffTextRegion::Inline => return rows::no_word_ranges(),
+        };
+        self.file_diff_row_provider
+            .as_ref()
+            .map_or_else(rows::no_word_ranges, |provider| {
+                provider.layout_moved_ranges(row_ix, is_left)
+            })
     }
 }

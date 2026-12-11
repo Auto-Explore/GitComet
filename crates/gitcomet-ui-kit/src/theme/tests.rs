@@ -1703,6 +1703,36 @@ fn every_bundled_theme_word_wash_stands_out_from_its_rows() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// Text a line break moved (#883) wears the modified wash over an added or
+/// removed row, plain or selected, and must stand out from it.
+#[test]
+fn every_bundled_theme_moved_wash_stands_out_from_changed_rows() {
+    let mut failures = Vec::new();
+    for (key, _) in bundled_theme_keys() {
+        let theme = AppTheme::from_key(&key).expect("bundled theme should load");
+        let editor = theme.colors.editor.background;
+        let moved_wash = theme.colors.diff.modified.word_background;
+        for (name, set) in [
+            ("added", theme.colors.diff.added),
+            ("removed", theme.colors.diff.removed),
+        ] {
+            for (fill, row) in [
+                ("row", set.background),
+                ("selected row", set.focused_background),
+            ] {
+                let row = composite_over(editor, row);
+                let distance = perceptual_distance(row, composite_over(row, moved_wash));
+                if distance < MIN_WORD_WASH_DISTANCE {
+                    failures.push(format!(
+                        "{key} diff.modified.word_background on the {name} {fill}: {distance:.3} < {MIN_WORD_WASH_DISTANCE}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn bundled_light_theme_foregrounds_have_strong_canvas_contrast() {
     // Syntax colours keep 6.0:1 on the row fills; on the changed-word wash
@@ -1717,6 +1747,13 @@ fn bundled_light_theme_foregrounds_have_strong_canvas_contrast() {
             composite_over(
                 composite_over(colors.editor.background, set.background),
                 set.word_background,
+            )
+        };
+        // Moved text (#883) wears the modified wash over an added or removed row.
+        let moved_on_row = |set: super::DiffColorSet| {
+            composite_over(
+                composite_over(colors.editor.background, set.background),
+                colors.diff.modified.word_background,
             )
         };
 
@@ -1792,6 +1829,18 @@ fn bundled_light_theme_foregrounds_have_strong_canvas_contrast() {
                 4.5,
             );
         }
+        for (name, set) in [
+            ("diff.added", colors.diff.added),
+            ("diff.removed", colors.diff.removed),
+        ] {
+            assert_min_contrast(
+                key,
+                &format!("{name}.moved"),
+                colors.diff.modified.foreground,
+                moved_on_row(set),
+                4.5,
+            );
+        }
         assert_min_contrast(
             key,
             "stroke.control",
@@ -1861,6 +1910,16 @@ fn bundled_light_theme_foregrounds_have_strong_canvas_contrast() {
                 (
                     "diff.modified.word",
                     word_on_row(colors.diff.modified),
+                    SYNTAX_ON_WORD_WASH,
+                ),
+                (
+                    "diff.added.moved",
+                    moved_on_row(colors.diff.added),
+                    SYNTAX_ON_WORD_WASH,
+                ),
+                (
+                    "diff.removed.moved",
+                    moved_on_row(colors.diff.removed),
                     SYNTAX_ON_WORD_WASH,
                 ),
             ] {

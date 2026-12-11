@@ -10,7 +10,7 @@ Each option is in the diff viewer's cog menu and in **Settings → Diff**. A cho
 | --- | --- | --- |
 | Show whitespace changes | On | Whitespace differences count as changes |
 | Ignore case | Off | `Status` and `status` read as equal |
-| Ignore layout changes | Off | Text that was only laid out again reads as unchanged |
+| Ignore layout changes | Off | Text that was only laid out again reads as unchanged; text a line break moved is marked moved |
 
 The options combine. With Ignore case and Ignore layout changes both on, a statement rewrapped in another letter case reads as unchanged.
 
@@ -28,15 +28,46 @@ Tokens never merge: `foo bar` against `foobar` is a change. While **Show whitesp
 
 Rows that differ only by layout show as context, without a fill. Inline still shows the old lines, then the new ones.
 
-### Where it applies
+### Moved text
 
-The mode reads languages where a line break between tokens is only whitespace: C, C++, C#, Objective-C, Java, Rust, Zig, SQL, CSS, JSON, XML, Protocol Buffers, Solidity and Apex. Other files keep the ordinary comparison.
+A line break added or removed where it may change meaning is not hidden. The text it moved, from the break to the end of that line, is marked on both sides in the diff's modified colour, apart from changed words. Splitting Python's `return x` into `return` and `x` marks `x` as moved: the function now returns nothing.
 
-The ordinary comparison also stays where a break could change meaning or the match would cost too much:
+Rows with moved text count as changed: navigation stops at them, and the Diff Lens shows them.
+
+### How each language reads a line break
+
+| Language | A break on one side only is layout when |
+| --- | --- |
+| C, C++, C#, Objective-C, Java, Rust, Zig, SQL, CSS, JSON, XML, Protocol Buffers, Solidity, Apex | Always, outside a string or a C preprocessor directive |
+| Python | It is inside `()`, `[]` or `{}`, or follows a `\` |
+| JavaScript, TypeScript, Go, Kotlin, Swift, Scala, Groovy, R, Julia, HTML, Razor, Vue, Svelte | It is inside `()` or `[]`; a `{}` body's statements end at a break |
+| CMake | It is inside a command's `()` |
+| Shell, Ruby, Makefile, Dockerfile, PowerShell, Visual Basic | It follows the continuation marker: `\`, or `` ` `` in PowerShell, or `_` in Visual Basic |
+| Every other language | Never: every such break marks moved text |
+
+In every language, a comment's words rewrap freely, and a line comment may move to a line of its own. Text a break moves into or out of a comment is moved text.
+
+Brackets are counted from the start of the change block. A break inside brackets opened above the changed lines reads as moved, so a misread bracket can never hide one.
+
+Blank lines are layout in code. A blank line added inside text the mode does not read as a string, such as a heredoc or a YAML block scalar, reads as layout too.
+
+### Prose
+
+Markdown, LaTeX, Git commit messages and files with no language read as prose. A break inside a paragraph is layout. These mark the text they moved:
+
+- Adding or removing a blank line between paragraphs.
+- A break before a line that starts a heading, a list item, a quote, a table row, a heading underline or a code fence.
+- A break after a hard line break: two trailing spaces, or a trailing `\`.
+
+LaTeX's `%` comments read as comments.
+
+### When it keeps the ordinary comparison
+
+The ordinary comparison stays for a change block the mode cannot judge:
 
 - A string broken across lines, or a block that starts inside a string.
-- Text moved into or out of a comment.
-- A C preprocessor directive split without a `\` continuation.
+- A block inside, or touching, fenced code in prose.
+- A paragraph break added or removed at the edge of a change block, where the paragraph it joins is unchanged.
 - A block with too many edits to match.
 - A file larger than 4 MiB on either side.
 

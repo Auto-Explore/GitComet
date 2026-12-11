@@ -268,6 +268,8 @@ pub(super) struct StreamedDiffTextPaintSpec {
     /// their current match by selecting the row instead.
     pub(super) query_emphasis: DiffSearchMatchEmphasis,
     pub(super) word_ranges: Arc<[Range<usize>]>,
+    /// Words a line break moved (#883), washed in the modified colours.
+    pub(super) moved_ranges: Arc<[Range<usize>]>,
     pub(super) word_kind: Option<crate::theme::DiffColorKind>,
     pub(super) syntax: StreamedDiffTextSyntaxSource,
 }

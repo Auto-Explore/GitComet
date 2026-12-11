@@ -253,6 +253,7 @@ fn streamed_query_spec(
             .then(|| Arc::new(DiffSearchMatcher::new(query, query_options))),
         query_emphasis: DiffSearchMatchEmphasis::Other,
         word_ranges: Arc::from(Vec::<Range<usize>>::new()),
+        moved_ranges: Arc::from(Vec::<Range<usize>>::new()),
         word_kind: None,
         syntax: StreamedDiffTextSyntaxSource::None,
     }
@@ -411,4 +412,33 @@ fn streamed_query_overlay_keeps_boundary_sensitive_matches_on_full_slice() {
 
     assert_eq!(resolved, 0.."foo suffix".len());
     assert_eq!(highlight_ranges(&styled), vec![0..3]);
+}
+
+/// A long line paints moved words (#883) as the short-line builder does: in
+/// the modified wash, beside changed words in the row's own wash.
+#[test]
+fn streamed_slices_wash_moved_words_apart_from_changed_ones() {
+    use crate::theme::DiffColorKind;
+
+    let theme = AppTheme::gitcomet_light();
+    let spec = StreamedDiffTextPaintSpec {
+        word_ranges: Arc::from(vec![0..3]),
+        moved_ranges: Arc::from(vec![4..9]),
+        word_kind: Some(DiffColorKind::Added),
+        ..streamed_query_spec("new moved tail", "", DiffSearchOptions::default())
+    };
+    let (styled, _, _) = build_streamed_diff_slice_styled_text(4, theme, &spec, &(0..14));
+    let wash_at = |offset: usize| {
+        styled
+            .highlights
+            .iter()
+            .find(|(range, _)| range.contains(&offset))
+            .and_then(|(_, style)| style.background_color)
+    };
+    let wash = |kind| -> Option<gpui::Hsla> {
+        Some(diff_text::word_highlight_colors(theme, kind).0.into_color())
+    };
+    assert_eq!(wash_at(0), wash(DiffColorKind::Added));
+    assert_eq!(wash_at(4), wash(DiffColorKind::Modified));
+    assert_eq!(wash_at(10), None);
 }

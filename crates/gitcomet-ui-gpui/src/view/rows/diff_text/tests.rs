@@ -811,6 +811,7 @@ fn styled_line_caches_follow_tab_width_changes() {
                     build: DiffTextBuildRequest {
                         text,
                         word_ranges: &[],
+                        moved_ranges: &[],
                         query: "",
                         syntax: DiffSyntaxConfig {
                             language: Some(DiffSyntaxLanguage::Rust),
@@ -939,6 +940,7 @@ fn repeated_prepared_ready_line_styled_text_reuses_cached_text_and_highlights() 
         build: DiffTextBuildRequest {
             text,
             word_ranges: &[],
+            moved_ranges: &[],
             query: "",
             syntax: DiffSyntaxConfig {
                 language: Some(DiffSyntaxLanguage::Rust),
@@ -1032,6 +1034,7 @@ fn prepared_ready_line_styled_text_cache_respects_full_document_context() {
                 build: DiffTextBuildRequest {
                     text: line_text,
                     word_ranges: &[],
+                    moved_ranges: &[],
                     query: "",
                     syntax: DiffSyntaxConfig {
                         language: Some(DiffSyntaxLanguage::Rust),
@@ -2062,5 +2065,54 @@ fn diff_segments_keep_the_comment_style_under_word_and_search_washes() {
             "in_word {in_word}, in_query {in_query}"
         );
         assert!(highlights[0].1.background_color.is_some());
+    }
+}
+
+/// Moved words (#883) wear the modified wash and changed words the row's own,
+/// on the plain and the prepared builders alike.
+#[test]
+fn moved_words_wear_the_modified_wash_beside_changed_words() {
+    use crate::theme::DiffColorKind;
+
+    for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
+        let request = DiffTextBuildRequest {
+            text: "new moved tail",
+            word_ranges: &[0..3],
+            moved_ranges: &[4..9],
+            query: "",
+            syntax: DiffSyntaxConfig {
+                language: None,
+                mode: DiffSyntaxMode::HeuristicOnly,
+            },
+            word_kind: Some(DiffColorKind::Added),
+        };
+        let plain = build_cached_diff_styled_text_for_request(4, theme, request);
+        let (prepared, _) = build_cached_diff_styled_text_for_prepared_request_nonblocking(
+            4,
+            theme,
+            PreparedDiffTextBuildRequest {
+                build: request,
+                prepared_line: PreparedDiffSyntaxLine {
+                    document: None,
+                    line_ix: 0,
+                },
+            },
+        )
+        .into_parts();
+        for styled in [plain, prepared] {
+            let wash_at = |offset: usize| {
+                styled
+                    .highlights
+                    .iter()
+                    .find(|(range, _)| range.contains(&offset))
+                    .and_then(|(_, style)| style.background_color)
+            };
+            let wash = |kind| -> Option<gpui::Hsla> {
+                Some(word_highlight_colors(theme, kind).0.into_color())
+            };
+            assert_eq!(wash_at(0), wash(DiffColorKind::Added));
+            assert_eq!(wash_at(4), wash(DiffColorKind::Modified));
+            assert_eq!(wash_at(10), None);
+        }
     }
 }

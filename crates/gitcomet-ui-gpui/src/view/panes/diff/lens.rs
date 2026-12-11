@@ -33,6 +33,8 @@ pub(in crate::view) struct DiffLensLine {
     pub(in crate::view) text: FileDiffLineText,
     /// Exactly the spans the row marks.
     pub(in crate::view) changed: Arc<[Range<usize>]>,
+    /// Exactly the text the row marks as moved by a line break (#883).
+    pub(in crate::view) moved: Arc<[Range<usize>]>,
     pub(in crate::view) source: DiffLensSource,
 }
 
@@ -86,6 +88,7 @@ impl DiffRenderer {
                 line,
                 text,
                 changed: this.file_diff_split_word_ranges(row_ix, region),
+                moved: this.file_diff_split_moved_ranges(row_ix, region),
                 source: DiffLensSource::FileSplit { row_ix, region },
             })
         };
@@ -128,6 +131,7 @@ impl DiffRenderer {
                 line,
                 text,
                 changed,
+                moved: rows::no_word_ranges(),
                 source: DiffLensSource::Patch { src_ix },
             })
         };

@@ -312,6 +312,10 @@ fn streamed_diff_text_highlights_hash(spec: &StreamedDiffTextPaintSpec) -> u64 {
     for range in spec.word_ranges.iter() {
         hash_range(&mut hasher, range);
     }
+    spec.moved_ranges.len().hash(&mut hasher);
+    for range in spec.moved_ranges.iter() {
+        hash_range(&mut hasher, range);
+    }
     spec.word_kind.hash(&mut hasher);
     match &spec.syntax {
         StreamedDiffTextSyntaxSource::None => {
@@ -653,17 +657,25 @@ pub(super) fn build_streamed_diff_slice_styled_text(
         }
     };
 
-    if !spec.word_ranges.is_empty()
-        && let Some(word_kind) = spec.word_kind
-    {
-        let clipped = clip_ranges_to_slice(spec.word_ranges.as_ref(), &resolved_slice_range);
+    // The same resolver the non-streamed builder uses, and both halves of
+    // what it returns. Deriving the wash here instead gave a line past
+    // `STREAMED_DIFF_TEXT_MIN_BYTES` a different word-diff colour from its
+    // neighbours in the same diff; dropping the foreground did the same to the
+    // text on light themes, which pin it under the wash.
+    let washes = [
+        (spec.word_ranges.as_ref(), spec.word_kind),
+        (
+            spec.moved_ranges.as_ref(),
+            Some(crate::theme::DiffColorKind::Modified),
+        ),
+    ];
+    for (ranges, kind) in washes {
+        let Some(kind) = kind.filter(|_| !ranges.is_empty()) else {
+            continue;
+        };
+        let clipped = clip_ranges_to_slice(ranges, &resolved_slice_range);
         if !clipped.is_empty() {
-            // The same resolver the non-streamed builder uses, and both halves of
-            // what it returns. Deriving the wash here instead gave a line past
-            // `STREAMED_DIFF_TEXT_MIN_BYTES` a different word-diff colour from
-            // its neighbours in the same diff; dropping the foreground did the
-            // same to the text on light themes, which pin it under the wash.
-            let (background, foreground) = diff_text::word_highlight_colors(theme, word_kind);
+            let (background, foreground) = diff_text::word_highlight_colors(theme, kind);
             base = overlay_background_ranges_on_styled_text(
                 &base,
                 clipped.as_slice(),

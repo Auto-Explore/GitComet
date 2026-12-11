@@ -1,6 +1,7 @@
 //! Compares a change block's two sides atom by atom (#883): text that was only
 //! laid out again (lines split or joined between tokens, blank lines, moved
-//! indentation) reads as unchanged, and only real edits are marked. Display
+//! indentation) reads as unchanged, and only real edits are marked. A line
+//! break that may change meaning marks the text it moved instead. Display
 //! only: callers take row kinds and word marks from it, never patches.
 
 use std::borrow::Cow;
@@ -42,6 +43,24 @@ pub struct LayoutRules {
     /// A marker that makes its line a directive, which ends at the line's end
     /// unless the line ends in `\` (C's `#`).
     pub line_directive: Option<&'static str>,
+    pub line_breaks: LineBreaks,
+}
+
+/// What a line break between two tokens means in a language.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LineBreaks {
+    /// Only whitespace: C, Rust, SQL and the other free-form languages.
+    Whitespace,
+    /// Ends a statement, except inside one of the joining brackets or after
+    /// the continuation marker (Python, JavaScript, Go, shells).
+    EndStatement {
+        joining: &'static [(char, char)],
+        continuation: Option<char>,
+    },
+    /// Prose: a break inside a paragraph is layout; one that starts or ends
+    /// a paragraph, a list item or a heading, or follows a hard break, is not.
+    /// A fenced code block is like a string.
+    Prose,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -65,11 +84,27 @@ pub struct LayoutOptions<'a> {
     pub ignore_whitespace: bool,
 }
 
-/// Each line's changed byte ranges, per side, in line order.
+/// Each line's marks, per side, in line order.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct ComparedBlock {
-    pub old: Vec<Vec<Range<usize>>>,
-    pub new: Vec<Vec<Range<usize>>>,
+    pub old: Vec<Vec<WordSpan>>,
+    pub new: Vec<Vec<WordSpan>>,
+}
+
+/// A marked byte range of one line.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct WordSpan {
+    pub range: Range<usize>,
+    pub kind: SpanKind,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum SpanKind {
+    /// Text one side has and the other does not.
+    Changed,
+    /// The same text on both sides, moved by a line break that may change
+    /// what it means.
+    Moved,
 }
 
 /// Where the lexer stands at a line's start.
@@ -97,11 +132,23 @@ enum Open {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum OpenString {
-    Quoted { quote: char },
-    Triple { quote: char },
-    RustRaw { hashes: u8 },
-    CppRaw { delimiter: CppDelimiter },
+    Quoted {
+        quote: char,
+    },
+    Triple {
+        quote: char,
+    },
+    RustRaw {
+        hashes: u8,
+    },
+    CppRaw {
+        delimiter: CppDelimiter,
+    },
     Verbatim,
+    /// A prose code block, closed by a line starting with the same fence.
+    Fence {
+        fence: char,
+    },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -141,8 +188,9 @@ impl<'a> LayoutLexer<'a> {
 
 /// Compares one change block, its sides' lines without their line breaks,
 /// starting in `start`. `Ok(None)` is a block this mode can't judge (a string
-/// broken across lines, text moved into or out of a comment, a directive
-/// split, too many edits); it keeps the ordinary comparison.
+/// or fenced code broken across lines, a prose paragraph break added or
+/// removed at the block's edge, too many edits); it keeps the ordinary
+/// comparison.
 pub fn compare_block(
     old: &[&str],
     new: &[&str],
@@ -151,6 +199,11 @@ pub fn compare_block(
     cancel: &CancellationToken,
 ) -> Result<Option<ComparedBlock>> {
     cancel.check_cancelled()?;
+    // A blank line at a prose block's edge parts or joins its paragraphs and
+    // the unchanged ones around it, which the block cannot show.
+    if options.rules.line_breaks == LineBreaks::Prose && blank_edges(old) != blank_edges(new) {
+        return Ok(None);
+    }
     let (Some(old_side), Some(new_side)) = (
         Side::lex(old, start[0], options.rules),
         Side::lex(new, start[1], options.rules),
@@ -163,20 +216,27 @@ pub fn compare_block(
     let Some(pairs) = matched_pairs(&old_keys, &new_keys, cancel)? else {
         return Ok(None);
     };
-    if pairs
-        .iter()
-        .any(|&(i, j)| old_side.atoms[i].context != new_side.atoms[j].context)
-    {
-        return Ok(None);
-    }
 
+    let moved = moved_atoms(&old_side, &new_side, &pairs, options.rules);
+    let changed = changed_atoms(&old_side, &new_side, &pairs, &moved);
     let mut marks = Marks::new(old.len(), new.len());
-    mark_unmatched(&old_side, pairs.iter().map(|pair| pair.0), &mut marks.old);
-    mark_unmatched(&new_side, pairs.iter().map(|pair| pair.1), &mut marks.new);
+    mark_runs(&old_side, &changed.old, SpanKind::Changed, &mut marks.old);
+    mark_runs(&new_side, &changed.new, SpanKind::Changed, &mut marks.new);
+    mark_runs(&old_side, &moved.old, SpanKind::Moved, &mut marks.old);
+    mark_runs(&new_side, &moved.new, SpanKind::Moved, &mut marks.new);
     if !options.ignore_whitespace {
-        mark_whitespace(&old_side, &new_side, &pairs, &mut marks);
+        mark_whitespace(&old_side, &new_side, &pairs, &moved, &mut marks);
     }
     Ok(Some(marks.finish()))
+}
+
+/// Whether a side starts, and whether it ends, with a blank line.
+fn blank_edges(lines: &[&str]) -> (bool, bool) {
+    let blank = |line: &&str| line.trim().is_empty();
+    (
+        lines.first().is_some_and(blank),
+        lines.last().is_some_and(blank),
+    )
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -188,10 +248,26 @@ enum Context {
     String,
 }
 
+impl Context {
+    /// Whether text means the same in both contexts: a line comment's words
+    /// and a block comment's do.
+    fn means_same(self, other: Self) -> bool {
+        self == other || (self.is_comment() && other.is_comment())
+    }
+
+    fn is_comment(self) -> bool {
+        matches!(self, Self::LineComment | Self::BlockComment)
+    }
+}
+
 struct Atom {
     line: usize,
     range: Range<usize>,
     context: Context,
+    /// Joining brackets opened since the block's start and open before it.
+    /// Counting from the block's start, not the file's, keeps a bracket the
+    /// lexer misreads above the block (one in a regex) from hiding a break.
+    depth: u32,
 }
 
 /// Whitespace between two atoms.
@@ -225,12 +301,18 @@ impl<'a> Side<'a> {
         }
         let mut state = start;
         let mut atoms = Vec::new();
+        let mut depth = 0;
         for (line, text) in lines.iter().enumerate() {
             let open_string = lex_line(rules, text, &mut state, |range, context| {
+                let before = depth;
+                if context == Context::Code {
+                    depth = joining_depth(rules, &text[range.clone()], depth);
+                }
                 atoms.push(Atom {
                     line,
                     range,
                     context,
+                    depth: before,
                 })
             });
             if open_string {
@@ -246,6 +328,24 @@ impl<'a> Side<'a> {
 
     fn atom_text(&self, atom: &Atom) -> &'a str {
         &self.lines[atom.line][atom.range.clone()]
+    }
+
+    /// Whether a blank line lies between atom `ix` and the next.
+    fn blank_line_after(&self, ix: usize) -> bool {
+        self.atoms[ix + 1].line > self.atoms[ix].line + 1
+    }
+
+    /// Whether the continuation marker stands alone after atom `ix`, the last
+    /// on its line.
+    fn continued_after(&self, ix: usize, marker: char) -> bool {
+        let atom = &self.atoms[ix];
+        let mut rest = self.lines[atom.line][atom.range.end..].trim().chars();
+        rest.next() == Some(marker) && rest.next().is_none()
+    }
+
+    /// Each atom from `from` up to `to` that a line break follows.
+    fn breaks_between(&self, from: usize, to: usize) -> impl Iterator<Item = usize> + '_ {
+        (from..to).filter(|&ix| self.atoms[ix].line != self.atoms[ix + 1].line)
     }
 
     fn keys(&self, interner: &mut Interner<'a>, ignore_case: bool) -> Vec<u32> {
@@ -302,8 +402,8 @@ impl<'a> Interner<'a> {
 }
 
 struct Marks {
-    old: Vec<Vec<Range<usize>>>,
-    new: Vec<Vec<Range<usize>>>,
+    old: Vec<Vec<WordSpan>>,
+    new: Vec<Vec<WordSpan>>,
 }
 
 impl Marks {
@@ -316,7 +416,12 @@ impl Marks {
 
     fn finish(mut self) -> ComparedBlock {
         for line in self.old.iter_mut().chain(self.new.iter_mut()) {
-            line.sort_by_key(|range| range.start);
+            line.sort_by_key(|span| span.range.start);
+            debug_assert!(
+                line.windows(2)
+                    .all(|pair| pair[0].range.end <= pair[1].range.start),
+                "a line's marks overlap: {line:?}"
+            );
         }
         ComparedBlock {
             old: self.old,
@@ -325,28 +430,60 @@ impl Marks {
     }
 }
 
-fn mark(lines: &mut [Vec<Range<usize>>], span: &Span) {
+fn mark(lines: &mut [Vec<WordSpan>], span: &Span, kind: SpanKind) {
     if !span.range.is_empty() {
-        lines[span.line].push(span.range.clone());
+        lines[span.line].push(WordSpan {
+            range: span.range.clone(),
+            kind,
+        });
     }
 }
 
-/// Marks the atoms no pair matched, joining neighbours on one line, so
-/// `very new` is one mark.
-fn mark_unmatched(
-    side: &Side<'_>,
-    matched: impl Iterator<Item = usize>,
-    lines: &mut [Vec<Range<usize>>],
-) {
-    let mut is_matched = vec![false; side.atoms.len()];
-    for ix in matched {
-        is_matched[ix] = true;
+/// Each side's atoms that one mark kind takes.
+struct Chosen {
+    old: Vec<bool>,
+    new: Vec<bool>,
+}
+
+impl Chosen {
+    fn none(old: &Side<'_>, new: &Side<'_>) -> Self {
+        Self {
+            old: vec![false; old.atoms.len()],
+            new: vec![false; new.atoms.len()],
+        }
     }
+}
+
+/// The changed atoms: those no pair matched, and those a pair matched whose
+/// meaning changed with no break that moved them (code commented out or in).
+fn changed_atoms(
+    old: &Side<'_>,
+    new: &Side<'_>,
+    pairs: &[(usize, usize)],
+    moved: &Chosen,
+) -> Chosen {
+    let mut changed = Chosen {
+        old: vec![true; old.atoms.len()],
+        new: vec![true; new.atoms.len()],
+    };
+    for &(i, j) in pairs {
+        let meaning_changed = !old.atoms[i].context.means_same(new.atoms[j].context)
+            && !moved.old[i]
+            && !moved.new[j];
+        changed.old[i] = meaning_changed;
+        changed.new[j] = meaning_changed;
+    }
+    changed
+}
+
+/// Marks each run of `chosen` atoms on one line as one span, so `very new`
+/// is one mark.
+fn mark_runs(side: &Side<'_>, chosen: &[bool], kind: SpanKind, lines: &mut [Vec<WordSpan>]) {
     let mut run: Option<Span> = None;
-    for (atom, matched) in side.atoms.iter().zip(is_matched) {
-        if matched {
+    for (atom, &chosen) in side.atoms.iter().zip(chosen) {
+        if !chosen {
             if let Some(span) = run.take() {
-                mark(lines, &span);
+                mark(lines, &span, kind);
             }
             continue;
         }
@@ -357,24 +494,179 @@ fn mark_unmatched(
                     line: atom.line,
                     range: atom.range.clone(),
                 }) {
-                    mark(lines, &span);
+                    mark(lines, &span, kind);
                 }
             }
         }
     }
     if let Some(span) = run {
-        mark(lines, &span);
+        mark(lines, &span, kind);
     }
+}
+
+/// Finds the line breaks on one side only (or, in prose, a blank line on one
+/// side only) that may change meaning, and takes the atoms from each to the
+/// end of its line, with their partners on the other side, as moved. Breaks
+/// are compared in each gap between matched atoms, and before the first and
+/// after the last, so an edit beside a break does not hide it.
+fn moved_atoms(
+    old: &Side<'_>,
+    new: &Side<'_>,
+    pairs: &[(usize, usize)],
+    rules: &LayoutRules,
+) -> Chosen {
+    let mut moved = Chosen::none(old, new);
+    let (Some(&first), Some(&last)) = (pairs.first(), pairs.last()) else {
+        return moved;
+    };
+    let mut partner_of_old = vec![None; old.atoms.len()];
+    let mut partner_of_new = vec![None; new.atoms.len()];
+    for &(i, j) in pairs {
+        partner_of_old[i] = Some(j);
+        partner_of_new[j] = Some(i);
+    }
+    let ends = (old.atoms.len() - 1, new.atoms.len() - 1);
+    let gaps = std::iter::once(((0, 0), first))
+        .chain(pairs.windows(2).map(|window| (window[0], window[1])))
+        .chain(std::iter::once((last, ends)));
+    for ((old_from, new_from), (old_to, new_to)) in gaps {
+        let old_breaks = || old.breaks_between(old_from, old_to);
+        let new_breaks = || new.breaks_between(new_from, new_to);
+        match (old_breaks().next().is_some(), new_breaks().next().is_some()) {
+            (true, false) => {
+                for ix in old_breaks() {
+                    let partner = partner_of_old[ix + 1].map(|j| new.atoms[j].context);
+                    if break_is_risky(old, ix, partner, rules) {
+                        take_rest_of_line(
+                            old,
+                            ix + 1,
+                            &partner_of_old,
+                            &mut moved.old,
+                            &mut moved.new,
+                        );
+                    }
+                }
+            }
+            (false, true) => {
+                for ix in new_breaks() {
+                    let partner = partner_of_new[ix + 1].map(|i| old.atoms[i].context);
+                    if break_is_risky(new, ix, partner, rules) {
+                        take_rest_of_line(
+                            new,
+                            ix + 1,
+                            &partner_of_new,
+                            &mut moved.new,
+                            &mut moved.old,
+                        );
+                    }
+                }
+            }
+            (true, true) if rules.line_breaks == LineBreaks::Prose => {
+                let old_blank = old_breaks().find(|&ix| old.blank_line_after(ix));
+                let new_blank = new_breaks().find(|&ix| new.blank_line_after(ix));
+                match (old_blank, new_blank) {
+                    (Some(ix), None) => take_rest_of_line(
+                        old,
+                        ix + 1,
+                        &partner_of_old,
+                        &mut moved.old,
+                        &mut moved.new,
+                    ),
+                    (None, Some(ix)) => take_rest_of_line(
+                        new,
+                        ix + 1,
+                        &partner_of_new,
+                        &mut moved.new,
+                        &mut moved.old,
+                    ),
+                    _ => {}
+                }
+            }
+            _ => {}
+        }
+    }
+    moved
+}
+
+/// Takes atom `from` and the rest of its line on one side, and their
+/// partners on the other, as moved.
+fn take_rest_of_line(
+    side: &Side<'_>,
+    from: usize,
+    partner_of: &[Option<usize>],
+    moved: &mut [bool],
+    partners_moved: &mut [bool],
+) {
+    let line = side.atoms[from].line;
+    for ix in (from..side.atoms.len()).take_while(|&ix| side.atoms[ix].line == line) {
+        if let Some(partner) = partner_of[ix] {
+            moved[ix] = true;
+            partners_moved[partner] = true;
+        }
+    }
+}
+
+/// Whether the break after atom `ix` on one side, where the other side has
+/// none, may change meaning. `partner` is the context of the next atom's
+/// partner on the other side, when it has one.
+fn break_is_risky(
+    side: &Side<'_>,
+    ix: usize,
+    partner: Option<Context>,
+    rules: &LayoutRules,
+) -> bool {
+    let (before, after) = (&side.atoms[ix], &side.atoms[ix + 1]);
+    // Text moved into or out of a comment, or out of a directive.
+    if partner.is_some_and(|context| !after.context.means_same(context)) {
+        return true;
+    }
+    // A comment's words rewrap freely, whatever the language, and a line
+    // comment, which runs to its line's end, may take a line of its own.
+    if after.context == Context::LineComment
+        || (after.context.is_comment() && before.context.is_comment())
+    {
+        return false;
+    }
+    let before_line = side.lines[before.line].trim_end_matches('\r');
+    match rules.line_breaks {
+        LineBreaks::Whitespace => false,
+        LineBreaks::EndStatement { continuation, .. } => {
+            after.depth == 0 && !continuation.is_some_and(|marker| side.continued_after(ix, marker))
+        }
+        LineBreaks::Prose => {
+            side.blank_line_after(ix)
+                || starts_prose_block(side.lines[after.line])
+                || before_line.ends_with("  ")
+                || before_line.trim_end().ends_with('\\')
+        }
+    }
+}
+
+/// Whether a prose line starts a block of its own: a heading, a list item, a
+/// quote, a table row, a heading underline or a code fence.
+fn starts_prose_block(line: &str) -> bool {
+    let line = line.trim_start();
+    let digits = line.chars().take_while(char::is_ascii_digit).count();
+    matches!(
+        line.chars().next(),
+        Some('#' | '-' | '*' | '+' | '>' | '|' | '=' | '`' | '~')
+    ) || (digits > 0 && matches!(line[digits..].chars().next(), Some('.' | ')')))
 }
 
 /// Marks whitespace that differs where both sides keep the same layout: on
 /// one line on both sides, or broken on both. A break on one side only is
 /// layout.
-fn mark_whitespace(old: &Side<'_>, new: &Side<'_>, pairs: &[(usize, usize)], marks: &mut Marks) {
+fn mark_whitespace(
+    old: &Side<'_>,
+    new: &Side<'_>,
+    pairs: &[(usize, usize)],
+    moved: &Chosen,
+    marks: &mut Marks,
+) {
     let mut differing = |old_span: Span, new_span: Span| {
         if old.text(&old_span) != new.text(&new_span) {
-            mark(&mut marks.old, &old_span);
-            mark(&mut marks.new, &new_span);
+            mark(&mut marks.old, &old_span, SpanKind::Changed);
+            mark(&mut marks.new, &new_span, SpanKind::Changed);
         }
     };
     if let (Some(&(0, 0)), Some(old_first), Some(new_first)) =
@@ -384,7 +676,7 @@ fn mark_whitespace(old: &Side<'_>, new: &Side<'_>, pairs: &[(usize, usize)], mar
     }
     for window in pairs.windows(2) {
         let ((i, j), (next_i, next_j)) = (window[0], window[1]);
-        if next_i != i + 1 || next_j != j + 1 {
+        if next_i != i + 1 || next_j != j + 1 || moved.old[next_i] || moved.new[next_j] {
             continue;
         }
         match (old.separator_after(i), new.separator_after(j)) {
@@ -467,6 +759,9 @@ fn lex_line(
     state: &mut LexState,
     mut emit: impl FnMut(Range<usize>, Context),
 ) -> bool {
+    if rules.line_breaks == LineBreaks::Prose {
+        return lex_prose_line(rules, line, state, emit);
+    }
     let mut scanner = Scanner {
         rules,
         line,
@@ -499,11 +794,11 @@ fn lex_line(
         match state.open {
             Open::Code => {
                 if let Some(len) = scanner.line_comment_marker_len(start) {
-                    emit(start..start + len, code);
+                    emit(start..start + len, Context::LineComment);
                     scanner.pos = start + len;
                     in_line_comment = true;
                 } else if let Some((opening, closing)) = scanner.block_comment_at(start) {
-                    emit(start..start + opening.len(), code);
+                    emit(start..start + opening.len(), Context::BlockComment);
                     scanner.pos = start + opening.len();
                     state.open = Open::BlockComment {
                         opening,
@@ -514,6 +809,9 @@ fn lex_line(
                     emit(start..start + len, code);
                     scanner.pos = start + len;
                     state.open = Open::String(string);
+                } else if scanner.at_continuation(start) {
+                    // A statement's continuation marker is part of its break.
+                    scanner.pos = line.len();
                 } else {
                     let end = scanner.atom_end(start, Stop::Code);
                     emit(start..end, code);
@@ -572,6 +870,117 @@ fn lex_line(
     matches!(state.open, Open::String(_))
 }
 
+/// The joining depth after a code atom: an opening joining bracket adds one,
+/// a closing one takes one away.
+fn joining_depth(rules: &LayoutRules, atom: &str, depth: u32) -> u32 {
+    let LineBreaks::EndStatement { joining, .. } = rules.line_breaks else {
+        return depth;
+    };
+    let mut chars = atom.chars();
+    let (Some(c), None) = (chars.next(), chars.next()) else {
+        return depth;
+    };
+    if joining.iter().any(|&(open, _)| open == c) {
+        depth.saturating_add(1)
+    } else if joining.iter().any(|&(_, close)| close == c) {
+        depth.saturating_sub(1)
+    } else {
+        depth
+    }
+}
+
+/// Lexes a line of prose: words and punctuation, a line comment where the
+/// rules have one, and fenced code, which reads like a string so a block
+/// touching it is not judged.
+fn lex_prose_line(
+    rules: &LayoutRules,
+    line: &str,
+    state: &mut LexState,
+    mut emit: impl FnMut(Range<usize>, Context),
+) -> bool {
+    let in_fence = matches!(state.open, Open::String(OpenString::Fence { .. }));
+    let text = if in_fence {
+        Context::String
+    } else {
+        Context::Code
+    };
+    let mut scanner = Scanner {
+        rules,
+        line,
+        pos: 0,
+    };
+    scanner.skip_whitespace();
+    let continues = !in_fence && scanner.skip_continuation_marker(state);
+    let comment_at = if continues {
+        Some(scanner.pos)
+    } else if in_fence {
+        None
+    } else {
+        rules
+            .line_comment
+            .and_then(|marker| unescaped_marker(&line[scanner.pos..], marker))
+            .map(|at| scanner.pos + at)
+    };
+    let mut pos = scanner.pos;
+    while let Some(c) = line[pos..].chars().next() {
+        if c.is_whitespace() {
+            pos += c.len_utf8();
+            continue;
+        }
+        let mut end = scanner.atom_end(pos, Stop::None);
+        let context = match comment_at {
+            Some(at) if pos >= at => Context::LineComment,
+            Some(at) => {
+                end = end.min(at);
+                text
+            }
+            None => text,
+        };
+        emit(pos..end, context);
+        pos = end;
+    }
+    state.line_comment_continues = comment_at.is_some();
+    state.open = match (state.open, prose_fence(line)) {
+        (Open::String(OpenString::Fence { fence: open }), Some(close)) if open == close => {
+            Open::Code
+        }
+        (Open::String(fence @ OpenString::Fence { .. }), _) => Open::String(fence),
+        (_, Some(fence)) => Open::String(OpenString::Fence { fence }),
+        (open, None) => open,
+    };
+    matches!(state.open, Open::String(_))
+}
+
+/// Where `marker` first appears in `text` with no backslash escaping it.
+fn unescaped_marker(text: &str, marker: &str) -> Option<usize> {
+    text.match_indices(marker)
+        .map(|(at, _)| at)
+        .find(|&at| text[..at].bytes().rev().take_while(|&b| b == b'\\').count() % 2 == 0)
+}
+
+/// The fence character of a line that opens or closes a fenced code block.
+fn prose_fence(line: &str) -> Option<char> {
+    let line = line.trim_start();
+    ["```", "~~~"]
+        .into_iter()
+        .find(|fence| line.starts_with(fence))
+        .and_then(|fence| fence.chars().next())
+}
+
+/// Prose: no comments or strings, apostrophes inside words, and the break
+/// rules of `LineBreaks::Prose`.
+pub const PROSE: LayoutRules = LayoutRules {
+    line_comment: None,
+    hash_comment: false,
+    block_comment: None,
+    nested_block_comments: false,
+    strings: &[],
+    single_quote: SingleQuoteRole::Identifier,
+    backtick_strings: false,
+    line_directive: None,
+    line_breaks: LineBreaks::Prose,
+};
+
 /// What ends a run of punctuation besides whitespace, words and brackets.
 #[derive(Clone, Copy)]
 enum Stop {
@@ -602,6 +1011,19 @@ impl Scanner<'_> {
     fn skip_whitespace(&mut self) {
         let rest = self.rest();
         self.pos += rest.len() - rest.trim_start().len();
+    }
+
+    /// Whether the line ends at `at` with the statement continuation marker.
+    fn at_continuation(&self, at: usize) -> bool {
+        let LineBreaks::EndStatement {
+            continuation: Some(marker),
+            ..
+        } = self.rules.line_breaks
+        else {
+            return false;
+        };
+        let rest = self.line[at..].trim_end();
+        rest.len() == marker.len_utf8() && rest.starts_with(marker)
     }
 
     fn is_word(&self, c: char) -> bool {
@@ -726,6 +1148,7 @@ impl Scanner<'_> {
             OpenString::Verbatim => {
                 (rest.starts_with('"') && !rest.starts_with("\"\"")).then_some(1)
             }
+            OpenString::Fence { .. } => None,
         }
     }
 
@@ -739,7 +1162,9 @@ impl Scanner<'_> {
                 (chars.next() == Some('\\')).then(|| 1 + chars.next().map_or(0, char::len_utf8))
             }
             OpenString::Verbatim => rest.starts_with("\"\"").then_some(2),
-            OpenString::RustRaw { .. } | OpenString::CppRaw { .. } => None,
+            OpenString::RustRaw { .. } | OpenString::CppRaw { .. } | OpenString::Fence { .. } => {
+                None
+            }
         }
     }
 
@@ -783,6 +1208,7 @@ impl Scanner<'_> {
                 self.line_comment_marker_len(at).is_some()
                     || self.block_comment_at(at).is_some()
                     || self.string_opener(at).is_some()
+                    || self.at_continuation(at)
             }
             Stop::BlockComment { opening, closing } => {
                 rest.starts_with(closing)

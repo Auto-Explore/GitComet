@@ -6,7 +6,8 @@ use super::*;
 use gitcomet_core::domain::DiffLineKind;
 use gitcomet_core::file_diff::{FileDiffPlan, FileDiffPlanRun, FileDiffRowKind};
 use gitcomet_core::layout_diff::{
-    ComparedBlock, LayoutLexer, LayoutOptions, LayoutRules, LexState, compare_block,
+    ComparedBlock, LayoutLexer, LayoutOptions, LayoutRules, LexState, SpanKind, WordSpan,
+    compare_block,
 };
 use gitcomet_core::services::CancellationToken;
 
@@ -24,13 +25,46 @@ struct LayoutBlock {
     /// Zero-based, as `old` and `new` index them.
     old_lines: Range<usize>,
     new_lines: Range<usize>,
-    old: Vec<Arc<[Range<usize>]>>,
-    new: Vec<Arc<[Range<usize>]>>,
+    old: Vec<LineMarks>,
+    new: Vec<LineMarks>,
+}
+
+/// One line's marks inside a judged block.
+#[derive(Debug)]
+struct LineMarks {
+    changed: Arc<[Range<usize>]>,
+    /// Text a line break moved where it may change meaning.
+    moved: Arc<[Range<usize>]>,
+}
+
+impl LineMarks {
+    fn new(spans: Vec<WordSpan>) -> Self {
+        let kind_ranges = |kind: SpanKind| -> Arc<[Range<usize>]> {
+            let ranges: Vec<_> = spans
+                .iter()
+                .filter(|span| span.kind == kind)
+                .map(|span| span.range.clone())
+                .collect();
+            if ranges.is_empty() {
+                rows::no_word_ranges()
+            } else {
+                ranges.into()
+            }
+        };
+        Self {
+            changed: kind_ranges(SpanKind::Changed),
+            moved: kind_ranges(SpanKind::Moved),
+        }
+    }
+
+    fn is_marked(&self) -> bool {
+        !self.changed.is_empty() || !self.moved.is_empty()
+    }
 }
 
 impl LayoutBlock {
     fn new(block: PlanBlock, compared: ComparedBlock) -> Self {
-        let lines = |marks: Vec<Vec<Range<usize>>>| marks.into_iter().map(Arc::from).collect();
+        let lines = |marks: Vec<Vec<WordSpan>>| marks.into_iter().map(LineMarks::new).collect();
         Self {
             split_rows: block.split_rows,
             inline_rows: block.inline_rows,
@@ -42,7 +76,7 @@ impl LayoutBlock {
     }
 
     /// The marks on a one-based line of either side.
-    fn marks(&self, old: bool, line: u32) -> Option<&Arc<[Range<usize>]>> {
+    fn marks(&self, old: bool, line: u32) -> Option<&LineMarks> {
         let (lines, marks) = if old {
             (&self.old_lines, &self.old)
         } else {
@@ -54,7 +88,7 @@ impl LayoutBlock {
 
     fn marked(&self, old: bool, line: Option<u32>) -> bool {
         line.and_then(|line| self.marks(old, line))
-            .is_some_and(|marks| !marks.is_empty())
+            .is_some_and(LineMarks::is_marked)
     }
 
     /// The block's one-based lines on each side.
@@ -278,12 +312,9 @@ impl StreamedFileDiffSource {
 }
 
 impl PagedFileDiffRows {
-    /// A split row's marks inside a judged block; `None` outside one.
-    pub(in crate::view) fn layout_ranges(
-        &self,
-        row: usize,
-        old: bool,
-    ) -> Option<Arc<[Range<usize>]>> {
+    /// A split row side's marks: `None` outside a judged block, `Some(None)`
+    /// for a side with no line in one.
+    fn layout_marks(&self, row: usize, old: bool) -> Option<Option<&LineMarks>> {
         let block = self.source.layout.as_ref()?.block_for_split_row(row)?;
         let source = self.source.split_row(row)?;
         let line = if old {
@@ -291,11 +322,29 @@ impl PagedFileDiffRows {
         } else {
             source.new_line
         };
-        Some(
-            line.and_then(|line| block.marks(old, line))
-                .cloned()
-                .unwrap_or_default(),
-        )
+        Some(line.and_then(|line| block.marks(old, line)))
+    }
+
+    /// A split row side's changed words inside a judged block; `None`
+    /// outside one.
+    pub(in crate::view) fn layout_changed_ranges(
+        &self,
+        row: usize,
+        old: bool,
+    ) -> Option<Arc<[Range<usize>]>> {
+        let marks = self.layout_marks(row, old)?;
+        Some(marks.map_or_else(rows::no_word_ranges, |marks| Arc::clone(&marks.changed)))
+    }
+
+    /// A split row side's moved words; empty outside a judged block.
+    pub(in crate::view) fn layout_moved_ranges(
+        &self,
+        row: usize,
+        old: bool,
+    ) -> Arc<[Range<usize>]> {
+        self.layout_marks(row, old)
+            .flatten()
+            .map_or_else(rows::no_word_ranges, |marks| Arc::clone(&marks.moved))
     }
 
     /// The judged block a split row is in, which a write takes whole.
@@ -311,16 +360,30 @@ impl PagedFileDiffRows {
 }
 
 impl PagedFileDiffInlineRows {
-    /// An inline row's marks inside a judged block; `None` outside one.
-    pub(in crate::view) fn layout_ranges(&self, row: usize) -> Option<Arc<[Range<usize>]>> {
+    /// An inline row's marks: `None` outside a judged block, `Some(None)` for
+    /// a row in one that is not one side's line alone.
+    fn layout_marks(&self, row: usize) -> Option<Option<&LineMarks>> {
         let block = self.source.layout.as_ref()?.block_for_inline_row(row)?;
         let source = self.source.inline_row(row)?;
-        let marks = match (source.old_line, source.new_line) {
+        Some(match (source.old_line, source.new_line) {
             (Some(old), None) => block.marks(true, old),
             (None, Some(new)) => block.marks(false, new),
             _ => None,
-        };
-        Some(marks.cloned().unwrap_or_default())
+        })
+    }
+
+    /// An inline row's changed words inside a judged block; `None` outside
+    /// one.
+    pub(in crate::view) fn layout_changed_ranges(&self, row: usize) -> Option<Arc<[Range<usize>]>> {
+        let marks = self.layout_marks(row)?;
+        Some(marks.map_or_else(rows::no_word_ranges, |marks| Arc::clone(&marks.changed)))
+    }
+
+    /// An inline row's moved words; empty outside a judged block.
+    pub(in crate::view) fn layout_moved_ranges(&self, row: usize) -> Arc<[Range<usize>]> {
+        self.layout_marks(row)
+            .flatten()
+            .map_or_else(rows::no_word_ranges, |marks| Arc::clone(&marks.moved))
     }
 
     /// The judged block an inline row is in, which a write takes whole.
