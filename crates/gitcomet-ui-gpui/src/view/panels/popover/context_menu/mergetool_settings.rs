@@ -14,6 +14,7 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
         collapse_context,
         output_scroll_sync,
         show_line_numbers,
+        crate::appearance::current(cx).italic_comments,
         host.diff_whitespace_mode,
         host.diff_reveal_whitespace_chars,
     )
@@ -26,6 +27,7 @@ fn model_for_mergetool_settings(
     collapse_context: bool,
     output_scroll_sync: bool,
     show_line_numbers: bool,
+    italic_comments: bool,
     whitespace_mode: DiffWhitespaceMode,
     reveal_whitespace_chars: bool,
 ) -> ContextMenuModel {
@@ -90,6 +92,15 @@ fn model_for_mergetool_settings(
                 enabled: !show_line_numbers,
             }),
         },
+        ContextMenuItem::Entry {
+            label: "Render comments as italic".into(),
+            icon: italic_comments.then_some("icons/check.svg".into()),
+            shortcut: None,
+            disabled: false,
+            action: Box::new(ContextMenuAction::SetItalicComments {
+                enabled: !italic_comments,
+            }),
+        },
         // The source columns honour the diff view's whitespace options, so the
         // cog offers the same two toggles rather than making the user leave the
         // merge tool to reach them.
@@ -126,6 +137,7 @@ mod tests {
             false,
             true,
             true,
+            false,
             DiffWhitespaceMode::Show,
             false,
         )
@@ -181,6 +193,7 @@ mod tests {
             false,
             true,
             true,
+            false,
             DiffWhitespaceMode::Ignore,
             true,
         );
