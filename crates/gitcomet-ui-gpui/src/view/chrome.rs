@@ -685,7 +685,7 @@ mod tests {
     /// runtime so this test does not match its own source.
     #[test]
     fn the_chrome_never_reaches_for_a_rem_based_size() {
-        const CHROME_SOURCES: [(&str, &str); 5] = [
+        const CHROME_SOURCES: [(&str, &str); 6] = [
             ("view/chrome.rs", include_str!("chrome.rs")),
             (
                 "view/panels/repo_tabs_bar.rs",
@@ -694,6 +694,10 @@ mod tests {
             (
                 "gitcomet-ui-kit/src/window_chrome/mod.rs",
                 include_str!("../../../gitcomet-ui-kit/src/window_chrome/mod.rs"),
+            ),
+            (
+                "gitcomet-ui-kit/src/window_chrome/title_bar.rs",
+                include_str!("../../../gitcomet-ui-kit/src/window_chrome/title_bar.rs"),
             ),
             (
                 "gitcomet-ui-kit/src/components/tab.rs",

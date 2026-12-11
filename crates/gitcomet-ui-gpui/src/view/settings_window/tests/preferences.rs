@@ -246,10 +246,10 @@ fn non_macos_settings_window_renders_custom_chrome_controls(cx: &mut gpui::TestA
     });
 
     for selector in [
-        "settings_window_header_drag",
-        "settings_window_min",
-        "settings_window_max",
-        "settings_window_close",
+        "titlebar_drag",
+        "titlebar_win_min",
+        "titlebar_win_max",
+        "titlebar_win_close",
     ] {
         assert!(
             settings_cx.debug_bounds(selector).is_some(),
@@ -288,9 +288,9 @@ fn hidden_window_controls_keep_only_close_in_settings_chrome(cx: &mut gpui::Test
         let _ = window.draw(app);
     });
 
-    assert!(settings_cx.debug_bounds("settings_window_min").is_none());
-    assert!(settings_cx.debug_bounds("settings_window_max").is_none());
-    assert!(settings_cx.debug_bounds("settings_window_close").is_some());
+    assert!(settings_cx.debug_bounds("titlebar_win_min").is_none());
+    assert!(settings_cx.debug_bounds("titlebar_win_max").is_none());
+    assert!(settings_cx.debug_bounds("titlebar_win_close").is_some());
 }
 
 #[gpui::test]
@@ -325,7 +325,7 @@ fn linux_settings_window_close_button_closes_only_the_settings_window(
     });
 
     let close_bounds = settings_cx
-        .debug_bounds("settings_window_close")
+        .debug_bounds("titlebar_win_close")
         .expect("expected settings window close control bounds");
     settings_cx.simulate_mouse_move(close_bounds.center(), None, Modifiers::default());
     settings_cx.simulate_mouse_down(

@@ -245,10 +245,9 @@ fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::git_executab
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::git_log_card 353 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::security_privacy_card 186 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/cards.rs::terminal_card 296 -
-fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/mod.rs::new 539 -
+fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/mod.rs::new 538 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/render.rs::open_source_licenses_page 168 -
-fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/render.rs::render 301 -
-fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/render.rs::title_bar 155 -
+fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/render.rs::render 246 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/workspaces.rs::workspaces_card 205 -
 fn-lines crates/gitcomet-ui-gpui/src/view/sidebar_presentation.rs::build_sidebar_presentation_scoped 197 -
 fn-lines crates/gitcomet-ui-gpui/src/view/splash.rs::center_content 300 -

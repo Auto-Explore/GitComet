@@ -20,9 +20,11 @@ use gpui::{
 pub mod controls;
 mod platform;
 mod root_hook;
+mod title_bar;
 
 pub use platform::*;
 pub use root_hook::WindowRootHook;
+pub use title_bar::{TitleBarState, TitledWindow, resizable_frame, title_bar, titlebar_options};
 
 pub const CLIENT_SIDE_DECORATION_INSET_PX: f32 = 10.0;
 pub const TITLE_BAR_HEIGHT_PX: f32 = 38.0;
