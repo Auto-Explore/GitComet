@@ -10,7 +10,7 @@ use crate::host::{
     RepositoryHandle, RepositoryWatch, StateObserver, WindowContent, WindowHost, WindowHostImpl,
 };
 use crate::id::{ContributionId, ExtensionId};
-use crate::navigation::Place;
+use crate::navigation::{HistoryVisitHandler, Place};
 use crate::storage::StorageError;
 use crate::{HostNotifier, HostedAction, HostedMenuItem, NotificationKind, RepositoryReader};
 use crate::{SettingsTarget, ViewTarget};
@@ -61,6 +61,10 @@ pub enum HostRequest {
         repository: RepositoryHandle,
         view: ContributionId,
         place: Place,
+    },
+    UpdateHistoryVisit {
+        repository: RepositoryHandle,
+        contribution: ContributionId,
     },
     OpenSettings(SettingsTarget),
     SetCommitMessage {
@@ -135,6 +139,9 @@ pub struct FakeWindowHost {
     shown_overlays: RefCell<HashMap<RepositoryHandle, ContributionId>>,
     overlays: RefCell<HashMap<ContributionId, crate::CanvasOverlayDescriptor>>,
     overlay_entries: RefCell<HashSet<(RepositoryHandle, ContributionId)>>,
+    history_visit_handlers: RefCell<HashMap<ContributionId, HistoryVisitHandler>>,
+    /// What each contribution last kept with a repository's one History visit.
+    history_visits: RefCell<HashMap<(RepositoryHandle, ContributionId), Rc<dyn std::any::Any>>>,
     requests: RefCell<Vec<HostRequest>>,
     dispatched: RefCell<Vec<Msg>>,
     observers: RefCell<Vec<(u64, StateObserver)>>,
@@ -162,6 +169,8 @@ impl FakeWindowHost {
             shown_overlays: RefCell::default(),
             overlays: RefCell::default(),
             overlay_entries: RefCell::default(),
+            history_visit_handlers: RefCell::default(),
+            history_visits: RefCell::default(),
             requests: RefCell::default(),
             dispatched: RefCell::default(),
             observers: RefCell::default(),
@@ -209,6 +218,9 @@ impl FakeWindowHost {
         }
         drop(active);
         self.shown_overlays.borrow_mut().remove(repository);
+        self.history_visits
+            .borrow_mut()
+            .retain(|(repo, _), _| repo != repository);
         let dropped: Vec<_> = self
             .overlay_entries
             .borrow()
@@ -230,6 +242,23 @@ impl FakeWindowHost {
         descriptor: crate::CanvasOverlayDescriptor,
     ) {
         self.overlays.borrow_mut().insert(id, descriptor);
+    }
+
+    pub fn register_history_visit_handler(&self, id: ContributionId, handler: HistoryVisitHandler) {
+        self.history_visit_handlers.borrow_mut().insert(id, handler);
+    }
+
+    /// What `contribution` last kept with `repository`'s History visit, to hand
+    /// to its handler's restore. The fake has one History visit per repository.
+    pub fn history_visit_data(
+        &self,
+        repository: &RepositoryHandle,
+        contribution: &ContributionId,
+    ) -> Option<Rc<dyn std::any::Any>> {
+        self.history_visits
+            .borrow()
+            .get(&(repository.clone(), contribution.clone()))
+            .cloned()
     }
 
     fn check_overlay(&self, id: &ContributionId) -> Result<(), HostError> {
@@ -386,6 +415,30 @@ impl WindowHostImpl for FakeWindowHost {
         _cx: &mut App,
     ) -> Result<(), HostError> {
         self.refresh_availability(repository, view)
+    }
+
+    fn update_history_visit(
+        &self,
+        repository: &RepositoryHandle,
+        contribution: &ContributionId,
+        data: Rc<dyn std::any::Any>,
+        _cx: &mut App,
+    ) -> Result<(), HostError> {
+        if !self
+            .history_visit_handlers
+            .borrow()
+            .contains_key(contribution)
+        {
+            return Err(HostError::Unsupported);
+        }
+        self.record(HostRequest::UpdateHistoryVisit {
+            repository: repository.clone(),
+            contribution: contribution.clone(),
+        });
+        self.history_visits
+            .borrow_mut()
+            .insert((repository.clone(), contribution.clone()), data);
+        Ok(())
     }
 
     fn open_settings_at(&self, target: SettingsTarget, _cx: &mut App) -> Result<(), HostError> {
@@ -779,6 +832,49 @@ impl WindowHostImpl for FakeWindowHost {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[gpui::test]
+    fn history_visit_data_is_kept_for_registered_handlers_until_the_repository_closes(
+        cx: &mut gpui::TestAppContext,
+    ) {
+        let fake = FakeWindowHost::new(WindowId::from(3));
+        let host = fake.host();
+        let lens = ExtensionId::new("com.example.visits")
+            .unwrap()
+            .contribution("lens")
+            .unwrap();
+        let repository = fake.open_repository("/tmp/repository");
+        cx.update(|cx| {
+            assert_eq!(
+                host.update_history_visit(&repository, &lens, "unregistered", cx),
+                Err(HostError::Unsupported)
+            );
+        });
+        assert!(fake.requests().is_empty());
+
+        fake.register_history_visit_handler(
+            lens.clone(),
+            HistoryVisitHandler::new(|_, _, _: &mut gitcomet_ui_kit::gpui::Window, _: &mut App| {
+                panic!("the fake never restores")
+            }),
+        );
+        cx.update(|cx| {
+            host.update_history_visit(&repository, &lens, "first", cx)
+                .unwrap();
+            host.update_history_visit(&repository, &lens, "second", cx)
+                .unwrap();
+        });
+        let kept = fake.history_visit_data(&repository, &lens).expect("kept");
+        assert_eq!(kept.downcast_ref::<&str>(), Some(&"second"));
+        let update = HostRequest::UpdateHistoryVisit {
+            repository: repository.clone(),
+            contribution: lens.clone(),
+        };
+        assert_eq!(fake.requests(), [update.clone(), update]);
+
+        cx.update(|cx| fake.close_repository(&repository, cx));
+        assert!(fake.history_visit_data(&repository, &lens).is_none());
+    }
 
     #[gpui::test]
     fn repositories_stay_current_until_closed(cx: &mut gpui::TestAppContext) {
