@@ -783,12 +783,8 @@ impl PopoverHost {
             } => Some(submodule::model(self, *repo_id, path)),
             PopoverKind::Repo {
                 repo_id,
-                kind: RepoPopoverKind::Annex(AnnexPopoverKind::SectionMenu),
-            } => Some(annex::section_model(self, *repo_id)),
-            PopoverKind::Repo {
-                repo_id,
-                kind: RepoPopoverKind::Annex(AnnexPopoverKind::RepositoryMenu { uuid }),
-            } => Some(annex::repository_model(self, *repo_id, uuid)),
+                kind: RepoPopoverKind::Annex(kind),
+            } => annex::menu_model(self, *repo_id, kind),
             PopoverKind::CommitFileMenu {
                 repo_id,
                 commit_id,

@@ -564,6 +564,53 @@ impl ActionBarView {
         self.active_repo_index.get(&self.state)
     }
 
+    /// "Git Bare" in a bare repository; it opens the repository mode menu.
+    fn repository_mode_badge(
+        &self,
+        active_invoker: Option<&str>,
+        menu_selected_bg: gpui::Rgba,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<impl IntoElement + use<>> {
+        let repo = self.active_repo().filter(|repo| repo.is_bare())?;
+        let repo_id = repo.id;
+        let busy = repo.bare_mode_conversion.is_busy();
+        let invoker: SharedString = "repository_mode_badge".into();
+        let is_active = active_invoker == Some(invoker.as_ref());
+        Some(
+            components::Button::new("repository_mode_badge", "Git Bare")
+                .style(components::ButtonStyle::Subtle)
+                .open(is_active)
+                .selected_bg(menu_selected_bg)
+                .busy(busy)
+                .on_click_with_bounds(theme, cx, move |this, _, bounds, window, cx| {
+                    let kind = if this
+                        .active_repo()
+                        .is_some_and(|repo| repo.bare_mode_conversion.is_busy())
+                    {
+                        RepoPopoverKind::DisableBareModeConfirm
+                    } else {
+                        RepoPopoverKind::RepositoryModeMenu
+                    };
+                    this.open_popover_for_bounds(
+                        PopoverKind::Repo { repo_id, kind }.invoked_by(invoker.clone()),
+                        bounds,
+                        window,
+                        cx,
+                    );
+                })
+                .debug_selector(|| "repository_mode_badge".to_owned())
+                .gitcomet_tooltip(
+                    theme,
+                    if busy {
+                        "Disabling bare mode; waiting for verified reopening.".into()
+                    } else {
+                        super::popover::bare_mode::BARE_MODE_TOOLTIP.into()
+                    },
+                ),
+        )
+    }
+
     fn open_popover_at(
         &mut self,
         kind: impl Into<PopoverRequest>,
@@ -1257,44 +1304,10 @@ impl BarItemOwner for ActionBarView {
         {
             items.push(BuiltinBarItem::Worktree, badge);
         }
-        if let Some(repo) = self.active_repo().filter(|repo| repo.is_bare()) {
-            let repo_id = repo.id;
-            let busy = repo.bare_mode_conversion.is_busy();
-            let invoker: SharedString = "repository_mode_badge".into();
-            let is_active = active_invoker.as_deref() == Some(invoker.as_ref());
-            items.push(
-                BuiltinBarItem::RepositoryMode,
-                components::Button::new("repository_mode_badge", "Git Bare")
-                    .style(components::ButtonStyle::Subtle)
-                    .open(is_active)
-                    .selected_bg(menu_selected_bg)
-                    .busy(busy)
-                    .on_click_with_bounds(theme, cx, move |this, _, bounds, window, cx| {
-                        let kind = if this
-                            .active_repo()
-                            .is_some_and(|repo| repo.bare_mode_conversion.is_busy())
-                        {
-                            RepoPopoverKind::DisableBareModeConfirm
-                        } else {
-                            RepoPopoverKind::RepositoryModeMenu
-                        };
-                        this.open_popover_for_bounds(
-                            PopoverKind::Repo { repo_id, kind }.invoked_by(invoker.clone()),
-                            bounds,
-                            window,
-                            cx,
-                        );
-                    })
-                    .debug_selector(|| "repository_mode_badge".to_owned())
-                    .gitcomet_tooltip(
-                        theme,
-                        if busy {
-                            "Disabling bare mode; waiting for verified reopening.".into()
-                        } else {
-                            super::popover::bare_mode::BARE_MODE_TOOLTIP.into()
-                        },
-                    ),
-            );
+        if let Some(badge) =
+            self.repository_mode_badge(active_invoker.as_deref(), menu_selected_bg, theme, cx)
+        {
+            items.push(BuiltinBarItem::RepositoryMode, badge);
         }
         // The selected view owns its context and visibility, in either bar.
         if self.extension_navigation.is_some() {

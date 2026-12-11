@@ -273,14 +273,7 @@ impl PopoverHost {
                 None => {}
             }
 
-            // Prefill the squash prompt from the message preview when it lands,
-            // rather than in the render path, so the generated message never
-            // clobbers text the user typed while it was loading.
-            this.sync_squash_prompt_prefill(cx);
-
-            // Any repo load can cancel the parent lookup an open confirmation
-            // waits on; re-issue it instead of leaving the dialog disabled.
-            this.request_confirm_dialog_parents();
+            this.sync_open_prompts(cx);
 
             let Some(popover) = this.popover.as_ref() else {
                 return;
@@ -999,6 +992,15 @@ impl PopoverHost {
             }
             _ => false,
         }
+    }
+
+    /// Brings an open prompt up to date with new state. The squash prompt is
+    /// prefilled here, not in the render path, so the generated message never
+    /// clobbers text typed while it loaded. Any repo load can cancel the parent
+    /// lookup an open confirmation waits on, so it is asked again.
+    fn sync_open_prompts(&mut self, cx: &mut gpui::Context<Self>) {
+        self.sync_squash_prompt_prefill(cx);
+        self.request_confirm_dialog_parents();
     }
 
     /// Asks for the open cherry-pick/revert confirmation's parent list when no

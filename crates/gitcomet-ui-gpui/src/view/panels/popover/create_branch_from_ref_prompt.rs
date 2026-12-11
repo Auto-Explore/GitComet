@@ -18,26 +18,18 @@ fn checkout_toggle(
     )
 }
 
-pub(super) fn panel(
+/// The source: a ref picker while editable, else the fixed source branch.
+fn source_row(
     this: &mut PopoverHost,
-    repo_id: RepoId,
     target: String,
     source_selectable: bool,
     window: &Window,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
-    let is_bare = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .is_some_and(RepoState::is_bare);
-    let can_create = this.can_submit_create_branch(cx);
     let ui_scale_percent = super::popover_ui_scale_percent(cx);
     let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
-
-    let source_row = if source_selectable {
+    if source_selectable {
         let search = this
             .branch_picker_search_input
             .clone()
@@ -98,7 +90,29 @@ pub(super) fn panel(
         }
     } else {
         super::popover_detail(theme, format!("Source branch: {target}"))
-    };
+    }
+}
+
+pub(super) fn panel(
+    this: &mut PopoverHost,
+    repo_id: RepoId,
+    target: String,
+    source_selectable: bool,
+    window: &Window,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> gpui::Div {
+    let theme = AppTheme::current(cx);
+    let is_bare = this
+        .state
+        .repos
+        .iter()
+        .find(|repo| repo.id == repo_id)
+        .is_some_and(RepoState::is_bare);
+    let can_create = this.can_submit_create_branch(cx);
+    let ui_scale_percent = super::popover_ui_scale_percent(cx);
+    let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
+
+    let source_row = source_row(this, target, source_selectable, window, cx);
 
     div()
         .flex()
