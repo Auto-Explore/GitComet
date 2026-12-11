@@ -864,6 +864,7 @@ impl PopoverHost {
             rebase_reword_description_input,
             rebase_reword_description_scroll,
             git_flow_form: None,
+            git_flow_start: None,
         }
     }
 
@@ -1000,6 +1001,7 @@ impl PopoverHost {
     fn sync_open_prompts(&mut self, cx: &mut gpui::Context<Self>) {
         self.sync_squash_prompt_prefill(cx);
         self.request_confirm_dialog_parents();
+        self.sync_git_flow_start(cx);
     }
 
     /// Asks for the open cherry-pick/revert confirmation's parent list when no
@@ -2279,7 +2281,7 @@ impl PopoverHost {
                 PopoverKind::Repo {
                     repo_id,
                     kind: RepoPopoverKind::GitFlow(kind),
-                } => self.prepare_git_flow_dialog(*repo_id, *kind, window, cx),
+                } => self.prepare_git_flow_dialog(*repo_id, kind.clone(), window, cx),
                 // Must sit above the generic confirm-dialog arm below, which
                 // would otherwise swallow it and park focus on the tab scope's
                 // container instead of the pattern field.

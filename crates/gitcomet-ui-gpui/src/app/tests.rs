@@ -2134,6 +2134,10 @@ fn repository_command_shortcuts_resolve_from_views_and_text_inputs(cx: &mut gpui
         ("f5", "reload-repository"),
         ("secondary-shift-f", "fetch-all"),
         #[cfg(target_os = "macos")]
+        ("cmd-alt-f", "git-flow-next-action"),
+        #[cfg(not(target_os = "macos"))]
+        ("shift-alt-f", "git-flow-next-action"),
+        #[cfg(target_os = "macos")]
         ("cmd-alt-t", "open-external-terminal"),
         ("secondary-b", "toggle-sidebar"),
         ("secondary-alt-b", "toggle-details"),

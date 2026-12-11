@@ -32,6 +32,7 @@ pub(super) fn model(
     };
 
     let mut items = vec![ContextMenuItem::Header(group_label.clone().into())];
+    let mut tooltips = FxHashMap::default();
     // A count, not a path: one line, cut at its end.
     items.push(ContextMenuItem::Label(
         components::ContextMenuText::new(if filtered {
@@ -120,6 +121,10 @@ pub(super) fn model(
                 },
             }),
         });
+        if let Some((entry, reason)) = super::git_flow::folder_start_entry(this, repo_id, path) {
+            tooltips.extend(reason.map(|reason| (items.len(), reason)));
+            items.push(entry);
+        }
     }
 
     // While a filter is live the group shows only its matches, so the entry

@@ -469,3 +469,258 @@ fn the_palette_rows_follow_commits_and_setup() {
         Some("Set up Git Flow first.")
     );
 }
+
+fn classic_snapshot() -> Loadable<Arc<GitFlowSnapshot>> {
+    snapshot(&[
+        ("gitflow.branch.master", "main"),
+        ("gitflow.branch.develop", "develop"),
+    ])
+}
+
+fn menu_labels(
+    view: &gpui::Entity<GitCometView>,
+    kind: PopoverKind,
+    cx: &mut gpui::VisualTestContext,
+) -> Vec<String> {
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host.update(cx, |host, cx| {
+                host.context_menu_model(&kind, cx)
+                    .expect("a menu")
+                    .entry_labels()
+                    .into_iter()
+                    .map(str::to_owned)
+                    .collect()
+            })
+        })
+    })
+}
+
+fn open_kind(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+) -> Option<PopoverKind> {
+    cx.update(|_window, app| crate::view::test_support::popover_kind(view.read(app), app))
+}
+
+#[gpui::test]
+fn the_badge_shows_only_once_git_flow_is_set_up(cx: &mut gpui::TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let repo = repo_with(temp.path().into(), &["main", "develop"]);
+    let (view, cx) = window_with(cx, repo.clone(), tracking);
+    assert!(cx.debug_bounds("git_flow_badge").is_none());
+
+    let mut configured = repo;
+    configured.git_flow = classic_snapshot();
+    configured.git_flow_rev += 1;
+    let state = Arc::new(AppState {
+        repos: vec![configured],
+        active_repo: Some(REPO),
+        ..AppState::test_default()
+    });
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.store.replace_snapshot_for_test(Arc::clone(&state));
+            crate::view::test_support::push_test_state(this, state, cx);
+        });
+        let _ = window.draw(app);
+    });
+
+    cx.debug_bounds("git_flow_badge")
+        .expect("the badge shows once Git Flow is set up");
+}
+
+#[gpui::test]
+fn the_shortcut_opens_the_next_action_menu_with_nothing_focused(cx: &mut gpui::TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let mut repo = repo_with(temp.path().into(), &["main", "develop"]);
+    repo.git_flow = classic_snapshot();
+    let (view, cx) = window_with(cx, repo, tracking);
+    cx.update(|window, app| {
+        app.clear_key_bindings();
+        crate::app::install_app_shortcuts_for_test(app, Arc::new(TestBackend));
+        window.activate();
+    });
+
+    cx.simulate_keystrokes(if cfg!(target_os = "macos") {
+        "cmd-alt-f"
+    } else {
+        "shift-alt-f"
+    });
+    cx.run_until_parked();
+
+    let menu = PopoverKind::git_flow(REPO, GitFlowPopoverKind::NextActionMenu);
+    assert_eq!(open_kind(&view, cx), Some(menu.clone()));
+    assert_eq!(
+        menu_labels(&view, menu, cx),
+        [
+            "Start hotfix…",
+            "Start feature…",
+            "Start bugfix…",
+            "Start release…",
+            "Start support…",
+            "Git Flow settings…",
+        ],
+        "main recommends a hotfix first"
+    );
+}
+
+#[gpui::test]
+fn a_type_folder_menu_offers_to_start_that_type(cx: &mut gpui::TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let mut repo = repo_with(temp.path().into(), &["main", "develop", "feature/a"]);
+    repo.git_flow = classic_snapshot();
+    let (view, cx) = window_with(cx, repo, tracking);
+    let folder = |path: &str| PopoverKind::BranchGroupMenu {
+        repo_id: REPO,
+        section: BranchSection::Local,
+        remote: None,
+        path: path.to_owned(),
+    };
+
+    let labels = menu_labels(&view, folder("feature"), cx);
+    assert!(labels.contains(&"Start feature…".to_owned()), "{labels:?}");
+    let labels = menu_labels(&view, folder("wip"), cx);
+    assert!(
+        !labels.iter().any(|label| label.starts_with("Start ")),
+        "{labels:?}"
+    );
+}
+
+#[gpui::test]
+fn the_create_branch_row_switches_to_start_with_the_typed_name(cx: &mut gpui::TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let mut repo = repo_with(temp.path().into(), &["main", "develop"]);
+    repo.git_flow = classic_snapshot();
+    let (view, cx) = window_with(cx, repo, tracking);
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host.update(cx, |host, cx| {
+                host.open_popover_centered(
+                    PopoverKind::CreateBranchFromRefPrompt {
+                        repo_id: REPO,
+                        target: "main".to_owned(),
+                        source_selectable: false,
+                        name_prefix: String::new(),
+                    },
+                    window,
+                    cx,
+                );
+                host.create_branch_input
+                    .update(cx, |input, cx| input.set_text("feature/login form", cx));
+            });
+        });
+        let _ = window.draw(app);
+    });
+
+    click(cx, "create_branch_git_flow_feature");
+
+    assert_eq!(
+        open_kind(&view, cx),
+        Some(PopoverKind::git_flow(
+            REPO,
+            GitFlowPopoverKind::Start {
+                type_id: "feature".to_owned(),
+                start_point: "develop".to_owned(),
+                name: "login form".to_owned(),
+            }
+        ))
+    );
+    let (name, start_point) = cx.update(|_window, app| {
+        let host = view.read(app).popover_host.read(app);
+        let form = host.git_flow_start.as_ref().expect("a Start form");
+        (
+            form.name.read(app).text().to_owned(),
+            form.start_point.read(app).text().to_owned(),
+        )
+    });
+    assert_eq!(
+        (name.as_str(), start_point.as_str()),
+        ("login form", "develop")
+    );
+}
+
+#[gpui::test]
+fn opening_start_asks_for_the_facts_of_its_start_point(cx: &mut gpui::TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let mut repo = repo_with(temp.path().into(), &["main", "develop"]);
+    repo.git_flow = classic_snapshot();
+    let (view, cx) = window_with(cx, repo, tracking);
+
+    open(
+        &view,
+        GitFlowPopoverKind::Start {
+            type_id: "hotfix".to_owned(),
+            start_point: "main".to_owned(),
+            name: String::new(),
+        },
+        cx,
+    );
+
+    let asked = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let state = view.read(app).store.snapshot();
+            state.repos[0].git_flow_facts.as_ref().is_some_and(|asked| {
+                asked.request.revisions == ["main"]
+                    && asked.fetch == gitcomet_state::model::FlowFetchState::Skipped
+            })
+        })
+    };
+    for _ in 0..300 {
+        cx.run_until_parked();
+        if asked(cx) {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    panic!("the Start dialog never asked for its facts");
+}
+
+#[gpui::test]
+fn a_bare_repository_badge_menu_says_why_start_is_off(cx: &mut gpui::TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let mut repo = repo_with(temp.path().into(), &["main", "develop"]);
+    repo.git_flow = classic_snapshot();
+    repo.repository_mode = Some(RepositoryMode::Bare);
+    let (view, cx) = window_with(cx, repo, tracking);
+
+    let model = cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host.update(cx, |host, cx| {
+                host.context_menu_model(
+                    &PopoverKind::git_flow(REPO, GitFlowPopoverKind::NextActionMenu),
+                    cx,
+                )
+            })
+        })
+        .expect("a menu")
+    });
+    let starts: Vec<_> = model
+        .items
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, item)| match item {
+            ContextMenuItem::Entry {
+                label, disabled, ..
+            } if label.starts_with("Start ") => Some((
+                *disabled,
+                model.entry_tooltips.get(&ix).map(ToString::to_string),
+            )),
+            _ => None,
+        })
+        .collect();
+    assert_eq!(starts.len(), 5);
+    for (disabled, reason) in starts {
+        assert!(disabled);
+        assert_eq!(
+            reason.as_deref(),
+            Some("Requires a working tree; this repository is bare.")
+        );
+    }
+}

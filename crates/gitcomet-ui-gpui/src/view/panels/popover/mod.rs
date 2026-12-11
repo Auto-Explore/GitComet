@@ -473,6 +473,7 @@ pub(in super::super) struct PopoverHost {
     rebase_reword_description_input: Entity<components::TextInput>,
     rebase_reword_description_scroll: ScrollHandle,
     git_flow_form: Option<git_flow::form::SettingsForm>,
+    git_flow_start: Option<git_flow::start::StartForm>,
 }
 
 type PinMenuEntries = std::rc::Rc<[(SharedString, SharedString)]>;
@@ -666,7 +667,8 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
         kind,
         PopoverKind::Hosted { menu: true, .. }
             | PopoverKind::Repo {
-                kind: RepoPopoverKind::RepositoryModeMenu,
+                kind: RepoPopoverKind::RepositoryModeMenu
+                    | RepoPopoverKind::GitFlow(GitFlowPopoverKind::NextActionMenu),
                 ..
             }
             | PopoverKind::AppMenu
@@ -784,7 +786,9 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
             | PopoverKind::CloseGuardConfirm(_)
             | PopoverKind::Repo {
                 kind: RepoPopoverKind::GitFlow(
-                    GitFlowPopoverKind::Setup | GitFlowPopoverKind::Settings
+                    GitFlowPopoverKind::Setup
+                        | GitFlowPopoverKind::Settings
+                        | GitFlowPopoverKind::Start { .. }
                 ),
                 ..
             }
@@ -1052,6 +1056,31 @@ pub(super) fn popover_detail(theme: AppTheme, text: impl Into<SharedString>) -> 
         .child(text.into())
 }
 
+/// A bordered row of segment buttons with a 1px divider between each, the
+/// pill choice the prompts share.
+pub(super) fn segmented_row(
+    id: &'static str,
+    theme: AppTheme,
+    segments: impl IntoIterator<Item = impl IntoElement>,
+) -> gpui::Stateful<gpui::Div> {
+    let mut row = div()
+        .id(id)
+        .flex()
+        .items_center()
+        .rounded(px(theme.radii.row))
+        .border_1()
+        .border_color(theme.colors.stroke.default)
+        .overflow_hidden()
+        .p(px(1.0));
+    for (ix, segment) in segments.into_iter().enumerate() {
+        if ix > 0 {
+            row = row.child(div().h_full().w(px(1.0)).bg(theme.colors.stroke.default));
+        }
+        row = row.child(segment);
+    }
+    row
+}
+
 pub(super) fn input_label(theme: AppTheme, label: &'static str) -> gpui::Div {
     div()
         .px_2()
@@ -1276,9 +1305,15 @@ fn repo_popover_width_spec(kind: &RepoPopoverKind) -> Option<PopoverWidthSpec> {
         )
         | RepoPopoverKind::Annex(
             AnnexPopoverKind::SectionMenu | AnnexPopoverKind::RepositoryMenu { .. },
-        ) => Some(DEFAULT_CONTEXT_MENU_WIDTH),
-        RepoPopoverKind::DisableBareModeConfirm => Some(DIALOG_540_WIDTH),
-        RepoPopoverKind::GitFlow(_) => Some(DIALOG_900_WIDTH),
+        )
+        | RepoPopoverKind::GitFlow(GitFlowPopoverKind::NextActionMenu) => {
+            Some(DEFAULT_CONTEXT_MENU_WIDTH)
+        }
+        RepoPopoverKind::DisableBareModeConfirm
+        | RepoPopoverKind::GitFlow(GitFlowPopoverKind::Start { .. }) => Some(DIALOG_540_WIDTH),
+        RepoPopoverKind::GitFlow(GitFlowPopoverKind::Setup | GitFlowPopoverKind::Settings) => {
+            Some(DIALOG_900_WIDTH)
+        }
         RepoPopoverKind::Remote(
             RemotePopoverKind::RemoveConfirm { .. } | RemotePopoverKind::DeleteBranchConfirm { .. },
         )

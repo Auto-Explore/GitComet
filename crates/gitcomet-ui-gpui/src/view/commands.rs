@@ -44,6 +44,8 @@ commands! {
     PruneMergedBranches => "prune-merged-branches",
     SetUpGitFlow => "set-up-git-flow",
     GitFlowSettings => "git-flow-settings",
+    StartGitFlowBranch => "start-git-flow-branch",
+    GitFlowNextAction => "git-flow-next-action",
     AbortMerge => "abort-merge",
     ContinueRebase => "continue-rebase",
     AbortRebase => "abort-rebase",
@@ -150,11 +152,14 @@ impl Command {
             | Self::AnnexLeaveAdjusted
             | Self::AnnexWebapp
             | Self::SetUpGitFlow
-            | Self::GitFlowSettings => WorkingTree,
+            | Self::GitFlowSettings
+            | Self::StartGitFlowBranch => WorkingTree,
             Self::CreateBranch
             | Self::DeleteBranch
             | Self::RenameBranch
             | Self::PruneMergedBranches
+            // The badge's menu opens in a bare repository; its entries say why they are off.
+            | Self::GitFlowNextAction
             // Bare git-annex repositories pull through git-annex; `Needs::Pull` decides.
             | Self::Pull
             | Self::Push

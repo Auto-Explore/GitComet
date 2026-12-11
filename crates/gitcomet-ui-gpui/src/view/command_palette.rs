@@ -306,6 +306,28 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         needs: Needs::GitFlow,
     },
     CommandEntry {
+        id: Command::StartGitFlowBranch.id(),
+        label: "Start Branch",
+        shortcut: Shortcut::None,
+        category: "Branch",
+        keywords: "git flow gitflow start feature release hotfix bugfix",
+        requires_repo: true,
+        needs: Needs::GitFlow,
+    },
+    CommandEntry {
+        id: Command::GitFlowNextAction.id(),
+        label: "Git Flow: Next Action",
+        shortcut: if cfg!(target_os = "macos") {
+            Shortcut::Keystrokes("cmd-alt-f")
+        } else {
+            Shortcut::Keystrokes("shift-alt-f")
+        },
+        category: "Branch",
+        keywords: "git flow gitflow menu start finish",
+        requires_repo: true,
+        needs: Needs::GitFlow,
+    },
+    CommandEntry {
         id: Command::AbortMerge.id(),
         label: "Abort Merge",
         shortcut: Shortcut::None,

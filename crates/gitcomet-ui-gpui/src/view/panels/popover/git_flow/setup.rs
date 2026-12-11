@@ -1,11 +1,11 @@
 //! The Setup dialog's preset choice.
 
-use super::super::{PopoverHost, popover_scaled_px_fn};
+use super::super::{PopoverHost, popover_scaled_px_fn, segmented_row};
 use crate::theme::AppTheme;
 use crate::view::components;
 use gitcomet_core::git_flow::settings::FlowPreset;
+use gpui::div;
 use gpui::prelude::*;
-use gpui::{div, px};
 
 pub(super) fn preset_label(preset: FlowPreset) -> &'static str {
     match preset {
@@ -32,20 +32,9 @@ pub(super) fn preset_picker(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let scaled_px = popover_scaled_px_fn(cx);
-    let mut pill = div()
-        .id("git_flow_preset")
-        .flex()
-        .items_center()
-        .rounded(px(theme.radii.row))
-        .border_1()
-        .border_color(theme.colors.stroke.default)
-        .overflow_hidden()
-        .p(px(1.0));
-    for (ix, preset) in FlowPreset::ALL.into_iter().enumerate() {
-        if ix > 0 {
-            pill = pill.child(div().h_full().w(px(1.0)).bg(theme.colors.stroke.default));
-        }
-        pill = pill.child(
+    let presets: Vec<_> = FlowPreset::ALL
+        .into_iter()
+        .map(|preset| {
             components::Button::new(preset_id(preset), preset_label(preset))
                 .borderless()
                 .style(components::ButtonStyle::Subtle)
@@ -53,9 +42,10 @@ pub(super) fn preset_picker(
                 .selected_bg(theme.colors.interaction.pressed_background)
                 .on_click(theme, cx, move |this, _e, window, cx| {
                     this.select_git_flow_preset(preset, window, cx);
-                }),
-        );
-    }
+                })
+        })
+        .collect();
+    let pill = segmented_row("git_flow_preset", theme, presets);
     div()
         .px_2()
         .py_1()

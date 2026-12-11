@@ -23,8 +23,6 @@ fn scope_button_id(scope: GitignoreScope) -> &'static str {
 
 /// The File | Folder | Extension pill.
 ///
-/// Built inline rather than from a shared component because none exists — this
-/// mirrors the conflict resolver's Text/Preview toggle.
 fn scope_picker(
     theme: AppTheme,
     scopes: &[GitignoreScope],
@@ -32,21 +30,10 @@ fn scope_picker(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let scaled_px = super::popover_scaled_px_fn(cx);
-    let mut pill = div()
-        .id("add_to_gitignore_scope")
-        .flex()
-        .items_center()
-        .rounded(px(theme.radii.row))
-        .border_1()
-        .border_color(theme.colors.stroke.default)
-        .overflow_hidden()
-        .p(px(1.0));
-
-    for (ix, scope) in scopes.iter().copied().enumerate() {
-        if ix > 0 {
-            pill = pill.child(div().h_full().w(px(1.0)).bg(theme.colors.stroke.default));
-        }
-        pill = pill.child(
+    let segments: Vec<_> = scopes
+        .iter()
+        .copied()
+        .map(|scope| {
             components::Button::new(scope_button_id(scope), scope_label(scope))
                 .borderless()
                 .style(components::ButtonStyle::Subtle)
@@ -54,10 +41,10 @@ fn scope_picker(
                 .selected_bg(theme.colors.interaction.pressed_background)
                 .on_click(theme, cx, move |this, _e, _w, cx| {
                     this.set_add_to_gitignore_scope(scope, cx);
-                }),
-        );
-    }
-
+                })
+        })
+        .collect();
+    let pill = super::segmented_row("add_to_gitignore_scope", theme, segments);
     div()
         .px_2()
         .py_1()

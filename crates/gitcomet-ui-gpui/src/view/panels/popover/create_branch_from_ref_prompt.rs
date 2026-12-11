@@ -120,6 +120,9 @@ pub(super) fn panel(
         .w(scaled_px(540.0))
         .child(popover_title(theme, "Create branch"))
         .child(super::popover_rule(theme))
+        .children(git_flow::create_branch_row::create_branch_row(
+            this, repo_id, theme, cx,
+        ))
         .child(source_row)
         .child(input_label(theme, "New branch name"))
         .child(

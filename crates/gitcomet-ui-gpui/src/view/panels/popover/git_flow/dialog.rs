@@ -34,7 +34,7 @@ fn labels(mode: FormMode) -> (&'static str, &'static str, &'static str) {
 
 /// What the dialog opens with: the saved settings for Settings, else the
 /// classic preset over the repository's own production branch.
-fn initial_form(repo: &RepoState, kind: GitFlowPopoverKind) -> (FormMode, FlowConfig) {
+fn initial_form(repo: &RepoState, kind: &GitFlowPopoverKind) -> (FormMode, FlowConfig) {
     let saved = flow_config(repo);
     if let (GitFlowPopoverKind::Settings, Some(saved)) = (kind, saved) {
         return (FormMode::Settings, saved.clone());
@@ -60,9 +60,27 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        match kind {
+            GitFlowPopoverKind::Setup | GitFlowPopoverKind::Settings => {}
+            GitFlowPopoverKind::Start {
+                type_id,
+                start_point,
+                name,
+            } => {
+                return self.prepare_git_flow_start(
+                    repo_id,
+                    type_id,
+                    start_point,
+                    name,
+                    window,
+                    cx,
+                );
+            }
+            GitFlowPopoverKind::NextActionMenu => return,
+        }
         let Some((mode, config)) = self
             .git_flow_repo(repo_id)
-            .map(|repo| initial_form(repo, kind))
+            .map(|repo| initial_form(repo, &kind))
         else {
             self.git_flow_form = None;
             return;

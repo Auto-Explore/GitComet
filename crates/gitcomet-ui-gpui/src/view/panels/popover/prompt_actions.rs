@@ -198,7 +198,7 @@ impl PopoverHost {
                 RepoPopoverKind::Submodule(submodule_kind) => {
                     self.submodule_popover_view(repo_id, submodule_kind, cx)
                 }
-                RepoPopoverKind::GitFlow(_) => git_flow::panel(self, repo_id, cx),
+                RepoPopoverKind::GitFlow(kind) => git_flow::panel(self, repo_id, kind, cx),
             },
             PopoverKind::PushSetUpstreamPrompt {
                 repo_id,

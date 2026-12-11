@@ -647,6 +647,10 @@ impl PopoverHost {
                 repo_id,
                 kind: RepoPopoverKind::RepositoryModeMenu,
             } => Some(bare_mode::menu(self, *repo_id)),
+            PopoverKind::Repo {
+                repo_id,
+                kind: RepoPopoverKind::GitFlow(GitFlowPopoverKind::NextActionMenu),
+            } => Some(git_flow::next_action_menu(self, *repo_id)),
             PopoverKind::Hosted { id, menu: true } => self
                 .extension_dialog
                 .as_ref()

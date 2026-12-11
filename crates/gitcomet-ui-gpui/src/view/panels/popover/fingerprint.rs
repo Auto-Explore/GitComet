@@ -525,6 +525,7 @@ fn hash_repo_popover_kind<H: Hasher>(repo: &RepoState, kind: &RepoPopoverKind, h
         // The dialogs read the snapshot and the branch lists for their checks.
         RepoPopoverKind::GitFlow(_) => {
             repo.git_flow_rev.hash(hasher);
+            repo.git_flow_facts_rev.hash(hasher);
             repo.branches_rev.hash(hasher);
             repo.remote_branches_rev.hash(hasher);
         }

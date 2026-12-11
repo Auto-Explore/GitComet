@@ -28,6 +28,8 @@ pub enum BuiltinBarItem {
     Worktree,
     RepositoryMode,
     Tracking,
+    /// Shown only in repositories set up for Git Flow.
+    GitFlow,
     HistoricalBrowse,
     OperationControls,
     /// The selected repository view's own context, in place of History's.
@@ -56,6 +58,7 @@ impl BuiltinBarItem {
             | Self::Worktree
             | Self::RepositoryMode
             | Self::Tracking
+            | Self::GitFlow
             | Self::HistoricalBrowse
             | Self::OperationControls
             | Self::ViewContext => ActionBarStart,

@@ -579,11 +579,29 @@ pub(crate) enum RepoPopoverKind {
     GitFlow(GitFlowPopoverKind),
 }
 
-/// Git Flow's dialogs.
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+/// Git Flow's dialogs and the badge's menu.
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
 pub(crate) enum GitFlowPopoverKind {
     Setup,
     Settings,
+    /// Opens on a branch type with a start point and the name typed so far.
+    Start {
+        type_id: String,
+        start_point: String,
+        name: String,
+    },
+    NextActionMenu,
+}
+
+impl GitFlowPopoverKind {
+    /// The Start dialog on `topic`'s start point with `name` typed.
+    pub(crate) fn start(topic: &gitcomet_core::git_flow::config::TopicType, name: String) -> Self {
+        Self::Start {
+            type_id: topic.id.clone(),
+            start_point: topic.start_point.clone(),
+            name,
+        }
+    }
 }
 
 /// The git-annex sidebar section's menus and its one text prompt.

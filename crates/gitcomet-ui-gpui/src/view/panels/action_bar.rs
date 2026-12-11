@@ -10,6 +10,8 @@ use std::hash::{Hash, Hasher};
 use std::rc::Rc;
 use std::sync::Arc;
 
+mod git_flow_badge;
+
 const ACTION_BAR_HEIGHT_PX: f32 = components::CONTROL_HEIGHT_PX + 12.0;
 
 // The main window supports widths down to 820 design pixels. At that size the
@@ -290,6 +292,8 @@ impl ActionBarView {
             repo.merge_message_rev.hash(&mut hasher);
             repo.ops_rev.hash(&mut hasher);
             repo.status_cache_rev().hash(&mut hasher);
+            // The Git Flow badge shows only with settings, and names their types.
+            repo.git_flow_rev.hash(&mut hasher);
             // The historical-browse badge keys off the file browser source. Not
             // `file_browser_rev`: that moves on every sidebar search keystroke.
             repo.file_browser.active.hash(&mut hasher);
@@ -1320,6 +1324,8 @@ impl BarItemOwner for ActionBarView {
             }
         } else {
             items.push(BuiltinBarItem::Tracking, tracking_actions);
+            let git_flow = self.git_flow_badge(cx);
+            items.push_some(BuiltinBarItem::GitFlow, git_flow);
             if let Some(badge) = historical_badge {
                 items.push(BuiltinBarItem::HistoricalBrowse, badge);
             }
@@ -1819,6 +1825,26 @@ mod tests {
         let after = ActionBarView::notify_fingerprint(&state);
 
         assert_ne!(before, after);
+    }
+
+    #[test]
+    fn notify_fingerprint_changes_when_the_git_flow_snapshot_changes() {
+        let repo_id = RepoId(1);
+        let mut state = AppState {
+            active_repo: Some(repo_id),
+            ..AppState::test_default()
+        };
+        state.repos.push(RepoState::new_opening(
+            repo_id,
+            RepoSpec {
+                workdir: PathBuf::from("/tmp/repo"),
+            },
+        ));
+
+        let before = ActionBarView::notify_fingerprint(&state);
+        state.repos[0].git_flow_rev = state.repos[0].git_flow_rev.wrapping_add(1);
+
+        assert_ne!(before, ActionBarView::notify_fingerprint(&state));
     }
 
     #[test]
