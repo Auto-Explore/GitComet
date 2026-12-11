@@ -2426,11 +2426,9 @@ pub(super) fn schedule(
             mainline,
             summary,
             auth,
-        } => {
-            schedule_cherry_pick_commit(
-                executor, repos, msg_tx, repo_id, commit_id, commit, mainline, summary, auth,
-            );
-        }
+        } => schedule_cherry_pick_commit(
+            executor, repos, msg_tx, repo_id, commit_id, commit, mainline, summary, auth,
+        ),
         RepoCommandEffect::RevertCommit {
             repo_id,
             commit_id,
@@ -2438,11 +2436,9 @@ pub(super) fn schedule(
             mainline,
             summary,
             auth,
-        } => {
-            schedule_revert_commit(
-                executor, repos, msg_tx, repo_id, commit_id, commit, mainline, summary, auth,
-            );
-        }
+        } => schedule_revert_commit(
+            executor, repos, msg_tx, repo_id, commit_id, commit, mainline, summary, auth,
+        ),
         RepoCommandEffect::ApplyFileChange {
             repo_id,
             target,
@@ -2944,17 +2940,15 @@ pub(super) fn schedule(
             name,
             url,
             remote_url_policy,
-        } => {
-            schedule_add_remote(
-                executor,
-                repos,
-                msg_tx,
-                repo_id,
-                name,
-                url,
-                remote_url_policy,
-            );
-        }
+        } => schedule_add_remote(
+            executor,
+            repos,
+            msg_tx,
+            repo_id,
+            name,
+            url,
+            remote_url_policy,
+        ),
         RepoCommandEffect::RemoveRemote { repo_id, name } => {
             schedule_remove_remote(executor, repos, msg_tx, repo_id, name);
         }

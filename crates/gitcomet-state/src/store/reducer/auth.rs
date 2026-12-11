@@ -7,7 +7,7 @@ use super::{
 };
 use crate::model::{AppState, AuthPromptState, AuthRetryOperation, CommitRequest, RepoId};
 use crate::model::{AuthPromptKind, AuthPromptStatus};
-use crate::msg::{Effect, Msg, RepoCommandKind};
+use crate::msg::{Effect, FetchMsg, Msg, RepoCommandKind};
 use crate::store::reducer::prepared::ReducerInputs;
 use crate::store::repository_runtime::RepositoryRuntimes;
 #[cfg(test)]
@@ -287,17 +287,13 @@ pub(crate) fn repo_command_replay_msg_for_test(
 
 fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKind) -> Option<Msg> {
     Some(match command {
-        RepoCommandKind::FetchAll => Msg::Fetch(crate::msg::FetchMsg::All { repo_id }),
-        RepoCommandKind::FetchRemote { remote } => {
-            Msg::Fetch(crate::msg::FetchMsg::Remote { repo_id, remote })
-        }
-        RepoCommandKind::FetchRefspecs { remote, refspecs } => {
-            Msg::Fetch(crate::msg::FetchMsg::Refspecs {
-                repo_id,
-                remote,
-                refspecs,
-            })
-        }
+        RepoCommandKind::FetchAll => Msg::Fetch(FetchMsg::All { repo_id }),
+        RepoCommandKind::FetchRemote { remote } => Msg::Fetch(FetchMsg::Remote { repo_id, remote }),
+        RepoCommandKind::FetchRefspecs { remote, refspecs } => Msg::Fetch(FetchMsg::Refspecs {
+            repo_id,
+            remote,
+            refspecs,
+        }),
         RepoCommandKind::PruneMergedBranches => Msg::PruneMergedBranches { repo_id },
         RepoCommandKind::PruneLocalTags => Msg::PruneLocalTags { repo_id },
         RepoCommandKind::RunMaintenance => Msg::StartRepoMaintenance { repo_id },

@@ -458,6 +458,29 @@ impl RepoCommandEffect {
 }
 
 impl RepoCommandEffect {
+    /// The failure reply of a conflict resolution command; `None` for others.
+    fn conflict_resolution_failed(self, error: gitcomet_core::error::Error) -> Option<InternalMsg> {
+        match self {
+            RepoCommandEffect::CheckoutConflictSide {
+                repo_id,
+                path,
+                side,
+            } => {
+                Some(RepoCommandKind::CheckoutConflict { path, side }.finished(repo_id, Err(error)))
+            }
+            RepoCommandEffect::AcceptConflictDeletion { repo_id, path } => {
+                Some(RepoCommandKind::AcceptConflictDeletion { path }.finished(repo_id, Err(error)))
+            }
+            RepoCommandEffect::CheckoutConflictBase { repo_id, path } => {
+                Some(RepoCommandKind::CheckoutConflictBase { path }.finished(repo_id, Err(error)))
+            }
+            RepoCommandEffect::LaunchMergetool { repo_id, path } => {
+                Some(RepoCommandKind::LaunchMergetool { path }.finished(repo_id, Err(error)))
+            }
+            _ => None,
+        }
+    }
+
     /// The failure reply of a submodule trust check; `None` for other commands.
     fn submodule_trust_failed(self, error: gitcomet_core::error::Error) -> Option<InternalMsg> {
         match self {
@@ -919,21 +942,11 @@ impl RepoCommandEffect {
             } => Some(
                 RepoCommandKind::SetRemoteUrl { name, url, kind }.finished(repo_id, Err(error)),
             ),
-            RepoCommandEffect::CheckoutConflictSide {
-                repo_id,
-                path,
-                side,
-            } => {
-                Some(RepoCommandKind::CheckoutConflict { path, side }.finished(repo_id, Err(error)))
-            }
-            RepoCommandEffect::AcceptConflictDeletion { repo_id, path } => {
-                Some(RepoCommandKind::AcceptConflictDeletion { path }.finished(repo_id, Err(error)))
-            }
-            RepoCommandEffect::CheckoutConflictBase { repo_id, path } => {
-                Some(RepoCommandKind::CheckoutConflictBase { path }.finished(repo_id, Err(error)))
-            }
-            RepoCommandEffect::LaunchMergetool { repo_id, path } => {
-                Some(RepoCommandKind::LaunchMergetool { path }.finished(repo_id, Err(error)))
+            effect @ (RepoCommandEffect::CheckoutConflictSide { .. }
+            | RepoCommandEffect::AcceptConflictDeletion { .. }
+            | RepoCommandEffect::CheckoutConflictBase { .. }
+            | RepoCommandEffect::LaunchMergetool { .. }) => {
+                effect.conflict_resolution_failed(error)
             }
         }
     }

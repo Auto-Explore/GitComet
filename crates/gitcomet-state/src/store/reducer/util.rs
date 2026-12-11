@@ -1370,6 +1370,92 @@ fn push_outcome(output: &CommandOutput) -> &'static str {
     }
 }
 
+/// What a failed command's log entry names it.
+fn failure_label(
+    command: &RepoCommandKind,
+    output: &CommandOutput,
+    error: Option<&Error>,
+) -> &'static str {
+    use gitcomet_core::services::ConflictSide;
+
+    match command {
+        RepoCommandKind::FetchAll
+        | RepoCommandKind::FetchRemote { .. }
+        | RepoCommandKind::FetchRefspecs { .. } => "Fetch",
+        RepoCommandKind::PruneMergedBranches => "Prune merged branches",
+        RepoCommandKind::PruneLocalTags => "Prune local tags",
+        RepoCommandKind::RunMaintenance => "Maintenance",
+        RepoCommandKind::Pull { .. } => "Pull",
+        RepoCommandKind::PullBranch { .. } => "Pull",
+        RepoCommandKind::MergeRef { .. } => "Merge",
+        RepoCommandKind::SquashRef { .. } => "Squash",
+        RepoCommandKind::PushWithTags { request } => request.mode.label(),
+        RepoCommandKind::Push => "Push",
+        RepoCommandKind::PushAfterCommit { .. } => "Push after commit",
+        RepoCommandKind::ForcePush => "Force push",
+        RepoCommandKind::ForcePushWithLease { .. } => "Force push with lease",
+        RepoCommandKind::PushSetUpstream { .. } => "Push",
+        RepoCommandKind::SetUpstreamBranch { .. } => "Set as tracking upstream",
+        RepoCommandKind::UnsetUpstreamBranch { .. } => "Unlink upstream branch",
+        RepoCommandKind::DeleteRemoteBranch { .. } => "Delete remote branch",
+        RepoCommandKind::DeleteRemoteBranches { .. } => "Delete remote branches",
+        RepoCommandKind::PushTag { .. } => "Push tag",
+        RepoCommandKind::DeleteRemoteTag { .. } => "Delete remote tag",
+        RepoCommandKind::Reset { .. } => "Reset",
+        RepoCommandKind::SquashCommits { .. } => "Squash",
+        RepoCommandKind::RewordCommit { .. } => "Edit commit message",
+        RepoCommandKind::Rebase { .. } => "Rebase",
+        RepoCommandKind::RebaseContinue | RepoCommandKind::RebaseAbort => {
+            sequencer_operation_label(output, error)
+        }
+        RepoCommandKind::InteractiveRebase { interactive, .. } => {
+            if *interactive {
+                "Interactive rebase"
+            } else {
+                "Rebase"
+            }
+        }
+        RepoCommandKind::InteractiveCherryPick { .. } => "Cherry-pick",
+        RepoCommandKind::CherryPick { .. } => "Cherry-pick",
+        RepoCommandKind::Revert { .. } => "Revert",
+        RepoCommandKind::ApplyFileChange { .. } => "Apply change",
+        RepoCommandKind::MergeAbort => "Merge",
+        RepoCommandKind::CreateTag { .. } => "Tag",
+        RepoCommandKind::DeleteTag { .. } => "Tag",
+        RepoCommandKind::AddRemote { .. } => "Remote",
+        RepoCommandKind::RemoveRemote { .. } => "Remote",
+        RepoCommandKind::SetRemoteUrl { .. } => "Remote",
+        RepoCommandKind::CheckoutConflict { side, .. } => match side {
+            ConflictSide::Ours => "Checkout ours",
+            ConflictSide::Theirs => "Checkout theirs",
+        },
+        RepoCommandKind::AcceptConflictDeletion { .. } => "Accept deletion",
+        RepoCommandKind::CheckoutConflictBase { .. } => "Checkout base",
+        RepoCommandKind::LaunchMergetool { .. } => "Mergetool",
+        RepoCommandKind::SaveWorktreeFile { .. } => "Save file",
+        RepoCommandKind::AppendGitignorePatterns { .. } => "Update .gitignore",
+        RepoCommandKind::LargeFile { command } => command.label(),
+        RepoCommandKind::AppendGitattributesRule { .. } => "Update .gitattributes",
+        RepoCommandKind::ExportPatch { .. } | RepoCommandKind::ApplyPatch { .. } => "Patch",
+        RepoCommandKind::AddWorktree { .. }
+        | RepoCommandKind::RemoveWorktree { .. }
+        | RepoCommandKind::ForceRemoveWorktree { .. } => "Worktree",
+        RepoCommandKind::AddSubmodule { .. }
+        | RepoCommandKind::UpdateSubmodules { .. }
+        | RepoCommandKind::LoadSubmodule { .. }
+        | RepoCommandKind::ChangeSubmodulePointer { .. }
+        | RepoCommandKind::RemoveSubmodule { .. } => "Submodule",
+        RepoCommandKind::StageHunk | RepoCommandKind::UnstageHunk => "Hunk",
+        RepoCommandKind::ApplyWorktreePatch { reverse } => {
+            if *reverse {
+                "Discard"
+            } else {
+                "Patch"
+            }
+        }
+    }
+}
+
 fn summarize_command(
     command: &RepoCommandKind,
     output: &CommandOutput,
@@ -1379,82 +1465,7 @@ fn summarize_command(
     use gitcomet_core::services::ConflictSide;
 
     if !ok {
-        let label = match command {
-            RepoCommandKind::FetchAll
-            | RepoCommandKind::FetchRemote { .. }
-            | RepoCommandKind::FetchRefspecs { .. } => "Fetch",
-            RepoCommandKind::PruneMergedBranches => "Prune merged branches",
-            RepoCommandKind::PruneLocalTags => "Prune local tags",
-            RepoCommandKind::RunMaintenance => "Maintenance",
-            RepoCommandKind::Pull { .. } => "Pull",
-            RepoCommandKind::PullBranch { .. } => "Pull",
-            RepoCommandKind::MergeRef { .. } => "Merge",
-            RepoCommandKind::SquashRef { .. } => "Squash",
-            RepoCommandKind::PushWithTags { request } => request.mode.label(),
-            RepoCommandKind::Push => "Push",
-            RepoCommandKind::PushAfterCommit { .. } => "Push after commit",
-            RepoCommandKind::ForcePush => "Force push",
-            RepoCommandKind::ForcePushWithLease { .. } => "Force push with lease",
-            RepoCommandKind::PushSetUpstream { .. } => "Push",
-            RepoCommandKind::SetUpstreamBranch { .. } => "Set as tracking upstream",
-            RepoCommandKind::UnsetUpstreamBranch { .. } => "Unlink upstream branch",
-            RepoCommandKind::DeleteRemoteBranch { .. } => "Delete remote branch",
-            RepoCommandKind::DeleteRemoteBranches { .. } => "Delete remote branches",
-            RepoCommandKind::PushTag { .. } => "Push tag",
-            RepoCommandKind::DeleteRemoteTag { .. } => "Delete remote tag",
-            RepoCommandKind::Reset { .. } => "Reset",
-            RepoCommandKind::SquashCommits { .. } => "Squash",
-            RepoCommandKind::RewordCommit { .. } => "Edit commit message",
-            RepoCommandKind::Rebase { .. } => "Rebase",
-            RepoCommandKind::RebaseContinue | RepoCommandKind::RebaseAbort => {
-                sequencer_operation_label(output, error)
-            }
-            RepoCommandKind::InteractiveRebase { interactive, .. } => {
-                if *interactive {
-                    "Interactive rebase"
-                } else {
-                    "Rebase"
-                }
-            }
-            RepoCommandKind::InteractiveCherryPick { .. } => "Cherry-pick",
-            RepoCommandKind::CherryPick { .. } => "Cherry-pick",
-            RepoCommandKind::Revert { .. } => "Revert",
-            RepoCommandKind::ApplyFileChange { .. } => "Apply change",
-            RepoCommandKind::MergeAbort => "Merge",
-            RepoCommandKind::CreateTag { .. } => "Tag",
-            RepoCommandKind::DeleteTag { .. } => "Tag",
-            RepoCommandKind::AddRemote { .. } => "Remote",
-            RepoCommandKind::RemoveRemote { .. } => "Remote",
-            RepoCommandKind::SetRemoteUrl { .. } => "Remote",
-            RepoCommandKind::CheckoutConflict { side, .. } => match side {
-                ConflictSide::Ours => "Checkout ours",
-                ConflictSide::Theirs => "Checkout theirs",
-            },
-            RepoCommandKind::AcceptConflictDeletion { .. } => "Accept deletion",
-            RepoCommandKind::CheckoutConflictBase { .. } => "Checkout base",
-            RepoCommandKind::LaunchMergetool { .. } => "Mergetool",
-            RepoCommandKind::SaveWorktreeFile { .. } => "Save file",
-            RepoCommandKind::AppendGitignorePatterns { .. } => "Update .gitignore",
-            RepoCommandKind::LargeFile { command } => command.label(),
-            RepoCommandKind::AppendGitattributesRule { .. } => "Update .gitattributes",
-            RepoCommandKind::ExportPatch { .. } | RepoCommandKind::ApplyPatch { .. } => "Patch",
-            RepoCommandKind::AddWorktree { .. }
-            | RepoCommandKind::RemoveWorktree { .. }
-            | RepoCommandKind::ForceRemoveWorktree { .. } => "Worktree",
-            RepoCommandKind::AddSubmodule { .. }
-            | RepoCommandKind::UpdateSubmodules { .. }
-            | RepoCommandKind::LoadSubmodule { .. }
-            | RepoCommandKind::ChangeSubmodulePointer { .. }
-            | RepoCommandKind::RemoveSubmodule { .. } => "Submodule",
-            RepoCommandKind::StageHunk | RepoCommandKind::UnstageHunk => "Hunk",
-            RepoCommandKind::ApplyWorktreePatch { reverse } => {
-                if *reverse {
-                    "Discard"
-                } else {
-                    "Patch"
-                }
-            }
-        };
+        let label = failure_label(command, output, error);
         if error.is_some_and(|error| matches!(error.kind(), ErrorKind::Cancelled)) {
             return (
                 output.command.clone().if_empty_else(|| label.to_string()),
