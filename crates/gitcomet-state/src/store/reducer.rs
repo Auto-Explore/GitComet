@@ -1686,7 +1686,7 @@ fn reduce_inner(
             remote,
             refspecs,
         }) => actions_emit_effects::fetch_refspecs(repos, state, repo_id, remote, refspecs),
-        Msg::GitFlow(message) => git_flow::reduce_msg(state, message),
+        Msg::GitFlow(message) => git_flow::reduce_msg(repos, state, message),
         Msg::PruneMergedBranches { repo_id } => {
             actions_emit_effects::prune_merged_branches(repos, state, repo_id)
         }

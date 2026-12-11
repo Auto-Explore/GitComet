@@ -182,7 +182,9 @@ fn fetch(message: &FetchMsg) -> MsgClass {
 
 fn git_flow(message: &GitFlowMsg) -> MsgClass {
     match message {
-        GitFlowMsg::SaveSettings { .. } => GIT,
+        GitFlowMsg::SaveSettings { .. }
+        | GitFlowMsg::LoadFacts { .. }
+        | GitFlowMsg::Start { .. } => GIT,
     }
 }
 

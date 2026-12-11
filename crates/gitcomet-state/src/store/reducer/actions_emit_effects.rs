@@ -1,4 +1,5 @@
 use super::conflict_load::{start_conflict_target_reload, start_current_conflict_target_reload};
+use super::git_flow;
 use super::util::{
     DiffReloadMode, SelectedConflictTarget, apply_selected_diff_load_plan_state,
     apply_selected_diff_load_plan_state_with_reload_mode, diff_reload_effects,
@@ -1252,9 +1253,8 @@ pub(super) fn repo_command_finished(
         repo_state.bump_diff_state_rev();
         extra_effects.extend(diff_reload_effects(inputs, repo_state, repo_id, target));
     }
-    if matches!(command, RepoCommandKind::GitFlow(_)) {
-        extra_effects.extend(super::git_flow::request_load(repo_state));
-    }
+    let flow = git_flow::after_command(repo_state, &command, command_succeeded, handled_by_prompt);
+    extra_effects.extend(flow);
     extra_effects.extend(large_file_reload_effects(
         inputs,
         repo_state,

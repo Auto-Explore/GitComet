@@ -5,6 +5,9 @@ use crate::msg::{
 use crate::store::executor::TaskExecutor;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use crate::store::worker_channel::StoreWorkerSender;
+use gitcomet_core::git_flow::facts::gather;
+use gitcomet_core::git_flow::plan::FlowOptions;
+use gitcomet_core::git_flow::run::execute;
 use gitcomet_core::git_flow::setup::save_settings;
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_core::services::{CancellationToken, GitRepository};
@@ -62,6 +65,15 @@ fn run(
                 .git_flow_inputs(cancellation)
                 .map(|inputs| GitFlowSnapshot::from_inputs(&inputs)),
         }),
+        GitFlowEffect::LoadFacts {
+            repo_id,
+            config,
+            request,
+        } => InternalMsg::GitFlow(GitFlowInternalMsg::FactsLoaded {
+            repo_id,
+            result: gather(repo, &config, &request, cancellation),
+            request,
+        }),
     }
 }
 
@@ -83,6 +95,12 @@ pub(super) fn schedule_command(
             GitFlowCommandKind::SaveSettings { config } => {
                 save_settings(repo.as_ref(), &config, &CancellationToken::new())
             }
+            GitFlowCommandKind::Start { options, plan } => execute(
+                repo.as_ref(),
+                &FlowOptions::Start(options),
+                &plan,
+                &CancellationToken::new(),
+            ),
         },
     );
 }

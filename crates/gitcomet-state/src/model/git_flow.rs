@@ -1,0 +1,24 @@
+//! The facts an open Git Flow dialog plans from, and the fetch before them.
+
+use gitcomet_base::Loadable;
+use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts};
+use gitcomet_core::git_flow::plan::FlowFetch;
+use std::sync::Arc;
+
+/// Where the dialog's fetch stands.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub enum FlowFetchState {
+    /// Off for this command, or there is no remote.
+    Skipped,
+    Running(FlowFetch),
+    Succeeded,
+    /// The facts come from the remote-tracking refs as they were.
+    Failed,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct GitFlowFacts {
+    pub request: FactsRequest,
+    pub fetch: FlowFetchState,
+    pub facts: Loadable<Arc<FlowFacts>>,
+}

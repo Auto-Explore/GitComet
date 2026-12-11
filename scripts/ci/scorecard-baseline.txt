@@ -50,7 +50,7 @@ fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailabl
 fn-lines crates/gitcomet-state/src/store/mod.rs::handle_effects 167 -
 fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 471 -
 fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1589 -
-fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 307 -
+fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 306 -
 fn-lines crates/gitcomet-state/src/store/reducer/auth.rs::retry_msg_for_repo_command 297 -
 fn-lines crates/gitcomet-state/src/store/reducer/diff_selection.rs::global_nav 165 -
 fn-lines crates/gitcomet-state/src/store/reducer/diff_session.rs::reduce_event 386 -
@@ -265,7 +265,7 @@ fn-lines crates/gitcomet-ui-kit/src/components/quick_search_bar.rs::render_bar 2
 fn-lines crates/gitcomet-ui-kit/src/scrollbar.rs::render 404 -
 fn-lines crates/gitcomet-ui-kit/src/text_input/element.rs::paint 238 -
 fn-lines crates/gitcomet-ui-kit/src/text_input/element.rs::prepaint 527 -
-fn-lines crates/gitcomet-ui-kit/src/text_input/render.rs::render 383 -
+fn-lines crates/gitcomet-ui-kit/src/text_input/render.rs::render 370 -
 fn-lines crates/gitcomet-ui-kit/src/ui_probe.rs::start_if_enabled 192 -
 fn-lines crates/gitcomet-ui-media/src/diagram_preview/surface.rs::render_viewport 187 -
 fn-lines crates/gitcomet-ui-media/src/image_preview/surface.rs::render_viewport 281 -
