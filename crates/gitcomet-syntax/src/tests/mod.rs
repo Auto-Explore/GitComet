@@ -464,6 +464,7 @@ mod injection_content;
 mod injections;
 mod isolation;
 mod language;
+mod layout;
 mod nix_jinja;
 mod normalization;
 mod occurrences;

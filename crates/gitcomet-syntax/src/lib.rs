@@ -663,6 +663,7 @@ pub enum PrepareTreesitterDocumentResult {
 mod corpus;
 mod heuristic;
 mod language;
+mod layout;
 mod live;
 mod occurrences;
 mod pairs;

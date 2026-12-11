@@ -665,7 +665,7 @@ fn single_char(mut chars: impl Iterator<Item = char>) -> Option<char> {
     first.filter(|_| chars.next().is_none())
 }
 
-fn fold_case(text: &str) -> std::borrow::Cow<'_, str> {
+pub(crate) fn fold_case(text: &str) -> std::borrow::Cow<'_, str> {
     if !text.is_ascii() {
         return text.chars().map(fold_case_char).collect::<String>().into();
     }

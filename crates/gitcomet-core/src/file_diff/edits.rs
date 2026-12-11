@@ -1,6 +1,7 @@
 //! Line edit scripts: histogram/patience and Myers with positional fallbacks.
 
 use super::*;
+use crate::myers;
 
 /// Patience/histogram diff algorithm.
 ///
@@ -369,199 +370,28 @@ pub(super) fn positional_fallback_edits<'a>(old: &[&'a str], new: &[&'a str]) ->
 }
 
 pub(crate) fn myers_edits<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Edit<'a>> {
-    // An empty side has a fully determined edit script, so take GNU diff's
-    // "handle simple cases" branch instead of searching for it. The search
-    // would find the same answer at depth D = max(n, m) while storing a
-    // D*(D+1)/2 trace, which is gigabytes for a file-sized deletion.
-    if old.is_empty() || new.is_empty() {
-        return myers_fallback_edits(old, new);
-    }
-
-    // Guard against overflow: if n + m exceeds isize::MAX, use linear fallback.
-    let Some(sum) = old.len().checked_add(new.len()) else {
-        return myers_fallback_edits(old, new);
-    };
-    if sum > isize::MAX as usize {
-        return myers_fallback_edits(old, new);
-    }
-    if sum > u32::MAX as usize {
-        return myers_fallback_edits(old, new);
-    }
-
-    let n = old.len() as isize;
-    let m = new.len() as isize;
-    let max = (n + m) as usize;
-    let offset = max as isize;
-
-    let Some(v_size) = max.checked_mul(2).and_then(|v| v.checked_add(1)) else {
-        return myers_fallback_edits(old, new);
-    };
-    let mut v = vec![0u32; v_size];
-
-    // Compact trace: store only active diagonals per depth.
-    // At depth d, active diagonals are -d, -d+2, ..., d (d+1 values).
-    // Depth d starts at flat index d*(d+1)/2.
-    // This eliminates per-depth Vec allocations and reduces trace memory from
-    // d * (2*(n+m)+1) to d*(d+1)/2 elements.
-    let mut trace = Vec::<u32>::new();
-
-    {
-        let mut x = 0isize;
-        let mut y = 0isize;
-        while x < n && y < m && old[x as usize] == new[y as usize] {
-            x += 1;
-            y += 1;
-        }
-        v[offset as usize] = x as u32;
-    }
-    // Store depth 0: only diagonal 0
-    trace.push(v[offset as usize]);
-
-    let mut last_d = 0usize;
-    if v[offset as usize] >= n as u32 && v[offset as usize] >= m as u32 {
-        last_d = 0;
-    } else {
-        'outer: for d in 1..=max {
-            let d_isize = d as isize;
-
-            // Update v in-place: at depth d, writes go to diagonals with
-            // the same parity as d, reads come from the opposite parity
-            // (depth d-1 values), so there is no aliasing.
-            for k in (-d_isize..=d_isize).step_by(2) {
-                let k_idx = (offset + k) as usize;
-
-                let x = if k == -d_isize
-                    || (k != d_isize && v[(offset + k - 1) as usize] < v[(offset + k + 1) as usize])
-                {
-                    v[(offset + k + 1) as usize]
-                } else {
-                    v[(offset + k - 1) as usize] + 1
-                };
-
-                let mut x = x as isize;
-                let mut y = x - k;
-                while x < n && y < m && old[x as usize] == new[y as usize] {
-                    x += 1;
-                    y += 1;
-                }
-                v[k_idx] = x as u32;
-
-                if x >= n && y >= m {
-                    for k2 in (-d_isize..=d_isize).step_by(2) {
-                        trace.push(v[(offset + k2) as usize]);
-                    }
-                    last_d = d;
-                    break 'outer;
-                }
-            }
-
-            for k2 in (-d_isize..=d_isize).step_by(2) {
-                trace.push(v[(offset + k2) as usize]);
-            }
-        }
-    }
-
-    if n == 0 && m == 0 {
-        return Vec::new();
-    }
-
-    if last_d == 0 && n == m && v[offset as usize] == n as u32 {
-        return old
-            .iter()
-            .map(|&s| Edit {
-                kind: EditKind::Equal,
-                old: Some(s),
-                new: Some(s),
+    match myers::shortest_edit_script(old, new, usize::MAX, None) {
+        myers::Outcome::Script(steps) => steps
+            .into_iter()
+            .map(|step| match step {
+                myers::Step::Equal { old: i, new: j } => Edit {
+                    kind: EditKind::Equal,
+                    old: Some(old[i]),
+                    new: Some(new[j]),
+                },
+                myers::Step::Delete { old: i } => Edit {
+                    kind: EditKind::Delete,
+                    old: Some(old[i]),
+                    new: None,
+                },
+                myers::Step::Insert { new: j } => Edit {
+                    kind: EditKind::Insert,
+                    old: None,
+                    new: Some(new[j]),
+                },
             })
-            .collect();
+            .collect(),
+        // Sides too long for the trace keep the linear script.
+        myers::Outcome::TooDeep | myers::Outcome::Cancelled => myers_fallback_edits(old, new),
     }
-
-    let mut x = n;
-    let mut y = m;
-    let mut rev: Vec<Edit<'a>> = Vec::with_capacity(last_d + (n + m) as usize);
-
-    for d in (1..=last_d).rev() {
-        let prev_depth = d - 1;
-        let d_isize = d as isize;
-        let k = x - y;
-
-        let prev_k = if k == -d_isize
-            || (k != d_isize
-                && compact_trace_get(&trace, prev_depth, k - 1)
-                    < compact_trace_get(&trace, prev_depth, k + 1))
-        {
-            k + 1
-        } else {
-            k - 1
-        };
-
-        let prev_x = compact_trace_get(&trace, prev_depth, prev_k) as isize;
-        let prev_y = prev_x - prev_k;
-
-        while x > prev_x && y > prev_y {
-            rev.push(Edit {
-                kind: EditKind::Equal,
-                old: Some(old[(x - 1) as usize]),
-                new: Some(new[(y - 1) as usize]),
-            });
-            x -= 1;
-            y -= 1;
-        }
-
-        if x == prev_x {
-            rev.push(Edit {
-                kind: EditKind::Insert,
-                old: None,
-                new: Some(new[(y - 1) as usize]),
-            });
-            y -= 1;
-        } else {
-            rev.push(Edit {
-                kind: EditKind::Delete,
-                old: Some(old[(x - 1) as usize]),
-                new: None,
-            });
-            x -= 1;
-        }
-    }
-
-    while x > 0 && y > 0 {
-        rev.push(Edit {
-            kind: EditKind::Equal,
-            old: Some(old[(x - 1) as usize]),
-            new: Some(new[(y - 1) as usize]),
-        });
-        x -= 1;
-        y -= 1;
-    }
-    while x > 0 {
-        rev.push(Edit {
-            kind: EditKind::Delete,
-            old: Some(old[(x - 1) as usize]),
-            new: None,
-        });
-        x -= 1;
-    }
-    while y > 0 {
-        rev.push(Edit {
-            kind: EditKind::Insert,
-            old: None,
-            new: Some(new[(y - 1) as usize]),
-        });
-        y -= 1;
-    }
-
-    rev.reverse();
-    rev
-}
-
-/// Access diagonal `k` at `depth` in the compact trace buffer.
-/// At depth d, active diagonals are -d, -d+2, ..., d (d+1 values).
-/// Base offset = d*(d+1)/2, index within depth = (k+d)/2.
-#[inline]
-pub(super) fn compact_trace_get(trace: &[u32], depth: usize, k: isize) -> u32 {
-    let d = depth as isize;
-    let base = depth * (depth + 1) / 2;
-    let idx = ((k + d) / 2) as usize;
-    trace[base + idx]
 }

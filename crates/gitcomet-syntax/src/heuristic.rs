@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_core::lexical::SingleQuoteRole;
 use keywords::is_keyword;
 
 mod keywords;
@@ -217,7 +218,7 @@ impl HeuristicCommentConfig {
 struct HeuristicOpenStateScanConfig {
     comment: HeuristicCommentConfig,
     allow_backtick_strings: bool,
-    single_quote: HeuristicSingleQuote,
+    single_quote: SingleQuoteRole,
 }
 
 impl HeuristicOpenStateScanConfig {
@@ -729,13 +730,7 @@ fn advance_streamed_heuristic_open_state_ascii(
                 {
                     // `potential_open_state_lead` over-approximates for `'`; this is
                     // where a prose apostrophe or a Nix identifier tick is refused.
-                    if byte == b'\''
-                        && !heuristic_single_quote_opens_string(
-                            scan_config.single_quote,
-                            bytes,
-                            local,
-                        )
-                    {
+                    if byte == b'\'' && !scan_config.single_quote.opens_string(bytes, local) {
                         local += 1;
                         *abs = abs.saturating_add(1);
                         record_constant!(*abs, HeuristicOpenState::Normal);
@@ -1066,32 +1061,7 @@ fn heuristic_string_end(text: &str, start: usize, quote: char) -> usize {
     i.min(len)
 }
 
-/// What a `'` means to the heuristic scanner, which has no grammar to ask.
-#[derive(Clone, Copy, PartialEq, Eq)]
-pub(super) enum HeuristicSingleQuote {
-    /// Opens a string anywhere. The C-family default, and what Rust byte and char
-    /// literals (`b'x'`, `'\n'`) need.
-    String,
-    /// Opens a string only where a value can start.
-    ///
-    /// Markup is mostly prose, and prose is full of apostrophes: an unconditional
-    /// rule painted the rest of the line from the first `It's`, and on the streamed
-    /// path the state then bled across lines. The preceding byte separates the two
-    /// uses -- a contraction follows what a value *ends* with, a word byte (`It's`)
-    /// or a closing delimiter (`{{ user.name }}'s`), while a quote follows an
-    /// operator, an opening delimiter or whitespace (`class='x'`,
-    /// `{{ x|default('n/a') }}`).
-    ValuePositionOnly,
-    /// Never a string; part of an identifier instead.
-    ///
-    /// Nix: `'` is a legal identifier character, so `lib.foldl'` and `mapAttrs'` are
-    /// one token each. Nix has no single-quoted string -- only `"..."` and the
-    /// indented `''...''` -- so nothing is lost. The `''...''` form is not
-    /// represented here and renders unhighlighted rather than mis-highlighted.
-    Identifier,
-}
-
-pub(super) fn heuristic_single_quote_role(language: DiffSyntaxLanguage) -> HeuristicSingleQuote {
+pub(super) fn heuristic_single_quote_role(language: DiffSyntaxLanguage) -> SingleQuoteRole {
     match language {
         // Haskell primes an identifier (`foldl'`, `go'`), OCaml opens a type
         // variable with one (`'a list`), and Clojure quotes a form (`'sym`). All
@@ -1108,7 +1078,7 @@ pub(super) fn heuristic_single_quote_role(language: DiffSyntaxLanguage) -> Heuri
         | DiffSyntaxLanguage::EmacsLisp
         | DiffSyntaxLanguage::Janet
         // LaTeX has no quoted strings: `'` is an apostrophe or a closing quote.
-        | DiffSyntaxLanguage::Latex => HeuristicSingleQuote::Identifier,
+        | DiffSyntaxLanguage::Latex => SingleQuoteRole::Identifier,
         // Julia's postfix `'` is the adjoint operator: `A'` transposes, `'c'` is a
         // character. The two are told apart by what precedes the quote, which is
         // what ValuePositionOnly already tests for.
@@ -1134,32 +1104,15 @@ pub(super) fn heuristic_single_quote_role(language: DiffSyntaxLanguage) -> Heuri
         | DiffSyntaxLanguage::Assembly
         | DiffSyntaxLanguage::Dotenv
         | DiffSyntaxLanguage::Ada
-        | DiffSyntaxLanguage::Vhdl => HeuristicSingleQuote::ValuePositionOnly,
+        | DiffSyntaxLanguage::Vhdl => SingleQuoteRole::ValuePositionOnly,
         DiffSyntaxLanguage::Html
         | DiffSyntaxLanguage::Razor
         | DiffSyntaxLanguage::Xml
         | DiffSyntaxLanguage::Vue
         | DiffSyntaxLanguage::Svelte
-        | DiffSyntaxLanguage::Jinja => HeuristicSingleQuote::ValuePositionOnly,
-        _ => HeuristicSingleQuote::String,
-    }
-}
-
-fn heuristic_single_quote_opens_string(
-    role: HeuristicSingleQuote,
-    bytes: &[u8],
-    index: usize,
-) -> bool {
-    match role {
-        HeuristicSingleQuote::String => true,
-        HeuristicSingleQuote::Identifier => false,
-        HeuristicSingleQuote::ValuePositionOnly => index
-            .checked_sub(1)
-            .and_then(|prev| bytes.get(prev))
-            .is_none_or(|prev| {
-                !prev.is_ascii_alphanumeric()
-                    && !matches!(prev, b'_' | b'}' | b')' | b']' | b'>' | b'"' | b'\'')
-            }),
+        | DiffSyntaxLanguage::Jinja => SingleQuoteRole::ValuePositionOnly,
+        DiffSyntaxLanguage::Rust => SingleQuoteRole::CharOrLifetime,
+        _ => SingleQuoteRole::String,
     }
 }
 
@@ -1177,7 +1130,7 @@ fn heuristic_identifiers_take_hyphens(language: DiffSyntaxLanguage) -> bool {
     )
 }
 
-fn heuristic_allows_backtick_strings(language: DiffSyntaxLanguage) -> bool {
+pub(super) fn heuristic_allows_backtick_strings(language: DiffSyntaxLanguage) -> bool {
     matches!(
         language,
         DiffSyntaxLanguage::JavaScript
@@ -1402,7 +1355,7 @@ pub fn syntax_tokens_for_line_heuristic_into(
 
     let is_ident_start = |byte: u8| byte == b'_' || byte.is_ascii_alphabetic();
     // `'` continues an identifier only where it is not a quote -- Nix's `foldl'`.
-    let ident_tick = single_quote == HeuristicSingleQuote::Identifier;
+    let ident_tick = single_quote == SingleQuoteRole::Identifier;
     let ident_hyphen = heuristic_identifiers_take_hyphens(language);
     let is_ident_continue = move |byte: u8| {
         byte == b'_'
@@ -1529,8 +1482,7 @@ pub fn syntax_tokens_for_line_heuristic_into(
             continue;
         }
 
-        if (byte == b'"'
-            || (byte == b'\'' && heuristic_single_quote_opens_string(single_quote, bytes, i)))
+        if (byte == b'"' || (byte == b'\'' && single_quote.opens_string(bytes, i)))
             || (allow_backtick_strings && byte == b'`')
         {
             let j = heuristic_string_end(text, i, byte as char);

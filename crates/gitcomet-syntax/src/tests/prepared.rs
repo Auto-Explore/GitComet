@@ -1061,6 +1061,26 @@ fn non_markup_languages_keep_unconditional_single_quote_strings() {
     );
 }
 
+/// Rust's lifetimes and labels start with a `'` that nothing closes; only a
+/// character literal opens a string.
+#[test]
+fn rust_lifetimes_do_not_open_a_string() {
+    assert_eq!(
+        heuristic_string_spans(
+            "fn f<'a>(s: &'a str) -> &'static str { 'outer: loop { break 'outer s; } }",
+            DiffSyntaxLanguage::Rust
+        ),
+        Vec::<&str>::new()
+    );
+    assert_eq!(
+        heuristic_string_spans(
+            "let (c, n, e) = ('x', '\\n', 'é');",
+            DiffSyntaxLanguage::Rust
+        ),
+        vec!["'x'", "'\\n'", "'é'"]
+    );
+}
+
 /// Pins a deliberate limitation rather than an achievement.
 ///
 /// The heuristic tokenizer is per-line and has no notion of which SFC
