@@ -2,6 +2,9 @@ use super::*;
 
 impl SettingsWindowView {
     pub(super) fn persist_preferences(&self, cx: &mut gpui::Context<Self>) {
+        if !crate::ui_runtime::current().persists_ui_settings() {
+            return;
+        }
         let settings = self.preference_settings();
 
         cx.background_spawn(async move {
@@ -414,17 +417,19 @@ impl SettingsWindowView {
     pub(super) fn persist_external_editor_preference(&self, cx: &mut gpui::Context<Self>) {
         let setting = self.external_editor_setting.clone();
         crate::external_editor::set_configured_setting_override(setting.clone());
-        let persist_queue = external_editor_preference_persist_queue().clone();
-        let sequence = persist_queue.next();
-        let setting_for_persist = setting.clone();
-        cx.background_spawn(async move {
-            let _ = persist_queue.persist(sequence, || {
-                session::persist_ui_settings(external_editor_preference_settings(
-                    setting_for_persist,
-                ))
-            });
-        })
-        .detach();
+        if crate::ui_runtime::current().persists_ui_settings() {
+            let persist_queue = external_editor_preference_persist_queue().clone();
+            let sequence = persist_queue.next();
+            let setting_for_persist = setting.clone();
+            cx.background_spawn(async move {
+                let _ = persist_queue.persist(sequence, || {
+                    session::persist_ui_settings(external_editor_preference_settings(
+                        setting_for_persist,
+                    ))
+                });
+            })
+            .detach();
+        }
         cx.defer(move |cx| {
             crate::app::refresh_external_editor_app_surfaces_for_setting(setting.as_ref(), cx);
         });
