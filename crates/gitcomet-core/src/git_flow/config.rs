@@ -259,6 +259,13 @@ impl FlowConfig {
         }
     }
 
+    /// `gitflow.<type>.<command>.<option>` read as a boolean; `None` when it
+    /// is unset or not a boolean.
+    pub fn bool_option(&self, type_id: &str, command: &str, option: &str) -> Option<bool> {
+        let value = self.options.get(&format!("{type_id}.{command}.{option}"))?;
+        parse_bool(value.as_deref())
+    }
+
     pub fn missing_bases<'a>(
         &self,
         local_branches: impl IntoIterator<Item = &'a str>,

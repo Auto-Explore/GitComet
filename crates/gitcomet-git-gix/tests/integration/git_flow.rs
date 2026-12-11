@@ -1,9 +1,13 @@
 //! Reading and saving Git Flow settings and state in repositories set up by
-//! each tool.
+//! each tool, and starting Git Flow branches.
 
 use crate::git_cli::{git_output, git_stdout, run_git};
+use gitcomet_core::error::ErrorKind;
 use gitcomet_core::git_flow::config::{FlowConfig, FlowSource};
+use gitcomet_core::git_flow::facts::gather;
 use gitcomet_core::git_flow::inputs::{ConfigEntry, GitFlowInputs, SharedFlowFile};
+use gitcomet_core::git_flow::plan::{FlowOptions, FlowPlan, StartOptions, start_plan};
+use gitcomet_core::git_flow::run::{FlowRefusal, execute};
 use gitcomet_core::git_flow::settings::FlowPreset;
 use gitcomet_core::git_flow::setup::save_settings;
 use gitcomet_core::services::{CancellationToken, GitBackend};
@@ -351,5 +355,188 @@ fn save_settings_without_a_production_branch_changes_nothing() {
         !git_output(&repo, &["rev-parse", "--verify", "-q", "develop"])
             .status
             .success()
+    );
+}
+
+/// A classic Git Flow repository whose `develop` tracks `origin/develop`,
+/// faked with a remote-tracking ref, and a `v1.0.0` tag on `main`.
+fn start_repo(dir: &Path) -> PathBuf {
+    let repo = dir.join("repo");
+    init_repo(&repo);
+    run_git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/repo.git",
+        ],
+    );
+    run_git(
+        &repo,
+        &["update-ref", "refs/remotes/origin/develop", "HEAD"],
+    );
+    run_git(&repo, &["tag", "v1.0.0"]);
+    save(&repo, &FlowPreset::Classic.config("main")).unwrap();
+    run_git(&repo, &["checkout", "-q", "develop"]);
+    fs::write(repo.join("d.txt"), "d\n").unwrap();
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "-qm", "develop work"]);
+    run_git(
+        &repo,
+        &["update-ref", "refs/remotes/origin/develop", "HEAD"],
+    );
+    repo
+}
+
+fn start_options(type_id: &str, name: &str, start_point: Option<&str>) -> StartOptions {
+    let config = FlowPreset::Classic.config("main");
+    let topic = config.topics.iter().find(|t| t.id == type_id).unwrap();
+    let mut options = StartOptions::new(topic, name);
+    if let Some(start_point) = start_point {
+        options.start_point = start_point.to_owned();
+    }
+    options
+}
+
+/// The plan the dialog would preview, read from the repository as it is now.
+fn preview(repo: &Path, options: &StartOptions) -> FlowPlan {
+    let opened = GixBackend.open(repo).unwrap();
+    let cancellation = CancellationToken::new();
+    let config = read_back(repo);
+    let facts = gather(
+        opened.as_ref(),
+        &config,
+        &options.facts_request(),
+        &cancellation,
+    )
+    .unwrap();
+    start_plan(&config, &facts, options).unwrap()
+}
+
+fn run_start(
+    repo: &Path,
+    options: StartOptions,
+    confirmed: &FlowPlan,
+) -> gitcomet_core::services::Result<()> {
+    let opened = GixBackend.open(repo).unwrap();
+    execute(
+        opened.as_ref(),
+        &FlowOptions::Start(options),
+        confirmed,
+        &CancellationToken::new(),
+    )
+    .map(|_| ())
+}
+
+fn start(repo: &Path, options: StartOptions) {
+    let plan = preview(repo, &options);
+    run_start(repo, options, &plan).unwrap();
+}
+
+fn head_branch(repo: &Path) -> String {
+    git_stdout(repo, &["symbolic-ref", "--short", "HEAD"])
+        .trim()
+        .to_owned()
+}
+
+fn rev(repo: &Path, revision: &str) -> String {
+    git_stdout(repo, &["rev-parse", revision]).trim().to_owned()
+}
+
+#[test]
+fn start_from_a_branch_creates_checks_out_and_records_the_base() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = start_repo(dir.path());
+
+    start(&repo, start_options("feature", "ui/login form", None));
+
+    assert_eq!(head_branch(&repo), "feature/ui/login-form");
+    assert_eq!(rev(&repo, "feature/ui/login-form"), rev(&repo, "develop"));
+    assert_eq!(
+        config_value(&repo, "gitflow.branch.feature/ui/login-form.base").as_deref(),
+        Some("develop")
+    );
+}
+
+#[test]
+fn start_from_a_tag_or_commit_records_the_type_start_point() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = start_repo(dir.path());
+    let first = rev(&repo, "main");
+
+    start(&repo, start_options("hotfix", "1.0.1", Some("v1.0.0")));
+    assert_eq!(head_branch(&repo), "hotfix/1.0.1");
+    assert_eq!(rev(&repo, "hotfix/1.0.1"), first);
+    assert_eq!(
+        config_value(&repo, "gitflow.branch.hotfix/1.0.1.base").as_deref(),
+        Some("main")
+    );
+
+    start(&repo, start_options("feature", "old", Some(&first[..12])));
+    assert_eq!(rev(&repo, "feature/old"), first);
+    assert_eq!(
+        config_value(&repo, "gitflow.branch.feature/old.base").as_deref(),
+        Some("develop")
+    );
+}
+
+#[test]
+fn start_fast_forwards_a_stale_start_branch_to_the_previewed_commit() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = start_repo(dir.path());
+    let newer = git_stdout(
+        &repo,
+        &[
+            "commit-tree",
+            "develop^{tree}",
+            "-p",
+            "develop",
+            "-m",
+            "remote work",
+        ],
+    )
+    .trim()
+    .to_owned();
+    run_git(
+        &repo,
+        &["update-ref", "refs/remotes/origin/develop", &newer],
+    );
+
+    start(&repo, start_options("feature", "fresh", None));
+
+    assert_eq!(rev(&repo, "develop"), newer);
+    assert_eq!(rev(&repo, "feature/fresh"), newer);
+    assert_eq!(head_branch(&repo), "feature/fresh");
+    assert_eq!(git_stdout(&repo, &["status", "--porcelain"]), "");
+}
+
+#[test]
+fn start_stops_with_nothing_changed_when_the_start_branch_moved_after_the_preview() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = start_repo(dir.path());
+    let options = start_options("feature", "late", None);
+    let plan = preview(&repo, &options);
+    fs::write(repo.join("e.txt"), "e\n").unwrap();
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "-qm", "after the preview"]);
+    let develop = rev(&repo, "develop");
+
+    let error = run_start(&repo, options, &plan).unwrap_err();
+
+    assert!(
+        matches!(error.kind(), ErrorKind::GitFlow(FlowRefusal::PlanChanged)),
+        "{error}"
+    );
+    assert_eq!(head_branch(&repo), "develop");
+    assert_eq!(rev(&repo, "develop"), develop);
+    assert!(
+        !git_output(&repo, &["rev-parse", "--verify", "-q", "feature/late"])
+            .status
+            .success()
+    );
+    assert_eq!(
+        config_value(&repo, "gitflow.branch.feature/late.base"),
+        None
     );
 }

@@ -221,7 +221,7 @@ impl FlowKey {
         })
     }
 
-    fn branch(branch: &str, property: &str) -> Self {
+    pub(crate) fn branch(branch: &str, property: &str) -> Self {
         Self {
             subsection: Some(format!("branch.{branch}")),
             name: property.to_owned(),

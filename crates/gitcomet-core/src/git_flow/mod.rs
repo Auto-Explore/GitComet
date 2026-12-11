@@ -1,6 +1,11 @@
 pub mod classify;
 pub mod config;
+pub mod facts;
 pub mod inputs;
+pub mod next_action;
+pub mod plan;
+pub mod run;
 pub mod settings;
 pub mod setup;
 pub mod snapshot;
+pub mod version;

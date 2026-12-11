@@ -340,6 +340,8 @@ pub enum ErrorKind {
     #[error("{0}")]
     Git(GitFailure),
     #[error("{0}")]
+    GitFlow(crate::git_flow::run::FlowRefusal),
+    #[error("{0}")]
     Backend(String),
 }
 
