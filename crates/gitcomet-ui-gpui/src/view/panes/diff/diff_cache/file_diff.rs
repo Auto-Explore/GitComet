@@ -357,6 +357,11 @@ impl IndexedFileDiffSource {
         self.line_flags.len()
     }
 
+    /// A newline ends the source exactly when the index starts an empty line at its end.
+    fn ends_with_newline(&self) -> bool {
+        self.source_len > 0 && self.line_starts.last() == Some(&self.source_len)
+    }
+
     fn line_byte_range(&self, line_ix: usize) -> Option<std::ops::Range<usize>> {
         if line_ix >= self.line_count() {
             return None;
@@ -1780,6 +1785,7 @@ fn not_text_error(file: &gitcomet_core::domain::FileDiffText) -> FileDiffCacheEr
 
 fn file_diff_plan_from_runs(
     runs: Vec<gitcomet_core::file_diff::FileDiffPlanRun>,
+    eof_newline: Option<gitcomet_core::file_diff::FileDiffEofNewline>,
 ) -> gitcomet_core::file_diff::FileDiffPlan {
     let row_count = runs.iter().map(|run| run.row_len()).sum();
     let inline_row_count = runs.iter().map(|run| run.inline_row_len()).sum();
@@ -1787,7 +1793,7 @@ fn file_diff_plan_from_runs(
         runs,
         row_count,
         inline_row_count,
-        eof_newline: None,
+        eof_newline,
     }
 }
 
@@ -1898,9 +1904,11 @@ fn parse_unified_hunk_header(text: &str) -> Option<(usize, usize, usize, usize)>
 
 fn build_file_diff_plan_from_patch(
     diff: &gitcomet_core::domain::Diff,
-    old_line_count: usize,
-    new_line_count: usize,
+    old_source: &IndexedFileDiffSource,
+    new_source: &IndexedFileDiffSource,
 ) -> gitcomet_core::file_diff::FileDiffPlan {
+    let old_line_count = old_source.line_count();
+    let new_line_count = new_source.line_count();
     let mut runs = Vec::new();
     let mut old_cursor = 0usize;
     let mut new_cursor = 0usize;
@@ -2011,7 +2019,12 @@ fn build_file_diff_plan_from_patch(
         new_line_count.saturating_sub(new_cursor),
     );
 
-    file_diff_plan_from_runs(runs)
+    // The patch's `\ No newline` markers are skipped above; the sources hold the same fact.
+    let eof_newline = gitcomet_core::file_diff::FileDiffEofNewline::between(
+        old_source.ends_with_newline(),
+        new_source.ends_with_newline(),
+    );
+    file_diff_plan_from_runs(runs, eof_newline)
 }
 
 #[derive(Clone, Debug)]
@@ -2107,7 +2120,7 @@ pub(in crate::view) fn build_file_diff_cache_with_engine(
     let plan = Arc::new(if let Some(plan) = structural.plan {
         plan
     } else if let Some(patch_diff) = patch_diff {
-        build_file_diff_plan_from_patch(patch_diff, old_line_count, new_line_count)
+        build_file_diff_plan_from_patch(patch_diff, &old_source, &new_source)
     } else {
         build_file_diff_plan_from_indexed_sources(&old_source, &new_source)?
     });

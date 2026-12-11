@@ -358,6 +358,97 @@ fn file_diff_visual_kinds_ignoring_case_keep_a_final_newline_change() {
     );
 }
 
+fn patch_aligned_visual_kinds_for_test(
+    old: &str,
+    new: &str,
+    changed_lines: &str,
+    comparison: DiffComparison,
+) -> (
+    Vec<gitcomet_core::file_diff::FileDiffRowKind>,
+    Vec<gitcomet_core::domain::DiffLineKind>,
+) {
+    let patch = gitcomet_core::domain::Diff::from_unified(
+        gitcomet_core::domain::DiffTarget::working_tree(
+            PathBuf::from("query.sql"),
+            gitcomet_core::domain::DiffArea::Unstaged,
+        ),
+        &format!(
+            "diff --git a/query.sql b/query.sql\n--- a/query.sql\n+++ b/query.sql\n@@ -1,2 +1,2 @@\n keep\n{changed_lines}"
+        ),
+    );
+    let file = gitcomet_core::domain::FileDiffText::new(
+        PathBuf::from("query.sql"),
+        Some(old.to_string()),
+        Some(new.to_string()),
+    );
+    let rebuild = build_file_diff_cache_rebuild_with_patch(
+        &file,
+        Path::new("/tmp/repo"),
+        Some(&patch),
+        comparison,
+    )
+    .expect("rebuild");
+    let split = &rebuild.row_provider;
+    let inline = &rebuild.inline_row_provider;
+    (
+        (0..split.len_hint())
+            .map(|ix| split.visual_kind(ix).expect("split visual kind"))
+            .collect(),
+        (0..inline.len_hint())
+            .map(|ix| inline.visual_kind(ix).expect("inline visual kind"))
+            .collect(),
+    )
+}
+
+/// The app aligns rows with Git's patch, whose plan drops the `\ No newline`
+/// markers; the final newline change must still survive ignoring case.
+#[test]
+fn patch_aligned_file_diff_ignoring_case_keeps_a_final_newline_change() {
+    use gitcomet_core::domain::DiffLineKind as DK;
+    use gitcomet_core::file_diff::FileDiffRowKind as RK;
+
+    const NO_NEWLINE: &str = "\\ No newline at end of file\n";
+    for (old, new, changed_lines) in [
+        (
+            "keep\nOLD\n",
+            "keep\nold",
+            format!("-OLD\n+old\n{NO_NEWLINE}"),
+        ),
+        (
+            "keep\nOLD",
+            "keep\nold\n",
+            format!("-OLD\n{NO_NEWLINE}+old\n"),
+        ),
+        (
+            "keep\nsame\n",
+            "keep\nsame",
+            format!("-same\n+same\n{NO_NEWLINE}"),
+        ),
+    ] {
+        assert_eq!(
+            patch_aligned_visual_kinds_for_test(old, new, &changed_lines, IGNORE_CASE),
+            (
+                vec![RK::Context, RK::Modify],
+                vec![DK::Context, DK::Remove, DK::Add]
+            ),
+            "{old:?} -> {new:?}"
+        );
+    }
+    // Both sides lack the final newline: only case differs.
+    assert_eq!(
+        patch_aligned_visual_kinds_for_test(
+            "keep\nOLD",
+            "keep\nold",
+            &format!("-OLD\n{NO_NEWLINE}+old\n{NO_NEWLINE}"),
+            IGNORE_CASE,
+        ),
+        (
+            vec![RK::Context, RK::Context],
+            vec![DK::Context, DK::Context, DK::Context]
+        )
+    );
+}
+
 #[test]
 fn patch_aligned_file_ignore_case_keeps_the_line_losing_its_newline() {
     use gitcomet_core::domain::{Diff, DiffArea, DiffTarget, FileDiffText};

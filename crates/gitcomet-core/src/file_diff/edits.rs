@@ -250,13 +250,7 @@ pub(crate) fn split_lines(text: &str) -> Vec<&str> {
 }
 
 pub(super) fn eof_newline_delta(old_text: &str, new_text: &str) -> Option<FileDiffEofNewline> {
-    let old_has_newline = old_text.ends_with('\n');
-    let new_has_newline = new_text.ends_with('\n');
-    match (old_has_newline, new_has_newline) {
-        (false, true) => Some(FileDiffEofNewline::MissingInOld),
-        (true, false) => Some(FileDiffEofNewline::MissingInNew),
-        _ => None,
-    }
+    FileDiffEofNewline::between(old_text.ends_with('\n'), new_text.ends_with('\n'))
 }
 
 pub(super) fn myers_fallback_edits<'a>(old: &[&'a str], new: &[&'a str]) -> Vec<Edit<'a>> {
