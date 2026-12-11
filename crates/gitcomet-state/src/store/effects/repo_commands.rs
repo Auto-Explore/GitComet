@@ -104,6 +104,13 @@ fn large_file_command_context(command: &gitcomet_core::large_files::LargeFileCom
     }
 }
 
+fn conflict_side_name(side: ConflictSide) -> &'static str {
+    match side {
+        ConflictSide::Ours => "ours",
+        ConflictSide::Theirs => "theirs",
+    }
+}
+
 fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
     let context = match command {
         RepoCommandKind::FetchAll => "All remotes".to_string(),
@@ -223,11 +230,7 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
         | RepoCommandKind::RemoveRemote { name }
         | RepoCommandKind::SetRemoteUrl { name, .. } => name.clone(),
         RepoCommandKind::CheckoutConflict { path, side } => {
-            let side = match side {
-                ConflictSide::Ours => "ours",
-                ConflictSide::Theirs => "theirs",
-            };
-            format!("{} · {side}", path.display())
+            format!("{} · {}", path.display(), conflict_side_name(*side))
         }
         RepoCommandKind::AcceptConflictDeletion { path }
         | RepoCommandKind::CheckoutConflictBase { path }
@@ -238,6 +241,7 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
             if *stage { " · stage after saving" } else { "" }
         ),
         RepoCommandKind::LargeFile { command } => large_file_command_context(command),
+        RepoCommandKind::GitFlow(command) => command.context(),
         RepoCommandKind::AppendGitattributesRule { rule } => rule.clone(),
         RepoCommandKind::AppendGitignorePatterns { patterns } => match patterns.as_slice() {
             [] => GITIGNORE_FILE_NAME.to_string(),
@@ -410,7 +414,7 @@ fn schedule_repo_command_task<F>(
     );
 }
 
-fn schedule_repo_command<F>(
+pub(super) fn schedule_repo_command<F>(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
     msg_tx: StoreWorkerSender,
@@ -2920,6 +2924,9 @@ pub(super) fn schedule(
         } => schedule_create_tag(
             executor, repos, msg_tx, repo_id, name, target, message, annotated,
         ),
+        RepoCommandEffect::GitFlow { repo_id, command } => {
+            super::git_flow::schedule_command(executor, repos, msg_tx, repo_id, command)
+        }
         RepoCommandEffect::DeleteTag { repo_id, name } => {
             schedule_delete_tag(executor, repos, msg_tx, repo_id, name);
         }

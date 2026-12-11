@@ -798,6 +798,7 @@ pub(super) fn safe_push_after_commit_finished(
 /// commands that change none of those skip it.
 fn command_may_change_large_file_support(command: &RepoCommandKind) -> bool {
     match command {
+        RepoCommandKind::GitFlow(command) => command.changes_head(),
         RepoCommandKind::LargeFile { command } => {
             use gitcomet_core::large_files::LargeFileCommand as C;
             match command {
@@ -902,6 +903,7 @@ fn tracks_local_actions_in_flight(command: &RepoCommandKind) -> bool {
             | RepoCommandKind::MergeAbort
             | RepoCommandKind::CreateTag { .. }
             | RepoCommandKind::DeleteTag { .. }
+            | RepoCommandKind::GitFlow(_)
             | RepoCommandKind::AddRemote { .. }
             | RepoCommandKind::RemoveRemote { .. }
             | RepoCommandKind::SetRemoteUrl { .. }
@@ -1249,6 +1251,9 @@ pub(super) fn repo_command_finished(
         repo_state.diff_state.inline_submodule_diff = None;
         repo_state.bump_diff_state_rev();
         extra_effects.extend(diff_reload_effects(inputs, repo_state, repo_id, target));
+    }
+    if matches!(command, RepoCommandKind::GitFlow(_)) {
+        extra_effects.extend(super::git_flow::request_load(repo_state));
     }
     extra_effects.extend(large_file_reload_effects(
         inputs,

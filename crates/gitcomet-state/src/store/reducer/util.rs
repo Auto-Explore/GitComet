@@ -1435,6 +1435,7 @@ fn failure_label(
         RepoCommandKind::SaveWorktreeFile { .. } => "Save file",
         RepoCommandKind::AppendGitignorePatterns { .. } => "Update .gitignore",
         RepoCommandKind::LargeFile { command } => command.label(),
+        RepoCommandKind::GitFlow(command) => command.label(),
         RepoCommandKind::AppendGitattributesRule { .. } => "Update .gitattributes",
         RepoCommandKind::ExportPatch { .. } | RepoCommandKind::ApplyPatch { .. } => "Patch",
         RepoCommandKind::AddWorktree { .. }
@@ -1814,6 +1815,7 @@ fn summarize_command(
             }
         }
         RepoCommandKind::MergeAbort => "Merge: Aborted".to_string(),
+        RepoCommandKind::GitFlow(command) => command.success_summary(),
         RepoCommandKind::CreateTag { name, target, .. } => {
             format!("Tag {name} → {target}: Created")
         }

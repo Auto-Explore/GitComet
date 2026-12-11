@@ -1,5 +1,8 @@
 use crate::model::{AppState, LoadKind, Loadable, RepoId, RepoState};
-use crate::msg::{Effect, GitFlowEffect, GitFlowInternalMsg, RepoExternalChange};
+use crate::msg::{
+    Effect, GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, GitFlowMsg, RepoCommandEffect,
+    RepoExternalChange,
+};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::git_flow::inputs::SHARED_FILE_NAME;
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
@@ -26,6 +29,23 @@ pub(super) fn reload_after_external_change(
     (change.verification_context || change.git_state || shared_file_changed)
         .then(|| request_load(repo_state))
         .flatten()
+}
+
+pub(super) fn reduce_msg(state: &mut AppState, message: GitFlowMsg) -> Vec<Effect> {
+    let (repo_id, command) = match message {
+        GitFlowMsg::SaveSettings { repo_id, config } => {
+            (repo_id, GitFlowCommandKind::SaveSettings { config })
+        }
+    };
+    if command.changes_head() {
+        super::begin_head_changing_local_action(state, repo_id);
+    } else {
+        super::begin_local_action(state, repo_id);
+    }
+    vec![Effect::RepoCommand(RepoCommandEffect::GitFlow {
+        repo_id,
+        command,
+    })]
 }
 
 pub(super) fn reduce(state: &mut AppState, message: GitFlowInternalMsg) -> Vec<Effect> {

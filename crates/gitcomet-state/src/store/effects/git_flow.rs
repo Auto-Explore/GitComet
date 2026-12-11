@@ -1,13 +1,17 @@
-use crate::model::AppState;
-use crate::msg::{GitFlowEffect, GitFlowInternalMsg, InternalMsg, Msg};
+use crate::model::{AppState, RepoId};
+use crate::msg::{
+    GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, InternalMsg, Msg, RepoCommandKind,
+};
 use crate::store::executor::TaskExecutor;
 use crate::store::repository_runtime::RepositoryRuntimes;
 use crate::store::worker_channel::StoreWorkerSender;
+use gitcomet_core::git_flow::setup::save_settings;
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_core::services::{CancellationToken, GitRepository};
 use std::sync::{Arc, RwLock};
 
 use super::load_tokens::repo_load_context;
+use super::repo_commands::schedule_repo_command;
 use super::util::{missing_repo_error, send_or_log, spawn_detached_with_repo_or_else};
 
 pub(super) fn schedule(
@@ -59,4 +63,26 @@ fn run(
                 .map(|inputs| GitFlowSnapshot::from_inputs(&inputs)),
         }),
     }
+}
+
+pub(super) fn schedule_command(
+    executor: &TaskExecutor,
+    repos: &RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    repo_id: RepoId,
+    command: GitFlowCommandKind,
+) {
+    let kind = RepoCommandKind::GitFlow(command.clone());
+    schedule_repo_command(
+        executor,
+        repos,
+        msg_tx,
+        repo_id,
+        kind,
+        move |repo| match command {
+            GitFlowCommandKind::SaveSettings { config } => {
+                save_settings(repo.as_ref(), &config, &CancellationToken::new())
+            }
+        },
+    );
 }

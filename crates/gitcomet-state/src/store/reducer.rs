@@ -1532,8 +1532,7 @@ fn reduce_inner(
             path,
             approved_sources,
         } => submodule_trust::load_submodule_approved(state, repo_id, path, approved_sources),
-        Msg::ConfirmSubmoduleTrustPrompt => submodule_trust::confirm_prompt(state),
-        Msg::CancelSubmoduleTrustPrompt => submodule_trust::cancel_prompt(state),
+        Msg::AnswerSubmoduleTrustPrompt { confirmed } => submodule_trust::answer(state, confirmed),
         Msg::ChangeSubmodulePointer {
             repo_id,
             path,
@@ -1687,6 +1686,7 @@ fn reduce_inner(
             remote,
             refspecs,
         }) => actions_emit_effects::fetch_refspecs(repos, state, repo_id, remote, refspecs),
+        Msg::GitFlow(message) => git_flow::reduce_msg(state, message),
         Msg::PruneMergedBranches { repo_id } => {
             actions_emit_effects::prune_merged_branches(repos, state, repo_id)
         }

@@ -277,7 +277,7 @@ fn local_submodule_add_trust_prompt_confirms_into_add_effect() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::ConfirmSubmoduleTrustPrompt,
+        Msg::AnswerSubmoduleTrustPrompt { confirmed: true },
     );
     assert!(state.submodule_trust_prompt.is_none());
     assert!(matches!(
@@ -554,7 +554,7 @@ fn local_submodule_update_trust_prompt_cancels_cleanly() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::CancelSubmoduleTrustPrompt,
+        Msg::AnswerSubmoduleTrustPrompt { confirmed: false },
     );
     assert!(effects.is_empty());
     assert!(state.submodule_trust_prompt.is_none());

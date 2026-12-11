@@ -314,6 +314,10 @@ pub enum RepoCommandEffect {
     MergeAbort {
         repo_id: RepoId,
     },
+    GitFlow {
+        repo_id: RepoId,
+        command: super::GitFlowCommandKind,
+    },
     CreateTag {
         repo_id: RepoId,
         name: String,
@@ -433,6 +437,7 @@ macro_rules! match_git_auth {
             | RepoCommandEffect::InteractiveRebase { .. }
             | RepoCommandEffect::InteractiveCherryPick { .. }
             | RepoCommandEffect::MergeAbort { .. }
+            | RepoCommandEffect::GitFlow { .. }
             | RepoCommandEffect::CreateTag { .. }
             | RepoCommandEffect::DeleteTag { .. }
             | RepoCommandEffect::AddRemote { .. }
@@ -894,6 +899,9 @@ impl RepoCommandEffect {
             ),
             RepoCommandEffect::MergeAbort { repo_id } => {
                 Some(RepoCommandKind::MergeAbort.finished(repo_id, Err(error)))
+            }
+            RepoCommandEffect::GitFlow { repo_id, command } => {
+                Some(RepoCommandKind::GitFlow(command).finished(repo_id, Err(error)))
             }
             RepoCommandEffect::CreateTag {
                 repo_id,

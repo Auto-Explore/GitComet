@@ -974,8 +974,10 @@ pub enum Msg {
         path: PathBuf,
         approved_sources: Vec<SubmoduleTrustTarget>,
     },
-    ConfirmSubmoduleTrustPrompt,
-    CancelSubmoduleTrustPrompt,
+    /// The user answered the submodule trust prompt.
+    AnswerSubmoduleTrustPrompt {
+        confirmed: bool,
+    },
     ChangeSubmodulePointer {
         repo_id: RepoId,
         path: PathBuf,
@@ -1058,6 +1060,7 @@ pub enum Msg {
         context: SafePushAfterCommitContext,
     },
     Fetch(super::FetchMsg),
+    GitFlow(super::GitFlowMsg),
     PruneMergedBranches {
         repo_id: RepoId,
     },

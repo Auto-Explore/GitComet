@@ -1,7 +1,7 @@
 //! One classification per message: how the store queues it, what it prepares
 //! before reducing it, and how the reducer admits it.
 
-use super::{FetchMsg, InternalMsg, Msg};
+use super::{FetchMsg, GitFlowMsg, InternalMsg, Msg};
 use crate::indexed_history::IndexedHistoryMsg;
 use crate::model::RepoId;
 use crate::model::ViewNavDir::{self, Back, Forward};
@@ -180,6 +180,12 @@ fn fetch(message: &FetchMsg) -> MsgClass {
     }
 }
 
+fn git_flow(message: &GitFlowMsg) -> MsgClass {
+    match message {
+        GitFlowMsg::SaveSettings { .. } => GIT,
+    }
+}
+
 /// One row per variant, in declaration order, and no wildcard arm: a
 /// variant without a row does not compile.
 fn msg_class(message: &Msg) -> MsgClass {
@@ -345,8 +351,7 @@ fn msg_class(message: &Msg) -> MsgClass {
         Msg::UpdateSubmodulesTrusted { .. } => PLAIN,
         Msg::LoadSubmodule { .. } => GIT,
         Msg::LoadSubmoduleTrusted { .. } => PLAIN,
-        Msg::ConfirmSubmoduleTrustPrompt => PLAIN,
-        Msg::CancelSubmoduleTrustPrompt => PLAIN,
+        Msg::AnswerSubmoduleTrustPrompt { .. } => PLAIN,
         Msg::ChangeSubmodulePointer { .. } => GIT,
         Msg::RemoveSubmodule { .. } => GIT,
         Msg::StagePath { .. } => GIT,
@@ -365,6 +370,7 @@ fn msg_class(message: &Msg) -> MsgClass {
         Msg::Commit { .. } => GIT,
         Msg::SafePushAfterCommit { .. } => GIT,
         Msg::Fetch(message) => fetch(message),
+        Msg::GitFlow(message) => git_flow(message),
         Msg::PruneMergedBranches { .. } => GIT,
         Msg::PruneLocalTags { .. } => GIT,
         Msg::StartRepoMaintenance { .. } => GIT,

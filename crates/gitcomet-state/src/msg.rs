@@ -23,7 +23,7 @@ pub use conflict_plan_origin::ConflictPlanOrigin;
 pub use conflict_region_origin::ConflictRegionOrigin;
 pub use control::ControlEffect;
 pub use effect::Effect;
-pub use git_flow::{GitFlowEffect, GitFlowInternalMsg};
+pub use git_flow::{GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, GitFlowMsg};
 pub use persistence::PersistenceEffect;
 pub use references::ReferenceEffect;
 pub use repo_command::RepoCommandEffect;

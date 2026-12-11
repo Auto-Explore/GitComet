@@ -1,14 +1,22 @@
 use crate::model::{AppState, Loadable, RepoId, RepoState};
 use crate::msg::{
-    ChangedPaths, Effect, GitFlowEffect, GitFlowInternalMsg, InternalMsg, Msg, RepoExternalChange,
+    ChangedPaths, Effect, GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, GitFlowMsg,
+    InternalMsg, Msg, RepoCommandEffect, RepoCommandKind, RepoExternalChange,
 };
+use crate::store::executor::TaskExecutor;
 use crate::store::reduce;
 use crate::store::repository_runtime::RepositoryRuntimes;
-use gitcomet_core::domain::RepoSpec;
+use crate::store::tests::effects::schedule_effect_with_state_for_test;
+use gitcomet_core::domain::{RepoSpec, RepositoryRequirement};
 use gitcomet_core::error::{Error, ErrorKind};
+use gitcomet_core::git_flow::config::FlowConfig;
 use gitcomet_core::git_flow::inputs::{ConfigEntry, GitFlowInputs};
+use gitcomet_core::git_flow::settings::FlowPreset;
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
-use std::path::PathBuf;
+use gitcomet_core::services::{CommandOutput, GitBackend};
+use gitcomet_core::test_support::git_fixture::git_command;
+use std::path::{Path, PathBuf};
+use std::sync::Arc;
 use std::sync::atomic::AtomicU64;
 
 const REPO: RepoId = RepoId(1);
@@ -193,4 +201,158 @@ fn a_first_load_failure_is_recorded_without_a_banner() {
         matches!(&repo.git_flow, Loadable::Error(message) if message.contains("config locked"))
     );
     assert_eq!(repo.feedback.last_error, None);
+}
+
+fn save_settings(config: FlowConfig) -> Msg {
+    Msg::GitFlow(GitFlowMsg::SaveSettings {
+        repo_id: REPO,
+        config,
+    })
+}
+
+fn save_settings_kind(config: FlowConfig) -> RepoCommandKind {
+    RepoCommandKind::GitFlow(GitFlowCommandKind::SaveSettings { config })
+}
+
+#[test]
+fn save_settings_runs_one_command_without_clearing_head_caches() {
+    let mut state = open_state();
+    state.repos[0]
+        .head_gitlink_paths
+        .insert(PathBuf::from("vendor/lib"));
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(2);
+    let config = FlowPreset::Classic.config("main");
+
+    let message = save_settings(config.clone());
+    assert!(message.class().requires_git);
+    assert_eq!(
+        message.repository_requirement(),
+        Some((REPO, RepositoryRequirement::WorkingTree))
+    );
+    let effects = reduce(&mut repos, &ids, &mut state, message);
+
+    assert!(
+        matches!(
+            effects.as_slice(),
+            [Effect::RepoCommand(RepoCommandEffect::GitFlow {
+                repo_id: REPO,
+                command: GitFlowCommandKind::SaveSettings { config: sent },
+            })] if *sent == config
+        ),
+        "{effects:?}"
+    );
+    let repo = &state.repos[0];
+    assert_eq!(repo.local_actions_in_flight, 1);
+    assert_eq!(repo.head_gitlink_paths.len(), 1);
+}
+
+#[test]
+fn a_finished_git_flow_command_releases_its_count_and_reloads_the_snapshot() {
+    for result in [
+        Ok(CommandOutput::empty_success("git flow init")),
+        Err(Error::new(ErrorKind::Backend("config locked".into()))),
+    ] {
+        let succeeded = result.is_ok();
+        let mut state = open_state();
+        let mut repos = RepositoryRuntimes::default();
+        let ids = AtomicU64::new(2);
+        let config = FlowPreset::GitHubFlow.config("main");
+        reduce(&mut repos, &ids, &mut state, save_settings(config.clone()));
+
+        let effects = reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            Msg::Internal(save_settings_kind(config).finished(REPO, result)),
+        );
+
+        let repo = &state.repos[0];
+        assert_eq!(repo.local_actions_in_flight, 0);
+        assert_eq!(loads(&effects), 1, "succeeded: {succeeded}");
+        let entry = repo.feedback.command_log.last().expect("logged");
+        if succeeded {
+            assert_eq!(entry.summary, "Git Flow settings: Saved");
+        } else {
+            assert!(
+                entry.summary.contains("Git Flow settings"),
+                "{}",
+                entry.summary
+            );
+        }
+    }
+}
+
+fn git(repo: &Path, args: &[&str]) -> String {
+    let output = git_command().current_dir(repo).args(args).output().unwrap();
+    assert!(output.status.success(), "git {args:?}: {output:?}");
+    String::from_utf8(output.stdout)
+        .unwrap()
+        .trim_end()
+        .to_owned()
+}
+
+#[test]
+fn the_save_settings_command_writes_the_settings_through_the_backend() {
+    let dir = tempfile::tempdir().unwrap();
+    let workdir = dir.path();
+    git(workdir, &["init", "-q", "-b", "main"]);
+    git(
+        workdir,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init",
+        ],
+    );
+    let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+    let handle = backend.open(workdir).unwrap();
+    let mut state = open_state();
+    state.repos[0].set_spec(handle.spec().clone());
+    let mut repos = RepositoryRuntimes::default();
+    repos.attach_repository_for_test(REPO, handle);
+    let executor = TaskExecutor::new(1);
+    let (sender, receiver) = std::sync::mpsc::channel();
+
+    schedule_effect_with_state_for_test(
+        &executor,
+        &executor,
+        &backend,
+        &mut repos,
+        state,
+        sender,
+        Effect::RepoCommand(RepoCommandEffect::GitFlow {
+            repo_id: REPO,
+            command: GitFlowCommandKind::SaveSettings {
+                config: FlowPreset::Classic.config("main"),
+            },
+        }),
+    );
+    executor.join();
+
+    let result = receiver
+        .try_iter()
+        .find_map(|message| match message {
+            Msg::Internal(InternalMsg::GitOperationFinished { message, .. }) => match *message {
+                InternalMsg::RepoCommandFinished { result, .. } => Some(result),
+                _ => None,
+            },
+            _ => None,
+        })
+        .expect("the command finished");
+    result.unwrap();
+    assert_eq!(
+        git(workdir, &["config", "gitflow.branch.develop.parent"]),
+        "main"
+    );
+    assert_eq!(
+        git(workdir, &["rev-parse", "develop"]),
+        git(workdir, &["rev-parse", "main"])
+    );
 }

@@ -300,10 +300,10 @@ impl Msg {
             | Self::DismissForceRemoveWorktreePrompt { .. }
             | Self::CloneRepo { .. }
             | Self::AbortCloneRepo { .. }
-            | Self::ConfirmSubmoduleTrustPrompt
-            | Self::CancelSubmoduleTrustPrompt
+            | Self::AnswerSubmoduleTrustPrompt { .. }
             | Self::Fetch(..)
             | Self::Internal(..) => None,
+            Self::GitFlow(message) => Some(message.repository_requirement()),
         }
     }
 }

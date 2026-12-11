@@ -126,7 +126,16 @@ pub(super) fn load_submodule_approved(
     actions_emit_effects::load_submodule(repo_id, path, approved_sources, state.remote_url_policy)
 }
 
-pub(super) fn confirm_prompt(state: &mut AppState) -> Vec<Effect> {
+pub(super) fn answer(state: &mut AppState, confirmed: bool) -> Vec<Effect> {
+    if confirmed {
+        confirm_prompt(state)
+    } else {
+        state.submodule_trust_prompt = None;
+        Vec::new()
+    }
+}
+
+fn confirm_prompt(state: &mut AppState) -> Vec<Effect> {
     let Some(prompt) = state.submodule_trust_prompt.take() else {
         return Vec::new();
     };
@@ -169,11 +178,6 @@ pub(super) fn confirm_prompt(state: &mut AppState) -> Vec<Effect> {
             )
         }
     }
-}
-
-pub(super) fn cancel_prompt(state: &mut AppState) -> Vec<Effect> {
-    state.submodule_trust_prompt = None;
-    Vec::new()
 }
 
 pub(super) fn trust_checked(
