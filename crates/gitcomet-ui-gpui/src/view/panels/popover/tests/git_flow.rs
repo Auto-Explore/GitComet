@@ -214,6 +214,60 @@ fn an_empty_prefix_blocks_saving_and_says_why(cx: &mut gpui::TestAppContext) {
     assert_eq!(tracking.actions(), Vec::<String>::new());
 }
 
+fn set_prefix(
+    view: &gpui::Entity<GitCometView>,
+    row: usize,
+    prefix: &'static str,
+    cx: &mut gpui::VisualTestContext,
+) {
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host.update(cx, |host, cx| {
+                let form = host.git_flow_form.as_ref().unwrap();
+                form.topics[row]
+                    .prefix
+                    .update(cx, |input, cx| input.set_text(prefix, cx));
+            });
+        });
+    });
+    cx.run_until_parked();
+}
+
+/// Whether each type row's prefix field is marked invalid.
+fn invalid_prefixes(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+) -> Vec<bool> {
+    cx.update(|_window, app| {
+        let host = view.read(app).popover_host.read(app);
+        let form = host.git_flow_form.as_ref().unwrap();
+        form.topics
+            .iter()
+            .map(|row| row.prefix.read(app).is_invalid())
+            .collect()
+    })
+}
+
+#[gpui::test]
+fn a_field_that_stops_the_save_is_marked_until_fixed(cx: &mut gpui::TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let (view, cx) = window_with(cx, repo_with(temp.path().into(), &["main"]), tracking);
+    open(&view, GitFlowPopoverKind::Setup, cx);
+    assert!(!invalid_prefixes(&view, cx).contains(&true));
+
+    set_prefix(&view, 1, "feature/", cx);
+    let marked = invalid_prefixes(&view, cx);
+    assert_eq!(
+        &marked[..3],
+        [true, true, false],
+        "both copies of a duplicate prefix"
+    );
+
+    set_prefix(&view, 1, "bugfix/", cx);
+    assert!(!invalid_prefixes(&view, cx).contains(&true));
+}
+
 #[gpui::test]
 fn setting_up_writes_the_settings_and_closes(cx: &mut gpui::TestAppContext) {
     let temp = tempfile::tempdir().unwrap();

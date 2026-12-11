@@ -502,6 +502,17 @@ pub(super) struct TextInputStyle {
     pub(super) selection: Rgba,
 }
 
+/// Two pixels show inside the border, one wider than the hover ring.
+const INVALID_FOCUS_RING_PX: f32 = 3.0;
+const INVALID_HOVER_RING_ALPHA: f32 = 0.45;
+
+#[derive(Clone, Debug, PartialEq)]
+pub(super) struct InvalidMarks {
+    pub(super) border: Rgba,
+    pub(super) hover_ring: gpui::BoxShadow,
+    pub(super) focus_ring: gpui::BoxShadow,
+}
+
 #[derive(Clone, Copy, Debug)]
 pub(super) struct TextInputContextMenuState {
     pub(super) can_paste: bool,
@@ -533,6 +544,20 @@ impl TextInputStyle {
             placeholder: theme.colors.foreground.placeholder.into_color(),
             cursor: theme.colors.editor.cursor,
             selection: theme.colors.editor.selection_background,
+        }
+    }
+
+    /// An invalid field's danger border, with a faint ring inside it on
+    /// hover and a solid one on focus, so both states still show.
+    pub(super) fn invalid_marks(self) -> InvalidMarks {
+        let danger = self.menu_theme.colors.status.danger.foreground;
+        InvalidMarks {
+            border: danger,
+            hover_ring: crate::interaction::inset_outline(
+                with_alpha(danger, INVALID_HOVER_RING_ALPHA),
+                crate::interaction::FOCUS_RING_WIDTH_PX,
+            ),
+            focus_ring: crate::interaction::inset_outline(danger, INVALID_FOCUS_RING_PX),
         }
     }
 }
@@ -958,6 +983,8 @@ pub struct TextInput {
     pub(super) multiline: bool,
     pub(super) read_only: bool,
     pub(super) chromeless: bool,
+    /// Draws the border in the danger colour, focused or not.
+    pub(super) invalid: bool,
     /// Read-only labels inherit surrounding typography and size to their text.
     pub(super) display_text: bool,
     pub(super) soft_wrap: bool,
@@ -1006,6 +1033,26 @@ mod semantic_theme_tests {
         assert_eq!(style.focus_border, theme.colors.interaction.focus_ring);
         assert_eq!(style.cursor, theme.colors.editor.cursor);
         assert_eq!(style.selection, theme.colors.editor.selection_background);
+    }
+
+    #[test]
+    fn invalid_input_keeps_a_danger_border_and_rings_hover_and_focus_inside_it() {
+        for theme in [AppTheme::gitcomet_light(), AppTheme::gitcomet_dark()] {
+            let marks = TextInputStyle::from_theme(theme).invalid_marks();
+            let danger = theme.colors.status.danger.foreground;
+            assert_eq!(marks.border, danger);
+            assert_eq!(marks.focus_ring.color, danger.into());
+            assert_eq!(marks.hover_ring.color, with_alpha(danger, 0.45).into());
+            assert!(marks.focus_ring.inset && marks.hover_ring.inset);
+            assert!(
+                marks.focus_ring.spread_radius > marks.hover_ring.spread_radius,
+                "focus reads stronger than hover"
+            );
+            assert!(
+                marks.hover_ring.spread_radius > gpui::px(1.0),
+                "a pixel shows inside the border"
+            );
+        }
     }
 
     #[test]

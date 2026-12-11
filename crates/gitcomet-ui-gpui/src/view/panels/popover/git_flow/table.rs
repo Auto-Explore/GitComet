@@ -47,12 +47,12 @@ fn remove_button(
     id: String,
     theme: AppTheme,
     cx: &mut gpui::Context<PopoverHost>,
-    remove: impl Fn(&mut SettingsForm) + 'static,
+    remove: impl Fn(&mut SettingsForm, &mut gpui::App) + 'static,
 ) -> gpui::Div {
     let button =
         components::Button::new(id, "Remove").on_click(theme, cx, move |this, _e, _w, cx| {
             if let Some(form) = this.git_flow_form.as_mut() {
-                remove(form);
+                remove(form, cx);
             }
             cx.notify();
         });
@@ -140,7 +140,7 @@ pub(super) fn bases(
                     format!("git_flow_base_remove_{key}"),
                     theme,
                     cx,
-                    move |form| form.remove_base(key),
+                    move |form, cx| form.remove_base(key, cx),
                 )),
         );
     }
@@ -254,7 +254,7 @@ pub(super) fn topics(
                     format!("git_flow_type_remove_{key}"),
                     theme,
                     cx,
-                    move |form| form.remove_topic(key),
+                    move |form, cx| form.remove_topic(key, cx),
                 )),
         );
     }

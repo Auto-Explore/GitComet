@@ -5,7 +5,7 @@ use super::super::PopoverHost;
 use super::super::host::single_line_input;
 use crate::view::components::TextInput;
 use gitcomet_core::git_flow::config::{BaseBranch, FlowConfig, MergeStrategy, TopicType};
-use gitcomet_core::git_flow::settings::FlowPreset;
+use gitcomet_core::git_flow::settings::{FlowPreset, SettingsError};
 use gitcomet_state::model::RepoId;
 use gitcomet_ui_kit::focus_order;
 use gpui::{App, Entity, FocusHandle, Subscription, Window};
@@ -109,12 +109,90 @@ fn field(
             this.submit_git_flow_settings(window, cx);
             return;
         }
+        if let Some(form) = this.git_flow_form.as_ref() {
+            form.mark_invalid_fields(cx);
+        }
         cx.notify();
     });
     (input, subscription)
 }
 
+/// Which fields of one row hold a value that stops the save.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+struct RowMarks {
+    name: bool,
+    prefix: bool,
+    parent: bool,
+    start_point: bool,
+}
+
+/// The marks of each base row, then of each type row, in `config`'s order.
+fn invalid_fields(config: &FlowConfig, errors: &[SettingsError]) -> (Vec<RowMarks>, Vec<RowMarks>) {
+    let mut bases = vec![RowMarks::default(); config.bases.len()];
+    let mut topics = vec![RowMarks::default(); config.topics.len()];
+    for error in errors {
+        for (marks, base) in bases.iter_mut().zip(&config.bases) {
+            let parent = base.parent.as_deref();
+            match error {
+                SettingsError::InvalidName { name } | SettingsError::DuplicateName { name } => {
+                    marks.name |= base.name == *name;
+                }
+                SettingsError::UnknownParent { branch, parent: p } => {
+                    marks.parent |= base.name == *branch && parent == Some(p.as_str());
+                }
+                SettingsError::ParentCycle { branch } => marks.parent |= base.name == *branch,
+                _ => {}
+            }
+        }
+        for (marks, topic) in topics.iter_mut().zip(&config.topics) {
+            match error {
+                SettingsError::InvalidName { name } | SettingsError::DuplicateName { name } => {
+                    marks.name |= topic.id == *name;
+                }
+                SettingsError::EmptyPrefix { topic: id }
+                | SettingsError::InvalidPrefix { topic: id, .. } => {
+                    marks.prefix |= topic.id == *id;
+                }
+                SettingsError::DuplicatePrefix { prefix } => {
+                    marks.prefix |= topic.prefix == *prefix
+                }
+                SettingsError::UnknownParent { branch, parent } => {
+                    marks.parent |= topic.id == *branch && topic.parent == *parent;
+                }
+                SettingsError::UnknownStartPoint {
+                    topic: id,
+                    start_point,
+                } => {
+                    marks.start_point |= topic.id == *id && topic.start_point == *start_point;
+                }
+                _ => {}
+            }
+        }
+    }
+    (bases, topics)
+}
+
+fn mark(input: &Entity<TextInput>, invalid: bool, cx: &mut App) {
+    input.update(cx, |input, cx| input.set_invalid(invalid, cx));
+}
+
 impl SettingsForm {
+    /// Gives each field behind a validation error the danger border.
+    fn mark_invalid_fields(&self, cx: &mut App) {
+        let config = self.config(cx);
+        let (bases, topics) = invalid_fields(&config, &config.validate());
+        for (row, marks) in self.bases.iter().zip(bases) {
+            mark(&row.name, marks.name, cx);
+            mark(&row.parent, marks.parent, cx);
+        }
+        for (row, marks) in self.topics.iter().zip(topics) {
+            mark(&row.id, marks.name, cx);
+            mark(&row.prefix, marks.prefix, cx);
+            mark(&row.parent, marks.parent, cx);
+            mark(&row.start_point, marks.start_point, cx);
+        }
+    }
+
     pub(in crate::view) fn new(
         repo_id: RepoId,
         mode: FormMode,
@@ -149,6 +227,7 @@ impl SettingsForm {
         for topic in &config.topics {
             self.push_topic(topic, window, cx);
         }
+        self.mark_invalid_fields(cx);
     }
 
     fn take_key(&mut self) -> usize {
@@ -227,6 +306,7 @@ impl SettingsForm {
             window,
             cx,
         );
+        self.mark_invalid_fields(cx);
     }
 
     /// A new branch type that starts from and finishes into the last base
@@ -252,6 +332,7 @@ impl SettingsForm {
             window,
             cx,
         );
+        self.mark_invalid_fields(cx);
     }
 
     /// The remote the settings name, which the form does not edit.
@@ -259,12 +340,14 @@ impl SettingsForm {
         &self.carried.remote
     }
 
-    pub(super) fn remove_base(&mut self, key: usize) {
+    pub(super) fn remove_base(&mut self, key: usize, cx: &mut App) {
         self.bases.retain(|row| row.key != key);
+        self.mark_invalid_fields(cx);
     }
 
-    pub(super) fn remove_topic(&mut self, key: usize) {
+    pub(super) fn remove_topic(&mut self, key: usize, cx: &mut App) {
         self.topics.retain(|row| row.key != key);
+        self.mark_invalid_fields(cx);
     }
 
     pub(super) fn toggle_auto_update(&mut self, key: usize) {
@@ -328,5 +411,51 @@ impl SettingsForm {
             topics,
             ..self.carried.clone()
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{RowMarks, invalid_fields};
+    use gitcomet_core::git_flow::settings::FlowPreset;
+
+    #[test]
+    fn each_error_marks_only_the_field_behind_it() {
+        let mut config = FlowPreset::Classic.config("main");
+        config.bases[1].parent = Some("trunk".to_owned());
+        config.topics[0].id = "release".to_owned();
+        config.topics[1].prefix.clear();
+        config.topics[2].start_point = "nowhere".to_owned();
+        let (bases, topics) = invalid_fields(&config, &config.validate());
+
+        let none = RowMarks::default();
+        assert_eq!(
+            bases,
+            [
+                none,
+                RowMarks {
+                    parent: true,
+                    ..none
+                }
+            ]
+        );
+        let name = RowMarks { name: true, ..none };
+        assert_eq!(
+            topics,
+            [
+                name,
+                RowMarks {
+                    prefix: true,
+                    ..none
+                },
+                RowMarks {
+                    start_point: true,
+                    ..name
+                },
+                none,
+                none,
+            ],
+            "a duplicate type name marks both rows; a start point marks only its own row"
+        );
     }
 }

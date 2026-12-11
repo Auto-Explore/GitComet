@@ -351,20 +351,7 @@ impl Render for TextInput {
             .child(text_content);
 
         if !chromeless {
-            input = input
-                .bg(style.background)
-                .border_1()
-                .rounded(px(style.radius));
-
-            if is_focused {
-                input = input.border_color(style.focus_border);
-            } else {
-                input = input
-                    .border_color(style.border)
-                    .hover_style(move |s| s.border_color(style.hover_border));
-            }
-
-            input = input.focus_style(move |s| s.border_color(style.focus_border));
+            input = field_chrome(input, style, is_focused, self.invalid);
         }
 
         let mut outer = div().id(ElementId::from(("text_input_root", entity_id)));
@@ -418,4 +405,40 @@ impl Render for TextInput {
 
         outer
     }
+}
+
+/// The field's fill and border. An invalid field keeps its danger border in
+/// every state and shows hover and focus as a ring inside it.
+fn field_chrome(
+    input: gpui::Stateful<gpui::Div>,
+    style: TextInputStyle,
+    is_focused: bool,
+    invalid: bool,
+) -> gpui::Stateful<gpui::Div> {
+    let input = input
+        .bg(style.background)
+        .border_1()
+        .rounded(px(style.radius));
+    if invalid {
+        let InvalidMarks {
+            border,
+            hover_ring,
+            focus_ring,
+        } = style.invalid_marks();
+        let input = input.border_color(border);
+        let input = if is_focused {
+            input.shadow(vec![focus_ring.clone()])
+        } else {
+            input.hover_style(move |s| s.shadow(vec![hover_ring]))
+        };
+        return input.focus_style(move |s| s.shadow(vec![focus_ring]));
+    }
+    let input = if is_focused {
+        input.border_color(style.focus_border)
+    } else {
+        input
+            .border_color(style.border)
+            .hover_style(move |s| s.border_color(style.hover_border))
+    };
+    input.focus_style(move |s| s.border_color(style.focus_border))
 }

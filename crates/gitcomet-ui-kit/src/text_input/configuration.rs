@@ -34,6 +34,7 @@ impl TextInput {
             multiline: options.multiline,
             read_only: options.read_only,
             chromeless: options.chromeless,
+            invalid: false,
             display_text: false,
             soft_wrap: options.soft_wrap,
             min_lines: options.min_lines,
@@ -98,6 +99,20 @@ impl TextInput {
         self.sync_tab_stop();
         self.invalidate_layout_caches();
         cx.notify();
+    }
+
+    /// Marks the value as one the form refuses.
+    pub fn set_invalid(&mut self, invalid: bool, cx: &mut Context<Self>) {
+        if self.invalid == invalid {
+            return;
+        }
+        self.invalid = invalid;
+        cx.notify();
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub fn is_invalid(&self) -> bool {
+        self.invalid
     }
 
     pub fn set_leading_icon(&mut self, leading_icon: Option<&'static str>, cx: &mut Context<Self>) {
