@@ -890,7 +890,7 @@ impl GitCometView {
                                         .when(self.details_collapsed, |d| {
                                             // The resize handle is hidden while collapsed, so
                                             // keep a hairline between main and the strip.
-                                            d.border_l_1().border_color(theme.colors.stroke.subtle)
+                                            d.border_l_1().border_color(theme.colors.stroke.default)
                                         })
                                         .when(!self.details_collapsed, |d| match details_tabs {
                                             None => d.child(div().flex_1().min_h(px(0.0)).child(

@@ -159,7 +159,8 @@ impl MainPaneView {
                 "main_split_divider",
                 components::ResizeGripAxis::Horizontal,
                 self.split.resize.is_some(),
-                Some(theme.colors.stroke.subtle),
+                // The diff panel's edge: clearer than its own header rules.
+                Some(theme.colors.stroke.default),
             ))
             .on_resize_drag(HistoryDiffSplitDrag)
             .on_mouse_down(

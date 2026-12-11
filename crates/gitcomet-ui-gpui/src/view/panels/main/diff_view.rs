@@ -1799,9 +1799,7 @@ impl DiffRenderer {
                 .px_2()
                 .py_1()
                 .when(self.store.policy.header_divider, |notice| {
-                    notice
-                        .border_b_1()
-                        .border_color(theme.colors.stroke.default)
+                    notice.border_b_1().border_color(theme.colors.stroke.subtle)
                 })
                 .child(
                     div()
@@ -2794,10 +2792,9 @@ impl DiffRenderer {
                     } else {
                         crate::theme::content_header_bg(theme)
                     })
+                    // Quieter than the panel's edge, which marks where it ends.
                     .when(self.store.policy.header_divider, |header| {
-                        header
-                            .border_b_1()
-                            .border_color(theme.colors.stroke.default)
+                        header.border_b_1().border_color(theme.colors.stroke.subtle)
                     }),
             )
             .when_some(disk_notice, |d, strip| d.child(strip))

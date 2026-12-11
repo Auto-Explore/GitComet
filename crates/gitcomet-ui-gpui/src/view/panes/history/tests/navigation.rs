@@ -867,6 +867,48 @@ fn the_split_keeps_history_above_the_open_diff(cx: &mut gpui::TestAppContext) {
     );
 }
 
+/// Where the diff panel ends reads clearer than the rule under its header.
+/// The bottom bar's rule is the kit's to test.
+#[gpui::test]
+fn the_diff_panel_edges_are_clearer_than_its_header_rule(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::{color_close, painted_control_quads, painted_fills_inside};
+
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    fixture.open_split_on(cx, 0);
+    let theme = cx.update(|_, app| AppTheme::current(app));
+    let (edge, rule) = (theme.colors.stroke.default, theme.colors.stroke.subtle);
+    assert_ne!(edge, rule, "the theme tells the two apart");
+    let drawn_as_edge = |cx: &mut gpui::VisualTestContext, divider: &'static str| {
+        painted_fills_inside(cx, divider)
+            .iter()
+            .any(|fill| color_close(*fill, edge))
+    };
+    // The header's only border is the rule under it.
+    let header_rule = painted_control_quads(cx, "diff_file_header")
+        .iter()
+        .any(|(_, border)| *border == rule.into());
+    let lines = [
+        (
+            "main_split_divider",
+            drawn_as_edge(cx, "main_split_divider"),
+        ),
+        (
+            "pane_resize_details",
+            drawn_as_edge(cx, "pane_resize_details"),
+        ),
+        ("diff_file_header", header_rule),
+    ];
+    let wrong: Vec<&str> = lines
+        .iter()
+        .filter(|(_, right)| !right)
+        .map(|(line, _)| *line)
+        .collect();
+    assert!(
+        wrong.is_empty(),
+        "edges take the card border's colour and the header rule the subtle one; wrong: {wrong:?}"
+    );
+}
+
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 enum MainStop {
     History,

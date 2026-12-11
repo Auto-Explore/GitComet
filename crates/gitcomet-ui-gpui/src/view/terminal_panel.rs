@@ -1488,7 +1488,7 @@ impl GitCometView {
                 "terminal_panel_resize",
                 components::ResizeGripAxis::Horizontal,
                 self.terminal_panel_resize.is_some(),
-                Some(theme.colors.stroke.subtle),
+                Some(theme.colors.stroke.default),
             ))
             .on_resize_drag(TerminalPanelResizeDrag)
             .on_mouse_down(
