@@ -1977,3 +1977,87 @@ fn query_overlay_reuses_prebuilt_regex_matcher_for_multiple_rows() {
     assert_eq!(first_ranges, vec![0..6]);
     assert_eq!(second_ranges, vec![0..6]);
 }
+
+fn theme_with_italic_comments(italic_comments: bool) -> AppTheme {
+    AppTheme::gitcomet_dark().with_appearance(crate::appearance::Appearance {
+        italic_comments,
+        ..crate::appearance::Appearance::default()
+    })
+}
+
+const COMMENTED_LINE: &str = "let x = 1; // note";
+const COMMENT_START: usize = 11;
+
+fn comment_font_style(styled: &CachedDiffStyledText) -> Option<gpui::FontStyle> {
+    styled
+        .highlights
+        .iter()
+        .find(|(range, _)| range.start <= COMMENT_START && COMMENT_START < range.end)
+        .and_then(|(_, style)| style.font_style)
+}
+
+fn styled_commented_line(
+    italic_comments: bool,
+    word_ranges: &[Range<usize>],
+    query: &str,
+) -> CachedDiffStyledText {
+    build_cached_diff_styled_text(
+        4,
+        theme_with_italic_comments(italic_comments),
+        COMMENTED_LINE,
+        word_ranges,
+        query,
+        Some(DiffSyntaxLanguage::Rust),
+        DiffSyntaxMode::HeuristicOnly,
+        Some(crate::theme::DiffColorKind::Added),
+    )
+}
+
+#[test]
+fn comments_on_word_diff_and_search_lines_follow_italic_comments() {
+    let one_changed_word = [Range { start: 4, end: 5 }];
+    for (word_ranges, query) in [(&one_changed_word[..], ""), (&[][..], "x")] {
+        assert_eq!(
+            comment_font_style(&styled_commented_line(true, word_ranges, query)),
+            Some(gpui::FontStyle::Italic),
+            "words {word_ranges:?}, query {query:?}"
+        );
+        assert_eq!(
+            comment_font_style(&styled_commented_line(false, word_ranges, query)),
+            None,
+            "words {word_ranges:?}, query {query:?}"
+        );
+    }
+}
+
+#[test]
+fn syntax_only_line_cache_follows_italic_comments() {
+    let upright = styled_commented_line(false, &[], "");
+    let italic = styled_commented_line(true, &[], "");
+    assert_eq!(comment_font_style(&upright), None);
+    assert_eq!(comment_font_style(&italic), Some(gpui::FontStyle::Italic));
+}
+
+#[test]
+fn diff_segments_keep_the_comment_style_under_word_and_search_washes() {
+    for (in_word, in_query) in [(true, false), (false, true)] {
+        let segments = vec![CachedDiffTextSegment {
+            text: "// note".into(),
+            in_word,
+            in_query,
+            syntax: SyntaxTokenKind::Comment,
+        }];
+        let (_text, highlights) = styled_text_for_diff_segments(
+            theme_with_italic_comments(true),
+            &segments,
+            Some(crate::theme::DiffColorKind::Removed),
+        );
+        assert_eq!(highlights.len(), 1);
+        assert_eq!(
+            highlights[0].1.font_style,
+            Some(gpui::FontStyle::Italic),
+            "in_word {in_word}, in_query {in_query}"
+        );
+        assert!(highlights[0].1.background_color.is_some());
+    }
+}

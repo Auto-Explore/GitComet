@@ -1247,7 +1247,7 @@ pub(in crate::view) fn worktree_preview_bar_color(
     }
 }
 
-/// What a markdown row's styling takes from the theme: the syntax colours of
+/// What a markdown row's styling takes from the theme: the syntax styles of
 /// its code lines and the colours of its inline styles.
 pub(in crate::view) fn markdown_preview_theme_signature(theme: AppTheme) -> u64 {
     use std::hash::{Hash, Hasher};
