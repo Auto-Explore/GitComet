@@ -43,9 +43,17 @@ impl DiffRenderer {
         }
     }
 
-    pub(in crate::view) fn has_large_file_text_diff(&self) -> bool {
-        matches!(self.rendered_file_diff_loadable(), Some(Loadable::Ready(Some(file)))
-            if file.old_large.is_some() || file.new_large.is_some())
+    pub(in crate::view) fn displays_converted_payload(&self) -> bool {
+        if matches!(self.rendered_file_diff_loadable(), Some(Loadable::Ready(Some(file)))
+            if file.displays_converted_payload())
+        {
+            return true;
+        }
+        self.pending_target.is_none() && !self.is_inline_submodule_diff_active()
+            && self.input.diff().is_some_and(|state| {
+                state.diff_target.as_ref().and_then(DiffTarget::file_path).is_some()
+                    && matches!(&state.text_attributes, Loadable::Ready(attrs) if attrs.textconv.is_some())
+            })
     }
 
     pub(in crate::view) fn rendered_file_diff_rev(&self) -> u64 {

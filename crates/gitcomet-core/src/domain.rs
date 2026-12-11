@@ -1412,7 +1412,29 @@ pub struct DiffPreviewTextFile {
     pub path: PathBuf,
     pub side: DiffPreviewTextSide,
     pub large_file: Option<crate::large_files::LargeFileSide>,
+    backing: SmallVec<[TemporaryPreview; 1]>,
 }
+
+impl DiffPreviewTextFile {
+    pub fn new(path: PathBuf, side: DiffPreviewTextSide) -> Self {
+        Self {
+            path,
+            side,
+            large_file: None,
+            backing: SmallVec::new(),
+        }
+    }
+}
+
+#[derive(Clone, Debug)]
+struct TemporaryPreview(Arc<tempfile::TempPath>);
+
+impl PartialEq for TemporaryPreview {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for TemporaryPreview {}
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct Diff {
@@ -1667,6 +1689,7 @@ impl From<SharedLineText> for Arc<str> {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FileDiffTextSource {
+    backing: SmallVec<[TemporaryPreview; 1]>,
     /// The original, content-addressed bytes before transcoding.
     pub raw_path: Option<PathBuf>,
     /// UTF-8 content, transcoded from the file's encoding when needed.
@@ -1679,26 +1702,46 @@ pub struct FileDiffTextSource {
 impl FileDiffTextSource {
     pub fn new(path: PathBuf) -> Self {
         let identity = Self::filesystem_identity(&path);
-        Self {
-            raw_path: None,
-            path,
-            identity,
-            format: None,
-        }
+        Self::with_identity(path, identity)
     }
 
     pub fn with_identity(path: PathBuf, identity: impl Into<Arc<str>>) -> Self {
         Self {
             raw_path: None,
             path,
+            backing: SmallVec::new(),
             identity: identity.into(),
             format: None,
+        }
+    }
+
+    pub fn into_preview(
+        self,
+        side: DiffPreviewTextSide,
+        large_file: Option<crate::large_files::LargeFileSide>,
+    ) -> DiffPreviewTextFile {
+        DiffPreviewTextFile {
+            path: self.path,
+            backing: self.backing,
+            side,
+            large_file,
         }
     }
 
     pub fn with_raw_path(mut self, path: PathBuf) -> Self {
         self.raw_path = Some(path);
         self
+    }
+
+    pub fn with_temporary_file(mut self, file: tempfile::NamedTempFile) -> Self {
+        self.path = file.path().to_owned();
+        self.backing
+            .push(TemporaryPreview(Arc::new(file.into_temp_path())));
+        self
+    }
+
+    pub fn is_converted(&self) -> bool {
+        !self.backing.is_empty()
     }
 
     pub fn with_format(mut self, format: crate::text_format::SideTextFormat) -> Self {
@@ -1737,6 +1780,16 @@ pub struct FileDiffText {
 }
 
 impl FileDiffText {
+    pub fn displays_converted_payload(&self) -> bool {
+        self.old_large.is_some()
+            || self.new_large.is_some()
+            || self
+                .old_source
+                .iter()
+                .chain(&self.new_source)
+                .any(FileDiffTextSource::is_converted)
+    }
+
     pub fn new(path: PathBuf, old: Option<String>, new: Option<String>) -> Self {
         Self::new_shared(path, old.map(Arc::<str>::from), new.map(Arc::<str>::from))
     }

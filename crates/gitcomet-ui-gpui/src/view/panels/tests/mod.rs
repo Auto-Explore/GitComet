@@ -953,11 +953,10 @@ pub(super) fn assert_file_preview_ctrl_a_ctrl_c_copies_all(
             );
             if let Some(source_path) = deleted_preview_source_path.as_ref() {
                 repo.diff_state.diff_preview_text_file = gitcomet_state::model::Loadable::Ready(
-                    Some(Arc::new(gitcomet_core::domain::DiffPreviewTextFile {
-                        path: source_path.clone(),
-                        side: gitcomet_core::domain::DiffPreviewTextSide::Old,
-                        large_file: None,
-                    })),
+                    Some(Arc::new(gitcomet_core::domain::DiffPreviewTextFile::new(
+                        source_path.clone(),
+                        gitcomet_core::domain::DiffPreviewTextSide::Old,
+                    ))),
                 );
                 repo.diff_state.diff_state_rev = repo.diff_state.diff_state_rev.wrapping_add(1);
             }
@@ -1083,13 +1082,10 @@ pub(super) fn assert_markdown_file_preview_toggle_visible(
                 };
                 std::fs::write(&preview_source_path, contents)
                     .expect("write markdown preview source fixture");
-                repo.diff_state.diff_preview_text_file = gitcomet_state::model::Loadable::Ready(
-                    Some(Arc::new(gitcomet_core::domain::DiffPreviewTextFile {
-                        path: preview_source_path,
-                        side,
-                        large_file: None,
-                    })),
-                );
+                repo.diff_state.diff_preview_text_file =
+                    gitcomet_state::model::Loadable::Ready(Some(Arc::new(
+                        gitcomet_core::domain::DiffPreviewTextFile::new(preview_source_path, side),
+                    )));
             }
 
             let next_state = app_state_with_repo(repo, repo_id);

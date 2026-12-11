@@ -1403,11 +1403,10 @@ fn a_session_records_the_one_side_its_change_has() {
         "the first load reads the one side"
     );
 
-    let file = gitcomet_core::domain::DiffPreviewTextFile {
-        path: PathBuf::from("/tmp/sessions/a.rs"),
-        side: gitcomet_core::domain::DiffPreviewTextSide::New,
-        large_file: None,
-    };
+    let file = gitcomet_core::domain::DiffPreviewTextFile::new(
+        PathBuf::from("/tmp/sessions/a.rs"),
+        gitcomet_core::domain::DiffPreviewTextSide::New,
+    );
     let generation = session_effect(&opened).generation;
     reduce(
         &mut repos,

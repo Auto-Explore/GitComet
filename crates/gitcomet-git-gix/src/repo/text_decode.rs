@@ -217,20 +217,20 @@ impl GixRepo {
     pub(super) fn decode_file_diff_text(
         &self,
         text: FileDiffText,
-        attributes: &TextAttributes,
+        attributes: [&TextAttributes; 2],
         encoding: Option<TextEncoding>,
         cancellation: &CancellationToken,
     ) -> Result<FileDiffText> {
         let path = text.path.clone();
-        let decode = |source: Option<FileDiffTextSource>| {
+        let decode = |source: Option<FileDiffTextSource>, attributes: &TextAttributes| {
             source
                 .map(|source| {
                     self.decode_file_diff_source(source, &path, attributes, encoding, cancellation)
                 })
                 .transpose()
         };
-        let old = decode(text.old_source)?;
-        let new = decode(text.new_source)?;
+        let old = decode(text.old_source, attributes[0])?;
+        let new = decode(text.new_source, attributes[1])?;
         Ok(FileDiffText::new_sources(path, old, new)
             .with_large_sides(text.old_large, text.new_large))
     }
@@ -245,7 +245,8 @@ impl GixRepo {
     ) -> Result<FileDiffTextSource> {
         cancellation.check_cancelled()?;
         let key = memo_key(&source.identity, attributes, encoding);
-        if let Some(entry) = self.text_format_memo_get(key) {
+        let converted = attributes.textconv.is_some();
+        if !converted && let Some(entry) = self.text_format_memo_get(key) {
             match entry.transcoded {
                 None => return Ok(source.with_format(entry.format)),
                 Some((path, identity, Some(stamp)))
@@ -262,13 +263,15 @@ impl GixRepo {
         let (sniff, _) = sniff_file(&source.path, cancellation)?;
         let mut format = sniff.resolve(SideKind::GitInternal, attributes, encoding);
         if format.binary || (format.format.is_plain_utf8() && sniff.utf8_valid) {
-            self.text_format_memo_put(
-                key,
-                TextFormatMemoEntry {
-                    format,
-                    transcoded: None,
-                },
-            );
+            if !converted {
+                self.text_format_memo_put(
+                    key,
+                    TextFormatMemoEntry {
+                        format,
+                        transcoded: None,
+                    },
+                );
+            }
             return Ok(source.with_format(format));
         }
 
@@ -285,6 +288,13 @@ impl GixRepo {
         format.lossy = stats.lossy;
         if !format.format.encoding.is_ascii_compatible() {
             format.line_endings = stats.line_endings;
+        }
+        if converted {
+            let raw = source.path.clone();
+            return Ok(source
+                .with_temporary_file(tmp_file)
+                .with_raw_path(raw)
+                .with_format(format));
         }
         let identity: Arc<str> = Arc::from(format!(
             "{}@{}{}",

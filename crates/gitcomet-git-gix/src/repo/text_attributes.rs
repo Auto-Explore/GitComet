@@ -109,6 +109,15 @@ fn text_attributes_from(
             _ => None,
         };
         attributes.diff_unset = matches!(diff, AttrValue::Unset);
+        if matches!(filter, AttrValue::Value(_))
+            && let AttrValue::Value(name) = diff
+            && config
+                .plumbing()
+                .raw_value_by("diff", Some(name.as_str().into()), "textconv")
+                .is_ok_and(|cmd| !cmd.is_empty())
+        {
+            attributes.textconv = Some(name);
+        }
         attributes.has_filter = matches!(filter, AttrValue::Value(_) | AttrValue::Set);
         attributes.ident = matches!(ident, AttrValue::Set);
         if let AttrValue::Value(label) = wte {

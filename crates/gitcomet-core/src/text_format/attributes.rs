@@ -148,6 +148,8 @@ pub struct TextAttributes {
     pub diff_unset: bool,
     /// A `filter=<driver>` attribute is set (LFS, annex, …).
     pub has_filter: bool,
+    /// Diff driver providing a text view of a filtered file.
+    pub textconv: Option<String>,
     /// Contract expanded `$Id: ... $` markers when normalizing for Git.
     pub ident: bool,
     pub working_tree_encoding: Option<EncodingAttr>,
@@ -160,6 +162,10 @@ pub struct TextAttributes {
 }
 
 impl TextAttributes {
+    pub fn changes_file_preview(&self, next: &Self) -> bool {
+        self.decoding_encodings() != next.decoding_encodings() || self.textconv != next.textconv
+    }
+
     /// Only these resolved values affect decoding. Display metadata and label
     /// aliases must not invalidate decoded content.
     pub fn decoding_encodings(&self) -> [Option<TextEncoding>; 3] {

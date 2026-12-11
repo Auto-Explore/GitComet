@@ -1340,7 +1340,7 @@ impl PopoverHost {
         // Payload row numbers do not address hunks in the Git pointer patch.
         if pane.active_repo_id() != Some(repo_id)
             || pane.is_inline_submodule_diff_active()
-            || pane.has_large_file_text_diff()
+            || pane.displays_converted_payload()
         {
             return None;
         }

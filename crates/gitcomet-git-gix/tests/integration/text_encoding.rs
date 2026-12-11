@@ -979,6 +979,69 @@ fn a_resolved_conflict_side_is_written_as_git_checks_it_out() {
 }
 
 #[test]
+fn textconv_previews_read_the_selected_side_and_release_converted_files() {
+    use gitcomet_core::domain::DiffPreviewTextSide;
+    test_git_env::ensure_initialized();
+    let dir = init_repo();
+    let root = dir.path();
+    git(
+        root,
+        &["config", "filter.document.clean", "printf stored:; cat"],
+    );
+    git(root, &["config", "filter.document.smudge", "tail -c +8"]);
+    git(root, &["config", "diff.document.textconv", "cat"]);
+    git(root, &["config", "diff.document.cachetextconv", "true"]);
+    fs::write(
+        root.join(".gitattributes"),
+        "*.doc filter=document diff=document\n",
+    )
+    .unwrap();
+    commit_all(root, "attributes");
+    let name = "test note.doc";
+    let staged_bytes = b"\xff\xfeS\0t\0a\0g\0e\0d\0\n\0";
+    fs::write(root.join(name), staged_bytes).unwrap();
+    git(root, &["add", "--", name]);
+    fs::write(root.join(name), b"Edit\n").unwrap();
+    let repo = open(root);
+    let cancel = CancellationToken::new();
+    let preview = repo
+        .diff_preview_text_file(&staged(name), DiffPreviewTextSide::New, &cancel)
+        .unwrap()
+        .unwrap();
+    assert_eq!(fs::read(&preview.path).unwrap(), staged_bytes);
+    let path = preview.path.clone();
+    drop(preview);
+    assert!(!path.exists());
+    let text = file_text(&*repo, &unstaged(name), None);
+    assert_eq!(read_side(text.old_source.as_ref()), "Staged\n");
+    assert_eq!(read_side(text.new_source.as_ref()), "Edit\n");
+    assert_eq!(
+        text.new_source.as_ref().unwrap().path,
+        root.canonicalize().unwrap().join(name)
+    );
+    assert!(text.displays_converted_payload());
+    assert!(repo.diff_action_snapshot(&unstaged(name), &cancel).is_err());
+    let reader = text.old_source.as_ref().unwrap().clone();
+    drop(text);
+    let path = reader.path.clone();
+    let raw = reader.raw_path.clone().unwrap();
+    assert_eq!(fs::read(&raw).unwrap(), staged_bytes);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "Staged\n");
+    drop(reader);
+    assert!(!path.exists() && !raw.exists());
+    assert_eq!(
+        git(root, &["show", ":test note.doc"]),
+        [b"stored:".as_slice(), staged_bytes].concat()
+    );
+    assert!(git(root, &["for-each-ref", "refs/notes/textconv"]).is_empty());
+    git(root, &["config", "diff.document.textconv", "false"]);
+    assert!(
+        repo.diff_preview_text_file(&staged(name), DiffPreviewTextSide::New, &cancel)
+            .is_err()
+    );
+}
+
+#[test]
 fn built_in_patch_displays_file_text_when_a_converter_is_configured() {
     test_git_env::ensure_initialized();
     let dir = init_repo();

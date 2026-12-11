@@ -1273,12 +1273,12 @@ fn file_preview_context_menu_matches_diff_editor_actions(cx: &mut gpui::TestAppC
             repo.diff_state.diff_file = Loadable::Error(
                 "materialized diff_file should not be consulted for file preview".into(),
             );
-            repo.diff_state.diff_preview_text_file =
-                Loadable::Ready(Some(Arc::new(gitcomet_core::domain::DiffPreviewTextFile {
-                    path: workdir.join(&path),
-                    side: gitcomet_core::domain::DiffPreviewTextSide::New,
-                    large_file: None,
-                })));
+            repo.diff_state.diff_preview_text_file = Loadable::Ready(Some(Arc::new(
+                gitcomet_core::domain::DiffPreviewTextFile::new(
+                    workdir.join(&path),
+                    gitcomet_core::domain::DiffPreviewTextSide::New,
+                ),
+            )));
             repo.diff_state.diff_state_rev = repo.diff_state.diff_state_rev.wrapping_add(1);
 
             let next_state = app_state_with_repo(repo, repo_id);
@@ -2337,7 +2337,7 @@ fn review_hunk_menu_uses_rendered_large_file_target(cx: &mut gpui::TestAppContex
     });
     cx.update(|_, app| {
         view.update(app, |this, cx| {
-            assert!(this.diff_renderer.read(cx).has_large_file_text_diff());
+            assert!(this.diff_renderer.read(cx).displays_converted_payload());
             this.popover_host.update(cx, |host, cx| {
                 let model = host
                     .context_menu_model(&PopoverKind::DiffHunkMenu { repo_id, src_ix: 3 }, cx)

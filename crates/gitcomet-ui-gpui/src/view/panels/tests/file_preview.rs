@@ -738,11 +738,10 @@ fn added_file_preview_text_file_materializes_and_uses_prepared_syntax_highlighti
                     .into(),
             );
             repo.diff_state.diff_preview_text_file = gitcomet_state::model::Loadable::Ready(Some(
-                Arc::new(gitcomet_core::domain::DiffPreviewTextFile {
-                    path: preview_source_path.clone(),
-                    side: gitcomet_core::domain::DiffPreviewTextSide::New,
-                    large_file: None,
-                }),
+                Arc::new(gitcomet_core::domain::DiffPreviewTextFile::new(
+                    preview_source_path.clone(),
+                    gitcomet_core::domain::DiffPreviewTextSide::New,
+                )),
             ));
             repo.diff_state.diff_state_rev = repo.diff_state.diff_state_rev.wrapping_add(1);
 
@@ -853,11 +852,10 @@ fn deleted_file_preview_text_file_materializes_and_uses_prepared_syntax_highligh
                     .into(),
             );
             repo.diff_state.diff_preview_text_file = gitcomet_state::model::Loadable::Ready(Some(
-                Arc::new(gitcomet_core::domain::DiffPreviewTextFile {
-                    path: preview_source_path.clone(),
-                    side: gitcomet_core::domain::DiffPreviewTextSide::Old,
-                    large_file: None,
-                }),
+                Arc::new(gitcomet_core::domain::DiffPreviewTextFile::new(
+                    preview_source_path.clone(),
+                    gitcomet_core::domain::DiffPreviewTextSide::Old,
+                )),
             ));
             repo.diff_state.diff_state_rev = repo.diff_state.diff_state_rev.wrapping_add(1);
 
@@ -2053,11 +2051,10 @@ fn committed_deleted_minified_utf8_json_preview_streams_from_indexed_source(
                     .into(),
             );
             repo.diff_state.diff_preview_text_file = gitcomet_state::model::Loadable::Ready(Some(
-                Arc::new(gitcomet_core::domain::DiffPreviewTextFile {
-                    path: preview_source_path.clone(),
-                    side: gitcomet_core::domain::DiffPreviewTextSide::Old,
-                    large_file: None,
-                }),
+                Arc::new(gitcomet_core::domain::DiffPreviewTextFile::new(
+                    preview_source_path.clone(),
+                    gitcomet_core::domain::DiffPreviewTextSide::Old,
+                )),
             ));
             repo.history_state.commit_details = gitcomet_state::model::Loadable::Ready(Arc::new(
                 gitcomet_core::domain::CommitDetails {
@@ -2393,11 +2390,10 @@ fn minified_json_preview_context_menu_copy_uses_streamed_line_target(
                     .into(),
             );
             repo.diff_state.diff_preview_text_file = gitcomet_state::model::Loadable::Ready(Some(
-                Arc::new(gitcomet_core::domain::DiffPreviewTextFile {
-                    path: preview_abs_path.clone(),
-                    side: gitcomet_core::domain::DiffPreviewTextSide::New,
-                    large_file: None,
-                }),
+                Arc::new(gitcomet_core::domain::DiffPreviewTextFile::new(
+                    preview_abs_path.clone(),
+                    gitcomet_core::domain::DiffPreviewTextSide::New,
+                )),
             ));
             repo.diff_state.diff_state_rev = repo.diff_state.diff_state_rev.wrapping_add(1);
             let next_state = app_state_with_repo(repo, repo_id);
