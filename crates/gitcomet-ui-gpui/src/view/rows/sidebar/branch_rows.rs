@@ -410,6 +410,27 @@ impl SidebarRowContext {
         self.overrides.as_deref()?.branches.get(&key)
     }
 
+    /// The row an extension puts in place of `row`, if it replaces it.
+    fn row_replacement(
+        &self,
+        row: &BranchSidebarRow,
+    ) -> Option<gitcomet_extension_api::SidebarRow> {
+        match row {
+            BranchSidebarRow::Branch { target, .. } => match self.branch_change(target)? {
+                gitcomet_extension_api::BranchRowOverride::Replace(line) => {
+                    Some(gitcomet_extension_api::SidebarRow::from((**line).clone()))
+                }
+                _ => None,
+            },
+            _ => match self.row_change(row)? {
+                gitcomet_extension_api::SidebarRowOverride::Replace(replacement) => {
+                    Some((**replacement).clone())
+                }
+                _ => None,
+            },
+        }
+    }
+
     pub(in crate::view) fn branch_patch(
         &self,
         target: &BranchMenuTarget,
@@ -451,6 +472,22 @@ impl SidebarRowContext {
                 .text_size(self.theme.ui_text(12.0))
                 .children(elements)
         })
+    }
+
+    /// An extension's detail spans after a two-line row's own detail text.
+    pub(in crate::view) fn detail_spans(
+        &self,
+        spans: &[gitcomet_extension_api::SidebarSpan],
+        selector: String,
+    ) -> gpui::Div {
+        let elements = self.spans(spans, &selector);
+        div()
+            .debug_selector(move || selector.clone())
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(self.gap())
+            .children(elements)
     }
 
     /// A line of secondary detail spans, sized to the row's detail line.
@@ -990,21 +1027,7 @@ impl SidebarPaneView {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         // An extension's replacement takes the row's place and key.
-        let replacement = match &row {
-            BranchSidebarRow::Branch { target, .. } => match ctx.branch_change(target) {
-                Some(gitcomet_extension_api::BranchRowOverride::Replace(line)) => {
-                    Some(gitcomet_extension_api::SidebarRow::from((**line).clone()))
-                }
-                _ => None,
-            },
-            _ => match ctx.row_change(&row) {
-                Some(gitcomet_extension_api::SidebarRowOverride::Replace(replacement)) => {
-                    Some((**replacement).clone())
-                }
-                _ => None,
-            },
-        };
-        if let Some(replacement) = replacement {
+        if let Some(replacement) = ctx.row_replacement(&row) {
             return Self::extension_row(
                 ctx,
                 format!("sidebar_replaced_{}", slot.ix),
