@@ -96,19 +96,28 @@
           "added": {
             "foreground": "#2f682bff",
             "background": "#e7f2e3ff",
-            "word_background": "#e1f0deff",
+            "word_background": {
+              "hex": "#c5ffafff",
+              "alpha": 0.93
+            },
             "focused_background": "#d4e9cfff"
           },
           "removed": {
             "foreground": "#99362dff",
             "background": "#fae8e3ff",
-            "word_background": "#f9e8e5ff",
+            "word_background": {
+              "hex": "#fd6940ff",
+              "alpha": 0.28
+            },
             "focused_background": "#f4d6cfff"
           },
           "modified": {
             "foreground": "#76500fff",
             "background": "#faedd2ff",
-            "word_background": "#f6ebd3ff",
+            "word_background": {
+              "hex": "#fcc010ff",
+              "alpha": 0.41
+            },
             "focused_background": "#f2dfc0ff"
           }
         },

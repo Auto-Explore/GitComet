@@ -257,25 +257,26 @@ fn ascii_word_diff_fast_ranges(
     Some((old_ranges, new_ranges))
 }
 
-fn push_all_non_whitespace_token_ranges(tokens: &[Token], out: &mut Vec<Range<usize>>) {
+/// One span per run of tokens the diff did not match, trimmed of whitespace at
+/// its ends, so `AS MOC` is one highlight. A matched token ends the run.
+fn push_unmatched_token_spans(
+    tokens: &[Token],
+    is_matched: impl Fn(usize) -> bool,
+    out: &mut Vec<Range<usize>>,
+) {
     out.clear();
-    out.extend(
-        tokens
-            .iter()
-            .filter(|token| token.kind == TokenKind::Other)
-            .map(|token| token.range.clone()),
-    );
-}
-
-fn push_changed_token_ranges(tokens: &[Token], keep: &[bool], out: &mut Vec<Range<usize>>) {
-    out.clear();
-    out.extend(
-        tokens
-            .iter()
-            .zip(keep.iter())
-            .filter(|(token, is_kept)| token.kind == TokenKind::Other && !**is_kept)
-            .map(|(token, _)| token.range.clone()),
-    );
+    let mut span: Option<Range<usize>> = None;
+    for (ix, token) in tokens.iter().enumerate() {
+        if is_matched(ix) {
+            out.extend(span.take());
+        } else if token.kind == TokenKind::Other {
+            span = Some(match span {
+                Some(span) => span.start..token.range.end,
+                None => token.range.clone(),
+            });
+        }
+    }
+    out.extend(span);
 }
 
 fn tokenize_for_word_diff_into(s: &str, max_tokens: usize, out: &mut Vec<Token>) {
@@ -434,8 +435,8 @@ fn word_diff_ranges_with_bufs(
     let old_tokens = &bufs.old_tokens[prefix..old_end];
     let new_tokens = &bufs.new_tokens[prefix..new_end];
     if old_tokens.is_empty() || new_tokens.is_empty() {
-        push_all_non_whitespace_token_ranges(old_tokens, &mut bufs.old_ranges);
-        push_all_non_whitespace_token_ranges(new_tokens, &mut bufs.new_ranges);
+        push_unmatched_token_spans(old_tokens, |_| false, &mut bufs.old_ranges);
+        push_unmatched_token_spans(new_tokens, |_| false, &mut bufs.new_ranges);
         return (
             coalesce_ranges_in_place(&mut bufs.old_ranges),
             coalesce_ranges_in_place(&mut bufs.new_ranges),
@@ -570,8 +571,9 @@ fn word_diff_ranges_with_bufs(
         y -= 1;
     }
 
-    push_changed_token_ranges(old_tokens, &bufs.keep_old, &mut bufs.old_ranges);
-    push_changed_token_ranges(new_tokens, &bufs.keep_new, &mut bufs.new_ranges);
+    let (keep_old, keep_new) = (&bufs.keep_old, &bufs.keep_new);
+    push_unmatched_token_spans(old_tokens, |ix| keep_old[ix], &mut bufs.old_ranges);
+    push_unmatched_token_spans(new_tokens, |ix| keep_new[ix], &mut bufs.new_ranges);
 
     (
         coalesce_ranges_in_place(&mut bufs.old_ranges),
@@ -990,6 +992,60 @@ mod tests {
 
     fn changed<'a>(text: &'a str, ranges: &[Range<usize>]) -> Vec<&'a str> {
         ranges.iter().map(|range| &text[range.clone()]).collect()
+    }
+
+    fn changed_both<'a>(old: &'a str, new: &'a str) -> (Vec<&'a str>, Vec<&'a str>) {
+        let (old_ranges, new_ranges) = capped_word_diff_ranges(old, new);
+        (changed(old, &old_ranges), changed(new, &new_ranges))
+    }
+
+    /// #870: only `old` stands out on the left and only `new` on the right.
+    #[test]
+    fn a_changed_word_marks_only_itself_on_each_side() {
+        assert_eq!(
+            changed_both("this is old text", "this is new text"),
+            (vec!["old"], vec!["new"])
+        );
+    }
+
+    /// #870: a change that only deletes a prefix marks it on the left only.
+    #[test]
+    fn a_deleted_prefix_marks_only_the_old_side() {
+        assert_eq!(
+            changed_both("archive.format(value)", "format(value)"),
+            (vec!["archive."], vec![])
+        );
+        assert_eq!(
+            changed_both("format(value)", "archive.format(value)"),
+            (vec![], vec!["archive."])
+        );
+    }
+
+    /// An inserted phrase is one span, not a box per word.
+    #[test]
+    fn an_inserted_phrase_is_one_span() {
+        assert_eq!(
+            changed_both("this is text", "this is very new text"),
+            (vec![], vec!["very new"])
+        );
+        assert_eq!(changed_both("foo(a)", "foo(a, b)"), (vec![], vec![", b"]));
+    }
+
+    /// Changed words that only inserted whitespace separates join into one
+    /// span; whitespace both sides share still separates them.
+    #[test]
+    fn changed_words_join_across_inserted_whitespace_only() {
+        assert_eq!(
+            changed_both(
+                "INNER JOIN dbo.MobileOperatorCountries ON pk_CountryID = MOG.fk_CountryID",
+                "INNER JOIN dbo.MobileOperatorCountries AS MOC ON MOC.pk_CountryID = MOG.fk_CountryID",
+            ),
+            (vec![], vec!["AS MOC", "MOC."])
+        );
+        assert_eq!(
+            changed_both("keep old one old two keep", "keep new one new two keep"),
+            (vec!["old", "old"], vec!["new", "new"])
+        );
     }
 
     #[test]

@@ -762,7 +762,7 @@
             },
             "word_background": {
               "hex": "#38ff9fff",
-              "alpha": 0.36
+              "alpha": 0.46
             },
             "focused_background": {
               "hex": "#38ff9fff",
@@ -791,8 +791,8 @@
               "alpha": 0.2
             },
             "word_background": {
-              "hex": "#ffaf4dff",
-              "alpha": 0.36
+              "hex": "#fdb500ff",
+              "alpha": 0.35
             },
             "focused_background": {
               "hex": "#ffaf4dff",

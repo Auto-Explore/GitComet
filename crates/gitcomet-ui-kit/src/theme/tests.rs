@@ -1,12 +1,13 @@
 use super::{
     AMBER_DARK_THEME_KEY, AppTheme, DEFAULT_DARK_THEME_KEY, DEFAULT_LIGHT_THEME_KEY,
-    EMBEDDED_THEME_FILES, GRAPH_LANE_PALETTE_SIZE, GraphLanePalette, HexColor, Rgba,
-    THEME_SCHEMA_VERSION, ThemeColor, UNFILLED_COLOR_TOKENS, available_themes, bundled_theme_keys,
-    composite_over, content_header_bg, derived_syntax_color, fill_missing_color_tokens,
-    has_theme_key, hsla_from_hue_fraction, layer_over, load_theme_specs_from_json,
-    merged_theme_options, resolved_runtime_themes_dir, runtime_theme_issues_with_dir,
-    runtime_theme_lookups_for_test, runtime_themes_with_dir, test_theme_bundle_value,
-    test_theme_json_with_syntax, theme_label, theme_preview_colors, with_alpha,
+    EMBEDDED_THEME_FILES, GRAPH_LANE_PALETTE_SIZE, GraphLanePalette, HexColor,
+    MIN_WORD_WASH_DISTANCE, Rgba, THEME_SCHEMA_VERSION, ThemeColor, UNFILLED_COLOR_TOKENS,
+    available_themes, bundled_theme_keys, composite_over, content_header_bg, derived_syntax_color,
+    fill_missing_color_tokens, has_theme_key, hsla_from_hue_fraction, layer_over,
+    load_theme_specs_from_json, merged_theme_options, perceptual_distance,
+    resolved_runtime_themes_dir, runtime_theme_issues_with_dir, runtime_theme_lookups_for_test,
+    runtime_themes_with_dir, test_theme_bundle_value, test_theme_json_with_syntax, theme_label,
+    theme_preview_colors, with_alpha,
 };
 use palette::IntoColor;
 use std::{fs, path::PathBuf};
@@ -1672,12 +1673,52 @@ fn every_bundled_theme_meets_the_readability_floor() {
     assert!(failures.is_empty(), "{}", failures.join("\n"));
 }
 
+/// The wash is painted over the row, and a selected row is filled with
+/// `focused_background`, so it must stand out from both fills.
+#[test]
+fn every_bundled_theme_word_wash_stands_out_from_its_rows() {
+    let mut failures = Vec::new();
+    for (key, _) in bundled_theme_keys() {
+        let theme = AppTheme::from_key(&key).expect("bundled theme should load");
+        let editor = theme.colors.editor.background;
+        for (name, set) in [
+            ("added", theme.colors.diff.added),
+            ("removed", theme.colors.diff.removed),
+            ("modified", theme.colors.diff.modified),
+        ] {
+            for (fill, row) in [
+                ("row", set.background),
+                ("selected row", set.focused_background),
+            ] {
+                let row = composite_over(editor, row);
+                let distance = perceptual_distance(row, composite_over(row, set.word_background));
+                if distance < MIN_WORD_WASH_DISTANCE {
+                    failures.push(format!(
+                        "{key} diff.{name}.word_background on its {fill}: {distance:.3} < {MIN_WORD_WASH_DISTANCE}"
+                    ));
+                }
+            }
+        }
+    }
+    assert!(failures.is_empty(), "{}", failures.join("\n"));
+}
+
 #[test]
 fn bundled_light_theme_foregrounds_have_strong_canvas_contrast() {
+    // Syntax colours keep 6.0:1 on the row fills; on the changed-word wash
+    // they keep WCAG AA, which lets the wash be seen (#870).
+    const SYNTAX_ON_WORD_WASH: f32 = 4.5;
     for key in ["gitcomet_light", "sunset_veil"] {
         let theme = AppTheme::from_key(key).expect("light theme should load");
         let colors = theme.colors;
         let canvas = colors.surface.canvas;
+        // The wash is painted over its row, so it is measured there.
+        let word_on_row = |set: super::DiffColorSet| {
+            composite_over(
+                composite_over(colors.editor.background, set.background),
+                set.word_background,
+            )
+        };
 
         for (token, color, minimum) in [
             ("primary", colors.foreground.primary, 7.0),
@@ -1747,7 +1788,7 @@ fn bundled_light_theme_foregrounds_have_strong_canvas_contrast() {
                 key,
                 &format!("{name}.word"),
                 set.foreground,
-                set.word_background,
+                word_on_row(set),
                 4.5,
             );
         }
@@ -1803,20 +1844,32 @@ fn bundled_light_theme_foregrounds_have_strong_canvas_contrast() {
                 );
             }
 
-            for (surface_name, surface) in [
-                ("diff.added", colors.diff.added.background),
-                ("diff.added.word", colors.diff.added.word_background),
-                ("diff.removed", colors.diff.removed.background),
-                ("diff.removed.word", colors.diff.removed.word_background),
-                ("diff.modified", colors.diff.modified.background),
-                ("diff.modified.word", colors.diff.modified.word_background),
+            for (surface_name, surface, minimum) in [
+                ("diff.added", colors.diff.added.background, 6.0),
+                (
+                    "diff.added.word",
+                    word_on_row(colors.diff.added),
+                    SYNTAX_ON_WORD_WASH,
+                ),
+                ("diff.removed", colors.diff.removed.background, 6.0),
+                (
+                    "diff.removed.word",
+                    word_on_row(colors.diff.removed),
+                    SYNTAX_ON_WORD_WASH,
+                ),
+                ("diff.modified", colors.diff.modified.background, 6.0),
+                (
+                    "diff.modified.word",
+                    word_on_row(colors.diff.modified),
+                    SYNTAX_ON_WORD_WASH,
+                ),
             ] {
                 assert_min_contrast(
                     key,
                     &format!("syntax.{token}/{surface_name}"),
                     color,
                     surface,
-                    6.0,
+                    minimum,
                 );
             }
         }

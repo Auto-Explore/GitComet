@@ -173,10 +173,6 @@ impl DiffRenderer {
             this.conflict_three_way_query_segments_cache.extend(built);
         }
 
-        let chosen_bg = with_alpha(
-            theme.colors.accent.foreground,
-            if theme.is_dark { 0.16 } else { 0.12 },
-        );
         let conflict_choices = this.conflict_resolver.conflict_choices.as_slice();
         // kdiff3 change colours: with a real base alignment, the
         // side columns tint only rows whose own line differs from base; the
@@ -393,42 +389,23 @@ impl DiffRenderer {
                         }),
                     };
 
-                    let bg = if per_side_change_rows && !matches!(column, ThreeWayColumn::Base) {
+                    let tint = if is_chosen {
+                        ThreeWayRowTint::Chosen
+                    } else if per_side_change_rows && !matches!(column, ThreeWayColumn::Base) {
                         if this
                             .conflict_resolver
                             .three_way_row_differs_from_base(column, ix)
                         {
-                            match column {
-                                ThreeWayColumn::Ours => with_alpha(
-                                    theme.colors.status.success.foreground,
-                                    if theme.is_dark { 0.10 } else { 0.08 },
-                                ),
-                                _ => with_alpha(
-                                    theme.colors.accent.foreground,
-                                    if theme.is_dark { 0.14 } else { 0.10 },
-                                ),
-                            }
+                            ThreeWayRowTint::Changed
                         } else {
-                            with_alpha(theme.colors.surface.raised, 0.0)
+                            ThreeWayRowTint::Plain
                         }
                     } else if is_in_conflict {
-                        match column {
-                            ThreeWayColumn::Base => with_alpha(
-                                theme.colors.status.warning.foreground,
-                                if theme.is_dark { 0.10 } else { 0.08 },
-                            ),
-                            ThreeWayColumn::Ours => with_alpha(
-                                theme.colors.status.success.foreground,
-                                if theme.is_dark { 0.10 } else { 0.08 },
-                            ),
-                            ThreeWayColumn::Theirs => with_alpha(
-                                theme.colors.accent.foreground,
-                                if theme.is_dark { 0.14 } else { 0.10 },
-                            ),
-                        }
+                        ThreeWayRowTint::Changed
                     } else {
-                        with_alpha(theme.colors.surface.raised, 0.0)
+                        ThreeWayRowTint::Plain
                     };
+                    let bg = three_way_row_background(theme, column, tint);
                     let fg = if line_text.is_some() {
                         theme.colors.foreground.primary
                     } else {
@@ -499,7 +476,7 @@ impl DiffRenderer {
                             min_width,
                             show_line_numbers,
                             line_no,
-                            if is_chosen { chosen_bg } else { bg },
+                            bg,
                             fg,
                             line_text.clone(),
                             styled,
@@ -531,7 +508,6 @@ impl DiffRenderer {
                         .text_color(fg)
                         .whitespace_nowrap()
                         .bg(bg)
-                        .when(is_chosen, |d| d.bg(chosen_bg))
                         .when(is_active_conflict, |d| {
                             d.child(
                                 div()
@@ -669,5 +645,87 @@ impl DiffRenderer {
             }
         }
         elements
+    }
+}
+
+/// Why a three-way column row is tinted: the user picked it, it differs from
+/// base or sits in a conflict, or neither.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum ThreeWayRowTint {
+    Chosen,
+    Changed,
+    Plain,
+}
+
+/// The fill under a three-way column row. The column's changed words wear the
+/// `modified` diff wash over it.
+pub(in crate::view) fn three_way_row_background(
+    theme: crate::theme::AppTheme,
+    column: ThreeWayColumn,
+    tint: ThreeWayRowTint,
+) -> gpui::Rgba {
+    let dark = theme.is_dark;
+    match tint {
+        ThreeWayRowTint::Chosen => with_alpha(
+            theme.colors.accent.foreground,
+            if dark { 0.16 } else { 0.12 },
+        ),
+        ThreeWayRowTint::Changed => match column {
+            ThreeWayColumn::Base => with_alpha(
+                theme.colors.status.warning.foreground,
+                if dark { 0.10 } else { 0.08 },
+            ),
+            ThreeWayColumn::Ours => with_alpha(
+                theme.colors.status.success.foreground,
+                if dark { 0.10 } else { 0.08 },
+            ),
+            ThreeWayColumn::Theirs => with_alpha(
+                theme.colors.accent.foreground,
+                if dark { 0.14 } else { 0.10 },
+            ),
+        },
+        ThreeWayRowTint::Plain => with_alpha(theme.colors.surface.raised, 0.0),
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{ThreeWayColumn, ThreeWayRowTint, three_way_row_background};
+    use crate::theme::{
+        AppTheme, MIN_WORD_WASH_DISTANCE, bundled_theme_keys, composite_over, perceptual_distance,
+    };
+
+    /// The merge tool marks a column's changed words with the `modified` wash
+    /// over the row's own tint, so the wash must stand out from every tint.
+    #[test]
+    fn modified_word_wash_stands_out_from_every_three_way_row_fill() {
+        let mut failures = Vec::new();
+        for (key, _) in bundled_theme_keys() {
+            let theme = AppTheme::from_key(&key).expect("bundled theme should load");
+            let wash = theme.colors.diff.modified.word_background;
+            for column in [
+                ThreeWayColumn::Base,
+                ThreeWayColumn::Ours,
+                ThreeWayColumn::Theirs,
+            ] {
+                for tint in [
+                    ThreeWayRowTint::Chosen,
+                    ThreeWayRowTint::Changed,
+                    ThreeWayRowTint::Plain,
+                ] {
+                    let row = composite_over(
+                        theme.colors.surface.canvas,
+                        three_way_row_background(theme, column, tint),
+                    );
+                    let distance = perceptual_distance(row, composite_over(row, wash));
+                    if distance < MIN_WORD_WASH_DISTANCE {
+                        failures.push(format!(
+                            "{key} {column:?} {tint:?}: {distance:.3} < {MIN_WORD_WASH_DISTANCE}"
+                        ));
+                    }
+                }
+            }
+        }
+        assert!(failures.is_empty(), "{}", failures.join("\n"));
     }
 }

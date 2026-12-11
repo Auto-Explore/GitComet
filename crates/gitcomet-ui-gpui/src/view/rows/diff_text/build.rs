@@ -381,9 +381,8 @@ pub(super) fn segments_to_cached_styled_text(
 /// used to derive its own and gave a long line a different word-diff colour from
 /// a short one in the same diff.
 ///
-/// Dark themes carry that token as an alpha over the row and leave the text in
-/// its syntax colour; light themes carry it opaque, which would drown syntax
-/// colours, so the diff foreground is pinned instead.
+/// The wash is painted over the row's own fill, plain or selected. Light
+/// themes also pin the diff foreground, for text that syntax leaves uncoloured.
 pub(in crate::view::rows) fn word_highlight_colors(
     theme: AppTheme,
     kind: crate::theme::DiffColorKind,

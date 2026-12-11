@@ -646,6 +646,77 @@ fn difftastic_rows_mark_their_tokens_not_their_lines(cx: &mut gpui::TestAppConte
     }
 }
 
+/// #870: in Split, the line engine marks only the words each side changed,
+/// and their wash stands out from the row it is painted over.
+#[gpui::test]
+fn split_rows_mark_only_the_words_each_side_changed(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let target = push_regular_diff_content_mode_state(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(934),
+        "split_word_marks",
+        PathBuf::from("notes.txt"),
+        "@@ -1,2 +1,2 @@\n-this is old text\n-archive.format(value)\n+this is new text\n+format(value)\n"
+            .to_string(),
+        "this is old text\narchive.format(value)\n".to_string(),
+        "this is new text\nformat(value)\n".to_string(),
+    );
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.diff_renderer.update(cx, |pane, cx| {
+                pane.diff_view = DiffViewMode::Split;
+                pane.clear_diff_text_style_caches();
+                cx.notify();
+            });
+        });
+    });
+    wait_for_main_pane_condition(
+        cx,
+        &view,
+        "a split diff of two modified rows",
+        |pane| {
+            pane.file_diff_cache_target == Some(target.clone())
+                && pane.diff_view == DiffViewMode::Split
+                && pane.diff_visible_len() == 2
+        },
+        |pane| format!("rows={}", pane.diff_visible_len()),
+    );
+
+    let ranges = cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.diff_renderer.update(cx, |pane, _cx| {
+                [
+                    (0, DiffTextRegion::SplitLeft),
+                    (0, DiffTextRegion::SplitRight),
+                    (1, DiffTextRegion::SplitLeft),
+                    (1, DiffTextRegion::SplitRight),
+                ]
+                .map(|(row, region)| pane.file_diff_split_word_ranges(row, region).to_vec())
+            })
+        })
+    });
+    assert_eq!(ranges, [vec![8..11], vec![8..11], vec![0..8], vec![]]);
+
+    let left = draw_paint_record_for_visible_ix(cx, &view, 0, DiffTextRegion::SplitLeft);
+    let row = left.row_bg.expect("a modified row has a fill");
+    let wash: gpui::Rgba = palette::IntoColor::into_color(
+        left.highlights
+            .iter()
+            .find_map(|(range, _, background)| range.contains(&8).then_some(*background))
+            .flatten()
+            .expect("the changed word wears a wash"),
+    );
+    let distance = crate::theme::perceptual_distance(row, crate::theme::composite_over(row, wash));
+    assert!(
+        distance >= crate::theme::MIN_WORD_WASH_DISTANCE,
+        "the wash only moves its row by {distance:.3}"
+    );
+}
+
 /// Collapsed mode renders the same file-diff rows as Full, so a click in it must
 /// pair too. Gating on `is_file_diff_view_active()` (which demands
 /// `DiffContentMode::Full`) silently excluded this whole mode.

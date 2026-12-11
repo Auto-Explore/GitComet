@@ -1115,5 +1115,6 @@ mod layout;
 mod navigation;
 mod rebuild_retry;
 mod selection;
+mod word_wash_capture;
 mod wrapping;
 mod zero_rows;

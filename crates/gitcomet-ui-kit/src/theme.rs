@@ -2086,6 +2086,38 @@ pub fn layer_over(base: Rgba, overlay: Rgba) -> Rgba {
     )
 }
 
+/// The least a changed-word wash must change the fill it is painted on, by
+/// [`perceptual_distance`]. GitHub's own diff sits near 0.10; a wash that
+/// vanished into its row (#870) measured 0.003 to 0.045.
+#[cfg(any(test, feature = "test-support"))]
+pub const MIN_WORD_WASH_DISTANCE: f32 = 0.07;
+
+/// How far apart two opaque colours look: their distance in OKLab, where a
+/// step near 0.02 is about the smallest most people notice.
+#[cfg(any(test, feature = "test-support"))]
+pub fn perceptual_distance(a: Rgba, b: Rgba) -> f32 {
+    fn oklab(color: Rgba) -> [f32; 3] {
+        let linear = |channel: f32| {
+            if channel <= 0.04045 {
+                channel / 12.92
+            } else {
+                ((channel + 0.055) / 1.055).powf(2.4)
+            }
+        };
+        let (r, g, b) = (linear(color.red), linear(color.green), linear(color.blue));
+        let l = (0.412_221_47 * r + 0.536_332_5 * g + 0.051_445_995 * b).cbrt();
+        let m = (0.211_903_5 * r + 0.680_699_5 * g + 0.107_396_96 * b).cbrt();
+        let s = (0.088_302_46 * r + 0.281_718_85 * g + 0.629_978_7 * b).cbrt();
+        [
+            0.210_454_26 * l + 0.793_617_8 * m - 0.004_072_047 * s,
+            1.977_998_5 * l - 2.428_592_2 * m + 0.450_593_7 * s,
+            0.025_904_037 * l + 0.782_771_77 * m - 0.808_675_8 * s,
+        ]
+    }
+    let (a, b) = (oklab(a), oklab(b));
+    ((a[0] - b[0]).powi(2) + (a[1] - b[1]).powi(2) + (a[2] - b[2]).powi(2)).sqrt()
+}
+
 /// A fixed, deliberately-distinct purple flagging that the user is browsing a
 /// historical commit rather than the live repository state. Intentionally outside
 /// the theme palette so it reads as "off-live" in every theme.
