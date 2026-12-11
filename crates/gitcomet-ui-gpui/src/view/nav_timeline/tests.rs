@@ -222,6 +222,44 @@ fn test_binding_the_initial_history_updates_saved_visits_and_an_existing_request
 }
 
 #[test]
+fn test_visits_naming_a_step_rewritten_in_place_follow_it_and_can_be_tried_again() {
+    let ids = history_ids(3);
+    let (root, replaced, rewrite) = (ids[0], ids[1], ids[2]);
+    let (mut timeline, [elsewhere, start, rewritten, _]) = visited([
+        history(B, replaced),
+        history(A, root),
+        history(A, replaced),
+        view(A, "one"),
+    ]);
+    let declined = timeline.prepare_existing(rewritten, Some(Back)).unwrap();
+    timeline.decline(declined.request);
+    assert_eq!(steps(&timeline, Back), [start, elsewhere]);
+
+    timeline.follow_replacements(A, |id| (id == replaced).then_some(rewrite));
+    assert_eq!(timeline.entry(rewritten), Some(&history(A, rewrite)));
+    assert_eq!(timeline.entry(start), Some(&history(A, root)));
+    assert_eq!(timeline.entry(elsewhere), Some(&history(B, replaced)));
+    assert_eq!(steps(&timeline, Back), [rewritten, start, elsewhere]);
+}
+
+#[test]
+fn test_a_request_for_a_step_rewritten_in_place_lands_on_the_rewrite() {
+    let ids = history_ids(3);
+    let (root, replaced, rewrite) = (ids[0], ids[1], ids[2]);
+    let (mut timeline, [_, target, _]) =
+        visited([history(A, root), history(A, replaced), view(A, "one")]);
+    let pending = step(&mut timeline, Back);
+    assert_eq!(pending.target, Some(target));
+
+    timeline.follow_replacements(A, |id| (id == replaced).then_some(rewrite));
+    let pending = timeline.pending().cloned().unwrap();
+    assert_eq!(pending.entry, history(A, rewrite));
+    let accepted = timeline.accept(pending.request).unwrap();
+    assert_eq!(accepted.entry, history(A, rewrite));
+    assert_eq!(timeline.current_id(), Some(target));
+}
+
+#[test]
 fn test_binding_a_new_history_request_makes_its_recorded_root_exact_after_eviction() {
     let ids = history_ids(2);
     let live_history = |entry: &Entry| match entry.destination {

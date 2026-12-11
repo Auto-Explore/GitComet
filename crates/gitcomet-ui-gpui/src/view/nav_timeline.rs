@@ -337,6 +337,41 @@ impl NavTimeline {
         }
     }
 
+    /// `repo`'s History rewrote steps in place: the visits naming one, and a
+    /// request heading for one, continue at the entry `replacement` names.
+    pub(in crate::view) fn follow_replacements(
+        &mut self,
+        repo: RepoKey,
+        replacement: impl Fn(NavEntryId) -> Option<NavEntryId>,
+    ) {
+        let follow = |entry: &mut Entry| {
+            if entry.repo != repo {
+                return false;
+            }
+            let Destination::History(Some(id)) = entry.destination else {
+                return false;
+            };
+            let Some(to) = replacement(id) else {
+                return false;
+            };
+            entry.destination = Destination::History(Some(to));
+            true
+        };
+        let mut followed = false;
+        for visit in &mut self.visits {
+            if follow(&mut visit.entry) {
+                visit.declined = false;
+                followed = true;
+            }
+        }
+        if let Some(pending) = &mut self.pending {
+            followed |= follow(&mut pending.entry);
+        }
+        if followed {
+            self.cancel_redundant_target();
+        }
+    }
+
     pub(in crate::view) fn update_place(
         &mut self,
         repo: RepoKey,

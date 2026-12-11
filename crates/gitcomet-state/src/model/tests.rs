@@ -1848,3 +1848,119 @@ fn nav_stack_entry_ids_survive_the_cap() {
     stack.step(ViewNavDir::Back);
     assert_eq!(stack.current_id(), last);
 }
+
+#[test]
+fn nav_stack_fate_follows_a_step_through_rewrites_in_place_and_a_fold() {
+    let mut stack = NavStack::<u32>::default();
+    stack.record(1);
+    let first = stack.current_id().unwrap();
+    stack.record(2);
+    let step = stack.current_id().unwrap();
+    assert_eq!(stack.fate(step), EntryFate::Held);
+
+    stack.reconcile(3, false);
+    let rewritten = stack.current_id().unwrap();
+    assert_eq!(stack.fate(step), EntryFate::Replaced(rewritten));
+    stack.reconcile(4, false);
+    let rewritten_again = stack.current_id().unwrap();
+    assert_eq!(stack.fate(step), EntryFate::Replaced(rewritten_again));
+    assert_eq!(stack.fate(rewritten), EntryFate::Replaced(rewritten_again));
+
+    // A rewrite equal to the step before it folds into that step.
+    stack.reconcile(1, false);
+    assert_eq!(stack.current_id(), Some(first));
+    for id in [step, rewritten, rewritten_again] {
+        assert_eq!(stack.fate(id), EntryFate::Replaced(first));
+    }
+    assert_eq!(stack.fate(first), EntryFate::Held);
+}
+
+#[test]
+fn nav_stack_fate_holds_a_retired_entry() {
+    let mut stack = NavStack::<u32>::default();
+    stack.record(1);
+    let retired = stack.current_id().unwrap();
+    stack.update_live_entries(None, |_| false);
+    assert_eq!(stack.get(retired), None);
+    assert_eq!(stack.fate(retired), EntryFate::Held);
+}
+
+#[test]
+fn nav_stack_fate_drops_entries_and_their_replacements_once_gone() {
+    let mut stack = NavStack::<usize>::default();
+    stack.record(0);
+    let evicted = stack.current_id().unwrap();
+    for entry in 1..=NAV_HISTORY_CAP {
+        stack.record(entry);
+    }
+    assert_eq!(
+        stack.fate(evicted),
+        EntryFate::Dropped,
+        "evicted by the cap"
+    );
+
+    let mut stack = NavStack::<u32>::default();
+    stack.record(1);
+    stack.record(2);
+    let step = stack.current_id().unwrap();
+    stack.reconcile(3, false);
+    let rewritten = stack.current_id().unwrap();
+    stack.step(ViewNavDir::Back);
+    stack.record(4);
+    for id in [step, rewritten] {
+        assert_eq!(stack.fate(id), EntryFate::Dropped, "a new step after Back");
+    }
+
+    let current = stack.current_id().unwrap();
+    stack.reconcile(5, false);
+    let rewritten = stack.current_id().unwrap();
+    assert_eq!(stack.fate(current), EntryFate::Replaced(rewritten));
+    stack.clear();
+    for id in [current, rewritten] {
+        assert_eq!(stack.fate(id), EntryFate::Dropped, "cleared");
+    }
+}
+
+#[test]
+fn nav_stack_fate_remembers_only_the_latest_replacements_of_a_step() {
+    let mut stack = NavStack::<usize>::default();
+    stack.record(0);
+    let first = stack.current_id().unwrap();
+    stack.reconcile(1, false);
+    let second = stack.current_id().unwrap();
+    for value in 2..=NAV_HISTORY_CAP + 1 {
+        stack.reconcile(value, false);
+    }
+    let current = stack.current_id().unwrap();
+    assert_eq!(stack.fate(first), EntryFate::Dropped);
+    assert_eq!(stack.fate(second), EntryFate::Replaced(current));
+}
+
+#[test]
+fn nav_stack_fate_leaves_an_id_issued_later_unjudged() {
+    let mut stack = NavStack::<u32>::default();
+    stack.record(1);
+    let earlier = stack.clone();
+    stack.record(2);
+    let later = stack.current_id().unwrap();
+    assert_eq!(earlier.fate(later), EntryFate::Unissued);
+    assert_eq!(stack.fate(later), EntryFate::Held);
+}
+
+#[test]
+fn nav_stack_fate_forgets_replacements_when_history_resets_on_open() {
+    let mut stack = NavStack::<MainViewSnapshot>::default();
+    stack.record(MainViewSnapshot::default());
+    let root = stack.current_id().unwrap();
+    stack.record(MainViewSnapshot {
+        selected_commit: Some(CommitId("a".into())),
+        ..MainViewSnapshot::default()
+    });
+    let step = stack.current_id().unwrap();
+    stack.reconcile(MainViewSnapshot::default(), false);
+    assert_eq!(stack.fate(step), EntryFate::Replaced(root));
+
+    stack.reset_on_open(true);
+    assert_eq!(stack.current_id(), Some(root));
+    assert_eq!(stack.fate(step), EntryFate::Dropped);
+}

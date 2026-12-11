@@ -194,6 +194,19 @@ impl MainViewSnapshot {
 #[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
 pub struct NavEntryId(u64);
 
+/// What became of the entry an id named, as one snapshot of its stack knows it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum EntryFate {
+    /// Still in the stack, retired or not.
+    Held,
+    /// Rewritten in place: the held entry that continues it.
+    Replaced(NavEntryId),
+    /// Evicted, truncated after Back, or cleared.
+    Dropped,
+    /// Newer than this snapshot.
+    Unissued,
+}
+
 /// A window issues navigation requests in rising order.
 #[derive(Clone, Copy, Debug, Eq, Ord, PartialEq, PartialOrd)]
 pub struct NavRequestId(pub u64);
@@ -290,6 +303,30 @@ struct NavEntry<T> {
     id: NavEntryId,
     value: T,
     retired: Option<Retirement>,
+    /// The ids this entry continues after rewrites in place, oldest first and at
+    /// most [`NAV_HISTORY_CAP`]. Shared, since every dispatch clones the state.
+    replaced: Option<Arc<[NavEntryId]>>,
+}
+
+impl<T> NavEntry<T> {
+    fn replaces(&self, id: NavEntryId) -> bool {
+        self.replaced
+            .as_deref()
+            .is_some_and(|ids| ids.contains(&id))
+    }
+
+    /// Hands what this entry continues, and the entry itself, to the one replacing it.
+    fn pass_to(self, successor: &mut Option<Arc<[NavEntryId]>>) {
+        let ids: Vec<_> = successor
+            .as_deref()
+            .into_iter()
+            .chain(self.replaced.as_deref())
+            .flatten()
+            .copied()
+            .chain([self.id])
+            .collect();
+        *successor = Some(ids[ids.len().saturating_sub(NAV_HISTORY_CAP)..].into());
+    }
 }
 
 /// A retired entry comes back only when `restored_by` returns its own file to its path.
@@ -384,11 +421,29 @@ impl<T> NavStack<T> {
         self.at(self.index_of(id)?)
     }
 
+    /// What became of the entry `id` named.
+    pub fn fate(&self, id: NavEntryId) -> EntryFate {
+        if id.0 >= self.next_id {
+            EntryFate::Unissued
+        } else if self.entries.iter().any(|entry| entry.id == id) {
+            EntryFate::Held
+        } else if let Some(entry) = self.entries.iter().find(|entry| entry.replaces(id)) {
+            EntryFate::Replaced(entry.id)
+        } else {
+            EntryFate::Dropped
+        }
+    }
+
     fn push(&mut self, entry: T) {
+        self.push_replacing(entry, None);
+    }
+
+    fn push_replacing(&mut self, entry: T, replaced: Option<Arc<[NavEntryId]>>) {
         self.entries.push(NavEntry {
             id: NavEntryId(self.next_id),
             value: entry,
             retired: None,
+            replaced,
         });
         self.next_id += 1;
     }
@@ -500,20 +555,28 @@ impl<T: Clone + PartialEq> NavStack<T> {
     }
 
     /// Rewrites the live tail entry in place; a rewrite that matches the entry
-    /// before it removes the tail instead of leaving a duplicate.
+    /// before it removes the tail instead of leaving a duplicate. Either way the
+    /// entry that continues the tail records the ids it replaced.
     fn replace_tail(&mut self, entry: T) {
-        if self.unrecorded_tail.take().is_none() {
-            self.entries.pop();
-        }
+        let replaced = match self.unrecorded_tail.take() {
+            Some(_) => None,
+            None => self.entries.pop(),
+        };
         if self.cursor > 0
-            && self
-                .entries
-                .get(self.cursor - 1)
-                .is_some_and(|previous| previous.retired.is_none() && previous.value == entry)
+            && let Some(previous) = self.entries.get_mut(self.cursor - 1)
+            && previous.retired.is_none()
+            && previous.value == entry
         {
             self.cursor -= 1;
+            if let Some(replaced) = replaced {
+                replaced.pass_to(&mut previous.replaced);
+            }
         } else {
-            self.push(entry);
+            let mut successor = None;
+            if let Some(replaced) = replaced {
+                replaced.pass_to(&mut successor);
+            }
+            self.push_replacing(entry, successor);
             self.bound_tail();
         }
     }
@@ -583,6 +646,7 @@ impl NavStack<MainViewSnapshot> {
     pub(crate) fn reset_on_open(&mut self, first_open: bool) {
         if first_open && self.initial_root().is_some() {
             self.entries.truncate(1);
+            self.entries[0].replaced = None;
             self.unrecorded_tail = None;
             self.cursor = 0;
         } else {

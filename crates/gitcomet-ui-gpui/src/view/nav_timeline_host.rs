@@ -11,7 +11,7 @@ use super::{
 use gitcomet_core::domain::CommitId;
 use gitcomet_extension_api::{ContributionId, Place, PlaceDecision, PlaceRestore, ShowPlace};
 use gitcomet_state::model::{
-    MainViewSnapshot, NavEntryId, NavRequestId, NavigationOutcome, NavigationTarget,
+    EntryFate, MainViewSnapshot, NavEntryId, NavRequestId, NavigationOutcome, NavigationTarget,
     NavigationVisitKind, ViewNavDir,
 };
 use gitcomet_state::msg::NavigationMsg;
@@ -63,6 +63,20 @@ impl WindowNavigation {
             {
                 self.timeline.bind_initial_history(repo_key(repo), id);
             }
+        }
+    }
+
+    /// Visits naming a History step that its repository rewrote in place
+    /// continue at the rewrite. Runs after a publication's visits are recorded,
+    /// since a later reduce in the same publication can rewrite their steps.
+    fn follow_replacements(&mut self, state: &AppState) {
+        for repo in &state.repos {
+            let history = &repo.navigation.main_history;
+            self.timeline
+                .follow_replacements(repo_key(repo), |id| match history.fate(id) {
+                    EntryFate::Replaced(to) => Some(to),
+                    EntryFate::Held | EntryFate::Dropped | EntryFate::Unissued => None,
+                });
         }
     }
 }
@@ -200,6 +214,7 @@ impl GitCometView {
             .navigation
             .bind_new_history_roots(&self.state, &state);
         self.consume_with_acknowledgement(&state, state.nav_visit_seq);
+        self.repositories.navigation.follow_replacements(&state);
         state
     }
 
@@ -281,6 +296,7 @@ impl GitCometView {
         });
         // Any later deliberate visit has priority over the outstanding presentation.
         self.consume_with_acknowledgement(&state, state.nav_visit_seq);
+        self.repositories.navigation.follow_replacements(&state);
         if self
             .repositories
             .navigation

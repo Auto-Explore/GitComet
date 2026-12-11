@@ -18,6 +18,7 @@ use std::rc::Rc;
 mod filesystem;
 mod input_order;
 mod publication;
+mod replacements;
 mod reveal;
 
 const STORE_WAIT: Duration = Duration::from_secs(10);
