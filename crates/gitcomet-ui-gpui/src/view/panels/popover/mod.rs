@@ -1056,7 +1056,22 @@ pub(super) fn popover_detail(theme: AppTheme, text: impl Into<SharedString>) -> 
         .child(text.into())
 }
 
-/// A bordered row of segment buttons with a 1px divider between each, the
+/// One choice of a [`segmented_row`], filled like an open control when it is
+/// the selected one.
+pub(super) fn segment_button(
+    id: impl Into<SharedString>,
+    label: impl Into<SharedString>,
+    selected: bool,
+    theme: AppTheme,
+) -> components::Button {
+    components::Button::new(id, label)
+        .borderless()
+        .style(components::ButtonStyle::Subtle)
+        .selected(selected)
+        .selected_bg(components::control_open_background(theme))
+}
+
+/// A bordered row of [`segment_button`]s with a 1px divider between each, the
 /// pill choice the prompts share.
 pub(super) fn segmented_row(
     id: &'static str,

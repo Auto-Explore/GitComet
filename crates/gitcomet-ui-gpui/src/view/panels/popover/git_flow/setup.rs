@@ -1,8 +1,7 @@
 //! The Setup dialog's preset choice.
 
-use super::super::{PopoverHost, popover_scaled_px_fn, segmented_row};
+use super::super::{PopoverHost, popover_scaled_px_fn, segment_button, segmented_row};
 use crate::theme::AppTheme;
-use crate::view::components;
 use gitcomet_core::git_flow::settings::FlowPreset;
 use gpui::div;
 use gpui::prelude::*;
@@ -35,14 +34,15 @@ pub(super) fn preset_picker(
     let presets: Vec<_> = FlowPreset::ALL
         .into_iter()
         .map(|preset| {
-            components::Button::new(preset_id(preset), preset_label(preset))
-                .borderless()
-                .style(components::ButtonStyle::Subtle)
-                .selected(preset == selected)
-                .selected_bg(theme.colors.interaction.pressed_background)
-                .on_click(theme, cx, move |this, _e, window, cx| {
-                    this.select_git_flow_preset(preset, window, cx);
-                })
+            segment_button(
+                preset_id(preset),
+                preset_label(preset),
+                preset == selected,
+                theme,
+            )
+            .on_click(theme, cx, move |this, _e, window, cx| {
+                this.select_git_flow_preset(preset, window, cx);
+            })
         })
         .collect();
     let pill = segmented_row("git_flow_preset", theme, presets);

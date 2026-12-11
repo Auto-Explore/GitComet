@@ -34,14 +34,15 @@ fn scope_picker(
         .iter()
         .copied()
         .map(|scope| {
-            components::Button::new(scope_button_id(scope), scope_label(scope))
-                .borderless()
-                .style(components::ButtonStyle::Subtle)
-                .selected(scope == selected)
-                .selected_bg(theme.colors.interaction.pressed_background)
-                .on_click(theme, cx, move |this, _e, _w, cx| {
-                    this.set_add_to_gitignore_scope(scope, cx);
-                })
+            super::segment_button(
+                scope_button_id(scope),
+                scope_label(scope),
+                scope == selected,
+                theme,
+            )
+            .on_click(theme, cx, move |this, _e, _w, cx| {
+                this.set_add_to_gitignore_scope(scope, cx);
+            })
         })
         .collect();
     let pill = super::segmented_row("add_to_gitignore_scope", theme, segments);
