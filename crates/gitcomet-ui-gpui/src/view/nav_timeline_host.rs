@@ -15,10 +15,14 @@ use gitcomet_state::model::{
     NavigationVisitKind, ViewNavDir,
 };
 use gitcomet_state::msg::NavigationMsg;
+use gitcomet_state::store::AppStore;
 use rustc_hash::FxHashMap;
+use std::rc::Rc;
 
+pub(in crate::view) mod history_visit_data;
 mod input_order;
 mod menu;
+use history_visit_data::SharedHistoryVisits;
 use input_order::WindowCommand;
 
 pub(super) enum PlaceChange {
@@ -37,6 +41,8 @@ pub(super) struct WindowNavigation {
     store_request: Option<StoreNavigation>,
     places: FxHashMap<(RepoKey, ContributionId), Place>,
     reveal: Option<RevealJump>,
+    /// What extensions kept with History visits, shared with the window's host.
+    pub(super) visit_data: SharedHistoryVisits,
 }
 
 struct RevealJump {
@@ -46,9 +52,10 @@ struct RevealJump {
 }
 
 impl WindowNavigation {
-    pub(super) fn new(seen_visit: u64) -> Self {
+    pub(super) fn new(seen_visit: u64, visit_data: SharedHistoryVisits) -> Self {
         Self {
             seen_visit,
+            visit_data,
             ..Self::default()
         }
     }
@@ -62,14 +69,16 @@ impl WindowNavigation {
                 })
             {
                 self.timeline.bind_initial_history(repo_key(repo), id);
+                self.visit_data.borrow_mut().bind_root(repo_key(repo), id);
             }
         }
     }
 
-    /// Visits naming a History step that its repository rewrote in place
-    /// continue at the rewrite. Runs after a publication's visits are recorded,
-    /// since a later reduce in the same publication can rewrite their steps.
-    fn follow_replacements(&mut self, state: &AppState) {
+    /// Visits, and what extensions kept with them, continue at the step that
+    /// replaced theirs in place; data kept with a dropped step goes. Runs after
+    /// a publication's visits are recorded, since a later reduce in the same
+    /// publication can rewrite their steps.
+    fn follow_history(&mut self, state: &AppState) {
         for repo in &state.repos {
             let history = &repo.navigation.main_history;
             self.timeline
@@ -77,8 +86,20 @@ impl WindowNavigation {
                     EntryFate::Replaced(to) => Some(to),
                     EntryFate::Held | EntryFate::Dropped | EntryFate::Unissued => None,
                 });
+            self.visit_data
+                .borrow_mut()
+                .follow(repo_key(repo), |id| history.fate(id));
         }
     }
+}
+
+/// The state a navigation input acts on: the store's newest, unless its
+/// navigation publication was cancelled, else the one shown.
+pub(super) fn navigation_snapshot(store: &AppStore, shown: &Arc<AppState>) -> Arc<AppState> {
+    store
+        .try_snapshot()
+        .filter(|state| !state.navigation_publication_cancelled())
+        .unwrap_or_else(|| Arc::clone(shown))
 }
 
 enum Presentation {
@@ -202,10 +223,7 @@ impl GitCometView {
     }
 
     fn navigation_snapshot(&self) -> Arc<AppState> {
-        self.store
-            .try_snapshot()
-            .filter(|state| !state.navigation_publication_cancelled())
-            .unwrap_or_else(|| Arc::clone(&self.state))
+        navigation_snapshot(&self.store, &self.state)
     }
 
     pub(in crate::view) fn consume_visits_before_input(&mut self) -> Arc<AppState> {
@@ -214,7 +232,7 @@ impl GitCometView {
             .navigation
             .bind_new_history_roots(&self.state, &state);
         self.consume_with_acknowledgement(&state, state.nav_visit_seq);
-        self.repositories.navigation.follow_replacements(&state);
+        self.repositories.navigation.follow_history(&state);
         state
     }
 
@@ -296,7 +314,7 @@ impl GitCometView {
         });
         // Any later deliberate visit has priority over the outstanding presentation.
         self.consume_with_acknowledgement(&state, state.nav_visit_seq);
-        self.repositories.navigation.follow_replacements(&state);
+        self.repositories.navigation.follow_history(&state);
         if self
             .repositories
             .navigation
@@ -370,6 +388,11 @@ impl GitCometView {
             .navigation
             .places
             .retain(|(key, _), _| open(*key));
+        self.repositories
+            .navigation
+            .visit_data
+            .borrow_mut()
+            .retain_repos(open);
         if let Some((visit, dir)) = retry {
             self.start_visit(visit, Some(dir), window, cx);
         }
@@ -886,6 +909,10 @@ impl GitCometView {
         }
         self.repositories.navigation.preparation = None;
         self.show_repository_canvas(cx);
+        if let (Destination::History(entry), Some(_)) = (&pending.entry.destination, pending.target)
+        {
+            self.restore_history_visit(&repo, *entry, window, cx);
+        }
         self.select_routed_for_repo(repo, RoutedArea::Main, view, window, cx);
         match presentation {
             Some(Presentation::Extension(show)) => show(window, cx),
@@ -912,6 +939,58 @@ impl GitCometView {
         }
         self.sync_timeline_navigation(cx);
         cx.notify();
+    }
+
+    /// Hands each contribution back what it kept with the History visit that
+    /// Back, Forward or the history menu just showed. Deferred, so state
+    /// observers see the arrival first. The visit's own data is kept again
+    /// before the handlers run, over whatever an observer kept with it on
+    /// arrival from the state it was leaving.
+    fn restore_history_visit(
+        &self,
+        repo: &RepoState,
+        entry: Option<NavEntryId>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let key = repo_key(repo);
+        let kept = self
+            .repositories
+            .navigation
+            .visit_data
+            .borrow()
+            .kept(key, entry);
+        if kept.is_empty() {
+            return;
+        }
+        let (Some(visit), Some(registry), Some(context)) = (
+            self.repositories.navigation.timeline.current_id(),
+            super::extension_host::registry(cx),
+            self.repository_view_context(repo),
+        ) else {
+            return;
+        };
+        let visit_data = Rc::clone(&self.repositories.navigation.visit_data);
+        let root = cx.weak_entity();
+        window.defer(cx, move |window, cx| {
+            for (contribution, data) in &kept {
+                visit_data
+                    .borrow_mut()
+                    .keep(key, entry, contribution.clone(), Rc::clone(data));
+            }
+            let arrived = root.upgrade().is_some_and(|root| {
+                let timeline = &root.read(cx).repositories.navigation.timeline;
+                timeline.current_id() == Some(visit) && timeline.pending().is_none()
+            });
+            if !arrived {
+                return;
+            }
+            for (id, handler) in registry.history_visit_handlers() {
+                if let Some((_, data)) = kept.iter().find(|(contribution, _)| contribution == id) {
+                    (handler.restore)(context.clone(), data.as_ref(), window, cx);
+                }
+            }
+        });
     }
 
     fn decline_navigation(

@@ -215,6 +215,15 @@ pub trait WindowHostImpl {
     ) -> Result<(), HostError> {
         Err(HostError::Unsupported)
     }
+    fn update_history_visit(
+        &self,
+        _repository: &RepositoryHandle,
+        _contribution: &ContributionId,
+        _data: Rc<dyn std::any::Any>,
+        _cx: &mut App,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unsupported)
+    }
     fn open_settings_at(
         &self,
         target: crate::SettingsTarget,
@@ -688,6 +697,24 @@ impl WindowHost {
     ) -> Result<(), HostError> {
         self.check(repository, cx)?;
         self.0.places_changed(repository, view, cx)
+    }
+
+    /// Keeps `data` with the History visit `repository` is on now, in place of
+    /// what `contribution` kept there before. The visit is the repository's
+    /// current History entry, also while a view is in front of History. When
+    /// Back, Forward or the history menu returns to that visit, the
+    /// contribution's [`HistoryVisitHandler`](crate::HistoryVisitHandler) gets
+    /// the data back. A missing handler returns [`HostError::Unsupported`].
+    pub fn update_history_visit(
+        &self,
+        repository: &RepositoryHandle,
+        contribution: &ContributionId,
+        data: impl std::any::Any,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.check(repository, cx)?;
+        self.0
+            .update_history_visit(repository, contribution, Rc::new(data), cx)
     }
 
     pub fn open_settings_at(

@@ -6,6 +6,11 @@
 //! and refreshes the current place with [`WindowHost::update_place`](crate::WindowHost::update_place).
 //! Its [`PlaceHandler`] prepares a requested place before the host selects it.
 //! A view without a handler is one place, named by its title.
+//!
+//! History's own visits belong to the host. A contribution can keep data with
+//! one through [`WindowHost::update_history_visit`](crate::WindowHost::update_history_visit),
+//! and its [`HistoryVisitHandler`] gets that data back when Back or Forward
+//! returns there.
 
 use crate::contributions::RepositoryViewContext;
 use gitcomet_ui_kit::gpui::{App, SharedString, Window};
@@ -128,6 +133,28 @@ impl PlaceHandler {
     ) -> Self {
         self.available = Rc::new(available);
         self
+    }
+}
+
+pub type RestoreHistoryVisit = Rc<dyn Fn(RepositoryViewContext, &dyn Any, &mut Window, &mut App)>;
+
+/// How a contribution restores what it kept with a History visit.
+#[derive(Clone)]
+#[non_exhaustive]
+pub struct HistoryVisitHandler {
+    /// Gets the data the contribution last kept with the visit that Back,
+    /// Forward or the history menu returned to, after the window shows it and
+    /// state observers have run.
+    pub restore: RestoreHistoryVisit,
+}
+
+impl HistoryVisitHandler {
+    pub fn new(
+        restore: impl Fn(RepositoryViewContext, &dyn Any, &mut Window, &mut App) + 'static,
+    ) -> Self {
+        Self {
+            restore: Rc::new(restore),
+        }
     }
 }
 

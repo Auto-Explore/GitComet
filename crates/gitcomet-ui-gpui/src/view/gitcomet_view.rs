@@ -731,6 +731,8 @@ impl GitCometView {
             preferences: super::hosted::environment::DiffPreferences::Window(ui_model.downgrade()),
             window: window.window_handle(),
         };
+        let history_visits =
+            super::nav_timeline_host::history_visit_data::SharedHistoryVisits::default();
         let extension_window = super::extension_host::ExtensionWindow::new(
             window,
             &store,
@@ -744,6 +746,7 @@ impl GitCometView {
             } else {
                 gitcomet_core::identity::WindowKind::Main
             },
+            std::rc::Rc::clone(&history_visits),
             cx,
         );
         let focused_diff_pane = focused_diff.and_then(|config| {
@@ -1199,6 +1202,7 @@ impl GitCometView {
             repositories: WindowRepositories {
                 navigation: super::nav_timeline_host::WindowNavigation::new(
                     initial_state.nav_visit_seq,
+                    history_visits,
                 ),
                 active: ui_model.read(cx).active_repo_index.clone(),
                 registered_workdirs: Default::default(),

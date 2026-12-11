@@ -631,9 +631,7 @@ impl GitCometView {
         &self,
         repository: &gitcomet_extension_api::RepositoryHandle,
     ) -> Option<&RepoState> {
-        self.state.repos.iter().find(|repo| {
-            repo.id == repository.repo_id() && repo.lifetime() == repository.lifetime()
-        })
+        super::extension_host::repo_for(&self.state, repository)
     }
 
     /// Shows the built-in content (`None`) or contribution `index` in

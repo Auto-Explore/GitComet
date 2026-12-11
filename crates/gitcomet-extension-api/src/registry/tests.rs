@@ -350,6 +350,62 @@ fn canvas_overlays_keep_order_and_reject_duplicates() {
     );
 }
 
+fn history_visit_handler() -> crate::HistoryVisitHandler {
+    crate::HistoryVisitHandler::new(|_, _, _: &mut Window, _: &mut App| {
+        unreachable!("registration never restores a visit")
+    })
+}
+
+#[test]
+fn history_visit_handlers_keep_order_and_reject_duplicates() {
+    let registry = build(vec![
+        Fixture {
+            id: "com.example.a",
+            register: |r| {
+                r.history_visit_handler("lens", history_visit_handler())
+                    .history_visit_handler("notes", history_visit_handler());
+            },
+        },
+        Fixture {
+            id: "com.example.b",
+            register: |r| {
+                r.history_visit_handler("lens", history_visit_handler());
+            },
+        },
+    ])
+    .expect("valid registrations");
+    let ids: Vec<String> = registry
+        .history_visit_handlers()
+        .iter()
+        .map(|(id, _)| id.to_string())
+        .collect();
+    assert_eq!(
+        ids,
+        [
+            "com.example.a/lens",
+            "com.example.a/notes",
+            "com.example.b/lens"
+        ]
+    );
+
+    let errors = build(vec![Fixture {
+        id: "com.example.a",
+        register: |r| {
+            r.history_visit_handler("lens", history_visit_handler())
+                .history_visit_handler("lens", history_visit_handler());
+        },
+    }])
+    .err()
+    .expect("a duplicate handler");
+    let messages: Vec<String> = errors.iter().map(ToString::to_string).collect();
+    assert!(
+        messages.iter().any(|message| {
+            message.contains("history visit handler com.example.a/lens is declared twice")
+        }),
+        "{messages:#?}"
+    );
+}
+
 #[test]
 fn crash_report_action_has_one_owner() {
     let provider = || Fixture {

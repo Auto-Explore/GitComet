@@ -191,7 +191,8 @@ impl MainViewSnapshot {
     }
 }
 
-#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+/// Issued in rising order within its stack.
+#[derive(Clone, Copy, Debug, Eq, Hash, Ord, PartialEq, PartialOrd)]
 pub struct NavEntryId(u64);
 
 /// What became of the entry an id named, as one snapshot of its stack knows it.

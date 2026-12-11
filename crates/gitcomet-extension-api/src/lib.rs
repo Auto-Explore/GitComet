@@ -37,7 +37,9 @@ pub mod lifecycle;
 pub mod markdown;
 pub mod navigation;
 pub use markdown::{MarkdownTextStyle, MarkdownView, MarkdownViewImpl};
-pub use navigation::{Place, PlaceDecision, PlaceHandler, PlaceRestore, ShowPlace};
+pub use navigation::{
+    HistoryVisitHandler, Place, PlaceDecision, PlaceHandler, PlaceRestore, ShowPlace,
+};
 pub mod panes;
 pub mod presentation;
 pub use presentation::{HostedAction, HostedMenuItem, NotificationKind};

@@ -3,18 +3,6 @@
 
 use super::*;
 use gitcomet_state::model::EntryFate;
-use gitcomet_state::msg::CommitSelectMode;
-
-fn toggle(repo: u64, commit: &str) -> Msg {
-    Msg::SelectCommitMulti {
-        request_id: None,
-        repo_id: RepoId(repo),
-        commit_id: CommitId(commit.into()),
-        mode: CommitSelectMode::Toggle,
-        clicked_index: None,
-        visible_order: None,
-    }
-}
 
 #[gpui::test]
 fn back_from_a_view_returns_to_the_history_step_rewritten_behind_it(cx: &mut gpui::TestAppContext) {

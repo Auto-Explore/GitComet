@@ -22,6 +22,16 @@ Each menu row keeps its visit ID through renames and position changes. If that v
 
 A known rename within the repository preserves a working-directory preview or editor visit. Deleting the file or moving it outside the repository retires that visit, even if a different file later appears at the same path. Undoing that deletion or move brings the visit back. A visit to committed content still opens its recorded revision. [Filesystem changes](../crates/gitcomet-state/src/store/reducer/filesystem.rs)
 
+Data an extension keeps with a History visit lives as long as the visit's History entry. It follows the step when History rewrites it in place. It goes when History drops the entry, and when the repository reloads or closes. [Visit data](../crates/gitcomet-ui-gpui/src/view/nav_timeline_host/history_visit_data.rs)
+
+### Keeping extension data with History visits
+
+Register `Registrar::history_visit_handler(local, HistoryVisitHandler::new(restore))`, then call `window.update_history_visit(&repo, &contribution, data, cx)` with that contribution's ID. The data goes with the History entry the repository is on in the store's newest state, also while a view tab is in front. A later update from the same contribution replaces it. A contribution without a registered handler gets `HostError::Unsupported`. [Extension navigation API](../crates/gitcomet-extension-api/src/navigation.rs)
+
+The restore callback receives `(context, &data, window, cx)` only when Back, Forward or the history menu returns to that visit. It runs after the window shows the visit and state observers have run. A new visit restores nothing, such as choosing History's tab or a plain `window.navigate` to History.
+
+History creates its own visits, so a new visit starts with no data. To tag every visit, watch the repository's `navigation.history_entry()` with `window.observe_selected` and update when it changes. Arriving by Back or Forward keeps the visit's own data again before the restore, over what such an observer kept on arrival.
+
 ### Migrating a repository view from `ViewNavigation`
 
 Replace `RepositoryViewDescriptor::with_navigation(ViewNavigation::new(can_back, can_forward, back, forward))` with `with_places(PlaceHandler::new(restore))`. The window now owns the cursor, step direction and menu of visits. Give each destination a stable `Place::new(key, label)` and attach any data the owner needs with `with_data`. The host remembers the last place for each repository handle and view ID. [Extension navigation API](../crates/gitcomet-extension-api/src/navigation.rs)

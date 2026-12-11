@@ -16,6 +16,7 @@ use std::collections::HashMap;
 use std::rc::Rc;
 
 mod filesystem;
+mod history_visit_data;
 mod input_order;
 mod publication;
 mod replacements;
@@ -304,7 +305,16 @@ fn open_window_with_views(
     &mut gpui::VisualTestContext,
 ) {
     let views = Views::default();
-    let registry = Registry::build(vec![Box::new(views.clone())]).unwrap();
+    let (view, cx) = open_window_with_extensions(cx, repo_count, vec![Box::new(views.clone())]);
+    (views, view, cx)
+}
+
+fn open_window_with_extensions(
+    cx: &mut gpui::TestAppContext,
+    repo_count: u64,
+    extensions: Vec<Box<dyn Extension>>,
+) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+    let registry = Registry::build(extensions).unwrap();
     cx.update(|app| extension_host::install(registry, app));
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.disable_repo_monitors_for_test();
@@ -319,7 +329,7 @@ fn open_window_with_views(
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     cx.update(|_, app| extension_host::window_opened(&view, app));
     settle(&view, cx);
-    (views, view, cx)
+    (view, cx)
 }
 
 fn reduced(store: &AppStore) -> u64 {
@@ -396,6 +406,18 @@ fn select(repo: u64, commit: &str) -> Msg {
         request_id: None,
         repo_id: RepoId(repo),
         commit_id: CommitId(commit.into()),
+    }
+}
+
+/// A Ctrl- or Cmd-click on `commit`'s row, which rewrites the step in place.
+fn toggle(repo: u64, commit: &str) -> Msg {
+    Msg::SelectCommitMulti {
+        request_id: None,
+        repo_id: RepoId(repo),
+        commit_id: CommitId(commit.into()),
+        mode: gitcomet_state::msg::CommitSelectMode::Toggle,
+        clicked_index: None,
+        visible_order: None,
     }
 }
 
