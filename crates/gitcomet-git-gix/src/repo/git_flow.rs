@@ -3,11 +3,12 @@ use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::git_flow::inputs::{
     ConfigEntry, FlowStateFiles, GitFlowInputs, SHARED_FILE_NAME, SharedFlowFile,
 };
+use gitcomet_core::git_flow::settings::{ConfigEdit, FlowKey};
 use gitcomet_core::services::{CancellationToken, Result};
-use gix::bstr::ByteSlice as _;
+use gix::bstr::{BStr, ByteSlice as _};
 use std::path::Path;
 
-const SECTION: &str = "gitflow";
+const SECTION: &str = FlowKey::SECTION;
 const OWN_OPERATION_FILE: &str = "flow-operation.json";
 const NEXT_MERGE_STATE: &str = "gitflow/state/merge.json";
 const AVH_MERGE_BASE: &str = ".gitflow/MERGE_BASE";
@@ -44,6 +45,41 @@ impl GixRepo {
             state_files,
         })
     }
+
+    pub(super) fn apply_git_flow_config_impl(&self, edits: &[ConfigEdit]) -> Result<()> {
+        let repo = self.repo_with_current_config()?;
+        super::porcelain::edit_local_config_strict(&repo, |config| {
+            for edit in edits {
+                match edit {
+                    ConfigEdit::Set { key, value } => {
+                        remove_values(config, key);
+                        let mut section = config
+                            .section_mut_or_create_new(SECTION, subsection(key))
+                            .map_err(|error| config_edit_error(key, error))?;
+                        section
+                            .set(&key.name, value.as_str())
+                            .map_err(|error| config_edit_error(key, error))?;
+                    }
+                    ConfigEdit::Unset { key } => remove_values(config, key),
+                }
+            }
+            Ok(!edits.is_empty())
+        })
+    }
+}
+
+fn subsection(key: &FlowKey) -> Option<&BStr> {
+    key.subsection.as_deref().map(BStr::new)
+}
+
+fn remove_values(config: &mut gix::config::File, key: &FlowKey) {
+    if let Ok(mut values) = config.raw_values_mut_by(SECTION, subsection(key), &key.name) {
+        values.delete_all();
+    }
+}
+
+fn config_edit_error(key: &FlowKey, error: impl std::fmt::Display) -> Error {
+    Error::new(ErrorKind::Backend(format!("set {key}: {error}")))
 }
 
 /// Every `gitflow.*` value in file order, one entry per name and section.

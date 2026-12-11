@@ -1050,6 +1050,16 @@ pub trait GitRepository: Send + Sync {
         Ok(Default::default())
     }
 
+    /// Sets and unsets `gitflow.*` keys in the local config in one locked write.
+    fn apply_git_flow_config(
+        &self,
+        _edits: &[crate::git_flow::settings::ConfigEdit],
+    ) -> Result<()> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Git Flow settings are not implemented for this backend",
+        )))
+    }
+
     /// Large-file state for the rows of a status snapshot the caller just
     /// collected. Must not run either tool.
     fn uncommitted_large_files_for_status(

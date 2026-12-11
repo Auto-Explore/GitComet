@@ -1081,6 +1081,14 @@ impl GitRepository for GixRepo {
         self.git_flow_inputs_impl(cancellation)
     }
 
+    fn apply_git_flow_config(
+        &self,
+        edits: &[gitcomet_core::git_flow::settings::ConfigEdit],
+    ) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.apply_git_flow_config_impl(edits)
+    }
+
     fn uncommitted_large_files_for_status(
         &self,
         status: &RepoStatus,

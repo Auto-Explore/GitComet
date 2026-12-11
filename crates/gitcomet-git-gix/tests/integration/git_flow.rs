@@ -1,8 +1,11 @@
-//! Reading Git Flow settings and state from repositories set up by each tool.
+//! Reading and saving Git Flow settings and state in repositories set up by
+//! each tool.
 
-use crate::git_cli::{git_stdout, run_git};
+use crate::git_cli::{git_output, git_stdout, run_git};
 use gitcomet_core::git_flow::config::{FlowConfig, FlowSource};
 use gitcomet_core::git_flow::inputs::{ConfigEntry, GitFlowInputs, SharedFlowFile};
+use gitcomet_core::git_flow::settings::FlowPreset;
+use gitcomet_core::git_flow::setup::save_settings;
 use gitcomet_core::services::{CancellationToken, GitBackend};
 use gitcomet_git_gix::GixBackend;
 use std::fs;
@@ -218,5 +221,135 @@ fn git_flow_inputs_read_state_files_from_each_worktree_alone() {
     assert_eq!(
         linked_files.own_operation.as_deref(),
         Some(&b"{\"kind\":\"finish\"}"[..])
+    );
+}
+
+fn save(repo: &Path, config: &FlowConfig) -> gitcomet_core::services::Result<()> {
+    let opened = GixBackend.open(repo).unwrap();
+    save_settings(opened.as_ref(), config, &CancellationToken::new()).map(|_| ())
+}
+
+fn read_back(repo: &Path) -> FlowConfig {
+    let parsed = FlowConfig::parse(&inputs(repo).config);
+    assert_eq!(parsed.problems, []);
+    parsed.config.expect("configured")
+}
+
+fn config_value(repo: &Path, key: &str) -> Option<String> {
+    let output = git_output(repo, &["config", "--get", key]);
+    output.status.success().then(|| {
+        String::from_utf8_lossy(&output.stdout)
+            .trim_end()
+            .to_owned()
+    })
+}
+
+#[test]
+fn save_settings_round_trips_and_writes_keys_every_tool_reads() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    init_repo(&repo);
+    let mut config = FlowPreset::Classic.config("main");
+    config.topics[0].prefix = "feat/".to_owned();
+    for topic in config.topics.iter_mut().filter(|topic| topic.tag) {
+        topic.tag_prefix = "v".to_owned();
+    }
+
+    save(&repo, &config).unwrap();
+
+    assert_eq!(read_back(&repo), config);
+    for (key, expected) in [
+        ("gitflow.version", "1.0"),
+        ("gitflow.initialized", "true"),
+        ("gitflow.branch.feature.prefix", "feat/"),
+        ("gitflow.branch.release.startpoint", "develop"),
+        ("gitflow.branch.master", "main"),
+        ("gitflow.prefix.feature", "feat/"),
+        ("gitflow.prefix.versiontag", "v"),
+    ] {
+        assert_eq!(config_value(&repo, key).as_deref(), Some(expected), "{key}");
+    }
+    assert_eq!(
+        git_stdout(&repo, &["rev-parse", "develop"]),
+        git_stdout(&repo, &["rev-parse", "main"])
+    );
+}
+
+#[test]
+fn save_settings_replaces_avh_keys_when_the_shape_is_not_classic() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    init_repo(&repo);
+    for (key, value) in [
+        ("gitflow.branch.master", "main"),
+        ("gitflow.branch.develop", "develop"),
+        ("gitflow.prefix.feature", "feature/"),
+        ("gitflow.feature.finish.no-ff", "true"),
+    ] {
+        run_git(&repo, &["config", key, value]);
+    }
+    let config = FlowPreset::GitHubFlow.config("main");
+
+    save(&repo, &config).unwrap();
+
+    let saved = read_back(&repo);
+    assert_eq!((saved.bases, saved.topics), (config.bases, config.topics));
+    assert_eq!(config_value(&repo, "gitflow.branch.master"), None);
+    assert_eq!(config_value(&repo, "gitflow.prefix.feature"), None);
+    assert_eq!(
+        config_value(&repo, "gitflow.feature.finish.no-ff").as_deref(),
+        Some("true")
+    );
+}
+
+#[test]
+fn save_settings_creates_missing_base_branches_from_the_remote_copy() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    init_repo(&repo);
+    run_git(
+        &repo,
+        &[
+            "remote",
+            "add",
+            "origin",
+            "https://example.invalid/repo.git",
+        ],
+    );
+    fs::write(repo.join("b.txt"), "b\n").unwrap();
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "-qm", "develop work"]);
+    run_git(
+        &repo,
+        &["update-ref", "refs/remotes/origin/develop", "HEAD"],
+    );
+    run_git(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
+
+    save(&repo, &FlowPreset::Classic.config("main")).unwrap();
+
+    assert_eq!(
+        git_stdout(&repo, &["rev-parse", "develop"]),
+        git_stdout(&repo, &["rev-parse", "origin/develop"])
+    );
+    assert_eq!(
+        git_stdout(&repo, &["rev-parse", "--abbrev-ref", "develop@{upstream}"]).trim(),
+        "origin/develop"
+    );
+}
+
+#[test]
+fn save_settings_without_a_production_branch_changes_nothing() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    init_repo(&repo);
+
+    let error = save(&repo, &FlowPreset::Classic.config("trunk")).unwrap_err();
+
+    assert!(error.to_string().contains("trunk"), "{error}");
+    assert_eq!(config_value(&repo, "gitflow.version"), None);
+    assert!(
+        !git_output(&repo, &["rev-parse", "--verify", "-q", "develop"])
+            .status
+            .success()
     );
 }

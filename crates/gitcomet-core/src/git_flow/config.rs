@@ -19,6 +19,26 @@ pub enum MergeStrategy {
     Squash,
 }
 
+impl MergeStrategy {
+    const ALL: [Self; 4] = [Self::None, Self::Merge, Self::Rebase, Self::Squash];
+
+    /// git-flow-next's spelling in config.
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::None => "none",
+            Self::Merge => "merge",
+            Self::Rebase => "rebase",
+            Self::Squash => "squash",
+        }
+    }
+
+    fn from_config(value: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|strategy| strategy.as_str() == value)
+    }
+}
+
 /// A permanent branch such as `main` or `develop`.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct BaseBranch {
@@ -104,52 +124,52 @@ pub struct FlowParse {
     pub problems: Vec<FlowProblem>,
 }
 
-const VERSION_KEY: &str = "gitflow.version";
-const REMOTE_KEY: &str = "gitflow.origin";
+pub(crate) const VERSION_KEY: &str = "gitflow.version";
+pub(crate) const REMOTE_KEY: &str = "gitflow.origin";
 const MULTI_HOTFIX_KEY: &str = "gitflow.multi-hotfix";
 const WORKTREE_PATH_KEY: &str = "gitflow.worktreepath";
 const HOOKS_PATH_KEY: &str = "gitflow.path.hooks";
-const BRANCH_KEY_PREFIX: &str = "gitflow.branch.";
-const AVH_PRODUCTION_KEY: &str = "gitflow.branch.master";
-const AVH_DEVELOP_KEY: &str = "gitflow.branch.develop";
-const AVH_PREFIX_KEY_PREFIX: &str = "gitflow.prefix.";
+pub(crate) const BRANCH_KEY_PREFIX: &str = "gitflow.branch.";
+pub(crate) const AVH_PRODUCTION_KEY: &str = "gitflow.branch.master";
+pub(crate) const AVH_DEVELOP_KEY: &str = "gitflow.branch.develop";
+pub(crate) const AVH_PREFIX_KEY_PREFIX: &str = "gitflow.prefix.";
 const AVH_FEATURE_PREFIX_KEY: &str = "gitflow.prefix.feature";
-const AVH_VERSION_TAG_KEY: &str = "gitflow.prefix.versiontag";
-const DEFAULT_REMOTE: &str = "origin";
+pub(crate) const AVH_VERSION_TAG_KEY: &str = "gitflow.prefix.versiontag";
+pub(crate) const DEFAULT_REMOTE: &str = "origin";
 const AVH_DEFAULT_PRODUCTION: &str = "master";
-const NEXT_DEFAULT_PRODUCTION: &str = "main";
-const DEFAULT_DEVELOP: &str = "develop";
+pub(crate) const NEXT_DEFAULT_PRODUCTION: &str = "main";
+pub(crate) const DEFAULT_DEVELOP: &str = "develop";
 // git-flow-next's branch properties, lower-cased as Git reports them.
-const TYPE: &str = "type";
-const PARENT: &str = "parent";
-const START_POINT: &str = "startpoint";
-const PREFIX: &str = "prefix";
-const UPSTREAM_STRATEGY: &str = "upstreamstrategy";
-const DOWNSTREAM_STRATEGY: &str = "downstreamstrategy";
-const AUTO_UPDATE: &str = "autoupdate";
-const TAG: &str = "tag";
-const TAG_PREFIX: &str = "tagprefix";
-const WORKTREE: &str = "worktree";
+pub(crate) const TYPE: &str = "type";
+pub(crate) const PARENT: &str = "parent";
+pub(crate) const START_POINT: &str = "startpoint";
+pub(crate) const PREFIX: &str = "prefix";
+pub(crate) const UPSTREAM_STRATEGY: &str = "upstreamstrategy";
+pub(crate) const DOWNSTREAM_STRATEGY: &str = "downstreamstrategy";
+pub(crate) const AUTO_UPDATE: &str = "autoupdate";
+pub(crate) const TAG: &str = "tag";
+pub(crate) const TAG_PREFIX: &str = "tagprefix";
+pub(crate) const WORKTREE: &str = "worktree";
 /// Dotted subsections of these hold branch settings and state, not options.
 const NON_OPTION_SUBSECTIONS: [&str; 2] = ["branch", "worktree"];
 
-#[derive(Clone, Copy)]
-enum ClassicBase {
+#[derive(Clone, Copy, Eq, PartialEq)]
+pub(crate) enum ClassicBase {
     Production,
     Develop,
 }
 
-struct ClassicTopic {
-    id: &'static str,
-    parent: ClassicBase,
-    start_point: ClassicBase,
+pub(crate) struct ClassicTopic {
+    pub(crate) id: &'static str,
+    pub(crate) parent: ClassicBase,
+    pub(crate) start_point: ClassicBase,
     upstream: MergeStrategy,
     downstream: MergeStrategy,
-    tag: bool,
+    pub(crate) tag: bool,
 }
 
 /// git-flow-next's defaults, which also describe AVH's fixed behavior.
-const CLASSIC_TOPICS: [ClassicTopic; 5] = [
+pub(crate) const CLASSIC_TOPICS: [ClassicTopic; 5] = [
     ClassicTopic {
         id: "feature",
         parent: ClassicBase::Develop,
@@ -298,7 +318,7 @@ impl<'a> Values<'a> {
 }
 
 /// Git's boolean spellings; `None` is a key without `=`.
-fn parse_bool(value: Option<&str>) -> Option<bool> {
+pub(crate) fn parse_bool(value: Option<&str>) -> Option<bool> {
     let Some(value) = value else {
         return Some(true);
     };
@@ -330,17 +350,14 @@ fn read_strategy(
     default: MergeStrategy,
     problems: &mut Vec<FlowProblem>,
 ) -> MergeStrategy {
-    match value.flatten().unwrap_or_default() {
-        "" => default,
-        "none" => MergeStrategy::None,
-        "merge" => MergeStrategy::Merge,
-        "rebase" => MergeStrategy::Rebase,
-        "squash" => MergeStrategy::Squash,
-        other => {
-            problems.push(invalid(key, other));
-            default
-        }
+    let value = value.flatten().unwrap_or_default();
+    if value.is_empty() {
+        return default;
     }
+    MergeStrategy::from_config(value).unwrap_or_else(|| {
+        problems.push(invalid(key, value));
+        default
+    })
 }
 
 fn invalid(key: &str, value: &str) -> FlowProblem {
@@ -351,7 +368,7 @@ fn invalid(key: &str, value: &str) -> FlowProblem {
 }
 
 /// The classic setup: production, develop, and the five AVH topic types.
-fn classic_branches(
+pub(crate) fn classic_branches(
     production: &str,
     develop: &str,
     prefix: impl Fn(&str) -> String,
@@ -398,7 +415,7 @@ fn classic_branches(
     (bases, topics)
 }
 
-fn default_prefix(id: &str) -> String {
+pub(crate) fn default_prefix(id: &str) -> String {
     format!("{id}/")
 }
 
