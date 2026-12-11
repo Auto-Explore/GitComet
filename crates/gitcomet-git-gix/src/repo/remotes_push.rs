@@ -465,7 +465,7 @@ impl GixRepo {
             };
         };
 
-        if self.commit_is_ancestor(&remote_tip, post_head)? {
+        if self.commit_is_ancestor_impl(&remote_tip, post_head)? {
             return if has_upstream {
                 Ok(SafePushAfterCommitDecision::Push { target })
             } else {

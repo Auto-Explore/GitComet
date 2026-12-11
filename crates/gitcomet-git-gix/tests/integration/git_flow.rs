@@ -228,6 +228,99 @@ fn git_flow_inputs_read_state_files_from_each_worktree_alone() {
     );
 }
 
+#[test]
+fn stored_operation_records_and_cleared_foreign_state_stay_in_their_worktree() {
+    let dir = tempfile::tempdir().unwrap();
+    let main = dir.path().join("repo");
+    init_repo(&main);
+    let linked = dir.path().join("linked");
+    run_git(
+        &main,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "-b",
+            "side",
+            linked.to_str().unwrap(),
+        ],
+    );
+    write_state(&git_dir(&main), ".gitflow/MERGE_BASE", "develop\n");
+    write_state(&git_dir(&linked), ".gitflow/MERGE_BASE", "develop\n");
+    write_state(&git_dir(&linked), "gitflow/state/merge.json", "{}");
+    let opened = GixBackend.open(&linked).unwrap();
+
+    opened.store_git_flow_operation(Some("first")).unwrap();
+    opened.store_git_flow_operation(Some("second")).unwrap();
+    opened.clear_foreign_git_flow_state().unwrap();
+    opened.clear_foreign_git_flow_state().unwrap();
+
+    let linked_files = inputs(&linked).state_files;
+    assert_eq!(linked_files.own_operation.as_deref(), Some(&b"second"[..]));
+    assert_eq!(
+        (linked_files.next_merge, linked_files.avh_merge_base),
+        (None, None)
+    );
+    let main_files = inputs(&main).state_files;
+    assert_eq!(main_files.own_operation, None);
+    assert!(main_files.avh_merge_base.is_some());
+
+    opened.store_git_flow_operation(None).unwrap();
+    opened.store_git_flow_operation(None).unwrap();
+    assert_eq!(inputs(&linked).state_files.own_operation, None);
+}
+
+#[test]
+fn commit_ancestry_and_divergence_compare_any_two_commits() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    init_repo(&repo);
+    let base = rev(&repo, "HEAD");
+    run_git(&repo, &["checkout", "-q", "-b", "side"]);
+    for name in ["s1", "s2"] {
+        fs::write(repo.join(name), name).unwrap();
+        run_git(&repo, &["add", "."]);
+        run_git(&repo, &["commit", "-qm", name]);
+    }
+    run_git(&repo, &["checkout", "-q", "main"]);
+    fs::write(repo.join("m1"), "m1").unwrap();
+    run_git(&repo, &["add", "."]);
+    run_git(&repo, &["commit", "-qm", "m1"]);
+    let id = |revision: &str| gitcomet_core::domain::CommitId(rev(&repo, revision).into());
+    let opened = GixBackend.open(&repo).unwrap();
+    let cancellation = CancellationToken::new();
+
+    assert!(opened.commit_is_ancestor(&id(&base), &id("side")).unwrap());
+    assert!(opened.commit_is_ancestor(&id("side"), &id("side")).unwrap());
+    assert!(!opened.commit_is_ancestor(&id("side"), &id("main")).unwrap());
+    assert_eq!(
+        opened
+            .ref_divergence(&id("side"), &id("main"), &cancellation)
+            .unwrap(),
+        gitcomet_core::domain::UpstreamDivergence {
+            ahead: 2,
+            behind: 1
+        }
+    );
+    assert_eq!(
+        opened
+            .ref_divergence(&id(&base), &id("main"), &cancellation)
+            .unwrap(),
+        gitcomet_core::domain::UpstreamDivergence {
+            ahead: 0,
+            behind: 1
+        }
+    );
+    cancellation.cancel();
+    assert!(matches!(
+        opened
+            .ref_divergence(&id("side"), &id("main"), &cancellation)
+            .unwrap_err()
+            .kind(),
+        ErrorKind::Cancelled
+    ));
+}
+
 fn save(repo: &Path, config: &FlowConfig) -> gitcomet_core::services::Result<()> {
     let opened = GixBackend.open(repo).unwrap();
     save_settings(opened.as_ref(), config, &CancellationToken::new()).map(|_| ())

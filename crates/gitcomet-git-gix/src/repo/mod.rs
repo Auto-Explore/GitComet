@@ -1081,6 +1081,16 @@ impl GitRepository for GixRepo {
         self.git_flow_inputs_impl(cancellation)
     }
 
+    fn store_git_flow_operation(&self, record: Option<&str>) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.store_git_flow_operation_impl(record)
+    }
+
+    fn clear_foreign_git_flow_state(&self) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.clear_foreign_git_flow_state_impl()
+    }
+
     fn apply_git_flow_config(
         &self,
         edits: &[gitcomet_core::git_flow::settings::ConfigEdit],
@@ -1825,6 +1835,21 @@ impl GitRepository for GixRepo {
         let message = self.merge_commit_message_impl()?;
         cancellation.check_cancelled()?;
         Ok(message)
+    }
+
+    fn commit_is_ancestor(&self, ancestor: &CommitId, descendant: &CommitId) -> Result<bool> {
+        let _operation = self.operation_lease()?;
+        self.commit_is_ancestor_impl(ancestor, descendant)
+    }
+
+    fn ref_divergence(
+        &self,
+        left: &CommitId,
+        right: &CommitId,
+        cancellation: &CancellationToken,
+    ) -> Result<UpstreamDivergence> {
+        let _operation = self.operation_lease()?;
+        self.ref_divergence_impl(left, right, cancellation)
     }
 
     fn create_tag_with_output(

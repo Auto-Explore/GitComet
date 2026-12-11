@@ -6,7 +6,7 @@ use gitcomet_core::git_flow::inputs::{
 use gitcomet_core::git_flow::settings::{ConfigEdit, FlowKey};
 use gitcomet_core::services::{CancellationToken, Result};
 use gix::bstr::{BStr, ByteSlice as _};
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 const SECTION: &str = FlowKey::SECTION;
 const OWN_OPERATION_FILE: &str = "flow-operation.json";
@@ -32,9 +32,8 @@ impl GixRepo {
         cancellation.check_cancelled()?;
         // Each worktree pauses its own operation, so every record is per worktree.
         let git_dir = repo.git_dir();
-        let product_dir = gitcomet_core::identity::current().directory_name();
         let state_files = FlowStateFiles {
-            own_operation: read_optional(&git_dir.join(product_dir).join(OWN_OPERATION_FILE))?,
+            own_operation: read_optional(&own_operation_path(git_dir))?,
             next_merge: read_optional(&git_dir.join(NEXT_MERGE_STATE))?,
             avh_merge_base: read_optional(&git_dir.join(AVH_MERGE_BASE))?,
         };
@@ -44,6 +43,27 @@ impl GixRepo {
             shared_file,
             state_files,
         })
+    }
+
+    pub(super) fn store_git_flow_operation_impl(&self, record: Option<&str>) -> Result<()> {
+        let path = own_operation_path(self.repo().git_dir());
+        match record {
+            Some(record) => {
+                if let Some(dir) = path.parent() {
+                    std::fs::create_dir_all(dir).map_err(|error| io_error(error, dir))?;
+                }
+                super::patch::write_replacing_destination(&path, record.as_bytes())
+                    .map_err(|error| io_error(error, &path))
+            }
+            None => remove_optional(&path),
+        }
+    }
+
+    pub(super) fn clear_foreign_git_flow_state_impl(&self) -> Result<()> {
+        let repo = self.repo();
+        let git_dir = repo.git_dir();
+        remove_optional(&git_dir.join(NEXT_MERGE_STATE))?;
+        remove_optional(&git_dir.join(AVH_MERGE_BASE))
     }
 
     pub(super) fn apply_git_flow_config_impl(&self, edits: &[ConfigEdit]) -> Result<()> {
@@ -124,6 +144,26 @@ fn read_shared_file(path: &Path) -> Result<SharedFlowFile> {
             Err(error) => SharedFlowFile::Unreadable(error.to_string()),
         },
     )
+}
+
+/// GitComet's record, beside `MERGE_HEAD` in the worktree's own git directory.
+fn own_operation_path(git_dir: &Path) -> PathBuf {
+    git_dir
+        .join(gitcomet_core::identity::current().directory_name())
+        .join(OWN_OPERATION_FILE)
+}
+
+fn io_error(error: std::io::Error, path: &Path) -> Error {
+    Error::from(error).with_context("write Git Flow state", Some(path))
+}
+
+fn remove_optional(path: &Path) -> Result<()> {
+    match std::fs::remove_file(path) {
+        Err(error) if error.kind() != std::io::ErrorKind::NotFound => {
+            Err(Error::from(error).with_context("remove Git Flow state", Some(path)))
+        }
+        _ => Ok(()),
+    }
 }
 
 fn read_optional(path: &Path) -> Result<Option<Vec<u8>>> {

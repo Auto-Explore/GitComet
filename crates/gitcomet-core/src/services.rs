@@ -1092,6 +1092,22 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// Writes this worktree's Git Flow operation record, or removes it for
+    /// `None`. The record sits in the worktree's own git directory.
+    fn store_git_flow_operation(&self, _record: Option<&str>) -> Result<()> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Git Flow operations are not implemented for this backend",
+        )))
+    }
+
+    /// Removes the paused-finish state git-flow-next and git-flow AVH leave in
+    /// this worktree's git directory.
+    fn clear_foreign_git_flow_state(&self) -> Result<()> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Git Flow operations are not implemented for this backend",
+        )))
+    }
+
     /// Large-file state for the rows of a status snapshot the caller just
     /// collected. Must not run either tool.
     fn uncommitted_large_files_for_status(
@@ -1672,6 +1688,27 @@ pub trait GitRepository: Send + Sync {
         let result = result?;
         cancellation.check_cancelled()?;
         Ok(result)
+    }
+
+    /// Whether `ancestor` is reachable from `descendant`; a commit is its
+    /// own ancestor.
+    fn commit_is_ancestor(&self, _ancestor: &CommitId, _descendant: &CommitId) -> Result<bool> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "commit ancestry is not implemented for this backend",
+        )))
+    }
+
+    /// Commits reachable from `left` but not `right` (`ahead`), and the
+    /// other way (`behind`).
+    fn ref_divergence(
+        &self,
+        _left: &CommitId,
+        _right: &CommitId,
+        _cancellation: &CancellationToken,
+    ) -> Result<UpstreamDivergence> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "commit divergence is not implemented for this backend",
+        )))
     }
 
     fn create_tag_with_output(

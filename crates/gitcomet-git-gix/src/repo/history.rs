@@ -213,7 +213,7 @@ impl GixRepo {
         gix_head_id_or_none(&repo).map(|id| id.map(|id| CommitId(oid_to_arc_str(&id))))
     }
 
-    pub(super) fn commit_is_ancestor(
+    pub(super) fn commit_is_ancestor_impl(
         &self,
         ancestor: &CommitId,
         descendant: &CommitId,

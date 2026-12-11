@@ -727,7 +727,7 @@ impl GixRepo {
                 None => return Ok(true),
             },
         };
-        Ok(!self.commit_is_ancestor(&tip, &reference)?)
+        Ok(!self.commit_is_ancestor_impl(&tip, &reference)?)
     }
 
     /// The commit `rev` names; exit status 1 from `--verify --quiet` means none.
