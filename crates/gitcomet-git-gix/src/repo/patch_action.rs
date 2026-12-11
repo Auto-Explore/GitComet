@@ -85,8 +85,13 @@ impl GixRepo {
                 "partial patches require a working-tree comparison",
             )));
         };
+        if self.text_attributes_impl(path)?.textconv.is_some() {
+            return Err(Error::new(ErrorKind::Unsupported(
+                "partial patches are unavailable for textconv previews",
+            )));
+        }
         let source = self
-            .diff_file_text_impl_cancellable(target, cancellation)?
+            .diff_file_text_impl_cancellable(target, [None, None], cancellation)?
             .ok_or_else(|| {
                 Error::new(ErrorKind::Unsupported(
                     "partial patches require complete text sources",

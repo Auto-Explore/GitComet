@@ -305,7 +305,7 @@ impl DiffRenderer {
             && !self.is_inline_submodule_diff_active()
             && !self.is_markdown_preview_active()
             // The displayed payload lines do not address the stored pointer.
-            && !self.has_large_file_text_diff()
+            && !self.displays_converted_payload()
     }
 
     /// The visible rows of the change block navigation outlined, while it is

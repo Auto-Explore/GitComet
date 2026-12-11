@@ -853,7 +853,7 @@ fn unmerged_staged_side_prefers_stage_two_without_reading_stage_three() {
     let repo = open_repo(dir);
     let target = DiffTarget::working_tree(PathBuf::from("a.txt"), DiffArea::Staged);
     let diff = repo
-        .diff_file_text_impl_cancellable(&target, &CancellationToken::new())
+        .diff_file_text_impl(&target)
         .unwrap()
         .expect("a text diff");
 

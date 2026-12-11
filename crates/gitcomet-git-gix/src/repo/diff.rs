@@ -34,7 +34,7 @@ const MAX_IMAGE_DIFF_SIDE_BYTES: u64 = 1024;
 impl GixRepo {
     #[cfg(test)]
     pub(super) fn diff_file_text_impl(&self, target: &DiffTarget) -> Result<Option<FileDiffText>> {
-        self.diff_file_text_impl_cancellable(target, &CancellationToken::new())
+        self.diff_file_text_impl_cancellable(target, [None, None], &CancellationToken::new())
     }
 
     #[cfg(test)]
@@ -227,10 +227,27 @@ impl GixRepo {
         encoding: Option<TextEncoding>,
         cancellation: &CancellationToken,
     ) -> Result<Option<FileDiffText>> {
-        let Some(text) = self.diff_file_text_impl_cancellable(target, cancellation)? else {
+        cancellation.check_cancelled()?;
+        let Some(path) = target.file_path() else {
             return Ok(None);
         };
-        self.decode_diff_sources(text, encoding, cancellation)
+        let attributes = self.text_attributes_impl(path)?;
+        let old_attributes = target
+            .old_file_path()
+            .filter(|old| *old != path)
+            .map(|old| self.text_attributes_impl(old))
+            .transpose()?;
+        let sides = [old_attributes.as_ref().unwrap_or(&attributes), &attributes];
+        let Some(text) = self.diff_file_text_impl_cancellable(
+            target,
+            sides.map(|side| side.textconv.as_deref()),
+            cancellation,
+        )?
+        else {
+            return Ok(None);
+        };
+        self.decode_file_diff_text(text, sides, encoding, cancellation)
+            .map(Some)
     }
 
     pub(super) fn prefetch_file_text_impl(
@@ -258,9 +275,19 @@ impl GixRepo {
             return Ok(None);
         }
         let source = |entry: Option<RevisionPathBlobEntry>, path: &Path| match entry {
-            Some(entry) => self.file_diff_source_from_blob_id(entry.object_id, path, cancellation),
+            Some(entry) => {
+                self.file_diff_source_from_blob_id(entry.object_id, path, None, cancellation)
+            }
             None => Ok(None),
         };
+        let attributes = self.text_attributes_impl(&path)?;
+        let old_attributes = (old_path != path)
+            .then(|| self.text_attributes_impl(old_path))
+            .transpose()?;
+        let sides = [old_attributes.as_ref().unwrap_or(&attributes), &attributes];
+        if sides.iter().any(|attrs| attrs.textconv.is_some()) {
+            return Ok(None);
+        }
         let old = source(old, old_path)?;
         let new = source(new, &path)?;
         if old
@@ -270,22 +297,13 @@ impl GixRepo {
         {
             return Ok(None);
         }
-        self.decode_diff_sources(
+        self.decode_file_diff_text(
             FileDiffText::new_sources(path, old, new),
+            sides,
             None,
             cancellation,
         )
-    }
-
-    fn decode_diff_sources(
-        &self,
-        text: FileDiffText,
-        encoding: Option<TextEncoding>,
-        cancellation: &CancellationToken,
-    ) -> Result<Option<FileDiffText>> {
-        let attributes = self.text_attributes_impl(&text.path).unwrap_or_default();
-        self.decode_file_diff_text(text, &attributes, encoding, cancellation)
-            .map(Some)
+        .map(Some)
     }
 
     /// The patch for `target`, decoded like the file view decodes the file.
@@ -371,6 +389,9 @@ impl GixRepo {
         new_is_worktree: bool,
     ) -> FileDiffText {
         let describe = |source: &mut Option<FileDiffTextSource>, worktree: bool| {
+            if source.as_ref()?.is_converted() {
+                return None;
+            }
             let (side, replacement) =
                 self.large_file_side(repo, source.as_ref()?, repo_path, worktree)?;
             if let Some(replacement) = replacement {
@@ -388,9 +409,29 @@ impl GixRepo {
         &self,
         blob_id: gix::ObjectId,
         logical_path: &Path,
+        driver: Option<&str>,
         cancellation: &CancellationToken,
     ) -> Result<Option<FileDiffTextSource>> {
         cancellation.check_cancelled()?;
+        if let Some(driver) = driver {
+            if !gix_object_id_is_blob(&self.large_file_read_repo(), blob_id)? {
+                return Ok(None);
+            }
+            let mut path = std::ffi::OsString::from("--path=");
+            path.push(to_repo_path(logical_path, &self.spec.workdir)?);
+            let mut command = self.git_workdir_cmd();
+            command
+                .arg("-c")
+                .arg(format!("diff.{driver}.cachetextconv=false"))
+                .args(["cat-file", "--textconv"])
+                .arg(path)
+                .arg(blob_id.to_string());
+            let file =
+                copy_git_stdout_to_temp_file(command, "git cat-file --textconv", cancellation)?;
+            return Ok(Some(
+                FileDiffTextSource::new(file.path().to_owned()).with_temporary_file(file),
+            ));
+        }
         let Some(path) =
             self.cached_preview_blob_file_path_cancellable(blob_id, logical_path, cancellation)?
         else {
@@ -407,27 +448,14 @@ impl GixRepo {
         repo: &gix::Repository,
         revision: &str,
         path: &Path,
+        driver: Option<&str>,
         cancellation: &CancellationToken,
     ) -> Result<Option<FileDiffTextSource>> {
         cancellation.check_cancelled()?;
         let Some(blob_id) = gix_revision_path_blob_object_id_optional(repo, revision, path)? else {
             return Ok(None);
         };
-        self.file_diff_source_from_blob_id(blob_id, path, cancellation)
-    }
-
-    fn file_diff_source_from_index_stage(
-        &self,
-        repo: &gix::Repository,
-        path: &Path,
-        stage: u8,
-        cancellation: &CancellationToken,
-    ) -> Result<Option<FileDiffTextSource>> {
-        cancellation.check_cancelled()?;
-        let Some(blob_id) = gix_index_stage_object_id_optional(repo, path, stage)? else {
-            return Ok(None);
-        };
-        self.file_diff_source_from_blob_id(blob_id, path, cancellation)
+        self.file_diff_source_from_blob_id(blob_id, path, driver, cancellation)
     }
 
     fn file_diff_source_from_worktree_path_optional(
@@ -440,11 +468,11 @@ impl GixRepo {
         use super::large_files::AnnexWorktreeSide;
         match self.annex_worktree_side(repo, path) {
             Some(AnnexWorktreeSide::Indexed(id)) => {
-                return self.file_diff_source_from_blob_id(id, path, cancellation);
+                return self.file_diff_source_from_blob_id(id, path, None, cancellation);
             }
             Some(AnnexWorktreeSide::EditedTooLarge { id, identity }) => {
                 return Ok(self
-                    .file_diff_source_from_blob_id(id, path, cancellation)?
+                    .file_diff_source_from_blob_id(id, path, None, cancellation)?
                     .map(|source| FileDiffTextSource::with_identity(source.path, identity)));
             }
             None => {}
@@ -475,17 +503,16 @@ impl GixRepo {
 
     /// The file handed to "open this side": the worktree file itself, or for
     /// a symlink the cached link text, which is what `git show` would print.
-    fn worktree_preview_path_optional(
+    fn worktree_preview_source(
         &self,
         repo: &gix::Repository,
         path: &Path,
         cancellation: &CancellationToken,
-    ) -> Result<Option<std::path::PathBuf>> {
+    ) -> Result<Option<FileDiffTextSource>> {
         match worktree_entry_optional(&self.spec.workdir, path) {
-            Some(WorktreeEntry::Regular(full)) => Ok(Some(full)),
-            Some(WorktreeEntry::Symlink { .. }) => Ok(self
-                .cached_git_normalized_worktree_file_source_cancellable(repo, path, cancellation)?
-                .map(|source| source.path)),
+            Some(WorktreeEntry::Regular(full)) => Ok(Some(FileDiffTextSource::new(full))),
+            Some(WorktreeEntry::Symlink { .. }) => self
+                .cached_git_normalized_worktree_file_source_cancellable(repo, path, cancellation),
             None => Ok(None),
         }
     }
@@ -633,53 +660,50 @@ impl GixRepo {
     pub(super) fn diff_file_text_impl_cancellable(
         &self,
         target: &DiffTarget,
+        [old_driver, new_driver]: [Option<&str>; 2],
         cancellation: &CancellationToken,
     ) -> Result<Option<FileDiffText>> {
         cancellation.check_cancelled()?;
         // Worktree normalization consults config as well as attributes.
         let repo = self.repo_with_current_config()?;
+        let worktree_source = |path: &Path| {
+            if new_driver.is_some() {
+                self.worktree_preview_source(&repo, path, cancellation)
+            } else {
+                self.file_diff_source_from_worktree_path_optional(&repo, path, cancellation)
+            }
+        };
         match target {
             DiffTarget::WorkingTree { path, area, .. } => {
-                let full_path = if path.is_absolute() {
-                    path.clone()
-                } else {
-                    self.spec.workdir.join(path)
-                };
-                if std::fs::metadata(&full_path).is_ok_and(|m| m.is_dir()) {
+                if self.spec.workdir.join(path).is_dir() {
                     return Ok(None);
                 }
 
                 let repo_path = to_repo_path(path, &self.spec.workdir)?;
+                let blob = |id, driver| {
+                    self.file_diff_source_from_blob_id(id, &repo_path, driver, cancellation)
+                };
+                let stage = |number, driver| match gix_index_stage_object_id_optional(
+                    &repo, &repo_path, number,
+                )? {
+                    Some(id) => blob(id, driver),
+                    None => Ok(None),
+                };
                 let (old, new) = match area {
                     DiffArea::Unstaged => {
                         let old = match gix_index_unconflicted_blob_id_optional(&repo, &repo_path)?
                         {
-                            IndexUnconflictedBlobId::Present(blob_id) => self
-                                .file_diff_source_from_blob_id(blob_id, &repo_path, cancellation)?,
+                            IndexUnconflictedBlobId::Present(id) => blob(id, old_driver)?,
                             IndexUnconflictedBlobId::Missing => None,
                             IndexUnconflictedBlobId::Unmerged => {
-                                let ours = self.file_diff_source_from_index_stage(
-                                    &repo,
-                                    &repo_path,
-                                    2,
-                                    cancellation,
-                                )?;
-                                let theirs = self.file_diff_source_from_index_stage(
-                                    &repo,
-                                    &repo_path,
-                                    3,
-                                    cancellation,
-                                )?;
+                                let ours = stage(2, old_driver)?;
+                                let theirs = stage(3, new_driver)?;
                                 return Ok(Some(self.with_large_file_sides(
                                     &repo, path, &repo_path, ours, theirs, false,
                                 )));
                             }
                         };
-                        let new = self.file_diff_source_from_worktree_path_optional(
-                            &repo,
-                            &repo_path,
-                            cancellation,
-                        )?;
+                        let new = worktree_source(&repo_path)?;
                         (old, new)
                     }
                     DiffArea::Staged => {
@@ -687,27 +711,16 @@ impl GixRepo {
                             &repo,
                             "HEAD",
                             &repo_path,
+                            old_driver,
                             cancellation,
                         )?;
                         let new = match gix_index_unconflicted_blob_id_optional(&repo, &repo_path)?
                         {
-                            IndexUnconflictedBlobId::Present(blob_id) => self
-                                .file_diff_source_from_blob_id(blob_id, &repo_path, cancellation)?,
+                            IndexUnconflictedBlobId::Present(id) => blob(id, new_driver)?,
                             IndexUnconflictedBlobId::Missing => None,
-                            IndexUnconflictedBlobId::Unmerged => match self
-                                .file_diff_source_from_index_stage(
-                                    &repo,
-                                    &repo_path,
-                                    2,
-                                    cancellation,
-                                )? {
+                            IndexUnconflictedBlobId::Unmerged => match stage(2, new_driver)? {
                                 Some(ours) => Some(ours),
-                                None => self.file_diff_source_from_index_stage(
-                                    &repo,
-                                    &repo_path,
-                                    3,
-                                    cancellation,
-                                )?,
+                                None => stage(3, new_driver)?,
                             },
                         };
                         (old, new)
@@ -737,6 +750,7 @@ impl GixRepo {
                         &repo,
                         &parent,
                         old_path.as_ref().unwrap_or(path),
+                        old_driver,
                         cancellation,
                     )?,
                     None => None,
@@ -745,6 +759,7 @@ impl GixRepo {
                     &repo,
                     commit_id.as_ref(),
                     path,
+                    new_driver,
                     cancellation,
                 )?;
 
@@ -767,6 +782,7 @@ impl GixRepo {
                     &repo,
                     from_commit_id.as_ref(),
                     old_path.as_ref().unwrap_or(path),
+                    old_driver,
                     cancellation,
                 )?;
                 let new = match to_commit_id {
@@ -774,16 +790,13 @@ impl GixRepo {
                         &repo,
                         to_commit_id.as_ref(),
                         path,
+                        new_driver,
                         cancellation,
                     )?,
                     // Working-tree tip: the new side is the live worktree file.
                     None => {
                         let repo_path = to_repo_path(path, &self.spec.workdir)?;
-                        self.file_diff_source_from_worktree_path_optional(
-                            &repo,
-                            &repo_path,
-                            cancellation,
-                        )?
+                        worktree_source(&repo_path)?
                     }
                 };
 
@@ -805,175 +818,94 @@ impl GixRepo {
         side: DiffPreviewTextSide,
         cancellation: &CancellationToken,
     ) -> Result<Option<DiffPreviewTextFile>> {
-        let Some(path) = self.diff_preview_text_file_path_impl(target, side, cancellation)? else {
+        cancellation.check_cancelled()?;
+        let Some(logical_path) = target.file_path() else {
             return Ok(None);
         };
-        let logical_path = match target {
-            DiffTarget::WorkingTree { path, .. }
-            | DiffTarget::Commit { path, .. }
-            | DiffTarget::CommitRange {
-                path: Some(path), ..
-            } => path,
-            _ => return Ok(None),
+        let path = match side {
+            DiffPreviewTextSide::Old => target.old_file_path().unwrap_or(logical_path),
+            DiffPreviewTextSide::New => logical_path,
         };
-        let worktree = side == DiffPreviewTextSide::New
-            && matches!(
-                target,
+        let path = to_repo_path(path, &self.spec.workdir)?;
+        if matches!(target, DiffTarget::WorkingTree { .. })
+            && self.spec.workdir.join(&path).is_dir()
+        {
+            return Ok(None);
+        }
+        let repo = self.repo_with_current_config()?;
+        let attrs = super::text_attributes::resolve_text_attributes(&repo, &path);
+        let driver = attrs.textconv.as_deref();
+        let revision = |rev: &str| {
+            self.file_diff_source_from_revision_path(&repo, rev, &path, driver, cancellation)
+        };
+        let (source, worktree) = match (target, side) {
+            (
                 DiffTarget::WorkingTree {
                     area: DiffArea::Unstaged,
                     ..
-                } | DiffTarget::CommitRange {
-                    to_commit_id: None,
+                }
+                | DiffTarget::CommitRange {
+                    to_commit_id: None, ..
+                },
+                DiffPreviewTextSide::New,
+            ) => (
+                self.worktree_preview_source(&repo, &path, cancellation)?,
+                true,
+            ),
+            (
+                DiffTarget::WorkingTree {
+                    area: DiffArea::Staged,
                     ..
-                }
-            );
-        cancellation.check_cancelled()?;
-        let source = FileDiffTextSource::new(path.clone());
-        let (large_file, path) = match self.large_file_side(
-            &self.large_file_read_repo(),
-            &source,
-            logical_path,
-            worktree,
-        ) {
-            Some((large, replacement)) => {
-                (Some(large), replacement.map_or(path, |source| source.path))
+                },
+                DiffPreviewTextSide::Old,
+            ) => (revision("HEAD")?, false),
+            (DiffTarget::WorkingTree { .. }, _) => {
+                let IndexUnconflictedBlobId::Present(id) =
+                    gix_index_unconflicted_blob_id_optional(&repo, &path)?
+                else {
+                    return Ok(None);
+                };
+                (
+                    self.file_diff_source_from_blob_id(id, &path, driver, cancellation)?,
+                    false,
+                )
             }
-            None => (None, path),
+            (DiffTarget::Commit { commit_id, .. }, DiffPreviewTextSide::Old) => {
+                let Some(parent) = gix_first_parent_optional(&repo, commit_id.as_ref())? else {
+                    return Ok(None);
+                };
+                (revision(&parent)?, false)
+            }
+            (
+                DiffTarget::Commit { commit_id, .. }
+                | DiffTarget::CommitRange {
+                    to_commit_id: Some(commit_id),
+                    ..
+                },
+                DiffPreviewTextSide::New,
+            )
+            | (
+                DiffTarget::CommitRange {
+                    from_commit_id: commit_id,
+                    ..
+                },
+                DiffPreviewTextSide::Old,
+            ) => (revision(commit_id.as_ref())?, false),
         };
-        Ok(Some(DiffPreviewTextFile {
-            path,
-            side,
-            large_file,
-        }))
-    }
-
-    fn diff_preview_text_file_path_impl(
-        &self,
-        target: &DiffTarget,
-        side: DiffPreviewTextSide,
-        cancellation: &CancellationToken,
-    ) -> Result<Option<std::path::PathBuf>> {
-        cancellation.check_cancelled()?;
-        match target {
-            DiffTarget::WorkingTree { path, area, .. } => {
-                let full_path = if path.is_absolute() {
-                    path.clone()
-                } else {
-                    self.spec.workdir.join(path)
-                };
-                if std::fs::metadata(&full_path).is_ok_and(|m| m.is_dir()) {
-                    return Ok(None);
-                }
-
-                let repo = self.large_file_read_repo();
-                let repo_path = to_repo_path(path, &self.spec.workdir)?;
-                match (area, side) {
-                    (DiffArea::Unstaged, DiffPreviewTextSide::New) => {
-                        self.worktree_preview_path_optional(&repo, &repo_path, cancellation)
-                    }
-                    (DiffArea::Unstaged, DiffPreviewTextSide::Old)
-                    | (DiffArea::Staged, DiffPreviewTextSide::New) => {
-                        let blob_id =
-                            match gix_index_unconflicted_blob_id_optional(&repo, &repo_path)? {
-                                IndexUnconflictedBlobId::Present(id) => Some(id),
-                                IndexUnconflictedBlobId::Missing
-                                | IndexUnconflictedBlobId::Unmerged => None,
-                            };
-                        match blob_id {
-                            Some(blob_id) => self.cached_preview_blob_file_path_cancellable(
-                                blob_id,
-                                &repo_path,
-                                cancellation,
-                            ),
-                            None => Ok(None),
-                        }
-                    }
-                    (DiffArea::Staged, DiffPreviewTextSide::Old) => {
-                        let blob_id =
-                            gix_revision_path_blob_object_id_optional(&repo, "HEAD", &repo_path)?;
-                        match blob_id {
-                            Some(blob_id) => self.cached_preview_blob_file_path_cancellable(
-                                blob_id,
-                                &repo_path,
-                                cancellation,
-                            ),
-                            None => Ok(None),
-                        }
-                    }
-                }
-            }
-            DiffTarget::Commit {
-                commit_id,
-                path,
-                old_path,
-                ..
-            } => {
-                let repo = self.large_file_read_repo();
-                let blob_id = match side {
-                    DiffPreviewTextSide::New => {
-                        gix_revision_path_blob_object_id_optional(&repo, commit_id.as_ref(), path)?
-                    }
-                    DiffPreviewTextSide::Old => {
-                        let Some(parent) = gix_first_parent_optional(&repo, commit_id.as_ref())?
-                        else {
-                            return Ok(None);
-                        };
-                        gix_revision_path_blob_object_id_optional(
-                            &repo,
-                            &parent,
-                            old_path.as_ref().unwrap_or(path),
-                        )?
-                    }
-                };
-
-                match blob_id {
-                    Some(blob_id) => {
-                        self.cached_preview_blob_file_path_cancellable(blob_id, path, cancellation)
-                    }
-                    None => Ok(None),
-                }
-            }
-            DiffTarget::CommitRange {
-                from_commit_id,
-                to_commit_id,
-                path,
-                old_path,
-                ..
-            } => {
-                let Some(path) = path else {
-                    return Ok(None);
-                };
-
-                let repo = self.large_file_read_repo();
-                // Working-tree tip + New side: the preview is the live worktree file.
-                if matches!(side, DiffPreviewTextSide::New) && to_commit_id.is_none() {
-                    let repo_path = to_repo_path(path, &self.spec.workdir)?;
-                    return self.worktree_preview_path_optional(&repo, &repo_path, cancellation);
-                }
-                let blob_id = match side {
-                    DiffPreviewTextSide::New => gix_revision_path_blob_object_id_optional(
-                        &repo,
-                        to_commit_id
-                            .as_ref()
-                            .expect("worktree tip handled above")
-                            .as_ref(),
-                        path,
-                    )?,
-                    DiffPreviewTextSide::Old => gix_revision_path_blob_object_id_optional(
-                        &repo,
-                        from_commit_id.as_ref(),
-                        old_path.as_ref().unwrap_or(path),
-                    )?,
-                };
-
-                match blob_id {
-                    Some(blob_id) => {
-                        self.cached_preview_blob_file_path_cancellable(blob_id, path, cancellation)
-                    }
-                    None => Ok(None),
-                }
-            }
+        let Some(source) = source else {
+            return Ok(None);
+        };
+        if !source.is_converted()
+            && let Some((large, replacement)) =
+                self.large_file_side(&repo, &source, &path, worktree)
+        {
+            return Ok(Some(
+                replacement
+                    .unwrap_or(source)
+                    .into_preview(side, Some(large)),
+            ));
         }
+        Ok(Some(source.into_preview(side, None)))
     }
 
     pub(super) fn cached_preview_blob_file_path_cancellable(
