@@ -205,6 +205,7 @@ impl GitCometView {
                                 this.diff_whitespace_mode.key().to_string(),
                             ),
                             diff_case_mode: Some(this.ui_model.read(cx).preferences.diff.case_mode.key().to_string()),
+                            diff_layout_mode: Some(this.ui_model.read(cx).preferences.diff.layout_mode.key().to_string()),
                             diff_engine: Some(this.ui_model.read(cx).preferences.diff.engine.key().to_string()),
                             diff_view_mode: Some(this.diff_view_mode.key().to_string()),
                             annotate_enabled: Some(this.annotate_enabled),

@@ -5,6 +5,7 @@ use crate::view::perf::{self, ViewPerfSpan};
 use crate::view::rows;
 use gitcomet_core::domain::DiffRowProvider;
 use rustc_hash::FxHasher;
+use std::hash::{Hash, Hasher};
 
 mod file_diff;
 mod image_cache;
@@ -13,10 +14,10 @@ mod shared_file;
 mod word_highlight;
 pub(in crate::view) use shared_file::{PrefetchedFileDiff, SharedFileDiffCache};
 
-pub(in crate::view) use self::file_diff::FileDiffCacheError;
 #[cfg(any(test, feature = "benchmarks"))]
 #[allow(unused_imports)]
 pub(in crate::view) use self::file_diff::build_file_diff_cache_rebuild;
+pub(in crate::view) use self::file_diff::{CompareBlockLines, FileDiffCacheError};
 pub(in crate::view) use self::file_diff::{PagedFileDiffInlineRows, PagedFileDiffRows};
 use self::file_diff::{
     file_diff_source_identity, file_diff_source_len, file_diff_text_signature, line_starts_describe,
@@ -395,8 +396,9 @@ impl DiffRenderer {
             if let Some(patch_signature) = patch_signature {
                 signature ^= patch_signature.rotate_left(1);
             }
-            signature ^= (self.diff_whitespace_mode.key().len() as u64).rotate_left(7);
-            signature ^= (self.diff_case_mode.key().len() as u64).rotate_left(11);
+            let mut comparison = FxHasher::default();
+            self.diff_comparison().hash(&mut comparison);
+            signature ^= comparison.finish().rotate_left(7);
             signature
         });
         let same_request = self.file_diff_cache_repo_id == Some(repo_id)

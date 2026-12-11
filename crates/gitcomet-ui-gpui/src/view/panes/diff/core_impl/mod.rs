@@ -1098,10 +1098,24 @@ impl DiffRenderer {
         self.diff_comparison_changed(cx);
     }
 
+    pub(in crate::view) fn set_diff_layout_mode(
+        &mut self,
+        next: DiffLayoutMode,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.diff_layout_mode == next {
+            return;
+        }
+
+        self.diff_layout_mode = next;
+        self.diff_comparison_changed(cx);
+    }
+
     pub(in crate::view) fn diff_comparison(&self) -> DiffComparison {
         DiffComparison {
             whitespace: self.diff_whitespace_mode,
             case: self.diff_case_mode,
+            layout: self.diff_layout_mode,
         }
     }
 

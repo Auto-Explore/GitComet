@@ -22,7 +22,11 @@ impl DiffRenderer {
         if let Some(ranges) = self
             .file_diff_inline_row_provider
             .as_ref()
-            .and_then(|provider| provider.structural_ranges(inline_ix))
+            .and_then(|provider| {
+                provider
+                    .structural_ranges(inline_ix)
+                    .or_else(|| provider.layout_ranges(inline_ix))
+            })
         {
             return ranges;
         }
@@ -69,11 +73,11 @@ impl DiffRenderer {
             DiffTextRegion::SplitRight => false,
             DiffTextRegion::Inline => return Arc::from(Vec::new()),
         };
-        if let Some(ranges) = self
-            .file_diff_row_provider
-            .as_ref()
-            .and_then(|provider| provider.structural_ranges(row_ix, is_left))
-        {
+        if let Some(ranges) = self.file_diff_row_provider.as_ref().and_then(|provider| {
+            provider
+                .structural_ranges(row_ix, is_left)
+                .or_else(|| provider.layout_ranges(row_ix, is_left))
+        }) {
             return ranges;
         }
 

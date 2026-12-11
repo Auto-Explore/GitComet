@@ -50,6 +50,7 @@ impl SettingsWindowView {
             diff_content_mode: Some(self.diff_content_mode.key().to_string()),
             diff_whitespace_mode: Some(self.diff_whitespace_mode.key().to_string()),
             diff_case_mode: Some(self.diff_case_mode.key().to_string()),
+            diff_layout_mode: Some(self.diff_layout_mode.key().to_string()),
             diff_engine: Some(self.diff_engine.key().to_string()),
             diff_view_mode: Some(self.diff_view_mode.key().to_string()),
             // Annotate is toggled from the diff toolbar, not the settings window,
@@ -809,6 +810,21 @@ impl SettingsWindowView {
         self.diff_case_mode = next;
         self.persist_preferences(cx);
         self.broadcast_preference(PreferenceChange::DiffCaseMode(next), cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_diff_layout_mode(
+        &mut self,
+        next: DiffLayoutMode,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.diff_layout_mode == next {
+            return;
+        }
+
+        self.diff_layout_mode = next;
+        self.persist_preferences(cx);
+        self.broadcast_preference(PreferenceChange::DiffLayoutMode(next), cx);
         cx.notify();
     }
 

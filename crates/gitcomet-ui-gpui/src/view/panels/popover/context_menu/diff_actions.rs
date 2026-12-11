@@ -6,6 +6,7 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
         DiffComparison {
             whitespace: host.diff_whitespace_mode,
             case: host.diff_case_mode,
+            layout: host.diff_layout_mode,
         },
         DiffViewToggles {
             reveal_whitespace_chars: host.diff_reveal_whitespace_chars,
@@ -29,10 +30,29 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
                         "Whitespace comparison is syntax-based"
                     }
                     ContextMenuAction::SetDiffCaseMode { .. } => "Case comparison is syntax-based",
+                    ContextMenuAction::SetDiffLayoutMode { .. } => {
+                        "Layout comparison is syntax-based"
+                    }
                     _ => continue,
                 };
                 *disabled = true;
                 *label = syntax_based.into();
+            }
+        }
+    } else if !pane.is_file_diff_view_active() && !pane.is_collapsed_diff_projection_active() {
+        // Git's hunks alone cannot tell where a block starts, inside a
+        // string or not, so only a whole file's diff compares layout.
+        for item in &mut model.items {
+            if let ContextMenuItem::Entry {
+                action,
+                label,
+                disabled,
+                ..
+            } = item
+                && matches!(action.as_ref(), ContextMenuAction::SetDiffLayoutMode { .. })
+            {
+                *disabled = true;
+                *label = "Layout comparison needs the whole file".into();
             }
         }
     }
@@ -83,6 +103,7 @@ fn model_for_diff_actions(
     let show_whitespace = comparison.whitespace == DiffWhitespaceMode::Show;
     let next_mode = comparison.whitespace.toggled();
     let ignore_case = comparison.case == DiffCaseMode::Ignore;
+    let ignore_layout = comparison.layout == DiffLayoutMode::Ignore;
 
     ContextMenuModel::new(vec![
         ContextMenuItem::Header("Diff actions".into()),
@@ -101,6 +122,15 @@ fn model_for_diff_actions(
             disabled: false,
             action: Box::new(ContextMenuAction::SetDiffCaseMode {
                 mode: comparison.case.toggled(),
+            }),
+        },
+        ContextMenuItem::Entry {
+            label: "Ignore layout changes".into(),
+            icon: ignore_layout.then_some("icons/check.svg".into()),
+            shortcut: None,
+            disabled: false,
+            action: Box::new(ContextMenuAction::SetDiffLayoutMode {
+                mode: comparison.layout.toggled(),
             }),
         },
         ContextMenuItem::Entry {

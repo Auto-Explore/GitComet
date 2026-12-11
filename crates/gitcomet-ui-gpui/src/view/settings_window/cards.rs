@@ -1121,6 +1121,13 @@ impl SettingsWindowView {
             |this, cx| this.set_diff_case_mode(this.diff_case_mode.toggled(), cx),
         );
 
+        let diff_layout_mode_row = toggle(
+            "settings_window_diff_layout_mode",
+            "Ignore layout changes",
+            self.diff_layout_mode == DiffLayoutMode::Ignore,
+            |this, cx| this.set_diff_layout_mode(this.diff_layout_mode.toggled(), cx),
+        );
+
         let diff_reveal_whitespace_chars_row = toggle(
             "settings_window_diff_reveal_whitespace_chars",
             "Reveal whitespace characters",
@@ -1309,6 +1316,7 @@ impl SettingsWindowView {
         diff_card = diff_card
             .child(diff_whitespace_mode_row)
             .child(diff_case_mode_row)
+            .child(diff_layout_mode_row)
             .child(diff_reveal_whitespace_chars_row)
             .child(diff_word_wrap_row)
             .child(diff_lens_row)

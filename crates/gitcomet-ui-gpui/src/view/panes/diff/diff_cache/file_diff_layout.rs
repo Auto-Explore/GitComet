@@ -1,0 +1,336 @@
+//! Layout comparison of a file diff's change blocks (#883): the blocks it
+//! judges take their row kinds and word marks from it, and every write that
+//! touches one acts on all of it.
+
+use super::*;
+use gitcomet_core::domain::DiffLineKind;
+use gitcomet_core::file_diff::{FileDiffPlan, FileDiffPlanRun, FileDiffRowKind};
+use gitcomet_core::layout_diff::{
+    ComparedBlock, LayoutLexer, LayoutOptions, LayoutRules, LexState, compare_block,
+};
+use gitcomet_core::services::CancellationToken;
+
+/// The change blocks layout comparison judged, in row order. Rows outside
+/// them keep the ordinary comparison.
+#[derive(Debug)]
+pub(super) struct LayoutTable {
+    blocks: Vec<LayoutBlock>,
+}
+
+#[derive(Debug)]
+struct LayoutBlock {
+    split_rows: Range<usize>,
+    inline_rows: Range<usize>,
+    /// Zero-based, as `old` and `new` index them.
+    old_lines: Range<usize>,
+    new_lines: Range<usize>,
+    old: Vec<Arc<[Range<usize>]>>,
+    new: Vec<Arc<[Range<usize>]>>,
+}
+
+impl LayoutBlock {
+    fn new(block: PlanBlock, compared: ComparedBlock) -> Self {
+        let lines = |marks: Vec<Vec<Range<usize>>>| marks.into_iter().map(Arc::from).collect();
+        Self {
+            split_rows: block.split_rows,
+            inline_rows: block.inline_rows,
+            old_lines: block.old_lines,
+            new_lines: block.new_lines,
+            old: lines(compared.old),
+            new: lines(compared.new),
+        }
+    }
+
+    /// The marks on a one-based line of either side.
+    fn marks(&self, old: bool, line: u32) -> Option<&Arc<[Range<usize>]>> {
+        let (lines, marks) = if old {
+            (&self.old_lines, &self.old)
+        } else {
+            (&self.new_lines, &self.new)
+        };
+        let ix = usize::try_from(line).ok()?.checked_sub(1)?;
+        marks.get(ix.checked_sub(lines.start)?)
+    }
+
+    fn marked(&self, old: bool, line: Option<u32>) -> bool {
+        line.and_then(|line| self.marks(old, line))
+            .is_some_and(|marks| !marks.is_empty())
+    }
+
+    /// The block's one-based lines on each side.
+    fn lines(&self) -> CompareBlockLines {
+        let one_based = |lines: &Range<usize>| lines.start + 1..lines.end + 1;
+        CompareBlockLines {
+            old: one_based(&self.old_lines),
+            new: one_based(&self.new_lines),
+        }
+    }
+}
+
+/// A compared block's one-based lines, which a write touching it takes whole.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::view) struct CompareBlockLines {
+    pub(in crate::view) old: Range<usize>,
+    pub(in crate::view) new: Range<usize>,
+}
+
+impl LayoutTable {
+    fn block_for_split_row(&self, row: usize) -> Option<&LayoutBlock> {
+        let ix = self
+            .blocks
+            .partition_point(|block| block.split_rows.end <= row);
+        self.blocks
+            .get(ix)
+            .filter(|block| block.split_rows.contains(&row))
+    }
+
+    fn block_for_inline_row(&self, row: usize) -> Option<&LayoutBlock> {
+        let ix = self
+            .blocks
+            .partition_point(|block| block.inline_rows.end <= row);
+        self.blocks
+            .get(ix)
+            .filter(|block| block.inline_rows.contains(&row))
+    }
+}
+
+/// One change block of the plan: a maximal run of runs that are not context.
+struct PlanBlock {
+    split_rows: Range<usize>,
+    inline_rows: Range<usize>,
+    old_lines: Range<usize>,
+    new_lines: Range<usize>,
+}
+
+fn plan_blocks(plan: &FileDiffPlan) -> Vec<PlanBlock> {
+    let mut blocks = Vec::new();
+    let mut open: Option<PlanBlock> = None;
+    let (mut split, mut inline, mut old, mut new) = (0, 0, 0, 0);
+    for run in &plan.runs {
+        let (old_start, old_len, new_start, new_len) = match *run {
+            FileDiffPlanRun::Context {
+                old_start,
+                new_start,
+                len,
+            }
+            | FileDiffPlanRun::Modify {
+                old_start,
+                new_start,
+                len,
+            } => (old_start, len, new_start, len),
+            FileDiffPlanRun::Remove { old_start, len } => (old_start, len, new, 0),
+            FileDiffPlanRun::Add { new_start, len } => (old, 0, new_start, len),
+        };
+        if matches!(run, FileDiffPlanRun::Context { .. }) {
+            blocks.extend(open.take());
+        } else {
+            let block = open.get_or_insert(PlanBlock {
+                split_rows: split..split,
+                inline_rows: inline..inline,
+                old_lines: old_start..old_start,
+                new_lines: new_start..new_start,
+            });
+            block.split_rows.end = split + run.row_len();
+            block.inline_rows.end = inline + run.inline_row_len();
+            block.old_lines.end = old_start + old_len;
+            block.new_lines.end = new_start + new_len;
+        }
+        split += run.row_len();
+        inline += run.inline_row_len();
+        old = old_start + old_len;
+        new = new_start + new_len;
+    }
+    blocks.extend(open);
+    blocks
+}
+
+/// A block's lines on one side, and the lexer state it starts in.
+struct SideBlock<'a> {
+    start: LexState,
+    lines: Vec<&'a str>,
+}
+
+/// Streams one side once, keeping each block's lines and starting state.
+/// `None` when the side's text no longer matches its index.
+fn side_blocks<'a>(
+    source: &IndexedFileDiffSource,
+    text: &'a str,
+    lines_of: impl Fn(&PlanBlock) -> Range<usize>,
+    blocks: &[PlanBlock],
+    rules: &LayoutRules,
+) -> Option<Vec<SideBlock<'a>>> {
+    let line = |ix: usize| text.get(source.line_byte_range(ix)?);
+    let mut lexer = LayoutLexer::new(rules);
+    let mut lexed = 0;
+    blocks
+        .iter()
+        .map(|block| {
+            let lines = lines_of(block);
+            for ix in lexed..lines.start {
+                lexer.advance_line(line(ix)?);
+            }
+            let start = lexer.state();
+            let mut texts = Vec::with_capacity(lines.len());
+            for ix in lines.clone() {
+                let text = line(ix)?;
+                texts.push(text);
+                lexer.advance_line(text);
+            }
+            lexed = lexed.max(lines.end);
+            Some(SideBlock {
+                start,
+                lines: texts,
+            })
+        })
+        .collect()
+}
+
+/// Compares the layout of each change block. `Ok(None)` when no block could
+/// be judged, or a side is too large or not text: the diff keeps the
+/// ordinary comparison throughout.
+pub(super) fn compare_layout(
+    plan: &FileDiffPlan,
+    old_source: &IndexedFileDiffSource,
+    new_source: &IndexedFileDiffSource,
+    rules: &LayoutRules,
+    comparison: DiffComparison,
+    cancel: &CancellationToken,
+) -> Result<Option<LayoutTable>, FileDiffCacheError> {
+    let blocks = plan_blocks(plan);
+    if blocks.is_empty() {
+        return Ok(None);
+    }
+    let (Some(old_text), Some(new_text)) = (old_source.layout_text(), new_source.layout_text())
+    else {
+        return Ok(None);
+    };
+    let (Some(old_sides), Some(new_sides)) = (
+        side_blocks(
+            old_source,
+            &old_text,
+            |block| block.old_lines.clone(),
+            &blocks,
+            rules,
+        ),
+        side_blocks(
+            new_source,
+            &new_text,
+            |block| block.new_lines.clone(),
+            &blocks,
+            rules,
+        ),
+    ) else {
+        return Ok(None);
+    };
+    let options = LayoutOptions {
+        rules,
+        ignore_case: comparison.case == DiffCaseMode::Ignore,
+        ignore_whitespace: comparison.whitespace == DiffWhitespaceMode::Ignore,
+    };
+    let mut judged = Vec::new();
+    for ((block, old), new) in blocks.into_iter().zip(old_sides).zip(new_sides) {
+        let compared = compare_block(
+            &old.lines,
+            &new.lines,
+            [old.start, new.start],
+            options,
+            cancel,
+        )
+        .map_err(|_| FileDiffCacheError::Cancelled)?;
+        judged.extend(compared.map(|compared| LayoutBlock::new(block, compared)));
+    }
+    Ok((!judged.is_empty()).then_some(LayoutTable { blocks: judged }))
+}
+
+impl StreamedFileDiffSource {
+    /// Rows inside a judged block show as changed only where a side has
+    /// marks: both sides make a modification, one an addition or removal,
+    /// neither context.
+    pub(super) fn apply_layout(&mut self, table: LayoutTable) {
+        for block in &table.blocks {
+            for row in block.split_rows.clone() {
+                let Some(source) = self.split_row(row) else {
+                    continue;
+                };
+                self.split_visual_kinds[row] = match (
+                    block.marked(true, source.old_line),
+                    block.marked(false, source.new_line),
+                ) {
+                    (true, true) => FileDiffRowKind::Modify,
+                    (true, false) => FileDiffRowKind::Remove,
+                    (false, true) => FileDiffRowKind::Add,
+                    (false, false) => FileDiffRowKind::Context,
+                };
+            }
+            for row in block.inline_rows.clone() {
+                let Some(source) = self.inline_row(row) else {
+                    continue;
+                };
+                self.inline_visual_kinds[row] = match (source.old_line, source.new_line) {
+                    (old @ Some(_), None) if block.marked(true, old) => DiffLineKind::Remove,
+                    (None, new @ Some(_)) if block.marked(false, new) => DiffLineKind::Add,
+                    _ => DiffLineKind::Context,
+                };
+            }
+        }
+        self.layout = Some(table);
+    }
+}
+
+impl PagedFileDiffRows {
+    /// A split row's marks inside a judged block; `None` outside one.
+    pub(in crate::view) fn layout_ranges(
+        &self,
+        row: usize,
+        old: bool,
+    ) -> Option<Arc<[Range<usize>]>> {
+        let block = self.source.layout.as_ref()?.block_for_split_row(row)?;
+        let source = self.source.split_row(row)?;
+        let line = if old {
+            source.old_line
+        } else {
+            source.new_line
+        };
+        Some(
+            line.and_then(|line| block.marks(old, line))
+                .cloned()
+                .unwrap_or_default(),
+        )
+    }
+
+    /// The judged block a split row is in, which a write takes whole.
+    pub(in crate::view) fn compared_block_lines(&self, row: usize) -> Option<CompareBlockLines> {
+        Some(
+            self.source
+                .layout
+                .as_ref()?
+                .block_for_split_row(row)?
+                .lines(),
+        )
+    }
+}
+
+impl PagedFileDiffInlineRows {
+    /// An inline row's marks inside a judged block; `None` outside one.
+    pub(in crate::view) fn layout_ranges(&self, row: usize) -> Option<Arc<[Range<usize>]>> {
+        let block = self.source.layout.as_ref()?.block_for_inline_row(row)?;
+        let source = self.source.inline_row(row)?;
+        let marks = match (source.old_line, source.new_line) {
+            (Some(old), None) => block.marks(true, old),
+            (None, Some(new)) => block.marks(false, new),
+            _ => None,
+        };
+        Some(marks.cloned().unwrap_or_default())
+    }
+
+    /// The judged block an inline row is in, which a write takes whole.
+    pub(in crate::view) fn compared_block_lines(&self, row: usize) -> Option<CompareBlockLines> {
+        Some(
+            self.source
+                .layout
+                .as_ref()?
+                .block_for_inline_row(row)?
+                .lines(),
+        )
+    }
+}

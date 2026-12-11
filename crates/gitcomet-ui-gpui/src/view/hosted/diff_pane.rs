@@ -196,6 +196,7 @@ impl DiffPaneView {
                 DiffComparison {
                     whitespace: diff.whitespace_mode,
                     case: diff.case_mode,
+                    layout: diff.layout_mode,
                 }
             })
     }

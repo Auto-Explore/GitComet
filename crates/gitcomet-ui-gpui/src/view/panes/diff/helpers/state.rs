@@ -617,6 +617,7 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) diff_content_mode: DiffContentMode,
     pub(in crate::view) diff_whitespace_mode: DiffWhitespaceMode,
     pub(in crate::view) diff_case_mode: DiffCaseMode,
+    pub(in crate::view) diff_layout_mode: DiffLayoutMode,
     pub(in crate::view) diff_split_ratio: f32,
     pub(in crate::view) diff_engine_default: DiffEngine,
     pub(in crate::view) diff_engine_override: Option<DiffEngineOverride>,

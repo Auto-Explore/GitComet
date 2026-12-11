@@ -697,6 +697,45 @@ impl GitCometView {
             .update(cx, |pane, cx| pane.set_diff_case_mode(next, cx));
     }
 
+    pub(super) fn apply_diff_layout_mode_preference(
+        &mut self,
+        next: DiffLayoutMode,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if self.ui_model.read(cx).preferences.diff.layout_mode == next {
+            return false;
+        }
+
+        self.update_ui_preferences(cx, move |preferences| {
+            preferences.diff.layout_mode = next;
+        });
+        self.popover_host
+            .update(cx, |host, cx| host.sync_diff_layout_mode(next, cx));
+        self.schedule_ui_settings_persist(cx);
+        true
+    }
+
+    pub(in crate::view) fn sync_diff_layout_mode_from_pane(
+        &mut self,
+        next: DiffLayoutMode,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let _ = self.apply_diff_layout_mode_preference(next, cx);
+    }
+
+    pub(in crate::view) fn set_diff_layout_mode(
+        &mut self,
+        next: DiffLayoutMode,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !self.apply_diff_layout_mode_preference(next, cx) {
+            return;
+        }
+
+        self.diff_renderer
+            .update(cx, |pane, cx| pane.set_diff_layout_mode(next, cx));
+    }
+
     pub(super) fn apply_diff_reveal_whitespace_chars_preference(
         &mut self,
         next: bool,
@@ -1208,6 +1247,7 @@ impl GitCometView {
             PreferenceChange::DiffContentMode(next) => self.set_diff_content_mode(next, cx),
             PreferenceChange::DiffWhitespaceMode(next) => self.set_diff_whitespace_mode(next, cx),
             PreferenceChange::DiffCaseMode(next) => self.set_diff_case_mode(next, cx),
+            PreferenceChange::DiffLayoutMode(next) => self.set_diff_layout_mode(next, cx),
             PreferenceChange::DiffViewMode(next) => self.set_diff_view_mode(next, cx),
             PreferenceChange::DiffEngine(next) => self.set_diff_engine(next, cx),
             PreferenceChange::DiffRevealWhitespaceChars(next) => {

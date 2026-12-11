@@ -56,10 +56,17 @@ impl DiffRenderer {
         kind: DiffLineKind,
     ) -> Option<gitcomet_state::msg::ContentBytes> {
         let area = self.diff_stage_gutter_area()?;
-        let src_ix = self.diff_stage_gutter_src_ix(visible_ix, kind)?;
+        // A row of a block layout comparison judged stages the whole block.
+        let selected = if self.compared_block_lines(visible_ix).is_some() {
+            let sources = self.diff_line_sources(self.rendered_diff_workdir()?);
+            self.selected_diff_lines(&sources, (visible_ix, visible_ix))
+                .change_src_ixs
+        } else {
+            let mut selected = FxHashSet::default();
+            selected.insert(self.diff_stage_gutter_src_ix(visible_ix, kind)?);
+            selected
+        };
         let rows = self.patch_diff_rows_slice(0, self.patch_diff_row_len());
-        let mut selected = FxHashSet::default();
-        selected.insert(src_ix);
         let (rows, selected) = self.prepare_line_patch_rows(rows, selected);
         super::diff_text::DiffLineAction::stage_or_unstage(area).build_patch(&rows, &selected)
     }

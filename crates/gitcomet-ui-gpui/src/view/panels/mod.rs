@@ -436,6 +436,9 @@ pub(in crate::view) enum ContextMenuAction {
     SetDiffCaseMode {
         mode: DiffCaseMode,
     },
+    SetDiffLayoutMode {
+        mode: DiffLayoutMode,
+    },
     SetDiffEngineOverride {
         engine: Option<DiffEngine>,
     },

@@ -177,6 +177,7 @@ impl PopoverHost {
         let diff_content_mode = preferences.diff.content_mode;
         let diff_whitespace_mode = preferences.diff.whitespace_mode;
         let diff_case_mode = preferences.diff.case_mode;
+        let diff_layout_mode = preferences.diff.layout_mode;
         let diff_reveal_whitespace_chars = preferences.diff.reveal_whitespace_chars;
         let diff_word_wrap = preferences.diff.word_wrap;
         let diff_show_line_numbers = preferences.diff.show_line_numbers;
@@ -827,6 +828,7 @@ impl PopoverHost {
             diff_content_mode,
             diff_whitespace_mode,
             diff_case_mode,
+            diff_layout_mode,
             diff_reveal_whitespace_chars,
             diff_word_wrap,
             diff_show_line_numbers,

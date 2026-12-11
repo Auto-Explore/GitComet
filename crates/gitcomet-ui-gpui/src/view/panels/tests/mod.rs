@@ -1540,6 +1540,7 @@ mod file_preview;
 mod file_status;
 mod folder_menus;
 mod large_file_diff;
+mod layout_changes;
 mod markdown;
 mod shortcuts;
 mod status_footer;

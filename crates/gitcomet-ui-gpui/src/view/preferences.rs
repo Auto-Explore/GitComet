@@ -81,6 +81,7 @@ pub(super) struct DiffPreferences {
     pub(super) content_mode: DiffContentMode,
     pub(super) whitespace_mode: DiffWhitespaceMode,
     pub(super) case_mode: DiffCaseMode,
+    pub(super) layout_mode: DiffLayoutMode,
     pub(super) engine: DiffEngine,
     pub(super) view_mode: DiffViewMode,
     pub(super) annotate_enabled: bool,
@@ -100,6 +101,7 @@ impl Default for DiffPreferences {
             content_mode: DiffContentMode::default(),
             whitespace_mode: DiffWhitespaceMode::default(),
             case_mode: DiffCaseMode::default(),
+            layout_mode: DiffLayoutMode::default(),
             engine: DiffEngine::default(),
             view_mode: DiffViewMode::Split,
             annotate_enabled: false,
@@ -443,6 +445,11 @@ impl UiPreferences {
                     .diff_case_mode
                     .as_deref()
                     .and_then(DiffCaseMode::from_key)
+                    .unwrap_or_default(),
+                layout_mode: session
+                    .diff_layout_mode
+                    .as_deref()
+                    .and_then(DiffLayoutMode::from_key)
                     .unwrap_or_default(),
                 engine: session
                     .diff_engine

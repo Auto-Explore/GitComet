@@ -5,8 +5,16 @@ use crate::view::diff_utils::scrollbar_markers_from_visible_ranges;
 use gitcomet_core::file_diff::LineToRowMap;
 use std::io::Read;
 
+#[path = "file_diff_layout.rs"]
+mod layout;
 #[path = "file_diff_structural.rs"]
 mod structural;
+
+pub(in crate::view) use layout::CompareBlockLines;
+
+/// A side larger than this keeps the ordinary comparison: layout comparison
+/// reads both sides whole, in the background, on each comparison change.
+const LAYOUT_MAX_SIDE_BYTES: usize = 4 * 1024 * 1024;
 
 #[cfg(test)]
 fn build_inline_text(lines: &[AnnotatedDiffLine]) -> SharedString {
@@ -355,6 +363,23 @@ impl IndexedFileDiffSource {
 
     fn line_count(&self) -> usize {
         self.line_flags.len()
+    }
+
+    /// The whole side for layout comparison, read once; `None` past its
+    /// budget or when the side is not UTF-8.
+    fn layout_text(&self) -> Option<std::borrow::Cow<'_, str>> {
+        if self.source_len > LAYOUT_MAX_SIDE_BYTES {
+            return None;
+        }
+        match &self.content {
+            IndexedFileDiffContent::Empty => Some("".into()),
+            IndexedFileDiffContent::Shared(text) => Some(text.as_ref().into()),
+            IndexedFileDiffContent::File(path, _) => {
+                String::from_utf8(std::fs::read(path.as_ref()).ok()?)
+                    .ok()
+                    .map(Into::into)
+            }
+        }
     }
 
     /// A newline ends the source exactly when the index starts an empty line at its end.
@@ -744,6 +769,7 @@ struct StreamedFileDiffSource {
     case_only: CaseOnlyRows,
     run_starts: std::sync::OnceLock<StreamedFileDiffRunStarts>,
     structural: Option<structural::Presentation>,
+    layout: Option<layout::LayoutTable>,
 }
 
 impl StreamedFileDiffSource {
@@ -764,6 +790,7 @@ impl StreamedFileDiffSource {
             case_only,
             run_starts: std::sync::OnceLock::new(),
             structural: None,
+            layout: None,
         }
     }
 
@@ -2128,6 +2155,14 @@ pub(in crate::view) fn build_file_diff_cache_with_engine(
         LineToRowMap::for_plan(plan.as_ref(), old_line_count, new_line_count);
     let (old_line_to_inline_row, new_line_to_inline_row) =
         plan_line_to_inline_row_maps(plan.as_ref(), old_line_count, new_line_count);
+    let file_path = Some(if file.path.is_absolute() {
+        file.path.to_path_buf()
+    } else {
+        workdir.join(&file.path)
+    });
+    let language = file_path
+        .as_ref()
+        .and_then(rows::diff_syntax_language_for_path);
     let mut source = StreamedFileDiffSource::new(
         Arc::clone(&plan),
         old_source,
@@ -2140,6 +2175,18 @@ pub(in crate::view) fn build_file_diff_cache_with_engine(
     );
     if let Some(diff) = structural.diff {
         source.apply_structural(diff, &old_line_to_inline_row, &new_line_to_inline_row);
+    } else if comparison.layout == DiffLayoutMode::Ignore
+        && let Some(rules) = language.and_then(|language| language.layout_rules())
+        && let Some(table) = layout::compare_layout(
+            plan.as_ref(),
+            &source.old_source,
+            &source.new_source,
+            &rules,
+            comparison,
+            request.token(),
+        )?
+    {
+        source.apply_layout(table);
     }
     let source = Arc::new(source);
     let row_provider = Arc::new(PagedFileDiffRows::new(
@@ -2151,14 +2198,6 @@ pub(in crate::view) fn build_file_diff_cache_with_engine(
         FILE_DIFF_PAGE_SIZE,
     ));
 
-    let file_path = Some(if file.path.is_absolute() {
-        file.path.to_path_buf()
-    } else {
-        workdir.join(&file.path)
-    });
-    let language = file_path
-        .as_ref()
-        .and_then(rows::diff_syntax_language_for_path);
     let inline_text = SharedString::default();
 
     #[cfg(test)]

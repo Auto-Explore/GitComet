@@ -45,6 +45,7 @@ impl DiffRenderer {
         let diff_content_mode = preferences.diff.content_mode;
         let diff_whitespace_mode = preferences.diff.whitespace_mode;
         let diff_case_mode = preferences.diff.case_mode;
+        let diff_layout_mode = preferences.diff.layout_mode;
         let diff_view_mode = preferences.diff.view_mode;
         let annotate_enabled = preferences.diff.annotate_enabled;
         let diff_reveal_whitespace_chars = preferences.diff.reveal_whitespace_chars;
@@ -327,6 +328,7 @@ impl DiffRenderer {
             diff_content_mode,
             diff_whitespace_mode,
             diff_case_mode,
+            diff_layout_mode,
             diff_split_ratio: 0.5,
             diff_split_resize: None,
             diff_split_last_synced_x: [px(0.0); 2],
@@ -435,6 +437,7 @@ impl DiffRenderer {
             file_diff_cache_comparison: DiffComparison {
                 whitespace: diff_whitespace_mode,
                 case: diff_case_mode,
+                layout: diff_layout_mode,
             },
             file_diff_cache_target: None,
             file_diff_cache_error: None,

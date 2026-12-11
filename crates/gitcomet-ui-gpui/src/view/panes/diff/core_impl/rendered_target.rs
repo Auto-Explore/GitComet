@@ -268,6 +268,18 @@ impl DiffRenderer {
             .send(DiffCommand::Preference(DiffPreference::Case(next)), cx);
     }
 
+    pub(in crate::view) fn set_diff_layout_mode_and_persist(
+        &mut self,
+        next: DiffLayoutMode,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.set_diff_layout_mode(next, cx);
+        self.commands.send(
+            DiffCommand::Preference(DiffPreference::LayoutMode(next)),
+            cx,
+        );
+    }
+
     pub(in crate::view) fn set_diff_reveal_whitespace_chars_and_persist(
         &mut self,
         next: bool,

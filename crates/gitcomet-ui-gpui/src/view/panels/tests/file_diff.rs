@@ -6,7 +6,7 @@ use crate::view::panes::diff::diff_cache::PatchInlineVisibleMap;
 use crate::view::panes::diff::helpers::state::DiffChangeSide;
 use std::path::PathBuf;
 
-fn push_regular_diff_content_mode_state(
+pub(super) fn push_regular_diff_content_mode_state(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,
     repo_id: gitcomet_state::model::RepoId,

@@ -57,6 +57,18 @@ impl DiffRenderer {
             return;
         }
         self.diff_stage_gutter_hover = next;
+        // A row of a block layout comparison judged stages the whole block.
+        let tooltip = match (tooltip, next, self.diff_stage_gutter_area()) {
+            (Some(_), Some(hover), Some(area))
+                if self.compared_block_lines(hover.visible_ix).is_some() =>
+            {
+                Some(match area {
+                    DiffArea::Unstaged => "Stage block".into(),
+                    DiffArea::Staged => "Unstage block".into(),
+                })
+            }
+            (tooltip, ..) => tooltip,
+        };
         let blame_hover_owns_tooltip = self.blame_annot_hover.is_some();
         self.apply_diff_hover_tooltip(tooltip, blame_hover_owns_tooltip, cx);
         cx.notify();

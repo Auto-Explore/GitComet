@@ -808,6 +808,17 @@ impl PopoverHost {
                     });
                 });
             }
+            ContextMenuAction::SetDiffLayoutMode { mode } => {
+                close_after_action = false;
+                restore_diff_panel_focus_after_action = true;
+                self.diff_layout_mode = mode;
+                let diff_renderer = self.diff_renderer.clone();
+                cx.defer(move |cx| {
+                    diff_renderer.update(cx, |pane, cx| {
+                        pane.set_diff_layout_mode_and_persist(mode, cx);
+                    });
+                });
+            }
             ContextMenuAction::SetDiffEngineOverride { engine } => {
                 restore_diff_panel_focus_after_action = true;
                 let renderer = self.diff_renderer.clone();
