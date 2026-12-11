@@ -1,0 +1,62 @@
+use crate::model::AppState;
+use crate::msg::{GitFlowEffect, GitFlowInternalMsg, InternalMsg, Msg};
+use crate::store::executor::TaskExecutor;
+use crate::store::repository_runtime::RepositoryRuntimes;
+use crate::store::worker_channel::StoreWorkerSender;
+use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
+use gitcomet_core::services::{CancellationToken, GitRepository};
+use std::sync::{Arc, RwLock};
+
+use super::load_tokens::repo_load_context;
+use super::util::{missing_repo_error, send_or_log, spawn_detached_with_repo_or_else};
+
+pub(super) fn schedule(
+    metadata_executor: &TaskExecutor,
+    thread_state: &Arc<RwLock<Arc<AppState>>>,
+    repos: &mut RepositoryRuntimes,
+    msg_tx: StoreWorkerSender,
+    work: GitFlowEffect,
+) {
+    let repo_id = work.repo_id();
+    let Some((msg_tx, cancellation)) = repo_load_context(thread_state, repos, msg_tx, repo_id)
+    else {
+        return;
+    };
+    let failed = work.clone();
+    let run = move |repo: Arc<dyn GitRepository>, msg_tx: StoreWorkerSender| {
+        send_or_log(
+            &msg_tx,
+            Msg::Internal(run(work, repo.as_ref(), &cancellation)),
+        );
+    };
+    let missing = move |msg_tx: StoreWorkerSender| {
+        send_or_log(
+            &msg_tx,
+            Msg::Internal(failed.failed(missing_repo_error(repo_id))),
+        );
+    };
+    spawn_detached_with_repo_or_else(
+        metadata_executor,
+        "load-git-flow",
+        repos,
+        repo_id,
+        msg_tx,
+        run,
+        missing,
+    );
+}
+
+fn run(
+    work: GitFlowEffect,
+    repo: &dyn GitRepository,
+    cancellation: &CancellationToken,
+) -> InternalMsg {
+    match work {
+        GitFlowEffect::Load { repo_id } => InternalMsg::GitFlow(GitFlowInternalMsg::Loaded {
+            repo_id,
+            result: repo
+                .git_flow_inputs(cancellation)
+                .map(|inputs| GitFlowSnapshot::from_inputs(&inputs)),
+        }),
+    }
+}

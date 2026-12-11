@@ -1123,6 +1123,11 @@ fn external_git_state_refresh_is_coalesced_and_replayed_once() {
 
 #[test]
 fn external_worktree_refresh_replays_coalesced_change_then_settles() {
+    // A watcher event that names its file reloads status alone.
+    let change = crate::msg::RepoExternalChange {
+        paths: crate::msg::ChangedPaths::known(vec!["a.txt".into()]),
+        ..crate::msg::RepoExternalChange::worktree()
+    };
     let mut repos: RepositoryRuntimes = Default::default();
     let id_alloc = AtomicU64::new(1);
     let mut state = AppState::test_default();
@@ -1142,7 +1147,7 @@ fn external_worktree_refresh_replays_coalesced_change_then_settles() {
         &mut state,
         Msg::RepoExternallyChanged {
             repo_id,
-            change: crate::msg::RepoExternalChange::Worktree,
+            change: change.clone(),
         },
     );
     assert!(
@@ -1156,7 +1161,7 @@ fn external_worktree_refresh_replays_coalesced_change_then_settles() {
         &mut state,
         Msg::RepoExternallyChanged {
             repo_id,
-            change: crate::msg::RepoExternalChange::Worktree,
+            change: change.clone(),
         },
     );
     assert!(

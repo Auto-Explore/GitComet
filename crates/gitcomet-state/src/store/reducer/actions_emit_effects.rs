@@ -72,8 +72,12 @@ pub(super) fn rename_branch(
     }]
 }
 
-pub(super) fn delete_branch(repo_id: RepoId, name: String) -> Vec<Effect> {
-    vec![Effect::DeleteBranch { repo_id, name }]
+pub(super) fn delete_branch(repo_id: RepoId, name: String, force: bool) -> Vec<Effect> {
+    vec![Effect::DeleteBranch {
+        repo_id,
+        name,
+        force,
+    }]
 }
 
 pub(super) fn add_submodule(

@@ -635,7 +635,12 @@ pub(super) fn schedule_delete_branch(
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
     name: String,
+    force: bool,
 ) {
+    if force {
+        schedule_force_delete_branch(executor, repos, msg_tx, repo_id, name);
+        return;
+    }
     let context = single_line_context(&name);
     let refused_name = name.clone();
     schedule_repo_action_with_hook(
@@ -754,7 +759,7 @@ fn delete_branches_failure_message(
     message
 }
 
-pub(super) fn schedule_force_delete_branch(
+fn schedule_force_delete_branch(
     executor: &TaskExecutor,
     repos: &RepositoryRuntimes,
     msg_tx: StoreWorkerSender,

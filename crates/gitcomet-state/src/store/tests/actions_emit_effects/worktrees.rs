@@ -730,7 +730,7 @@ fn dismissing_clears_only_the_prompt_it_answers() {
 fn removal_deletes_the_requested_branch_only_once_the_worktree_is_gone() {
     let deletes_branch = |effects: &[Effect]| {
         effects.iter().any(|effect| {
-            matches!(effect, Effect::DeleteBranch { repo_id: RepoId(1), name } if name == "feat/x")
+            matches!(effect, Effect::DeleteBranch { repo_id: RepoId(1), name, force: false } if name == "feat/x")
         })
     };
     for force in [false, true] {

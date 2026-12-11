@@ -1,4 +1,4 @@
-use crate::msg::{ControlEffect, PersistenceEffect, ReferenceEffect, StatusEffect};
+use crate::msg::{ControlEffect, GitFlowEffect, PersistenceEffect, ReferenceEffect, StatusEffect};
 use crate::msg::{Effect, InternalMsg, Msg};
 use std::fs::OpenOptions;
 use std::io::Write as _;
@@ -132,6 +132,7 @@ pub(super) fn effect_name(effect: &Effect) -> &'static str {
         Effect::Control(work) => work.into(),
         Effect::Status(work) => work.into(),
         Effect::References(work) => work.into(),
+        Effect::GitFlow(work) => work.into(),
         Effect::RepoCommand(work) => work.into(),
         effect => effect.into(),
     }
@@ -160,6 +161,7 @@ pub(super) fn effect_repo_id(effect: &Effect) -> Option<RepoId> {
         | Effect::References(ReferenceEffect::LoadRefMetadata { repo_id })
         | Effect::LoadSubmodules { repo_id }
         | Effect::LoadLargeFileSupport { repo_id }
+        | Effect::GitFlow(GitFlowEffect::Load { repo_id })
         | Effect::LoadLfsLocks { repo_id }
         | Effect::LoadAnnexWhereis { repo_id, .. }
         | Effect::LoadAnnexUnused { repo_id }

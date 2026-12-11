@@ -1014,7 +1014,7 @@ pub(super) fn repo_command_finished(
         && state.repos.iter().any(|repo| repo.id == repo_id)
     {
         begin_local_action(state, repo_id);
-        effects.extend(actions_emit_effects::delete_branch(repo_id, branch));
+        effects.extend(actions_emit_effects::delete_branch(repo_id, branch, false));
     }
 
     effects

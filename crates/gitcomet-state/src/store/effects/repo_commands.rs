@@ -1,4 +1,4 @@
-use crate::model::{AppState, Loadable};
+use crate::model::{AppState, Loadable, SubmoduleTrustPromptOperation};
 use crate::msg::RepoCommandEffect;
 use crate::msg::{InternalMsg, Msg, RepoCommandKind};
 use crate::store::repository_runtime::RepositoryRuntimes;
@@ -959,13 +959,15 @@ fn schedule_check_submodule_add_trust(
         let result = repo.check_submodule_add_trust(&url, &path, remote_url_policy);
         send_or_log(
             &msg_tx,
-            Msg::Internal(crate::msg::InternalMsg::SubmoduleAddTrustChecked {
+            Msg::Internal(crate::msg::InternalMsg::SubmoduleTrustChecked {
                 repo_id,
-                url,
-                path,
-                branch,
-                name,
-                force,
+                operation: SubmoduleTrustPromptOperation::Add {
+                    url,
+                    path,
+                    branch,
+                    name,
+                    force,
+                },
                 result,
             }),
         );
@@ -983,7 +985,11 @@ fn schedule_check_submodule_update_trust(
         let result = repo.check_submodule_update_trust(remote_url_policy);
         send_or_log(
             &msg_tx,
-            Msg::Internal(crate::msg::InternalMsg::SubmoduleUpdateTrustChecked { repo_id, result }),
+            Msg::Internal(crate::msg::InternalMsg::SubmoduleTrustChecked {
+                repo_id,
+                operation: SubmoduleTrustPromptOperation::Update,
+                result,
+            }),
         );
     });
 }
@@ -1000,9 +1006,9 @@ fn schedule_check_submodule_load_trust(
         let result = repo.check_submodule_load_trust(&path, remote_url_policy);
         send_or_log(
             &msg_tx,
-            Msg::Internal(crate::msg::InternalMsg::SubmoduleLoadTrustChecked {
+            Msg::Internal(crate::msg::InternalMsg::SubmoduleTrustChecked {
                 repo_id,
-                path,
+                operation: SubmoduleTrustPromptOperation::Load { path },
                 result,
             }),
         );

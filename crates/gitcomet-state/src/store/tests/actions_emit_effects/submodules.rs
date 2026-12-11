@@ -243,13 +243,15 @@ fn local_submodule_add_trust_prompt_confirms_into_add_effect() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::Internal(crate::msg::InternalMsg::SubmoduleAddTrustChecked {
+        Msg::Internal(crate::msg::InternalMsg::SubmoduleTrustChecked {
             repo_id,
-            url: "../local-sub".to_string(),
-            path: PathBuf::from("mods/sub"),
-            branch: Some("feature".to_string()),
-            name: None,
-            force: false,
+            operation: crate::model::SubmoduleTrustPromptOperation::Add {
+                url: "../local-sub".to_string(),
+                path: PathBuf::from("mods/sub"),
+                branch: Some("feature".to_string()),
+                name: None,
+                force: false,
+            },
             result: Ok(gitcomet_core::services::SubmoduleTrustDecision::Prompt {
                 sources: vec![source.clone()],
             }),
@@ -350,13 +352,15 @@ fn submodule_trust_check_pending_marks_and_clears_around_the_check() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::Internal(crate::msg::InternalMsg::SubmoduleAddTrustChecked {
+        Msg::Internal(crate::msg::InternalMsg::SubmoduleTrustChecked {
             repo_id,
-            url: "../local-sub".to_string(),
-            path: PathBuf::from("mods/sub"),
-            branch: None,
-            name: None,
-            force: false,
+            operation: crate::model::SubmoduleTrustPromptOperation::Add {
+                url: "../local-sub".to_string(),
+                path: PathBuf::from("mods/sub"),
+                branch: None,
+                name: None,
+                force: false,
+            },
             result: Ok(gitcomet_core::services::SubmoduleTrustDecision::Prompt {
                 sources: vec![gitcomet_core::services::SubmoduleTrustTarget {
                     submodule_path: PathBuf::from("mods/sub"),
@@ -387,8 +391,9 @@ fn a_failed_submodule_trust_check_is_reported_on_its_repo() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::Internal(crate::msg::InternalMsg::SubmoduleUpdateTrustChecked {
+        Msg::Internal(crate::msg::InternalMsg::SubmoduleTrustChecked {
             repo_id,
+            operation: crate::model::SubmoduleTrustPromptOperation::Update,
             result: Err(Error::new(ErrorKind::Backend(
                 "config unreadable".to_string(),
             ))),
@@ -424,13 +429,15 @@ fn submodule_add_progress_starts_when_trust_check_proceeds() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::Internal(crate::msg::InternalMsg::SubmoduleAddTrustChecked {
+        Msg::Internal(crate::msg::InternalMsg::SubmoduleTrustChecked {
             repo_id,
-            url: "https://example.com/sub.git".to_string(),
-            path: PathBuf::from("mods/sub"),
-            branch: None,
-            name: Some("deps/sub".to_string()),
-            force: true,
+            operation: crate::model::SubmoduleTrustPromptOperation::Add {
+                url: "https://example.com/sub.git".to_string(),
+                path: PathBuf::from("mods/sub"),
+                branch: None,
+                name: Some("deps/sub".to_string()),
+                force: true,
+            },
             result: Ok(gitcomet_core::services::SubmoduleTrustDecision::Proceed),
         }),
     );
@@ -526,8 +533,9 @@ fn local_submodule_update_trust_prompt_cancels_cleanly() {
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::Internal(crate::msg::InternalMsg::SubmoduleUpdateTrustChecked {
+        Msg::Internal(crate::msg::InternalMsg::SubmoduleTrustChecked {
             repo_id,
+            operation: crate::model::SubmoduleTrustPromptOperation::Update,
             result: Ok(gitcomet_core::services::SubmoduleTrustDecision::Prompt {
                 sources: vec![source],
             }),

@@ -27,6 +27,8 @@ pub enum LoadKind {
     FileBrowser,
     /// Repository facts that change less often than status.
     LargeFileSupport,
+    /// Git Flow settings and paused-operation records.
+    GitFlow,
     /// A server round trip, loaded only on demand.
     LfsLocks,
     /// Serialized because each scan rewrites the numbering used by dropunused.

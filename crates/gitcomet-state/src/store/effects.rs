@@ -6,6 +6,7 @@ mod control;
 mod diff_session;
 mod file_history;
 mod filesystem_targets;
+mod git_flow;
 mod history_authors;
 mod history_find;
 mod indexed_history;
@@ -185,6 +186,9 @@ pub(super) fn schedule_effect(
             msg_tx,
             work,
         ),
+        Effect::GitFlow(work) => {
+            git_flow::schedule(metadata_executor, thread_state, repos, msg_tx, work)
+        }
         Effect::RepoCommand(work) => repo_commands::schedule(
             executor,
             filesystem_executor,
@@ -947,12 +951,11 @@ pub(super) fn schedule_effect(
                 force,
             );
         }
-        Effect::DeleteBranch { repo_id, name } => {
-            repo_actions::schedule_delete_branch(executor, repos, msg_tx, repo_id, name);
-        }
-        Effect::ForceDeleteBranch { repo_id, name } => {
-            repo_actions::schedule_force_delete_branch(executor, repos, msg_tx, repo_id, name);
-        }
+        Effect::DeleteBranch {
+            repo_id,
+            name,
+            force,
+        } => repo_actions::schedule_delete_branch(executor, repos, msg_tx, repo_id, name, force),
         Effect::DeleteBranches {
             repo_id,
             names,

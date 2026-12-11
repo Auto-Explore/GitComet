@@ -1679,6 +1679,7 @@ pub(super) fn repo_opened_ok(
         if let Some(effect) = super::effects::request_large_file_support_effect(repo_state) {
             effects.push(effect);
         }
+        effects.extend(super::git_flow::request_load(repo_state));
         if should_refresh_worktrees {
             append_ensure_sidebar_data_effects(repo_state, &mut effects);
             super::effects::sync_file_browser_to_selection(

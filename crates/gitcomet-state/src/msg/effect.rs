@@ -34,6 +34,7 @@ pub enum Effect {
     Control(super::ControlEffect),
     Status(super::StatusEffect),
     References(super::ReferenceEffect),
+    GitFlow(super::GitFlowEffect),
     RepoCommand(super::RepoCommandEffect),
     ValidateAuthPrompt {
         generation: u64,
@@ -303,10 +304,8 @@ pub enum Effect {
     DeleteBranch {
         repo_id: RepoId,
         name: String,
-    },
-    ForceDeleteBranch {
-        repo_id: RepoId,
-        name: String,
+        /// `git branch -D`: delete even when not fully merged.
+        force: bool,
     },
     DeleteBranches {
         repo_id: RepoId,
@@ -400,6 +399,7 @@ impl Effect {
             | Self::ValidateAuthPrompt { .. } => false,
             Self::Status(_)
             | Self::References(_)
+            | Self::GitFlow(_)
             | Self::RepoCommand(_)
             | Self::IndexedHistory(_)
             | Self::DiffSession(_)
@@ -451,7 +451,6 @@ impl Effect {
             | Self::CreateBranchAndCheckout { .. }
             | Self::RenameBranch { .. }
             | Self::DeleteBranch { .. }
-            | Self::ForceDeleteBranch { .. }
             | Self::DeleteBranches { .. }
             | Self::CloneRepo { .. }
             | Self::Stage { .. }

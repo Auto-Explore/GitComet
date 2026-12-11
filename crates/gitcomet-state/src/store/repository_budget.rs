@@ -6,7 +6,7 @@ use crate::model::{
     AppState, AuthRetryOperation, AutoFetchStatus, BareModeConversionState, Loadable, RepoId,
     RepoState,
 };
-use crate::msg::InternalMsg;
+use crate::msg::{GitFlowInternalMsg, InternalMsg};
 use std::time::{Duration, SystemTime};
 
 pub(super) const WARM_INACTIVE_REPOSITORIES: usize = 2;
@@ -206,6 +206,10 @@ pub(super) fn descriptor_read_failure(message: &InternalMsg) -> Option<RepoId> {
             repo_id,
             result: Err(error),
         }
+        | InternalMsg::GitFlow(GitFlowInternalMsg::Loaded {
+            repo_id,
+            result: Err(error),
+        })
         | InternalMsg::DiffLoaded {
             repo_id,
             result: Err(error),

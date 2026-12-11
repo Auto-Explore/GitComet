@@ -1,5 +1,5 @@
 use super::{InternalMsg, RepoCommandKind};
-use crate::model::RepoId;
+use crate::model::{RepoId, SubmoduleTrustPromptOperation};
 use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::domain::*;
 use gitcomet_core::remote_url::RemoteUrlPolicy;
@@ -469,25 +469,28 @@ impl RepoCommandEffect {
                 name,
                 force,
                 ..
-            } => Some(InternalMsg::SubmoduleAddTrustChecked {
+            } => Some(InternalMsg::SubmoduleTrustChecked {
                 repo_id,
-                url,
-                path,
-                branch,
-                name,
-                force,
+                operation: SubmoduleTrustPromptOperation::Add {
+                    url,
+                    path,
+                    branch,
+                    name,
+                    force,
+                },
                 result: Err(error),
             }),
             RepoCommandEffect::CheckSubmoduleUpdateTrust { repo_id, .. } => {
-                Some(InternalMsg::SubmoduleUpdateTrustChecked {
+                Some(InternalMsg::SubmoduleTrustChecked {
                     repo_id,
+                    operation: SubmoduleTrustPromptOperation::Update,
                     result: Err(error),
                 })
             }
             RepoCommandEffect::CheckSubmoduleLoadTrust { repo_id, path, .. } => {
-                Some(InternalMsg::SubmoduleLoadTrustChecked {
+                Some(InternalMsg::SubmoduleTrustChecked {
                     repo_id,
-                    path,
+                    operation: SubmoduleTrustPromptOperation::Load { path },
                     result: Err(error),
                 })
             }

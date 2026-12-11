@@ -145,6 +145,7 @@ pub(super) fn reload_repo(
     effects.extend(super::effects::request_large_file_support_effect(
         repo_state,
     ));
+    effects.extend(super::git_flow::request_load(repo_state));
     effects.extend(super::util::reload_selected_text_attributes(repo_state));
     append_auto_background_metadata_effects(repo_state, git_log_settings, &mut effects);
     // Linked-worktree rows survive a reload, so their dirty counts have to be
@@ -317,6 +318,9 @@ pub(super) fn repo_externally_changed(
     if change.text_attributes || change.verification_context {
         effects.extend(super::util::reload_selected_text_attributes(repo_state));
     }
+    effects.extend(super::git_flow::reload_after_external_change(
+        repo_state, &change,
+    ));
 
     // Tag reloads are driven by the `tags` flag alone, independent of
     // `git_state`, so any change that sets `tags` refreshes them regardless of

@@ -21,6 +21,7 @@ mod effects;
 mod external_and_history;
 mod file_history;
 mod filesystem;
+mod git_flow;
 mod git_hook_activity;
 mod git_operations;
 mod history_authors;
@@ -1372,7 +1373,7 @@ fn reduce_inner(
         }
         Msg::DeleteBranch { repo_id, name } => {
             begin_local_action(state, repo_id);
-            actions_emit_effects::delete_branch(repo_id, name)
+            actions_emit_effects::delete_branch(repo_id, name, false)
         }
         Msg::ForceDeleteBranch { repo_id, name } => {
             // Forcing answers the prompt that offered it.
@@ -1384,7 +1385,7 @@ fn reduce_inner(
                 state.force_delete_branch_prompt = None;
             }
             begin_local_action(state, repo_id);
-            vec![Effect::ForceDeleteBranch { repo_id, name }]
+            actions_emit_effects::delete_branch(repo_id, name, true)
         }
         Msg::DeleteBranches {
             repo_id,

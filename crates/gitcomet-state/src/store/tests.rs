@@ -223,6 +223,7 @@ mod external_and_history;
 mod file_browser_follow;
 mod filesystem;
 mod filesystem_engine;
+mod git_flow;
 mod history_hidden_refs;
 mod maintenance;
 mod prepared_inputs;

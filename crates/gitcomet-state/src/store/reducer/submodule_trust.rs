@@ -176,7 +176,33 @@ pub(super) fn cancel_prompt(state: &mut AppState) -> Vec<Effect> {
     Vec::new()
 }
 
-pub(super) fn add_trust_checked(
+pub(super) fn trust_checked(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    repo_id: RepoId,
+    operation: SubmoduleTrustPromptOperation,
+    result: Result<SubmoduleTrustDecision, Error>,
+) -> Vec<Effect> {
+    match operation {
+        SubmoduleTrustPromptOperation::Add {
+            url,
+            path,
+            branch,
+            name,
+            force,
+        } => add_trust_checked(
+            inputs, state, repo_id, url, path, branch, name, force, result,
+        ),
+        SubmoduleTrustPromptOperation::Update => {
+            update_trust_checked(inputs, state, repo_id, result)
+        }
+        SubmoduleTrustPromptOperation::Load { path } => {
+            load_trust_checked(inputs, state, repo_id, path, result)
+        }
+    }
+}
+
+fn add_trust_checked(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
@@ -229,7 +255,7 @@ pub(super) fn add_trust_checked(
     }
 }
 
-pub(super) fn update_trust_checked(
+fn update_trust_checked(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
@@ -261,7 +287,7 @@ pub(super) fn update_trust_checked(
     }
 }
 
-pub(super) fn load_trust_checked(
+fn load_trust_checked(
     inputs: &ReducerInputs,
     state: &mut AppState,
     repo_id: RepoId,
