@@ -199,6 +199,7 @@ impl GitCometView {
                             ui_font_size_px: Some(crate::appearance::current(cx).ui_font_size_px),
                             editor_font_size_px: Some(crate::appearance::current(cx).editor_font_size_px),
                             markdown_preview_font_size_px: Some(crate::appearance::current(cx).markdown_preview_font_size_px),
+                            italic_comments: Some(crate::appearance::current(cx).italic_comments),
                             ui_font_family: Some(font_preferences.ui_font_family),
                             editor_font_family: Some(font_preferences.editor_font_family),
                             use_font_ligatures: Some(font_preferences.use_font_ligatures),

@@ -1,6 +1,45 @@
 use super::preference_change::PreferenceChange;
 use super::*;
 
+pub(in crate::view) fn publish_appearance(next: crate::appearance::Appearance, cx: &mut App) {
+    cx.set_global(next);
+    let settings = session::UiSettings {
+        ui_density: Some(next.density.key().to_string()),
+        ui_font_size_px: Some(next.ui_font_size_px),
+        editor_font_size_px: Some(next.editor_font_size_px),
+        markdown_preview_font_size_px: Some(next.markdown_preview_font_size_px),
+        italic_comments: Some(next.italic_comments),
+        ..session::UiSettings::default()
+    };
+    cx.background_spawn(async move {
+        let _ = session::persist_ui_settings(settings);
+    })
+    .detach();
+    apply_to_main_windows_after_this_update(PreferenceChange::Fonts, cx);
+    cx.refresh_windows();
+}
+
+pub(in crate::view) fn apply_to_main_windows_after_this_update(
+    change: PreferenceChange,
+    cx: &mut App,
+) {
+    let main_windows: Vec<_> = cx
+        .windows()
+        .into_iter()
+        .filter_map(|window| window.downcast::<GitCometView>())
+        .collect();
+    cx.spawn(async move |cx: &mut gpui::AsyncApp| {
+        cx.update(move |cx| {
+            for main_window in main_windows {
+                let _ = main_window.update(cx, |view, window, cx| {
+                    view.apply_preference_change(&change, window, cx)
+                });
+            }
+        });
+    })
+    .detach();
+}
+
 /// A side panel header's minimum width. Shaping the tab labels is the cost,
 /// so the width is measured again only when the kit's measure changes.
 #[derive(Default)]

@@ -63,6 +63,13 @@ installing a font. [Noto font downloads](https://fonts.google.com/noto)
 - **macOS** can install or download fonts with **Font Book**.
   [Apple font installation guide](https://support.apple.com/guide/font-book/fntbk1000/mac)
 
+## Comment style
+
+**Settings → Diff → Render comments as italic** draws code comments, documentation
+comments included, in italics wherever GitComet highlights code. It is off by
+default, so comments are upright like the rest of the code. Changes apply
+immediately across open windows and are saved across restarts.
+
 ## Git log graph
 
 **Settings → Git Log → Show graph gradient** controls the lane-colored fade beside
