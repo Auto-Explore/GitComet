@@ -631,7 +631,6 @@ impl PopoverHost {
         let stash_focus = DialogFocus::new(cx);
         let commit_prompt_focus = DialogFocus::new(cx);
         let clone_repo_browse_focus_handle = focus_order::field(cx);
-        let squash_cancel_focus_handle = focus_order::field(cx);
         let squash_submit_focus_handle = focus_order::field(cx);
         let rebase_onto_submit_focus_handle = focus_order::field(cx);
         let clone_repo_focus = DialogFocus::new(cx);
@@ -831,7 +830,7 @@ impl PopoverHost {
             commit_prompt_message_scroll,
             commit_prompt_focus,
             clone_repo_browse_focus_handle,
-            squash_cancel_focus_handle,
+            squash_cancel_focus_handle: focus_order::field(cx),
             squash_submit_focus_handle,
             rebase_onto_submit_focus_handle,
             clone_repo_focus,

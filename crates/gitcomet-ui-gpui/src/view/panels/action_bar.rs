@@ -567,21 +567,19 @@ impl ActionBarView {
     /// "Git Bare" in a bare repository; it opens the repository mode menu.
     fn repository_mode_badge(
         &self,
-        active_invoker: Option<&str>,
-        menu_selected_bg: gpui::Rgba,
-        theme: AppTheme,
         cx: &mut gpui::Context<Self>,
     ) -> Option<impl IntoElement + use<>> {
         let repo = self.active_repo().filter(|repo| repo.is_bare())?;
+        let theme = AppTheme::current(cx);
         let repo_id = repo.id;
         let busy = repo.bare_mode_conversion.is_busy();
         let invoker: SharedString = "repository_mode_badge".into();
-        let is_active = active_invoker == Some(invoker.as_ref());
+        let is_active = self.active_context_menu_invoker.as_deref() == Some(invoker.as_ref());
         Some(
             components::Button::new("repository_mode_badge", "Git Bare")
                 .style(components::ButtonStyle::Subtle)
                 .open(is_active)
-                .selected_bg(menu_selected_bg)
+                .selected_bg(components::control_open_background(theme))
                 .busy(busy)
                 .on_click_with_bounds(theme, cx, move |this, _, bounds, window, cx| {
                     let kind = if this
@@ -1304,11 +1302,8 @@ impl BarItemOwner for ActionBarView {
         {
             items.push(BuiltinBarItem::Worktree, badge);
         }
-        if let Some(badge) =
-            self.repository_mode_badge(active_invoker.as_deref(), menu_selected_bg, theme, cx)
-        {
-            items.push(BuiltinBarItem::RepositoryMode, badge);
-        }
+        let repository_mode = self.repository_mode_badge(cx);
+        items.push_some(BuiltinBarItem::RepositoryMode, repository_mode);
         // The selected view owns its context and visibility, in either bar.
         if self.extension_navigation.is_some() {
             if let Some(slot) = self.extension_slot.clone() {

@@ -28,6 +28,13 @@ impl BarItems {
             .push((self.location(item), Some(element.into_any_element())));
     }
 
+    /// Places `element` when the owner shows it.
+    pub(super) fn push_some(&mut self, item: BuiltinBarItem, element: Option<impl IntoElement>) {
+        if let Some(element) = element {
+            self.push(item, element);
+        }
+    }
+
     pub(super) fn location(&self, item: BuiltinBarItem) -> BarItemLocation {
         self.registry.as_ref().map_or_else(
             || item.default_location(),
