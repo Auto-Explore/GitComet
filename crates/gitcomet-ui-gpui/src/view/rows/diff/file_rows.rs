@@ -202,6 +202,62 @@ pub(super) fn build_file_diff_cached_styled_text_for_prepared_line_nonblocking(
     .into_parts()
 }
 
+/// What one pass over a split side's rows styles them with. Read once per
+/// pass: syntax chunks that finish during the pass move the epoch, and the
+/// pass must read back what it cached.
+#[derive(Clone, Copy)]
+pub(super) struct SplitSideStyle {
+    pub(super) cache_epoch: u64,
+    pub(super) syntax_document: Option<rows::PreparedDiffSyntaxDocument>,
+}
+
+impl SplitSideStyle {
+    pub(super) fn current(this: &DiffRenderer, region: DiffTextRegion) -> Self {
+        Self {
+            cache_epoch: this.file_diff_split_style_cache_epoch(region),
+            syntax_document: this.file_diff_split_prepared_syntax_document(region),
+        }
+    }
+}
+
+/// Styles one side of a file-diff split row and caches it, as the split rows
+/// paint it: from the side's syntax document, with the row's word spans. A
+/// side already cached under the pass's epoch is left as it is.
+pub(super) fn cache_file_diff_split_styled_text(
+    this: &mut DiffRenderer,
+    key: usize,
+    style: SplitSideStyle,
+    raw_text: &gitcomet_core::file_diff::FileDiffLineText,
+    word_ranges: &[Range<usize>],
+    word_kind: Option<crate::theme::DiffColorKind>,
+    line: Option<u32>,
+    cx: &mut gpui::Context<DiffRenderer>,
+) {
+    if this
+        .diff_text_segments_cache_get(key, style.cache_epoch)
+        .is_some()
+    {
+        return;
+    }
+    let (styled, is_pending) = build_file_diff_cached_styled_text_for_prepared_line_nonblocking(
+        this.display_tab_width,
+        this.theme,
+        raw_text,
+        word_ranges,
+        "",
+        DiffSyntaxConfig {
+            language: this.file_diff_cache_language,
+            mode: DiffSyntaxMode::Auto,
+        },
+        word_kind,
+        rows::prepared_diff_syntax_line_for_one_based_line(style.syntax_document, line),
+    );
+    if is_pending {
+        this.ensure_prepared_syntax_chunk_poll(cx);
+    }
+    this.diff_text_segments_cache_set(key, style.cache_epoch, styled);
+}
+
 pub(super) fn file_diff_split_side_text(
     row: &FileDiffRow,
     is_left: bool,
@@ -865,8 +921,7 @@ pub(super) fn render_collapsed_diff_split_rows(
     this.ensure_file_diff_side_syntax(region, cx);
     let theme = this.theme;
     let language = this.file_diff_cache_language;
-    let cache_epoch = this.file_diff_split_style_cache_epoch(region);
-    let syntax_document = this.file_diff_split_prepared_syntax_document(region);
+    let side_style = SplitSideStyle::current(this, region);
     let syntax_mode = DiffSyntaxMode::Auto;
     let document_text: Arc<str> = if is_left {
         this.file_diff_side_document_text(DiffTextRegion::SplitLeft)
@@ -955,7 +1010,7 @@ pub(super) fn render_collapsed_diff_split_rows(
                                 Arc::clone(&document_text),
                                 Arc::clone(&line_starts),
                                 rows::prepared_diff_syntax_line_for_one_based_line(
-                                    syntax_document,
+                                    side_style.syntax_document,
                                     file_diff_split_side_line(&row, is_left),
                                 ),
                             )
@@ -963,34 +1018,18 @@ pub(super) fn render_collapsed_diff_split_rows(
                     let key = this.file_diff_split_cache_key(row_ix, region);
                     if let Some(key) = key
                         && streamed_spec.is_none()
-                        && this
-                            .diff_text_segments_cache_get(key, cache_epoch)
-                            .is_none()
+                        && let Some(raw_text) = file_diff_split_side_text(&row, is_left)
                     {
-                        let raw_text = file_diff_split_side_text(&row, is_left);
-                        if let Some(raw_text) = raw_text {
-                            let (styled, is_pending) =
-                                build_file_diff_cached_styled_text_for_prepared_line_nonblocking(
-                                    tab_width,
-                                    theme,
-                                    raw_text,
-                                    &row_word_ranges,
-                                    "",
-                                    DiffSyntaxConfig {
-                                        language,
-                                        mode: syntax_mode,
-                                    },
-                                    row_word_kind,
-                                    rows::prepared_diff_syntax_line_for_one_based_line(
-                                        syntax_document,
-                                        file_diff_split_side_line(&row, is_left),
-                                    ),
-                                );
-                            if is_pending {
-                                this.ensure_prepared_syntax_chunk_poll(cx);
-                            }
-                            this.diff_text_segments_cache_set(key, cache_epoch, styled);
-                        }
+                        cache_file_diff_split_styled_text(
+                            this,
+                            key,
+                            side_style,
+                            raw_text,
+                            &row_word_ranges,
+                            row_word_kind,
+                            file_diff_split_side_line(&row, is_left),
+                            cx,
+                        );
                     }
 
                     let row_has_content = file_diff_split_side_text(&row, is_left).is_some();
@@ -1008,7 +1047,7 @@ pub(super) fn render_collapsed_diff_split_rows(
                                 key,
                                 query.as_ref(),
                                 query_options,
-                                cache_epoch,
+                                side_style.cache_epoch,
                             )
                         } else {
                             None
@@ -1097,8 +1136,7 @@ pub(super) fn render_file_diff_split_rows(
     this.ensure_file_diff_side_syntax(region, cx);
     let theme = this.theme;
     let language = this.file_diff_cache_language;
-    let cache_epoch = this.file_diff_split_style_cache_epoch(region);
-    let syntax_document = this.file_diff_split_prepared_syntax_document(region);
+    let side_style = SplitSideStyle::current(this, region);
     let syntax_mode = DiffSyntaxMode::Auto;
     let document_text: Arc<str> = if is_left {
         this.file_diff_side_document_text(DiffTextRegion::SplitLeft)
@@ -1145,7 +1183,7 @@ pub(super) fn render_file_diff_split_rows(
                         Arc::clone(&document_text),
                         Arc::clone(&line_starts),
                         rows::prepared_diff_syntax_line_for_one_based_line(
-                            syntax_document,
+                            side_style.syntax_document,
                             file_diff_split_side_line(&row, is_left),
                         ),
                     )
@@ -1153,34 +1191,18 @@ pub(super) fn render_file_diff_split_rows(
             let key = this.file_diff_split_cache_key(row_ix, region);
             if let Some(key) = key
                 && streamed_spec.is_none()
-                && this
-                    .diff_text_segments_cache_get(key, cache_epoch)
-                    .is_none()
+                && let Some(raw_text) = file_diff_split_side_text(&row, is_left)
             {
-                let raw_text = file_diff_split_side_text(&row, is_left);
-                if let Some(raw_text) = raw_text {
-                    let (styled, is_pending) =
-                        build_file_diff_cached_styled_text_for_prepared_line_nonblocking(
-                            tab_width,
-                            theme,
-                            raw_text,
-                            &row_word_ranges,
-                            "",
-                            DiffSyntaxConfig {
-                                language,
-                                mode: syntax_mode,
-                            },
-                            row_word_kind,
-                            rows::prepared_diff_syntax_line_for_one_based_line(
-                                syntax_document,
-                                file_diff_split_side_line(&row, is_left),
-                            ),
-                        );
-                    if is_pending {
-                        this.ensure_prepared_syntax_chunk_poll(cx);
-                    }
-                    this.diff_text_segments_cache_set(key, cache_epoch, styled);
-                }
+                cache_file_diff_split_styled_text(
+                    this,
+                    key,
+                    side_style,
+                    raw_text,
+                    &row_word_ranges,
+                    row_word_kind,
+                    file_diff_split_side_line(&row, is_left),
+                    cx,
+                );
             }
 
             let row_has_content = file_diff_split_side_text(&row, is_left).is_some();
@@ -1198,7 +1220,7 @@ pub(super) fn render_file_diff_split_rows(
                         key,
                         query.as_ref(),
                         query_options,
-                        cache_epoch,
+                        side_style.cache_epoch,
                     )
                 } else {
                     None

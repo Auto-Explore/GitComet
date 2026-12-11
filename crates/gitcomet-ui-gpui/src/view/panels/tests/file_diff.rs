@@ -1112,6 +1112,8 @@ mod engine;
 mod folding;
 mod ignore_case;
 mod layout;
+mod lens;
+mod lens_capture;
 mod navigation;
 mod rebuild_retry;
 mod selection;

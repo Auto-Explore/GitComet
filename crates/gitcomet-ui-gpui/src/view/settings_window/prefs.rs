@@ -57,6 +57,7 @@ impl SettingsWindowView {
             annotate_enabled: None,
             diff_reveal_whitespace_chars: Some(self.diff_reveal_whitespace_chars),
             diff_word_wrap: Some(self.diff_word_wrap),
+            diff_lens: Some(self.diff_lens),
             diff_tab_size: Some(self.diff_tab_size),
             diff_show_line_numbers: Some(self.diff_show_line_numbers),
             allowed_remote_protocols: Some(
@@ -857,6 +858,17 @@ impl SettingsWindowView {
         self.diff_word_wrap = next;
         self.persist_preferences(cx);
         self.broadcast_preference(PreferenceChange::DiffWordWrap(next), cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_diff_lens(&mut self, next: bool, cx: &mut gpui::Context<Self>) {
+        if self.diff_lens == next {
+            return;
+        }
+
+        self.diff_lens = next;
+        self.persist_preferences(cx);
+        self.broadcast_preference(PreferenceChange::DiffLens(next), cx);
         cx.notify();
     }
 

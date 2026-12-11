@@ -10,6 +10,7 @@ use blame_presentation::BlameRenderCtx;
 
 pub(super) mod blame_presentation;
 mod file_rows;
+mod lens;
 mod patch_rows;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

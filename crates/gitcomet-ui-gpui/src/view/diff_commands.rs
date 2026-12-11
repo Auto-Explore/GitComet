@@ -101,6 +101,7 @@ pub(super) fn for_window(root: WeakEntity<GitCometView>) -> DiffCommands {
                         root.sync_diff_reveal_whitespace_chars_from_pane(value, cx)
                     }
                     DiffPreference::Wrap(value) => root.sync_diff_word_wrap_from_pane(value, cx),
+                    DiffPreference::Lens(value) => root.sync_diff_lens_from_pane(value, cx),
                     DiffPreference::LineNumbers(value) => {
                         root.sync_diff_show_line_numbers_from_pane(value, cx)
                     }

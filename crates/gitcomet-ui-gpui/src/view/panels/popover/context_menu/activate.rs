@@ -844,6 +844,14 @@ impl PopoverHost {
                 restore_diff_panel_focus_after_action = true;
                 crate::view::preference_sync::update_italic_comments(cx, move |_| enabled);
             }
+            ContextMenuAction::SetDiffLens { enabled } => {
+                close_after_action = false;
+                restore_diff_panel_focus_after_action = true;
+                self.diff_lens = enabled;
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_lens_and_persist(enabled, cx);
+                });
+            }
             ContextMenuAction::SetExplorerVisibility {
                 repo_id,
                 hidden,

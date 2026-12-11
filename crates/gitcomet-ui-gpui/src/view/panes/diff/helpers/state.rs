@@ -601,6 +601,13 @@ pub(crate) struct DiffRenderer {
         Option<(RepoId, DiffTarget, gitcomet_diagrams::DiagramKind)>,
     pub(in crate::view) remote_markdown_images: RemoteMarkdownImages,
     pub(in crate::view) diff_word_wrap: bool,
+    /// Shows the strip under the split diff that stacks the active row's lines.
+    pub(in crate::view) diff_lens: bool,
+    /// The lens's shared horizontal scroll, and the row it was last placed
+    /// for: a new row brings its first change into view.
+    pub(in crate::view) diff_lens_scroll: gpui::ScrollHandle,
+    pub(in crate::view) diff_lens_scroll_placement:
+        crate::view::panes::diff::lens::DiffLensScrollPlacement,
     /// The settings' tab size; a file's attributes or the user's choice win.
     pub(in crate::view) default_tab_size: u8,
     /// Width used by this pane's current layout and selection geometry.

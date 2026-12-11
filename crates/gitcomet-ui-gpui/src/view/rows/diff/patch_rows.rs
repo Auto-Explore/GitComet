@@ -1824,6 +1824,62 @@ pub(super) fn render_patch_diff_rows(
         .collect()
 }
 
+/// Patch split rows keep one style per source line: their syntax never
+/// changes under them.
+const PATCH_SPLIT_STYLE_EPOCH: u64 = 0;
+
+/// Styles a patch line and caches it under its source line, as the patch
+/// split rows paint it. A line already cached is left as it is.
+pub(super) fn cache_patch_split_styled_text(
+    this: &mut DiffRenderer,
+    src_ix: usize,
+    raw_text: Option<&gitcomet_core::file_diff::FileDiffLineText>,
+    word_ranges: &[Range<usize>],
+    word_kind: Option<crate::theme::DiffColorKind>,
+) {
+    if this
+        .diff_text_segments_cache_get(src_ix, PATCH_SPLIT_STYLE_EPOCH)
+        .is_some()
+    {
+        return;
+    }
+    let tab_width = this.display_tab_width;
+    let theme = this.theme;
+    let language = this.diff_language_for_src_ix.get(src_ix).copied().flatten();
+    let syntax_mode = this.patch_diff_syntax_mode();
+    let computed = match raw_text {
+        Some(raw_text) => build_file_diff_cached_styled_text(
+            tab_width,
+            theme,
+            raw_text,
+            word_ranges,
+            "",
+            language,
+            syntax_mode,
+            word_kind,
+        ),
+        None => build_cached_diff_styled_text(
+            tab_width,
+            theme,
+            "",
+            word_ranges,
+            "",
+            language,
+            syntax_mode,
+            word_kind,
+        ),
+    };
+    this.diff_text_segments_cache_set(src_ix, PATCH_SPLIT_STYLE_EPOCH, computed);
+}
+
+/// The styled text a patch split row painted for `src_ix`, if cached.
+pub(super) fn cached_patch_split_styled_text(
+    this: &DiffRenderer,
+    src_ix: usize,
+) -> Option<&CachedDiffStyledText> {
+    this.diff_text_segments_cache_get(src_ix, PATCH_SPLIT_STYLE_EPOCH)
+}
+
 pub(super) fn render_patch_diff_split_rows(
     this: &mut DiffRenderer,
     range: Range<usize>,
@@ -1857,7 +1913,7 @@ pub(super) fn render_patch_diff_split_rows(
     } = common;
 
     let theme = this.theme;
-    let cache_epoch = 0u64;
+    let cache_epoch = PATCH_SPLIT_STYLE_EPOCH;
     let syntax_mode = this.patch_diff_syntax_mode();
     let blame_prev_nl = std::cell::Cell::new(BlamePrev::default());
     range
@@ -1924,36 +1980,14 @@ pub(super) fn render_patch_diff_split_rows(
                                     syntax_mode,
                                 )
                             });
-                        if streamed_spec.is_none()
-                            && this
-                                .diff_text_segments_cache_get(src_ix, cache_epoch)
-                                .is_none()
-                        {
-                            let computed =
-                                if let Some(raw_text) = file_diff_split_side_text(&row, is_left) {
-                                    build_file_diff_cached_styled_text(
-                                        tab_width,
-                                        theme,
-                                        raw_text,
-                                        word_ranges.as_slice(),
-                                        "",
-                                        language,
-                                        syntax_mode,
-                                        word_kind,
-                                    )
-                                } else {
-                                    build_cached_diff_styled_text(
-                                        tab_width,
-                                        theme,
-                                        "",
-                                        word_ranges.as_slice(),
-                                        "",
-                                        language,
-                                        syntax_mode,
-                                        word_kind,
-                                    )
-                                };
-                            this.diff_text_segments_cache_set(src_ix, cache_epoch, computed);
+                        if streamed_spec.is_none() {
+                            cache_patch_split_styled_text(
+                                this,
+                                src_ix,
+                                file_diff_split_side_text(&row, is_left),
+                                word_ranges.as_slice(),
+                                word_kind,
+                            );
                         }
 
                         let styled = if streamed_spec.is_none() {

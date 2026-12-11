@@ -451,6 +451,9 @@ pub(in crate::view) enum ContextMenuAction {
     SetItalicComments {
         enabled: bool,
     },
+    SetDiffLens {
+        enabled: bool,
+    },
     SetExplorerVisibility {
         repo_id: RepoId,
         hidden: Option<bool>,

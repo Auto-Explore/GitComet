@@ -49,6 +49,7 @@ impl DiffRenderer {
         let annotate_enabled = preferences.diff.annotate_enabled;
         let diff_reveal_whitespace_chars = preferences.diff.reveal_whitespace_chars;
         let diff_word_wrap = preferences.diff.word_wrap;
+        let diff_lens = preferences.diff.lens;
         let default_tab_size = preferences.diff.tab_size;
         let diff_show_line_numbers = preferences.diff.show_line_numbers;
         let remote_markdown_image_policy = preferences.security.remote_markdown_images;
@@ -316,6 +317,9 @@ impl DiffRenderer {
             diagram_search_target: None,
             remote_markdown_images: RemoteMarkdownImages::new(remote_markdown_image_policy),
             diff_word_wrap,
+            diff_lens,
+            diff_lens_scroll: gpui::ScrollHandle::new(),
+            diff_lens_scroll_placement: Default::default(),
             default_tab_size,
             display_tab_width: usize::from(default_tab_size),
             diff_show_line_numbers,

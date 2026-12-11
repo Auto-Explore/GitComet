@@ -361,6 +361,7 @@ impl PopoverHost {
             | ContextMenuAction::SetDiffWordWrap { .. }
             | ContextMenuAction::SetDiffShowLineNumbers { .. }
             | ContextMenuAction::SetItalicComments { .. }
+            | ContextMenuAction::SetDiffLens { .. }
             | ContextMenuAction::SetExplorerVisibility { .. }
             | ContextMenuAction::SetChangeTrackingView { .. }
             | ContextMenuAction::SetUiScale { .. }

@@ -766,3 +766,63 @@ fn a_pane_without_the_engine_label_still_explains_a_fallback(cx: &mut gpui::Test
     test_support::redraw(cx);
     assert!(cx.debug_bounds("diff_engine_notice").is_some());
 }
+
+/// The difftool window opens on its first change without selecting it, so
+/// the Diff Lens shows that change at once, then follows a click.
+#[gpui::test]
+fn the_diff_lens_opens_on_a_focused_diffs_first_change(cx: &mut gpui::TestAppContext) {
+    use crate::view::panes::diff::lens::DiffLensLines;
+
+    let (view, cx) = focused_over(
+        cx,
+        crate::FocusedDiffInput::FilePair {
+            path: "notes.txt".into(),
+            old: "alpha\nold one\nmiddle\nold two\nomega\n".into(),
+            new: "alpha\nnew one\nmiddle\nnew two\nomega\n".into(),
+        },
+    );
+    cx.run_until_parked();
+    let renderer = cx.update(|_, app| {
+        hosted_pane(&view, app)
+            .read(app)
+            .renderer()
+            .unwrap()
+            .clone()
+    });
+    cx.update(|_, app| renderer.update(app, |pane, cx| pane.set_diff_lens(true, cx)));
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    assert!(cx.debug_bounds("diff_lens").is_some());
+
+    let lens_texts = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            renderer.update(app, |pane, _| match pane.diff_lens() {
+                Some(DiffLensLines::Both { old, new }) => {
+                    Some((old.text.as_ref().to_owned(), new.text.as_ref().to_owned()))
+                }
+                _ => None,
+            })
+        })
+    };
+    let (anchor, second_change) = cx.update(|_, app| {
+        let pane = renderer.read(app);
+        (pane.diff_selection_anchor, pane.diff_nav_entries()[1])
+    });
+    assert_eq!(anchor, None, "opening at a change does not select it");
+    assert_eq!(
+        lens_texts(cx),
+        Some(("old one".to_string(), "new one".to_string()))
+    );
+
+    cx.update(|_, app| {
+        renderer.update(app, |pane, cx| {
+            pane.handle_patch_row_click(second_change, crate::view::DiffClickKind::Line, false);
+            cx.notify();
+        })
+    });
+    test_support::redraw(cx);
+    assert_eq!(
+        lens_texts(cx),
+        Some(("old two".to_string(), "new two".to_string()))
+    );
+}

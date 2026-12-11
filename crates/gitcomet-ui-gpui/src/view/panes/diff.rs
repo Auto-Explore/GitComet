@@ -19,6 +19,7 @@ mod hosted_change_stops;
 mod hosted_people;
 mod hosted_views;
 pub(in crate::view) mod input;
+pub(in crate::view) mod lens;
 mod markdown_state;
 mod media;
 pub(in crate::view) use media::image_menu_request;

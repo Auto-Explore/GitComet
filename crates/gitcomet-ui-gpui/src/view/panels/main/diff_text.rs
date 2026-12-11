@@ -213,6 +213,9 @@ impl DiffRenderer {
                 }
                 DiffViewMode::Split => {
                     self.sync_diff_split_scroll();
+                    let lens_strip = self
+                        .diff_lens_visible()
+                        .then(|| self.render_diff_lens_strip(window, cx));
                     let vertical_sync_enabled = self.diff_scroll_sync.includes_vertical();
                     let horizontal_scrollbar_gutter =
                         components::Scrollbar::gutter(components::ScrollbarAxis::Horizontal);
@@ -479,6 +482,7 @@ impl DiffRenderer {
                                     )
                                 }),
                         )
+                        .children(lens_strip)
                         .into_any_element()
                 }
             }

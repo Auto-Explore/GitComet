@@ -18,6 +18,7 @@ pub(in crate::view) enum DiffPreference {
     Case(DiffCaseMode),
     RevealWhitespace(bool),
     Wrap(bool),
+    Lens(bool),
     LineNumbers(bool),
     Layout(DiffViewMode),
     Annotate(bool),

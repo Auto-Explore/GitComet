@@ -2417,6 +2417,7 @@ fn persist_ui_settings_round_trips_diff_render_settings() {
         UiSettings {
             diff_reveal_whitespace_chars: Some(true),
             diff_word_wrap: Some(true),
+            diff_lens: Some(true),
             diff_show_line_numbers: Some(false),
             mergetool_show_line_numbers: Some(false),
             mergetool_view_three_way: Some(false),
@@ -2429,6 +2430,7 @@ fn persist_ui_settings_round_trips_diff_render_settings() {
     let loaded = load_from_path(&path);
     assert_eq!(loaded.diff_reveal_whitespace_chars, Some(true));
     assert_eq!(loaded.diff_word_wrap, Some(true));
+    assert_eq!(loaded.diff_lens, Some(true));
     assert_eq!(loaded.diff_show_line_numbers, Some(false));
     assert_eq!(loaded.mergetool_show_line_numbers, Some(false));
     assert_eq!(loaded.mergetool_view_three_way, Some(false));

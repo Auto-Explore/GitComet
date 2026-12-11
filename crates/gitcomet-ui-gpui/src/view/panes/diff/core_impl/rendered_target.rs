@@ -294,6 +294,16 @@ impl DiffRenderer {
             .send(DiffCommand::Preference(DiffPreference::Wrap(next)), cx);
     }
 
+    pub(in crate::view) fn set_diff_lens_and_persist(
+        &mut self,
+        next: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.set_diff_lens(next, cx);
+        self.commands
+            .send(DiffCommand::Preference(DiffPreference::Lens(next)), cx);
+    }
+
     pub(in crate::view) fn set_diff_show_line_numbers_and_persist(
         &mut self,
         next: bool,

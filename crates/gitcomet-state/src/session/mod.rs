@@ -69,6 +69,8 @@ pub struct UiSession {
     pub annotate_enabled: Option<bool>,
     pub diff_reveal_whitespace_chars: Option<bool>,
     pub diff_word_wrap: Option<bool>,
+    /// The strip under the split diff that stacks the active row's old and new line.
+    pub diff_lens: Option<bool>,
     /// Columns a tab advances to in the text views.
     pub diff_tab_size: Option<u8>,
     pub diff_show_line_numbers: Option<bool>,
@@ -260,6 +262,8 @@ pub(crate) struct UiSessionFile {
     diff_reveal_whitespace_chars: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     diff_word_wrap: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    diff_lens: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     diff_tab_size: Option<u8>,
     #[serde(default, deserialize_with = "lenient")]
@@ -554,6 +558,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
         annotate_enabled: file.annotate_enabled,
         diff_reveal_whitespace_chars: file.diff_reveal_whitespace_chars,
         diff_word_wrap: file.diff_word_wrap,
+        diff_lens: file.diff_lens,
         diff_tab_size: file.diff_tab_size,
         diff_show_line_numbers: file.diff_show_line_numbers,
         remote_markdown_image_policy: file.remote_markdown_image_policy,

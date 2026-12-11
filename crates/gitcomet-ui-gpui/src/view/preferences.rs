@@ -86,6 +86,8 @@ pub(super) struct DiffPreferences {
     pub(super) annotate_enabled: bool,
     pub(super) reveal_whitespace_chars: bool,
     pub(super) word_wrap: bool,
+    /// The strip under the split diff that stacks the active row's old and new line.
+    pub(super) lens: bool,
     /// Columns a tab advances to, unless the file or its attributes say.
     pub(super) tab_size: u8,
     pub(super) show_line_numbers: bool,
@@ -103,6 +105,7 @@ impl Default for DiffPreferences {
             annotate_enabled: false,
             reveal_whitespace_chars: false,
             word_wrap: false,
+            lens: false,
             tab_size: crate::view::tab_width::DEFAULT_TAB_WIDTH,
             show_line_numbers: true,
         }
@@ -454,6 +457,7 @@ impl UiPreferences {
                 annotate_enabled: session.annotate_enabled.unwrap_or(false),
                 reveal_whitespace_chars: session.diff_reveal_whitespace_chars.unwrap_or(false),
                 word_wrap: session.diff_word_wrap.unwrap_or(false),
+                lens: session.diff_lens.unwrap_or(false),
                 tab_size: session
                     .diff_tab_size
                     .filter(|size| (1..=crate::view::tab_width::MAX_TAB_WIDTH).contains(size))

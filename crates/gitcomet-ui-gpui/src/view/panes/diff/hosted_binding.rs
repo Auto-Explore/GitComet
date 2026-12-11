@@ -245,6 +245,26 @@ impl DiffRenderer {
                 .is_some_and(|row| row.kind == gitcomet_core::domain::DiffLineKind::Remove)
     }
 
+    /// The theme diff rows paint with: a hosted pane's own row colours over
+    /// the window's theme.
+    pub(in crate::view) fn row_theme(&self) -> AppTheme {
+        let mut theme = self.theme;
+        let Some(decor) = self.hosted_decor.as_ref() else {
+            return theme;
+        };
+        let style = decor.options.style;
+        if let Some(color) = style.added_background {
+            theme.colors.diff.added.background = color.into_color();
+        }
+        if let Some(color) = style.removed_background {
+            theme.colors.diff.removed.background = color.into_color();
+        }
+        if let Some(color) = style.context_background {
+            theme.colors.editor.background = color.into_color();
+        }
+        theme
+    }
+
     pub(in crate::view) fn hosted_row_tint(
         &self,
         row: usize,
@@ -707,16 +727,7 @@ impl DiffRenderer {
         this.forget_hosted_line_ends(side);
         let pane_id = this.hosted_decor.as_ref().unwrap().view_id;
         let original_theme = this.theme;
-        let style = this.hosted_decor.as_ref().unwrap().options.style;
-        if let Some(color) = style.added_background {
-            this.theme.colors.diff.added.background = color.into_color();
-        }
-        if let Some(color) = style.removed_background {
-            this.theme.colors.diff.removed.background = color.into_color();
-        }
-        if let Some(color) = style.context_background {
-            this.theme.colors.editor.background = color.into_color();
-        }
+        this.theme = this.row_theme();
         let document_rows: Vec<_> = range
             .clone()
             .filter_map(|display| {

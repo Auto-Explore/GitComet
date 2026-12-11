@@ -1137,6 +1137,21 @@ impl SettingsWindowView {
             |this, cx| this.set_diff_word_wrap(!this.diff_word_wrap, cx),
         );
 
+        let diff_lens_row = self
+            .toggle_row(
+                "settings_window_diff_lens",
+                "Show Diff Lens",
+                self.diff_lens,
+                theme,
+            )
+            .on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(|this, _e: &ClickEvent, _window, cx| {
+                    this.set_diff_lens(!this.diff_lens, cx);
+                }),
+            );
+
         let diff_tab_size_row = self
             .summary_row(
                 "settings_window_diff_tab_size",
@@ -1296,6 +1311,7 @@ impl SettingsWindowView {
             .child(diff_case_mode_row)
             .child(diff_reveal_whitespace_chars_row)
             .child(diff_word_wrap_row)
+            .child(diff_lens_row)
             .child(diff_tab_size_row);
 
         if self.expanded_section == Some(SettingsSection::DiffTabSize) {

@@ -775,6 +775,41 @@ impl GitCometView {
             .update(cx, |pane, cx| pane.set_diff_word_wrap(next, cx));
     }
 
+    pub(super) fn apply_diff_lens_preference(
+        &mut self,
+        next: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if self.ui_model.read(cx).preferences.diff.lens == next {
+            return false;
+        }
+
+        self.update_ui_preferences(cx, move |preferences| {
+            preferences.diff.lens = next;
+        });
+        self.popover_host
+            .update(cx, |host, cx| host.sync_diff_lens(next, cx));
+        self.schedule_ui_settings_persist(cx);
+        true
+    }
+
+    pub(in crate::view) fn sync_diff_lens_from_pane(
+        &mut self,
+        next: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let _ = self.apply_diff_lens_preference(next, cx);
+    }
+
+    pub(in crate::view) fn set_diff_lens(&mut self, next: bool, cx: &mut gpui::Context<Self>) {
+        if !self.apply_diff_lens_preference(next, cx) {
+            return;
+        }
+
+        self.diff_renderer
+            .update(cx, |pane, cx| pane.set_diff_lens(next, cx));
+    }
+
     /// The default tab size, from the settings window.
     pub(in crate::view) fn set_diff_tab_size(&mut self, next: u8, cx: &mut gpui::Context<Self>) {
         let next = next.clamp(1, crate::view::tab_width::MAX_TAB_WIDTH);
@@ -1179,6 +1214,7 @@ impl GitCometView {
                 self.set_diff_reveal_whitespace_chars(next, cx)
             }
             PreferenceChange::DiffWordWrap(next) => self.set_diff_word_wrap(next, cx),
+            PreferenceChange::DiffLens(next) => self.set_diff_lens(next, cx),
             PreferenceChange::DiffTabSize(next) => self.set_diff_tab_size(next, cx),
             PreferenceChange::DiffShowLineNumbers(next) => {
                 self.set_diff_show_line_numbers(next, cx)

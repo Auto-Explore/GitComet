@@ -1875,6 +1875,35 @@ fn diff_action_menu_contains_whitespace_setting(cx: &mut gpui::TestAppContext) {
         diff_panel_is_focused(cx, &view),
         "expected selecting Ignore case to restore diff-panel focus"
     );
+
+    let lens = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let view = view.read(app);
+            (
+                crate::view::test_support::diff_lens(view, app),
+                view.diff_renderer.read(app).diff_lens,
+            )
+        })
+    };
+    assert_eq!(
+        lens(cx),
+        (false, false),
+        "expected the Diff Lens to stay off until chosen"
+    );
+    let lens_bounds = cx
+        .debug_bounds("context_menu_show_diff_lens")
+        .expect("expected the Show Diff Lens setting in the diff action menu");
+    cx.simulate_click(lens_bounds.center(), Modifiers::default());
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        lens(cx),
+        (true, true),
+        "expected selecting Show Diff Lens to set the preference and the open diff"
+    );
+    assert!(
+        popover_is_open(cx, &view),
+        "expected the diff action menu to remain open after selecting Show Diff Lens"
+    );
 }
 
 #[gpui::test]

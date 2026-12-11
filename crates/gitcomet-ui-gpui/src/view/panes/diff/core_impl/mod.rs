@@ -1165,6 +1165,15 @@ impl DiffRenderer {
         cx.notify();
     }
 
+    pub(in crate::view) fn set_diff_lens(&mut self, next: bool, cx: &mut gpui::Context<Self>) {
+        if self.diff_lens == next {
+            return;
+        }
+
+        self.diff_lens = next;
+        cx.notify();
+    }
+
     pub(in crate::view) fn set_diff_show_line_numbers(
         &mut self,
         next: bool,

@@ -518,7 +518,7 @@ impl SettingsCategory {
             }
             Self::Diff => {
                 "diff engine difftastic structural line by line mode scroll sync show whitespace changes ignore case reveal whitespace characters \
-                 word wrap show line numbers unified split render comments as italic font style"
+                 word wrap diff lens show line numbers unified split render comments as italic font style"
             }
             Self::FileEditing => {
                 "file editing edit file auto save autosave save automatically editor"
@@ -682,6 +682,7 @@ pub(crate) struct SettingsWindowView {
     diff_view_mode: DiffViewMode,
     diff_reveal_whitespace_chars: bool,
     diff_word_wrap: bool,
+    diff_lens: bool,
     diff_tab_size: u8,
     diff_show_line_numbers: bool,
     auto_save_file_edits: bool,
@@ -1131,6 +1132,7 @@ impl SettingsWindowView {
         let diff_view_mode = ui_preferences.diff.view_mode;
         let diff_reveal_whitespace_chars = ui_preferences.diff.reveal_whitespace_chars;
         let diff_word_wrap = ui_preferences.diff.word_wrap;
+        let diff_lens = ui_preferences.diff.lens;
         let diff_tab_size = ui_preferences.diff.tab_size;
         let diff_show_line_numbers = ui_preferences.diff.show_line_numbers;
         let auto_save_file_edits = ui_preferences.file_editing.auto_save;
@@ -1548,6 +1550,7 @@ impl SettingsWindowView {
             diff_view_mode,
             diff_reveal_whitespace_chars,
             diff_word_wrap,
+            diff_lens,
             diff_tab_size,
             diff_show_line_numbers,
             auto_save_file_edits,

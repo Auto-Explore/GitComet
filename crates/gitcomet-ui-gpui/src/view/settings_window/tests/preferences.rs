@@ -801,6 +801,52 @@ fn diff_case_mode_setting_reaches_the_main_window(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
+fn diff_lens_setting_reaches_the_main_window(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
+    let (main_view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        open_settings_window(app);
+    });
+    cx.run_until_parked();
+
+    let settings_window = cx.update(|_window, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .expect("settings window should be open")
+    });
+    let lens = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let view = main_view.read(app);
+            (
+                settings_window
+                    .read_with(app, |settings, _cx| settings.diff_lens)
+                    .expect("settings window should be readable"),
+                crate::view::test_support::diff_lens(view, app),
+                view.diff_renderer.read(app).diff_lens,
+            )
+        })
+    };
+    assert_eq!(
+        lens(cx),
+        (false, false, false),
+        "the Diff Lens is off by default"
+    );
+
+    cx.update(|_window, app| {
+        let _ = settings_window.update(app, |settings, _window, cx| {
+            settings.set_diff_lens(true, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    assert_eq!(lens(cx), (true, true, true));
+}
+
+#[gpui::test]
 fn auto_save_file_edits_toggle_reaches_the_main_window(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let (main_view, cx) =

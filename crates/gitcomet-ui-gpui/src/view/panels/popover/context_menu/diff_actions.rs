@@ -7,10 +7,13 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
             whitespace: host.diff_whitespace_mode,
             case: host.diff_case_mode,
         },
-        host.diff_reveal_whitespace_chars,
-        host.diff_word_wrap,
-        host.diff_show_line_numbers,
-        crate::appearance::current(cx).italic_comments,
+        DiffViewToggles {
+            reveal_whitespace_chars: host.diff_reveal_whitespace_chars,
+            word_wrap: host.diff_word_wrap,
+            show_line_numbers: host.diff_show_line_numbers,
+            italic_comments: crate::appearance::current(cx).italic_comments,
+            lens: host.diff_lens,
+        },
     );
     if pane.structural_diff_active() {
         for item in &mut model.items {
@@ -56,13 +59,27 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
     model
 }
 
-fn model_for_diff_actions(
-    comparison: DiffComparison,
+/// The diff view's on/off settings the menu shows and flips.
+#[derive(Clone, Copy)]
+struct DiffViewToggles {
     reveal_whitespace_chars: bool,
     word_wrap: bool,
     show_line_numbers: bool,
     italic_comments: bool,
+    lens: bool,
+}
+
+fn model_for_diff_actions(
+    comparison: DiffComparison,
+    toggles: DiffViewToggles,
 ) -> ContextMenuModel {
+    let DiffViewToggles {
+        reveal_whitespace_chars,
+        word_wrap,
+        show_line_numbers,
+        italic_comments,
+        lens,
+    } = toggles;
     let show_whitespace = comparison.whitespace == DiffWhitespaceMode::Show;
     let next_mode = comparison.whitespace.toggled();
     let ignore_case = comparison.case == DiffCaseMode::Ignore;
@@ -122,6 +139,13 @@ fn model_for_diff_actions(
                 enabled: !italic_comments,
             }),
         },
+        ContextMenuItem::Entry {
+            label: "Show Diff Lens".into(),
+            icon: lens.then_some("icons/check.svg".into()),
+            shortcut: None,
+            disabled: false,
+            action: Box::new(ContextMenuAction::SetDiffLens { enabled: !lens }),
+        },
     ])
 }
 
@@ -129,10 +153,18 @@ fn model_for_diff_actions(
 mod tests {
     use super::*;
 
+    /// The defaults a new window starts with.
+    const LINE_NUMBERS_ONLY: DiffViewToggles = DiffViewToggles {
+        reveal_whitespace_chars: false,
+        word_wrap: false,
+        show_line_numbers: true,
+        italic_comments: false,
+        lens: false,
+    };
+
     #[test]
     fn model_toggles_whitespace_mode() {
-        let model =
-            model_for_diff_actions(DiffWhitespaceMode::Show.into(), false, false, true, false);
+        let model = model_for_diff_actions(DiffWhitespaceMode::Show.into(), LINE_NUMBERS_ONLY);
 
         assert!(model.items.iter().any(|item| {
             matches!(
@@ -155,8 +187,7 @@ mod tests {
             )
         }));
 
-        let model =
-            model_for_diff_actions(DiffWhitespaceMode::Ignore.into(), false, false, true, false);
+        let model = model_for_diff_actions(DiffWhitespaceMode::Ignore.into(), LINE_NUMBERS_ONLY);
         assert!(model.items.iter().any(|item| {
             matches!(
                 item,
@@ -184,7 +215,7 @@ mod tests {
                 case,
                 ..DiffComparison::default()
             };
-            model_for_diff_actions(comparison, false, false, true, false)
+            model_for_diff_actions(comparison, LINE_NUMBERS_ONLY)
                 .items
                 .iter()
                 .find_map(|item| match item {
@@ -218,8 +249,13 @@ mod tests {
 
     #[test]
     fn model_toggles_reveal_whitespace_chars_and_word_wrap() {
-        let model =
-            model_for_diff_actions(DiffWhitespaceMode::Show.into(), true, false, true, true);
+        let model = model_for_diff_actions(
+            DiffWhitespaceMode::Show.into(),
+            DiffViewToggles {
+                reveal_whitespace_chars: true,
+                ..LINE_NUMBERS_ONLY
+            },
+        );
 
         assert!(model.items.iter().any(|item| {
             matches!(
@@ -280,10 +316,10 @@ mod tests {
         for italic_comments in [false, true] {
             let model = model_for_diff_actions(
                 DiffWhitespaceMode::Show.into(),
-                false,
-                false,
-                true,
-                italic_comments,
+                DiffViewToggles {
+                    italic_comments,
+                    ..LINE_NUMBERS_ONLY
+                },
             );
             assert!(
                 model.items.iter().any(|item| {
@@ -306,5 +342,38 @@ mod tests {
                 "italic_comments {italic_comments}"
             );
         }
+    }
+
+    /// The Diff Lens is off until chosen (#872); the entry toggles it.
+    #[test]
+    fn model_toggles_the_diff_lens() {
+        fn lens_entry(lens: bool) -> (bool, bool) {
+            model_for_diff_actions(
+                DiffComparison::default(),
+                DiffViewToggles {
+                    lens,
+                    ..LINE_NUMBERS_ONLY
+                },
+            )
+            .items
+            .iter()
+            .find_map(|item| match item {
+                ContextMenuItem::Entry {
+                    label,
+                    icon,
+                    action,
+                    disabled: false,
+                    ..
+                } if label.as_ref() == "Show Diff Lens" => match action.as_ref() {
+                    ContextMenuAction::SetDiffLens { enabled } => Some((icon.is_some(), *enabled)),
+                    _ => None,
+                },
+                _ => None,
+            })
+            .expect("an enabled Show Diff Lens entry")
+        }
+
+        assert_eq!(lens_entry(false), (false, true));
+        assert_eq!(lens_entry(true), (true, false));
     }
 }

@@ -325,6 +325,17 @@ impl PopoverHost {
         }
     }
 
+    pub(in crate::view) fn sync_diff_lens(&mut self, next: bool, cx: &mut gpui::Context<Self>) {
+        if self.diff_lens == next {
+            return;
+        }
+
+        self.diff_lens = next;
+        if matches!(self.popover, Some(PopoverKind::DiffActionMenu)) {
+            cx.notify();
+        }
+    }
+
     pub(in crate::view) fn sync_diff_show_line_numbers(
         &mut self,
         next: bool,
