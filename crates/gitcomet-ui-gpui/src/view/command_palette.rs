@@ -196,6 +196,14 @@ pub(crate) fn command_unavailable_reason(
     unavailable_reason(command.needs, ctx)
 }
 
+pub(in crate::view) fn shortcut_label(command: Command) -> Option<String> {
+    COMMANDS
+        .iter()
+        .find(|entry| entry.id == command.id())?
+        .shortcut
+        .label()
+}
+
 pub(crate) const COMMANDS: &[CommandEntry] = &[
     CommandEntry {
         id: Command::Commit.id(),
@@ -519,6 +527,42 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         needs: Needs::Nothing,
     },
     CommandEntry {
+        id: Command::DiffPanelFullScreen.id(),
+        label: "Diff Panel: Full Screen",
+        shortcut: Shortcut::None,
+        category: "View",
+        keywords: "split panel history log graph layout placement",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::DiffPanelSplitAbove.id(),
+        label: "Diff Panel: Split Above",
+        shortcut: Shortcut::None,
+        category: "View",
+        keywords: "split panel history log graph layout placement",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::DiffPanelSplitBelow.id(),
+        label: "Diff Panel: Split Below",
+        shortcut: Shortcut::None,
+        category: "View",
+        keywords: "split panel history log graph layout placement",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::DiffPanelExternalWindow.id(),
+        label: "Diff Panel: External Window",
+        shortcut: Shortcut::None,
+        category: "View",
+        keywords: "pop out second screen monitor separate window layout placement",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
         id: Command::ToggleDiffView.id(),
         label: "Toggle Diff View (Split/Inline)",
         shortcut: Shortcut::None,
@@ -603,6 +647,24 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         category: "Navigation",
         // "reveal commit" keeps the previous label findable.
         keywords: "reveal commit sha hash jump find locate revision branch tag head",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::PreviousCommit.id(),
+        label: "Previous Commit",
+        shortcut: Shortcut::Keystrokes("alt-shift-up"),
+        category: "Navigation",
+        keywords: "history step up newer row commit details diff",
+        requires_repo: true,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
+        id: Command::NextCommit.id(),
+        label: "Next Commit",
+        shortcut: Shortcut::Keystrokes("alt-shift-down"),
+        category: "Navigation",
+        keywords: "history step down older row commit details diff",
         requires_repo: true,
         needs: Needs::Nothing,
     },

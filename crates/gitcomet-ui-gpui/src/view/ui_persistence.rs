@@ -13,12 +13,17 @@ impl GitCometView {
         let details_width = ui_scale::stored_design_units(Some(
             self.ui_scale().design_units_from_pixels(self.details_width),
         ));
+        let main = self.main_pane.read(cx);
+        let history_split_height = ui_scale::stored_design_units(main.history_split_height());
         session::WorkspaceLayout {
             sidebar_width,
             details_width,
             sidebar_collapsed: self.sidebar_collapsed,
             change_tracking_height,
             untracked_height,
+            diff_placement: Some(main.diff_placement(cx).key().to_string()),
+            history_split_height,
+            external_diff_window: main.external_diff_placement().cloned(),
         }
     }
 

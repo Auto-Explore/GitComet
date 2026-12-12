@@ -767,7 +767,7 @@ impl GitCometView {
             let bottom_panel_resize_handle = bottom_panel
                 .is_some()
                 .then(|| self.terminal_panel_resize_handle(theme, cx));
-            let main_content = self.repository_main_content();
+            let main_content = self.repository_main_content(cx);
             let details_tabs = self.details_tab_content(cx);
             let content = div()
                 .flex()
@@ -890,7 +890,7 @@ impl GitCometView {
                                         .when(self.details_collapsed, |d| {
                                             // The resize handle is hidden while collapsed, so
                                             // keep a hairline between main and the strip.
-                                            d.border_l_1().border_color(theme.colors.stroke.subtle)
+                                            d.border_l_1().border_color(theme.colors.stroke.default)
                                         })
                                         .when(!self.details_collapsed, |d| match details_tabs {
                                             None => d.child(div().flex_1().min_h(px(0.0)).child(
@@ -994,7 +994,7 @@ impl GitCometView {
                     .flex_1()
                     .min_w(px(0.0))
                     .min_h(px(0.0))
-                    .child(stable_cached_fill_view(self.main_pane.clone())),
+                    .child(MainPaneView::mount(&self.main_pane, cx)),
             )
             .into_any_element()
     }

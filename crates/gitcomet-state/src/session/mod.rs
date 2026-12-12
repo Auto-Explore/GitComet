@@ -37,6 +37,10 @@ pub struct UiSession {
     pub sidebar_width: Option<u32>,
     pub details_width: Option<u32>,
     pub sidebar_collapsed: Option<bool>,
+    /// The restored workspace's diff placement and split height.
+    pub diff_placement: Option<String>,
+    pub history_split_height: Option<u32>,
+    pub external_diff_window: Option<PortableWindowPlacement>,
     pub theme_mode: Option<String>,
     pub ui_scale_percent: Option<u32>,
     pub image_sampling_mode: Option<String>,
@@ -470,7 +474,11 @@ pub fn load_from_path(path: &Path) -> UiSession {
             )
         },
     );
-    let restored_layout = restored_workspace.map(|workspace| workspace.layout.clone());
+    let saved_layout = restored_workspace.map(|workspace| &workspace.layout);
+    let sidebar_collapsed = saved_layout
+        .map(|layout| layout.sidebar_collapsed)
+        .or(file.sidebar_collapsed);
+    let layout = saved_layout.cloned().unwrap_or_default();
     let restored_frame = restored_workspace.and_then(|workspace| workspace.placement.normal_frame);
     // Until the mergetool saves its own size it keeps the shared legacy one.
     let mergetool_window_size = file
@@ -506,18 +514,12 @@ pub fn load_from_path(path: &Path) -> UiSession {
             .or(file.window_height),
         mergetool_window_width: mergetool_window_size.map(|(width, _)| width),
         mergetool_window_height: mergetool_window_size.map(|(_, height)| height),
-        sidebar_width: restored_layout
-            .as_ref()
-            .and_then(|layout| layout.sidebar_width)
-            .or(file.sidebar_width),
-        details_width: restored_layout
-            .as_ref()
-            .and_then(|layout| layout.details_width)
-            .or(file.details_width),
-        sidebar_collapsed: restored_layout
-            .as_ref()
-            .map(|layout| layout.sidebar_collapsed)
-            .or(file.sidebar_collapsed),
+        sidebar_width: layout.sidebar_width.or(file.sidebar_width),
+        details_width: layout.details_width.or(file.details_width),
+        sidebar_collapsed,
+        diff_placement: layout.diff_placement,
+        history_split_height: layout.history_split_height,
+        external_diff_window: layout.external_diff_window,
         theme_mode: file.theme_mode,
         ui_scale_percent: file.ui_scale_percent,
         image_sampling_mode: file.image_sampling_mode,
@@ -560,14 +562,10 @@ pub fn load_from_path(path: &Path) -> UiSession {
         mergetool_output_scroll_sync: file.mergetool_output_scroll_sync,
         mergetool_show_line_numbers: file.mergetool_show_line_numbers,
         mergetool_view_three_way: file.mergetool_view_three_way,
-        change_tracking_height: restored_layout
-            .as_ref()
-            .and_then(|layout| layout.change_tracking_height)
+        change_tracking_height: layout
+            .change_tracking_height
             .or(file.change_tracking_height),
-        untracked_height: restored_layout
-            .as_ref()
-            .and_then(|layout| layout.untracked_height)
-            .or(file.untracked_height),
+        untracked_height: layout.untracked_height.or(file.untracked_height),
         history_branch_names: file.history_branch_names,
         history_show_graph: file.history_show_graph,
         history_show_graph_gradient: file.history_show_graph_gradient,

@@ -144,6 +144,56 @@ impl Drop for PendingPresentation {
     }
 }
 
+pub(super) struct IndexedPosition {
+    pub(super) current: Option<usize>,
+    /// The selection is a commit the projection does not hold.
+    unlisted_commit: bool,
+    total: usize,
+}
+
+impl IndexedPosition {
+    pub(super) fn destination(
+        &self,
+        plan: &HistoryListPlan,
+        direction: i8,
+        rows: usize,
+        paging: bool,
+        step: super::HistoryStep,
+    ) -> Option<usize> {
+        // A commit with no row has no neighbour. The arms below would read
+        // it as no selection and enter near row 0.
+        if step == super::HistoryStep::CommitRow && self.unlisted_commit {
+            return None;
+        }
+        let last = self.total - 1;
+        let row = match self.current {
+            // Home/End (`rows == usize::MAX`) go to the list edge, even with no selection.
+            None if rows == usize::MAX => {
+                if direction.is_negative() {
+                    0
+                } else {
+                    last
+                }
+            }
+            // A page key enters the list at its first row.
+            None if paging => 0,
+            current => {
+                let current = current.unwrap_or(0);
+                if direction.is_negative() {
+                    current.saturating_sub(rows)
+                } else {
+                    current.saturating_add(rows)
+                }
+            }
+        }
+        .min(last);
+        match step {
+            super::HistoryStep::AnyRow => Some(row),
+            super::HistoryStep::CommitRow => plan.commit_row_from(row, direction, self.total),
+        }
+    }
+}
+
 #[derive(Default)]
 pub(in crate::view) struct IndexedViewState {
     pub presentation: Option<Arc<Presentation>>,
@@ -1324,6 +1374,7 @@ impl HistoryView {
 impl HistoryView {
     pub(super) fn indexed_history_body(
         &mut self,
+        focused: bool,
         cx: &mut gpui::Context<Self>,
     ) -> impl IntoElement {
         let logical = self
@@ -1340,6 +1391,7 @@ impl HistoryView {
             self,
             range.clone(),
             Some((logical.height, logical.within)),
+            focused,
             cx,
         );
         let interaction = self.scroll_interaction.clone();
@@ -1516,81 +1568,69 @@ impl HistoryView {
             })
     }
 
-    pub(super) fn select_indexed_by_rows(
-        &mut self,
-        direction: i8,
-        rows: usize,
-        paging: bool,
-        cx: &mut gpui::Context<Self>,
-    ) -> bool {
-        let Some(shown) = self.indexed.presentation.clone() else {
-            return false;
-        };
-        let Some(repo) = self.active_repo() else {
-            return false;
-        };
+    pub(super) fn indexed_position(&self) -> Option<IndexedPosition> {
+        let shown = self.indexed.presentation.as_ref()?;
+        let repo = self.active_repo()?;
         let plan = &self.indexed.plan;
-        let current = match self.history_navigation_selection(repo) {
+        let selection = self.history_navigation_selection(repo);
+        let current = match &selection {
             Some(HistoryPrimarySelection::Commit(id)) => shown
                 .graph
                 .projection
                 .position(id.as_ref())
                 .map(|row| plan.list_ix_for_visible(row)),
             Some(HistoryPrimarySelection::WorkingTree) => Some(0),
-            Some(HistoryPrimarySelection::Worktree(path)) => {
-                let Some(row) = self
-                    .indexed
+            Some(HistoryPrimarySelection::Worktree(path)) => Some(
+                self.indexed
                     .worktrees
                     .iter()
-                    .position(|summary| summary.path == path)
-                    .and_then(|ix| plan.list_ix_for_worktree(ix))
-                else {
-                    return false;
-                };
-                Some(row)
-            }
+                    .position(|summary| summary.path == *path)
+                    .and_then(|ix| plan.list_ix_for_worktree(ix))?,
+            ),
             None => None,
         };
+        let unlisted_commit =
+            current.is_none() && matches!(selection, Some(HistoryPrimarySelection::Commit(_)));
         let total = plan.list_len(shown.graph.projection.len());
-        if total == 0 {
+        (total > 0).then_some(IndexedPosition {
+            current,
+            unlisted_commit,
+            total,
+        })
+    }
+
+    pub(super) fn select_indexed_by_rows(
+        &mut self,
+        direction: i8,
+        rows: usize,
+        paging: bool,
+        step: super::HistoryStep,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        let Some(position) = self.indexed_position() else {
             return false;
-        }
-        let row = match current {
-            // Home/End (`rows == usize::MAX`) go to the list edge, even with no selection.
-            None if rows == usize::MAX => {
-                if direction.is_negative() {
-                    0
-                } else {
-                    total - 1
-                }
-            }
-            // A page key enters the list at its first row.
-            None if paging => 0,
-            _ => {
-                let current = current.unwrap_or(0);
-                if direction.is_negative() {
-                    current.saturating_sub(rows)
-                } else {
-                    current.saturating_add(rows)
-                }
-            }
-        }
-        .min(total - 1);
+        };
+        let Some(row) = position.destination(&self.indexed.plan, direction, rows, paging, step)
+        else {
+            return false;
+        };
         // Holding a key at either end must not re-select the same row.
-        if current == Some(row) {
+        if position.current == Some(row) {
             return true;
         }
-        match plan.row_at(row) {
+        let Some(repo_id) = self.active_repo_id() else {
+            return false;
+        };
+        match self.indexed.plan.row_at(row) {
             Some(HistoryListRow::Commit { visible_ix }) => {
-                let repo_id = repo.id;
                 return self.select_indexed_commit_row(repo_id, visible_ix, false, cx);
             }
             Some(HistoryListRow::WorkingTreeSummary) => {
-                self.select_working_tree_summary_row(repo.id, cx)
+                self.select_working_tree_summary_row(repo_id, cx)
             }
             Some(HistoryListRow::WorktreeUncommitted { worktree_ix, .. }) => {
                 if let Some(summary) = self.indexed.worktrees.get(worktree_ix) {
-                    let (repo_id, path) = (repo.id, summary.path.clone());
+                    let path = summary.path.clone();
                     let request_id = Some(self.note_history_selection(
                         repo_id,
                         HistoryPrimarySelection::Worktree(path.clone()),

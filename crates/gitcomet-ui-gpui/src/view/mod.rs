@@ -824,6 +824,24 @@ pub(in crate::view) fn next_pane_resize_drag_width(
         .min(max_width)
 }
 
+pub(in crate::view) fn clamp_vertical_split_height(
+    requested_top: Pixels,
+    total_height: Pixels,
+    min_top: Pixels,
+    min_bottom: Pixels,
+) -> Pixels {
+    if total_height <= px(0.0) {
+        return px(0.0);
+    }
+
+    let min_total = min_top + min_bottom;
+    if total_height <= min_total {
+        return (total_height - min_bottom).max(px(0.0));
+    }
+
+    requested_top.max(min_top).min(total_height - min_bottom)
+}
+
 /// Pure helper: compute the next diff-split ratio for a single drag step.
 ///
 /// Returns `None` when the available width is too narrow for two columns

@@ -419,13 +419,13 @@ fn full_chrome_layout_caches_the_pane_subviews() {
         .filter(|c| !c.is_whitespace())
         .collect();
     assert!(
-        normalized.contains("letmain_content=self.repository_main_content();")
-            && router_source.contains("stable_cached_fill_view(self.main_pane.clone())"),
-        "expected the full-chrome main pane to mount through the router, cached"
+        normalized.contains("letmain_content=self.repository_main_content(cx);")
+            && router_source.contains("MainPaneView::mount(&self.main_pane,cx)"),
+        "expected the full-chrome main pane to mount through the router's main pane mount"
     );
     assert!(
-        normalized.contains("stable_cached_fill_view(self.main_pane.clone())"),
-        "expected the focused-layout main pane mount to stay cached"
+        normalized.contains("MainPaneView::mount(&self.main_pane,cx)"),
+        "expected the focused-layout main pane to use the main pane mount"
     );
     let (_, main_render) = include_str!("../panes/main.rs")
         .split_once("impl Render for MainPaneView")
@@ -768,6 +768,203 @@ fn history_column_drags_leave_other_cached_views_alone(cx: &mut gpui::TestAppCon
         (after.0, after.1, after.2),
         (before.0, before.1, before.2),
         "history column drag moves must not re-render the status bar, sidebar or details"
+    );
+}
+
+/// A shell with History split above an open commit diff, read with caching off
+/// and then drawn once with it on.
+fn split_test_shell(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    gpui::Entity<GitCometView>,
+    &mut gpui::VisualTestContext,
+    gpui::Bounds<Pixels>,
+    StableCachedViewsTestGuard,
+) {
+    let mut state = view_state_with_active_ready_repo(RepoId(1));
+    state.repos[0].history_state.log = Loadable::Ready(Arc::new(gitcomet_core::domain::LogPage {
+        commits: Vec::new(),
+        next_cursor: None,
+    }));
+    state.repos[0].history_state.log_rev = 1;
+    state.repos[0].diff_state.diff_target = Some(gitcomet_core::domain::DiffTarget::commit(
+        gitcomet_core::domain::CommitId("a".repeat(40).into()),
+        PathBuf::from("a.rs"),
+    ));
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_view_snapshot(cx, &view);
+    cx.update(|_window, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_placement(DiffPlacement::SplitBelow, cx)
+        })
+    });
+    cx.simulate_resize(gpui::size(px(1400.0), px(900.0)));
+    test_support::redraw(cx);
+    test_support::redraw(cx);
+    let divider = cx
+        .debug_bounds("main_split_divider")
+        .expect("split divider");
+    let guard = enable_stable_cached_views_for_test();
+    cx.update(|window, app| {
+        window.refresh();
+        let _ = window.draw(app);
+    });
+    (view, cx, divider, guard)
+}
+
+/// History and the diff sit side by side in the split, each behind its own
+/// cache boundary: repainting one leaves the other's frame alone.
+#[gpui::test]
+fn the_split_repaints_history_and_the_diff_separately(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _divider, _cache_guard) = split_test_shell(cx);
+    let diff = crate::view::test_support::diff_renderer(cx, &view);
+    let counts = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let main = view.read(app).main_pane.read(app);
+            (
+                main.history_view.read(app).render_count,
+                diff.read(app).render_count,
+            )
+        })
+    };
+    let draw = |cx: &mut gpui::VisualTestContext| cx.run_until_parked();
+
+    draw(cx);
+    let idle = counts(cx);
+    draw(cx);
+    assert_eq!(counts(cx), idle, "an idle frame repaints neither");
+
+    let before = counts(cx);
+    cx.update(|_window, app| {
+        diff.update(app, |_, cx| cx.notify());
+    });
+    draw(cx);
+    let after = counts(cx);
+    assert!(after.1 > before.1, "the diff repaints");
+    assert_eq!(after.0, before.0, "a diff repaint leaves History alone");
+
+    cx.update(|_window, app| {
+        let history = view.read(app).main_pane.read(app).history_view.clone();
+        history.update(app, |_, cx| cx.notify());
+    });
+    draw(cx);
+    let last = counts(cx);
+    assert!(last.0 > after.0, "History repaints");
+    assert_eq!(last.1, after.1, "a History repaint leaves the diff alone");
+}
+
+#[gpui::test]
+fn the_split_uses_its_new_height_on_the_first_frame(cx: &mut gpui::TestAppContext) {
+    let (_view, cx, divider, _cache_guard) = split_test_shell(cx);
+    cx.update(|window, app| {
+        let growth = px(300.0);
+        let mut size = window.viewport_size();
+        size.height += growth;
+        window.resize(size);
+        window.bounds_changed(app);
+        let _ = window.draw(app);
+
+        // Hit-test this frame before GPUI flushes any notifications from its paint.
+        let position = divider.center() + gpui::point(px(0.0), growth * 0.4);
+        window.dispatch_event(
+            gpui::PlatformInput::MouseMove(gpui::MouseMoveEvent {
+                position,
+                pressed_button: None,
+                modifiers: Default::default(),
+            }),
+            app,
+        );
+        let hits = window.mouse_hit_test();
+        assert!(
+            hits.iter_hovered()
+                .filter_map(|id| hits.entry(id))
+                .any(|hit| hit.tags().iter().any(|tag| tag == "main_split_divider")),
+            "the first frame must put the divider at {position:?}"
+        );
+    });
+}
+
+/// A diff in its own window repaints there: History, in the main window,
+/// keeps its frame.
+#[gpui::test]
+fn an_external_diff_repaints_without_history(cx: &mut gpui::TestAppContext) {
+    let (view, cx, _divider, _cache_guard) = split_test_shell(cx);
+    let diff = crate::view::test_support::diff_renderer(cx, &view);
+    cx.update(|_window, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_placement(DiffPlacement::ExternalWindow, cx)
+        })
+    });
+    cx.run_until_parked();
+    let external = cx
+        .update(|_window, app| view.read(app).main_pane.read(app).external_diff_window())
+        .expect("the diff's window");
+    let mut external = gpui::VisualTestContext::from_window(external, cx);
+    let mut draw = |cx: &mut gpui::VisualTestContext| {
+        external.update(|window, app| {
+            let _ = window.draw(app);
+        });
+        external.run_until_parked();
+        cx.run_until_parked();
+    };
+    let counts = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let main = view.read(app).main_pane.read(app);
+            (
+                main.history_view.read(app).render_count,
+                diff.read(app).render_count,
+            )
+        })
+    };
+    draw(cx);
+    draw(cx);
+
+    let before = counts(cx);
+    cx.update(|_window, app| {
+        diff.update(app, |_, cx| cx.notify());
+    });
+    draw(cx);
+    let after = counts(cx);
+    assert!(after.1 > before.1, "the diff repaints in its window");
+    assert_eq!(after.0, before.0, "History keeps its frame");
+}
+
+/// Dragging the split divider redraws the split only.
+#[gpui::test]
+fn split_divider_drags_leave_other_cached_views_alone(cx: &mut gpui::TestAppContext) {
+    let (view, cx, divider, _cache_guard) = split_test_shell(cx);
+    let probe = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let root = view.read(app);
+            (
+                root.bottom_status_bar.read(app).render_count,
+                root.sidebar_pane.read(app).render_count,
+                root.details_pane.read(app).render_count,
+                root.main_pane.read(app).history_split_height(),
+                root.ui_settings_persist_requests_for_test,
+            )
+        })
+    };
+    let (before, after) =
+        drag_by_and_probe(cx, divider.center(), gpui::point(px(0.0), px(6.0)), probe);
+    assert!(
+        after.3 > before.3,
+        "the drag must grow the history band: {before:?} -> {after:?}"
+    );
+    assert_eq!(after.4, before.4, "moves alone save nothing");
+    let released = probe(cx);
+    assert!(
+        released.4 > after.4,
+        "the drag's release saves the new height"
+    );
+    assert_eq!(
+        (after.0, after.1, after.2),
+        (before.0, before.1, before.2),
+        "split divider moves must not re-render the status bar, sidebar or details"
     );
 }
 

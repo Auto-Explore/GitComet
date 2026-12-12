@@ -229,6 +229,18 @@ struct PendingHistorySelection {
     multi_selection: PendingHistoryMembers,
 }
 
+struct PendingCommitStep {
+    repo_id: RepoId,
+    epoch: gitcomet_state::model::RepoLoadEpoch,
+    walk: gitcomet_core::services::HistoryWalk,
+    author: Option<String>,
+    focus: gitcomet_core::domain::HistoryFocusSet,
+    from: HistoryPrimarySelection,
+    page: Arc<LogPage>,
+    snapshot: Option<gitcomet_core::services::HistorySnapshot>,
+    log_rev: u64,
+}
+
 /// Keep a pending indexed range compact: shift-clicking across a large
 /// history must not materialize its commit IDs on the UI thread. Membership
 /// is only needed if another modifier click arrives before the acknowledgment.
@@ -579,7 +591,15 @@ fn decide_pending_history_reveal(
     decision
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum HistoryStep {
+    AnyRow,
+    CommitRow,
+}
+
 pub(in super::super) struct HistoryView {
+    #[cfg(any(test, feature = "benchmarks"))]
+    pub(in crate::view) render_count: usize,
     pub(in super::super) store: crate::view::pane_store::PaneStore,
     state: Arc<AppState>,
     active_repo_index: ActiveRepoIndex,
@@ -592,6 +612,8 @@ pub(in super::super) struct HistoryView {
     pub(in super::super) history_highlight_commit_chain: bool,
     _ui_model_subscription: gpui::Subscription,
     root_view: WeakEntity<GitCometView>,
+    /// Read for whether the diff sits below History in the split.
+    diff_renderer: WeakEntity<DiffRenderer>,
     tooltip_host: WeakEntity<TooltipHost>,
     /// Which row sub-area the pointer is over, so the shared tooltip is only
     /// rewritten when the hover actually moves rather than on every pixel.
@@ -631,6 +653,7 @@ pub(in super::super) struct HistoryView {
     history_selected_list_index_cache: Option<HistorySelectedListIndexCache>,
     selected_branch: Option<SelectedBranch>,
     pending_history_reveal: Option<PendingHistoryReveal>,
+    pending_commit_step: Option<PendingCommitStep>,
     last_page_request: std::sync::Weak<AppState>,
     /// Last browse-point commit we scrolled to, so a new one is revealed only when
     /// the historical browse point actually changes.
@@ -895,6 +918,7 @@ impl HistoryView {
         if switched_repo {
             self.history_find_repo_changed();
             self.pending_history_selections.clear();
+            self.pending_commit_step = None;
         } else if selection_ack_changed
             && let Some(ix) = self
                 .pending_history_selections
@@ -906,6 +930,11 @@ impl HistoryView {
             self.pending_history_selections.drain(..=ix);
         }
         self.state = next;
+        if self.pending_commit_step.is_some() {
+            // An unchanged refresh can release the page reader without changing
+            // the History fingerprint or causing the pane to render.
+            self.finish_pending_commit_step(cx);
+        }
         self.guess_unpublished_lane(cx);
         self.prune_retained_indexed_history();
         if selected_remote_branch_is_missing(&self.state, self.selected_branch.as_ref()) {
@@ -985,6 +1014,7 @@ impl HistoryView {
         history_show_tags: bool,
         history_auto_fetch_tags_on_repo_activation: bool,
         root_view: WeakEntity<GitCometView>,
+        diff_renderer: WeakEntity<DiffRenderer>,
         tooltip_host: WeakEntity<TooltipHost>,
         last_window_size: Size<Pixels>,
         _window: &mut Window,
@@ -1008,6 +1038,8 @@ impl HistoryView {
             .filter(|registry| !registry.history_annotators().is_empty())
             .map(|registry| annotations::HistoryAnnotations::new(registry.history_annotators()));
         Self {
+            #[cfg(any(test, feature = "benchmarks"))]
+            render_count: 0,
             history_annotations,
             store: store.into(),
             state,
@@ -1021,6 +1053,7 @@ impl HistoryView {
             history_highlight_commit_chain,
             _ui_model_subscription: subscription,
             root_view,
+            diff_renderer,
             tooltip_host,
             row_hover: None,
             row_hover_scroll_position: 0.0,
@@ -1055,6 +1088,7 @@ impl HistoryView {
             history_selected_list_index_cache: None,
             selected_branch: None,
             pending_history_reveal: None,
+            pending_commit_step: None,
             last_page_request: Default::default(),
             last_browse_commit: None,
             history_worktree_summary_cache: None,
@@ -1365,18 +1399,15 @@ impl HistoryView {
     ) {
         self.cancel_history_find_navigation();
         let request_id = self.note_history_selection(repo_id, HistoryPrimarySelection::WorkingTree);
+        let shown_beside_diff = self
+            .diff_renderer
+            .upgrade()
+            .is_some_and(|diff| diff.read(cx).effective_placement() != DiffPlacement::FullScreen);
         self.store.dispatch(Msg::ClearCommitSelection {
             request_id: Some(request_id),
             repo_id,
+            close_diff: !shown_beside_diff,
         });
-        let keep_file_view = self.state.file_browser_settings.follow_selected_commit
-            && self.state.sidebar_mode == gitcomet_state::model::SidebarMode::Files
-            && self
-                .active_repo()
-                .is_some_and(|repo| repo.file_browser.active && repo.diff_state.content_preview);
-        if !keep_file_view {
-            self.store.dispatch(Msg::ClearDiffSelection { repo_id });
-        }
         self.dismiss_history_refs_hover(cx);
         if let Some(logical) = &mut self.scroll_interaction.borrow_mut().logical {
             logical.set_position(0.0);

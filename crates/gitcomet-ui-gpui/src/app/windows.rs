@@ -18,6 +18,9 @@ pub(super) struct GitCometWindowEntry {
 pub(super) struct GitCometWindowRegistry {
     pub(super) windows: FxHashMap<gpui::WindowId, GitCometWindowEntry>,
     pub(super) last_focused_normal_window: Option<gpui::WindowId>,
+    /// Each window drawing a main window's diff on its own, by that main
+    /// window. Not a window of the registry: only diff keys look here.
+    pub(super) external_diff_windows: FxHashMap<gpui::WindowId, gpui::WindowId>,
 }
 
 impl gpui::Global for GitCometWindowRegistry {}
@@ -220,6 +223,22 @@ pub(crate) fn sync_gitcomet_window_registry<C>(
             registry.windows.insert(handle.window_id(), entry);
         });
     }
+}
+
+/// Names `external` as the window drawing `main`'s diff, or forgets it.
+pub(crate) fn set_external_diff_window(
+    external: gpui::WindowId,
+    main: Option<gpui::WindowId>,
+    cx: &mut App,
+) {
+    cx.update_default_global::<GitCometWindowRegistry, _>(|registry, _| match main {
+        Some(main) => {
+            registry.external_diff_windows.insert(external, main);
+        }
+        None => {
+            registry.external_diff_windows.remove(&external);
+        }
+    });
 }
 
 pub(crate) fn set_diff_fallback_enabled(window: gpui::WindowId, enabled: bool, cx: &mut App) {

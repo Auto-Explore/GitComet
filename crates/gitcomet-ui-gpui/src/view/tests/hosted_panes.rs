@@ -3482,7 +3482,7 @@ fn hosted_settings_follow_the_invoker_and_restore_the_primary_pane(
             );
             renderer.update(app, |pane, cx| {
                 pane.open_popover_for_bounds(
-                    PopoverKind::DiffActionMenu,
+                    PopoverKind::DiffMenu(DiffMenu::Actions),
                     gpui::Bounds::new(point(px(20.0), px(20.0)), gpui::size(px(20.0), px(20.0))),
                     window,
                     cx,
@@ -3782,6 +3782,10 @@ fn the_example_pops_its_pane_out_and_back(cx: &mut gpui::TestAppContext) {
         pop_cx.run_until_parked();
     }
     assert!(pop_cx.debug_bounds("extension_pop_out").is_some());
+    assert!(
+        pop_cx.debug_bounds("titlebar_drag").is_some(),
+        "the window has a title bar to move it by"
+    );
     assert!(
         pop_cx.debug_bounds(row).is_some(),
         "the pane draws in its window"

@@ -237,6 +237,15 @@ fn close_hides_a_workspace_from_launch_but_keeps_it_recoverable(cx: &mut gpui::T
         }),
         ..Default::default()
     };
+    let diff_placement = PortableWindowPlacement {
+        normal_frame: Some(SavedWindowFrame {
+            x: 200,
+            y: 100,
+            width: 700,
+            height: 500,
+        }),
+        ..Default::default()
+    };
 
     cx.update(|cx| {
         let id = sync_window(
@@ -247,7 +256,18 @@ fn close_hides_a_workspace_from_launch_but_keeps_it_recoverable(cx: &mut gpui::T
             Some(path("/repos/a")),
         );
         assert_eq!(id, Some(saved_id));
-        record_window_placement(cx, window.window_id(), placement.clone());
+        record_window_placement(
+            cx,
+            window.window_id(),
+            WorkspaceWindow::Main,
+            placement.clone(),
+        );
+        record_window_placement(
+            cx,
+            window.window_id(),
+            WorkspaceWindow::ExternalDiff,
+            diff_placement.clone(),
+        );
         mark_window_closed(cx, window.window_id());
     });
 
@@ -257,6 +277,7 @@ fn close_hides_a_workspace_from_launch_but_keeps_it_recoverable(cx: &mut gpui::T
     assert!(!saved.restore_on_launch);
     assert_eq!(saved.repositories, vec![path("/repos/a")]);
     assert_eq!(saved.placement, placement);
+    assert_eq!(saved.layout.external_diff_window, Some(diff_placement));
 }
 
 #[gpui::test]

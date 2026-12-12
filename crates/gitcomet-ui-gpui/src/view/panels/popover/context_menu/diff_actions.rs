@@ -3,10 +3,10 @@ use super::*;
 pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
     let pane = host.diff_renderer.read(cx);
     let mut model = model_for_diff_actions(
-        host.diff_whitespace_mode,
-        host.diff_reveal_whitespace_chars,
-        host.diff_word_wrap,
-        host.diff_show_line_numbers,
+        pane.diff_whitespace_mode,
+        pane.reveal_whitespace_chars,
+        pane.diff_word_wrap,
+        pane.diff_show_line_numbers,
     );
     if pane.structural_diff_active() {
         for item in &mut model.items {

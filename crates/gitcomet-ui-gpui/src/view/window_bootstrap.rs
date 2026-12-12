@@ -80,6 +80,17 @@ pub(crate) struct PreparedWindowBootstrap {
     git_probe_handoff: Option<Arc<GitBootstrapHandoff>>,
 }
 
+fn apply_workspace_layout(session: &mut session::UiSession, layout: session::WorkspaceLayout) {
+    session.sidebar_width = layout.sidebar_width;
+    session.details_width = layout.details_width;
+    session.sidebar_collapsed = Some(layout.sidebar_collapsed);
+    session.change_tracking_height = layout.change_tracking_height;
+    session.untracked_height = layout.untracked_height;
+    session.diff_placement = layout.diff_placement;
+    session.history_split_height = layout.history_split_height;
+    session.external_diff_window = layout.external_diff_window;
+}
+
 impl PreparedWindowBootstrap {
     pub(crate) fn new(store: &AppStore, config: GitCometViewConfig, cx: &mut App) -> Self {
         let mut bootstrap = Self::from_session(store, config, session::load(), cx);
@@ -171,11 +182,7 @@ impl PreparedWindowBootstrap {
             WorkspaceBootstrap::Empty => {
                 ui_session.open_repos.clear();
                 ui_session.active_repo = None;
-                ui_session.sidebar_width = None;
-                ui_session.details_width = None;
-                ui_session.sidebar_collapsed = Some(false);
-                ui_session.change_tracking_height = None;
-                ui_session.untracked_height = None;
+                apply_workspace_layout(&mut ui_session, session::WorkspaceLayout::default());
                 (None, Vec::new(), None, None, None)
             }
             WorkspaceBootstrap::Saved(workspace) => {
@@ -184,11 +191,7 @@ impl PreparedWindowBootstrap {
                 ui_session
                     .active_repo
                     .clone_from(&workspace.active_repository);
-                ui_session.sidebar_width = workspace.layout.sidebar_width;
-                ui_session.details_width = workspace.layout.details_width;
-                ui_session.sidebar_collapsed = Some(workspace.layout.sidebar_collapsed);
-                ui_session.change_tracking_height = workspace.layout.change_tracking_height;
-                ui_session.untracked_height = workspace.layout.untracked_height;
+                apply_workspace_layout(&mut ui_session, workspace.layout);
                 (
                     Some(workspace.id),
                     workspace.repositories,

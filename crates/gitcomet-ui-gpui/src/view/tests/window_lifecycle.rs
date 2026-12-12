@@ -2182,3 +2182,135 @@ fn linked_worktree_scans_do_not_keep_the_active_tab_spinner_busy(cx: &mut gpui::
         );
     }
 }
+
+fn split_layout() -> gitcomet_state::session::WorkspaceLayout {
+    gitcomet_state::session::WorkspaceLayout {
+        diff_placement: Some("split_above".into()),
+        history_split_height: Some(300),
+        external_diff_window: Some(session::PortableWindowPlacement {
+            normal_frame: Some(session::SavedWindowFrame {
+                x: 70,
+                y: 40,
+                width: 720,
+                height: 480,
+            }),
+            ..Default::default()
+        }),
+        ..Default::default()
+    }
+}
+
+fn shown_split(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+) -> (DiffPlacement, Option<f32>) {
+    cx.update(|_window, app| {
+        let main = view.read(app).main_pane.read(app);
+        (main.diff_placement(app), main.history_split_height())
+    })
+}
+
+/// A window opening a saved workspace starts with its split and height.
+#[gpui::test]
+fn a_saved_workspace_opens_with_its_history_split(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let mut workspace = gitcomet_state::session::Workspace::new(Vec::new());
+    workspace.layout = split_layout();
+    cx.update(|app| crate::workspaces::initialize_for_test(app, vec![workspace.clone()]));
+    let config = GitCometViewConfig {
+        workspace: WorkspaceBootstrap::Saved(Box::new(workspace)),
+        ..GitCometViewConfig::normal(None)
+    };
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        GitCometView::new_with_config(store, events, config, window, cx)
+    });
+    assert_eq!(
+        shown_split(&view, cx),
+        (DiffPlacement::SplitAbove, Some(300.0))
+    );
+    assert_eq!(
+        cx.update(|_, app| view.read(app).current_workspace_layout(app))
+            .external_diff_window,
+        split_layout().external_diff_window,
+    );
+}
+
+/// An empty window adopting a workspace takes its split.
+#[gpui::test]
+fn adopting_a_workspace_takes_its_history_split(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    assert_eq!(
+        shown_split(&view, cx),
+        (DiffPlacement::FullScreen, None),
+        "full screen by default"
+    );
+    let mut workspace = gitcomet_state::session::Workspace::new(Vec::new());
+    workspace.layout = split_layout();
+    cx.update(|_window, app| {
+        view.update(app, |view, cx| view.adopt_workspace(workspace.clone(), cx))
+    });
+    assert_eq!(
+        cx.update(|_, app| view.read(app).current_workspace_layout(app))
+            .external_diff_window,
+        workspace.layout.external_diff_window,
+    );
+    assert_eq!(
+        shown_split(&view, cx),
+        (DiffPlacement::SplitAbove, Some(300.0))
+    );
+
+    workspace.layout.diff_placement = Some("sideways".into());
+    cx.update(|_window, app| view.update(app, |view, cx| view.adopt_workspace(workspace, cx)));
+    assert_eq!(
+        shown_split(&view, cx).0,
+        DiffPlacement::FullScreen,
+        "an unknown key means full screen"
+    );
+}
+
+/// Choosing a placement saves it, with the split height, in the workspace
+/// layout.
+#[gpui::test]
+fn choosing_a_placement_saves_it_in_the_workspace_layout(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let requests = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| view.read(app).ui_settings_persist_requests_for_test)
+    };
+    let before = requests(cx);
+    cx.update(|_window, app| {
+        view.update(app, |view, cx| {
+            view.main_pane.update(cx, |pane, cx| {
+                pane.restore_diff_placement(DiffPlacement::FullScreen, Some(300.0), None, cx)
+            });
+            view.set_diff_placement(DiffPlacement::SplitAbove, cx);
+        })
+    });
+    assert!(requests(cx) > before, "the choice schedules a save");
+    let layout = cx.update(|_window, app| view.read(app).current_workspace_layout(app));
+    assert_eq!(layout.diff_placement.as_deref(), Some("split_above"));
+    assert_eq!(layout.history_split_height, Some(300));
+}
+
+/// The split's height is saved in design units, so zooming the window
+/// leaves the saved height alone.
+#[gpui::test]
+fn zooming_keeps_the_saved_split_height(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.main_pane.update(cx, |pane, cx| {
+                pane.restore_diff_placement(DiffPlacement::SplitBelow, Some(300.0), None, cx)
+            });
+        });
+        crate::ui_scale::set_window_percent(app, window.window_handle().window_id(), Some(200));
+        view.update(app, |view, cx| view.apply_ui_scale_percent(200, window, cx));
+    });
+    let layout = cx.update(|_window, app| view.read(app).current_workspace_layout(app));
+    assert_eq!(layout.history_split_height, Some(300));
+}

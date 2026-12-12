@@ -7,6 +7,8 @@
 use super::*;
 use crate::kit::click::PointerClickExt as _;
 use crate::view::panes::diff::services::DiffCommand;
+use std::cell::Cell;
+use std::rc::Rc;
 
 pub(super) use conflict_resolver::CONFLICT_BOTTOM_OVERSCROLL_ROWS;
 
@@ -16,9 +18,6 @@ const CONFLICT_TOOLBAR_ICON_PX: f32 = 14.0;
 const CONFLICT_TOOLBAR_DIVIDER_H_PX: f32 = 12.0;
 /// Floor on either half of the inputs/output vertical split.
 const CONFLICT_SECTION_MIN_HEIGHT_PX: f32 = 80.0;
-/// Approximate non-resolver chrome (title bar, action bar, status bar) subtracted
-/// from the window height to size the vertical split during a drag.
-const CONFLICT_VSPLIT_CHROME_PX: f32 = 200.0;
 /// Header strip above a side's body in the binary / rendered-preview panels. Sits
 /// between `CONTROL_HEIGHT_PX` and `CONTROL_HEIGHT_MD_PX`, so it gets its own token
 /// rather than borrowing a control height it does not match.
@@ -87,6 +86,18 @@ impl ConflictSave {
 
 fn scaled_panel_header_height(ui_scale_percent: u32) -> Pixels {
     crate::ui_scale::design_px_from_percent(CONFLICT_PANEL_HEADER_HEIGHT_PX, ui_scale_percent)
+}
+
+fn measure_section_height() -> (Rc<Cell<Pixels>>, impl IntoElement) {
+    let height = Rc::new(Cell::new(px(0.0)));
+    let measured = height.clone();
+    let canvas = gpui::canvas(
+        move |bounds, _, _| measured.set(bounds.size.height),
+        |_, _, _, _| {},
+    )
+    .absolute()
+    .size_full();
+    (height, canvas)
 }
 
 fn conflict_output_wheel_requires_notify(delta_y: Pixels, horizontal_changed: bool) -> bool {
@@ -1900,12 +1911,13 @@ impl DiffRenderer {
                             let vsplit_ratio = self.conflict_resolver_vsplit_ratio;
                             let handle_h = scaled_px(PANE_RESIZE_HANDLE_PX);
                             let min_section_h = scaled_px(CONFLICT_SECTION_MIN_HEIGHT_PX);
-                            // Precomputed rather than read through `scaled_px` inside
-                            // the drag listener, which has to be `'static`.
-                            let vsplit_chrome_h = scaled_px(CONFLICT_VSPLIT_CHROME_PX);
+                            let (input_height, measure_inputs) = measure_section_height();
+                            let (output_height, measure_output) = measure_section_height();
+                            let start_height = input_height.clone();
 
                             let vsplit_handle = div()
                                 .id("conflict_resolver_vsplit_handle")
+                                .debug_selector(|| "conflict_resolver_vsplit_handle".to_string())
                                 .group("conflict_resolver_vsplit_handle")
                                 .absolute()
                                 .left_0()
@@ -1931,7 +1943,7 @@ impl DiffRenderer {
                                         this.conflict_resolver_vsplit_resize =
                                             Some(ConflictVSplitResizeState {
                                                 start_y: e.position.y,
-                                                start_ratio: this.conflict_resolver_vsplit_ratio,
+                                                start_height: start_height.get(),
                                             });
                                         cx.notify();
                                     }),
@@ -1946,14 +1958,10 @@ impl DiffRenderer {
                                             return;
                                         };
 
-                                        let total_h = this.last_window_size.height;
-                                        // Approximate available height (window - chrome)
-                                        let available =
-                                            (total_h - vsplit_chrome_h)
-                                                .max(min_section_h * 2.0);
+                                        let available = (input_height.get() + output_height.get())
+                                            .max(min_section_h * 2.0);
                                         let dy = e.event.position.y - state.start_y;
-                                        let mut next_top = (available * state.start_ratio) + dy;
-                                        next_top = next_top
+                                        let next_top = (state.start_height + dy)
                                             .max(min_section_h)
                                             .min(available - min_section_h);
                                         this.conflict_resolver_vsplit_ratio =
@@ -2006,6 +2014,7 @@ impl DiffRenderer {
                                                 )
                                                 .child(top_body),
                                         )
+                                        .child(measure_inputs)
                                         .child(vsplit_handle);
                                     top_section.style().flex_grow = Some(vsplit_ratio);
                                     top_section.style().flex_shrink = Some(1.0);
@@ -2045,6 +2054,7 @@ impl DiffRenderer {
                                             .flex()
                                             .flex_col()
                                             .bg(theme.colors.surface.canvas)
+                                            .child(measure_output)
                                             .child(
                                                 {
                                                     // Fold-projected row count in collapsed

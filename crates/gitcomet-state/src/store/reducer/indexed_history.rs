@@ -3,10 +3,13 @@ use crate::indexed_history::{
     HistoryReadPriority, HistoryViewport, IndexedHistoryEffect as Work, IndexedHistoryMsg as Event,
     IndexedHistoryState, PendingRange,
 };
-use gitcomet_core::history_index::{HISTORY_BLOCK_SIZE, HISTORY_ROW_CACHE_LIMIT};
+use gitcomet_core::domain::CommitId;
+use gitcomet_core::history_index::{
+    HISTORY_BLOCK_SIZE, HISTORY_ROW_CACHE_LIMIT, HistoryProjection,
+};
 use gitcomet_core::services::CancellationToken;
 
-pub(super) fn reduce(state: &mut AppState, event: Event) -> Vec<Effect> {
+pub(super) fn reduce(inputs: &ReducerInputs, state: &mut AppState, event: Event) -> Vec<Effect> {
     let repo_id = match &event {
         Event::Retry { repo_id }
         | Event::Select { repo_id, .. }
@@ -24,7 +27,7 @@ pub(super) fn reduce(state: &mut AppState, event: Event) -> Vec<Effect> {
     match event {
         Event::Retry { .. } => {
             repo.history_state.indexed.requested = None;
-            return reduce(state, Event::Ensure { repo_id });
+            return reduce(inputs, state, Event::Ensure { repo_id });
         }
         Event::Select {
             commit_id,
@@ -43,24 +46,16 @@ pub(super) fn reduce(state: &mut AppState, event: Event) -> Vec<Effect> {
             let Some(clicked) = clicked else {
                 return Vec::new();
             };
-            let entries = if mode == crate::msg::CommitSelectMode::Range {
-                let anchor = repo
-                    .history_state
-                    .multi_selection
-                    .anchor
-                    .as_ref()
-                    .and_then(|id| projection.position(id.as_ref()))
-                    .unwrap_or(clicked);
-                Some(
-                    (anchor.min(clicked)..=anchor.max(clicked))
-                        .filter_map(|row| projection.commit_id(row))
-                        .collect(),
+            let entries = (mode == crate::msg::CommitSelectMode::Range).then(|| {
+                selected_range(
+                    &projection,
+                    repo.history_state.multi_selection.anchor.as_ref(),
+                    clicked,
                 )
-            } else {
-                None
-            };
-            // Only materialize the selected range, never every ID in history.
-            return effects::select_commit_multi(state, repo_id, commit_id, mode, None, entries);
+            });
+            return effects::select_commit_multi(
+                inputs, state, repo_id, commit_id, mode, None, entries,
+            );
         }
         Event::Publish { index, .. } => {
             let history = &mut repo.history_state.indexed;
@@ -253,6 +248,19 @@ pub(super) fn reduce(state: &mut AppState, event: Event) -> Vec<Effect> {
         }
     }
     schedule_ranges(&mut repo.history_state.indexed, repo_id)
+}
+
+fn selected_range(
+    projection: &HistoryProjection,
+    anchor: Option<&CommitId>,
+    clicked: usize,
+) -> Vec<CommitId> {
+    let anchor = anchor
+        .and_then(|id| projection.position(id.as_ref()))
+        .unwrap_or(clicked);
+    (anchor.min(clicked)..=anchor.max(clicked))
+        .filter_map(|row| projection.commit_id(row))
+        .collect()
 }
 
 fn update_viewport(

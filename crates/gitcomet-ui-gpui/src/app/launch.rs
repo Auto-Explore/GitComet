@@ -888,7 +888,13 @@ pub(super) fn open_gitcomet_window(
             WindowBounds::Windowed(Bounds::centered(None, fallback_size, cx)),
             None,
         ),
-        Some(placement) => restored_workspace_window_bounds(placement, fallback_size, min_size, cx),
+        Some(placement) => restored_window_bounds(
+            placement,
+            fallback_size,
+            min_size,
+            crate::workspaces::WorkspaceWindow::Main,
+            cx,
+        ),
     };
     let window_title = launch.title.clone();
     let app_id = launch.app_id.clone();

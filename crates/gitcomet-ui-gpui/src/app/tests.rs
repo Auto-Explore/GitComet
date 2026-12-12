@@ -1875,8 +1875,16 @@ fn review_regression_colliding_restored_window_frames_are_cascaded(cx: &mut gpui
     let fallback_size = size(px(900.0), px(650.0));
     let min_size = size(px(820.0), px(560.0));
 
-    let first = cx
-        .update(|app| restored_workspace_window_bounds(&placement, fallback_size, min_size, app).0);
+    let first = cx.update(|app| {
+        restored_window_bounds(
+            &placement,
+            fallback_size,
+            min_size,
+            crate::workspaces::WorkspaceWindow::Main,
+            app,
+        )
+        .0
+    });
     let _first_window = cx.update(|app| {
         app.open_window(
             WindowOptions {
@@ -1887,8 +1895,16 @@ fn review_regression_colliding_restored_window_frames_are_cascaded(cx: &mut gpui
         )
         .expect("open the first restored frame")
     });
-    let second = cx
-        .update(|app| restored_workspace_window_bounds(&placement, fallback_size, min_size, app).0);
+    let second = cx.update(|app| {
+        restored_window_bounds(
+            &placement,
+            fallback_size,
+            min_size,
+            crate::workspaces::WorkspaceWindow::Main,
+            app,
+        )
+        .0
+    });
 
     assert_ne!(
         first.get_bounds(),
@@ -2179,6 +2195,29 @@ fn repository_command_shortcuts_resolve_from_views_and_text_inputs(cx: &mut gpui
                 "reserved keys in {context:?}"
             );
         }
+    }
+}
+
+/// Alt+Shift+Up/Down select by paragraph in a macOS text field. They ran
+/// Previous/Next Commit from one too, moving History while the user typed.
+#[gpui::test]
+fn commit_step_shortcuts_leave_text_inputs_alone(cx: &mut gpui::TestAppContext) {
+    for (context, expected) in [
+        (None, vec!["command:previous-commit", "command:next-commit"]),
+        (Some("TextInput"), Vec::new()),
+    ] {
+        let observed = Arc::new(Mutex::new(Vec::new()));
+        let (view, cx) =
+            cx.add_window_view(|_, cx| KeyBindingProbe::new(context, Arc::clone(&observed), cx));
+        cx.update(|window, app| {
+            app.clear_key_bindings();
+            bind_app_keys(app);
+            bind_text_input_keys(app);
+            window.focus(&view.read(app).focus_handle(), app);
+            let _ = window.draw(app);
+        });
+        cx.simulate_keystrokes("alt-shift-up alt-shift-down");
+        assert_eq!(*observed.lock().unwrap(), expected, "in {context:?}");
     }
 }
 

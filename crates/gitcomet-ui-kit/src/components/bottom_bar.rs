@@ -10,7 +10,8 @@ use crate::ui_scale::UiScale;
 use gpui::prelude::*;
 use gpui::{Div, SharedString, div};
 
-/// The bar's row: the header's band colour, a rule above, controls centred.
+/// The bar's row: the header's band colour, a quiet rule above, controls
+/// centred.
 pub fn bottom_bar(theme: AppTheme, scale: UiScale) -> Div {
     div()
         .flex()
@@ -20,7 +21,7 @@ pub fn bottom_bar(theme: AppTheme, scale: UiScale) -> Div {
         .py(scale.px(3.0))
         .bg(crate::theme::content_header_bg(theme))
         .border_t_1()
-        .border_color(theme.colors.stroke.default)
+        .border_color(theme.colors.stroke.subtle)
 }
 
 /// A borderless icon button for stepping: previous/next file in the bar,
@@ -117,5 +118,50 @@ impl BarButton {
             button = button.end_slot(ButtonSlot::keys(shortcut, text, scale));
         }
         button
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::px;
+
+    struct Bar {
+        theme: AppTheme,
+    }
+
+    impl gpui::Render for Bar {
+        fn render(
+            &mut self,
+            _: &mut gpui::Window,
+            _: &mut gpui::Context<Self>,
+        ) -> impl IntoElement {
+            div()
+                .w(px(300.0))
+                .child(bottom_bar(self.theme, UiScale::from_percent(100)).child("1 of 3 files"))
+        }
+    }
+
+    /// The rule above the bar is the quiet separator, so the edge of the
+    /// panel it closes stays the clearer line.
+    #[gpui::test]
+    fn the_rule_above_the_bar_is_the_quiet_one(cx: &mut gpui::TestAppContext) {
+        let theme = AppTheme::gitcomet_dark();
+        let (_view, cx) = cx.add_window_view(|_, _| Bar { theme });
+        crate::test_support::redraw(cx);
+        // A border-only quad is painted as clipped strips of one quad.
+        let rules: Vec<gpui::Background> = cx.update(|window, _| {
+            window
+                .painted_quads()
+                .into_iter()
+                .filter(|quad| quad.border_widths.top.0 > 0.0)
+                .map(|quad| quad.border_color)
+                .collect()
+        });
+        let quiet: gpui::Background = theme.colors.stroke.subtle.into();
+        assert!(
+            !rules.is_empty() && rules.iter().all(|rule| *rule == quiet),
+            "{rules:?}"
+        );
     }
 }

@@ -122,6 +122,8 @@ impl GitCometView {
                     }),
                 cx,
             );
+            self.main_pane
+                .update(cx, |pane, cx| pane.set_external_diff_blocked(gated, cx));
             if gated {
                 self.cancel_navigation();
                 self.popover_host

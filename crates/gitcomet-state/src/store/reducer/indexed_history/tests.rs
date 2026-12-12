@@ -1,6 +1,7 @@
 use super::*;
 use crate::model::RepoState;
 use crate::msg::CommitSelectMode;
+use crate::store::reducer::test_inputs::clock;
 use gitcomet_core::domain::{Commit, LogScope, RepoSpec};
 use gitcomet_core::history_index::{
     HistoryIndexBuilder, HistoryIndexHandle, HistoryIndexProgress, HistoryProjection, HistoryRange,
@@ -42,6 +43,7 @@ fn fixture() -> (AppState, HistoryIndexHandle) {
 }
 fn request(state: &mut AppState, index: &HistoryIndexHandle, blocks: Vec<usize>) -> Vec<Effect> {
     reduce(
+        &clock(),
         state,
         Event::RequestRanges {
             repo_id: RepoId(1),
@@ -95,7 +97,7 @@ fn delivered_range_keeps_the_backend_allocation() {
         panic!()
     };
     let block = block.clone();
-    reduce(&mut state, event);
+    reduce(&clock(), &mut state, event);
     assert!(Arc::ptr_eq(
         &block,
         &state.repos[0].history_state.indexed.ranges[&0]
@@ -108,7 +110,7 @@ fn built_index_shares_the_log_snapshot_allocation() {
     let repo = &mut state.repos[0];
     repo.history_state.indexed = Default::default();
     let log_snapshot = repo.history_state.log_snapshot.clone().unwrap();
-    let work = reduce(&mut state, Event::Ensure { repo_id: RepoId(1) });
+    let work = reduce(&clock(), &mut state, Event::Ensure { repo_id: RepoId(1) });
     let Some(Effect::IndexedHistory(Work::Build { seq, .. })) = work.first() else {
         panic!("expected a build");
     };
@@ -123,6 +125,7 @@ fn built_index_shares_the_log_snapshot_allocation() {
     let built = builder.finish(&CancellationToken::new()).unwrap();
     assert!(!Arc::ptr_eq(&built.snapshot.0, &log_snapshot.0));
     reduce(
+        &clock(),
         &mut state,
         Event::Built {
             repo_id: RepoId(1),
@@ -145,7 +148,7 @@ fn prefetched_indexed_ranges_never_schedule_signature_verification() {
     state.signing_tools.gpg.availability =
         gitcomet_core::signing_tools::SigningToolAvailability::Unknown;
     let mut work = request(&mut state, &index, vec![9984, 10240, 10496]);
-    let next = reduce(&mut state, loaded(work.remove(0)));
+    let next = reduce(&clock(), &mut state, loaded(work.remove(0)));
     assert!(
         !next
             .iter()
@@ -170,7 +173,7 @@ fn indexed_stale_and_malformed_ranges_do_not_queue_signature_verification() {
     state.git_log_settings.verify_commit_signatures = true;
     let stale = request(&mut state, &index, vec![0]).remove(0);
     let current = request(&mut state, &index, vec![9984]).remove(0);
-    assert!(reduce(&mut state, loaded(stale)).is_empty());
+    assert!(reduce(&clock(), &mut state, loaded(stale)).is_empty());
     let mut malformed = loaded(current);
     if let Event::RangeLoaded {
         result: Ok(range), ..
@@ -178,7 +181,7 @@ fn indexed_stale_and_malformed_ranges_do_not_queue_signature_verification() {
     {
         Arc::make_mut(range).commits[0].id = index.commit_id(0).unwrap();
     }
-    assert!(reduce(&mut state, malformed).is_empty());
+    assert!(reduce(&clock(), &mut state, malformed).is_empty());
     assert!(
         state.repos[0]
             .history_state
@@ -199,10 +202,10 @@ fn distant_requests_cancel_old_work_and_ignore_late_responses() {
     let next = request(&mut state, &index, vec![10_240, 10_496]);
     assert_eq!(next.len(), 2);
     assert!(token.is_cancelled());
-    assert!(reduce(&mut state, loaded(first.remove(0))).is_empty());
+    assert!(reduce(&clock(), &mut state, loaded(first.remove(0))).is_empty());
     assert!(state.repos[0].history_state.indexed.ranges.is_empty());
     for work in next {
-        reduce(&mut state, loaded(work));
+        reduce(&clock(), &mut state, loaded(work));
     }
     assert_eq!(
         state.repos[0]
@@ -240,10 +243,10 @@ fn visible_blocks_preempt_pending_prefetch_even_when_the_blocks_stay_in_view() {
             })
             .collect::<Vec<_>>()
     };
-    let first = reduce(&mut state, viewport(vec![0, 256, 512], 1));
+    let first = reduce(&clock(), &mut state, viewport(vec![0, 256, 512], 1));
     assert_eq!(requested(&first), [(0, Visible), (256, Prefetch)]);
     let pending = state.repos[0].history_state.indexed.pending.clone();
-    let moved = reduce(&mut state, viewport(vec![512, 256, 0], 2));
+    let moved = reduce(&clock(), &mut state, viewport(vec![512, 256, 0], 2));
     assert_eq!(requested(&moved), [(512, Visible), (256, Visible)]);
     assert!(
         pending
@@ -251,22 +254,22 @@ fn visible_blocks_preempt_pending_prefetch_even_when_the_blocks_stay_in_view() {
             .all(|work| work.cancellation.is_cancelled())
     );
     for work in first {
-        assert!(reduce(&mut state, loaded(work)).is_empty());
+        assert!(reduce(&clock(), &mut state, loaded(work)).is_empty());
     }
     assert!(state.repos[0].history_state.indexed.ranges.is_empty());
     let mut moved = moved.into_iter();
     assert_eq!(
-        requested(&reduce(&mut state, loaded(moved.next().unwrap()))),
+        requested(&reduce(&clock(), &mut state, loaded(moved.next().unwrap()))),
         [(0, Prefetch)]
     );
-    assert!(reduce(&mut state, loaded(moved.next().unwrap())).is_empty());
+    assert!(reduce(&clock(), &mut state, loaded(moved.next().unwrap())).is_empty());
 }
 #[test]
 fn decoded_cache_is_bounded_and_bad_ranges_require_retry() {
     let (mut state, index) = fixture();
     for block in (0..11_776).step_by(256) {
         for work in request(&mut state, &index, vec![block]) {
-            reduce(&mut state, loaded(work));
+            reduce(&clock(), &mut state, loaded(work));
         }
         assert!(
             state.repos[0].history_state.indexed.ranges.len()
@@ -282,7 +285,7 @@ fn decoded_cache_is_bounded_and_bad_ranges_require_retry() {
     {
         Arc::make_mut(range).commits.pop();
     }
-    reduce(&mut state, event);
+    reduce(&clock(), &mut state, event);
     assert!(
         state.repos[0]
             .history_state
@@ -293,6 +296,7 @@ fn decoded_cache_is_bounded_and_bad_ranges_require_retry() {
     assert!(request(&mut state, &index, vec![0]).is_empty());
     assert_eq!(
         reduce(
+            &clock(),
             &mut state,
             Event::RequestRanges {
                 repo_id: RepoId(1),
@@ -316,6 +320,7 @@ fn publication_accepts_prepared_ranges_when_a_newer_build_has_finished() {
             .unwrap(),
     );
     reduce(
+        &clock(),
         &mut state,
         Event::Publish {
             repo_id: RepoId(1),
@@ -334,6 +339,7 @@ fn publication_accepts_prepared_ranges_when_a_newer_build_has_finished() {
 
     state.repos[0].history_state.indexed.reset_query();
     reduce(
+        &clock(),
         &mut state,
         Event::Publish {
             repo_id: RepoId(1),
@@ -355,6 +361,7 @@ fn deliberate_indexed_single_selections_publish_separate_navigation_visits() {
     let (mut state, index) = fixture();
     let repo_id = RepoId(1);
     reduce(
+        &clock(),
         &mut state,
         Event::Publish {
             repo_id,
@@ -398,6 +405,7 @@ fn deliberate_indexed_single_selections_publish_separate_navigation_visits() {
 fn indexed_regression_selection_uses_displayed_history_during_refresh() {
     let (mut state, index) = fixture();
     reduce(
+        &clock(),
         &mut state,
         Event::Publish {
             repo_id: RepoId(1),
@@ -427,6 +435,7 @@ fn indexed_regression_selection_uses_displayed_history_during_refresh() {
         (10_002, CommitSelectMode::Range),
     ] {
         reduce(
+            &clock(),
             &mut state,
             Event::Select {
                 request_id: None,
@@ -454,6 +463,7 @@ fn indexed_regression_selection_uses_displayed_history_during_refresh() {
     assert_eq!(range.from, index.commit_id(10_003).unwrap());
 
     reduce(
+        &clock(),
         &mut state,
         Event::Publish {
             repo_id: RepoId(1),
@@ -462,6 +472,7 @@ fn indexed_regression_selection_uses_displayed_history_during_refresh() {
     );
     let selected = state.repos[0].history_state.selected_commit.clone();
     reduce(
+        &clock(),
         &mut state,
         Event::Select {
             request_id: None,
@@ -481,6 +492,7 @@ fn indexed_regression_selection_uses_displayed_history_during_refresh() {
 fn shift_selection_and_comparison_resolve_outside_the_bootstrap_page() {
     let (mut state, index) = fixture();
     reduce(
+        &clock(),
         &mut state,
         Event::Publish {
             repo_id: RepoId(1),
@@ -494,6 +506,7 @@ fn shift_selection_and_comparison_resolve_outside_the_bootstrap_page() {
         (10_004, CommitSelectMode::Range),
     ] {
         reduce(
+            &clock(),
             &mut state,
             Event::Select {
                 request_id: None,
@@ -514,6 +527,7 @@ fn shift_selection_and_comparison_resolve_outside_the_bootstrap_page() {
 fn a_selection_with_a_gap_opens_no_comparison_until_the_gap_closes() {
     let (mut state, index) = fixture();
     reduce(
+        &clock(),
         &mut state,
         Event::Publish {
             repo_id: RepoId(1),
@@ -524,6 +538,7 @@ fn a_selection_with_a_gap_opens_no_comparison_until_the_gap_closes() {
     let projection = HistoryProjection::new(index.clone(), vec![]);
     let select = |state: &mut AppState, row: usize, mode| {
         reduce(
+            &clock(),
             state,
             Event::Select {
                 request_id: None,
@@ -601,7 +616,7 @@ fn rebuild_dropping_a_compared_commit(
     ));
     repo.history_state.indexed = Default::default();
     let snapshot = repo.history_state.log_snapshot.clone().unwrap();
-    let work = reduce(&mut state, Event::Ensure { repo_id: RepoId(1) });
+    let work = reduce(&clock(), &mut state, Event::Ensure { repo_id: RepoId(1) });
     let Some(Effect::IndexedHistory(Work::Build { seq, .. })) = work.first() else {
         panic!("expected a build");
     };
@@ -615,6 +630,7 @@ fn rebuild_dropping_a_compared_commit(
     }
     let built = builder.finish(&CancellationToken::new()).unwrap();
     let effects = reduce(
+        &clock(),
         &mut state,
         Event::Built {
             repo_id: RepoId(1),
@@ -635,7 +651,7 @@ fn rebuild_with_rows(state: &mut AppState, rows: u32) -> Vec<Effect> {
     let repo = &mut state.repos[0];
     repo.history_state.indexed = Default::default();
     let snapshot = repo.history_state.log_snapshot.clone().unwrap();
-    let work = reduce(state, Event::Ensure { repo_id: RepoId(1) });
+    let work = reduce(&clock(), state, Event::Ensure { repo_id: RepoId(1) });
     let Some(Effect::IndexedHistory(Work::Build { seq, .. })) = work.first() else {
         panic!("expected a build");
     };
@@ -649,6 +665,7 @@ fn rebuild_with_rows(state: &mut AppState, rows: u32) -> Vec<Effect> {
     }
     let built = builder.finish(&CancellationToken::new()).unwrap();
     reduce(
+        &clock(),
         state,
         Event::Built {
             repo_id: RepoId(1),
@@ -803,7 +820,7 @@ fn a_rebuild_that_drops_a_compared_commit_leaves_the_selection_comparison() {
 fn query_change_invalidates_generations_even_when_switching_back() {
     let (mut state, _) = fixture();
     state.repos[0].history_state.indexed.index = None;
-    let work = reduce(&mut state, Event::Ensure { repo_id: RepoId(1) }).remove(0);
+    let work = reduce(&clock(), &mut state, Event::Ensure { repo_id: RepoId(1) }).remove(0);
     let Effect::IndexedHistory(Work::Build {
         seq, cancellation, ..
     }) = work
@@ -813,9 +830,10 @@ fn query_change_invalidates_generations_even_when_switching_back() {
     state.repos[0].set_log_scope(LogScope::FirstParent);
     state.repos[0].set_log_scope(LogScope::AllBranches);
     assert!(cancellation.is_cancelled());
-    reduce(&mut state, Event::Ensure { repo_id: RepoId(1) });
+    reduce(&clock(), &mut state, Event::Ensure { repo_id: RepoId(1) });
     let rev = state.repos[0].history_state.indexed.rev;
     reduce(
+        &clock(),
         &mut state,
         Event::Built {
             repo_id: RepoId(1),
@@ -831,7 +849,7 @@ fn query_change_invalidates_generations_even_when_switching_back() {
 fn progress_moves_the_status_revision_and_leaves_rows_alone() {
     let (mut state, _) = fixture();
     state.repos[0].history_state.indexed.index = None;
-    let work = reduce(&mut state, Event::Ensure { repo_id: RepoId(1) }).remove(0);
+    let work = reduce(&clock(), &mut state, Event::Ensure { repo_id: RepoId(1) }).remove(0);
     let Effect::IndexedHistory(Work::Build { seq, .. }) = work else {
         panic!()
     };
@@ -842,6 +860,7 @@ fn progress_moves_the_status_revision_and_leaves_rows_alone() {
         matched: 2000,
     };
     reduce(
+        &clock(),
         &mut state,
         Event::Progress {
             repo_id: RepoId(1),
@@ -859,6 +878,7 @@ fn progress_moves_the_status_revision_and_leaves_rows_alone() {
 fn indexed_selections_pair_with_the_uncommitted_changes() {
     let (mut state, index) = fixture();
     reduce(
+        &clock(),
         &mut state,
         Event::Publish {
             repo_id: RepoId(1),
@@ -876,6 +896,7 @@ fn indexed_selections_pair_with_the_uncommitted_changes() {
     let projection = HistoryProjection::new(index.clone(), vec![]);
     let toggle = |state: &mut AppState, row: usize| {
         reduce(
+            &clock(),
             state,
             Event::Select {
                 request_id: None,

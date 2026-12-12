@@ -430,6 +430,9 @@ pub(in crate::view) enum ContextMenuAction {
     SetDiffContentMode {
         mode: DiffContentMode,
     },
+    SetDiffPlacement {
+        placement: DiffPlacement,
+    },
     SetDiffWhitespaceMode {
         mode: DiffWhitespaceMode,
     },

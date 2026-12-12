@@ -1133,6 +1133,45 @@ impl DiffRenderer {
         });
     }
 
+    /// Opens the menu that places the diff; its icon shows the placement.
+    fn diff_placement_button(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<impl IntoElement> {
+        if self.store.binding.is_some() || self.view_mode != GitCometViewMode::Normal {
+            return None;
+        }
+        let placement = self.placement;
+        let scale = crate::ui_scale::UiScale::current(cx);
+        let invoker: SharedString = "diff_placement".into();
+        let menu_open = self.active_context_menu_invoker.as_ref() == Some(&invoker);
+        Some(
+            components::Button::new("diff_placement", "")
+                .start_slot(
+                    svg_icon(
+                        placement.icon(),
+                        theme.colors.foreground.secondary,
+                        scale.px(14.0),
+                    )
+                    .debug_selector(move || format!("diff_placement_{}", placement.key())),
+                )
+                .style(components::ButtonStyle::Transparent)
+                .open(menu_open)
+                .selected_bg(theme.colors.interaction.pressed_background)
+                .on_click(theme, cx, move |this, e, window, cx| {
+                    this.open_popover_at(
+                        PopoverKind::DiffMenu(DiffMenu::Placement).invoked_by(invoker.clone()),
+                        e.position(),
+                        window,
+                        cx,
+                    );
+                })
+                .debug_selector(|| "diff_placement".to_string())
+                .gitcomet_tooltip(theme, format!("Diff panel: {}", placement.label()).into()),
+        )
+    }
+
     /// The "Blame" toggle button, shared by the diff toolbar and the file
     /// content view so annotations can be toggled in either.
     fn diff_annotate_toggle_button(
@@ -1760,9 +1799,7 @@ impl DiffRenderer {
                 .px_2()
                 .py_1()
                 .when(self.store.policy.header_divider, |notice| {
-                    notice
-                        .border_b_1()
-                        .border_color(theme.colors.stroke.default)
+                    notice.border_b_1().border_color(theme.colors.stroke.subtle)
                 })
                 .child(
                     div()
@@ -1860,7 +1897,7 @@ impl DiffRenderer {
                             controls::ControlActivation::Action,
                             cx.listener(move |this, e: &ClickEvent, window, cx| {
                                 this.open_popover_at(
-                                    PopoverKind::DiffContentModeSettings
+                                    PopoverKind::DiffMenu(DiffMenu::ContentMode)
                                         .invoked_by(diff_mode_invoker.clone()),
                                     e.position(),
                                     window,
@@ -2056,15 +2093,14 @@ impl DiffRenderer {
                 } else {
                     (
                         "diff_action_menu",
-                        PopoverKind::DiffActionMenu,
+                        PopoverKind::DiffMenu(DiffMenu::Actions),
                         "Diff actions",
                     )
                 };
+            controls = controls.children(self.diff_placement_button(theme, cx));
             let diff_action_invoker: SharedString = cog_id.into();
-            let diff_action_active = self
-                .active_context_menu_invoker
-                .as_ref()
-                .is_some_and(|id| id == &diff_action_invoker);
+            let diff_action_active =
+                self.active_context_menu_invoker.as_ref() == Some(&diff_action_invoker);
             controls = controls.child(
                 components::Button::new(cog_id, "")
                     .start_slot(
@@ -2756,10 +2792,9 @@ impl DiffRenderer {
                     } else {
                         crate::theme::content_header_bg(theme)
                     })
+                    // Quieter than the panel's edge, which marks where it ends.
                     .when(self.store.policy.header_divider, |header| {
-                        header
-                            .border_b_1()
-                            .border_color(theme.colors.stroke.default)
+                        header.border_b_1().border_color(theme.colors.stroke.subtle)
                     }),
             )
             .when_some(disk_notice, |d, strip| d.child(strip))

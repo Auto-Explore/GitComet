@@ -3165,3 +3165,72 @@ fn indexed_history_find_range_then_toggle_predicts_the_store_focus(cx: &mut gpui
     });
     wait_for_selection(cx, &view, &store, &indexed_find_id(5));
 }
+
+/// With History split beside an open diff, F3 steps History's find while History
+/// holds focus and leaves focus there; from the diff, F3 is the diff's and
+/// History's selection stays.
+#[gpui::test]
+fn f3_steps_the_split_stop_holding_focus(cx: &mut gpui::TestAppContext) {
+    let (view, store, cx) = mount_find_fixture(cx, find_fixture_repo(find_fixture_commits()));
+    open_find_with_shortcut(cx, &view);
+    type_query(cx, "fix");
+    wait_for_selection(cx, &view, &store, "aaaa0000");
+
+    let mut state = (*store.snapshot()).clone();
+    let repo = state
+        .repos
+        .iter_mut()
+        .find(|repo| repo.id == FIND_REPO_ID)
+        .expect("find repo");
+    let target = gitcomet_core::domain::DiffTarget::working_tree(
+        PathBuf::from("src/lib.rs"),
+        gitcomet_core::domain::DiffArea::Unstaged,
+    );
+    repo.diff_state.diff_target = Some(target.clone());
+    repo.diff_state.diff = Loadable::Ready(
+        gitcomet_core::domain::Diff {
+            target,
+            lines: Vec::new(),
+        }
+        .into(),
+    );
+    repo.diff_state.diff_rev = 1;
+    let state = Arc::new(state);
+    store.replace_snapshot_for_test(Arc::clone(&state));
+    cx.update(|_window, app| {
+        let ui_model = view.read(app).ui_model.clone();
+        ui_model.update(app, |model, cx| model.set_state(state, cx));
+        view.update(app, |root, cx| {
+            root.set_diff_placement(DiffPlacement::SplitBelow, cx)
+        });
+    });
+    draw_and_park(cx);
+    assert_eq!(
+        cx.update(|_window, app| view.read(app).main_pane.read(app).active_content(app)),
+        crate::view::panes::main::MainPaneContent::Split
+    );
+    assert!(find_is_open(cx, &view), "the find stays open in the split");
+
+    focus_history_panel(cx, &view);
+    cx.simulate_keystrokes("f3");
+    draw_and_park(cx);
+    wait_for_selection(cx, &view, &store, "cccc2222");
+    assert!(
+        history_panel_is_focused(cx, &view),
+        "F3 in History keeps focus there"
+    );
+
+    cx.update(|window, app| {
+        let focus = view
+            .read(app)
+            .diff_renderer
+            .read(app)
+            .diff_panel_focus_handle
+            .clone();
+        window.focus(&focus, app);
+    });
+    draw_and_park(cx);
+    cx.simulate_keystrokes("f3");
+    draw_and_park(cx);
+    assert_selection_settles_on(cx, &view, &store, Some("cccc2222"), "F3 in the diff");
+}

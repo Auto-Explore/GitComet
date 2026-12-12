@@ -4,9 +4,68 @@ use gitcomet_state::model::{DefaultRowState, SelectedWorkingTree};
 use std::cell::RefCell;
 use std::rc::Rc;
 
-use super::HistoryView;
+use super::{HistoryStep, HistoryView};
 use crate::view::caches::{HistoryListPlan, HistoryListRow};
 use crate::view::components::{ControlInteractionExt, InteractionState, InteractionStyle};
+
+struct PagedPosition {
+    repo_id: RepoId,
+    plan: HistoryListPlan,
+    current: Option<usize>,
+    /// The selection is a commit with no row: filtered out, or not loaded.
+    unlisted_commit: bool,
+    list_len: usize,
+    log_rev: u64,
+    stashes_rev: u64,
+    history_scope: gitcomet_core::domain::LogScope,
+}
+
+impl PagedPosition {
+    fn destination(
+        &self,
+        direction: i8,
+        rows: usize,
+        paging: bool,
+        step: HistoryStep,
+    ) -> Option<usize> {
+        // A commit with no row has no neighbour. The `None` arms below would
+        // read it as no selection and enter at an edge.
+        if step == HistoryStep::CommitRow && self.unlisted_commit {
+            return None;
+        }
+        let (list_len, offset) = (
+            self.list_len,
+            usize::from(self.plan.show_working_tree_summary_row()),
+        );
+        let next = match (self.current, direction.is_negative()) {
+            (Some(current), true) => current.saturating_sub(rows),
+            (Some(current), false) => current.saturating_add(rows).min(list_len - 1),
+            // Home/End (`rows == usize::MAX`) go to the list edge, even with no selection.
+            (None, true) if rows == usize::MAX => 0,
+            (None, false) if rows == usize::MAX => list_len - 1,
+            // A page key enters the list at its first row, as in indexed history.
+            (None, _) if paging => offset,
+            (None, true) => list_len.saturating_sub(1),
+            (None, false) => offset,
+        };
+        match step {
+            HistoryStep::AnyRow => Some(next),
+            HistoryStep::CommitRow => self.plan.commit_row_from(next, direction, list_len),
+        }
+    }
+}
+
+fn moves(current: Option<usize>, destination: Option<usize>) -> bool {
+    destination.is_some_and(|next| current != Some(next))
+}
+
+fn same_arc<T>(before: &Option<Arc<T>>, after: Option<&Arc<T>>) -> bool {
+    match (before, after) {
+        (Some(before), Some(after)) => Arc::ptr_eq(before, after),
+        (None, None) => true,
+        _ => false,
+    }
+}
 
 /// The log's column-header bar and the chips inside it ("All branches", the
 /// author filter). Bar and chips lift together, so the targets track the row.
@@ -17,6 +76,10 @@ const HISTORY_HEADER_CHIP_COMFORTABLE_HEIGHT_PX: f32 = 26.0;
 
 impl Render for HistoryView {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        #[cfg(any(test, feature = "benchmarks"))]
+        {
+            self.render_count += 1;
+        }
         self.last_window_size = window.viewport_size();
         let headers = self.sync_history_annotations(window, cx);
         let content = self.history_view_inner(window, cx);
@@ -63,13 +126,7 @@ impl HistoryView {
             row_height,
             f64::from(f32::from(window.pixel_snap(row_height))),
         ));
-        self.ensure_indexed_history(cx);
-        self.apply_indexed_history(cx);
-        if self.indexed.presentation.is_none() && !self.indexed_is_building() {
-            self.apply_pending_history_cache();
-            self.ensure_history_cache(cx);
-        }
-        self.sync_indexed_plan(cx);
+        self.prepare_history_rows_for_draw(cx);
         self.prepare_indexed_window(cx);
         self.sync_history_loading(cx);
         self.ensure_relative_time_tick(cx);
@@ -127,7 +184,8 @@ impl HistoryView {
                 }
             }
         } else if self.indexed.presentation.is_some() {
-            self.indexed_history_body(cx).into_any_element()
+            self.indexed_history_body(self.history_panel_focus_handle.is_focused(window), cx)
+                .into_any_element()
         } else {
             let list = uniform_list(
                 "history_main",
@@ -213,6 +271,7 @@ impl HistoryView {
             .h_full()
             .min_h(px(0.0))
             .bg(bg)
+            .key_context("HistoryList")
             .track_focus(&self.history_panel_focus_handle)
             .on_mouse_down(
                 MouseButton::Left,
@@ -380,7 +439,62 @@ impl HistoryView {
         direction: i8,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        self.history_select_by_rows(direction, 1, false, cx)
+        self.history_select_by_rows(direction, 1, false, HistoryStep::AnyRow, cx)
+    }
+
+    pub(in crate::view) fn history_select_neighbor_commit(
+        &mut self,
+        direction: i8,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        self.pending_commit_step = None;
+        if !self.prepare_hidden_history_rows(cx) {
+            return false;
+        }
+        self.history_select_by_rows(direction, 1, false, HistoryStep::CommitRow, cx)
+    }
+
+    fn prepare_history_rows_for_draw(&mut self, cx: &mut gpui::Context<Self>) {
+        let presentation_before = self.indexed.presentation.clone();
+        let page_before = self
+            .history_cache
+            .as_ref()
+            .map(|cache| Arc::clone(&cache.page));
+        let plan_before = self.indexed.plan.fingerprint();
+        self.prepare_history_rows(cx);
+        if !same_arc(&presentation_before, self.indexed.presentation.as_ref())
+            || !same_arc(
+                &page_before,
+                self.history_cache.as_ref().map(|cache| &cache.page),
+            )
+            || plan_before != self.indexed.plan.fingerprint()
+        {
+            notify_observers_after_the_draw(cx);
+        }
+    }
+
+    fn prepare_history_rows(&mut self, cx: &mut gpui::Context<Self>) {
+        self.ensure_indexed_history(cx);
+        self.apply_indexed_history(cx);
+        if self.indexed.presentation.is_none() && !self.indexed_is_building() {
+            self.apply_pending_history_cache();
+            self.ensure_history_cache(cx);
+        }
+        self.sync_indexed_plan(cx);
+        self.finish_pending_commit_step(cx);
+    }
+
+    fn prepare_hidden_history_rows(&mut self, cx: &mut gpui::Context<Self>) -> bool {
+        let hidden = self.diff_renderer.upgrade().is_some_and(|diff| {
+            let diff = diff.read(cx);
+            diff.rendered_diff_target().is_some()
+                && diff.effective_placement() == DiffPlacement::FullScreen
+        });
+        if !hidden {
+            return true;
+        }
+        self.prepare_history_rows(cx);
+        self.indexed.presentation.is_some() || self.paged_log_for_commit_steps().is_some()
     }
 
     pub(in crate::view) fn history_select_page(
@@ -389,7 +503,7 @@ impl HistoryView {
         cx: &mut gpui::Context<Self>,
     ) -> bool {
         let rows = self.history_page_rows();
-        self.history_select_by_rows(direction, rows, true, cx)
+        self.history_select_by_rows(direction, rows, true, HistoryStep::AnyRow, cx)
     }
 
     pub(in crate::view) fn history_select_edge(
@@ -397,7 +511,7 @@ impl HistoryView {
         direction: i8,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        self.history_select_by_rows(direction, usize::MAX, true, cx)
+        self.history_select_by_rows(direction, usize::MAX, true, HistoryStep::AnyRow, cx)
     }
 
     pub(super) fn history_page_rows(&self) -> usize {
@@ -424,58 +538,225 @@ impl HistoryView {
             })
     }
 
+    pub(in crate::view) fn commit_step_availability(
+        &mut self,
+        cx: &mut gpui::Context<Self>,
+    ) -> (bool, bool) {
+        if !self.prepare_hidden_history_rows(cx) {
+            return (false, false);
+        }
+        let step = HistoryStep::CommitRow;
+        if self.indexed.presentation.is_some() {
+            let Some(position) = self.indexed_position() else {
+                return (false, false);
+            };
+            let plan = &self.indexed.plan;
+            let available = |direction| {
+                moves(
+                    position.current,
+                    position.destination(plan, direction, 1, false, step),
+                )
+            };
+            return (available(-1), available(1));
+        }
+        let Some(position) = self.paged_position() else {
+            return (false, false);
+        };
+        let available = |direction| {
+            moves(
+                position.current,
+                position.destination(direction, 1, false, step),
+            )
+        };
+        (
+            available(-1),
+            available(1)
+                || (!position.unlisted_commit
+                    && self
+                        .paged_log_for_commit_steps()
+                        .is_some_and(|(_, page)| page.next_cursor.is_some())),
+        )
+    }
+
+    fn step_onto_next_page(&mut self) -> bool {
+        let Some((repo, page)) = self
+            .paged_log_for_commit_steps()
+            .filter(|(_, page)| page.next_cursor.is_some())
+        else {
+            return false;
+        };
+        let Some(from) = self.history_navigation_selection(repo) else {
+            return false;
+        };
+        let repo_id = repo.id;
+        let page = Arc::clone(page);
+        self.pending_commit_step = Some(super::PendingCommitStep {
+            repo_id,
+            epoch: repo.load_epoch,
+            walk: repo.history_walk(),
+            author: repo.history_state.history_author_filter.clone(),
+            focus: repo.history_state.history_focus.clone(),
+            from,
+            page: Arc::clone(&page),
+            snapshot: repo.history_state.log_snapshot.clone(),
+            log_rev: repo.history_state.log_rev,
+        });
+        self.load_next_history_page(repo_id, &page);
+        true
+    }
+
+    pub(super) fn finish_pending_commit_step(&mut self, cx: &mut gpui::Context<Self>) {
+        let Some(pending) = self.pending_commit_step.take() else {
+            return;
+        };
+        let Some(repo) = self.active_repo() else {
+            return;
+        };
+        if repo.id != pending.repo_id
+            || repo.load_epoch != pending.epoch
+            || repo.history_walk() != pending.walk
+            || repo.history_state.history_author_filter != pending.author
+            || repo.history_state.history_focus != pending.focus
+            || repo.history_state.log_snapshot != pending.snapshot
+            || self.history_navigation_selection(repo).as_ref() != Some(&pending.from)
+        {
+            return;
+        }
+        let Loadable::Ready(page) = &repo.history_state.log else {
+            return;
+        };
+        if self.indexed.presentation.is_none() {
+            if Arc::ptr_eq(page, &pending.page) {
+                if repo.history_state.log_loading_more
+                    || repo.history_state.log_rev == pending.log_rev
+                {
+                    // The index builder or a first-page refresh may have held
+                    // the reader when the step was requested.
+                    self.load_next_history_page(pending.repo_id, &pending.page);
+                    self.pending_commit_step = Some(pending);
+                }
+                return;
+            }
+            if !super::viewport::extends_history_page(&pending.page, page) {
+                return;
+            }
+            if self.current_paged_log().is_none() {
+                self.pending_commit_step = Some(pending);
+                return;
+            }
+        }
+        let origin = if self.indexed.presentation.is_some() {
+            self.indexed_position()
+                .and_then(|position| position.current)
+        } else {
+            self.paged_position().and_then(|position| position.current)
+        };
+        if origin.is_some() {
+            self.history_select_by_rows(1, 1, false, HistoryStep::CommitRow, cx);
+        }
+    }
+
     fn history_select_by_rows(
         &mut self,
         direction: i8,
         rows: usize,
         paging: bool,
+        step: HistoryStep,
         _cx: &mut gpui::Context<Self>,
     ) -> bool {
+        self.pending_commit_step = None;
         self.cancel_history_find_navigation();
         if self.indexed.presentation.is_some() {
-            return self.select_indexed_by_rows(direction, rows, paging, _cx);
+            return self.select_indexed_by_rows(direction, rows, paging, step, _cx);
         }
-        let Some(repo_id) = self.active_repo_id() else {
+        let Some(position) = self.paged_position() else {
             return false;
         };
+        let next_list_ix = match position.destination(direction, rows, paging, step) {
+            Some(row) if Some(row) != position.current => row,
+            edge => {
+                return (direction > 0
+                    && step == HistoryStep::CommitRow
+                    && !position.unlisted_commit
+                    && self.step_onto_next_page())
+                    || edge.is_some();
+            }
+        };
+        let PagedPosition {
+            repo_id,
+            plan,
+            log_rev,
+            stashes_rev,
+            history_scope,
+            ..
+        } = position;
+
+        if let Some(HistoryListRow::WorktreeUncommitted { worktree_ix, .. }) =
+            plan.row_at(next_list_ix)
+        {
+            let path = self
+                .active_repo()
+                .and_then(|repo| match &repo.worktree_dirty {
+                    Loadable::Ready(dirty) => dirty.get(worktree_ix).map(|s| s.path.clone()),
+                    _ => None,
+                });
+            let Some(path) = path else {
+                return false;
+            };
+            let request_id = Some(self.note_history_selection(
+                repo_id,
+                super::HistoryPrimarySelection::Worktree(path.clone()),
+            ));
+            self.store.dispatch(Msg::SelectWorktreeUncommitted {
+                request_id,
+                repo_id,
+                path,
+            });
+            self.dismiss_history_refs_hover(_cx);
+            self.history_scroll
+                .scroll_to_item_strict(next_list_ix, gpui::ScrollStrategy::Center);
+            return true;
+        }
+        if plan.show_working_tree_summary_row() && next_list_ix == 0 {
+            self.select_working_tree_summary_row(repo_id, _cx);
+            super::set_history_selected_list_index_cache(
+                &mut self.history_selected_list_index_cache,
+                repo_id,
+                log_rev,
+                stashes_rev,
+                history_scope,
+                &plan,
+                None,
+                0,
+            );
+            return true;
+        }
+
+        let Some(HistoryListRow::Commit { visible_ix }) = plan.row_at(next_list_ix) else {
+            return false;
+        };
+        self.select_paged_commit_row(repo_id, &plan, visible_ix, _cx)
+    }
+
+    fn paged_position(&mut self) -> Option<PagedPosition> {
+        let repo_id = self.active_repo_id()?;
 
         let plan = self.ensure_history_list_plan();
-        let show_working_tree_summary_row = plan.show_working_tree_summary_row();
-        let offset = usize::from(show_working_tree_summary_row);
 
-        let (primary_selection, page, log_rev, stashes_rev, history_scope) =
-            match self.active_repo() {
-                Some(repo) => {
-                    let Some(cache) = self
-                        .history_cache
-                        .as_ref()
-                        .filter(|cache| cache.base.request.repo_id == repo.id)
-                    else {
-                        return false;
-                    };
-                    let page = Arc::clone(&cache.page);
-                    (
-                        self.history_navigation_selection(repo),
-                        page,
-                        cache.base.request.log_source as u64,
-                        cache.base.request.stashes_rev,
-                        cache.base.request.history_scope,
-                    )
-                }
-                None => return false,
-            };
-
+        let repo = self.active_repo()?;
         let cache = self
             .history_cache
             .as_ref()
-            .filter(|cache| cache.base.request.repo_id == repo_id);
-        let Some(cache) = cache else {
-            return false;
-        };
+            .filter(|cache| cache.base.request.repo_id == repo_id)?;
+        let primary_selection = self.history_navigation_selection(repo);
+        let page = Arc::clone(&cache.page);
+        let log_rev = cache.base.request.log_source as u64;
+        let stashes_rev = cache.base.request.stashes_rev;
+        let history_scope = cache.base.request.history_scope;
 
         let total_commits = cache.base.visible_indices.len();
         if total_commits == 0 {
-            return false;
+            return None;
         }
 
         let list_len = plan.list_len(total_commits);
@@ -512,72 +793,24 @@ impl HistoryView {
         // and wrap to the far end of the list, which from a live selection reads
         // as the log teleporting rather than moving by one.
         if current_list_ix.is_none() && selected_worktree.is_some() {
-            return false;
+            return None;
         }
-
-        let next_list_ix = match (current_list_ix, direction.is_negative()) {
-            (Some(current_list_ix), true) => current_list_ix.saturating_sub(rows),
-            (Some(current_list_ix), false) => {
-                current_list_ix.saturating_add(rows).min(list_len - 1)
-            }
-            // Home/End (`rows == usize::MAX`) go to the list edge, even with no selection.
-            (None, true) if rows == usize::MAX => 0,
-            (None, false) if rows == usize::MAX => list_len - 1,
-            // A page key enters the list at its first row, as in indexed history.
-            (None, _) if paging => offset,
-            (None, true) => list_len.saturating_sub(1),
-            (None, false) => offset,
-        };
-
-        if current_list_ix.is_some_and(|ix| ix == next_list_ix) {
-            return true;
-        }
-
-        if let Some(HistoryListRow::WorktreeUncommitted { worktree_ix, .. }) =
-            plan.row_at(next_list_ix)
-        {
-            let path = self
-                .active_repo()
-                .and_then(|repo| match &repo.worktree_dirty {
-                    Loadable::Ready(dirty) => dirty.get(worktree_ix).map(|s| s.path.clone()),
-                    _ => None,
-                });
-            let Some(path) = path else {
-                return false;
-            };
-            let request_id = Some(self.note_history_selection(
-                repo_id,
-                super::HistoryPrimarySelection::Worktree(path.clone()),
-            ));
-            self.store.dispatch(Msg::SelectWorktreeUncommitted {
-                request_id,
-                repo_id,
-                path,
-            });
-            self.dismiss_history_refs_hover(_cx);
-            self.history_scroll
-                .scroll_to_item_strict(next_list_ix, gpui::ScrollStrategy::Center);
-            return true;
-        }
-        if show_working_tree_summary_row && next_list_ix == 0 {
-            self.select_working_tree_summary_row(repo_id, _cx);
-            super::set_history_selected_list_index_cache(
-                &mut self.history_selected_list_index_cache,
-                repo_id,
-                log_rev,
-                stashes_rev,
-                history_scope,
-                &plan,
-                None,
-                0,
+        let unlisted_commit = current_list_ix.is_none()
+            && matches!(
+                primary_selection,
+                Some(super::HistoryPrimarySelection::Commit(_))
             );
-            return true;
-        }
 
-        let Some(HistoryListRow::Commit { visible_ix }) = plan.row_at(next_list_ix) else {
-            return false;
-        };
-        self.select_paged_commit_row(repo_id, &plan, visible_ix, _cx)
+        Some(PagedPosition {
+            repo_id,
+            plan,
+            current: current_list_ix,
+            unlisted_commit,
+            list_len,
+            log_rev,
+            stashes_rev,
+            history_scope,
+        })
     }
 
     /// Select the commit on a visible row of the paged list the way clicking
@@ -666,6 +899,7 @@ impl HistoryView {
         selection: super::HistoryPrimarySelection,
         multi_selection: super::PendingHistoryMembers,
     ) -> u64 {
+        self.pending_commit_step = None;
         static NEXT_REQUEST: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(1);
         let request_id = NEXT_REQUEST.fetch_add(1, std::sync::atomic::Ordering::Relaxed);
         if self.active_repo_id() == Some(repo_id) {
@@ -1404,4 +1638,11 @@ impl HistoryView {
 
         header_with_handles
     }
+}
+
+fn notify_observers_after_the_draw(cx: &mut gpui::Context<HistoryView>) {
+    let history = cx.weak_entity();
+    cx.defer(move |cx| {
+        let _ = history.update(cx, |_, cx| cx.notify());
+    });
 }

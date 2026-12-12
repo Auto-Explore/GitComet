@@ -24,19 +24,49 @@ impl gpui::Global for TooltipDismissEpoch {}
 /// hovered after the opening click, so its tooltip would re-show painted on
 /// top of the open surface; bubbles render empty while this is set.
 #[derive(Default)]
-pub struct TooltipOverlaySuppression(bool);
+pub struct TooltipOverlaySuppression {
+    all_windows: bool,
+    windows: rustc_hash::FxHashSet<gpui::WindowId>,
+}
 
 impl gpui::Global for TooltipOverlaySuppression {}
 
 pub fn set_tooltips_suppressed_by_overlay(open: bool, cx: &mut App) {
-    if tooltips_suppressed_by_overlay(cx) != open {
-        cx.set_global(TooltipOverlaySuppression(open));
+    if cx
+        .try_global::<TooltipOverlaySuppression>()
+        .is_some_and(|s| s.all_windows)
+        != open
+    {
+        cx.update_default_global::<TooltipOverlaySuppression, _>(|state, _| {
+            state.all_windows = open
+        });
+    }
+}
+
+pub fn set_window_tooltips_suppressed(window: gpui::WindowId, open: bool, cx: &mut App) {
+    if cx
+        .try_global::<TooltipOverlaySuppression>()
+        .is_some_and(|s| s.windows.contains(&window))
+        != open
+    {
+        cx.update_default_global::<TooltipOverlaySuppression, _>(|state, _| {
+            if open {
+                state.windows.insert(window);
+            } else {
+                state.windows.remove(&window);
+            }
+        });
     }
 }
 
 pub fn tooltips_suppressed_by_overlay(cx: &App) -> bool {
     cx.try_global::<TooltipOverlaySuppression>()
-        .is_some_and(|state| state.0)
+        .is_some_and(|state| {
+            state.all_windows
+                || cx
+                    .current_window_id()
+                    .is_some_and(|id| state.windows.contains(&id))
+        })
 }
 
 pub fn current_tooltip_dismiss_epoch(cx: &App) -> u64 {

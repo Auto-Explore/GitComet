@@ -5,12 +5,13 @@ use super::*;
 type GitCometView = super::super::super::super::GitCometView;
 
 /// Render counts of the status bar, the sidebar and the details pane, then
-/// of the main pane.
+/// of the diff renderer.
 fn pane_renders(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<GitCometView>,
 ) -> ((usize, usize, usize), usize) {
-    cx.update(|_window, app| {
+    let diff = diff_renderer(cx, view);
+    cx.read(|app| {
         let root = view.read(app);
         (
             (
@@ -18,7 +19,7 @@ fn pane_renders(
                 root.sidebar_pane.read(app).render_count,
                 root.details_pane.read(app).render_count,
             ),
-            root.main_pane.read(app).render_count,
+            diff.read(app).render_count,
         )
     })
 }
@@ -76,7 +77,7 @@ fn cached_nav_shell(
 }
 
 /// Presses `keys` in turn. Every press after the first must change what
-/// `read` returns and redraw the main pane; none of them may re-render the
+/// `read` returns and redraw the diff; none of them may re-render the
 /// status bar, sidebar or details.
 fn assert_keys_redraw_only_the_diff<T: Copy + Default + PartialEq + std::fmt::Debug>(
     cx: &mut gpui::VisualTestContext,
@@ -96,7 +97,7 @@ fn assert_keys_redraw_only_the_diff<T: Copy + Default + PartialEq + std::fmt::De
         assert_ne!(now.0, last.0, "press {ix} ({key}) must change the diff");
         assert!(
             now.1.1 > last.1.1,
-            "press {ix} ({key}) must redraw the main pane"
+            "press {ix} ({key}) must redraw the diff"
         );
         others.push(now.1.0);
         last = now;
@@ -124,6 +125,47 @@ fn diff_navigation_keys_redraw_only_the_diff(cx: &mut gpui::TestAppContext) {
         "f3", "f3", "f2", "f3", "f2", "f3", "f2", "f3", "f2", "f3", "f2",
     ];
     assert_keys_redraw_only_the_diff(cx, &view, &presses, |pane| pane.diff_selection_anchor);
+
+    let history_renders = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let main = view.read(app).main_pane.read(app);
+            main.history_view.read(app).render_count
+        })
+    };
+    let full_screen = history_renders(cx);
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.set_diff_placement(DiffPlacement::SplitBelow, cx);
+        });
+    });
+    draw_and_drain_test_window(cx);
+    assert!(history_renders(cx) > full_screen, "the split drew History");
+    focus_diff_panel(cx, &view);
+    let history_before_keys = history_renders(cx);
+    let press = |cx: &mut gpui::VisualTestContext, key| {
+        rows::clear_focused_change_block_paint_log_for_tests();
+        cx.simulate_keystrokes(key);
+        draw_and_drain_test_window(cx);
+        let anchor = read_diff(cx, &view, |pane| pane.diff_selection_anchor)
+            .expect("the focused change has a first row");
+        let painted = rows::focused_change_block_paint_log_for_tests();
+        let outlined_tops = painted
+            .iter()
+            .filter(|row| row.top && row.outline.is_some())
+            .map(|row| row.visible_ix)
+            .collect::<std::collections::BTreeSet<_>>();
+        assert_eq!(
+            outlined_tops,
+            [anchor].into_iter().collect(),
+            "{key} selected row {anchor}, painted {painted:?}"
+        );
+        anchor
+    };
+    let first = press(cx, "f3");
+    let next = press(cx, "f3");
+    assert!(next > first);
+    assert_eq!(press(cx, "f2"), first);
+    assert_eq!(history_renders(cx), history_before_keys);
 }
 
 /// With focus outside the diff, the keystroke fallback (`app/bindings.rs`)

@@ -23,19 +23,6 @@ impl Render for SettingsWindowView {
             crate::linux_gui_env::LinuxGuiEnvironment::should_render_custom_window_chrome(
                 decorations,
             );
-        let (tiling, client_inset) = match decorations {
-            Decorations::Client { tiling } => (
-                Some(tiling),
-                settings_window_client_inset_for_scale(self.ui_scale_percent),
-            ),
-            Decorations::Server => (None, px(0.0)),
-        };
-        window.set_client_inset(client_inset);
-
-        let cursor = self
-            .hover_resize_edge
-            .map(crate::kit::window_chrome::cursor_style_for_resize_edge)
-            .unwrap_or(CursorStyle::Arrow);
         let frame_rounding = crate::kit::window_chrome::client_frame_corner_rounding(theme, window);
 
         #[cfg(test)]
@@ -78,69 +65,27 @@ impl Render for SettingsWindowView {
             .text_color(theme.colors.foreground.primary);
 
         let body = if show_custom_window_chrome {
-            body.child(self.title_bar(window, theme, cx)).child(content)
+            body.child(crate::kit::window_chrome::title_bar(
+                settings_window_title(),
+                theme,
+                window,
+                cx,
+            ))
+            .child(content)
         } else {
             body.child(content)
         };
 
-        let mut root = div()
+        let root = div()
             .size_full()
-            .cursor(cursor)
             .text_color(theme.colors.foreground.primary)
             .relative()
             // Any click anywhere hides visible tooltips.
             .capture_any_mouse_down(cx.listener(|_this, _e: &MouseDownEvent, _window, cx| {
                 crate::view::tooltip::dismiss_tooltips_on_mouse_down(cx);
             }));
-
-        root = root.on_mouse_move(cx.listener(|this, e: &MouseMoveEvent, window, cx| {
-            let Decorations::Client { tiling } = window.window_decorations() else {
-                if this.hover_resize_edge.is_some() {
-                    this.hover_resize_edge = None;
-                    cx.notify();
-                }
-                return;
-            };
-
-            let size = window.viewport_size();
-            let next = crate::kit::window_chrome::resize_edge(
-                e.position,
-                settings_window_client_inset_for_scale(this.ui_scale_percent),
-                size,
-                tiling,
-            );
-            if next != this.hover_resize_edge {
-                this.hover_resize_edge = next;
-                cx.notify();
-            }
-        }));
-
-        if tiling.is_some() {
-            root = root.on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, e: &MouseDownEvent, window, cx| {
-                    let Decorations::Client { tiling } = window.window_decorations() else {
-                        return;
-                    };
-
-                    let size = window.viewport_size();
-                    let edge = crate::kit::window_chrome::resize_edge(
-                        e.position,
-                        settings_window_client_inset_for_scale(this.ui_scale_percent),
-                        size,
-                        tiling,
-                    );
-                    let Some(edge) = edge else {
-                        return;
-                    };
-
-                    cx.stop_propagation();
-                    crate::kit::window_chrome::begin_window_resize(window, edge);
-                }),
-            );
-        } else {
-            self.hover_resize_edge = None;
-        }
+        let inset = settings_window_client_inset_for_scale(self.ui_scale_percent);
+        let root = crate::kit::window_chrome::resizable_frame(self, root, inset, window, cx);
 
         let root = root.child(settings_window_frame(
             theme,
@@ -307,232 +252,17 @@ impl Render for SettingsWindowView {
     }
 }
 
-fn settings_window_control(
-    button: gpui::WindowButton,
-    is_maximized: bool,
-    theme: AppTheme,
-    cx: &mut gpui::Context<SettingsWindowView>,
-) -> AnyElement {
-    match button {
-        gpui::WindowButton::Minimize => crate::kit::window_chrome::titlebar_control_button(
-            "settings_window_min_btn",
-            "icons/generic_minimize.svg",
-            theme.colors.foreground.secondary,
-            theme.colors.foreground.primary,
-        )
-        .id("settings_window_min")
-        .debug_selector(|| "settings_window_min".to_string())
-        .window_control_area(WindowControlArea::Min)
-        .on_activate(
-            false,
-            controls::ControlActivation::Action,
-            cx.listener(|_this, _e: &ClickEvent, window, cx| {
-                cx.stop_propagation();
-                window.minimize_window();
-            }),
-        )
-        .into_any_element(),
-        gpui::WindowButton::Maximize => crate::kit::window_chrome::titlebar_control_button(
-            "settings_window_max_btn",
-            if is_maximized {
-                "icons/generic_restore.svg"
-            } else {
-                "icons/generic_maximize.svg"
-            },
-            theme.colors.foreground.secondary,
-            theme.colors.foreground.primary,
-        )
-        .id("settings_window_max")
-        .debug_selector(|| "settings_window_max".to_string())
-        .window_control_area(WindowControlArea::Max)
-        .on_activate(
-            false,
-            controls::ControlActivation::Action,
-            cx.listener(|_this, _e: &ClickEvent, window, cx| {
-                cx.stop_propagation();
-                crate::kit::window_chrome::toggle_window_zoom(window);
-                cx.notify();
-            }),
-        )
-        .into_any_element(),
-        gpui::WindowButton::Close => crate::kit::window_chrome::titlebar_control_button(
-            "settings_window_close_btn",
-            "icons/generic_close.svg",
-            theme.colors.foreground.secondary,
-            theme.colors.status.danger.foreground,
-        )
-        .id("settings_window_close_btn")
-        .debug_selector(|| "settings_window_close".to_string())
-        .window_control_area(WindowControlArea::Close)
-        .on_activate(
-            false,
-            controls::ControlActivation::Action,
-            cx.listener(|this, _e: &ClickEvent, window, cx| {
-                cx.stop_propagation();
-                this.request_close(window, cx);
-            }),
-        )
-        .into_any_element(),
+impl crate::kit::window_chrome::TitledWindow for SettingsWindowView {
+    fn title_bar_state(&mut self) -> &mut crate::kit::window_chrome::TitleBarState {
+        &mut self.title_bar
+    }
+
+    fn close_window(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        self.request_close(window, cx);
     }
 }
 
 impl SettingsWindowView {
-    fn title_bar(
-        &self,
-        window: &mut Window,
-        theme: AppTheme,
-        cx: &mut gpui::Context<Self>,
-    ) -> Stateful<gpui::Div> {
-        let is_macos = cfg!(target_os = "macos");
-        let header_bg = if window.is_window_active() {
-            with_alpha(
-                theme.colors.surface.panel,
-                if theme.is_dark { 0.98 } else { 0.94 },
-            )
-        } else {
-            theme.colors.surface.panel
-        };
-        let header_border = if window.is_window_active() {
-            theme.colors.stroke.default
-        } else {
-            with_alpha(theme.colors.stroke.default, 0.7)
-        };
-
-        let drag_region = div()
-            .id("settings_window_header_drag")
-            .debug_selector(|| "settings_window_header_drag".to_string())
-            .flex_1()
-            .h_full()
-            .flex()
-            .items_center()
-            .min_w(px(0.0))
-            // The header is a window title bar, so it holds one size at every
-            // UI scale, density and font size (see `chrome::chrome_scale`).
-            .px(px(12.0))
-            .window_control_area(WindowControlArea::Drag)
-            .when(is_macos, |this| {
-                this.pl(crate::kit::window_chrome::MACOS_TRAFFIC_LIGHTS_SAFE_INSET)
-            })
-            .on_activate(
-                false,
-                controls::ControlActivation::Composite,
-                cx.listener(|this, e: &ClickEvent, window, cx| {
-                    this.title_drag_state.clear();
-                    cx.notify();
-                    if !crate::kit::window_chrome::should_handle_titlebar_double_click(
-                        e.click_count(),
-                        e.standard_click(),
-                    ) {
-                        return;
-                    }
-
-                    cx.stop_propagation();
-                    crate::kit::window_chrome::handle_titlebar_double_click(window);
-                }),
-            )
-            .on_pointer_click(
-                MouseButton::Right,
-                cx.listener(|_this, e: &MouseDownEvent, window, cx| {
-                    crate::kit::window_chrome::show_titlebar_secondary_menu(e.position, window, cx);
-                }),
-            )
-            .on_mouse_down(
-                MouseButton::Left,
-                cx.listener(|this, e: &MouseDownEvent, _window, cx| {
-                    this.title_drag_state.on_left_mouse_down(e.click_count);
-                    cx.notify();
-                }),
-            )
-            .on_mouse_up(
-                MouseButton::Left,
-                cx.listener(|this, _e, _window, cx| {
-                    this.title_drag_state.clear();
-                    cx.notify();
-                }),
-            )
-            .on_mouse_up_out(
-                MouseButton::Left,
-                cx.listener(|this, _e, _window, cx| {
-                    this.title_drag_state.clear();
-                    cx.notify();
-                }),
-            )
-            .on_mouse_move(cx.listener(|this, _e, window, _cx| {
-                if this.title_drag_state.take_move_request() {
-                    crate::kit::window_chrome::begin_window_move(window);
-                }
-            }))
-            .child(
-                div()
-                    .overflow_hidden()
-                    .text_size(px(13.0))
-                    .line_height(px(16.0))
-                    .font_weight(FontWeight::BOLD)
-                    .whitespace_nowrap()
-                    .child(settings_window_title()),
-            );
-
-        let is_maximized = window.is_maximized();
-        let control_layout = crate::kit::window_chrome::controls::resolve_visibility(
-            self.window_controls_mode,
-            cx.button_layout(),
-            cfg!(any(target_os = "linux", target_os = "freebsd")),
-            window.window_decorations(),
-            is_maximized,
-        );
-        let (left_controls, right_controls) = if is_macos {
-            (Vec::new(), Vec::new())
-        } else {
-            let mut render = |button| settings_window_control(button, is_maximized, theme, cx);
-            (
-                control_layout
-                    .left
-                    .into_iter()
-                    .flatten()
-                    .map(&mut render)
-                    .collect::<Vec<_>>(),
-                control_layout
-                    .right
-                    .into_iter()
-                    .flatten()
-                    .map(render)
-                    .collect::<Vec<_>>(),
-            )
-        };
-        let has_left_controls = !left_controls.is_empty();
-        div()
-            .id("settings_window_header")
-            .h(crate::kit::window_chrome::TITLE_BAR_HEIGHT)
-            .w_full()
-            .flex()
-            .items_center()
-            .border_b_1()
-            .border_color(header_border)
-            .bg(header_bg)
-            .when_some(
-                crate::kit::window_chrome::client_frame_corner_rounding(theme, window),
-                |d, rounding| {
-                    d.when(rounding.top_left, |d| d.rounded_tl(rounding.radius))
-                        .when(rounding.top_right, |d| d.rounded_tr(rounding.radius))
-                },
-            )
-            .when(has_left_controls, |this| {
-                this.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .h_full()
-                        .gap(px(4.0))
-                        .pl(px(8.0))
-                        .children(left_controls),
-                )
-            })
-            .child(drag_region)
-            .child(crate::kit::window_chrome::window_controls_cluster(
-                right_controls,
-            ))
-    }
-
     fn root_page(&mut self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {
         // The visible page follows the selected nav category.
         // Expanding a row can only happen from within its owning

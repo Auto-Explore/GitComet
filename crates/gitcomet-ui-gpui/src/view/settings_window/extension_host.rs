@@ -414,14 +414,8 @@ impl WindowHostImpl for SettingsHost {
         on_closed: OnWindowClosed,
         cx: &mut App,
     ) -> Result<PopOutWindow, HostError> {
-        crate::view::pop_out::open(
-            self.handle()?,
-            self.window.window_id(),
-            title,
-            content,
-            on_closed,
-            cx,
-        )
+        self.live()?;
+        crate::view::pop_out::open(self.window.window_id(), title, content, on_closed, cx)
     }
     fn notify(&self, message: SharedString, cx: &mut App) -> Result<(), HostError> {
         self.toast(NotificationKind::Success, message, Vec::new(), cx)

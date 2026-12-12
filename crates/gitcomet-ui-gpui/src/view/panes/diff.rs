@@ -100,6 +100,10 @@ pub(in crate::view) fn pane_content_width_for_layout(
 
 impl Render for DiffRenderer {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
+        #[cfg(any(test, feature = "benchmarks"))]
+        {
+            self.render_count += 1;
+        }
         self.diff_surface_frame = self.diff_surface_frame.wrapping_add(1);
         self.last_window_size = window.viewport_size();
         self.sync_layout_snapshot(cx);

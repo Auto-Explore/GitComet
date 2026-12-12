@@ -3,10 +3,11 @@
 use super::commands::Command;
 use super::{
     AnnexPopoverKind, AnnexPrompt, BranchPickerPurpose, CloseWindow, DecreaseUiScale, DiffArea,
-    DiffViewMode, GitCometView, IncreaseUiScale, Loadable, Msg, NewWindow, OpenRepository,
-    PopoverKind, PullMode, PushRequest, RemotePopoverKind, RepoPopoverKind, ResetUiScale,
-    StashPickerPurpose, SubmodulePopoverKind, ToggleRevealCommit, Window, WorktreePopoverKind,
-    command_palette, components, head_branch_has_live_upstream, head_is_detached, push_request,
+    DiffPlacement, DiffViewMode, GitCometView, IncreaseUiScale, Loadable, Msg, NewWindow,
+    OpenRepository, PopoverKind, PullMode, PushRequest, RemotePopoverKind, RepoPopoverKind,
+    ResetUiScale, StashPickerPurpose, SubmodulePopoverKind, ToggleRevealCommit, Window,
+    WorktreePopoverKind, command_palette, components, head_branch_has_live_upstream,
+    head_is_detached, push_request,
 };
 use crate::kit::search_keys::OpenActiveViewSearch;
 
@@ -100,16 +101,16 @@ impl GitCometView {
         window: Option<&mut Window>,
         cx: &mut gpui::Context<Self>,
     ) {
+        let entry = command_palette::COMMANDS
+            .iter()
+            .find(|entry| entry.id == command.id());
         let action = match command {
             Command::OpenRepository
             | Command::SwitchRepository
             | Command::OpenWorkspace
             | Command::CloneRepository
             | Command::InitializeRepository => super::shell_policy::ShellAction::RepositoryEntry,
-            _ if command_palette::COMMANDS
-                .iter()
-                .any(|entry| entry.id == command.id() && entry.requires_repo) =>
-            {
+            _ if entry.is_some_and(|entry| entry.requires_repo) => {
                 super::shell_policy::ShellAction::Repository
             }
             _ => super::shell_policy::ShellAction::Application,
@@ -117,9 +118,7 @@ impl GitCometView {
         if !self.shell_action_allowed(action) {
             return;
         }
-        if let Some(entry) = command_palette::COMMANDS
-            .iter()
-            .find(|entry| entry.id == command.id())
+        if let Some(entry) = entry
             && let Some(reason) = command_palette::command_unavailable_reason(
                 entry,
                 &self.command_palette_context(cx),
@@ -288,6 +287,8 @@ impl GitCometView {
                     self.store.dispatch(Msg::LoadLfsLocks { repo_id });
                 }
             }
+            Command::PreviousCommit => self.select_adjacent_commit(-1, cx),
+            Command::NextCommit => self.select_adjacent_commit(1, cx),
             Command::PreviousRepoTab => {
                 self.activate_previous_repo_tab(cx);
             }
@@ -369,11 +370,13 @@ impl GitCometView {
                 #[cfg(any(target_os = "linux", target_os = "freebsd"))]
                 self.install_linux_desktop_integration(cx);
             }
-            Command::ToggleSidebar => {
-                self.set_sidebar_collapsed(!self.sidebar_collapsed, cx);
-            }
-            Command::ToggleDetails => {
-                self.set_details_collapsed(!self.details_collapsed, cx);
+            Command::ToggleSidebar => self.set_sidebar_collapsed(!self.sidebar_collapsed, cx),
+            Command::ToggleDetails => self.set_details_collapsed(!self.details_collapsed, cx),
+            Command::DiffPanelFullScreen => self.set_diff_placement(DiffPlacement::FullScreen, cx),
+            Command::DiffPanelSplitAbove => self.set_diff_placement(DiffPlacement::SplitAbove, cx),
+            Command::DiffPanelSplitBelow => self.set_diff_placement(DiffPlacement::SplitBelow, cx),
+            Command::DiffPanelExternalWindow => {
+                self.set_diff_placement(DiffPlacement::ExternalWindow, cx)
             }
             Command::ToggleDiffView => {
                 let next = match self.diff_view_mode {
@@ -382,11 +385,9 @@ impl GitCometView {
                 };
                 self.set_diff_view_mode(next, cx);
             }
-            Command::ToggleDiffWordWrap => {
-                self.set_diff_word_wrap(!self.diff_word_wrap, cx);
-            }
+            Command::ToggleDiffWordWrap => self.set_diff_word_wrap(!self.diff_word_wrap, cx),
             Command::ToggleLineNumbers => {
-                self.set_diff_show_line_numbers(!self.diff_show_line_numbers, cx);
+                self.set_diff_show_line_numbers(!self.diff_show_line_numbers, cx)
             }
             Command::ToggleWhitespaceChars => {
                 self.set_diff_reveal_whitespace_chars(!self.diff_reveal_whitespace_chars, cx);

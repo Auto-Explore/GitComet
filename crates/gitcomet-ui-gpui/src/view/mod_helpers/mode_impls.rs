@@ -103,6 +103,13 @@ pub(crate) enum TextFormatMenuSection {
     TabSize,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum DiffMenu {
+    Actions,
+    ContentMode,
+    Placement,
+}
+
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(crate) enum PopoverKind {
     /// A dialog an extension opened; its content lives on the popover host.
@@ -347,7 +354,7 @@ pub(crate) enum PopoverKind {
         session_seq: u64,
         context: TerminalMenuContext,
     },
-    DiffActionMenu,
+    DiffMenu(DiffMenu),
     MergetoolSettingsMenu,
     DiffHunkMenu {
         repo_id: RepoId,
@@ -548,7 +555,6 @@ pub(crate) enum PopoverKind {
     HistoryAuthorFilter {
         repo_id: RepoId,
     },
-    DiffContentModeSettings,
     /// A chip of the file views' status strip.
     TextFormatMenu {
         section: TextFormatMenuSection,
@@ -1499,6 +1505,63 @@ impl DiffContentMode {
 
     pub(crate) const fn settings_label(self) -> &'static str {
         self.label()
+    }
+}
+
+/// Where an open diff sits relative to History.
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
+pub(crate) enum DiffPlacement {
+    /// The diff replaces History.
+    #[default]
+    FullScreen,
+    /// The diff above History.
+    SplitAbove,
+    /// The diff below History.
+    SplitBelow,
+    /// The diff in a window of its own; the main window keeps History.
+    ExternalWindow,
+}
+
+impl DiffPlacement {
+    /// What the menu lists and a saved key may name.
+    pub(crate) const ALL: [Self; 4] = [
+        Self::FullScreen,
+        Self::SplitAbove,
+        Self::SplitBelow,
+        Self::ExternalWindow,
+    ];
+
+    pub(crate) const fn key(self) -> &'static str {
+        match self {
+            Self::FullScreen => "full_screen",
+            Self::SplitAbove => "split_above",
+            Self::SplitBelow => "split_below",
+            Self::ExternalWindow => "external_window",
+        }
+    }
+
+    pub(crate) fn from_key(raw: &str) -> Option<Self> {
+        Self::ALL
+            .into_iter()
+            .find(|placement| placement.key() == raw)
+    }
+
+    pub(crate) const fn label(self) -> &'static str {
+        match self {
+            Self::FullScreen => "Full screen",
+            Self::SplitAbove => "Split above",
+            Self::SplitBelow => "Split below",
+            Self::ExternalWindow => "External window",
+        }
+    }
+
+    pub(crate) const fn icon(self) -> &'static str {
+        match self {
+            Self::FullScreen => "icons/panel_full.svg",
+            Self::SplitAbove => "icons/panel_bottom.svg",
+            Self::SplitBelow => "icons/panel_top.svg",
+            Self::ExternalWindow => "icons/open_external.svg",
+        }
     }
 }
 

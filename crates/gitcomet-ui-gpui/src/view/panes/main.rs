@@ -3,7 +3,9 @@ use super::diff::input::DiffPaneInput;
 use gitcomet_core::domain::LogScope;
 use rustc_hash::FxHashMap;
 
+mod external;
 mod interactive_rebase;
+mod split;
 mod state;
 use state::{ICommitEditorMode, IRebaseDragState, IRebaseViewState};
 
@@ -11,6 +13,8 @@ use state::{ICommitEditorMode, IRebaseDragState, IRebaseViewState};
 pub(in crate::view) enum MainPaneContent {
     History,
     Diff,
+    /// History and the diff share the pane, in the placement's order.
+    Split,
     InteractiveRebase,
 }
 
@@ -24,7 +28,10 @@ pub(crate) struct MainPaneView {
     view_mode: GitCometViewMode,
     active_context_menu_invoker: Option<SharedString>,
     pub(in crate::view) interactive_rebase_states: FxHashMap<RepoId, IRebaseViewState>,
+    split: split::HistoryDiffSplit,
+    external: external::ExternalDiff,
     _subscription: gpui::Subscription,
+    _diff_observer: gpui::Subscription,
     #[cfg(any(test, feature = "benchmarks"))]
     pub(in crate::view) render_count: usize,
 }
@@ -63,12 +70,14 @@ impl MainPaneView {
                     gitcomet_state::model::GitLogTagFetchMode::OnRepositoryActivation
                 ),
                 root_view.clone(),
+                diff_renderer.downgrade(),
                 tooltip_host,
                 window.viewport_size(),
                 window,
                 cx,
             )
         });
+        let diff_observed = diff_renderer.clone();
         let subscription = cx.observe(&ui_model, |this, model, cx| {
             let next = model.read(cx).state.clone();
             let changed = Self::fingerprint_with_repo(&this.state, this.active_repo())
@@ -92,7 +101,7 @@ impl MainPaneView {
                 cx.notify();
             }
         });
-        Self {
+        let mut pane = Self {
             diff_renderer,
             history_view,
             state,
@@ -102,10 +111,23 @@ impl MainPaneView {
             view_mode,
             active_context_menu_invoker: None,
             interactive_rebase_states: FxHashMap::default(),
+            split: split::HistoryDiffSplit::default(),
+            external: external::ExternalDiff::new(window.window_handle()),
             _subscription: subscription,
+            // The placement, the mode and the target each notify the renderer.
+            _diff_observer: cx.observe(&diff_observed, |this, _, cx| {
+                this.schedule_external_diff_sync(cx)
+            }),
             #[cfg(any(test, feature = "benchmarks"))]
             render_count: 0,
-        }
+        };
+        pane.restore_diff_placement(
+            preferences.window.diff_placement,
+            ui_scale::design_units_from_stored(preferences.window.history_split_height),
+            preferences.window.external_diff_window.clone(),
+            cx,
+        );
+        pane
     }
 
     #[cfg(test)]
@@ -167,8 +189,26 @@ impl MainPaneView {
     pub(in crate::view) fn active_repo(&self) -> Option<&RepoState> {
         self.active_repo_index.get(&self.state)
     }
+    /// The pane's mount in its parent. A cached view that re-renders
+    /// re-renders every cache inside it, so the split, whose halves are
+    /// cached on their own, mounts the pane uncached.
+    pub(in crate::view) fn mount(pane: &Entity<Self>, cx: &App) -> AnyElement {
+        if pane.read(cx).active_content(cx) == MainPaneContent::Split {
+            pane.clone().into_any_element()
+        } else {
+            stable_cached_fill_view(pane.clone())
+        }
+    }
+
     pub(in crate::view) fn active_content(&self, cx: &App) -> MainPaneContent {
-        if self.diff_renderer.read(cx).rendered_diff_target().is_some() {
+        let diff = self.diff_renderer.read(cx);
+        let placement = diff.effective_placement();
+        if matches!(
+            placement,
+            DiffPlacement::SplitAbove | DiffPlacement::SplitBelow
+        ) {
+            MainPaneContent::Split
+        } else if placement == DiffPlacement::FullScreen && diff.rendered_diff_target().is_some() {
             MainPaneContent::Diff
         } else if self.active_repo().is_some_and(|repo| {
             repo.interactive_rebase_setup.is_some() || repo.interactive_cherry_pick_setup.is_some()
@@ -178,15 +218,61 @@ impl MainPaneView {
             MainPaneContent::History
         }
     }
-    pub(in crate::view) fn history_is_active_surface(&self, cx: &App) -> bool {
-        self.active_repo().is_some() && self.active_content(cx) == MainPaneContent::History
+    /// The diff renderer owns the placement, as it does its other view modes.
+    pub(in crate::view) fn diff_placement(&self, cx: &App) -> DiffPlacement {
+        self.diff_renderer.read(cx).placement()
+    }
+
+    /// Design units.
+    pub(in crate::view) fn history_split_height(&self) -> Option<f32> {
+        self.split.history_height()
+    }
+
+    /// Takes a workspace's saved placement and split height.
+    pub(in crate::view) fn restore_diff_placement(
+        &mut self,
+        placement: DiffPlacement,
+        history_height: Option<f32>,
+        external_window: Option<session::PortableWindowPlacement>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.split.set_history_height(history_height);
+        self.external.placement = external_window;
+        self.set_diff_placement(placement, cx);
+    }
+
+    pub(in crate::view) fn set_diff_placement(
+        &mut self,
+        placement: DiffPlacement,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.diff_renderer
+            .update(cx, |pane, cx| pane.set_placement(placement, cx));
+        cx.notify();
+    }
+
+    /// Search and F2/F3 go to History when it fills the pane, or when it
+    /// holds focus in the split.
+    pub(in crate::view) fn history_takes_search(&self, window: &Window, cx: &App) -> bool {
+        self.active_repo().is_some()
+            && match self.active_content(cx) {
+                // History has the main window; a key from the diff's own
+                // window is the diff's.
+                MainPaneContent::History => !self.is_external_diff_window(window),
+                MainPaneContent::Split => self
+                    .history_view
+                    .read(cx)
+                    .history_panel_focus_handle
+                    .contains_focused(window, cx),
+                MainPaneContent::Diff | MainPaneContent::InteractiveRebase => false,
+            }
     }
     pub(in crate::view) fn open_search_for_active_view(
         &mut self,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if self.history_is_active_surface(cx) {
+        if self.history_takes_search(window, cx) {
             self.history_view
                 .update(cx, |history, cx| history.open_history_find(window, cx));
             return true;
@@ -197,9 +283,10 @@ impl MainPaneView {
     pub(in crate::view) fn navigate_search_match(
         &mut self,
         forward: bool,
+        window: &Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if self.history_is_active_surface(cx) {
+        if self.history_takes_search(window, cx) {
             return self.history_view.update(cx, |history, cx| {
                 history.history_find_is_open() && history.history_find_step(forward, cx)
             });
@@ -354,9 +441,32 @@ impl MainPaneView {
             return;
         }
 
-        self.diff_renderer.update(cx, |pane, cx| {
-            pane.clear_diff_selection_or_exit(repo_id, cx)
-        });
+        // History is already beside the diff unless the diff fills the pane.
+        if self.diff_renderer.read(cx).effective_placement() == DiffPlacement::FullScreen {
+            self.diff_renderer.update(cx, |pane, cx| {
+                pane.clear_diff_selection_or_exit(repo_id, cx)
+            });
+        }
+        self.select_and_walk_to_commit(repo_id, commit_id, fallback_scope, tag, cx);
+    }
+
+    pub(in crate::view) fn select_shown_diff_commit(
+        &mut self,
+        repo_id: RepoId,
+        commit_id: CommitId,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.select_and_walk_to_commit(repo_id, commit_id, None, None, cx);
+    }
+
+    fn select_and_walk_to_commit(
+        &mut self,
+        repo_id: RepoId,
+        commit_id: CommitId,
+        fallback_scope: Option<LogScope>,
+        tag: Option<SharedString>,
+        cx: &mut gpui::Context<Self>,
+    ) {
         // Resolve and show the commit immediately; the history walk below only
         // has to find its row. Without this the details pane would sit on the
         // working tree — or flip in and out of it — for the whole walk.
@@ -522,11 +632,12 @@ impl Render for MainPaneView {
         {
             self.render_count += 1;
         }
-        let width = self.diff_renderer.update(cx, |pane, cx| {
-            pane.last_window_size = window.viewport_size();
-            pane.sync_layout_snapshot(cx);
-            pane.main_pane_content_width()
-        });
+        // The renderer measures itself where it draws, which may be another
+        // window; History's width comes from this one.
+        let width = self
+            .diff_renderer
+            .read(cx)
+            .layout_content_width(window.viewport_size().width, cx);
         self.history_view.update(cx, |history, _| {
             history.set_last_window_size(window.viewport_size());
             history.set_history_content_width(width);
@@ -534,6 +645,7 @@ impl Render for MainPaneView {
         match self.active_content(cx) {
             MainPaneContent::History => self.history_view.clone().into_any_element(),
             MainPaneContent::Diff => self.diff_renderer.clone().into_any_element(),
+            MainPaneContent::Split => self.split_view(cx),
             MainPaneContent::InteractiveRebase => {
                 self.interactive_rebase_view(window, cx).into_any_element()
             }

@@ -39,10 +39,11 @@ pub(super) fn display_uuid(display: &dyn gpui::PlatformDisplay) -> Option<String
     display.uuid().ok().map(|uuid| uuid.to_string())
 }
 
-pub(super) fn restored_workspace_window_bounds(
+pub(crate) fn restored_window_bounds(
     placement: &session::PortableWindowPlacement,
     fallback_size: Size<Pixels>,
     min_size: Size<Pixels>,
+    window: crate::workspaces::WorkspaceWindow,
     cx: &mut App,
 ) -> (WindowBounds, Option<DisplayId>) {
     let displays = cx.displays();
@@ -78,23 +79,30 @@ pub(super) fn restored_workspace_window_bounds(
         minimum_width.round().max(1.0) as u32,
         minimum_height.round().max(1.0) as u32,
     );
-    let occupied_frames = cx
-        .windows()
-        .into_iter()
-        .filter_map(|handle| {
-            handle
-                .update(cx, |_root, window, cx| {
-                    let window_display = window.display(cx).map(|display| display.id());
-                    (
-                        window_display,
-                        frame_from_bounds(window.window_bounds().get_bounds()),
-                    )
+    let frame = match window {
+        crate::workspaces::WorkspaceWindow::ExternalDiff => frame,
+        crate::workspaces::WorkspaceWindow::Main => {
+            let occupied_frames = cx
+                .windows()
+                .into_iter()
+                .filter_map(|handle| {
+                    handle
+                        .update(cx, |_root, window, cx| {
+                            let window_display = window.display(cx).map(|display| display.id());
+                            (
+                                window_display,
+                                frame_from_bounds(window.window_bounds().get_bounds()),
+                            )
+                        })
+                        .ok()
                 })
-                .ok()
-        })
-        .filter_map(|(window_display, frame)| (window_display == display_id).then_some(frame))
-        .collect::<Vec<_>>();
-    let frame = cascade_colliding_window_frame(frame, current_visible, &occupied_frames);
+                .filter_map(|(window_display, frame)| {
+                    (window_display == display_id).then_some(frame)
+                })
+                .collect::<Vec<_>>();
+            cascade_colliding_window_frame(frame, current_visible, &occupied_frames)
+        }
+    };
     let bounds = bounds_from_frame(frame);
     let bounds = match placement.state {
         session::SavedWindowState::Windowed => WindowBounds::Windowed(bounds),

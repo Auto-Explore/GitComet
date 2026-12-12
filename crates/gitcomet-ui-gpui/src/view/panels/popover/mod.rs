@@ -183,6 +183,7 @@ impl DialogFocus {
 }
 
 pub(in super::super) struct PopoverHost {
+    window_id: gpui::WindowId,
     store: crate::view::pane_store::PaneStore,
     history_store: crate::view::pane_store::PaneStore,
     primary_diff_renderer: Entity<DiffRenderer>,
@@ -197,11 +198,7 @@ pub(in super::super) struct PopoverHost {
     history_relative_dates: bool,
     git_activity_auto_open: gitcomet_state::model::GitActivityAutoOpen,
     change_tracking_view: ChangeTrackingView,
-    diff_content_mode: DiffContentMode,
-    diff_whitespace_mode: DiffWhitespaceMode,
-    diff_reveal_whitespace_chars: bool,
-    diff_word_wrap: bool,
-    diff_show_line_numbers: bool,
+    diff_settings_subscription: Option<gpui::Subscription>,
     _ui_model_subscription: gpui::Subscription,
     _repo_picker_search_input_subscription: Option<gpui::Subscription>,
     _branch_picker_search_input_subscription: Option<gpui::Subscription>,
@@ -673,12 +670,11 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
             | PopoverKind::WebLinkMenu { .. }
             | PopoverKind::LocalFileLinkMenu { .. }
             | PopoverKind::CommitShaLinkMenu { .. }
-            | PopoverKind::DiffActionMenu
+            | PopoverKind::DiffMenu(_)
             | PopoverKind::InteractiveRebaseActionMenu { .. }
             | PopoverKind::InteractiveRebaseAutosquashMenu
             | PopoverKind::MergetoolSettingsMenu
             | PopoverKind::HistoryBranchFilter { .. }
-            | PopoverKind::DiffContentModeSettings
             | PopoverKind::TextFormatMenu { .. }
             | PopoverKind::CommitFileSortMenu { .. }
             | PopoverKind::FileListLayoutMenu { .. }
@@ -1120,12 +1116,11 @@ fn popover_anchor_corner(kind: &PopoverKind) -> Anchor {
         | PopoverKind::RebaseReword { .. }
         | PopoverKind::PreviousCommitMessagesMenu { .. }
         | PopoverKind::RepoTabMenu { .. }
-        | PopoverKind::DiffActionMenu
+        | PopoverKind::DiffMenu(_)
         | PopoverKind::ExplorerSettingsMenu { .. }
         | PopoverKind::MergetoolSettingsMenu
         | PopoverKind::HistoryBranchFilter { .. }
         | PopoverKind::HistoryAuthorFilter { .. }
-        | PopoverKind::DiffContentModeSettings
         | PopoverKind::CommitFileSortMenu { .. }
         | PopoverKind::FileListLayoutMenu { .. }
         | PopoverKind::ChangeTrackingSettings
@@ -1261,7 +1256,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::TerminalMenu { .. } => Some(DEFAULT_CONTEXT_MENU_WIDTH),
         PopoverKind::WebLinkMenu { .. }
         | PopoverKind::LocalFileLinkMenu { .. }
-        | PopoverKind::DiffActionMenu
+        | PopoverKind::DiffMenu(DiffMenu::Actions)
         | PopoverKind::ExplorerSettingsMenu { .. } => Some(DIFF_ACTION_MENU_WIDTH),
         // Both menus need room for the longer commit actions.
         PopoverKind::CommitShaLinkMenu { .. } | PopoverKind::CommitMenu { .. } => {
@@ -1330,7 +1325,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         PopoverKind::CommitFileSortMenu { .. } => Some(SORT_CONTEXT_MENU_WIDTH),
         PopoverKind::FileListLayoutMenu { .. } => Some(NARROW_CONTEXT_MENU_WIDTH),
         PopoverKind::HistoryBranchFilter { .. }
-        | PopoverKind::DiffContentModeSettings
+        | PopoverKind::DiffMenu(DiffMenu::ContentMode | DiffMenu::Placement)
         | PopoverKind::UiScalePicker
         | PopoverKind::DiffHunkMenu { .. } => Some(NARROW_CONTEXT_MENU_WIDTH),
         PopoverKind::TextFormatMenu { .. } => Some(TEXT_FORMAT_MENU_WIDTH),
