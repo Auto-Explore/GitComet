@@ -50,6 +50,29 @@ pub(crate) enum ToastAction {
     },
 }
 
+impl ToastAction {
+    pub(crate) fn label(&self) -> String {
+        match self {
+            Self::Hosted(action) => action.label().to_string(),
+            Self::OpenUrl { label, .. }
+            | Self::OpenSurvey { label, .. }
+            | Self::PostponeSurvey { label, .. }
+            | Self::OpenHookActivity { label, .. } => label.clone(),
+        }
+    }
+
+    /// Postponing is the quiet choice beside a survey's open button.
+    pub(crate) fn button_style(&self) -> components::ButtonStyle {
+        match self {
+            Self::PostponeSurvey { .. } => components::ButtonStyle::Transparent,
+            Self::Hosted(_)
+            | Self::OpenUrl { .. }
+            | Self::OpenSurvey { .. }
+            | Self::OpenHookActivity { .. } => components::ButtonStyle::Outlined,
+        }
+    }
+}
+
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(crate) enum ToastDismissBehavior {
     #[default]

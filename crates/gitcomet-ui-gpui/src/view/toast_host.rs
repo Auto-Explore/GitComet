@@ -1912,24 +1912,8 @@ impl Render for ToastHost {
                         .items_center()
                         .gap_2()
                         .children(t.actions.iter().enumerate().map(|(ix, action)| {
-                            let label = match action {
-                                ToastAction::Hosted(action) => action.label().to_string(),
-                                ToastAction::OpenUrl { label, .. }
-                                | ToastAction::OpenSurvey { label, .. }
-                                | ToastAction::PostponeSurvey { label, .. }
-                                | ToastAction::OpenHookActivity { label, .. } => label.clone(),
-                            };
-                            let style = match action {
-                                ToastAction::PostponeSurvey { .. } => {
-                                    components::ButtonStyle::Transparent
-                                }
-                                ToastAction::Hosted(_)
-                                | ToastAction::OpenUrl { .. }
-                                | ToastAction::OpenSurvey { .. }
-                                | ToastAction::OpenHookActivity { .. } => {
-                                    components::ButtonStyle::Outlined
-                                }
-                            };
+                            let style = action.button_style();
+                            let label = action.label();
                             let action = action.clone();
                             components::Button::new(
                                 format!("toast_action_{}_{}", toast_id, ix),
