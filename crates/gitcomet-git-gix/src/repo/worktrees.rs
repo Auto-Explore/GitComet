@@ -1,15 +1,18 @@
 use super::GixRepo;
 use crate::util::{
-    path_buf_from_git_bytes, run_git_capture_bytes_cancellable, run_git_with_output,
-    validate_ref_like_arg,
+    git_workdir_cmd_for, path_buf_from_git_bytes, run_git_capture_bytes_cancellable,
+    run_git_with_output, validate_ref_like_arg,
 };
 use gitcomet_core::domain::{CommitId, Worktree};
 use gitcomet_core::error::ErrorKind;
 use gitcomet_core::path_utils::canonicalize_or_original;
-use gitcomet_core::services::{CancellationToken, CommandOutput, Result, WorktreeCheckout};
+use gitcomet_core::services::{
+    CancellationToken, CommandOutput, GitBackend, GitRepository, Result, WorktreeCheckout,
+};
 use gix::bstr::ByteSlice as _;
 use std::path::Path;
 use std::process::Command;
+use std::sync::Arc;
 use std::time::SystemTime;
 
 mod native_config;
@@ -123,6 +126,18 @@ impl GixRepo {
         let mut cmd = self.git_workdir_cmd();
         let label = push_worktree_args(&mut cmd, &["remove", "--force"], path, None)?;
         self.remove_or_unregister_worktree(cmd, &label, path)
+    }
+
+    pub(super) fn detach_worktree_head_impl(&self, path: &Path) -> Result<CommandOutput> {
+        let mut cmd = git_workdir_cmd_for(path);
+        cmd.arg("checkout").arg("--detach");
+        run_git_with_output(cmd, "git checkout --detach")
+    }
+
+    /// Opened through the backend, so a handle already open for the worktree
+    /// is shared.
+    pub(super) fn open_worktree_impl(&self, path: &Path) -> Result<Arc<dyn GitRepository>> {
+        crate::GixBackend.open(path)
     }
 
     fn remove_or_unregister_worktree(

@@ -1,5 +1,6 @@
 //! The raw reads Git Flow settings and state are built from.
 
+use crate::git_flow::config::parse_bool;
 use crate::git_flow::settings::FlowKey;
 
 /// The committed settings file at the repository root.
@@ -45,6 +46,14 @@ impl GitFlowInputs {
         self.value(&FlowKey::branch(branch, BASE))
             .flatten()
             .map(str::to_owned)
+    }
+
+    /// `gitflow.worktree.<branch>.managed` is true: Git Flow made the
+    /// branch's worktree.
+    pub fn worktree_managed(&self, branch: &str) -> bool {
+        self.value(&FlowKey::worktree(branch, MANAGED))
+            .and_then(parse_bool)
+            == Some(true)
     }
 
     /// The key's effective value, the last one written; `Some(None)` for a

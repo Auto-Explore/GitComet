@@ -2,12 +2,13 @@
 //! built from the settings and the facts alone.
 
 use crate::git_flow::admission::{
-    behind_its_copy, checked_out_elsewhere, diverged_from_its_copy, fast_forward_steps,
-    is_strictly_behind, push_branch, tag_exists, topic_branch, worktree_blockers,
+    behind_its_copy, branch_worktree_blockers, checked_out_elsewhere, diverged_from_its_copy,
+    fast_forward_steps, is_strictly_behind, push_branch, tag_exists, topic_branch,
+    worktree_blockers,
 };
 use crate::git_flow::classify::{FlowRole, classify};
 use crate::git_flow::config::{FlowConfig, MergeStrategy, TopicType};
-use crate::git_flow::facts::{FactsRequest, FlowFacts, LocalBranch};
+use crate::git_flow::facts::{BranchWorktree, FactsRequest, FlowFacts, LocalBranch};
 use crate::git_flow::messages::{
     default_merge_message, default_squash_message, default_update_message, expand_template,
 };
@@ -392,16 +393,17 @@ fn plan(
         .filter(|local| options.fast_forward_stale && is_strictly_behind(local))
         .collect();
     let target_moves = stale.iter().any(|local| local.name == target.name);
+    let behind_target = against_target.map(|divergence| divergence.behind);
+    let rebases = options.rebase_first && (target_moves || behind_target != Some(0));
     if admission == Admission::Check {
-        let blockers = admission_blockers(facts, options, &subject, target_moves);
+        let blockers = admission_blockers(facts, options, &subject, target_moves, rebases);
         if !blockers.is_empty() {
             return Err(blockers);
         }
     }
 
     let mut steps = fast_forward_steps(&stale);
-    let behind_target = against_target.map(|divergence| divergence.behind);
-    if options.rebase_first && (target_moves || behind_target != Some(0)) {
+    if rebases {
         steps.push(FlowStep::Rebase {
             branch: branch.name.clone(),
             onto: target.name.clone(),
@@ -438,6 +440,9 @@ fn plan(
             source: source.clone(),
             hooks: options.hooks,
         });
+    }
+    if let Some(worktree) = branch_worktree(facts, &branch.name).filter(|_| options.delete_branch) {
+        steps.push(free_worktree(facts, &branch.name, worktree));
     }
     steps.push(FlowStep::Checkout {
         branch: subject.landing.to_owned(),
@@ -519,6 +524,28 @@ fn merge_step(
     }
 }
 
+/// The worktree other than this one that has `branch` checked out.
+fn branch_worktree<'a>(facts: &'a FlowFacts, branch: &str) -> Option<&'a BranchWorktree> {
+    facts
+        .topic
+        .as_ref()
+        .filter(|topic| topic.branch == branch)?
+        .worktree
+        .as_ref()
+}
+
+/// Step 7: remove the worktree Git Flow made when that loses nothing,
+/// otherwise detach it, so the branch can be deleted. The main worktree is
+/// never removed.
+fn free_worktree(facts: &FlowFacts, branch: &str, worktree: &BranchWorktree) -> FlowStep {
+    let (branch, path) = (branch.to_owned(), worktree.path.clone());
+    if worktree.removable() && path != facts.main_worktree {
+        FlowStep::RemoveWorktree { branch, path }
+    } else {
+        FlowStep::DetachWorktree { branch, path }
+    }
+}
+
 /// Step 10: the target, the step 5–6 branches and the new tag when pushing,
 /// and the remote branch's deletion when chosen; `None` with neither or
 /// without a remote.
@@ -562,13 +589,20 @@ fn admission_blockers(
     options: &FinishOptions,
     subject: &Subject<'_>,
     target_moves: bool,
+    rebases: bool,
 ) -> Vec<FlowBlocker> {
     let merged_into = std::iter::once(subject.target).chain(subject.updates.iter().copied());
     let mut blockers = worktree_blockers(facts);
-    blockers.extend(checked_out_elsewhere(
-        facts,
-        std::iter::once(subject.branch).chain(merged_into.clone()),
-    ));
+    blockers.extend(checked_out_elsewhere(facts, merged_into.clone()));
+    if let Some(worktree) = branch_worktree(facts, &subject.branch.name) {
+        blockers.extend(branch_worktree_blockers(&subject.branch.name, worktree));
+        if rebases {
+            blockers.push(FlowBlocker::RebaseInOtherWorktree {
+                branch: subject.branch.name.clone(),
+                worktree: worktree.path.clone(),
+            });
+        }
+    }
     blockers.extend(behind_its_copy(subject.branch));
     blockers.extend(merged_into.filter_map(diverged_from_its_copy));
     let against_target = facts.topic_divergence(&subject.target.name);

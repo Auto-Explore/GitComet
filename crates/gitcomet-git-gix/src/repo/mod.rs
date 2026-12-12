@@ -2068,6 +2068,16 @@ impl GitRepository for GixRepo {
         self.force_remove_worktree_with_output_impl(path)
     }
 
+    fn detach_worktree_head(&self, path: &Path) -> Result<CommandOutput> {
+        let _operation = self.operation_lease()?;
+        self.detach_worktree_head_impl(path)
+    }
+
+    fn open_worktree(&self, path: &Path) -> Result<Arc<dyn GitRepository>> {
+        let _operation = self.operation_lease()?;
+        self.open_worktree_impl(path)
+    }
+
     fn list_submodules(&self, cancellation: &CancellationToken) -> Result<Vec<Submodule>> {
         let _operation = self.operation_lease()?;
         cancellation.check_cancelled()?;

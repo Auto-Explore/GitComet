@@ -81,6 +81,7 @@ fn facts(ahead: usize) -> FlowFacts {
                 .into_iter()
                 .map(|name| (name.to_owned(), divergence))
                 .collect(),
+            worktree: None,
         }),
         worktree: Some(WorktreeFacts {
             clean: true,
@@ -153,6 +154,7 @@ fn test_integrate_plan_updates_the_integrated_branch_when_it_auto_updates() {
                     behind: 0,
                 },
             )],
+            worktree: None,
         }),
         ..facts(0)
     };

@@ -1,7 +1,8 @@
 use crate::domain::{CommitId, UpstreamDivergence};
 use crate::git_flow::config::{BaseBranch, FlowConfig, MergeStrategy};
 use crate::git_flow::facts::{
-    FlowFacts, GitOperation, LocalBranch, NamedTip, RemoteCopy, TopicFacts, WorktreeFacts,
+    BranchWorktree, FlowFacts, GitOperation, LocalBranch, NamedTip, RemoteCopy, TopicFacts,
+    WorktreeFacts,
 };
 use crate::git_flow::finish::{
     FinishOptions, FinishTag, MergeMethod, default_merge_method, default_rebase_first,
@@ -90,12 +91,37 @@ fn facts(branch: &str, base: &str, ahead: usize, behind: usize) -> FlowFacts {
                 ("main".to_owned(), divergence),
                 ("develop".to_owned(), divergence),
             ],
+            worktree: None,
         }),
         worktree: Some(WorktreeFacts {
             clean: true,
             operation: None,
         }),
     }
+}
+
+/// Moves `feature/x` from this worktree to its own clean one at `/wt/x`,
+/// made by Git Flow when `managed`.
+fn in_its_own_worktree(facts: &mut FlowFacts, managed: bool) -> &mut BranchWorktree {
+    facts.head = Some("develop".to_owned());
+    facts.worktrees = vec![
+        ("develop".to_owned(), PathBuf::from("/repo")),
+        ("feature/x".to_owned(), PathBuf::from("/wt/x")),
+    ];
+    facts
+        .topic
+        .as_mut()
+        .unwrap()
+        .worktree
+        .insert(BranchWorktree {
+            path: PathBuf::from("/wt/x"),
+            managed,
+            state: WorktreeFacts {
+                clean: true,
+                operation: None,
+            },
+            untracked: false,
+        })
 }
 
 fn defaults(config: &FlowConfig, branch: &str, facts: &FlowFacts) -> FinishOptions {
@@ -855,11 +881,34 @@ fn test_finish_plan_blocks_what_admission_refuses() {
             }],
         ),
         (
-            "branch elsewhere",
-            Box::new(|facts, _| facts.head = Some("develop".to_owned())),
-            vec![FlowBlocker::CheckedOutElsewhere {
+            "branch worktree dirty and busy",
+            Box::new(|facts, _| {
+                let worktree = in_its_own_worktree(facts, true);
+                worktree.state.clean = false;
+                worktree.state.operation = Some(GitOperation::Rebase);
+            }),
+            vec![
+                FlowBlocker::BranchWorktreeDirty {
+                    branch: "feature/x".to_owned(),
+                    worktree: PathBuf::from("/wt/x"),
+                },
+                FlowBlocker::BranchWorktreeBusy {
+                    branch: "feature/x".to_owned(),
+                    worktree: PathBuf::from("/wt/x"),
+                    operation: GitOperation::Rebase,
+                },
+            ],
+        ),
+        (
+            "rebase beside the branch worktree",
+            Box::new(|facts, options| {
+                in_its_own_worktree(facts, true);
+                facts.topic.as_mut().unwrap().against[1].1.behind = 1;
+                options.rebase_first = true;
+            }),
+            vec![FlowBlocker::RebaseInOtherWorktree {
                 branch: "feature/x".to_owned(),
-                worktree: PathBuf::from("/repo"),
+                worktree: PathBuf::from("/wt/x"),
             }],
         ),
         (
@@ -912,6 +961,88 @@ fn test_finish_plan_blocks_what_admission_refuses() {
             "{name}"
         );
     }
+}
+
+#[test]
+fn test_finish_plan_frees_the_branch_worktree_before_landing_and_deleting() {
+    let config = config();
+    let base = facts("feature/x", "develop", 2, 0);
+    let remove = FlowStep::RemoveWorktree {
+        branch: "feature/x".to_owned(),
+        path: PathBuf::from("/wt/x"),
+    };
+    let detach = FlowStep::DetachWorktree {
+        branch: "feature/x".to_owned(),
+        path: PathBuf::from("/wt/x"),
+    };
+    type Case = (&'static str, Box<dyn Fn(&mut FlowFacts)>, FlowStep);
+    let cases: Vec<Case> = vec![
+        (
+            "managed and clean",
+            Box::new(|facts| {
+                in_its_own_worktree(facts, true);
+            }),
+            remove.clone(),
+        ),
+        (
+            "not managed",
+            Box::new(|facts| {
+                in_its_own_worktree(facts, false);
+            }),
+            detach.clone(),
+        ),
+        (
+            "untracked files",
+            Box::new(|facts| {
+                in_its_own_worktree(facts, true).untracked = true;
+            }),
+            detach.clone(),
+        ),
+        (
+            "the main worktree",
+            Box::new(|facts| {
+                in_its_own_worktree(facts, true);
+                facts.main_worktree = PathBuf::from("/wt/x");
+            }),
+            detach.clone(),
+        ),
+    ];
+    for (name, change, freed) in cases {
+        let mut facts = base.clone();
+        change(&mut facts);
+        let options = defaults(&config, "feature/x", &facts);
+        let steps = finish_plan(&config, &facts, &options).unwrap().steps;
+        assert_eq!(
+            steps[1..],
+            [
+                freed,
+                checkout("develop"),
+                FlowStep::DeleteBranch {
+                    branch: "feature/x".to_owned(),
+                }
+            ],
+            "{name}"
+        );
+    }
+
+    let mut kept = base.clone();
+    in_its_own_worktree(&mut kept, true);
+    let options = FinishOptions {
+        delete_branch: false,
+        ..defaults(&config, "feature/x", &kept)
+    };
+    assert_eq!(
+        finish_plan(&config, &kept, &options).unwrap().steps[1..],
+        [checkout("develop")]
+    );
+    assert_eq!(
+        remove.describe(),
+        "Remove the worktree of feature/x at /wt/x"
+    );
+    assert_eq!(
+        detach.describe(),
+        "Detach the worktree at /wt/x from feature/x"
+    );
 }
 
 #[test]

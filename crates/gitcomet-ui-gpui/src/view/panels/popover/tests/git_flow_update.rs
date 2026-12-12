@@ -173,6 +173,7 @@ fn develop_facts() -> FlowFacts {
                     behind: 0,
                 },
             )],
+            worktree: None,
         }),
         worktree: Some(WorktreeFacts {
             clean: true,

@@ -7,6 +7,7 @@ use crate::error::{Error, ErrorKind};
 use crate::git_flow::inputs::FlowStateFiles;
 use crate::git_flow::plan::{FlowCommand, FlowPlan};
 use serde::{Deserialize, Serialize};
+use std::path::PathBuf;
 
 /// The record format this build writes and reads.
 const RECORD_VERSION: u32 = 1;
@@ -34,6 +35,8 @@ pub struct FlowOperationRecord {
     pub deleted_base: Option<String>,
     /// The push reached the remote.
     pub pushed: bool,
+    /// The branch's worktree the run removed, which Undo can't bring back.
+    pub removed_worktree: Option<PathBuf>,
     /// The branch restore Abort journalled before applying it.
     pub restoring: Option<Vec<BranchPosition>>,
 }
@@ -90,6 +93,7 @@ impl FlowOperationRecord {
             created_tag: None,
             deleted_base: None,
             pushed: false,
+            removed_worktree: None,
             restoring: None,
         }
     }

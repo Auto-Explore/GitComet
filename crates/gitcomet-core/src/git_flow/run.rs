@@ -416,8 +416,10 @@ impl<'a> Run<'a> {
             let output = self.repo.delete_tag_with_output(&created.name)?;
             self.outputs.push(output);
         }
+        // A branch still checked out in its own worktree stays there.
         if let Some(branch) = self.record.plan.command.abort_checkout().map(str::to_owned)
             && self.tip(&branch)?.is_some()
+            && self.worktrees_of(&branch)?.is_empty()
         {
             let recreated = restoring
                 .iter()

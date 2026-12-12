@@ -1,7 +1,9 @@
 //! What a Git Flow command reads from the repository before it plans. Only
 //! local reads: the dialog's fetch runs before, as a fetch command.
 
-use crate::domain::{Branch, CommitId, FileStatusKind, HeadTracking, Upstream, UpstreamDivergence};
+use crate::domain::{
+    Branch, CommitId, FileStatusKind, HeadTracking, RepoStatus, Upstream, UpstreamDivergence,
+};
 use crate::error::ErrorKind;
 use crate::git_flow::config::FlowConfig;
 use crate::services::{CancellationToken, GitRepository, Result, SequencerState};
@@ -40,6 +42,26 @@ pub struct TopicFacts {
     /// The branch against each local base branch and its recorded base:
     /// `ahead` counts the commits that branch lacks.
     pub against: Vec<(String, UpstreamDivergence)>,
+    /// The worktree other than this one that has the branch checked out.
+    pub worktree: Option<BranchWorktree>,
+}
+
+/// A branch's own worktree, which a finish frees before deleting it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct BranchWorktree {
+    pub path: PathBuf,
+    /// `gitflow.worktree.<branch>.managed`: Git Flow made it.
+    pub managed: bool,
+    pub state: WorktreeFacts,
+    /// It holds untracked files, which `git worktree remove` keeps it for.
+    pub untracked: bool,
+}
+
+impl BranchWorktree {
+    /// Git Flow made it and removing it loses nothing.
+    pub fn removable(&self) -> bool {
+        self.managed && self.state.clean && !self.untracked
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -229,7 +251,7 @@ pub fn gather(
     let main_worktree = listed
         .first()
         .map_or_else(|| repo.spec().workdir.clone(), |main| main.path.clone());
-    let worktrees = listed
+    let worktrees: Vec<(String, PathBuf)> = listed
         .into_iter()
         .filter_map(|worktree| Some((worktree.branch?, worktree.path)))
         .collect();
@@ -246,7 +268,13 @@ pub fn gather(
         })
         .collect::<Result<_>>()?;
     let topic = match &request.topic {
-        Some(topic) => topic_facts(repo, config, &branches, topic, cancellation)?,
+        Some(topic) => {
+            let own_worktree = (head.as_deref() != Some(topic.as_str()))
+                .then(|| worktrees.iter().find(|(branch, _)| branch == topic))
+                .flatten()
+                .map(|(_, path)| path);
+            topic_facts(repo, config, &branches, topic, own_worktree, cancellation)?
+        }
         None => None,
     };
     let worktree = match request.working_tree {
@@ -298,12 +326,14 @@ fn topic_facts(
     config: &FlowConfig,
     branches: &[LocalBranch],
     topic: &str,
+    own_worktree: Option<&PathBuf>,
     cancellation: &CancellationToken,
 ) -> Result<Option<TopicFacts>> {
     let Some(tip) = branches.iter().find(|branch| branch.name == topic) else {
         return Ok(None);
     };
-    let base = repo.git_flow_inputs(cancellation)?.branch_base(topic);
+    let inputs = repo.git_flow_inputs(cancellation)?;
+    let base = inputs.branch_base(topic);
     let mut against = Vec::new();
     let candidates = config
         .bases
@@ -320,10 +350,27 @@ fn topic_facts(
         let divergence = repo.ref_divergence(&tip.tip, &other.tip, cancellation)?;
         against.push((name.to_owned(), divergence));
     }
+    let worktree = match own_worktree {
+        Some(path) => {
+            let other = repo.open_worktree(path)?;
+            let status = other.status(cancellation)?;
+            Some(BranchWorktree {
+                path: path.clone(),
+                managed: inputs.worktree_managed(topic),
+                untracked: status
+                    .unstaged
+                    .iter()
+                    .any(|file| file.kind == FileStatusKind::Untracked),
+                state: worktree_state(other.as_ref(), &status, cancellation)?,
+            })
+        }
+        None => None,
+    };
     Ok(Some(TopicFacts {
         branch: topic.to_owned(),
         base,
         against,
+        worktree,
     }))
 }
 
@@ -331,7 +378,15 @@ fn worktree_facts(
     repo: &dyn GitRepository,
     cancellation: &CancellationToken,
 ) -> Result<WorktreeFacts> {
-    let status = repo.status(cancellation)?;
+    worktree_state(repo, &repo.status(cancellation)?, cancellation)
+}
+
+/// Clean ignores untracked files, which no checkout or merge touches.
+fn worktree_state(
+    repo: &dyn GitRepository,
+    status: &RepoStatus,
+    cancellation: &CancellationToken,
+) -> Result<WorktreeFacts> {
     let clean = status.staged.is_empty()
         && status
             .unstaged

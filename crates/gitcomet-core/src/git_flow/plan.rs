@@ -87,6 +87,17 @@ pub enum FlowStep {
         message: String,
         hooks: GitHooks,
     },
+    /// Removes the branch's own worktree, which Git Flow made and which
+    /// holds nothing to lose.
+    RemoveWorktree {
+        branch: String,
+        path: PathBuf,
+    },
+    /// Detaches HEAD in the branch's own worktree, keeping its files.
+    DetachWorktree {
+        branch: String,
+        path: PathBuf,
+    },
     /// Deletes the local branch and its `base` and `managed` keys.
     DeleteBranch {
         branch: String,
@@ -164,6 +175,8 @@ impl FlowStep {
             | Self::RecordBase { .. }
             | Self::Checkout { .. }
             | Self::Tag { .. }
+            | Self::RemoveWorktree { .. }
+            | Self::DetachWorktree { .. }
             | Self::Push { .. } => None,
         }
     }
@@ -198,6 +211,12 @@ impl FlowStep {
             Self::Squash { branch, into, .. } => format!("Squash {branch} into {into}"),
             Self::Tag { tag, .. } => format!("Tag {tag}"),
             Self::Update { branch, source, .. } => format!("Merge {source} into {branch}"),
+            Self::RemoveWorktree { branch, path } => {
+                format!("Remove the worktree of {branch} at {}", path.display())
+            }
+            Self::DetachWorktree { branch, path } => {
+                format!("Detach the worktree at {} from {branch}", path.display())
+            }
             Self::DeleteBranch { branch } => format!("Delete {branch}"),
             Self::Push {
                 remote,
@@ -482,6 +501,22 @@ pub enum FlowBlocker {
         branch: String,
         worktree: PathBuf,
     },
+    /// The branch's own worktree has uncommitted changes.
+    BranchWorktreeDirty {
+        branch: String,
+        worktree: PathBuf,
+    },
+    BranchWorktreeBusy {
+        branch: String,
+        worktree: PathBuf,
+        operation: GitOperation,
+    },
+    /// A rebase runs where the branch is checked out, and it is checked out
+    /// in its own worktree.
+    RebaseInOtherWorktree {
+        branch: String,
+        worktree: PathBuf,
+    },
     /// Behind its remote copy, or diverged from it when `diverged`.
     BehindRemote {
         branch: String,
@@ -534,6 +569,25 @@ impl fmt::Display for FlowBlocker {
             Self::CheckedOutElsewhere { branch, worktree } => write!(
                 f,
                 "{branch} is checked out in {}. Finish from there.",
+                worktree.display()
+            ),
+            Self::BranchWorktreeDirty { branch, worktree } => write!(
+                f,
+                "The worktree of {branch} at {} has uncommitted changes. Commit or stash them there first.",
+                worktree.display()
+            ),
+            Self::BranchWorktreeBusy {
+                branch,
+                worktree,
+                operation,
+            } => write!(
+                f,
+                "A {operation} is in progress in the worktree of {branch} at {}. Finish or abort it there first.",
+                worktree.display()
+            ),
+            Self::RebaseInOtherWorktree { branch, worktree } => write!(
+                f,
+                "{branch} is checked out in {}, so it can't be rebased first. Untick Rebase first.",
                 worktree.display()
             ),
             Self::BehindRemote {

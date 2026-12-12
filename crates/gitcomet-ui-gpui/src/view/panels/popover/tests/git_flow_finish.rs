@@ -70,6 +70,7 @@ pub(super) fn facts(published: bool, clean: bool) -> FlowFacts {
                     behind: 0,
                 },
             )],
+            worktree: None,
         }),
         worktree: Some(WorktreeFacts {
             clean,

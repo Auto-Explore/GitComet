@@ -67,6 +67,7 @@ fn facts(branch: &str, base: &str, behind: usize) -> FlowFacts {
                 ("main".to_owned(), divergence),
                 ("develop".to_owned(), divergence),
             ],
+            worktree: None,
         }),
         worktree: Some(WorktreeFacts {
             clean: true,

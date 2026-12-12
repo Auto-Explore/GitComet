@@ -2,7 +2,7 @@
 
 use crate::domain::CommitId;
 use crate::git_flow::inputs::{BASE, GIT_TRUE, MANAGED};
-use crate::git_flow::plan::{FlowBlocker, FlowStep, UpdateSource};
+use crate::git_flow::plan::{FlowBlocker, FlowStep, PushBranch, RemoteDelete, UpdateSource};
 use crate::git_flow::record::CreatedTag;
 use crate::git_flow::run::{Run, blocked};
 use crate::git_flow::settings::{ConfigEdit, FlowKey};
@@ -10,7 +10,7 @@ use crate::services::{
     BranchUpdate, CommandOutput, MergeFastForward, MergeOptions, RefUpdate, RemoteRefUpdate,
     Result, TagKind, WorktreeCheckout,
 };
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 impl Run<'_> {
     /// The local branch's tip; `None` when it does not exist.
@@ -49,6 +49,14 @@ impl Run<'_> {
             .filter(|worktree| worktree.branch.as_deref() == Some(branch))
             .map(|worktree| worktree.path)
             .collect())
+    }
+
+    fn is_worktree(&self, path: &Path) -> Result<bool> {
+        Ok(self
+            .repo
+            .list_worktrees(self.cancellation)?
+            .iter()
+            .any(|worktree| worktree.path == path))
     }
 
     fn contains(&self, branch_tip: &CommitId, commit: &CommitId) -> Result<bool> {
@@ -102,6 +110,10 @@ impl Run<'_> {
                 Some(commit) if commit == self.required_tip(on)? => Ok(true),
                 Some(_) => Err(blocked(FlowBlocker::TagExists { tag: tag.clone() })),
             },
+            FlowStep::RemoveWorktree { path, .. } => Ok(!self.is_worktree(path)?),
+            FlowStep::DetachWorktree { branch, path } => {
+                Ok(!self.worktrees_of(branch)?.contains(path))
+            }
             FlowStep::DeleteBranch { branch } => Ok(self.tip(branch)?.is_none()),
         }
     }
@@ -219,6 +231,12 @@ impl Run<'_> {
                 };
                 self.repo.merge_ref_with_output(&reference, &options)?
             }
+            FlowStep::RemoveWorktree { path, .. } => {
+                self.record.removed_worktree = Some(path.clone());
+                self.save()?;
+                self.repo.remove_worktree_with_output(path)?
+            }
+            FlowStep::DetachWorktree { path, .. } => self.repo.detach_worktree_head(path)?,
             FlowStep::DeleteBranch { branch } => {
                 self.delete_branch(branch)?;
                 return Ok(());
@@ -228,32 +246,40 @@ impl Run<'_> {
                 branches,
                 tag,
                 delete,
-            } => {
-                let mut updates = Vec::with_capacity(branches.len() + 2);
-                for pushed in branches {
-                    updates.push(RemoteRefUpdate::Branch {
-                        branch: pushed.branch.clone(),
-                        expected: pushed.expected.clone(),
-                        new: self.required_tip(&pushed.branch)?,
-                    });
-                }
-                updates.extend(
-                    tag.iter()
-                        .map(|tag| RemoteRefUpdate::Tag { tag: tag.clone() }),
-                );
-                updates.extend(delete.iter().map(|delete| RemoteRefUpdate::DeleteBranch {
-                    branch: delete.branch.clone(),
-                    expected: delete.expected.clone(),
-                }));
-                let output = self
-                    .repo
-                    .push_refs_with_lease_with_output(remote, &updates, true)?;
-                self.record.pushed = true;
-                output
-            }
+            } => self.push(remote, branches, tag.as_deref(), delete.as_ref())?,
         };
         self.outputs.push(output);
         Ok(())
+    }
+
+    /// Step 10's one atomic push, each ref under the lease the plan read.
+    fn push(
+        &mut self,
+        remote: &str,
+        branches: &[PushBranch],
+        tag: Option<&str>,
+        delete: Option<&RemoteDelete>,
+    ) -> Result<CommandOutput> {
+        let mut updates = Vec::with_capacity(branches.len() + 2);
+        for pushed in branches {
+            updates.push(RemoteRefUpdate::Branch {
+                branch: pushed.branch.clone(),
+                expected: pushed.expected.clone(),
+                new: self.required_tip(&pushed.branch)?,
+            });
+        }
+        updates.extend(tag.map(|tag| RemoteRefUpdate::Tag {
+            tag: tag.to_owned(),
+        }));
+        updates.extend(delete.map(|delete| RemoteRefUpdate::DeleteBranch {
+            branch: delete.branch.clone(),
+            expected: delete.expected.clone(),
+        }));
+        let output = self
+            .repo
+            .push_refs_with_lease_with_output(remote, &updates, true)?;
+        self.record.pushed = true;
+        Ok(output)
     }
 
     /// Clears the branch's `base` and `managed` keys, keeping the base in the

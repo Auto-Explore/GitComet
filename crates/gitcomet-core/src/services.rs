@@ -2211,6 +2211,21 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// Detaches HEAD in this repository's worktree at `path`, keeping its
+    /// files and changes: `git -C <path> checkout --detach`.
+    fn detach_worktree_head(&self, _path: &Path) -> Result<CommandOutput> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "worktree detach is not implemented for this backend",
+        )))
+    }
+
+    /// A handle on this repository's worktree at `path`, to read its state.
+    fn open_worktree(&self, _path: &Path) -> Result<Arc<dyn GitRepository>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "opening another worktree is not implemented for this backend",
+        )))
+    }
+
     fn list_submodules(&self, cancellation: &CancellationToken) -> Result<Vec<Submodule>> {
         cancellation.check_cancelled()?;
 
