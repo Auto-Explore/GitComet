@@ -2,6 +2,7 @@
 //! remote check and the steps a plan will run.
 
 use super::super::input_label;
+use super::availability::branch_names;
 use crate::theme::AppTheme;
 use crate::view::components::TextInput;
 use gitcomet_core::git_flow::config::FlowConfig;
@@ -56,6 +57,15 @@ pub(super) fn has_remote(repo: &RepoState, config: &FlowConfig) -> bool {
     repo.remotes
         .ready()
         .is_some_and(|remotes| remotes.iter().any(|remote| remote.name == config.remote))
+}
+
+/// The Git Flow remote's branch names, which a dialog's fetch may ask for;
+/// `None` without that remote.
+pub(super) fn published_branches<'a>(
+    repo: &'a RepoState,
+    config: &'a FlowConfig,
+) -> Option<Vec<&'a str>> {
+    has_remote(repo, config).then(|| branch_names(repo, &config.remote).1.collect())
 }
 
 /// "Steps" and one line per step the plan runs, described as it runs them.

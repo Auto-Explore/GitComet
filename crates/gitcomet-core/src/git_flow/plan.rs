@@ -292,14 +292,13 @@ pub struct FlowFetch {
     pub refspecs: Vec<String>,
 }
 
-/// Start's one fetch brings every type's start branch from the Git Flow
-/// remote, so switching type in the dialog needs no second fetch. A type with
-/// `gitflow.<type>.start.fetch` false is left out; `None` when none is left or
-/// there is no such remote.
-pub fn start_fetch(config: &FlowConfig, has_remote: bool) -> Option<FlowFetch> {
-    if !has_remote {
-        return None;
-    }
+/// Start's one fetch brings every type's start branch the Git Flow remote
+/// has, so switching type in the dialog needs no second fetch. A type with
+/// `gitflow.<type>.start.fetch` false is left out. `remote_branches` lists the
+/// remote's branches, `None` when there is no such remote; a branch the remote
+/// lacks would fail the whole fetch. `None` when nothing is left to fetch.
+pub fn start_fetch(config: &FlowConfig, remote_branches: Option<&[&str]>) -> Option<FlowFetch> {
+    let published = remote_branches?;
     let mut refspecs: Vec<String> = Vec::new();
     for topic in &config.topics {
         let refspec = format!(
@@ -307,6 +306,7 @@ pub fn start_fetch(config: &FlowConfig, has_remote: bool) -> Option<FlowFetch> {
             topic.start_point, config.remote
         );
         if config.bool_option(&topic.id, "start", "fetch") != Some(false)
+            && published.contains(&topic.start_point.as_str())
             && !refspecs.contains(&refspec)
         {
             refspecs.push(refspec);

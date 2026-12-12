@@ -276,7 +276,7 @@ fn test_normalize_name_turns_spaces_into_hyphens() {
 }
 
 #[test]
-fn test_start_fetch_fetches_each_start_branch_once_unless_turned_off_or_remote_less() {
+fn test_start_fetch_fetches_each_published_start_branch_once_unless_turned_off() {
     let mut config = config();
     let fetch = |refspecs: &[&str]| {
         Some(FlowFetch {
@@ -289,20 +289,23 @@ fn test_start_fetch_fetches_each_start_branch_once_unless_turned_off_or_remote_l
     };
     let develop = "+refs/heads/develop:refs/remotes/origin/develop";
     let main = "+refs/heads/main:refs/remotes/origin/main";
-    assert_eq!(start_fetch(&config, true), fetch(&[develop, main]));
-    assert_eq!(start_fetch(&config, false), None);
+    let both: &[&str] = &["main", "develop", "feature/x"];
+    assert_eq!(start_fetch(&config, Some(both)), fetch(&[develop, main]));
+    assert_eq!(start_fetch(&config, Some(&["main"])), fetch(&[main]));
+    assert_eq!(start_fetch(&config, Some(&[])), None);
+    assert_eq!(start_fetch(&config, None), None);
     for type_id in ["hotfix", "support"] {
         config
             .options
             .insert(format!("{type_id}.start.fetch"), Some("false".to_owned()));
     }
-    assert_eq!(start_fetch(&config, true), fetch(&[develop]));
+    assert_eq!(start_fetch(&config, Some(both)), fetch(&[develop]));
     for type_id in ["feature", "bugfix", "release"] {
         config
             .options
             .insert(format!("{type_id}.start.fetch"), Some("no".to_owned()));
     }
-    assert_eq!(start_fetch(&config, true), None);
+    assert_eq!(start_fetch(&config, Some(both)), None);
 }
 
 #[test]

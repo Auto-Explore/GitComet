@@ -7,7 +7,7 @@ use super::super::{
     input_label, popover_scaled_px_fn,
 };
 use super::availability::flow_config;
-use super::dialog_parts::{fetch_note, field, has_remote, note, steps_section};
+use super::dialog_parts::{fetch_note, field, note, published_branches, steps_section};
 use super::type_pills::type_pills;
 use crate::kit::interaction::ControlActivation;
 use crate::theme::AppTheme;
@@ -176,7 +176,7 @@ impl PopoverHost {
             return;
         };
         let fetch = with_fetch
-            .then(|| start_fetch(config, has_remote(repo, config)))
+            .then(|| start_fetch(config, published_branches(repo, config).as_deref()))
             .flatten();
         self.store.dispatch(Msg::GitFlow(GitFlowMsg::LoadFacts {
             repo_id: form.repo_id,

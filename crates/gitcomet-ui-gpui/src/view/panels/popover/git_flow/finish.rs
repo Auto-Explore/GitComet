@@ -8,9 +8,9 @@ use super::super::{
     input_label, popover_detail, popover_scaled_px_fn, segment_button, segmented_row,
 };
 use super::availability::{
-    FINISH_PAUSED, branch_names, checked_out_branch, finish_paused, finishable_topic, flow_config,
+    FINISH_PAUSED, checked_out_branch, finish_paused, finishable_topic, flow_config,
 };
-use super::dialog_parts::{fetch_note, field, has_remote, note, steps_section};
+use super::dialog_parts::{fetch_note, field, has_remote, note, published_branches, steps_section};
 use crate::kit::interaction::ControlActivation;
 use crate::theme::AppTheme;
 use crate::view::components::{self, ControlInteractionExt as _, TextInput};
@@ -270,8 +270,7 @@ impl PopoverHost {
         let Some((form, repo, config)) = self.git_flow_finish_repo() else {
             return;
         };
-        let published: Option<Vec<&str>> =
-            has_remote(repo, config).then(|| branch_names(repo, &config.remote).1.collect());
+        let published = published_branches(repo, config);
         let fetch = finish_topic(config, &form.branch)
             .and_then(|topic| finish_fetch(config, topic, &form.branch, published.as_deref()));
         self.store.dispatch(Msg::GitFlow(GitFlowMsg::LoadFacts {
