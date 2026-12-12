@@ -7,6 +7,7 @@ use crate::view::panels::popover::git_flow::form::FormMode;
 use crate::view::panels::popover::git_flow::setup::SetupPreset;
 use gitcomet_core::domain::{Branch, CommitId, RepoSpec, RepositoryMode};
 use gitcomet_core::git_flow::config::FlowConfig;
+use gitcomet_core::git_flow::defaults::FlowDefaults;
 use gitcomet_core::git_flow::inputs::{ConfigEntry, GitFlowInputs};
 use gitcomet_core::git_flow::settings::FlowPreset;
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
@@ -51,24 +52,37 @@ pub(super) fn window_with(
     repo: RepoState,
     tracking: Arc<super::branch::TrackingRepo>,
 ) -> (gpui::Entity<GitCometView>, &mut gpui::VisualTestContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|_window, app| crate::app::bind_text_input_keys_for_test(app));
+    apply_repo(&view, repo, cx);
+    cx.update(|window, app| {
+        view.read(app).store.insert_repo_for_test(REPO, tracking);
+        let _ = window.draw(app);
+    });
+    (view, cx)
+}
+
+/// Makes `repo` the window's only, active repository, in the store and the
+/// view, and draws.
+pub(super) fn apply_repo(
+    view: &gpui::Entity<GitCometView>,
+    repo: RepoState,
+    cx: &mut gpui::VisualTestContext,
+) {
     let state = Arc::new(AppState {
         repos: vec![repo],
         active_repo: Some(REPO),
         ..AppState::test_default()
     });
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     cx.update(|window, app| {
-        crate::app::bind_text_input_keys_for_test(app);
         view.update(app, |this, cx| {
             this.store.replace_snapshot_for_test(Arc::clone(&state));
             crate::view::test_support::push_test_state(this, state, cx);
         });
-        view.read(app).store.insert_repo_for_test(REPO, tracking);
         let _ = window.draw(app);
     });
-    (view, cx)
 }
 
 pub(super) fn open(
@@ -516,18 +530,7 @@ fn the_badge_shows_only_once_git_flow_is_set_up(cx: &mut gpui::TestAppContext) {
     let mut configured = repo;
     configured.git_flow = classic_snapshot();
     configured.git_flow_rev += 1;
-    let state = Arc::new(AppState {
-        repos: vec![configured],
-        active_repo: Some(REPO),
-        ..AppState::test_default()
-    });
-    cx.update(|window, app| {
-        view.update(app, |this, cx| {
-            this.store.replace_snapshot_for_test(Arc::clone(&state));
-            crate::view::test_support::push_test_state(this, state, cx);
-        });
-        let _ = window.draw(app);
-    });
+    apply_repo(&view, configured, cx);
 
     cx.debug_bounds("git_flow_badge")
         .expect("the badge shows once Git Flow is set up");
@@ -809,4 +812,74 @@ fn a_bare_repository_badge_menu_says_why_start_is_off(cx: &mut gpui::TestAppCont
             Some("Requires a working tree; this repository is bare.")
         );
     }
+}
+
+/// Opens Start for `type_id` with nothing typed, then hands it facts whose
+/// defaults offer `version`, as the store does once the dialog's filter ran.
+fn start_offered(
+    type_id: &str,
+    start_point: &str,
+    typed: &str,
+    version: Option<&str>,
+    cx: &mut gpui::TestAppContext,
+) -> String {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let mut repo = repo_with(temp.path().into(), &["main", "develop"]);
+    repo.git_flow = classic_snapshot();
+    let (view, cx) = window_with(cx, repo.clone(), tracking);
+    open(
+        &view,
+        GitFlowPopoverKind::Start {
+            type_id: type_id.to_owned(),
+            start_point: start_point.to_owned(),
+            name: typed.to_owned(),
+        },
+        cx,
+    );
+    let request = cx.update(|_window, app| {
+        let host = view.read(app).popover_host.read(app);
+        host.git_flow
+            .start
+            .as_ref()
+            .expect("a Start form")
+            .options(app)
+            .dialog_facts_request()
+    });
+    let mut facts = super::git_flow_finish::facts(false, true);
+    facts.topic = None;
+    facts.defaults = Some(FlowDefaults::StartVersion(version.map(str::to_owned)));
+    repo.git_flow_facts = Some(gitcomet_state::model::GitFlowFacts {
+        request,
+        fetch: gitcomet_state::model::FlowFetchState::Skipped,
+        facts: Loadable::Ready(Arc::new(facts)),
+    });
+    apply_repo(&view, repo, cx);
+    cx.run_until_parked();
+    cx.update(|_window, app| {
+        let host = view.read(app).popover_host.read(app);
+        let form = host.git_flow.start.as_ref().expect("a Start form");
+        form.name.read(app).text().to_owned()
+    })
+}
+
+#[gpui::test]
+fn the_start_dialog_fills_the_name_with_the_offered_version(cx: &mut gpui::TestAppContext) {
+    assert_eq!(
+        start_offered("release", "develop", "", Some("1.5.0"), cx),
+        "1.5.0"
+    );
+}
+
+#[gpui::test]
+fn the_start_dialog_keeps_a_typed_name_over_the_offered_version(cx: &mut gpui::TestAppContext) {
+    assert_eq!(
+        start_offered("release", "develop", "2.0", Some("1.5.0"), cx),
+        "2.0"
+    );
+}
+
+#[gpui::test]
+fn the_start_dialog_stays_empty_when_no_version_is_offered(cx: &mut gpui::TestAppContext) {
+    assert_eq!(start_offered("hotfix", "main", "", None, cx), "");
 }

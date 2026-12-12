@@ -1,7 +1,9 @@
 //! Undo of a Git Flow finish: the success toast's button, its confirmation
 //! and its palette row.
 
-use super::git_flow::{REPO, classic_snapshot, click, is_open, open, open_kind, window_with};
+use super::git_flow::{
+    REPO, apply_repo, classic_snapshot, click, is_open, open, open_kind, window_with,
+};
 use super::git_flow_finish::{FEATURE, facts, feature_repo, tip};
 use super::*;
 use crate::view::command_palette::{COMMANDS, Needs, PaletteContext, unavailable_reason};
@@ -88,18 +90,7 @@ fn the_finish_toast_undo_button_opens_the_confirmation(cx: &mut gpui::TestAppCon
     logged
         .feedback_mut()
         .push_command_result(entry(CommandLogKind::GitFlowUndoableFinish));
-    let state = Arc::new(AppState {
-        repos: vec![logged],
-        active_repo: Some(REPO),
-        ..AppState::test_default()
-    });
-    cx.update(|window, app| {
-        view.update(app, |this, cx| {
-            this.store.replace_snapshot_for_test(Arc::clone(&state));
-            crate::view::test_support::push_test_state(this, state, cx);
-        });
-        let _ = window.draw(app);
-    });
+    apply_repo(&view, logged, cx);
     cx.run_until_parked();
 
     let buttons =
