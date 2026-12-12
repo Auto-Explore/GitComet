@@ -126,11 +126,16 @@ impl FinishOptions {
     }
 
     pub fn facts_request(&self) -> FactsRequest {
-        FactsRequest {
-            revisions: Vec::new(),
-            topic: Some(self.branch.clone()),
-            working_tree: true,
-        }
+        finish_facts_request(&self.branch)
+    }
+}
+
+/// What finishing `branch` plans from, asked before its options exist.
+pub fn finish_facts_request(branch: &str) -> FactsRequest {
+    FactsRequest {
+        revisions: Vec::new(),
+        topic: Some(branch.to_owned()),
+        working_tree: true,
     }
 }
 

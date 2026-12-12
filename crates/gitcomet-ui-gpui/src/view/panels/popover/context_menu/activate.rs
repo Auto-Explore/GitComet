@@ -1031,6 +1031,9 @@ impl PopoverHost {
                     refspecs: vec![TAGS_REFSPEC.to_owned()],
                 }));
             }
+            ContextMenuAction::GitFlow { repo_id, resume } => {
+                self.store.dispatch(Msg::GitFlow(resume.message(repo_id)))
+            }
             ContextMenuAction::Pull { repo_id, mode } => {
                 self.store.dispatch(Msg::Pull { repo_id, mode });
             }

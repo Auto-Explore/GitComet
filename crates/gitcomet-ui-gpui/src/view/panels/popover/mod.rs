@@ -788,6 +788,8 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
                     GitFlowPopoverKind::Setup
                         | GitFlowPopoverKind::Settings
                         | GitFlowPopoverKind::Start { .. }
+                        | GitFlowPopoverKind::Finish { .. }
+                        | GitFlowPopoverKind::AbortConfirm
                 ),
                 ..
             }
@@ -1325,6 +1327,8 @@ fn repo_popover_width_spec(kind: &RepoPopoverKind) -> Option<PopoverWidthSpec> {
         }
         RepoPopoverKind::DisableBareModeConfirm
         | RepoPopoverKind::GitFlow(GitFlowPopoverKind::Start { .. }) => Some(DIALOG_540_WIDTH),
+        RepoPopoverKind::GitFlow(GitFlowPopoverKind::Finish { .. }) => Some(DIALOG_640_WIDTH),
+        RepoPopoverKind::GitFlow(GitFlowPopoverKind::AbortConfirm) => Some(DIALOG_420_WIDTH),
         RepoPopoverKind::GitFlow(GitFlowPopoverKind::Setup | GitFlowPopoverKind::Settings) => {
             Some(DIALOG_900_WIDTH)
         }

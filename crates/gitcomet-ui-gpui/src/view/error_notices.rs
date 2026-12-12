@@ -32,6 +32,11 @@ impl ErrorReport {
         repo_id: RepoId,
         entry: &gitcomet_state::model::CommandLogEntry,
     ) -> Self {
+        // The finish is complete locally; only its push failed.
+        if entry.kind == gitcomet_state::model::CommandLogKind::GitFlowPushFailed {
+            return Self::message(Some(repo_id), entry.summary.clone())
+                .with_action(ErrorAction::RetryGitFlowPush { repo_id });
+        }
         if entry.failure_id != Some(gitcomet_core::error::GitFailureId::WorktreeWouldBeOverwritten)
             || entry.kind != gitcomet_state::model::CommandLogKind::Pull
         {
@@ -67,6 +72,10 @@ pub(crate) enum ErrorAction {
     ReviewLocalChanges {
         repo_id: RepoId,
     },
+    /// Push a Git Flow finish whose local steps are done again.
+    RetryGitFlowPush {
+        repo_id: RepoId,
+    },
     /// Write the editor's buffer of `path` in `format`.
     SaveEditorAs {
         repo_id: RepoId,
@@ -92,6 +101,7 @@ impl ErrorAction {
         match self {
             Self::Hosted(action) => action.label().to_string(),
             Self::ReviewLocalChanges { .. } => "Review local changes".to_string(),
+            Self::RetryGitFlowPush { .. } => "Retry push".to_string(),
             Self::SaveEditorAs { format, .. } => {
                 let bom = if format.bom && !format.encoding.is_utf16() {
                     " with BOM"

@@ -2,9 +2,10 @@
 
 use super::super::PopoverHost;
 use super::super::git_flow::availability::{
-    NO_COMMITS, checked_out_branch, finish_paused, flow_config, has_commits, start_type,
+    FinishPause, NO_COMMITS, checked_out_branch, finish_pause, finish_paused, finishable_topic,
+    flow_config, has_commits,
 };
-use crate::view::panels::{ContextMenuAction, ContextMenuItem, ContextMenuModel};
+use crate::view::panels::{ContextMenuAction, ContextMenuItem, ContextMenuModel, GitFlowResume};
 use crate::view::{GitFlowPopoverKind, PopoverKind};
 use gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE;
 use gitcomet_core::git_flow::config::TopicType;
@@ -73,9 +74,74 @@ pub(super) fn start_entry(
     )
 }
 
+/// "Finish <type> “<name>”…" for a branch Git Flow finishes; `None` for
+/// any other branch, and while a finish is paused here.
+pub(super) fn finish_entry(
+    repo_id: RepoId,
+    repo: Option<&RepoState>,
+    branch: &str,
+) -> Option<ContextMenuItem> {
+    let repo = repo.filter(|repo| !finish_paused(repo))?;
+    let (topic, short_name) = finishable_topic(flow_config(repo)?, branch)?;
+    Some(ContextMenuItem::Entry {
+        label: format!(
+            "Finish {} \u{201c}{short_name}\u{201d}…",
+            type_label(&topic.id).to_lowercase()
+        )
+        .into(),
+        icon: Some("icons/git_merge.svg".into()),
+        shortcut: None,
+        disabled: false,
+        action: Box::new(ContextMenuAction::OpenPopover {
+            kind: PopoverKind::git_flow(
+                repo_id,
+                GitFlowPopoverKind::Finish {
+                    branch: branch.to_owned(),
+                },
+            ),
+        }),
+    })
+}
+
+/// Continue, or Retry push after a finish whose push alone failed; `None`
+/// when the record can't be read and only Abort can clear it.
+fn continue_entry(repo_id: RepoId, pause: FinishPause<'_>) -> Option<ContextMenuItem> {
+    let FinishPause::Paused { resume, .. } = pause else {
+        return None;
+    };
+    let label = match resume {
+        GitFlowResume::RetryPush => "Retry push",
+        GitFlowResume::Continue => "Continue finish",
+    };
+    Some(ContextMenuItem::Entry {
+        label: label.into(),
+        icon: Some("icons/check.svg".into()),
+        shortcut: None,
+        disabled: false,
+        action: Box::new(ContextMenuAction::GitFlow { repo_id, resume }),
+    })
+}
+
+/// "Abort finish…", or the discard of a record that can't be read.
+fn abort_entry(repo_id: RepoId, pause: FinishPause<'_>) -> ContextMenuItem {
+    let label = match pause {
+        FinishPause::Paused { .. } => "Abort finish…",
+        FinishPause::Unreadable(_) => "Discard the Git Flow record…",
+    };
+    ContextMenuItem::Entry {
+        label: label.into(),
+        icon: Some("icons/generic_close.svg".into()),
+        shortcut: None,
+        disabled: false,
+        action: Box::new(ContextMenuAction::OpenPopover {
+            kind: PopoverKind::git_flow(repo_id, GitFlowPopoverKind::AbortConfirm),
+        }),
+    }
+}
+
 /// The badge's menu: the recommended actions, then the others, then the
-/// settings, each off entry with its reason. Finish, Update, Continue and
-/// Abort are left out until they run.
+/// settings, each off entry with its reason. Update is left out until it
+/// runs.
 pub(super) fn next_action_menu(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
     let Some(repo) = this.state.repos.iter().find(|repo| repo.id == repo_id) else {
         return ContextMenuModel::new(Vec::new());
@@ -84,12 +150,25 @@ pub(super) fn next_action_menu(this: &PopoverHost, repo_id: RepoId) -> ContextMe
         return ContextMenuModel::new(Vec::new());
     };
     let actions = next_actions(config, checked_out_branch(repo), finish_paused(repo));
+    let pause = finish_pause(repo);
     let entries = |actions: &[FlowAction]| -> Vec<(ContextMenuItem, Option<SharedString>)> {
         actions
             .iter()
-            .filter_map(start_type)
-            .filter_map(|type_id| config.topics.iter().find(|topic| topic.id == type_id))
-            .map(|topic| start_entry(repo_id, repo, topic, String::new()))
+            .filter_map(|action| match action {
+                FlowAction::Start { type_id } => config
+                    .topics
+                    .iter()
+                    .find(|topic| topic.id == *type_id)
+                    .map(|topic| start_entry(repo_id, repo, topic, String::new())),
+                FlowAction::Finish { branch } => {
+                    finish_entry(repo_id, Some(repo), branch).map(|entry| (entry, None))
+                }
+                FlowAction::Continue => pause
+                    .and_then(|pause| continue_entry(repo_id, pause))
+                    .map(|entry| (entry, None)),
+                FlowAction::Abort => pause.map(|pause| (abort_entry(repo_id, pause), None)),
+                FlowAction::UpdateFromParent { .. } => None,
+            })
             .collect()
     };
     let mut items = Vec::new();

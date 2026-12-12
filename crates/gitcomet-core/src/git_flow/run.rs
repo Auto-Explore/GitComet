@@ -4,7 +4,7 @@
 //! saved after each step, so a run cut off anywhere can continue or abort.
 
 use crate::domain::CommitId;
-use crate::error::{Error, ErrorKind, GitFailureId};
+use crate::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use crate::git_flow::config::FlowConfig;
 use crate::git_flow::facts::{FlowFacts, gather};
 use crate::git_flow::inputs::{BASE, GitFlowInputs};
@@ -220,6 +220,41 @@ pub fn discard_unreadable_record(
     })
 }
 
+/// What to do about a finish paused at conflicts.
+pub const PAUSED_AT_CONFLICTS: &str = "The finish paused at conflicts. Resolve them, then choose \
+     Continue to finish, or Abort to put the branches back.";
+
+/// Git's conflict text says to commit or abort the merge; a paused finish
+/// goes on with Continue or Abort instead. Git's own output stays below.
+fn paused_at_conflicts(error: &Error) -> Error {
+    let ErrorKind::Git(failure) = error.kind() else {
+        return error.clone();
+    };
+    let output = [failure.stdout(), failure.stderr()]
+        .map(|bytes| String::from_utf8_lossy(bytes).trim().to_owned())
+        .into_iter()
+        .filter(|text| !text.is_empty())
+        .collect::<Vec<_>>()
+        .join("\n");
+    let detail = if output.is_empty() {
+        PAUSED_AT_CONFLICTS.to_owned()
+    } else {
+        format!("{PAUSED_AT_CONFLICTS}\n\n{output}")
+    };
+    let mut paused = GitFailure::new(
+        failure.command(),
+        failure.id(),
+        failure.exit_code(),
+        failure.stdout().to_vec(),
+        failure.stderr().to_vec(),
+        Some(detail),
+    );
+    if let Some(outcome) = failure.auth_outcome() {
+        paused = paused.with_auth_outcome(outcome.clone());
+    }
+    Error::new(ErrorKind::Git(paused))
+}
+
 /// One run of a recorded plan.
 struct Run<'a> {
     repo: &'a dyn GitRepository,
@@ -316,6 +351,9 @@ impl<'a> Run<'a> {
                 local: CommandOutput::combine(COMMAND, &self.outputs),
                 error,
             });
+        }
+        if conflicts && self.record.pause.is_some() {
+            return Err(paused_at_conflicts(&error));
         }
         Err(error)
     }

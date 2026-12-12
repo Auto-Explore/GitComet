@@ -1001,6 +1001,7 @@ impl PopoverHost {
         self.sync_squash_prompt_prefill(cx);
         self.request_confirm_dialog_parents();
         self.sync_git_flow_start(cx);
+        self.sync_git_flow_finish(cx);
     }
 
     /// Asks for the open cherry-pick/revert confirmation's parent list when no

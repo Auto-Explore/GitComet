@@ -14,8 +14,8 @@ use gitcomet_core::git_flow::finish::{FinishOptions, MergeMethod, finish_plan};
 use gitcomet_core::git_flow::plan::{FlowBlocker, FlowOptions, FlowPlan};
 use gitcomet_core::git_flow::record::{FlowPause, PausedOperation};
 use gitcomet_core::git_flow::run::{
-    FlowOutcome, FlowRefusal, abort_operation, continue_operation, discard_unreadable_record,
-    execute,
+    FlowOutcome, FlowRefusal, PAUSED_AT_CONFLICTS, abort_operation, continue_operation,
+    discard_unreadable_record, execute,
 };
 use gitcomet_core::git_flow::settings::FlowPreset;
 use gitcomet_core::git_flow::setup::save_settings;
@@ -223,7 +223,11 @@ fn continued(repo: &Path) -> CommandOutput {
 fn stopped_at_conflicts(outcome: Result<FlowOutcome>) {
     match outcome {
         Err(error) => assert!(
-            matches!(error.kind(), ErrorKind::Git(failure) if failure.id() == GitFailureId::StoppedAtConflicts),
+            matches!(
+                error.kind(),
+                ErrorKind::Git(failure) if failure.id() == GitFailureId::StoppedAtConflicts
+                    && failure.detail().is_some_and(|detail| detail.starts_with(PAUSED_AT_CONFLICTS))
+            ),
             "{error}"
         ),
         Ok(outcome) => panic!("expected a conflict, got {outcome:?}"),

@@ -11,9 +11,9 @@ use gitcomet_core::git_flow::settings::FlowPreset;
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_state::model::{AppState, Loadable, RepoState};
 
-const REPO: RepoId = RepoId(4712);
+pub(super) const REPO: RepoId = RepoId(4712);
 
-fn branch(name: &str) -> Branch {
+pub(super) fn branch(name: &str) -> Branch {
     Branch {
         name: name.to_owned(),
         target: CommitId(Arc::from("1".repeat(40))),
@@ -24,7 +24,7 @@ fn branch(name: &str) -> Branch {
     }
 }
 
-fn repo_with(workdir: std::path::PathBuf, branches: &[&str]) -> RepoState {
+pub(super) fn repo_with(workdir: std::path::PathBuf, branches: &[&str]) -> RepoState {
     let mut repo = RepoState::new_opening(REPO, RepoSpec { workdir });
     repo.open = Loadable::Ready(());
     repo.head_branch = Loadable::Ready("main".to_owned());
@@ -33,7 +33,7 @@ fn repo_with(workdir: std::path::PathBuf, branches: &[&str]) -> RepoState {
     repo
 }
 
-fn snapshot(pairs: &[(&str, &str)]) -> Loadable<Arc<GitFlowSnapshot>> {
+pub(super) fn snapshot(pairs: &[(&str, &str)]) -> Loadable<Arc<GitFlowSnapshot>> {
     let config = pairs
         .iter()
         .map(|(key, value)| ConfigEntry::new(*key, Some(value)))
@@ -45,7 +45,7 @@ fn snapshot(pairs: &[(&str, &str)]) -> Loadable<Arc<GitFlowSnapshot>> {
 }
 
 /// A window over `repo`, whose commands run against `tracking`.
-fn window_with(
+pub(super) fn window_with(
     cx: &mut gpui::TestAppContext,
     repo: RepoState,
     tracking: Arc<super::branch::TrackingRepo>,
@@ -70,7 +70,7 @@ fn window_with(
     (view, cx)
 }
 
-fn open(
+pub(super) fn open(
     view: &gpui::Entity<GitCometView>,
     kind: GitFlowPopoverKind,
     cx: &mut gpui::VisualTestContext,
@@ -105,7 +105,7 @@ fn form_mode(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext
     })
 }
 
-fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
+pub(super) fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
     let center = cx
         .debug_bounds(selector)
         .unwrap_or_else(|| panic!("expected {selector}"))
@@ -116,7 +116,7 @@ fn click(cx: &mut gpui::VisualTestContext, selector: &'static str) {
     cx.run_until_parked();
 }
 
-fn is_open(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> bool {
+pub(super) fn is_open(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> bool {
     cx.update(|_window, app| view.read(app).popover_host.read(app).is_open())
 }
 
@@ -471,14 +471,14 @@ fn the_palette_rows_follow_commits_and_setup() {
     );
 }
 
-fn classic_snapshot() -> Loadable<Arc<GitFlowSnapshot>> {
+pub(super) fn classic_snapshot() -> Loadable<Arc<GitFlowSnapshot>> {
     snapshot(&[
         ("gitflow.branch.master", "main"),
         ("gitflow.branch.develop", "develop"),
     ])
 }
 
-fn menu_labels(
+pub(super) fn menu_labels(
     view: &gpui::Entity<GitCometView>,
     kind: PopoverKind,
     cx: &mut gpui::VisualTestContext,
@@ -497,7 +497,7 @@ fn menu_labels(
     })
 }
 
-fn open_kind(
+pub(super) fn open_kind(
     view: &gpui::Entity<GitCometView>,
     cx: &mut gpui::VisualTestContext,
 ) -> Option<PopoverKind> {

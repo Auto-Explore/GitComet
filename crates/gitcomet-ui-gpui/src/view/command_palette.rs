@@ -81,6 +81,12 @@ pub(crate) enum Needs {
     FirstCommit,
     /// The repository is set up for Git Flow.
     GitFlow,
+    /// The checked-out branch is one Git Flow finishes.
+    GitFlowFinish,
+    /// A readable Git Flow finish is paused.
+    GitFlowContinue,
+    /// A Git Flow finish, or its unreadable record, is paused.
+    GitFlowAbort,
 }
 
 /// The app state commands are enabled against, taken from the root view.
@@ -116,6 +122,11 @@ pub(crate) struct PaletteContext {
     pub(crate) update_check: bool,
     pub(crate) has_commits: bool,
     pub(crate) uses_git_flow: bool,
+    /// Why Finish Current Branch, Continue and Abort are off, from the
+    /// availability the menus use.
+    pub(crate) git_flow_finish_unavailable: Option<&'static str>,
+    pub(crate) git_flow_continue_unavailable: Option<&'static str>,
+    pub(crate) git_flow_abort_unavailable: Option<&'static str>,
 }
 
 const GIT_LFS_MISSING: &str = "Install Git LFS where Git can find it first";
@@ -180,6 +191,9 @@ pub(crate) fn unavailable_reason(needs: Needs, ctx: &PaletteContext) -> Option<&
         }
         Needs::FirstCommit => (!ctx.has_commits).then_some(git_flow_availability::NO_COMMITS),
         Needs::GitFlow => (!ctx.uses_git_flow).then_some(git_flow_availability::NOT_SET_UP),
+        Needs::GitFlowFinish => ctx.git_flow_finish_unavailable,
+        Needs::GitFlowContinue => ctx.git_flow_continue_unavailable,
+        Needs::GitFlowAbort => ctx.git_flow_abort_unavailable,
         Needs::GitLfsRepo => {
             if ctx.git_lfs_missing {
                 Some(GIT_LFS_MISSING)
@@ -326,6 +340,33 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         keywords: "git flow gitflow menu start finish",
         requires_repo: true,
         needs: Needs::GitFlow,
+    },
+    CommandEntry {
+        id: Command::FinishGitFlowBranch.id(),
+        label: "Finish Current Branch",
+        shortcut: Shortcut::None,
+        category: "Branch",
+        keywords: "git flow gitflow finish merge feature release hotfix tag",
+        requires_repo: true,
+        needs: Needs::GitFlowFinish,
+    },
+    CommandEntry {
+        id: Command::ContinueGitFlow.id(),
+        label: "Git Flow: Continue",
+        shortcut: Shortcut::None,
+        category: "Branch",
+        keywords: "git flow gitflow continue finish retry push resume",
+        requires_repo: true,
+        needs: Needs::GitFlowContinue,
+    },
+    CommandEntry {
+        id: Command::AbortGitFlow.id(),
+        label: "Git Flow: Abort",
+        shortcut: Shortcut::None,
+        category: "Branch",
+        keywords: "git flow gitflow abort finish cancel discard",
+        requires_repo: true,
+        needs: Needs::GitFlowAbort,
     },
     CommandEntry {
         id: Command::AbortMerge.id(),

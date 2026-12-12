@@ -1,8 +1,10 @@
+mod abort;
 pub(in crate::view) mod availability;
 mod check;
 pub(super) mod create_branch_row;
 mod dialog;
 mod dialog_parts;
+pub(in crate::view) mod finish;
 pub(in crate::view) mod form;
 mod popover;
 mod settings;
@@ -18,4 +20,5 @@ pub(super) use popover::panel;
 pub(in crate::view) struct GitFlowForms {
     pub(in crate::view::panels::popover) settings: Option<form::SettingsForm>,
     pub(in crate::view::panels::popover) start: Option<start::StartForm>,
+    pub(in crate::view::panels::popover) finish: Option<finish::FinishForm>,
 }

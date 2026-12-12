@@ -1,10 +1,14 @@
-//! The action bar's controls for an operation paused part-way: a merge, a
-//! rebase, apply, cherry-pick or revert, each with its Abort and Continue.
+//! The action bar's controls for an operation paused part-way: a Git Flow
+//! finish, a merge, a rebase, apply, cherry-pick or revert, each with its
+//! Abort and Continue.
 
+use super::super::GitFlowResume;
+use super::super::popover::git_flow::availability::{FinishPause, finish_pause};
 use super::ActionBarView;
 use crate::theme::AppTheme;
+use crate::view::GitFlowPopoverKind;
 use crate::view::components;
-use crate::view::{Msg, PopoverKind, active_sequencer_state, merge_in_progress};
+use crate::view::{Msg, PopoverKind, RepoState, active_sequencer_state, merge_in_progress};
 use gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE;
 use gitcomet_core::services::SequencerState;
 use gitcomet_ui_kit::tooltip::GitCometTooltipExt as _;
@@ -60,6 +64,101 @@ fn banner_label(theme: AppTheme, label: impl Into<SharedString>) -> gpui::Div {
         .child(label.into())
 }
 
+/// "FINISHING <branch>" with Abort, which asks first, and Continue, or Retry
+/// push once only the push failed. A record that can't be read offers only
+/// its discard.
+fn git_flow_controls(
+    repo: &RepoState,
+    pause: FinishPause<'_>,
+    theme: AppTheme,
+    cx: &mut gpui::Context<ActionBarView>,
+) -> gpui::Div {
+    let repo_id = repo.id;
+    let is_bare = repo.is_bare();
+    let busy = repo.local_actions_in_flight > 0;
+    let (label, resume) = match pause {
+        FinishPause::Paused {
+            branch: Some(branch),
+            resume,
+            ..
+        } => (format!("FINISHING {branch}"), Some(resume)),
+        FinishPause::Paused {
+            branch: None,
+            target,
+            resume,
+            ..
+        } => (
+            target.map_or_else(|| "FINISHING".to_owned(), |t| format!("FINISHING INTO {t}")),
+            Some(resume),
+        ),
+        FinishPause::Unreadable(_) => ("GIT FLOW RECORD UNREADABLE".to_owned(), None),
+    };
+    let abort_label = if resume.is_some() {
+        "Abort"
+    } else {
+        "Discard…"
+    };
+    let mut row = div()
+        .debug_selector(|| "git_flow_pause_controls".to_string())
+        .flex()
+        .flex_none()
+        .items_center()
+        .gap_1()
+        .child(banner_label(theme, label))
+        .child(
+            components::Button::new("git_flow_abort", abort_label)
+                .style(components::ButtonStyle::Danger)
+                .disabled(is_bare || busy)
+                .on_click(theme, cx, move |this, e: &ClickEvent, window, cx| {
+                    this.open_popover_at(
+                        PopoverKind::git_flow(repo_id, GitFlowPopoverKind::AbortConfirm),
+                        e.position(),
+                        window,
+                        cx,
+                    );
+                })
+                .when(is_bare, |button| {
+                    button.gitcomet_tooltip(theme, WORKING_TREE_REQUIRED_MESSAGE.into())
+                }),
+        );
+    if let Some(resume) = resume {
+        let (id, text, tooltip) = match resume {
+            GitFlowResume::RetryPush => (
+                "git_flow_retry_push",
+                "Retry push",
+                "Push the finished branches and tag again",
+            ),
+            GitFlowResume::Continue => (
+                "git_flow_continue",
+                "Continue",
+                "Continue the paused finish",
+            ),
+        };
+        let conflicts = resume == GitFlowResume::Continue && repo.has_unstaged_conflicts;
+        row = row.child(
+            components::Button::new(id, text)
+                .style(components::ButtonStyle::Outlined)
+                .disabled(is_bare || busy || conflicts)
+                .on_click(theme, cx, move |this, _e, _w, _cx| {
+                    this.store.dispatch(Msg::GitFlow(resume.message(repo_id)));
+                })
+                .gitcomet_tooltip(
+                    theme,
+                    if is_bare {
+                        WORKING_TREE_REQUIRED_MESSAGE.into()
+                    } else if busy {
+                        SEQUENCER_BUSY_TOOLTIP.into()
+                    } else if conflicts {
+                        "Resolve all conflicts before continuing".into()
+                    } else {
+                        tooltip.into()
+                    },
+                ),
+        );
+    }
+    row
+}
+
 impl ActionBarView {
     /// The paused operation's label and controls; `None` when nothing is
     /// paused. `dense` shortens "Abort merge" to "Abort".
@@ -71,6 +170,11 @@ impl ActionBarView {
     ) -> Option<gpui::Div> {
         let repo = self.active_repo()?;
         let theme = AppTheme::current(cx);
+        // A paused finish leaves Git's merge in progress; it names the finish.
+        if let Some(pause) = finish_pause(repo) {
+            let controls = git_flow_controls(repo, pause, theme, cx);
+            return Some(div().flex().items_center().gap(gap).child(controls));
+        }
         let is_merging = merge_in_progress(repo);
         let banner = sequencer_banner(active_sequencer_state(repo));
         if !is_merging && banner.is_none() {

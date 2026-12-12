@@ -1,0 +1,94 @@
+//! Confirming Abort of a paused finish, or discarding paused-finish state
+//! that can't be read.
+
+use super::super::{ConfirmDialog, DIALOG_420_WIDTH, PopoverHost, dialog_cancel_button};
+use super::availability::{FinishPause, finish_pause};
+use crate::theme::AppTheme;
+use crate::view::components;
+use gitcomet_state::model::RepoId;
+use gitcomet_state::msg::{GitFlowMsg, Msg};
+use gpui::div;
+
+pub(in crate::view::panels::popover) fn panel(
+    this: &mut PopoverHost,
+    repo_id: RepoId,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> gpui::Div {
+    let theme = AppTheme::current(cx);
+    let Some(pause) = this
+        .state
+        .repos
+        .iter()
+        .find(|repo| repo.id == repo_id)
+        .and_then(finish_pause)
+    else {
+        return div();
+    };
+    let mut problem = None;
+    let (title, body, button_id, label, message) = match &pause {
+        FinishPause::Unreadable(reason) => {
+            problem = Some((*reason).to_owned());
+            (
+                "Discard the Git Flow record?".to_owned(),
+                "The record of the paused finish can't be read. Discarding it \
+                 lets Git Flow run again. Branches the finish moved are not put \
+                 back."
+                    .to_owned(),
+                "git_flow_discard_go",
+                "Discard the record",
+                GitFlowMsg::DiscardRecord { repo_id },
+            )
+        }
+        FinishPause::Paused {
+            branch,
+            foreign: true,
+            ..
+        } => (
+            "Abort the paused finish?".to_owned(),
+            format!(
+                "Aborts the merge in progress{} and removes the other tool's \
+                 record of the finish. Branches stay where they are.",
+                branch
+                    .map(|branch| format!(" of {branch}"))
+                    .unwrap_or_default()
+            ),
+            "git_flow_abort_go",
+            "Abort finish",
+            GitFlowMsg::Abort { repo_id },
+        ),
+        FinishPause::Paused { branch, .. } => {
+            let branch = branch.unwrap_or("the branch");
+            (
+                format!("Abort finishing {branch}?"),
+                format!(
+                    "Puts back every branch the finish moved, deletes the tag \
+                     it created and checks out {branch}. Nothing reached the \
+                     remote."
+                ),
+                "git_flow_abort_go",
+                "Abort finish",
+                GitFlowMsg::Abort { repo_id },
+            )
+        }
+    };
+    let mut dialog = ConfirmDialog::new(title, DIALOG_420_WIDTH).text(theme, body);
+    if let Some(problem) = problem {
+        dialog = dialog.note(theme, problem);
+    }
+    dialog.render(
+        theme,
+        dialog_cancel_button(
+            "git_flow_abort_cancel",
+            "git_flow_abort_cancel_hint",
+            theme,
+            cx,
+        ),
+        components::Button::new(button_id, label)
+            .style(components::ButtonStyle::Danger)
+            .on_click(theme, cx, move |this, _e, window, cx| {
+                this.store.dispatch(Msg::GitFlow(message.clone()));
+                this.close_popover_and_restore_focus(window, cx);
+            }),
+        cx,
+    )
+}

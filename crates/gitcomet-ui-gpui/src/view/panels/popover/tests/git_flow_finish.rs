@@ -1,0 +1,507 @@
+//! Git Flow Finish: its dialog, the menus that open it, the paused-finish
+//! controls in the action bar, and its palette rows.
+
+use super::git_flow::{
+    REPO, classic_snapshot, click, is_open, menu_labels, open, open_kind, repo_with, window_with,
+};
+use super::*;
+use crate::view::command_palette::{COMMANDS, Needs, PaletteContext, unavailable_reason};
+use crate::view::commands::Command;
+use crate::view::panels::popover::git_flow::finish::FinishBox;
+use gitcomet_core::domain::{CommitId, RepoSpec, UpstreamDivergence};
+use gitcomet_core::git_flow::config::FlowProblem;
+use gitcomet_core::git_flow::facts::{FlowFacts, LocalBranch, NamedTip, TopicFacts, WorktreeFacts};
+use gitcomet_core::git_flow::finish::{FinishOptions, finish_facts_request};
+use gitcomet_core::git_flow::plan::FlowCommand;
+use gitcomet_core::git_flow::record::{FlowPause, PausedOperation};
+use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
+use gitcomet_state::model::{
+    FlowFetchState, GitFlowFacts, Loadable, RepoState, RepositoryKey,
+    RepositoryPreferencesSnapshot, SharedRepositoryPreferences,
+};
+
+const FEATURE: &str = "feature/login";
+
+fn tip(fill: char) -> CommitId {
+    CommitId(Arc::from(fill.to_string().repeat(40)))
+}
+
+fn local(name: &str, fill: char) -> LocalBranch {
+    LocalBranch {
+        name: name.to_owned(),
+        tip: tip(fill),
+        remote: None,
+    }
+}
+
+/// `feature/login` two commits ahead of `develop`, published on origin
+/// when `published`, in a worktree that is clean when `clean`.
+fn facts(published: bool, clean: bool) -> FlowFacts {
+    FlowFacts {
+        head: Some(FEATURE.to_owned()),
+        branches: vec![
+            local("main", 'a'),
+            local("develop", 'b'),
+            local(FEATURE, 'c'),
+        ],
+        remote_branches: Some(
+            published
+                .then(|| NamedTip {
+                    name: FEATURE.to_owned(),
+                    tip: tip('c'),
+                })
+                .into_iter()
+                .collect(),
+        ),
+        tags: Vec::new(),
+        worktrees: Vec::new(),
+        revisions: Vec::new(),
+        topic: Some(TopicFacts {
+            branch: FEATURE.to_owned(),
+            base: Some("develop".to_owned()),
+            against: vec![(
+                "develop".to_owned(),
+                UpstreamDivergence {
+                    ahead: 2,
+                    behind: 0,
+                },
+            )],
+        }),
+        worktree: Some(WorktreeFacts {
+            clean,
+            operation: None,
+        }),
+    }
+}
+
+fn feature_repo(
+    workdir: std::path::PathBuf,
+    facts: FlowFacts,
+    remembered: Option<bool>,
+) -> RepoState {
+    let mut repo = repo_with(workdir, &["main", "develop", FEATURE]);
+    repo.head_branch = Loadable::Ready(FEATURE.to_owned());
+    repo.remotes = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Remote {
+        name: "origin".to_owned(),
+        url: None,
+        default_branch: None,
+    }]));
+    repo.git_flow = classic_snapshot();
+    repo.git_flow_facts = Some(GitFlowFacts {
+        request: finish_facts_request(FEATURE),
+        fetch: FlowFetchState::Succeeded,
+        facts: Loadable::Ready(Arc::new(facts)),
+    });
+    repo.shared_preferences = remembered.map(|delete| RepositoryPreferencesSnapshot {
+        key: RepositoryKey::Worktree(repo.spec.workdir.clone()),
+        revision: 1,
+        preferences: Arc::new(SharedRepositoryPreferences {
+            flow_delete_remote: [("feature".to_owned(), delete)].into(),
+            ..SharedRepositoryPreferences::default()
+        }),
+    });
+    repo
+}
+
+fn finish_kind() -> GitFlowPopoverKind {
+    GitFlowPopoverKind::Finish {
+        branch: FEATURE.to_owned(),
+    }
+}
+
+fn options(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> FinishOptions {
+    cx.update(|_window, app| {
+        let host = view.read(app).popover_host.read(app);
+        host.git_flow
+            .finish
+            .as_ref()
+            .expect("a Finish form")
+            .current_options(app)
+            .expect("options from the facts")
+    })
+}
+
+fn open_finish(
+    remembered: Option<bool>,
+    facts: FlowFacts,
+    cx: &mut gpui::TestAppContext,
+) -> (
+    tempfile::TempDir,
+    gpui::Entity<GitCometView>,
+    &mut gpui::VisualTestContext,
+) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let repo = feature_repo(temp.path().into(), facts, remembered);
+    let (view, cx) = window_with(cx, repo, tracking);
+    open(&view, finish_kind(), cx);
+    (temp, view, cx)
+}
+
+#[gpui::test]
+fn the_remote_delete_box_starts_off_then_follows_the_remembered_choice(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_temp, view, cx) = open_finish(None, facts(true, true), cx);
+    let first = options(&view, cx);
+    assert!(!first.delete_remote, "off until a choice is remembered");
+    assert!(first.delete_branch);
+    cx.debug_bounds("git_flow_finish_delete_remote")
+        .expect("the box shows for a published branch");
+    drop((view, _temp));
+
+    let (_temp, view, cx) = open_finish(Some(true), facts(true, true), cx);
+    assert!(options(&view, cx).delete_remote, "the remembered choice");
+}
+
+#[gpui::test]
+fn an_unpublished_branch_has_no_remote_delete_box(cx: &mut gpui::TestAppContext) {
+    let (_temp, view, cx) = open_finish(Some(true), facts(false, true), cx);
+    assert!(!options(&view, cx).delete_remote);
+    assert!(cx.debug_bounds("git_flow_finish_delete_remote").is_none());
+    assert!(cx.debug_bounds("git_flow_finish_steps").is_some());
+}
+
+#[gpui::test]
+fn a_blocked_finish_says_why_and_does_not_run(cx: &mut gpui::TestAppContext) {
+    let (_temp, view, cx) = open_finish(None, facts(true, false), cx);
+    assert!(cx.debug_bounds("git_flow_finish_steps").is_none());
+
+    click(cx, "git_flow_finish_submit");
+
+    assert!(is_open(&view, cx), "a blocked finish keeps the dialog open");
+}
+
+#[gpui::test]
+fn finishing_runs_the_previewed_plan_and_closes(cx: &mut gpui::TestAppContext) {
+    let (_temp, view, cx) = open_finish(None, facts(true, true), cx);
+    click(cx, "git_flow_finish_delete");
+    assert!(
+        !options(&view, cx).delete_branch,
+        "the box edits the options"
+    );
+
+    click(cx, "git_flow_finish_submit");
+
+    assert!(!is_open(&view, cx));
+}
+
+#[gpui::test]
+fn tab_walks_the_boxes_in_order(cx: &mut gpui::TestAppContext) {
+    let (_temp, view, cx) = open_finish(None, facts(true, true), cx);
+    let focus = |which, cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let host = view.read(app).popover_host.read(app);
+            host.git_flow
+                .finish
+                .as_ref()
+                .unwrap()
+                .focus_of(which)
+                .clone()
+        })
+    };
+    let rebase = focus(FinishBox::RebaseFirst, cx);
+    cx.update(|window, app| window.focus(&rebase, app));
+    for next in [
+        FinishBox::DeleteBranch,
+        FinishBox::DeleteRemote,
+        FinishBox::Push,
+    ] {
+        cx.simulate_keystrokes("tab");
+        cx.run_until_parked();
+        let expected = focus(next, cx);
+        cx.update(|window, app| {
+            assert_window_focus(window, app, expected, &format!("Tab to {next:?}"));
+        });
+    }
+}
+
+fn paused(pause: Option<FlowPause>) -> Loadable<Arc<GitFlowSnapshot>> {
+    let Loadable::Ready(snapshot) = classic_snapshot() else {
+        unreachable!("classic_snapshot is loaded")
+    };
+    Loadable::Ready(Arc::new(GitFlowSnapshot {
+        paused: Some(PausedOperation::Own {
+            command: FlowCommand::Finish {
+                type_id: "feature".to_owned(),
+                branch: FEATURE.to_owned(),
+            },
+            pause,
+        }),
+        ..(*snapshot).clone()
+    }))
+}
+
+fn unreadable() -> Loadable<Arc<GitFlowSnapshot>> {
+    let Loadable::Ready(snapshot) = classic_snapshot() else {
+        unreachable!("classic_snapshot is loaded")
+    };
+    Loadable::Ready(Arc::new(GitFlowSnapshot {
+        problems: vec![FlowProblem::StateFileUnreadable {
+            message: "bad json".to_owned(),
+        }],
+        ..(*snapshot).clone()
+    }))
+}
+
+fn menu_for(
+    git_flow: Loadable<Arc<GitFlowSnapshot>>,
+    cx: &mut gpui::TestAppContext,
+) -> Vec<String> {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let mut repo = feature_repo(temp.path().into(), facts(true, true), None);
+    repo.git_flow = git_flow;
+    let (view, cx) = window_with(cx, repo, tracking);
+    menu_labels(
+        &view,
+        PopoverKind::git_flow(REPO, GitFlowPopoverKind::NextActionMenu),
+        cx,
+    )
+}
+
+#[gpui::test]
+fn the_next_action_menu_recommends_finish_then_continue_and_abort(cx: &mut gpui::TestAppContext) {
+    let starts = [
+        "Start bugfix…",
+        "Start release…",
+        "Start hotfix…",
+        "Start support…",
+    ];
+    let with = |first: &[&str]| -> Vec<String> {
+        first
+            .iter()
+            .chain(starts.iter())
+            .chain(["Git Flow settings…"].iter())
+            .map(|label| (*label).to_owned())
+            .collect()
+    };
+    assert_eq!(
+        menu_for(classic_snapshot(), cx)[..2],
+        ["Finish feature \u{201c}login\u{201d}…", "Start feature…"]
+    );
+    assert_eq!(
+        menu_for(paused(Some(FlowPause::Merge)), cx),
+        with(&["Continue finish", "Abort finish…", "Start feature…"])
+    );
+    assert_eq!(
+        menu_for(paused(Some(FlowPause::Push)), cx)[..2],
+        ["Retry push", "Abort finish…"]
+    );
+    assert_eq!(
+        menu_for(unreadable(), cx)[..1],
+        ["Discard the Git Flow record…"]
+    );
+}
+
+#[gpui::test]
+fn the_branch_menu_offers_finish_only_for_a_finishable_branch(cx: &mut gpui::TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let repo = feature_repo(temp.path().into(), facts(true, true), None);
+    let (view, cx) = window_with(cx, repo, tracking);
+    let menu = |name: &str| PopoverKind::BranchMenu {
+        repo_id: REPO,
+        target: BranchMenuTarget::Local {
+            name: name.to_owned(),
+        },
+    };
+
+    let labels = menu_labels(&view, menu(FEATURE), cx);
+    assert!(
+        labels.contains(&"Finish feature \u{201c}login\u{201d}…".to_owned()),
+        "{labels:?}"
+    );
+    let labels = menu_labels(&view, menu("develop"), cx);
+    assert!(
+        !labels.iter().any(|label| label.starts_with("Finish")),
+        "{labels:?}"
+    );
+}
+
+fn bar_with(
+    git_flow: Loadable<Arc<GitFlowSnapshot>>,
+    merging: bool,
+    cx: &mut gpui::TestAppContext,
+) -> (
+    tempfile::TempDir,
+    gpui::Entity<GitCometView>,
+    &mut gpui::VisualTestContext,
+) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let mut repo = feature_repo(temp.path().into(), facts(true, true), None);
+    repo.git_flow = git_flow;
+    if merging {
+        repo.merge_commit_message = Loadable::Ready(Some("Merge".to_owned()));
+    }
+    let (view, cx) = window_with(cx, repo, tracking);
+    (temp, view, cx)
+}
+
+#[gpui::test]
+fn a_paused_finish_takes_the_operation_controls_from_the_merge(cx: &mut gpui::TestAppContext) {
+    let (_temp, view, cx) = bar_with(paused(Some(FlowPause::Merge)), true, cx);
+    cx.debug_bounds("git_flow_pause_controls")
+        .expect("the finish names itself");
+    assert!(cx.debug_bounds("git_flow_continue").is_some());
+    assert!(cx.debug_bounds("merge_controls").is_none());
+
+    click(cx, "git_flow_abort");
+    assert_eq!(
+        open_kind(&view, cx),
+        Some(PopoverKind::git_flow(
+            REPO,
+            GitFlowPopoverKind::AbortConfirm
+        ))
+    );
+}
+
+#[gpui::test]
+fn a_failed_push_offers_retry_push(cx: &mut gpui::TestAppContext) {
+    let (_temp, _view, cx) = bar_with(paused(Some(FlowPause::Push)), false, cx);
+    assert!(cx.debug_bounds("git_flow_retry_push").is_some());
+    assert!(cx.debug_bounds("git_flow_continue").is_none());
+}
+
+#[gpui::test]
+fn a_plain_merge_keeps_its_own_controls(cx: &mut gpui::TestAppContext) {
+    let (_temp, _view, cx) = bar_with(classic_snapshot(), true, cx);
+    assert!(cx.debug_bounds("merge_controls").is_some());
+    assert!(cx.debug_bounds("git_flow_pause_controls").is_none());
+}
+
+#[gpui::test]
+fn an_unreadable_record_offers_its_discard(cx: &mut gpui::TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let mut repo = feature_repo(temp.path().into(), facts(true, true), None);
+    repo.git_flow = unreadable();
+    let (view, cx) = window_with(cx, repo, tracking);
+    assert!(cx.debug_bounds("git_flow_continue").is_none());
+    open(&view, GitFlowPopoverKind::AbortConfirm, cx);
+    assert!(cx.debug_bounds("git_flow_discard_go").is_some());
+    assert!(cx.debug_bounds("git_flow_abort_go").is_none());
+}
+
+#[test]
+fn the_palette_rows_follow_the_paused_finish() {
+    let entry = |command: Command| {
+        COMMANDS
+            .iter()
+            .find(|entry| entry.id == command.id())
+            .unwrap()
+    };
+    assert_eq!(
+        entry(Command::FinishGitFlowBranch).needs,
+        Needs::GitFlowFinish
+    );
+    assert_eq!(
+        entry(Command::ContinueGitFlow).needs,
+        Needs::GitFlowContinue
+    );
+    assert_eq!(entry(Command::AbortGitFlow).needs, Needs::GitFlowAbort);
+    let workdir = std::path::PathBuf::from("/tmp/repo");
+    let mut repo = feature_repo(workdir.clone(), facts(true, true), None);
+    let context = |repo: &RepoState| PaletteContext {
+        has_active_repo: true,
+        git_flow_finish_unavailable:
+            crate::view::panels::popover::git_flow::availability::finish_unavailable(repo),
+        git_flow_continue_unavailable:
+            crate::view::panels::popover::git_flow::availability::continue_unavailable(repo),
+        git_flow_abort_unavailable:
+            crate::view::panels::popover::git_flow::availability::abort_unavailable(repo),
+        ..PaletteContext::default()
+    };
+    let ready = context(&repo);
+    assert_eq!(unavailable_reason(Needs::GitFlowFinish, &ready), None);
+    assert!(unavailable_reason(Needs::GitFlowContinue, &ready).is_some());
+    assert!(unavailable_reason(Needs::GitFlowAbort, &ready).is_some());
+
+    repo.git_flow = paused(Some(FlowPause::Merge));
+    let paused_context = context(&repo);
+    assert_eq!(
+        unavailable_reason(Needs::GitFlowFinish, &paused_context),
+        Some("Continue or abort the paused finish first.")
+    );
+    assert_eq!(
+        unavailable_reason(Needs::GitFlowContinue, &paused_context),
+        None
+    );
+    assert_eq!(
+        unavailable_reason(Needs::GitFlowAbort, &paused_context),
+        None
+    );
+
+    repo.git_flow = unreadable();
+    let unreadable_context = context(&repo);
+    assert!(unavailable_reason(Needs::GitFlowContinue, &unreadable_context).is_some());
+    assert_eq!(
+        unavailable_reason(Needs::GitFlowAbort, &unreadable_context),
+        None
+    );
+
+    let mut develop = RepoState::new_opening(REPO, RepoSpec { workdir });
+    develop.head_branch = Loadable::Ready("develop".to_owned());
+    develop.git_flow = classic_snapshot();
+    assert_eq!(
+        unavailable_reason(Needs::GitFlowFinish, &context(&develop)),
+        Some("Check out a branch Git Flow finishes first.")
+    );
+}
+
+#[test]
+fn a_failed_push_error_offers_retry_push() {
+    let entry = gitcomet_state::model::CommandLogEntry {
+        source: gitcomet_state::model::CommandSource::User,
+        time: SystemTime::UNIX_EPOCH,
+        ok: false,
+        kind: gitcomet_state::model::CommandLogKind::GitFlowPushFailed,
+        command: "git flow".to_owned(),
+        summary: "Git Flow: Finished locally, but the push failed".to_owned(),
+        stdout: Arc::from(""),
+        stderr: Arc::from(""),
+        announce_success: true,
+        handled_by_prompt: false,
+        failure_id: None,
+        hook_operation_id: None,
+    };
+    let report = ErrorReport::command_failure(REPO, &entry);
+    assert_eq!(
+        report.actions,
+        [ErrorAction::RetryGitFlowPush { repo_id: REPO }]
+    );
+}
+
+#[gpui::test]
+fn no_new_finish_runs_or_opens_while_one_is_paused(cx: &mut gpui::TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let mut repo = feature_repo(temp.path().into(), facts(true, true), None);
+    repo.git_flow = paused(Some(FlowPause::Merge));
+    let (view, cx) = window_with(cx, repo, tracking);
+    let labels = menu_labels(
+        &view,
+        PopoverKind::BranchMenu {
+            repo_id: REPO,
+            target: BranchMenuTarget::Local {
+                name: FEATURE.to_owned(),
+            },
+        },
+        cx,
+    );
+    assert!(
+        !labels.iter().any(|label| label.starts_with("Finish")),
+        "{labels:?}"
+    );
+    open(&view, finish_kind(), cx);
+
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host
+                .update(cx, |host, cx| host.submit_git_flow_finish(window, cx));
+        });
+    });
+
+    assert!(is_open(&view, cx), "Enter must not run a second finish");
+}

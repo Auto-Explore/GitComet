@@ -215,7 +215,8 @@ impl PopoverHost {
             | ContextMenuAction::ApplyIndexPatch { repo_id, .. }
             | ContextMenuAction::ApplyWorktreePatch { repo_id, .. }
             | ContextMenuAction::StageHunk { repo_id, .. }
-            | ContextMenuAction::UnstageHunk { repo_id, .. } => Some(*repo_id),
+            | ContextMenuAction::UnstageHunk { repo_id, .. }
+            | ContextMenuAction::GitFlow { repo_id, .. } => Some(*repo_id),
             ContextMenuAction::SelectDiff { repo_id, target } => {
                 reads_own_working_tree(target).then_some(*repo_id)
             }

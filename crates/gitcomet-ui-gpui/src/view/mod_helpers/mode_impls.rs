@@ -590,6 +590,11 @@ pub(crate) enum GitFlowPopoverKind {
         start_point: String,
         name: String,
     },
+    Finish {
+        branch: String,
+    },
+    /// Abort the paused finish, or discard its unreadable record.
+    AbortConfirm,
     NextActionMenu,
 }
 

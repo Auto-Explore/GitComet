@@ -20,6 +20,9 @@ enum GitFlowCommand {
     Settings,
     Start,
     NextAction,
+    Finish,
+    Continue,
+    Abort,
 }
 
 /// The palette's git-annex commands that run without a dialog, one per
@@ -146,10 +149,35 @@ impl GitCometView {
                 .active_repo()
                 .and_then(git_flow_availability::recommended_start),
             GitFlowCommand::NextAction => Some(GitFlowPopoverKind::NextActionMenu),
+            GitFlowCommand::Finish => self
+                .active_repo()
+                .and_then(git_flow_availability::finishable_branch)
+                .map(|branch| GitFlowPopoverKind::Finish {
+                    branch: branch.to_owned(),
+                }),
+            GitFlowCommand::Continue => {
+                self.resume_git_flow();
+                None
+            }
+            GitFlowCommand::Abort => Some(GitFlowPopoverKind::AbortConfirm),
         };
         if let Some(kind) = kind {
             self.open_git_flow(kind, window, cx);
         }
+    }
+
+    /// Continues the paused finish, or pushes again when only its push failed.
+    fn resume_git_flow(&mut self) {
+        let Some(repo) = self.active_repo() else {
+            return;
+        };
+        let Some(git_flow_availability::FinishPause::Paused { resume, .. }) =
+            git_flow_availability::finish_pause(repo)
+        else {
+            return;
+        };
+        let repo_id = repo.id;
+        self.store.dispatch(Msg::GitFlow(resume.message(repo_id)));
     }
 
     /// Sends the message for the active repository, if one is open.
@@ -388,6 +416,9 @@ impl GitCometView {
             Command::GitFlowSettings => self.git_flow(GitFlowCommand::Settings, window, cx),
             Command::StartGitFlowBranch => self.git_flow(GitFlowCommand::Start, window, cx),
             Command::GitFlowNextAction => self.git_flow(GitFlowCommand::NextAction, window, cx),
+            Command::FinishGitFlowBranch => self.git_flow(GitFlowCommand::Finish, window, cx),
+            Command::ContinueGitFlow => self.git_flow(GitFlowCommand::Continue, window, cx),
+            Command::AbortGitFlow => self.git_flow(GitFlowCommand::Abort, window, cx),
             Command::PruneMergedBranches => {
                 self.dispatch_to_active_repo(|repo_id| Msg::PruneMergedBranches { repo_id })
             }

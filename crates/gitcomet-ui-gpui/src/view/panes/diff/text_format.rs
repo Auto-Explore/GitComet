@@ -661,7 +661,8 @@ impl DiffRenderer {
     /// on its file.
     pub(in crate::view) fn error_action_available(&self, action: &ErrorAction) -> bool {
         match action {
-            ErrorAction::ReviewLocalChanges { repo_id } => self
+            ErrorAction::ReviewLocalChanges { repo_id }
+            | ErrorAction::RetryGitFlowPush { repo_id } => self
                 .input
                 .repository_state()
                 .is_some_and(|state| state.repos.iter().any(|repo| repo.id == *repo_id)),

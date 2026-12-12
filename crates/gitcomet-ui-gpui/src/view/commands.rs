@@ -46,6 +46,9 @@ commands! {
     GitFlowSettings => "git-flow-settings",
     StartGitFlowBranch => "start-git-flow-branch",
     GitFlowNextAction => "git-flow-next-action",
+    FinishGitFlowBranch => "finish-git-flow-branch",
+    ContinueGitFlow => "continue-git-flow",
+    AbortGitFlow => "abort-git-flow",
     AbortMerge => "abort-merge",
     ContinueRebase => "continue-rebase",
     AbortRebase => "abort-rebase",
@@ -153,7 +156,10 @@ impl Command {
             | Self::AnnexWebapp
             | Self::SetUpGitFlow
             | Self::GitFlowSettings
-            | Self::StartGitFlowBranch => WorkingTree,
+            | Self::StartGitFlowBranch
+            | Self::FinishGitFlowBranch
+            | Self::ContinueGitFlow
+            | Self::AbortGitFlow => WorkingTree,
             Self::CreateBranch
             | Self::DeleteBranch
             | Self::RenameBranch

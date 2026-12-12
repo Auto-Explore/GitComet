@@ -1678,6 +1678,26 @@ impl ToastHost {
                     })
                     .debug_selector(move || format!("toast_error_review_{id}"))
             });
+        let retry_push = notice
+            .actions
+            .iter()
+            .find_map(|action| match action {
+                ErrorAction::RetryGitFlowPush { repo_id } => Some(*repo_id),
+                _ => None,
+            })
+            .map(|repo_id| {
+                components::Button::new(format!("toast_error_retry_push_{id}"), "Retry push")
+                    .style(components::ButtonStyle::Filled)
+                    .on_click(theme, cx, move |this, _e, _w, cx| {
+                        if let Some(root) = this.root_view.upgrade() {
+                            root.read(cx).store.dispatch(Msg::GitFlow(
+                                super::panels::GitFlowResume::RetryPush.message(repo_id),
+                            ));
+                        }
+                        this.remove_toast(id, cx);
+                    })
+                    .debug_selector(move || format!("toast_error_retry_push_{id}"))
+            });
         div()
             .flex()
             .flex_col()
@@ -1733,6 +1753,7 @@ impl ToastHost {
                     .items_center()
                     .gap_2()
                     .children(review)
+                    .children(retry_push)
                     .child(show),
             )
     }

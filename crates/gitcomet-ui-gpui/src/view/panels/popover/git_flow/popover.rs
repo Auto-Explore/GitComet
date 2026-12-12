@@ -1,7 +1,7 @@
 //! Which Git Flow popover shows.
 
 use super::super::PopoverHost;
-use super::{dialog, start};
+use super::{abort, dialog, finish, start};
 use crate::view::{GitFlowPopoverKind, PopoverKind};
 use gitcomet_state::model::RepoId;
 
@@ -16,6 +16,8 @@ pub(in crate::view::panels::popover) fn panel(
             dialog::panel(this, repo_id, cx)
         }
         GitFlowPopoverKind::Start { .. } => start::panel(this, cx),
+        GitFlowPopoverKind::Finish { .. } => finish::panel(this, cx),
+        GitFlowPopoverKind::AbortConfirm => abort::panel(this, repo_id, cx),
         GitFlowPopoverKind::NextActionMenu => {
             this.context_menu_view(PopoverKind::git_flow(repo_id, kind), cx)
         }
