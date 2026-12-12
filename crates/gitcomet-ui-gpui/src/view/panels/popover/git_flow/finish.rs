@@ -90,8 +90,6 @@ pub(in crate::view) struct FinishForm {
     pub(in crate::view::panels::popover) more_options: bool,
     /// The signing key the settings name, kept while the box is unticked.
     signing_key: Option<String>,
-    /// Where the branch merges, once the facts arrive.
-    target: Option<String>,
     submit_focus: FocusHandle,
     focus: Vec<(FinishBox, FocusHandle)>,
     update_focus: Vec<(String, FocusHandle)>,
@@ -114,16 +112,6 @@ impl FinishForm {
         options.squash_message = text(&self.squash_message);
         options.update_message = text(&self.update_message);
         Some(options)
-    }
-
-    /// The message Git will use when the field is left empty.
-    fn show_merge_placeholder(&self, cx: &mut App) {
-        let (Some(options), Some(target)) = (&self.options, &self.target) else {
-            return;
-        };
-        let placeholder = default_merge_message(&self.branch, target);
-        self.merge_message
-            .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
     }
 
     pub(in crate::view::panels::popover) fn focus_of(&self, which: FinishBox) -> &FocusHandle {
@@ -263,7 +251,6 @@ impl PopoverHost {
             update_message,
             more_options: false,
             signing_key: None,
-            target: None,
             submit_focus,
             focus: boxes
                 .into_iter()
@@ -362,9 +349,10 @@ impl PopoverHost {
             options.update_message.clone().unwrap_or_default(),
             cx,
         );
-        form.target = Some(target);
+        let merge_placeholder = default_merge_message(&form.branch, &target);
+        form.merge_message
+            .update(cx, |input, cx| input.set_placeholder(merge_placeholder, cx));
         form.options = Some(options);
-        form.show_merge_placeholder(cx);
     }
 
     fn edit_git_flow_finish(
@@ -495,9 +483,6 @@ fn method_pills(
                 cx,
                 move |this, _e, _w, cx| {
                     this.edit_git_flow_finish(cx, |options| options.method = method);
-                    if let Some(form) = this.git_flow.finish.as_ref() {
-                        form.show_merge_placeholder(cx);
-                    }
                 },
             )
         })
