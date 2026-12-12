@@ -3,7 +3,8 @@ use crate::view::nav_timeline::{NavigationRow, VisitId};
 
 /// The list of places is a menu: a header naming the direction, then a row
 /// per place with its repository and view on a second line under it, each
-/// going to its own place.
+/// going to its own place. Either line may be cut short, so the tooltip
+/// holds both in full.
 #[gpui::test]
 fn navigation_menu_lists_each_place_with_its_context(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -58,6 +59,7 @@ fn navigation_menu_lists_each_place_with_its_context(cx: &mut gpui::TestAppConte
                     ContextMenuAction::NavigateTo { forward: to, row } if *to == forward => Some((
                         label.clone(),
                         model.entry_details.get(&ix).cloned(),
+                        model.entry_tooltips.get(&ix).cloned(),
                         shortcut.clone(),
                         row.clone(),
                     )),
@@ -72,6 +74,7 @@ fn navigation_menu_lists_each_place_with_its_context(cx: &mut gpui::TestAppConte
                 .map(|row| (
                     row.label.clone(),
                     Some(row.context.clone()),
+                    Some(format!("{}\n{}", row.label, row.context).into()),
                     None,
                     row.clone()
                 ))
