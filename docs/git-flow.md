@@ -86,7 +86,7 @@ A branch finishes into its type's parent. A feature, bugfix or hotfix whose reco
 | Method | Git |
 | --- | --- |
 | Merge commit | `merge --no-ff` |
-| Merge commit unless one | Fast-forward a branch with exactly one new commit, otherwise `--no-ff` |
+| Merge unless single commit | Fast-forward a branch with exactly one new commit, otherwise `--no-ff` |
 | Fast-forward | `merge --ff` |
 | Fast-forward only | `merge --ff-only`, refused when it can't |
 | Squash | `merge --squash`, then one commit |
@@ -98,7 +98,7 @@ The default comes from the settings, first match wins:
 3. `finish.no-ff`: Merge commit.
 4. `finish.ff` set to true: Fast-forward.
 5. Releases and hotfixes: Merge commit.
-6. Other types: Merge commit unless one.
+6. Other types: Merge unless single commit.
 
 Rebase first starts ticked with `finish.rebase`, `finish.merge = rebase` or `upstreamStrategy = rebase`. It is refused while the branch is checked out in its own worktree.
 

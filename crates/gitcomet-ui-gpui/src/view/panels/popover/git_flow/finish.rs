@@ -44,7 +44,7 @@ const METHODS: [(MergeMethod, &str, &str); 5] = [
     (
         MergeMethod::MergeCommitUnlessSingle,
         "git_flow_finish_method_unless_single",
-        "Merge commit unless one",
+        "Merge unless single commit",
     ),
     (
         MergeMethod::FastForward,
