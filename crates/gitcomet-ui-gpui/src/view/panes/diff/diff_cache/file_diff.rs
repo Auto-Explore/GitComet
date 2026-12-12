@@ -662,7 +662,7 @@ fn visual_kinds_for_file_diff_plan(
     plan: &gitcomet_core::file_diff::FileDiffPlan,
     old_source: &IndexedFileDiffSource,
     new_source: &IndexedFileDiffSource,
-    whitespace_mode: DiffWhitespaceMode,
+    comparison: DiffComparison,
 ) -> (
     Box<[gitcomet_core::file_diff::FileDiffRowKind]>,
     Box<[gitcomet_core::domain::DiffLineKind]>,
@@ -720,7 +720,8 @@ fn visual_kinds_for_file_diff_plan(
         }
     }
 
-    if whitespace_mode == DiffWhitespaceMode::Ignore {
+    let ignore_case = comparison.case == DiffCaseMode::Ignore;
+    if comparison.whitespace == DiffWhitespaceMode::Ignore {
         let mut run_ix = 0usize;
         while run_ix < plan.runs.len() {
             if matches!(plan.runs[run_ix].kind(), RK::Context) {
@@ -742,7 +743,12 @@ fn visual_kinds_for_file_diff_plan(
                 run_ix += 1;
             }
 
-            if old_stripped == new_stripped {
+            let unchanged = if ignore_case {
+                gitcomet_core::word_diff::eq_ignoring_case(&old_stripped, &new_stripped)
+            } else {
+                old_stripped == new_stripped
+            };
+            if unchanged {
                 for (neutral_run_ix, run) in
                     plan.runs.iter().enumerate().take(run_ix).skip(group_start)
                 {
@@ -759,6 +765,51 @@ fn visual_kinds_for_file_diff_plan(
                             .min(inline.len())
                     {
                         inline[inline_ix] = DK::Context;
+                    }
+                }
+            }
+        }
+    }
+
+    // Case is ignored a line at a time: a modified pair that differs only in
+    // case shows as context, even among lines that really changed. The last
+    // row carries a final newline added or removed, a whitespace change.
+    if ignore_case {
+        let final_newline_row = plan
+            .eof_newline
+            .filter(|_| comparison.whitespace == DiffWhitespaceMode::Show)
+            .map(|_| plan.row_count.saturating_sub(1));
+        for (run_ix, run) in plan.runs.iter().enumerate() {
+            let FileDiffPlanRun::Modify {
+                old_start,
+                new_start,
+                len,
+            } = *run
+            else {
+                continue;
+            };
+            let split_start = starts.split.get(run_ix).copied().unwrap_or(0);
+            let inline_start = starts.inline.get(run_ix).copied().unwrap_or(0);
+            for offset in 0..len {
+                if final_newline_row == Some(split_start.saturating_add(offset)) {
+                    continue;
+                }
+                let (Some(old), Some(new)) = (
+                    old_source.line_text(old_start.saturating_add(offset)),
+                    new_source.line_text(new_start.saturating_add(offset)),
+                ) else {
+                    continue;
+                };
+                if !gitcomet_core::word_diff::eq_ignoring_case(old.as_ref(), new.as_ref()) {
+                    continue;
+                }
+                if let Some(kind) = split.get_mut(split_start.saturating_add(offset)) {
+                    *kind = RK::Context;
+                }
+                let old_ix = inline_start.saturating_add(offset.saturating_mul(2));
+                for inline_ix in [old_ix, old_ix.saturating_add(1)] {
+                    if let Some(kind) = inline.get_mut(inline_ix) {
+                        *kind = DK::Context;
                     }
                 }
             }
@@ -784,14 +835,10 @@ impl StreamedFileDiffSource {
         plan: Arc<gitcomet_core::file_diff::FileDiffPlan>,
         old_source: IndexedFileDiffSource,
         new_source: IndexedFileDiffSource,
-        whitespace_mode: DiffWhitespaceMode,
+        comparison: DiffComparison,
     ) -> Self {
-        let (split_visual_kinds, inline_visual_kinds) = visual_kinds_for_file_diff_plan(
-            plan.as_ref(),
-            &old_source,
-            &new_source,
-            whitespace_mode,
-        );
+        let (split_visual_kinds, inline_visual_kinds) =
+            visual_kinds_for_file_diff_plan(plan.as_ref(), &old_source, &new_source, comparison);
         Self {
             plan,
             old_source,
@@ -2062,7 +2109,7 @@ pub(in crate::view) fn build_file_diff_cache_rebuild(
     file: &gitcomet_core::domain::FileDiffText,
     workdir: &std::path::Path,
 ) -> Result<FileDiffCacheRebuild, FileDiffCacheError> {
-    build_file_diff_cache_rebuild_with_patch(file, workdir, None, DiffWhitespaceMode::Show)
+    build_file_diff_cache_rebuild_with_patch(file, workdir, None, DiffComparison::default())
 }
 
 #[cfg(any(test, feature = "benchmarks"))]
@@ -2070,13 +2117,13 @@ pub(in crate::view) fn build_file_diff_cache_rebuild_with_patch(
     file: &gitcomet_core::domain::FileDiffText,
     workdir: &std::path::Path,
     patch_diff: Option<&gitcomet_core::domain::Diff>,
-    whitespace_mode: DiffWhitespaceMode,
+    comparison: DiffComparison,
 ) -> Result<FileDiffCacheRebuild, FileDiffCacheError> {
     build_file_diff_cache_with_engine(
         file,
         workdir,
         patch_diff,
-        whitespace_mode,
+        comparison,
         DiffEngine::LineByLine,
         gitcomet_difftastic::Request::Visible(&gitcomet_core::services::CancellationToken::new()),
     )
@@ -2086,7 +2133,7 @@ pub(in crate::view) fn build_file_diff_cache_with_engine(
     file: &gitcomet_core::domain::FileDiffText,
     workdir: &std::path::Path,
     patch_diff: Option<&gitcomet_core::domain::Diff>,
-    whitespace_mode: DiffWhitespaceMode,
+    comparison: DiffComparison,
     engine: DiffEngine,
     request: gitcomet_difftastic::Request<'_>,
 ) -> Result<FileDiffCacheRebuild, FileDiffCacheError> {
@@ -2135,9 +2182,9 @@ pub(in crate::view) fn build_file_diff_cache_with_engine(
         old_source,
         new_source,
         if structural.diff.is_some() {
-            DiffWhitespaceMode::Show
+            DiffComparison::default()
         } else {
-            whitespace_mode
+            comparison
         },
     );
     if let Some(diff) = structural.diff {

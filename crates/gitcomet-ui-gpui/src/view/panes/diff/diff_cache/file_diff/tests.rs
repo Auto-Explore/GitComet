@@ -46,7 +46,7 @@ fn file_backed_lines_are_read_once_across_frames() {
 fn streamed_file_diff_source_for_test_with_mode(
     old: &str,
     new: &str,
-    whitespace_mode: DiffWhitespaceMode,
+    comparison: DiffComparison,
 ) -> Arc<StreamedFileDiffSource> {
     let old_text_arc = Arc::<str>::from(old);
     let new_text_arc = Arc::<str>::from(new);
@@ -61,15 +61,12 @@ fn streamed_file_diff_source_for_test_with_mode(
         new_source.line_starts.as_ref(),
     ));
     Arc::new(StreamedFileDiffSource::new(
-        plan,
-        old_source,
-        new_source,
-        whitespace_mode,
+        plan, old_source, new_source, comparison,
     ))
 }
 
 fn streamed_file_diff_source_for_test(old: &str, new: &str) -> Arc<StreamedFileDiffSource> {
-    streamed_file_diff_source_for_test_with_mode(old, new, DiffWhitespaceMode::Show)
+    streamed_file_diff_source_for_test_with_mode(old, new, DiffComparison::default())
 }
 
 fn prepare_test_document(
@@ -145,7 +142,7 @@ fn file_diff_visual_kinds_ignore_whitespace_only_changes() {
     let source = streamed_file_diff_source_for_test_with_mode(
         "let\tvalue = 1;\n",
         "let value=1;\n",
-        DiffWhitespaceMode::Ignore,
+        DiffWhitespaceMode::Ignore.into(),
     );
     let split = PagedFileDiffRows::new(Arc::clone(&source), 1);
     let inline = PagedFileDiffInlineRows::new(Arc::clone(&source), 1);
@@ -193,12 +190,162 @@ fn file_diff_visual_kinds_ignore_whitespace_only_changes() {
     assert!(inline.scrollbar_markers().is_empty());
 }
 
+fn visual_kinds_for_test(
+    old: &str,
+    new: &str,
+    comparison: DiffComparison,
+) -> (
+    Vec<gitcomet_core::file_diff::FileDiffRowKind>,
+    Vec<gitcomet_core::domain::DiffLineKind>,
+) {
+    let source = streamed_file_diff_source_for_test_with_mode(old, new, comparison);
+    let split = PagedFileDiffRows::new(Arc::clone(&source), 1);
+    let inline = PagedFileDiffInlineRows::new(Arc::clone(&source), 1);
+    (
+        (0..split.len_hint())
+            .map(|ix| split.visual_kind(ix).expect("split visual kind"))
+            .collect(),
+        (0..inline.len_hint())
+            .map(|ix| inline.visual_kind(ix).expect("inline visual kind"))
+            .collect(),
+    )
+}
+
+const IGNORE_CASE: DiffComparison = DiffComparison {
+    whitespace: DiffWhitespaceMode::Show,
+    case: DiffCaseMode::Ignore,
+};
+
+#[test]
+fn file_diff_visual_kinds_ignore_case_only_changes() {
+    use gitcomet_core::domain::DiffLineKind as DK;
+    use gitcomet_core::file_diff::FileDiffRowKind as RK;
+
+    let (old, new) = ("SELECT name\n", "select name\n");
+    let source = streamed_file_diff_source_for_test_with_mode(old, new, IGNORE_CASE);
+    let split = PagedFileDiffRows::new(Arc::clone(&source), 1);
+    let inline = PagedFileDiffInlineRows::new(Arc::clone(&source), 1);
+
+    // The rows still pair the two exact texts; only their look is neutral.
+    let row = split.row(0).expect("split row");
+    assert_eq!(row.kind, RK::Modify);
+    assert_eq!(row.old.as_deref(), Some("SELECT name"));
+    assert_eq!(row.new.as_deref(), Some("select name"));
+    assert_eq!(split.visual_kind(0), Some(RK::Context));
+    assert_eq!(inline.visual_kind(0), Some(DK::Context));
+    assert_eq!(inline.visual_kind(1), Some(DK::Context));
+    assert!(split.change_blocks().is_empty());
+    assert!(inline.change_blocks().is_empty());
+    assert!(split.scrollbar_markers().is_empty());
+    assert!(inline.scrollbar_markers().is_empty());
+
+    // Case counts by default.
+    assert_eq!(
+        visual_kinds_for_test(old, new, DiffComparison::default()),
+        (vec![RK::Modify], vec![DK::Remove, DK::Add])
+    );
+}
+
+#[test]
+fn file_diff_visual_kinds_ignore_case_one_line_at_a_time() {
+    use gitcomet_core::domain::DiffLineKind as DK;
+    use gitcomet_core::file_diff::FileDiffRowKind as RK;
+
+    // One modified block: the first line changes case only, the second a word.
+    let (split, inline) = visual_kinds_for_test(
+        "SELECT name\nFROM users\nkeep\n",
+        "select name\nfrom accounts\nkeep\n",
+        IGNORE_CASE,
+    );
+
+    assert_eq!(split, vec![RK::Context, RK::Modify, RK::Context]);
+    assert_eq!(
+        inline,
+        vec![DK::Context, DK::Context, DK::Remove, DK::Add, DK::Context]
+    );
+}
+
+#[test]
+fn file_diff_visual_kinds_ignoring_case_keep_whitespace_changes() {
+    use gitcomet_core::file_diff::FileDiffRowKind as RK;
+
+    let (old, new) = ("SELECT  name\n", "select name\n");
+
+    assert_eq!(
+        visual_kinds_for_test(old, new, IGNORE_CASE).0,
+        vec![RK::Modify]
+    );
+    assert_eq!(
+        visual_kinds_for_test(old, new, DiffWhitespaceMode::Ignore.into()).0,
+        vec![RK::Modify]
+    );
+    assert_eq!(
+        visual_kinds_for_test(
+            old,
+            new,
+            DiffComparison {
+                whitespace: DiffWhitespaceMode::Ignore,
+                case: DiffCaseMode::Ignore,
+            },
+        )
+        .0,
+        vec![RK::Context]
+    );
+}
+
+/// The last pair carries a final newline added or removed, so ignoring case
+/// alone must not hide it.
+#[test]
+fn file_diff_visual_kinds_ignoring_case_keep_a_final_newline_change() {
+    use gitcomet_core::domain::DiffLineKind as DK;
+    use gitcomet_core::file_diff::FileDiffRowKind as RK;
+
+    for (old, new) in [
+        ("keep\nOLD\n", "keep\nold"),
+        ("keep\nOLD", "keep\nold\n"),
+        ("keep\nsame\n", "keep\nsame"),
+    ] {
+        assert_eq!(
+            visual_kinds_for_test(old, new, IGNORE_CASE),
+            (
+                vec![RK::Context, RK::Modify],
+                vec![DK::Context, DK::Remove, DK::Add]
+            ),
+            "{old:?} -> {new:?}"
+        );
+    }
+    // Both sides lack the final newline: only case differs.
+    assert_eq!(
+        visual_kinds_for_test("keep\nOLD", "keep\nold", IGNORE_CASE),
+        (
+            vec![RK::Context, RK::Context],
+            vec![DK::Context, DK::Context, DK::Context]
+        )
+    );
+    // Ignoring whitespace also ignores the line end, even beside a line that
+    // really changed.
+    assert_eq!(
+        visual_kinds_for_test(
+            "a\nOLD\n",
+            "b\nold",
+            DiffComparison {
+                whitespace: DiffWhitespaceMode::Ignore,
+                case: DiffCaseMode::Ignore,
+            },
+        ),
+        (
+            vec![RK::Modify, RK::Context],
+            vec![DK::Remove, DK::Add, DK::Context, DK::Context]
+        )
+    );
+}
+
 #[test]
 fn file_diff_visual_kinds_ignore_line_break_only_changes() {
     let source = streamed_file_diff_source_for_test_with_mode(
         "foo\nbar\n",
         "foobar\n",
-        DiffWhitespaceMode::Ignore,
+        DiffWhitespaceMode::Ignore.into(),
     );
     let split = PagedFileDiffRows::new(Arc::clone(&source), 1);
     let inline = PagedFileDiffInlineRows::new(Arc::clone(&source), 1);
@@ -256,7 +403,7 @@ fn file_diff_change_blocks_drop_whitespace_only_blocks_when_ignored() {
     let ignored = streamed_file_diff_source_for_test_with_mode(
         old_text,
         new_text,
-        DiffWhitespaceMode::Ignore,
+        DiffWhitespaceMode::Ignore.into(),
     );
     assert_eq!(
         PagedFileDiffRows::new(Arc::clone(&ignored), 1).change_blocks(),
@@ -430,7 +577,7 @@ fn a_patch_without_hunks_diffs_the_decoded_sides_itself() {
         &file,
         Path::new("/tmp/repo"),
         Some(&binary_patch),
-        DiffWhitespaceMode::Show,
+        DiffComparison::default(),
     )
     .expect("rebuild");
     assert!(
@@ -487,7 +634,7 @@ fn a_cancelled_line_diff_skips_the_file_read() {
             &file,
             dir.path(),
             None,
-            DiffWhitespaceMode::Show,
+            DiffComparison::default(),
             DiffEngine::LineByLine,
             gitcomet_difftastic::Request::Visible(&cancellation)
         ),
@@ -543,7 +690,7 @@ fn resolved_lfs_diff_uses_content_changes_instead_of_pointer_hunks() {
         &file,
         Path::new("/tmp"),
         Some(&patch),
-        DiffWhitespaceMode::Show,
+        DiffComparison::default(),
     )
     .unwrap();
     assert_eq!(

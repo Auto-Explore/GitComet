@@ -2,6 +2,19 @@ use super::*;
 use std::sync::Arc;
 
 impl DiffRenderer {
+    fn file_diff_word_ranges(
+        &self,
+        old: &gitcomet_core::file_diff::FileDiffLineText,
+        new: &gitcomet_core::file_diff::FileDiffLineText,
+    ) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
+        match self.diff_case_mode {
+            DiffCaseMode::Sensitive => capped_word_diff_ranges_for_file_diff_texts(old, new),
+            DiffCaseMode::Ignore => {
+                capped_word_diff_ranges_for_file_diff_texts_ignoring_case(old, new)
+            }
+        }
+    }
+
     pub(in crate::view) fn file_diff_inline_word_ranges(
         &mut self,
         inline_ix: usize,
@@ -30,8 +43,7 @@ impl DiffRenderer {
         let ranges = self
             .file_diff_inline_modify_pair_texts(inline_ix)
             .map(|(old, new, kind)| {
-                let (old_ranges, new_ranges) =
-                    capped_word_diff_ranges_for_file_diff_texts(&old, &new);
+                let (old_ranges, new_ranges) = self.file_diff_word_ranges(&old, &new);
                 match kind {
                     gitcomet_core::domain::DiffLineKind::Remove => old_ranges,
                     gitcomet_core::domain::DiffLineKind::Add => new_ranges,
@@ -94,7 +106,7 @@ impl DiffRenderer {
             Some((row.old.clone()?, row.new.clone()?))
         });
         let (old_ranges, new_ranges) = pair
-            .map(|(old, new)| capped_word_diff_ranges_for_file_diff_texts(&old, &new))
+            .map(|(old, new)| self.file_diff_word_ranges(&old, &new))
             .unwrap_or_default();
 
         let ranges = FileDiffSplitWordHighlights {

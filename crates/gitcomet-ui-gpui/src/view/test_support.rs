@@ -424,6 +424,10 @@ pub(in crate::view) fn diff_whitespace_mode(view: &GitCometView) -> DiffWhitespa
     view.diff_whitespace_mode
 }
 
+pub(in crate::view) fn diff_case_mode(view: &GitCometView, cx: &gpui::App) -> DiffCaseMode {
+    view.ui_model.read(cx).preferences.diff.case_mode
+}
+
 pub(in crate::view) fn diff_reveal_whitespace_chars(view: &GitCometView) -> bool {
     view.diff_reveal_whitespace_chars
 }

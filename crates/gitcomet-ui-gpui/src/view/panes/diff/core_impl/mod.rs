@@ -1070,6 +1070,32 @@ impl DiffRenderer {
         }
 
         self.diff_whitespace_mode = next;
+        self.diff_comparison_changed(cx);
+    }
+
+    pub(in crate::view) fn set_diff_case_mode(
+        &mut self,
+        next: DiffCaseMode,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.diff_case_mode == next {
+            return;
+        }
+
+        self.diff_case_mode = next;
+        self.diff_comparison_changed(cx);
+    }
+
+    pub(in crate::view) fn diff_comparison(&self) -> DiffComparison {
+        DiffComparison {
+            whitespace: self.diff_whitespace_mode,
+            case: self.diff_case_mode,
+        }
+    }
+
+    /// The rows that show as changed, and the words highlighted in them,
+    /// follow the comparison: both are rebuilt.
+    fn diff_comparison_changed(&mut self, cx: &mut gpui::Context<Self>) {
         self.diff_selection_anchor = None;
         self.diff_selection_range = None;
         self.diff_focused_change_block = None;
