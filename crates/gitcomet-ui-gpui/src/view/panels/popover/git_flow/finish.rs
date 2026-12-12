@@ -5,7 +5,7 @@
 use super::super::host::single_line_input;
 use super::super::{
     ConfirmDialog, DIALOG_640_WIDTH, PopoverHost, checkbox_row, dialog_cancel_button, hotkey_hint,
-    input_label, popover_detail, segment_button, segmented_row,
+    input_label, popover_detail, popover_scaled_px_fn, segment_button, segmented_row,
 };
 use super::availability::{COMMAND_PAUSED, finishable_topic, flow_config, git_flow_paused};
 use super::dialog_parts::{
@@ -15,6 +15,7 @@ use super::dialog_parts::{
 use crate::kit::interaction::ControlActivation;
 use crate::theme::AppTheme;
 use crate::view::components::{self, ControlInteractionExt as _, TextInput};
+use crate::view::icons::svg_icon;
 use crate::view::{GitFlowPopoverKind, PopoverKind, RepoPopoverKind};
 use gitcomet_core::git_flow::config::{FlowConfig, TopicType};
 use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts};
@@ -587,13 +588,23 @@ fn more_rows(
         },
     )
     .style(components::ButtonStyle::Transparent)
+    .start_slot(svg_icon(
+        if form.more_options {
+            "icons/chevron_down.svg"
+        } else {
+            "icons/chevron_right.svg"
+        },
+        theme.colors.foreground.secondary,
+        popover_scaled_px_fn(cx)(12.0),
+    ))
     .on_click(theme, cx, |this, _e, _w, cx| {
         if let Some(form) = this.git_flow.finish.as_mut() {
             form.more_options = !form.more_options;
         }
         cx.notify();
     });
-    let mut rows = vec![div().px_1().flex().child(toggle).into_any_element()];
+    // The button's own inset puts its chevron on the dialog's edge.
+    let mut rows = vec![div().flex().child(toggle).into_any_element()];
     if !form.more_options {
         return rows;
     }
