@@ -270,18 +270,7 @@ impl SidebarPaneView {
                 patch.as_ref().and_then(|patch| patch.detail.as_ref()),
                 |line, detail| {
                     line.child(
-                        div()
-                            .debug_selector(move || format!("submodule_extension_detail_{ix}"))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap(ctx.gap())
-                            .children(
-                                ctx.spans(
-                                    &detail.spans,
-                                    &format!("submodule_extension_detail_{ix}"),
-                                ),
-                            ),
+                        ctx.detail_spans(&detail.spans, format!("submodule_extension_detail_{ix}")),
                     )
                 },
             );

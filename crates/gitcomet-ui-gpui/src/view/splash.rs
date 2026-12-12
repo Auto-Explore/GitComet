@@ -662,6 +662,42 @@ impl GitCometView {
             .into_any_element()
     }
 
+    /// A focused diff window's pane, with its two sides' labels above it.
+    fn focused_diff_content(&self, pane: &FocusedDiffPane) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .text_color(self.theme.colors.foreground.secondary)
+                    .child(
+                        div()
+                            .debug_selector(|| "focused_diff_left_label".to_string())
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .child(format!("Before: {}", pane.labels[0])),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "focused_diff_right_label".to_string())
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .child(format!("After: {}", pane.labels[1])),
+                    ),
+            )
+            .child(div().flex_1().min_h(px(0.0)).child(pane.pane.view()))
+            .into_any_element()
+    }
+
     pub(super) fn center_content(
         &mut self,
         window: &mut Window,
@@ -670,38 +706,7 @@ impl GitCometView {
         let home_active = self.is_home_screen_active();
         self.home.update(cx, |home, _| home.set_active(home_active));
         if let Some(pane) = &self.focused_diff_pane {
-            return div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.0))
-                .child(
-                    div()
-                        .flex()
-                        .gap_3()
-                        .px_2()
-                        .py_1()
-                        .text_xs()
-                        .text_color(self.theme.colors.foreground.secondary)
-                        .child(
-                            div()
-                                .debug_selector(|| "focused_diff_left_label".to_string())
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .truncate()
-                                .child(format!("Before: {}", pane.labels[0])),
-                        )
-                        .child(
-                            div()
-                                .debug_selector(|| "focused_diff_right_label".to_string())
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .truncate()
-                                .child(format!("After: {}", pane.labels[1])),
-                        ),
-                )
-                .child(div().flex_1().min_h(px(0.0)).child(pane.pane.view()))
-                .into_any_element();
+            return self.focused_diff_content(pane);
         }
 
         let theme = self.theme;
