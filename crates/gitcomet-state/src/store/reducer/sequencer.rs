@@ -52,7 +52,9 @@ pub(super) fn rebase_continue(
         return Vec::new();
     }
     if git_flow::finish_paused(state, repo_id) {
-        let command = GitFlowCommandKind::Continue { push_failed: false };
+        let command = GitFlowCommandKind::Continue {
+            finished_locally: None,
+        };
         return git_flow::command_effects(state, repo_id, command);
     }
     begin_local_action(state, repo_id);

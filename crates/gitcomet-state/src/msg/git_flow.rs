@@ -7,6 +7,7 @@ use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts};
 use gitcomet_core::git_flow::finish::FinishOptions;
 use gitcomet_core::git_flow::plan::{FlowFetch, FlowPlan, StartOptions};
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
+use gitcomet_core::services::CommandOutput;
 
 /// What the user asks of Git Flow.
 #[derive(Clone, Debug)]
@@ -59,8 +60,9 @@ impl GitFlowMsg {
 }
 
 /// A Git Flow command as the command log and its completion know it.
-/// `push_failed` is set by the run when every local step finished and only
-/// the push failed; Retry push continues from there.
+/// `finished_locally` is set by the run when every local step finished and
+/// only the push failed, holding what the local steps printed; Retry push
+/// continues from there.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub enum GitFlowCommandKind {
     SaveSettings {
@@ -73,14 +75,14 @@ pub enum GitFlowCommandKind {
     Finish {
         options: Box<FinishOptions>,
         plan: FlowPlan,
-        push_failed: bool,
+        finished_locally: Option<Box<CommandOutput>>,
     },
     Continue {
-        push_failed: bool,
+        finished_locally: Option<Box<CommandOutput>>,
     },
     Abort,
     RetryPush {
-        push_failed: bool,
+        finished_locally: Option<Box<CommandOutput>>,
     },
     DiscardRecord,
 }
@@ -98,25 +100,36 @@ impl GitFlowCommandKind {
         }
     }
 
-    /// Records that only the push failed, for the retry and the error.
-    pub(crate) fn mark_push_failed(&mut self) {
+    /// Records that only the push failed, with the local steps' output, for
+    /// the retry and the command log.
+    pub(crate) fn mark_push_failed(&mut self, local: CommandOutput) {
         match self {
-            Self::Finish { push_failed, .. }
-            | Self::Continue { push_failed }
-            | Self::RetryPush { push_failed } => *push_failed = true,
+            Self::Finish {
+                finished_locally, ..
+            }
+            | Self::Continue { finished_locally }
+            | Self::RetryPush { finished_locally } => *finished_locally = Some(Box::new(local)),
             Self::SaveSettings { .. } | Self::Start { .. } | Self::Abort | Self::DiscardRecord => {}
         }
     }
 
-    pub fn push_failed(&self) -> bool {
+    /// What the local steps printed, when they all finished and only the push
+    /// failed.
+    pub fn finished_locally(&self) -> Option<&CommandOutput> {
         match self {
-            Self::Finish { push_failed, .. }
-            | Self::Continue { push_failed }
-            | Self::RetryPush { push_failed } => *push_failed,
+            Self::Finish {
+                finished_locally, ..
+            }
+            | Self::Continue { finished_locally }
+            | Self::RetryPush { finished_locally } => finished_locally.as_deref(),
             Self::SaveSettings { .. } | Self::Start { .. } | Self::Abort | Self::DiscardRecord => {
-                false
+                None
             }
         }
+    }
+
+    pub fn push_failed(&self) -> bool {
+        self.finished_locally().is_some()
     }
 
     /// What runs again after a sign-in prompt: Continue once the engine has
@@ -125,7 +138,8 @@ impl GitFlowCommandKind {
     pub(crate) fn retry_msg(self, repo_id: RepoId) -> Option<super::Msg> {
         let message = match self {
             Self::Finish {
-                push_failed: true, ..
+                finished_locally: Some(_),
+                ..
             }
             | Self::Continue { .. } => GitFlowMsg::Continue { repo_id },
             Self::Finish { options, plan, .. } => GitFlowMsg::Finish {
@@ -148,9 +162,12 @@ impl GitFlowCommandKind {
             Self::Start { .. } => "Git Flow start",
             // Read with " failed" after it in the error.
             Self::Finish {
-                push_failed: true, ..
+                finished_locally: Some(_),
+                ..
             }
-            | Self::Continue { push_failed: true } => "Git Flow: Finished locally, but the push",
+            | Self::Continue {
+                finished_locally: Some(_),
+            } => "Git Flow: Finished locally, but the push",
             Self::Finish { .. } => "Git Flow finish",
             Self::Continue { .. } => "Git Flow continue",
             Self::Abort => "Git Flow abort",

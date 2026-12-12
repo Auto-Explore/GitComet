@@ -116,11 +116,14 @@ pub(super) fn schedule_command(
                 discard_unreadable_record(repo, &token).map(FlowOutcome::Completed)
             }
         })?;
-        if let (FlowOutcome::PushFailed { .. }, RepoCommandKind::GitFlow(command)) =
-            (&outcome, kind)
-        {
-            command.mark_push_failed();
+        match outcome {
+            FlowOutcome::Completed(output) => Ok(output),
+            FlowOutcome::PushFailed { local, error } => {
+                if let RepoCommandKind::GitFlow(command) = kind {
+                    command.mark_push_failed(local);
+                }
+                Err(error)
+            }
         }
-        outcome.into_result()
     });
 }

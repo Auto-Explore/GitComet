@@ -73,16 +73,6 @@ pub enum FlowOutcome {
     },
 }
 
-impl FlowOutcome {
-    /// The output, or the push's error.
-    pub fn into_result(self) -> Result<CommandOutput> {
-        match self {
-            Self::Completed(output) => Ok(output),
-            Self::PushFailed { error, .. } => Err(error),
-        }
-    }
-}
-
 /// The settings as the repository holds them now.
 fn current_config(inputs: &GitFlowInputs) -> Result<FlowConfig> {
     FlowConfig::parse(&inputs.config)

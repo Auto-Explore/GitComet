@@ -64,13 +64,18 @@ pub(super) fn reduce_msg(
             options,
             plan,
         } => return finish(state, repo_id, options, plan),
-        GitFlowMsg::Continue { repo_id } => {
-            (repo_id, GitFlowCommandKind::Continue { push_failed: false })
-        }
+        GitFlowMsg::Continue { repo_id } => (
+            repo_id,
+            GitFlowCommandKind::Continue {
+                finished_locally: None,
+            },
+        ),
         GitFlowMsg::Abort { repo_id } => (repo_id, GitFlowCommandKind::Abort),
         GitFlowMsg::RetryPush { repo_id } => (
             repo_id,
-            GitFlowCommandKind::RetryPush { push_failed: false },
+            GitFlowCommandKind::RetryPush {
+                finished_locally: None,
+            },
         ),
         GitFlowMsg::DiscardRecord { repo_id } => (repo_id, GitFlowCommandKind::DiscardRecord),
     };
@@ -116,7 +121,7 @@ fn finish(
         GitFlowCommandKind::Finish {
             options: Box::new(options),
             plan,
-            push_failed: false,
+            finished_locally: None,
         },
     );
     effects.extend(remembered);

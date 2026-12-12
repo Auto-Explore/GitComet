@@ -1185,13 +1185,7 @@ pub(super) fn push_command_log(
         command: command_text,
         summary,
         stdout: command_log_text(&output.stdout),
-        stderr: if output.stderr.is_empty() {
-            error
-                .map(format_error_for_user)
-                .map_or_else(|| Arc::from(""), |text| command_log_text(&text))
-        } else {
-            command_log_text(&output.stderr)
-        },
+        stderr: command_log_text(&command_stderr(output, error)),
         announce_success: command_success_is_worth_announcing(command),
         handled_by_prompt,
         failure_id: error.and_then(|error| match error.kind() {
@@ -1201,6 +1195,15 @@ pub(super) fn push_command_log(
         hook_operation_id: repo_state.feedback.command_log_operation_id,
     };
     repo_state.feedback_mut().push_command_result(entry);
+}
+
+/// What the command printed to stderr, then its error, one per line.
+fn command_stderr(output: &CommandOutput, error: Option<&Error>) -> String {
+    match error.map(format_error_for_user) {
+        None => output.stderr.clone(),
+        Some(error) if output.stderr.is_empty() => error,
+        Some(error) => format!("{}\n{error}", output.stderr.trim_end()),
+    }
 }
 
 pub(super) fn push_action_log(

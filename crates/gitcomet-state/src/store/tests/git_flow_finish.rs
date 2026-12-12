@@ -106,6 +106,11 @@ fn finish_msg() -> Msg {
     })
 }
 
+/// What a finish's local steps printed before its push failed.
+fn finished_locally() -> Option<Box<CommandOutput>> {
+    Some(Box::new(CommandOutput::empty_success("git flow")))
+}
+
 fn kind(command: GitFlowCommandKind) -> RepoCommandKind {
     RepoCommandKind::GitFlow(command)
 }
@@ -118,12 +123,14 @@ fn every_command() -> Vec<(Msg, GitFlowCommandKind)> {
             GitFlowCommandKind::Finish {
                 options: Box::new(options),
                 plan,
-                push_failed: false,
+                finished_locally: None,
             },
         ),
         (
             Msg::GitFlow(GitFlowMsg::Continue { repo_id: REPO }),
-            GitFlowCommandKind::Continue { push_failed: false },
+            GitFlowCommandKind::Continue {
+                finished_locally: None,
+            },
         ),
         (
             Msg::GitFlow(GitFlowMsg::Abort { repo_id: REPO }),
@@ -131,7 +138,9 @@ fn every_command() -> Vec<(Msg, GitFlowCommandKind)> {
         ),
         (
             Msg::GitFlow(GitFlowMsg::RetryPush { repo_id: REPO }),
-            GitFlowCommandKind::RetryPush { push_failed: false },
+            GitFlowCommandKind::RetryPush {
+                finished_locally: None,
+            },
         ),
         (
             Msg::GitFlow(GitFlowMsg::DiscardRecord { repo_id: REPO }),
@@ -231,7 +240,7 @@ fn a_finish_lists_its_steps_and_a_failed_push_is_marked_for_retry() {
             kind(GitFlowCommandKind::Finish {
                 options: Box::new(options.clone()),
                 plan: plan.clone(),
-                push_failed: false,
+                finished_locally: None,
             })
             .finished(REPO, Ok(CommandOutput::empty_success("git flow"))),
         ),
@@ -250,13 +259,19 @@ fn a_finish_lists_its_steps_and_a_failed_push_is_marked_for_retry() {
             kind(GitFlowCommandKind::Finish {
                 options: Box::new(options),
                 plan,
-                push_failed: true,
+                finished_locally: Some(Box::new(CommandOutput {
+                    stdout: "Merge feature/x into develop".to_owned(),
+                    stderr: "merge note".to_owned(),
+                    ..CommandOutput::empty_success("git flow")
+                })),
             })
             .finished(REPO, Err(Error::new(ErrorKind::Backend("rejected".into())))),
         ),
     );
     let entry = state.repos[0].feedback.command_log.last().expect("logged");
     assert_eq!(entry.kind, CommandLogKind::GitFlowPushFailed);
+    assert_eq!(&*entry.stdout, "Merge feature/x into develop");
+    assert_eq!(&*entry.stderr, "merge note\nrejected");
     assert!(
         entry
             .summary
@@ -271,7 +286,9 @@ fn continue_and_abort_of_a_merge_or_rebase_act_on_a_paused_finish() {
     for (message, expected) in [
         (
             Msg::RebaseContinue { repo_id: REPO },
-            GitFlowCommandKind::Continue { push_failed: false },
+            GitFlowCommandKind::Continue {
+                finished_locally: None,
+            },
         ),
         (
             Msg::RebaseAbort { repo_id: REPO },
@@ -384,7 +401,7 @@ fn a_retry_after_sign_in_continues_once_the_finish_recorded_progress() {
         replay(GitFlowCommandKind::Finish {
             options: Box::new(options.clone()),
             plan: plan.clone(),
-            push_failed: true,
+            finished_locally: finished_locally(),
         }),
         Some(Msg::GitFlow(GitFlowMsg::Continue { repo_id: REPO }))
     ));
@@ -392,17 +409,21 @@ fn a_retry_after_sign_in_continues_once_the_finish_recorded_progress() {
         replay(GitFlowCommandKind::Finish {
             options: Box::new(options.clone()),
             plan: plan.clone(),
-            push_failed: false,
+            finished_locally: None,
         }),
         Some(Msg::GitFlow(GitFlowMsg::Finish { repo_id: REPO, options: sent_options, plan: sent_plan }))
             if sent_options == options && sent_plan == plan
     ));
     assert!(matches!(
-        replay(GitFlowCommandKind::Continue { push_failed: true }),
+        replay(GitFlowCommandKind::Continue {
+            finished_locally: finished_locally(),
+        }),
         Some(Msg::GitFlow(GitFlowMsg::Continue { repo_id: REPO }))
     ));
     assert!(matches!(
-        replay(GitFlowCommandKind::RetryPush { push_failed: true }),
+        replay(GitFlowCommandKind::RetryPush {
+            finished_locally: finished_locally(),
+        }),
         Some(Msg::GitFlow(GitFlowMsg::RetryPush { repo_id: REPO }))
     ));
     for local in [GitFlowCommandKind::Abort, GitFlowCommandKind::DiscardRecord] {
@@ -420,7 +441,9 @@ fn a_retried_command_carries_the_staged_sign_in() {
     };
     let mut effect = Effect::RepoCommand(RepoCommandEffect::GitFlow(GitFlowRun {
         repo_id: REPO,
-        command: GitFlowCommandKind::Continue { push_failed: false },
+        command: GitFlowCommandKind::Continue {
+            finished_locally: None,
+        },
         auth: None,
     }));
     *effect
@@ -507,7 +530,7 @@ fn a_finish_whose_push_alone_fails_is_marked_for_retry_push() {
             command: GitFlowCommandKind::Finish {
                 options: Box::new(options),
                 plan,
-                push_failed: false,
+                finished_locally: None,
             },
             auth: None,
         })),
@@ -529,14 +552,12 @@ fn a_finish_whose_push_alone_fails_is_marked_for_retry_push() {
         })
         .expect("the command finished");
     assert!(result.is_err());
+    let RepoCommandKind::GitFlow(command) = command else {
+        panic!("{command:?}");
+    };
+    let local = command.finished_locally().expect("only the push failed");
     assert!(
-        matches!(
-            command,
-            RepoCommandKind::GitFlow(GitFlowCommandKind::Finish {
-                push_failed: true,
-                ..
-            })
-        ),
-        "{command:?}"
+        local.stdout.contains("Merge feature/x into develop"),
+        "{local:?}"
     );
 }

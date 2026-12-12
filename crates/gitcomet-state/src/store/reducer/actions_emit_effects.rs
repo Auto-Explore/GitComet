@@ -1214,12 +1214,17 @@ pub(super) fn repo_command_finished(
             push_command_log(inputs, repo_state, true, &command, &output, None, false);
         }
         Err(e) => {
+            let nothing = CommandOutput::default();
+            let printed = match &command {
+                RepoCommandKind::GitFlow(command) => command.finished_locally(),
+                _ => None,
+            };
             push_command_log(
                 inputs,
                 repo_state,
                 false,
                 &command,
-                &CommandOutput::default(),
+                printed.unwrap_or(&nothing),
                 Some(&e),
                 handled_by_prompt,
             );
