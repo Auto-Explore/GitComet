@@ -246,28 +246,28 @@ pub fn step_six_types<'a>(
     })
 }
 
-/// Finish's one fetch: the branch, every base branch, and the branches of the
-/// types step 6 merges into. `None` when `gitflow.<type>.finish.fetch` is
-/// false or there is no remote.
+/// Finish's one fetch: the branch and every base branch the remote has, and
+/// the branches of the types step 6 merges into. `remote_branches` lists the
+/// Git Flow remote's branches, `None` when there is no such remote; a branch
+/// the remote lacks would fail the whole fetch. `None` when
+/// `gitflow.<type>.finish.fetch` is false, there is no remote or nothing to
+/// fetch.
 pub fn finish_fetch(
     config: &FlowConfig,
     topic: &TopicType,
     branch: &str,
-    has_remote: bool,
+    remote_branches: Option<&[&str]>,
 ) -> Option<FlowFetch> {
-    if !has_remote || config.bool_option(&topic.id, FINISH, "fetch") == Some(false) {
+    let published = remote_branches?;
+    if config.bool_option(&topic.id, FINISH, "fetch") == Some(false) {
         return None;
     }
     let remote = &config.remote;
-    let mut refspecs = vec![format!(
-        "+refs/heads/{branch}:refs/remotes/{remote}/{branch}"
-    )];
-    for base in &config.bases {
-        refspecs.push(format!(
-            "+refs/heads/{0}:refs/remotes/{remote}/{0}",
-            base.name
-        ));
-    }
+    let mut refspecs: Vec<String> = std::iter::once(branch)
+        .chain(config.bases.iter().map(|base| base.name.as_str()))
+        .filter(|name| published.contains(name))
+        .map(|name| format!("+refs/heads/{name}:refs/remotes/{remote}/{name}"))
+        .collect();
     for other in step_six_types(config, topic).filter(|other| !other.prefix.is_empty()) {
         refspecs.push(format!(
             "+refs/heads/{0}*:refs/remotes/{remote}/{0}*",
@@ -275,7 +275,7 @@ pub fn finish_fetch(
         ));
     }
     refspecs.dedup();
-    Some(FlowFetch {
+    (!refspecs.is_empty()).then(|| FlowFetch {
         remote: remote.clone(),
         refspecs,
     })

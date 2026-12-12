@@ -772,8 +772,9 @@ fn test_push_carries_the_chosen_remote_delete_alone_or_with_the_branches() {
 fn test_finish_fetch_brings_the_branch_bases_and_open_releases() {
     let config = config();
     let topic = |id: &str| config.topics.iter().find(|t| t.id == id).unwrap();
+    let published = ["main", "develop", "hotfix/1.0.1", "feature/x"];
     assert_eq!(
-        finish_fetch(&config, topic("hotfix"), "hotfix/1.0.1", true),
+        finish_fetch(&config, topic("hotfix"), "hotfix/1.0.1", Some(&published)),
         Some(FlowFetch {
             remote: "origin".to_owned(),
             refspecs: vec![
@@ -785,15 +786,34 @@ fn test_finish_fetch_brings_the_branch_bases_and_open_releases() {
         })
     );
     assert_eq!(
-        finish_fetch(&config, topic("feature"), "feature/x", true).map(|f| f.refspecs.len()),
+        finish_fetch(&config, topic("feature"), "feature/x", Some(&published))
+            .map(|f| f.refspecs.len()),
         Some(3)
     );
     assert_eq!(
-        finish_fetch(&config, topic("feature"), "feature/x", false),
+        finish_fetch(&config, topic("feature"), "feature/x", None),
         None
     );
     let off = configured(&[("feature.finish.fetch", "false")]);
-    assert_eq!(finish_fetch(&off, &off.topics[0], "feature/x", true), None);
+    assert_eq!(
+        finish_fetch(&off, &off.topics[0], "feature/x", Some(&published)),
+        None
+    );
+}
+
+#[test]
+fn test_finish_fetch_asks_only_for_branches_the_remote_has() {
+    let config = config();
+    let feature = config.topics.iter().find(|t| t.id == "feature").unwrap();
+    assert_eq!(
+        finish_fetch(&config, feature, "feature/x", Some(&["main"])),
+        Some(FlowFetch {
+            remote: "origin".to_owned(),
+            refspecs: vec!["+refs/heads/main:refs/remotes/origin/main".to_owned()],
+        }),
+        "an unpublished branch would fail the whole fetch"
+    );
+    assert_eq!(finish_fetch(&config, feature, "feature/x", Some(&[])), None);
 }
 
 #[test]
