@@ -165,6 +165,11 @@ pub(in super::super) struct DetailsPaneView {
     pub(in super::super) commit_details_delay_seq: u64,
 
     path_display_cache: std::cell::RefCell<path_display::PathDisplayCache>,
+    /// The active repository's branch colours, for the commit card's badges.
+    pub(in super::super) branch_lane_colors: crate::view::lane_colors::BranchLaneColorsCache,
+    /// The commit whose card lists every ref past the cap; any other commit
+    /// shows its card folded.
+    pub(in super::super) commit_refs_expanded: Option<CommitId>,
     /// Comparison cards memoized on the revs that feed them; they walked
     /// the whole log page and cloned every selected commit 2-3 times per frame.
     pub(in super::super) range_comparison_commits_cache:
@@ -351,6 +356,11 @@ impl DetailsPaneView {
                 history.indexed.rev.hash(&mut hasher);
                 repo.detached_head_commit.hash(&mut hasher);
                 repo.upstream_divergence_rev.hash(&mut hasher);
+                // The commit card pairs each branch with its remote, ranks
+                // the remotes' default branches and lists the commit's tags.
+                repo.remote_branches_rev.hash(&mut hasher);
+                repo.remotes_rev.hash(&mut hasher);
+                repo.tags_rev.hash(&mut hasher);
             }
             history.commit_details_rev.hash(&mut hasher);
             repo.stashes_rev.hash(&mut hasher);
@@ -630,6 +640,8 @@ impl DetailsPaneView {
             commit_details_delay: None,
             commit_details_delay_seq: 0,
             path_display_cache: std::cell::RefCell::new(path_display::PathDisplayCache::default()),
+            branch_lane_colors: Default::default(),
+            commit_refs_expanded: None,
             range_comparison_commits_cache: std::cell::RefCell::new(None),
             comparison_order: None,
             comparison_order_pending: None,

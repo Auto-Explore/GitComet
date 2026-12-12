@@ -4,10 +4,12 @@
 use super::history_graph::LaneColorIx;
 use crate::theme::AppTheme;
 use gitcomet_core::domain::{Branch, RemoteBranch};
+use gitcomet_state::model::{RepoId, RepoState};
 use gitcomet_ui_kit::theme::GRAPH_LANE_PALETTE_SIZE;
 use gpui::Rgba;
 use rustc_hash::FxHashMap;
 use std::hash::{Hash as _, Hasher as _};
+use std::sync::Arc;
 
 /// The current branch's colour, which the log's main lane always takes.
 pub(in crate::view) const HEAD_LANE_COLOR: LaneColorIx = 0;
@@ -120,6 +122,50 @@ impl BranchLaneColors {
     }
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct BranchLaneColorsKey {
+    repo_id: RepoId,
+    lifetime: u64,
+    branches_rev: u64,
+    remote_branches_rev: u64,
+    head_branch_rev: u64,
+}
+
+/// One repository's [`BranchLaneColors`], rebuilt only when its branch lists
+/// or current branch change.
+#[derive(Default)]
+pub(in crate::view) struct BranchLaneColorsCache {
+    cached: Option<(BranchLaneColorsKey, Arc<BranchLaneColors>)>,
+}
+
+impl BranchLaneColorsCache {
+    pub(in crate::view) fn get(&mut self, repo: &RepoState) -> Arc<BranchLaneColors> {
+        let key = BranchLaneColorsKey {
+            repo_id: repo.id,
+            lifetime: repo.lifetime(),
+            branches_rev: repo.branches_rev,
+            remote_branches_rev: repo.remote_branches_rev,
+            head_branch_rev: repo.head_branch_rev,
+        };
+        if let Some((cached, colors)) = &self.cached
+            && *cached == key
+        {
+            return colors.clone();
+        }
+        let colors = Arc::new(BranchLaneColors::new(
+            repo.branches
+                .ready()
+                .map_or(&[][..], |rows| rows.as_slice()),
+            repo.remote_branches
+                .ready()
+                .map_or(&[][..], |rows| rows.as_slice()),
+            repo.head_branch.ready().map(String::as_str),
+        ));
+        self.cached = Some((key, colors.clone()));
+        colors
+    }
+}
+
 /// Which lane a repository's log highlights, as the sidebar fades by it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) enum LaneFocus {
@@ -183,10 +229,21 @@ pub(in crate::view) fn label_rgba(theme: AppTheme, full: Rgba, tone: LaneTone) -
     }
 }
 
-/// The colours of a chip or badge that belongs to a lane, in the log and the
-/// sidebar alike: one solid surface, the lane on its border and icon.
+/// The solid surface every branch chip and badge sits on, log and sidebar alike.
+pub(in crate::view) fn chip_surface(theme: AppTheme) -> Rgba {
+    if theme.is_dark {
+        theme.colors.surface.raised
+    } else {
+        theme.colors.surface.canvas
+    }
+}
+
+/// The colours of a chip or badge that belongs to a lane, in the log, the
+/// sidebar and the commit card alike: one solid surface, the lane on its
+/// border and icon.
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(in crate::view) struct LaneChipColors {
+    pub(in crate::view) bg: Rgba,
     pub(in crate::view) border: Rgba,
     /// The border while the chip is hovered, selected or picked.
     pub(in crate::view) strong_border: Rgba,
@@ -195,8 +252,9 @@ pub(in crate::view) struct LaneChipColors {
 
 impl LaneChipColors {
     /// `lane` is the lane's colour at the tone it shows in.
-    pub(in crate::view) fn new(lane: Rgba) -> Self {
+    pub(in crate::view) fn new(theme: AppTheme, lane: Rgba) -> Self {
         Self {
+            bg: chip_surface(theme),
             border: super::color::with_alpha(lane, lane.alpha * CHIP_BORDER_ALPHA),
             strong_border: lane,
             icon: lane,

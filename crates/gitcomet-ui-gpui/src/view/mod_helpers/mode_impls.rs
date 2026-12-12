@@ -126,8 +126,9 @@ pub(crate) enum PopoverKind {
     BranchPicker {
         purpose: BranchPickerPurpose,
     },
-    /// Selects or clears the live remote-tracking branch for the captured
-    /// checked-out local branch.
+    /// Selects or clears the live remote-tracking branch for the local branch
+    /// it names: the checked-out one from the action bar's upstream badge, any
+    /// one from the commit card's "No upstream" chip.
     UpstreamPicker {
         repo_id: RepoId,
         branch: String,

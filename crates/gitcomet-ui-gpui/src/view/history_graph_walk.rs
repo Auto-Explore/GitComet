@@ -277,14 +277,17 @@ impl GraphWalk {
         head: bool,
         materialize: bool,
         dotted: bool,
-        // The colour the branch at this tip owns; its new lane takes it even
-        // while another lane shows the same colour, so the log matches the
-        // branch's badges everywhere.
+        // The colour the branch at this tip owns, with or without `head`.
+        // The lane takes it from the tip on, even while another lane shows
+        // the same colour, so the log matches the branch's badges
+        // everywhere; above the tip, whatever arrives keeps its own.
         tip_color: Option<LaneColorIx>,
     ) -> GraphTransition {
         if materialize {
             gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintRow);
-        } else if !head && let Some(transition) = self.plain_transition(row, parents, merge, dotted)
+        } else if !head
+            && tip_color.is_none()
+            && let Some(transition) = self.plain_transition(row, parents, merge, dotted)
         {
             return transition;
         }
@@ -301,16 +304,28 @@ impl GraphWalk {
             now.push((col, LanePaint::lane(color, false, false)));
         }
         let only_main = hits.len() == 1 && self.main == self.lanes[hits[0]].map(|lane| lane.id);
-        let force = head
-            && had_hits
-            && hits.len() == 1
-            && parents.len() <= 1
-            && !(self.main_target == Some(row) && only_main);
         let node = hits
             .iter()
             .copied()
             .find(|&col| self.main == self.lanes[col].map(|lane| lane.id))
             .unwrap_or(hits[0]);
+        let node_is_main = self.main == self.lanes[node].map(|lane| lane.id);
+        // A tip that lanes from above run into, or that sits on the main
+        // lane below HEAD, has no lane of its own to fork, and where branch
+        // heads fork nothing (`!head`) no tip has: the lane through it
+        // changes to the tip's colour there.
+        let recolor = tip_color.filter(|color| {
+            had_hits
+                && (hits.len() > 1 || node_is_main || !head)
+                && self.main_target != Some(row)
+                && self.lanes[node].is_some_and(|lane| lane.color != *color)
+        });
+        let force = head
+            && had_hits
+            && hits.len() == 1
+            && parents.len() <= 1
+            && recolor.is_none()
+            && !(self.main_target == Some(row) && only_main);
         let fork_color = force.then(|| tip_color.unwrap_or_else(|| self.color(&[])));
         let fork = fork_color.and_then(|color| {
             self.lanes
@@ -327,7 +342,7 @@ impl GraphWalk {
         let node_color = if adopt {
             fork_color.unwrap()
         } else {
-            self.lanes[node].unwrap().color
+            recolor.unwrap_or(self.lanes[node].unwrap().color)
         };
         let reserved_id = self.main.filter(|_| self.reserved);
         let lanes_now = if materialize {
@@ -378,6 +393,20 @@ impl GraphWalk {
             lane.id = self.next_id;
             self.next_id += 1;
             lane.born = row;
+        }
+        if let Some(color) = recolor
+            && let Some(lane) = self.lanes.get_mut(node).and_then(Option::as_mut)
+        {
+            ended.push(lane.color);
+            self.colors[usize::from(lane.color)] -= 1;
+            lane.color = color;
+            self.colors[usize::from(color)] += 1;
+            lane.born = row;
+            // The main lane stays the main lane under its new colour.
+            if !node_is_main {
+                lane.id = self.next_id;
+                self.next_id += 1;
+            }
         }
         for &parent in parents.iter().skip(parents.len().min(hits.len())) {
             if self.targets.contains_key(&(parent as u32)) {

@@ -285,6 +285,87 @@ fn set_only_prompt_builds_a_config_action_without_a_push() {
     ));
 }
 
+/// `feature/current` checked out, and `topic`, with no upstream, beside it:
+/// the picker opened for `topic` from the commit card, with the store
+/// holding the same state and running its commands on `tracking`.
+fn open_picker_for_a_branch_not_checked_out(
+    cx: &mut gpui::TestAppContext,
+) -> (
+    gpui::Entity<GitCometView>,
+    &mut gpui::VisualTestContext,
+    Arc<super::branch::TrackingRepo>,
+) {
+    let repo_id = RepoId(1);
+    let mut repo = untracked_repo(repo_id);
+    let tracking = Arc::new(super::branch::TrackingRepo::new(repo.spec.workdir.clone()));
+    repo.branches = Loadable::Ready(Arc::new(
+        ["feature/current", "topic"]
+            .into_iter()
+            .map(|name| Branch {
+                name: name.to_string(),
+                target: oid("1111111111111111111111111111111111111111"),
+                upstream: None,
+                divergence: None,
+                publication: Default::default(),
+                committed_at: None,
+            })
+            .collect(),
+    ));
+    let state = app_state_with_repo(repo.clone(), repo_id);
+    let (view, cx) = open_popover(
+        cx,
+        repo,
+        PopoverKind::UpstreamPicker {
+            repo_id,
+            branch: "topic".to_string(),
+        },
+    );
+    cx.update(|_window, app| {
+        let store = &view.read(app).store;
+        store.replace_snapshot_for_test(state);
+        store.insert_repo_for_test(repo_id, tracking.clone());
+    });
+    (view, cx, tracking)
+}
+
+/// Picking a remote branch sets the upstream of the branch the picker
+/// names, though another branch is checked out.
+#[gpui::test]
+fn upstream_picker_sets_the_upstream_of_a_branch_not_checked_out(cx: &mut gpui::TestAppContext) {
+    let (_view, cx, tracking) = open_picker_for_a_branch_not_checked_out(cx);
+
+    click(cx, "picker_prompt_item_0");
+
+    super::branch::wait_until("the upstream to be set", || !tracking.actions().is_empty());
+    assert_eq!(tracking.actions(), ["set-upstream:topic:origin/main"]);
+}
+
+/// Create new on a branch that is not checked out configures that branch,
+/// through the same set-only prompt the action bar opens.
+#[gpui::test]
+fn upstream_create_new_configures_a_branch_not_checked_out(cx: &mut gpui::TestAppContext) {
+    let (view, cx, tracking) = open_picker_for_a_branch_not_checked_out(cx);
+
+    click(cx, "upstream_create_new");
+    assert_eq!(
+        cx.update(|_window, app| {
+            view.read(app)
+                .popover_host
+                .read(app)
+                .popover_kind_for_tests()
+        }),
+        Some(PopoverKind::PushSetUpstreamPrompt {
+            repo_id: RepoId(1),
+            remote: "origin".to_string(),
+            configure_only_for: Some("topic".to_string()),
+        })
+    );
+    click(cx, "push_upstream_go");
+
+    super::branch::wait_until("the upstream to be set", || !tracking.actions().is_empty());
+    assert_eq!(tracking.actions(), ["set-upstream:topic:origin/topic"]);
+}
+
 #[gpui::test]
 fn upstream_create_new_is_keyboard_reachable(cx: &mut gpui::TestAppContext) {
     let repo_id = RepoId(1);

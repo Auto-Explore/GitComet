@@ -326,12 +326,20 @@ where
 {
     let branch_heads: SmallVec<[&str; 8]> = branch_heads.into_iter().collect();
     let has_branch_heads = !branch_heads.is_empty();
-    if let Some(graph) = compute_linear_visible_history_fast_path(
-        commits,
-        has_branch_heads,
-        active_head_target,
-        dotted_rows,
-    ) {
+    // Below the first row, a branch tip changes its lane's colour.
+    let tips_below = !tip_colors.is_empty()
+        && commits
+            .iter()
+            .skip(1)
+            .any(|commit| tip_colors.contains_key(commit.id_str()));
+    if !tips_below
+        && let Some(graph) = compute_linear_visible_history_fast_path(
+            commits,
+            has_branch_heads,
+            active_head_target,
+            dotted_rows,
+        )
+    {
         return graph;
     }
 
@@ -419,10 +427,8 @@ where
                 is_branch_head,
                 true,
                 dotted_rows.get(commit_ix).copied().unwrap_or(false),
-                // Only a branch head starts a lane a branch owns.
-                is_branch_head
-                    .then(|| tip_colors.get(commit.id_str()).copied())
-                    .flatten(),
+                // A tip colours its lane even where branch heads fork none.
+                tip_colors.get(commit.id_str()).copied(),
             )
             .paint,
         );
