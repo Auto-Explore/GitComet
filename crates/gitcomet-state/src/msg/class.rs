@@ -183,6 +183,8 @@ fn fetch(message: &FetchMsg) -> MsgClass {
 fn git_flow(message: &GitFlowMsg) -> MsgClass {
     match message {
         GitFlowMsg::SaveSettings { .. }
+        | GitFlowMsg::UseSharedSettings { .. }
+        | GitFlowMsg::SaveSharedFile { .. }
         | GitFlowMsg::LoadFacts { .. }
         | GitFlowMsg::Start { .. }
         | GitFlowMsg::Finish { .. }

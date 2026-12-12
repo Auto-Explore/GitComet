@@ -12,6 +12,7 @@ use gitcomet_core::git_flow::run::{
     FlowOutcome, abort_operation, continue_operation, discard_unreadable_record, execute,
 };
 use gitcomet_core::git_flow::setup::save_settings;
+use gitcomet_core::git_flow::shared::{save_shared_file, use_shared_settings};
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_core::services::{CancellationToken, GitRepository};
 use std::sync::{Arc, RwLock};
@@ -68,7 +69,7 @@ fn run(
             repo_id,
             result: repo
                 .git_flow_inputs(cancellation)
-                .map(|inputs| GitFlowSnapshot::from_inputs(&inputs)),
+                .map(|inputs| Box::new(GitFlowSnapshot::from_inputs(&inputs))),
         }),
         GitFlowEffect::LoadFacts {
             repo_id,
@@ -101,6 +102,12 @@ pub(super) fn schedule_command(
         let outcome = run_with_git_auth(auth, || match command {
             GitFlowCommandKind::SaveSettings { config } => {
                 save_settings(repo, &config, &token).map(FlowOutcome::Completed)
+            }
+            GitFlowCommandKind::UseSharedSettings { trust } => {
+                use_shared_settings(repo, trust, &token).map(FlowOutcome::Completed)
+            }
+            GitFlowCommandKind::SaveSharedFile => {
+                save_shared_file(repo, &token).map(FlowOutcome::Completed)
             }
             GitFlowCommandKind::Start { options, plan } => {
                 execute(repo, &FlowOptions::Start(options), &plan, &token)

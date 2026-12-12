@@ -56,7 +56,7 @@ fn loads(effects: &[Effect]) -> usize {
 fn loaded(result: Result<GitFlowSnapshot, Error>) -> Msg {
     Msg::Internal(InternalMsg::GitFlow(GitFlowInternalMsg::Loaded {
         repo_id: REPO,
-        result,
+        result: result.map(Box::new),
     }))
 }
 

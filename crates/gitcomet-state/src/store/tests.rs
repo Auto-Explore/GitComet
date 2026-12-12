@@ -225,6 +225,7 @@ mod filesystem;
 mod filesystem_engine;
 mod git_flow;
 mod git_flow_finish;
+mod git_flow_shared;
 mod git_flow_start;
 mod history_hidden_refs;
 mod maintenance;

@@ -49,6 +49,10 @@ pub(super) fn reduce_msg(
         GitFlowMsg::SaveSettings { repo_id, config } => {
             (repo_id, GitFlowCommandKind::SaveSettings { config })
         }
+        GitFlowMsg::UseSharedSettings { repo_id, trust } => {
+            (repo_id, GitFlowCommandKind::UseSharedSettings { trust })
+        }
+        GitFlowMsg::SaveSharedFile { repo_id } => (repo_id, GitFlowCommandKind::SaveSharedFile),
         GitFlowMsg::LoadFacts {
             repo_id,
             request,
@@ -282,13 +286,20 @@ pub(super) fn reduce(state: &mut AppState, message: GitFlowInternalMsg) -> Vec<E
 fn loaded(
     state: &mut AppState,
     repo_id: RepoId,
-    result: Result<GitFlowSnapshot, Error>,
+    result: Result<Box<GitFlowSnapshot>, Error>,
 ) -> Vec<Effect> {
     let Some(repo_state) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
         return Vec::new();
     };
+    let mut auto_init = None;
     match result {
-        Ok(snapshot) => repo_state.set_git_flow(Loadable::Ready(snapshot)),
+        Ok(snapshot) => {
+            // Only the load that follows the repository's opening copies.
+            if !matches!(repo_state.git_flow, Loadable::Ready(_)) {
+                auto_init = snapshot.auto_init;
+            }
+            repo_state.set_git_flow(Loadable::Ready(*snapshot));
+        }
         // Recognition is advisory: keep what was known, never raise a banner.
         Err(error) if matches!(error.kind(), ErrorKind::Cancelled) => {}
         Err(error) => {
@@ -299,10 +310,18 @@ fn loaded(
     }
     // A refresh requested meanwhile is already marked in flight.
     let replay = repo_state.loads_in_flight.finish(LoadKind::GitFlow);
-    replay
+    let mut effects: Vec<Effect> = replay
         .then_some(Effect::GitFlow(GitFlowEffect::Load { repo_id }))
         .into_iter()
-        .collect()
+        .collect();
+    if let Some(trust) = auto_init {
+        effects.extend(command_effects(
+            state,
+            repo_id,
+            GitFlowCommandKind::UseSharedSettings { trust },
+        ));
+    }
+    effects
 }
 
 /// Keeps the facts only for the request the dialog still shows.

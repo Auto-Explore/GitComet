@@ -18,6 +18,11 @@ use std::sync::Arc;
 pub enum GitFlowMsg {
     /// Create missing base branches, then write these settings.
     SaveSettings { repo_id: RepoId, config: FlowConfig },
+    /// Copy the shared keys of `.gitflow` into the clone's config, and its
+    /// paths only when `trust`.
+    UseSharedSettings { repo_id: RepoId, trust: bool },
+    /// Write the clone's shared keys to `.gitflow`.
+    SaveSharedFile { repo_id: RepoId },
     /// Fetch when asked, then read what an open dialog plans from.
     LoadFacts {
         repo_id: RepoId,
@@ -65,6 +70,8 @@ impl GitFlowMsg {
     pub(crate) fn repository_requirement(&self) -> (RepoId, RepositoryRequirement) {
         match self {
             Self::SaveSettings { repo_id, .. }
+            | Self::UseSharedSettings { repo_id, .. }
+            | Self::SaveSharedFile { repo_id }
             | Self::LoadFacts { repo_id, .. }
             | Self::Start { repo_id, .. }
             | Self::Finish { repo_id, .. }
@@ -87,6 +94,10 @@ pub enum GitFlowCommandKind {
     SaveSettings {
         config: FlowConfig,
     },
+    UseSharedSettings {
+        trust: bool,
+    },
+    SaveSharedFile,
     Start {
         options: StartOptions,
         plan: FlowPlan,
@@ -119,7 +130,10 @@ impl GitFlowCommandKind {
     /// Head-dependent caches survive commands that leave HEAD alone.
     pub(crate) fn changes_head(&self) -> bool {
         match self {
-            Self::SaveSettings { .. } | Self::DiscardRecord => false,
+            Self::SaveSettings { .. }
+            | Self::UseSharedSettings { .. }
+            | Self::SaveSharedFile
+            | Self::DiscardRecord => false,
             Self::Start { .. }
             | Self::Finish { .. }
             | Self::Update { .. }
@@ -158,6 +172,8 @@ impl GitFlowCommandKind {
             | Self::Continue { finished_locally }
             | Self::RetryPush { finished_locally } => *finished_locally = Some(Box::new(local)),
             Self::SaveSettings { .. }
+            | Self::UseSharedSettings { .. }
+            | Self::SaveSharedFile
             | Self::Start { .. }
             | Self::Update { .. }
             | Self::Abort
@@ -178,6 +194,8 @@ impl GitFlowCommandKind {
             | Self::Continue { finished_locally }
             | Self::RetryPush { finished_locally } => finished_locally.as_deref(),
             Self::SaveSettings { .. }
+            | Self::UseSharedSettings { .. }
+            | Self::SaveSharedFile
             | Self::Start { .. }
             | Self::Update { .. }
             | Self::Abort
@@ -216,6 +234,8 @@ impl GitFlowCommandKind {
             Self::RetryPush { .. } => GitFlowMsg::RetryPush { repo_id },
             // Local only: nothing a sign-in could fix.
             Self::SaveSettings { .. }
+            | Self::UseSharedSettings { .. }
+            | Self::SaveSharedFile
             | Self::Start { .. }
             | Self::Update { .. }
             | Self::Abort
@@ -229,6 +249,8 @@ impl GitFlowCommandKind {
     pub(crate) fn label(&self) -> &'static str {
         match self {
             Self::SaveSettings { .. } => "Git Flow settings",
+            Self::UseSharedSettings { .. } => "Git Flow team settings",
+            Self::SaveSharedFile => "Git Flow save to .gitflow",
             Self::Start { .. } => "Git Flow start",
             // Read with " failed" after it in the error.
             Self::Finish {
@@ -264,6 +286,8 @@ impl GitFlowCommandKind {
         };
         match self {
             Self::SaveSettings { .. } => "Git Flow settings: Saved".to_owned(),
+            Self::UseSharedSettings { .. } => "Git Flow: Using the team's settings".to_owned(),
+            Self::SaveSharedFile => "Git Flow: Saved the settings to .gitflow".to_owned(),
             Self::Start { plan, .. } => format!("Git Flow: Started {}", plan.command.branch()),
             Self::Finish { plan, .. } => with_steps(
                 format!("Git Flow: Finished {}", plan.command.branch()),
@@ -301,9 +325,12 @@ impl GitFlowCommandKind {
                 .map(|step| step.describe())
                 .collect::<Vec<_>>()
                 .join(", "),
-            Self::Continue { .. } | Self::Abort | Self::RetryPush { .. } | Self::DiscardRecord => {
-                String::new()
-            }
+            Self::UseSharedSettings { .. }
+            | Self::SaveSharedFile
+            | Self::Continue { .. }
+            | Self::Abort
+            | Self::RetryPush { .. }
+            | Self::DiscardRecord => String::new(),
         }
     }
 }
@@ -349,7 +376,7 @@ impl GitFlowEffect {
 pub enum GitFlowInternalMsg {
     Loaded {
         repo_id: RepoId,
-        result: Result<GitFlowSnapshot, Error>,
+        result: Result<Box<GitFlowSnapshot>, Error>,
     },
     FactsLoaded {
         repo_id: RepoId,
