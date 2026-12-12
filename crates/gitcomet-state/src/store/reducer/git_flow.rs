@@ -186,18 +186,20 @@ fn flow_config(repo_state: &RepoState) -> Option<&FlowConfig> {
     }
 }
 
+/// Reads the dialog's facts; a read while its fetch runs is preliminary.
 fn facts_effect(repo_state: &RepoState) -> Option<Effect> {
     let config = Box::new(flow_config(repo_state)?.clone());
-    let request = repo_state.git_flow_facts.as_ref()?.request.clone();
+    let asked = repo_state.git_flow_facts.as_ref()?;
     Some(Effect::GitFlow(GitFlowEffect::LoadFacts {
         repo_id: repo_state.id,
         config,
-        request,
+        request: asked.request.clone(),
+        preliminary: matches!(asked.fetch, FlowFetchState::Running(_)),
     }))
 }
 
-/// Starts the dialog's fetch, or reads the facts at once when there is none.
-/// Facts already shown stay until the new ones arrive.
+/// Reads the facts at once and starts the dialog's fetch, after which they
+/// are read again. Facts already shown stay until the new ones arrive.
 fn load_facts(
     repos: &RepositoryRuntimes,
     state: &mut AppState,
@@ -226,10 +228,13 @@ fn load_facts(
         fetch: fetch_state,
         facts,
     }));
-    let Some(FlowFetch { remote, refspecs }) = fetch else {
-        return facts_effect(repo_state).into_iter().collect();
-    };
-    super::actions_emit_effects::fetch_refspecs(repos, state, repo_id, remote, refspecs)
+    let mut effects: Vec<Effect> = facts_effect(repo_state).into_iter().collect();
+    if let Some(FlowFetch { remote, refspecs }) = fetch {
+        effects.extend(super::actions_emit_effects::fetch_refspecs(
+            repos, state, repo_id, remote, refspecs,
+        ));
+    }
+    effects
 }
 
 /// After any repo command: a Git Flow command reloads the snapshot, and the
@@ -282,8 +287,9 @@ pub(super) fn reduce(state: &mut AppState, message: GitFlowInternalMsg) -> Vec<E
             repo_id,
             request,
             result,
+            preliminary,
         } => {
-            facts_loaded(state, repo_id, request, result);
+            facts_loaded(state, repo_id, request, result, preliminary);
             Vec::new()
         }
     }
@@ -330,12 +336,14 @@ fn loaded(
     effects
 }
 
-/// Keeps the facts only for the request the dialog still shows.
+/// Keeps the facts only for the request the dialog still shows, and a
+/// preliminary read only while the fetch it stands in for still runs.
 fn facts_loaded(
     state: &mut AppState,
     repo_id: RepoId,
     request: FactsRequest,
     result: Result<Arc<FlowFacts>, Error>,
+    preliminary: bool,
 ) {
     let Some(repo_state) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
         return;
@@ -343,7 +351,9 @@ fn facts_loaded(
     let Some(current) = repo_state.git_flow_facts.clone() else {
         return;
     };
-    if current.request != request {
+    if current.request != request
+        || (preliminary && !matches!(current.fetch, FlowFetchState::Running(_)))
+    {
         return;
     }
     let facts = match result {

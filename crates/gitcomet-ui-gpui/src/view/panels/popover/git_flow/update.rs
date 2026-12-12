@@ -7,7 +7,7 @@ use super::super::{
     input_label, popover_detail, segment_button, segmented_row,
 };
 use super::availability::{finishable_topic, flow_config};
-use super::dialog_parts::{fetch_note, note, planned_sections, published_branches, runnable_plan};
+use super::dialog_parts::{note, planned_sections, published_branches, runnable_plan};
 use crate::kit::interaction::ControlActivation;
 use crate::theme::AppTheme;
 use crate::view::components::{self, ControlInteractionExt as _};
@@ -233,15 +233,12 @@ pub(in crate::view::panels::popover) fn panel(
     let Some((form, repo, config)) = this.git_flow_update_repo() else {
         return div();
     };
-    let mut dialog =
-        ConfirmDialog::new(format!("Update {}", form.options.branch), DIALOG_540_WIDTH);
-    if let Some(fetch) = fetch_note(repo, config, theme) {
-        dialog = dialog.section(fetch);
-    }
+    let dialog = ConfirmDialog::new(format!("Update {}", form.options.branch), DIALOG_540_WIDTH);
     let can_update = runnable(form, repo, config).is_some();
     let dialog = planned_sections(
         dialog,
         repo,
+        config,
         &form.options.facts_request(),
         "git_flow_update_steps",
         |facts, cx| option_sections(form, config, facts, cx),

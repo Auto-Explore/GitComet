@@ -2,7 +2,7 @@
 //! remote check, the facts a dialog plans from, what stops it and the steps
 //! a plan will run.
 
-use super::super::{ConfirmDialog, PopoverHost, input_label, popover_scaled_px_fn};
+use super::super::{ConfirmDialog, PopoverHost, input_label};
 use super::availability::{COMMAND_PAUSED, branch_names, checked_out_branch, git_flow_paused};
 use crate::theme::AppTheme;
 use crate::view::components::{self, TextInput};
@@ -13,7 +13,7 @@ use gitcomet_core::services::PullMode;
 use gitcomet_state::model::{FlowFetchState, Loadable, RepoState};
 use gitcomet_state::msg::Msg;
 use gpui::prelude::*;
-use gpui::{Entity, Pixels, SharedString, div, px};
+use gpui::{Entity, SharedString, div, px};
 
 pub(super) fn note(theme: AppTheme, color: gpui::Rgba, text: impl Into<SharedString>) -> gpui::Div {
     div()
@@ -24,28 +24,39 @@ pub(super) fn note(theme: AppTheme, color: gpui::Rgba, text: impl Into<SharedStr
         .child(text.into())
 }
 
-/// The dialog's fetch, while it runs or after it failed.
-pub(super) fn fetch_note(
-    repo: &RepoState,
-    config: &FlowConfig,
-    theme: AppTheme,
-) -> Option<gpui::Div> {
-    match repo.git_flow_facts.as_ref().map(|asked| &asked.fetch)? {
-        FlowFetchState::Running(_) => Some(note(
-            theme,
+/// Holds an empty line at a text line's height.
+const BLANK_LINE: &str = "\u{a0}";
+
+/// The dialog's fetch, while it runs or after it failed, in a one-line slot
+/// each Git Flow dialog keeps just above its steps, so nothing moves as the
+/// fetch comes and goes.
+pub(super) fn fetch_slot(repo: &RepoState, config: &FlowConfig, theme: AppTheme) -> gpui::Div {
+    let fetch = repo.git_flow_facts.as_ref().map(|asked| &asked.fetch);
+    let (color, text) = match fetch {
+        Some(FlowFetchState::Running(_)) => (
             theme.colors.foreground.secondary,
             format!("Fetching from {}…", config.remote),
-        )),
-        FlowFetchState::Failed => Some(note(
-            theme,
+        ),
+        Some(FlowFetchState::Failed) => (
             theme.colors.status.warning.foreground,
             format!(
                 "Couldn't fetch from {}. The checks use what was fetched before.",
                 config.remote
             ),
-        )),
-        FlowFetchState::Skipped | FlowFetchState::Succeeded => None,
-    }
+        ),
+        Some(FlowFetchState::Skipped | FlowFetchState::Succeeded) | None => {
+            (theme.colors.foreground.secondary, BLANK_LINE.to_owned())
+        }
+    };
+    note(theme, color, text).debug_selector(|| "git_flow_fetch_slot".to_owned())
+}
+
+/// The dialog's fetch still runs: the facts shown are the local ones, so
+/// nothing runs until they are read again after it.
+pub(super) fn fetch_running(repo: &RepoState) -> bool {
+    repo.git_flow_facts
+        .as_ref()
+        .is_some_and(|asked| matches!(asked.fetch, FlowFetchState::Running(_)))
 }
 
 pub(super) fn field(input: &Entity<TextInput>) -> gpui::Div {
@@ -72,28 +83,53 @@ pub(super) fn published_branches<'a>(
     has_remote(repo, config).then(|| branch_names(repo, &config.remote).1.collect())
 }
 
-/// "Steps" and one line per step the plan runs, described as it runs them.
-/// The label and lines carry their own inset, so they line up with the
-/// dialog's other rows.
+/// What the steps block shows: the plan's steps, or one note in their place.
+#[derive(Clone, Copy)]
+pub(super) enum Steps<'a> {
+    Plan(&'a FlowPlan),
+    Note(&'a str),
+}
+
+/// "Steps" and one line per step the plan runs, described as it runs them,
+/// or the note. The label and lines carry their own inset, so they line up
+/// with the dialog's other rows.
 pub(super) fn steps_section(
     selector: &'static str,
-    plan: &FlowPlan,
+    steps: Steps<'_>,
     theme: AppTheme,
-    min_height: Pixels,
 ) -> gpui::Div {
+    reserved_steps_section(selector, steps, 1, theme)
+}
+
+/// The steps block padded to `reserved_lines` lines, so the dialog keeps its
+/// height as the plan comes and goes.
+pub(super) fn reserved_steps_section(
+    selector: &'static str,
+    steps: Steps<'_>,
+    reserved_lines: usize,
+    theme: AppTheme,
+) -> gpui::Div {
+    let mut lines: Vec<String> = match steps {
+        Steps::Plan(plan) => plan.steps.iter().map(|step| step.describe()).collect(),
+        Steps::Note(text) => vec![text.to_owned()],
+    };
+    let reserved = reserved_lines.max(lines.len());
+    lines.resize(reserved, BLANK_LINE.to_owned());
     div()
         .debug_selector(move || selector.to_owned())
         .py_1()
         .flex()
         .flex_col()
-        .min_h(min_height)
         .child(input_label(theme, "Steps").debug_selector(move || format!("{selector}_label")))
         .children(
-            plan.steps
-                .iter()
-                .map(|step| note(theme, theme.colors.foreground.secondary, step.describe())),
+            lines
+                .into_iter()
+                .map(|line| note(theme, theme.colors.foreground.secondary, line)),
         )
 }
+
+/// What a dialog shows in its steps while its facts are read.
+pub(super) const CHECKING: &str = "Checking…";
 
 /// The facts an open dialog plans from, once they arrive for its request.
 #[derive(Debug, Eq, PartialEq)]
@@ -163,7 +199,7 @@ pub(super) fn runnable_plan(
     request: &FactsRequest,
     plan: impl FnOnce(&FlowFacts) -> PlanResult,
 ) -> Option<FlowPlan> {
-    if git_flow_paused(repo) {
+    if git_flow_paused(repo) || fetch_running(repo) {
         return None;
     }
     match facts_status(repo, request) {
@@ -172,12 +208,13 @@ pub(super) fn runnable_plan(
     }
 }
 
-/// A dialog's body once its facts load: the options, then the steps, the
-/// paused command's note or what stops it; before then, Checking or the
-/// read's error.
+/// A dialog's body once its facts load: the options, then the fetch slot and
+/// the steps, the paused command's note or what stops it; before then, the
+/// fetch slot and Checking in the steps, or the read's error.
 pub(super) fn planned_sections(
     mut dialog: ConfirmDialog,
     repo: &RepoState,
+    config: &FlowConfig,
     request: &FactsRequest,
     steps_selector: &'static str,
     options: impl FnOnce(&FlowFacts, &mut gpui::Context<PopoverHost>) -> Vec<gpui::AnyElement>,
@@ -185,36 +222,35 @@ pub(super) fn planned_sections(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> ConfirmDialog {
     let theme = AppTheme::current(cx);
-    let steps_min_height = popover_scaled_px_fn(cx)(20.0);
+    let fetch = fetch_slot(repo, config, theme);
     let facts = match facts_status(repo, request) {
         FactsStatus::Ready(facts) => facts,
         FactsStatus::Unreadable(message) => {
-            return dialog.section(note(
+            return dialog.section(fetch).section(note(
                 theme,
                 theme.colors.status.danger.foreground,
                 message.to_owned(),
             ));
         }
         FactsStatus::Checking => {
-            return dialog.section(note(theme, theme.colors.foreground.secondary, "Checking…"));
+            return dialog.section(fetch).section(steps_section(
+                steps_selector,
+                Steps::Note(CHECKING),
+                theme,
+            ));
         }
     };
     for section in options(facts, cx) {
         dialog = dialog.section(section);
     }
-    dialog = dialog.divider(theme);
+    dialog = dialog.divider(theme).section(fetch);
     match plan(facts) {
         Ok(_) if git_flow_paused(repo) => dialog.section(note(
             theme,
             theme.colors.status.danger.foreground,
             COMMAND_PAUSED,
         )),
-        Ok(plan) => dialog.section(steps_section(
-            steps_selector,
-            &plan,
-            theme,
-            steps_min_height,
-        )),
+        Ok(plan) => dialog.section(steps_section(steps_selector, Steps::Plan(&plan), theme)),
         Err(blockers) => {
             for blocker in &blockers {
                 dialog = dialog.section(blocker_row(blocker, repo, theme, cx));

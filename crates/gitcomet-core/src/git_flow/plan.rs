@@ -704,6 +704,10 @@ fn base_branch(topic: &TopicType, start_point: &str, facts: &FlowFacts) -> Strin
     }
 }
 
+/// The most steps a start plan holds: fast-forward, create, record the base
+/// and check out. The Start dialog keeps room for them.
+pub const START_MAX_STEPS: usize = 4;
+
 /// §5.3: fast-forward a stale start branch if asked, create the branch,
 /// record its base, and check it out, here or in a new worktree.
 pub fn start_plan(config: &FlowConfig, facts: &FlowFacts, options: &StartOptions) -> PlanResult {

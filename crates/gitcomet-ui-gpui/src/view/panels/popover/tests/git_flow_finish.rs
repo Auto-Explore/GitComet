@@ -174,6 +174,41 @@ fn the_steps_line_up_with_the_dialogs_other_rows(cx: &mut gpui::TestAppContext) 
     assert_eq!(label.left(), steps.left());
 }
 
+/// Where Finish's fetch slot and steps sit with its fetch in `fetch`, and
+/// whether Finish then runs.
+fn finish_layout(
+    fetch: FlowFetchState,
+    cx: &mut gpui::TestAppContext,
+) -> (gpui::Bounds<gpui::Pixels>, gpui::Bounds<gpui::Pixels>, bool) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let mut repo = feature_repo(temp.path().into(), facts(true, true), None);
+    repo.git_flow_facts.as_mut().expect("facts").fetch = fetch;
+    let (view, cx) = window_with(cx, repo, tracking);
+    open(&view, finish_kind(), cx);
+    let slot = cx
+        .debug_bounds("git_flow_fetch_slot")
+        .expect("the fetch slot");
+    let steps = cx.debug_bounds("git_flow_finish_steps").expect("the steps");
+    click(cx, "git_flow_finish_submit");
+    (slot, steps, !is_open(&view, cx))
+}
+
+#[gpui::test]
+fn finish_keeps_its_steps_in_place_and_waits_while_its_fetch_runs(cx: &mut gpui::TestAppContext) {
+    let (slot, steps, finished) = finish_layout(FlowFetchState::Succeeded, cx);
+    assert!(finished);
+    assert!(
+        slot.bottom() <= steps.top(),
+        "the fetch slot sits above the steps"
+    );
+    let (fetching_slot, fetching_steps, finished) =
+        finish_layout(FlowFetchState::Running(super::git_flow::fetch_origin()), cx);
+    assert!(!finished, "nothing runs while the dialog's fetch runs");
+    assert_eq!(fetching_slot.top(), slot.top());
+    assert_eq!(fetching_steps.top(), steps.top());
+}
+
 #[gpui::test]
 fn a_blocked_finish_says_why_and_does_not_run(cx: &mut gpui::TestAppContext) {
     let (_temp, view, cx) = open_finish(None, facts(true, false), cx);

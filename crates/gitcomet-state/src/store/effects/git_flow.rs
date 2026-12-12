@@ -76,10 +76,12 @@ fn run(
             repo_id,
             config,
             request,
+            preliminary,
         } => InternalMsg::GitFlow(GitFlowInternalMsg::FactsLoaded {
             repo_id,
             result: gather(repo, &config, &request, cancellation).map(Arc::new),
             request,
+            preliminary,
         }),
     }
 }

@@ -357,11 +357,14 @@ pub enum GitFlowEffect {
     Load {
         repo_id: RepoId,
     },
-    /// Local reads only; the dialog's fetch already ran.
+    /// Local reads only.
     LoadFacts {
         repo_id: RepoId,
         config: Box<FlowConfig>,
         request: FactsRequest,
+        /// Read while the dialog's fetch runs, so the dialog shows its form
+        /// meanwhile; the read after the fetch replaces it.
+        preliminary: bool,
     },
 }
 
@@ -379,11 +382,15 @@ impl GitFlowEffect {
                 result: Err(error),
             }),
             Self::LoadFacts {
-                repo_id, request, ..
+                repo_id,
+                request,
+                preliminary,
+                ..
             } => InternalMsg::GitFlow(GitFlowInternalMsg::FactsLoaded {
                 repo_id,
                 request,
                 result: Err(error),
+                preliminary,
             }),
         }
     }
@@ -399,5 +406,6 @@ pub enum GitFlowInternalMsg {
         repo_id: RepoId,
         request: FactsRequest,
         result: Result<Arc<FlowFacts>, Error>,
+        preliminary: bool,
     },
 }

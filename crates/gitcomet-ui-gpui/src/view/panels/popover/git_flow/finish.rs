@@ -5,12 +5,12 @@
 use super::super::host::single_line_input;
 use super::super::{
     ConfirmDialog, DIALOG_640_WIDTH, PopoverHost, checkbox_row, dialog_cancel_button, hotkey_hint,
-    input_label, popover_detail, popover_scaled_px_fn, segment_button, segmented_row,
+    input_label, popover_detail, segment_button, segmented_row,
 };
 use super::availability::{COMMAND_PAUSED, finishable_topic, flow_config, git_flow_paused};
 use super::dialog_parts::{
-    FactsStatus, blocker_row, facts_status, fetch_note, field, has_remote, note,
-    published_branches, steps_section,
+    CHECKING, FactsStatus, Steps, blocker_row, facts_status, fetch_running, fetch_slot, field,
+    has_remote, note, published_branches, steps_section,
 };
 use crate::kit::interaction::ControlActivation;
 use crate::theme::AppTheme;
@@ -179,7 +179,7 @@ fn runnable(
     config: &FlowConfig,
     cx: &App,
 ) -> Option<(FinishOptions, FlowPlan)> {
-    if git_flow_paused(repo) {
+    if git_flow_paused(repo) || fetch_running(repo) {
         return None;
     }
     let options = form.current_options(cx)?;
@@ -709,16 +709,13 @@ pub(in crate::view::panels::popover) fn panel(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
-    let scaled_px = popover_scaled_px_fn(cx);
     let Some((form, repo, config)) = this.git_flow_finish_repo() else {
         return div();
     };
     let options = form.current_options(cx);
     let status = finish_status(repo, config, &form.branch, options.as_ref());
     let mut dialog = ConfirmDialog::new(format!("Finish {}", form.branch), DIALOG_640_WIDTH);
-    if let Some(fetch) = fetch_note(repo, config, theme) {
-        dialog = dialog.section(fetch);
-    }
+    let fetch = fetch_slot(repo, config, theme);
     let can_finish = runnable(form, repo, config, cx).is_some();
     let paused = git_flow_paused(repo);
     match (
@@ -730,24 +727,23 @@ pub(in crate::view::panels::popover) fn panel(
             for section in option_sections(form, repo, config, facts, options, topic, cx) {
                 dialog = dialog.section(section);
             }
+            dialog = dialog.divider(theme).section(fetch);
             match plan {
                 Ok(_) if paused => {
-                    dialog = dialog.divider(theme).section(note(
+                    dialog = dialog.section(note(
                         theme,
                         theme.colors.status.danger.foreground,
                         COMMAND_PAUSED,
                     ));
                 }
                 Ok(plan) => {
-                    dialog = dialog.divider(theme).section(steps_section(
+                    dialog = dialog.section(steps_section(
                         "git_flow_finish_steps",
-                        plan,
+                        Steps::Plan(plan),
                         theme,
-                        scaled_px(20.0),
                     ));
                 }
                 Err(blockers) => {
-                    dialog = dialog.divider(theme);
                     for blocker in blockers {
                         dialog = dialog.section(blocker_row(blocker, repo, theme, cx));
                     }
@@ -762,19 +758,24 @@ pub(in crate::view::panels::popover) fn panel(
             _,
             _,
         ) => {
+            dialog = dialog.section(fetch);
             for blocker in blockers {
                 dialog = dialog.section(blocker_row(blocker, repo, theme, cx));
             }
         }
         (FinishStatus::Unreadable(message), _, _) => {
-            dialog = dialog.section(note(
+            dialog = dialog.section(fetch).section(note(
                 theme,
                 theme.colors.status.danger.foreground,
                 (*message).to_owned(),
             ));
         }
         _ => {
-            dialog = dialog.section(note(theme, theme.colors.foreground.secondary, "Checking…"));
+            dialog = dialog.section(fetch).section(steps_section(
+                "git_flow_finish_steps",
+                Steps::Note(CHECKING),
+                theme,
+            ));
         }
     }
     dialog.render(

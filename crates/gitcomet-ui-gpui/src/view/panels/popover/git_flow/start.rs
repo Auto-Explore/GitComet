@@ -4,10 +4,13 @@
 use super::super::host::single_line_input;
 use super::super::{
     ConfirmDialog, DIALOG_540_WIDTH, PopoverHost, checkbox_row, dialog_cancel_button, hotkey_hint,
-    input_label, popover_scaled_px_fn,
+    input_label,
 };
 use super::availability::flow_config;
-use super::dialog_parts::{fetch_note, field, note, published_branches, steps_section};
+use super::dialog_parts::{
+    CHECKING, Steps, fetch_running, fetch_slot, field, note, published_branches,
+    reserved_steps_section,
+};
 use super::type_pills::type_pills;
 use crate::kit::interaction::ControlActivation;
 use crate::theme::AppTheme;
@@ -18,8 +21,8 @@ use gitcomet_core::git_flow::defaults::FlowDefaults;
 use gitcomet_core::git_flow::facts::FlowFacts;
 use gitcomet_core::git_flow::next_action::type_label;
 use gitcomet_core::git_flow::plan::{
-    FlowBlocker, PlanResult, StartOptions, open_branches, stale_start_branch, start_fetch,
-    start_plan,
+    FlowBlocker, FlowPlan, PlanResult, START_MAX_STEPS, StartOptions, open_branches,
+    stale_start_branch, start_fetch, start_plan,
 };
 use gitcomet_core::services::CheckoutRemoteBranchMode;
 use gitcomet_state::model::{Loadable, RepoId, RepoState};
@@ -27,6 +30,40 @@ use gitcomet_state::msg::{GitFlowMsg, Msg};
 use gitcomet_ui_kit::focus_order;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Entity, FocusHandle, SharedString, Subscription, Window, div};
+
+/// The steps' note until a name is typed.
+const NAME_FIRST: &str = "Type a name to see the steps.";
+/// The steps' note while something above stops the start.
+const STOPPED: &str = "The steps show once nothing above stops the start.";
+
+/// The plan Start runs: the previewed plan, once the dialog's fetch is over.
+/// The button and Enter both go by it.
+fn runnable(repo: &RepoState, config: &FlowConfig, options: &StartOptions) -> Option<FlowPlan> {
+    if fetch_running(repo) {
+        return None;
+    }
+    match start_status(repo, config, options) {
+        StartStatus::Planned { plan: Ok(plan), .. } => Some(plan),
+        StartStatus::Planned { plan: Err(_), .. }
+        | StartStatus::Checking
+        | StartStatus::Unreadable(_) => None,
+    }
+}
+
+/// What the steps block shows for the options typed so far.
+fn start_steps<'a>(status: &'a StartStatus<'_>) -> Steps<'a> {
+    match status {
+        StartStatus::Checking => Steps::Note(CHECKING),
+        StartStatus::Planned { plan: Ok(plan), .. } => Steps::Plan(plan),
+        StartStatus::Planned {
+            plan: Err(blockers),
+            ..
+        } if blockers.contains(&FlowBlocker::EmptyName) => Steps::Note(NAME_FIRST),
+        StartStatus::Planned { plan: Err(_), .. } | StartStatus::Unreadable(_) => {
+            Steps::Note(STOPPED)
+        }
+    }
+}
 
 pub(in crate::view) struct StartForm {
     pub(in crate::view::panels::popover) repo_id: RepoId,
@@ -285,8 +322,7 @@ impl PopoverHost {
             return;
         };
         let options = form.options(cx);
-        let StartStatus::Planned { plan: Ok(plan), .. } = start_status(repo, config, &options)
-        else {
+        let Some(plan) = runnable(repo, config, &options) else {
             return;
         };
         self.store.dispatch(Msg::GitFlow(GitFlowMsg::Start {
@@ -424,7 +460,6 @@ pub(in crate::view::panels::popover) fn panel(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
-    let scaled_px = popover_scaled_px_fn(cx);
     let Some((form, repo, config)) = this.git_flow_start_repo() else {
         return div();
     };
@@ -445,9 +480,6 @@ pub(in crate::view::panels::popover) fn panel(
         .section(field(&form.name))
         .section(input_label(theme, "Start point"))
         .section(field(&form.start_point));
-    if let Some(fetch) = fetch_note(repo, config, theme) {
-        dialog = dialog.section(fetch);
-    }
     dialog = dialog.section(form_box(
         "git_flow_start_worktree",
         "Start in a new worktree",
@@ -459,35 +491,29 @@ pub(in crate::view::panels::popover) fn panel(
     ));
 
     let mut blockers = Vec::new();
-    let mut planned = None;
-    let can_start = matches!(&status, StartStatus::Planned { plan: Ok(_), .. });
+    let can_start = runnable(repo, config, &options).is_some();
     match &status {
-        StartStatus::Checking => {
-            dialog = dialog.section(note(theme, theme.colors.foreground.secondary, "Checking…"));
-        }
+        StartStatus::Checking => {}
         StartStatus::Unreadable(message) => blockers.push((*message).to_owned()),
         StartStatus::Planned { facts, plan } => {
             let checks = planned_checks(form, config, &options, facts, theme, cx);
             for section in checks {
                 dialog = dialog.section(section);
             }
-            match plan {
-                Ok(plan) => planned = Some(plan),
-                Err(found) => {
-                    for blocker in found {
-                        match blocker {
-                            FlowBlocker::EmptyName | FlowBlocker::AnotherOpen { .. } => {}
-                            FlowBlocker::RemoteBranchExists { remote, branch } => {
-                                dialog = dialog.section(remote_offer(
-                                    blocker.to_string(),
-                                    remote.clone(),
-                                    branch.clone(),
-                                    theme,
-                                    cx,
-                                ));
-                            }
-                            other => blockers.push(other.to_string()),
+            if let Err(found) = plan {
+                for blocker in found {
+                    match blocker {
+                        FlowBlocker::EmptyName | FlowBlocker::AnotherOpen { .. } => {}
+                        FlowBlocker::RemoteBranchExists { remote, branch } => {
+                            dialog = dialog.section(remote_offer(
+                                blocker.to_string(),
+                                remote.clone(),
+                                branch.clone(),
+                                theme,
+                                cx,
+                            ));
                         }
+                        other => blockers.push(other.to_string()),
                     }
                 }
             }
@@ -496,14 +522,15 @@ pub(in crate::view::panels::popover) fn panel(
     for blocker in blockers {
         dialog = dialog.section(note(theme, theme.colors.status.danger.foreground, blocker));
     }
-    if let Some(plan) = planned.filter(|plan| !plan.steps.is_empty()) {
-        dialog = dialog.divider(theme).section(steps_section(
+    dialog = dialog
+        .divider(theme)
+        .section(fetch_slot(repo, config, theme))
+        .section(reserved_steps_section(
             "git_flow_start_steps",
-            plan,
+            start_steps(&status),
+            START_MAX_STEPS,
             theme,
-            scaled_px(20.0),
         ));
-    }
     dialog.render(
         theme,
         dialog_cancel_button(

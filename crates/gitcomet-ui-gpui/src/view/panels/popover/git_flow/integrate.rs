@@ -8,9 +8,7 @@ use super::super::{
     input_label,
 };
 use super::availability::flow_config;
-use super::dialog_parts::{
-    fetch_note, field, has_remote, planned_sections, published_branches, runnable_plan,
-};
+use super::dialog_parts::{field, has_remote, planned_sections, published_branches, runnable_plan};
 use crate::kit::interaction::ControlActivation;
 use crate::theme::AppTheme;
 use crate::view::components::{self, ControlInteractionExt as _, TextInput};
@@ -238,14 +236,12 @@ pub(in crate::view::panels::popover) fn panel(
         Some(parent) => format!("Integrate {} into {}", options.branch, parent.name),
         None => format!("Integrate {}", options.branch),
     };
-    let mut dialog = ConfirmDialog::new(title, DIALOG_540_WIDTH);
-    if let Some(fetch) = fetch_note(repo, config, theme) {
-        dialog = dialog.section(fetch);
-    }
+    let dialog = ConfirmDialog::new(title, DIALOG_540_WIDTH);
     let can_integrate = runnable(&options, repo, config).is_some();
     let dialog = planned_sections(
         dialog,
         repo,
+        config,
         &options.facts_request(),
         "git_flow_integrate_steps",
         |facts, cx| option_sections(form, &options, repo, config, facts, cx),

@@ -82,22 +82,28 @@ fn facts() -> FlowFacts {
 }
 
 fn facts_loaded(start_point: &str, result: Result<FlowFacts, Error>) -> Msg {
+    facts_read(start_point, result, false)
+}
+
+fn facts_read(start_point: &str, result: Result<FlowFacts, Error>, preliminary: bool) -> Msg {
     Msg::Internal(InternalMsg::GitFlow(GitFlowInternalMsg::FactsLoaded {
         repo_id: REPO,
         request: request(start_point),
         result: result.map(Arc::new),
+        preliminary,
     }))
 }
 
-fn facts_loads(effects: &[Effect]) -> Vec<&FactsRequest> {
+fn facts_loads(effects: &[Effect]) -> Vec<(&FactsRequest, bool)> {
     effects
         .iter()
         .filter_map(|effect| match effect {
             Effect::GitFlow(GitFlowEffect::LoadFacts {
                 repo_id: REPO,
                 request,
+                preliminary,
                 ..
-            }) => Some(request),
+            }) => Some((request, *preliminary)),
             _ => None,
         })
         .collect()
@@ -120,14 +126,14 @@ fn facts_without_a_fetch_load_at_once() {
 
     let effects = reduce(&mut repos, &ids, &mut state, message);
 
-    assert_eq!(facts_loads(&effects), [&request("develop")]);
+    assert_eq!(facts_loads(&effects), [(&request("develop"), false)]);
     assert_eq!(effects.len(), 1, "{effects:?}");
     assert_eq!(dialog_facts(&state).fetch, FlowFetchState::Skipped);
     assert_eq!(dialog_facts(&state).facts, Loadable::Loading);
 }
 
 #[test]
-fn facts_wait_for_the_dialog_fetch_whether_it_succeeds_or_fails() {
+fn local_facts_load_at_once_and_again_after_the_dialog_fetch_whether_it_succeeds_or_fails() {
     for succeeded in [true, false] {
         let mut state = configured_state();
         let mut repos = RepositoryRuntimes::default();
@@ -139,10 +145,11 @@ fn facts_wait_for_the_dialog_fetch_whether_it_succeeds_or_fails() {
             &mut state,
             load_facts("develop", Some(fetch())),
         );
+        assert_eq!(facts_loads(&effects), [(&request("develop"), true)]);
         assert!(
             matches!(
                 effects.as_slice(),
-                [Effect::RepoCommand(RepoCommandEffect::FetchRefspecs { repo_id: REPO, remote, refspecs, .. })]
+                [_, Effect::RepoCommand(RepoCommandEffect::FetchRefspecs { repo_id: REPO, remote, refspecs, .. })]
                     if *remote == fetch().remote && *refspecs == fetch().refspecs
             ),
             "{effects:?}"
@@ -161,7 +168,7 @@ fn facts_wait_for_the_dialog_fetch_whether_it_succeeds_or_fails() {
         .finished(REPO, result);
         let effects = reduce(&mut repos, &ids, &mut state, Msg::Internal(finished));
 
-        assert_eq!(facts_loads(&effects), [&request("develop")]);
+        assert_eq!(facts_loads(&effects), [(&request("develop"), false)]);
         let expected = if succeeded {
             FlowFetchState::Succeeded
         } else {
@@ -170,6 +177,57 @@ fn facts_wait_for_the_dialog_fetch_whether_it_succeeds_or_fails() {
         assert_eq!(dialog_facts(&state).fetch, expected);
         assert_eq!(state.repos[0].pull_in_flight, 0);
     }
+}
+
+#[test]
+fn local_facts_show_during_the_fetch_but_never_replace_the_read_after_it() {
+    let mut state = configured_state();
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(2);
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        load_facts("develop", Some(fetch())),
+    );
+    let local = FlowFacts {
+        head: Some("local".to_owned()),
+        ..facts()
+    };
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        facts_read("develop", Ok(local.clone()), true),
+    );
+    assert_eq!(
+        dialog_facts(&state).facts,
+        Loadable::Ready(Arc::new(local.clone()))
+    );
+
+    let finished = RepoCommandKind::FetchRefspecs {
+        remote: fetch().remote,
+        refspecs: fetch().refspecs,
+    }
+    .finished(REPO, Ok(CommandOutput::empty_success("git fetch")));
+    reduce(&mut repos, &ids, &mut state, Msg::Internal(finished));
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        facts_loaded("develop", Ok(facts())),
+    );
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        facts_read("develop", Ok(local), true),
+    );
+
+    assert_eq!(
+        dialog_facts(&state).facts,
+        Loadable::Ready(Arc::new(facts()))
+    );
 }
 
 fn last_log_source(state: &AppState) -> CommandSource {
@@ -271,7 +329,7 @@ fn a_fetch_the_sign_in_prompt_takes_stays_running_until_its_retry_finishes() {
     assert_eq!(dialog_facts(&state).fetch, FlowFetchState::Running(fetch()));
     assert_eq!(
         facts_loads(&effects),
-        [&request("develop")],
+        [(&request("develop"), true)],
         "local facts meanwhile"
     );
 
@@ -282,7 +340,7 @@ fn a_fetch_the_sign_in_prompt_takes_stays_running_until_its_retry_finishes() {
         Msg::Internal(fetch_kind().finished(REPO, Ok(CommandOutput::empty_success("git fetch")))),
     );
     assert_eq!(dialog_facts(&state).fetch, FlowFetchState::Succeeded);
-    assert_eq!(facts_loads(&effects), [&request("develop")]);
+    assert_eq!(facts_loads(&effects), [(&request("develop"), false)]);
 }
 
 #[test]

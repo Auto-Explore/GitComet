@@ -2,8 +2,8 @@ use crate::domain::{CommitId, UpstreamDivergence};
 use crate::git_flow::config::FlowConfig;
 use crate::git_flow::facts::{FlowFacts, LocalBranch, NamedTip, RemoteCopy};
 use crate::git_flow::plan::{
-    FlowBlocker, FlowCommand, FlowFetch, FlowPlan, FlowStep, ReadTip, StartOptions, normalize_name,
-    stale_start_branch, start_fetch, start_plan,
+    FlowBlocker, FlowCommand, FlowFetch, FlowPlan, FlowStep, ReadTip, START_MAX_STEPS,
+    StartOptions, normalize_name, stale_start_branch, start_fetch, start_plan,
 };
 use crate::git_flow::settings::FlowPreset;
 use std::path::PathBuf;
@@ -227,6 +227,22 @@ fn test_start_plan_fast_forwards_a_strictly_behind_start_branch_when_asked() {
         start_plan(&config, &facts, &unticked).unwrap().steps,
         start_steps("feature/x", "develop", 'b', "develop")
     );
+}
+
+#[test]
+fn test_a_start_plan_never_holds_more_than_start_max_steps() {
+    let mut config = config();
+    config.worktree_path = Some("/trees/{{ branchName }}".to_owned());
+    let mut facts = facts();
+    facts.branches[1] = tracking("develop", 'b', 'e', 0, 2);
+    for worktree in [false, true] {
+        let options = StartOptions {
+            worktree,
+            ..options("feature", "x")
+        };
+        let plan = start_plan(&config, &facts, &options).unwrap();
+        assert!(plan.steps.len() <= START_MAX_STEPS, "{:?}", plan.steps);
+    }
 }
 
 #[test]

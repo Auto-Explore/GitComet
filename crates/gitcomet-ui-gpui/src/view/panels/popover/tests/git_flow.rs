@@ -883,3 +883,97 @@ fn the_start_dialog_keeps_a_typed_name_over_the_offered_version(cx: &mut gpui::T
 fn the_start_dialog_stays_empty_when_no_version_is_offered(cx: &mut gpui::TestAppContext) {
     assert_eq!(start_offered("hotfix", "main", "", None, cx), "");
 }
+
+/// Where Start's steps, fetch slot and button sit with `name` typed and its
+/// facts read, the dialog's fetch in `fetch`; and whether Start then runs.
+fn start_layout(
+    name: &str,
+    fetch: gitcomet_state::model::FlowFetchState,
+    cx: &mut gpui::TestAppContext,
+) -> (
+    gpui::Bounds<gpui::Pixels>,
+    gpui::Bounds<gpui::Pixels>,
+    gpui::Bounds<gpui::Pixels>,
+    bool,
+) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let mut repo = repo_with(temp.path().into(), &["main", "develop"]);
+    repo.git_flow = classic_snapshot();
+    let (view, cx) = window_with(cx, repo.clone(), tracking);
+    open(
+        &view,
+        GitFlowPopoverKind::Start {
+            type_id: "feature".to_owned(),
+            start_point: "develop".to_owned(),
+            name: name.to_owned(),
+        },
+        cx,
+    );
+    let request = cx.update(|_window, app| {
+        let host = view.read(app).popover_host.read(app);
+        let form = host.git_flow.start.as_ref().expect("a Start form");
+        form.options(app).dialog_facts_request()
+    });
+    let mut facts = super::git_flow_finish::facts(false, true);
+    facts.topic = None;
+    facts.head = Some("develop".to_owned());
+    facts
+        .branches
+        .retain(|branch| !branch.name.starts_with("feature/"));
+    facts.revisions = vec![("develop".to_owned(), Some(super::git_flow_finish::tip('b')))];
+    facts.defaults = Some(FlowDefaults::StartVersion(None));
+    repo.git_flow_facts = Some(gitcomet_state::model::GitFlowFacts {
+        request,
+        fetch,
+        facts: Loadable::Ready(Arc::new(facts)),
+    });
+    repo.git_flow_facts_rev += 1;
+    apply_repo(&view, repo, cx);
+    cx.run_until_parked();
+    let mut bounds = |selector: &'static str| cx.debug_bounds(selector).expect(selector);
+    let layout = (
+        bounds("git_flow_start_steps"),
+        bounds("git_flow_fetch_slot"),
+        bounds("git_flow_start_submit"),
+    );
+    cx.update(|window, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, cx| host.submit_git_flow_start(window, cx));
+    });
+    cx.run_until_parked();
+    (layout.0, layout.1, layout.2, !is_open(&view, cx))
+}
+
+#[gpui::test]
+fn start_keeps_its_height_as_a_name_is_typed_and_its_fetch_ends(cx: &mut gpui::TestAppContext) {
+    use gitcomet_state::model::FlowFetchState;
+    let (empty_steps, empty_slot, empty_submit, _) = start_layout("", FlowFetchState::Skipped, cx);
+    let (steps, slot, submit, started) = start_layout("signup", FlowFetchState::Skipped, cx);
+    assert!(started);
+    assert_eq!(
+        submit.top(),
+        empty_submit.top(),
+        "typing a name moves nothing"
+    );
+    assert_eq!(steps.top(), empty_steps.top());
+    assert_eq!(steps.size.height, empty_steps.size.height);
+    assert!(
+        slot.bottom() <= steps.top(),
+        "the fetch slot sits above the steps"
+    );
+    assert_eq!(slot.top(), empty_slot.top());
+
+    let (fetching_steps, _, fetching_submit, started) =
+        start_layout("signup", FlowFetchState::Running(fetch_origin()), cx);
+    assert!(!started, "nothing runs while the dialog's fetch runs");
+    assert_eq!(fetching_steps.top(), steps.top());
+    assert_eq!(fetching_submit.top(), submit.top());
+}
+
+pub(super) fn fetch_origin() -> gitcomet_core::git_flow::plan::FlowFetch {
+    gitcomet_core::git_flow::plan::FlowFetch {
+        remote: "origin".to_owned(),
+        refspecs: vec!["+refs/heads/develop:refs/remotes/origin/develop".to_owned()],
+    }
+}
