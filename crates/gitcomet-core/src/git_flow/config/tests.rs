@@ -416,6 +416,38 @@ fn test_parse_reports_broken_git_flow_next_parents() {
 }
 
 #[test]
+fn test_parse_drops_and_reports_a_type_whose_id_cannot_name_a_hook() {
+    let parsed = parse(&[
+        ("gitflow.version", Some("1.0")),
+        ("gitflow.branch.main.type", Some("base")),
+        ("gitflow.branch.x\\..\\..\\evil.type", Some("topic")),
+        ("gitflow.branch.x\\..\\..\\evil.parent", Some("main")),
+        ("gitflow.branch.x\\..\\..\\evil.prefix", Some("a/")),
+        ("gitflow.branch.x/y.type", Some("topic")),
+        ("gitflow.branch.x/y.parent", Some("main")),
+        ("gitflow.branch.x/y.prefix", Some("b/")),
+        ("gitflow.branch.feature.type", Some("topic")),
+        ("gitflow.branch.feature.parent", Some("main")),
+        ("gitflow.branch.feature.prefix", Some("feature/")),
+    ]);
+    assert_eq!(
+        parsed.problems,
+        [
+            FlowProblem::InvalidTypeName {
+                topic: "x\\..\\..\\evil".to_owned()
+            },
+            FlowProblem::InvalidTypeName {
+                topic: "x/y".to_owned()
+            },
+        ]
+    );
+    assert_eq!(
+        parsed.config.unwrap().topics,
+        [topic("feature", "feature/", "main", "main")]
+    );
+}
+
+#[test]
 fn test_parse_reports_topic_prefix_problems() {
     let parsed = parse(&[
         ("gitflow.version", Some("1.0")),

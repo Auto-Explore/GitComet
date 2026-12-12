@@ -5,9 +5,10 @@ use super::GixRepo;
 use crate::util::{bytes_to_text_preserving_utf8, git_workdir_cmd_for};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::git_flow::hooks::FlowHookRequest;
+use gitcomet_core::git_flow::run::FlowRefusal;
 use gitcomet_core::process::background_command;
 use gitcomet_core::services::{CommandOutput, Result};
-use std::path::{Path, PathBuf};
+use std::path::{Component, Path, PathBuf};
 use std::process::Command;
 
 /// Windows can't run a script itself, so Git for Windows' `sh` runs it.
@@ -45,11 +46,24 @@ pub(super) fn is_hook_program(path: &Path) -> bool {
     path.exists() || path.with_extension("exe").exists()
 }
 
+/// A name that joins onto the hooks directory as one entry inside it.
+fn is_one_file_name(name: &str) -> bool {
+    let mut components = Path::new(name).components();
+    matches!(components.next(), Some(Component::Normal(_))) && components.next().is_none()
+}
+
 impl GixRepo {
     pub(super) fn run_git_flow_hook_impl(
         &self,
         request: &FlowHookRequest,
     ) -> Result<Option<CommandOutput>> {
+        if !is_one_file_name(&request.name) {
+            return Err(Error::new(ErrorKind::GitFlow(
+                FlowRefusal::InvalidHookName {
+                    name: request.name.clone(),
+                },
+            )));
+        }
         let repo = self.repo_with_current_config()?;
         let dir =
             hooks_dir(&repo, request.hooks_path.as_deref().map(Path::new)).ok_or_else(|| {

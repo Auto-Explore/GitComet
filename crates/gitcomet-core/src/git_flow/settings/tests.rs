@@ -308,6 +308,12 @@ fn test_validate_reports_each_broken_rule() {
             },
         ),
         (
+            |config| config.topics[1].id = "bug/fix".to_owned(),
+            SettingsError::SlashInTypeName {
+                name: "bug/fix".to_owned(),
+            },
+        ),
+        (
             |config| config.topics[0].id = "develop".to_owned(),
             SettingsError::DuplicateName {
                 name: "develop".to_owned(),

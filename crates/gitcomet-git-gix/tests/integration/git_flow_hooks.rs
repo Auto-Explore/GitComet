@@ -11,6 +11,7 @@ use crate::git_flow_finish::{
 use gitcomet_core::git_flow::defaults::FlowDefaults;
 use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts, gather};
 use gitcomet_core::git_flow::finish::{FinishOptions, MergeMethod, finish_plan};
+use gitcomet_core::git_flow::hooks::FlowHookRequest;
 use gitcomet_core::git_flow::plan::{FlowBlocker, FlowOptions, StartOptions, start_plan};
 use gitcomet_core::git_flow::record::FlowPause;
 use gitcomet_core::git_flow::run::{FlowOutcome, FlowRefusal, execute};
@@ -246,6 +247,41 @@ fn hooks_come_from_gitflow_path_hooks_relative_to_the_worktree_root() {
     let output = completed(start(repo, "feature", "login"));
 
     assert!(output.stdout.contains("team hook"), "{}", output.stdout);
+}
+
+#[test]
+fn a_hook_name_that_is_not_one_file_name_runs_nothing() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    fs::create_dir_all(repo.join(".git/hooks/pre-flow-x")).unwrap();
+    write_executable(
+        &repo.join(".git/evil-start"),
+        "#!/bin/sh\ntouch .git/evil-ran\n",
+    );
+    install_hook(repo, "pre-flow-y-start", "#!/bin/sh\necho plain\n");
+    let opened = open(repo);
+    let request = |name: &str| FlowHookRequest {
+        name: name.to_owned(),
+        args: Vec::new(),
+        env: Vec::new(),
+        hooks_path: None,
+    };
+
+    for name in ["pre-flow-x/../../evil-start", "../evil-start", "", "."] {
+        let error = opened.run_git_flow_hook(&request(name)).unwrap_err();
+        assert_eq!(
+            refusal(error),
+            FlowRefusal::InvalidHookName {
+                name: name.to_owned()
+            }
+        );
+        assert!(
+            !repo.join(".git/evil-ran").exists(),
+            "{name:?} ran a script"
+        );
+    }
+    let ran = opened.run_git_flow_hook(&request("pre-flow-y-start"));
+    assert_eq!(ran.unwrap().unwrap().stdout, "plain\n");
 }
 
 #[cfg(unix)]

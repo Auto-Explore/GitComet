@@ -48,6 +48,10 @@ pub enum FlowRefusal {
         exit_code: Option<i32>,
         output: String,
     },
+    /// A hook name that is not one plain file name, which could reach a
+    /// script outside the hooks directory.
+    #[error("Git Flow won't run the hook \"{name}\": a hook's name must be a plain file name.")]
+    InvalidHookName { name: String },
     #[error("{0}")]
     UndoWithheld(UndoWithheld),
     #[error("There is no .gitflow file to take the settings from.")]

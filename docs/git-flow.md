@@ -32,7 +32,7 @@ The dialog edits the base branches and a table of topic types: prefix, parent, s
 
 Saving writes git-flow-next's keys. When the setup has the classic shape, it also writes git-flow AVH's branch and prefix keys, so Sourcetree, git-flow AVH and git-flow-next keep working on the clone. A repository only AVH set up stays untouched until its settings are saved here.
 
-**Git Flow settings…** replaces the setup entry once Git Flow is set up. It edits the same table and lists problems with the saved settings, such as a missing base branch or AVH keys that disagree, with **Update git-flow AVH's keys** to make them match.
+**Git Flow settings…** replaces the setup entry once Git Flow is set up. It edits the same table and lists problems with the saved settings, such as a missing base branch or AVH keys that disagree, with **Update git-flow AVH's keys** to make them match. A type whose name is not a valid branch name, or has a `/`, is left out and listed there, since its hooks are named after it.
 
 ## Start
 

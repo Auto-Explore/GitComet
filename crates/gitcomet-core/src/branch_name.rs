@@ -8,6 +8,12 @@ pub fn is_valid_branch_name(name: &str) -> bool {
             .is_ok()
 }
 
+/// Whether `name` is a branch name without `/`, so it can also be part of a
+/// file name, as a Git Flow branch type's id is in its hooks' names.
+pub fn is_valid_branch_name_component(name: &str) -> bool {
+    !name.contains('/') && is_valid_branch_name(name)
+}
+
 /// Whether git accepts `name` as a full ref name, as `git check-ref-format`
 /// does.
 pub fn is_valid_ref_name(name: &str) -> bool {

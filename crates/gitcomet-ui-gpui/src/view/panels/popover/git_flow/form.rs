@@ -150,7 +150,9 @@ fn invalid_fields(config: &FlowConfig, errors: &[SettingsError]) -> (Vec<RowMark
         }
         for (marks, topic) in topics.iter_mut().zip(&config.topics) {
             match error {
-                SettingsError::InvalidName { name } | SettingsError::DuplicateName { name } => {
+                SettingsError::InvalidName { name }
+                | SettingsError::SlashInTypeName { name }
+                | SettingsError::DuplicateName { name } => {
                     marks.name |= topic.id == *name;
                 }
                 SettingsError::EmptyPrefix { topic: id }

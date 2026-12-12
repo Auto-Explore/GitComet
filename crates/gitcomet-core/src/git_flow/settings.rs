@@ -1,7 +1,7 @@
 //! Writing Git Flow settings: presets, validation and the config edits a save
 //! makes.
 
-use crate::branch_name::is_valid_branch_name;
+use crate::branch_name::{is_valid_branch_name, is_valid_branch_name_component};
 use crate::git_flow::config::{
     AUTO_UPDATE, AVH_DEVELOP_KEY, AVH_PREFIX_KEY_PREFIX, AVH_PRODUCTION_KEY, AVH_VERSION_TAG_KEY,
     BRANCH_KEY_PREFIX, BaseBranch, CLASSIC_TOPICS, ClassicBase, DEFAULT_DEVELOP, DEFAULT_REMOTE,
@@ -128,6 +128,11 @@ pub enum SettingsError {
     InvalidName {
         name: String,
     },
+    /// A type name that is a branch name with `/`, which can't be part of
+    /// its hooks' file names.
+    SlashInTypeName {
+        name: String,
+    },
     /// Base branch and type names share one key space.
     DuplicateName {
         name: String,
@@ -164,6 +169,9 @@ impl fmt::Display for SettingsError {
                 write!(f, "Give every base branch and branch type a name.")
             }
             Self::InvalidName { name } => write!(f, "\"{name}\" is not a valid branch name."),
+            Self::SlashInTypeName { name } => {
+                write!(f, "Leave the / out of the branch type \"{name}\".")
+            }
             Self::DuplicateName { name } => write!(f, "\"{name}\" is used twice."),
             Self::EmptyPrefix { topic } => write!(f, "Give {topic} a prefix."),
             Self::InvalidPrefix { topic, prefix } => {
@@ -267,12 +275,14 @@ impl FlowConfig {
         let names = self
             .bases
             .iter()
-            .map(|base| &base.name)
-            .chain(self.topics.iter().map(|topic| &topic.id));
+            .map(|base| (&base.name, false))
+            .chain(self.topics.iter().map(|topic| (&topic.id, true)));
         let mut seen = FxHashSet::default();
-        for name in names {
+        for (name, is_type) in names {
             if !is_valid_branch_name(name) {
                 errors.push(SettingsError::InvalidName { name: name.clone() });
+            } else if is_type && !is_valid_branch_name_component(name) {
+                errors.push(SettingsError::SlashInTypeName { name: name.clone() });
             } else if !seen.insert(name.as_str()) {
                 errors.push(SettingsError::DuplicateName { name: name.clone() });
             }

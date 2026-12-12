@@ -1,6 +1,7 @@
 //! The Git Flow settings model, read from git-flow-next's keys or git-flow
 //! AVH's keys.
 
+use crate::branch_name::is_valid_branch_name_component;
 use crate::git_flow::inputs::ConfigEntry;
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::collections::BTreeMap;
@@ -93,6 +94,11 @@ pub enum FlowProblem {
     UnknownParent {
         branch: String,
         parent: String,
+    },
+    /// A topic type whose id can't be part of a hook's file name; it is
+    /// left out.
+    InvalidTypeName {
+        topic: String,
     },
     /// The topic type can never match a branch.
     MissingPrefix {
@@ -545,6 +551,12 @@ fn next_branches(
                 auto_update: branch.bool(AUTO_UPDATE, false, problems),
             }),
             "topic" => {
+                if !is_valid_branch_name_component(branch.name) {
+                    problems.push(FlowProblem::InvalidTypeName {
+                        topic: branch.name.to_owned(),
+                    });
+                    continue;
+                }
                 let Some(parent) = parent else {
                     problems.push(FlowProblem::MissingParent {
                         branch: branch.name.to_owned(),

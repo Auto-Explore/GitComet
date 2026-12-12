@@ -17,6 +17,9 @@ pub(super) fn problem_text(problem: &FlowProblem) -> String {
         FlowProblem::UnknownParent { branch, parent } => {
             format!("{branch} finishes into \"{parent}\", which is not a base branch.")
         }
+        FlowProblem::InvalidTypeName { topic } => {
+            format!("\"{topic}\" can't name a branch type, so it is left out.")
+        }
         FlowProblem::MissingPrefix { topic } => format!("{topic} has no prefix."),
         FlowProblem::DuplicatePrefix { prefix } => {
             format!("The prefix \"{prefix}\" is used twice.")
