@@ -733,6 +733,8 @@ impl DiffRenderer {
         if !matches_preview {
             return;
         }
+        // The same file, re-read after our own write: on screen it keeps its place.
+        self.hold_preview_place_across_reread();
         self.worktree_preview_path = None;
         self.worktree_preview = Loadable::NotLoaded;
         self.worktree_preview_content_rev = self.worktree_preview_content_rev.wrapping_add(1);
@@ -2021,8 +2023,7 @@ impl DiffRenderer {
             None => true,
         };
         if should_reset {
-            self.worktree_preview_scroll
-                .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+            self.scroll_preview_to_top();
             self.worktree_preview_syntax_language = rows::diff_syntax_language_for_path(&path);
             self.worktree_preview_path = Some(path);
             self.worktree_preview = Loadable::Loading;
@@ -2104,13 +2105,13 @@ impl DiffRenderer {
         self.reset_worktree_preview_source_state();
         self.worktree_preview_source_path = Some(source_path.clone());
         self.worktree_preview_decode_key = Some(decode_key);
-        // A reload asked for by the disk notice keeps the reader's place;
-        // everything else starts at the top.
+        // A reload asked for by the disk notice keeps the reader's place, as
+        // does one the preview holds its line across; everything else starts
+        // at the top.
         let restore_scroll_offset = self.worktree_preview_restore_scroll_offset.take();
         if restore_scroll_offset.is_none() {
             self.reset_diff_horizontal_scroll_state();
-            self.worktree_preview_scroll
-                .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+            self.scroll_preview_to_top();
         }
         let disk_revs = self.current_file_disk_revs();
 
@@ -2132,8 +2133,7 @@ impl DiffRenderer {
                     return;
                 }
                 if restore_scroll_offset.is_none() {
-                    this.worktree_preview_scroll
-                        .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+                    this.scroll_preview_to_top();
                 }
                 match result {
                     Ok(preview) => {

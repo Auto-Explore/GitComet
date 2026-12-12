@@ -2,7 +2,6 @@ use super::*;
 use crate::kit::drag_autoscroll::{DRAG_AUTOSCROLL_TICK, drag_autoscroll_step};
 use crate::text_selection::{SelectionUnit, UnitAnchor};
 use crate::view::text_geometry::DiffTextHit;
-use gitcomet_core::file_diff::LineToRowMap;
 use gitcomet_ui_kit::text_layout::TextLayoutExt as _;
 mod editor_context_menu;
 mod line_actions;
@@ -1290,11 +1289,11 @@ impl DiffRenderer {
             return Some((line_ix, DiffTextRegion::Inline));
         }
         let inline = self.diff_view == DiffViewMode::Inline;
-        let map: &LineToRowMap = match (side, inline) {
-            (DiffTextPairSide::Old, true) => self.file_diff_old_line_to_inline_row.as_ref(),
-            (DiffTextPairSide::Old, false) => self.file_diff_old_line_to_row.as_ref(),
-            (_, true) => self.file_diff_new_line_to_inline_row.as_ref(),
-            (_, false) => self.file_diff_new_line_to_row.as_ref(),
+        let (old_lines, new_lines, _) = self.current_file_diff_line_to_row_maps();
+        let map = if side == DiffTextPairSide::Old {
+            old_lines
+        } else {
+            new_lines
         };
         let row_ix = map.get(line_ix)?;
         if inline
@@ -1307,7 +1306,7 @@ impl DiffRenderer {
         }
         let source_visible_ix = match collapsed_rows {
             Some(index) => index.get(&row_ix).copied()?,
-            None => self.diff_text_pair_source_visible_ix_for_row(row_ix)?,
+            None => self.diff_source_visible_ix_for_mapped_ix(row_ix)?,
         };
         let region = match (inline, side) {
             (true, _) => DiffTextRegion::Inline,
@@ -1315,21 +1314,6 @@ impl DiffRenderer {
             (false, _) => DiffTextRegion::SplitRight,
         };
         Some((source_visible_ix, region))
-    }
-
-    /// The inverse of [`Self::diff_source_mapped_ix_for_visible_ix`].
-    ///
-    /// Only the collapsed arm is new: that projection keeps no reverse index, so
-    /// it scans. Everything else delegates to the existing inverse rather than
-    /// growing a second one, and the scan runs twice per click, never per frame.
-    fn diff_text_pair_source_visible_ix_for_row(&self, row_ix: usize) -> Option<usize> {
-        if self.is_collapsed_diff_projection_active() {
-            return self
-                .collapsed_diff_visible_rows
-                .iter()
-                .position(|row| row.row_ix() == Some(row_ix));
-        }
-        self.diff_source_visible_ix_for_mapped_ix(row_ix)
     }
 
     /// Both of a click's highlights, off one resolution of the row.

@@ -2,7 +2,7 @@ use super::*;
 use gitcomet_core::file_diff::LineToRowMap;
 
 impl DiffRenderer {
-    pub(super) fn current_file_diff_line_to_row_maps(
+    pub(in crate::view::panes::diff) fn current_file_diff_line_to_row_maps(
         &self,
     ) -> (&LineToRowMap, &LineToRowMap, usize) {
         let row_len = self.file_diff_row_len();

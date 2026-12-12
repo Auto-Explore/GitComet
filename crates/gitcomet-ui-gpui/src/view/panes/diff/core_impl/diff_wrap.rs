@@ -201,7 +201,7 @@ impl DiffRenderer {
     /// The rendered markdown preview keeps its own visual-row mapping and
     /// never refreshes these rows, so a preview opened after a wrapped text
     /// diff would otherwise be remapped through that diff's stale rows.
-    pub(super) fn diff_wrap_projection_active(&self) -> bool {
+    pub(in crate::view) fn diff_wrap_projection_active(&self) -> bool {
         self.diff_word_wrap
             && self.diff_wrap_visible_cache_key.is_some()
             && !self.is_markdown_preview_active()

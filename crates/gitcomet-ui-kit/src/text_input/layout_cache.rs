@@ -55,6 +55,8 @@ impl TextInput {
     }
 
     pub(super) fn queue_cursor_autoscroll(&mut self) {
+        // The latest request owns the scroll.
+        self.interaction.pending_top_reveal = None;
         self.interaction.pending_cursor_autoscroll = true;
         self.interaction.cursor_autoscroll_retries_remaining = TEXT_INPUT_CURSOR_AUTOSCROLL_RETRIES;
         self.interaction.cursor_autoscroll_layout_waits_remaining =
@@ -81,7 +83,19 @@ impl TextInput {
         if let Some(cached) = self.layout.plain_line_cache.get(&key) {
             return cached.clone();
         }
+        let shaped = self.shape_plain_line(line, precomputed_runs, shape_style, window);
+        self.layout.plain_line_cache.insert(key, shaped.clone());
+        self.trim_shape_caches();
+        shaped
+    }
 
+    pub(super) fn shape_plain_line(
+        &self,
+        line: LineShapeInput<'_>,
+        precomputed_runs: Option<&[TextRun]>,
+        shape_style: &TextShapeStyle<'_>,
+        window: &mut Window,
+    ) -> EditorLine {
         let capped_text = build_shaping_text(line.line_text, TEXT_INPUT_MAX_LINE_SHAPE_BYTES);
         let owned_runs;
         let runs = if let Some(precomputed_runs) = precomputed_runs {
@@ -96,17 +110,14 @@ impl TextInput {
             );
             owned_runs.as_slice()
         };
-        let shaped = EditorLine::shape(
+        EditorLine::shape(
             capped_text,
             shape_style.font_size,
             runs,
             None,
             self.tab_size,
             window,
-        );
-        self.layout.plain_line_cache.insert(key, shaped.clone());
-        self.trim_shape_caches();
-        shaped
+        )
     }
 
     pub(super) fn mark_wrap_dirty_from_edit(
