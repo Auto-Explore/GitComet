@@ -2,8 +2,8 @@ use super::*;
 use crate::view::nav_timeline::{NavigationRow, VisitId};
 
 /// The list of places is a menu: a header naming the direction, then a row
-/// per place with its repository and view beside it, each going to its own
-/// place.
+/// per place with its repository and view on a second line under it, each
+/// going to its own place.
 #[gpui::test]
 fn navigation_menu_lists_each_place_with_its_context(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -46,7 +46,8 @@ fn navigation_menu_lists_each_place_with_its_context(cx: &mut gpui::TestAppConte
         let listed: Vec<_> = model
             .items
             .iter()
-            .filter_map(|item| match item {
+            .enumerate()
+            .filter_map(|(ix, item)| match item {
                 ContextMenuItem::Entry {
                     label,
                     shortcut,
@@ -54,9 +55,12 @@ fn navigation_menu_lists_each_place_with_its_context(cx: &mut gpui::TestAppConte
                     action,
                     ..
                 } => match action.as_ref() {
-                    ContextMenuAction::NavigateTo { forward: to, row } if *to == forward => {
-                        Some((label.clone(), shortcut.clone(), row.clone()))
-                    }
+                    ContextMenuAction::NavigateTo { forward: to, row } if *to == forward => Some((
+                        label.clone(),
+                        model.entry_details.get(&ix).cloned(),
+                        shortcut.clone(),
+                        row.clone(),
+                    )),
                     _ => None,
                 },
                 _ => None,
@@ -65,7 +69,12 @@ fn navigation_menu_lists_each_place_with_its_context(cx: &mut gpui::TestAppConte
         assert_eq!(
             listed,
             rows.iter()
-                .map(|row| (row.label.clone(), Some(row.context.clone()), row.clone()))
+                .map(|row| (
+                    row.label.clone(),
+                    Some(row.context.clone()),
+                    None,
+                    row.clone()
+                ))
                 .collect::<Vec<_>>()
         );
     }

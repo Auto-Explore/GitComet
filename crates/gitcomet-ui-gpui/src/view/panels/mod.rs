@@ -761,6 +761,8 @@ struct ContextMenuModel {
     /// Optional hover tooltip per entry index (e.g. the full commit message in the
     /// browse-history menu). Sparse — most menus leave this empty.
     entry_tooltips: FxHashMap<usize, SharedString>,
+    /// Optional muted second line per entry index, under its label. Sparse.
+    entry_details: FxHashMap<usize, SharedString>,
     /// Stable debug selectors for menus whose entries predate the shared context-menu
     /// renderer. Sparse so ordinary menus continue deriving selectors from labels.
     entry_debug_selectors: FxHashMap<usize, SharedString>,
@@ -805,6 +807,7 @@ impl ContextMenuModel {
             items,
             shortcut_keycaps: false,
             entry_tooltips: FxHashMap::default(),
+            entry_details: FxHashMap::default(),
             entry_debug_selectors: FxHashMap::default(),
             groups: Vec::new(),
             extension_slot: None,
@@ -835,6 +838,10 @@ impl ContextMenuModel {
             .into_iter()
             .map(|(index, tooltip)| (moved(index), tooltip))
             .collect();
+        self.entry_details = std::mem::take(&mut self.entry_details)
+            .into_iter()
+            .map(|(index, detail)| (moved(index), detail))
+            .collect();
         self.entry_debug_selectors = std::mem::take(&mut self.entry_debug_selectors)
             .into_iter()
             .map(|(index, selector)| (moved(index), selector))
@@ -857,6 +864,11 @@ impl ContextMenuModel {
 
     fn with_entry_tooltips(mut self, entry_tooltips: FxHashMap<usize, SharedString>) -> Self {
         self.entry_tooltips = entry_tooltips;
+        self
+    }
+
+    fn with_entry_details(mut self, entry_details: FxHashMap<usize, SharedString>) -> Self {
+        self.entry_details = entry_details;
         self
     }
 

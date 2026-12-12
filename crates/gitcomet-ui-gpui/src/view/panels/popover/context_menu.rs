@@ -1393,6 +1393,7 @@ impl PopoverHost {
         let model_for_mouse = model.clone();
         let tooltip_host = self.tooltip_host.clone();
         let entry_tooltips = model.entry_tooltips.clone();
+        let entry_details = model.entry_details.clone();
         let entry_debug_selectors = model.entry_debug_selectors.clone();
         let slots = context_menu_slots(model.items.len(), &model.groups);
         let shortcut_keycaps = model.shortcut_keycaps;
@@ -1663,6 +1664,7 @@ impl PopoverHost {
                                 ("context_menu_entry", ix),
                                 label,
                             )
+                            .detail(entry_details.get(&ix).cloned())
                             .icon(icon_slot)
                             .tone(tone)
                             .shortcut(shortcut)
