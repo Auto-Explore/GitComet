@@ -904,7 +904,8 @@ fn stepping_back_between_a_pairs_files_keeps_the_pair() {
     open_range_file(&mut state, repo_id, "a.txt");
     open_range_file(&mut state, repo_id, "b.txt");
 
-    let effects = dispatch_effects(&mut state, Msg::GlobalNavBack { repo_id });
+    let effects =
+        test_support::global_nav_step(&mut state, repo_id, crate::model::ViewNavDir::Back);
 
     let history = &repo(&state, repo_id).history_state;
     assert_eq!(history.multi_selection.commits.len(), 2);
@@ -946,12 +947,12 @@ fn a_restored_pair_matches_its_history_entry() {
         },
     );
 
-    dispatch_effects(&mut state, Msg::GlobalNavBack { repo_id });
+    test_support::global_nav_step(&mut state, repo_id, crate::model::ViewNavDir::Back);
 
     let repo = repo(&state, repo_id);
     let nav = &repo.navigation.main_history;
-    assert!(repo.main_view_snapshot_matches(&nav.entries[nav.cursor]));
-    assert!(nav.cursor + 1 < nav.entries.len(), "Forward is still there");
+    assert!(repo.main_view_snapshot_matches(nav.current().expect("an entry is shown")));
+    assert!(nav.can_forward(), "Forward is still there");
 }
 
 fn range_load_cancellation(effects: &[Effect]) -> gitcomet_core::services::CancellationToken {
@@ -1284,7 +1285,7 @@ fn back_restores_a_working_tree_pair() {
     );
     assert_eq!(repo(&state, repo_id).history_state.range_selection, None);
 
-    dispatch_effects(&mut state, Msg::GlobalNavBack { repo_id });
+    test_support::global_nav_step(&mut state, repo_id, crate::model::ViewNavDir::Back);
 
     let range = repo(&state, repo_id)
         .history_state

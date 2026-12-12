@@ -615,24 +615,11 @@ impl PopoverHost {
                 names,
                 cx,
             ),
-            PopoverKind::BrowseHistoryMenu { repo_id } => {
-                self.context_menu_view(PopoverKind::BrowseHistoryMenu { repo_id }, cx)
-            }
-            PopoverKind::SubmoduleInnerDiffMenu {
-                repo_id,
-                submodule_repo_path,
-                target,
-            } => self.context_menu_view(
-                PopoverKind::SubmoduleInnerDiffMenu {
-                    repo_id,
-                    submodule_repo_path,
-                    target,
-                },
-                cx,
-            ),
-            kind @ (PopoverKind::AppMenu | PopoverKind::AddRepoMenu) => {
-                self.context_menu_view(kind, cx)
-            }
+            kind @ (PopoverKind::BrowseHistoryMenu { .. }
+            | PopoverKind::NavigationMenu { .. }
+            | PopoverKind::SubmoduleInnerDiffMenu { .. }
+            | PopoverKind::AppMenu
+            | PopoverKind::AddRepoMenu) => self.context_menu_view(kind, cx),
             PopoverKind::RebaseOntoConfirm { repo_id, onto } => {
                 rebase_onto_confirm::panel(self, repo_id, onto, cx)
             }

@@ -198,7 +198,11 @@ fn explicitly_revealed_ignored_files_remain_listed_after_file_or_parent_renames(
         assert!(result.succeeded(), "{:?}", result.items);
         assert_load(&dispatch(
             &mut state,
-            Msg::FilesystemPathsChanged(result.changes),
+            Msg::FilesystemPathsChanged {
+                operation: result.id,
+                journal: result.journal,
+                changes: result.changes,
+            },
         ));
         let new = Path::new(if parent {
             "renamed/nested/deeper/file.txt"

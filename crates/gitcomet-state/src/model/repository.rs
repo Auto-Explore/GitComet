@@ -506,6 +506,17 @@ impl RepoState {
         self.repository_mode == Some(RepositoryMode::Bare)
     }
 
+    pub(crate) fn worktree_unavailable_reason(&self) -> Option<&'static str> {
+        if matches!(
+            self.bare_mode_conversion,
+            BareModeConversionState::Converting | BareModeConversionState::Reopening
+        ) {
+            return Some("Wait for bare mode conversion to finish.");
+        }
+        self.is_bare()
+            .then_some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE)
+    }
+
     pub(crate) fn retire_repository_lifetime(&mut self) {
         self.bump_load_epoch();
         self.history_state.commit_signatures_cancellation.cancel();

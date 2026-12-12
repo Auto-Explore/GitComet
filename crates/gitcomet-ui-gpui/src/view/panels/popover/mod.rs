@@ -33,6 +33,7 @@ mod discard_folder_changes_confirm;
 mod error_details;
 mod extension_dialog;
 pub(in crate::view) use extension_dialog::OnClosed;
+pub(super) use extension_dialog::hosted_menu_entries;
 mod file_history_file_picker;
 mod filesystem_conflict_prompt;
 mod filesystem_unsaved_edits_confirm;
@@ -266,7 +267,7 @@ pub(in super::super) struct PopoverHost {
     menu_invoker_focus: Option<FocusHandle>,
     focus_return: Option<FocusHandle>,
     markdown_image_approval: Option<crate::view::markdown_interaction::MarkdownInteraction>,
-    /// An extension's entries for the open menu, after its own.
+    /// An extension's entries for the open menu.
     extension_menu_items: Vec<gitcomet_extension_api::HostedMenuItem>,
     active_invoker: Option<SharedString>,
     /// Whether the open popover was invoked from inside the diff panel.
@@ -738,6 +739,7 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
             | PopoverKind::SidebarPinnedOverflow { .. }
             | PopoverKind::SidebarAncestorMenu { .. }
             | PopoverKind::BrowseHistoryMenu { .. }
+            | PopoverKind::NavigationMenu { .. }
     )
 }
 
@@ -1261,11 +1263,10 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::LocalFileLinkMenu { .. }
         | PopoverKind::DiffActionMenu
         | PopoverKind::ExplorerSettingsMenu { .. } => Some(DIFF_ACTION_MENU_WIDTH),
-        // SHA-link and commit menus share their width to keep navigation
-        // and file-browsing actions consistent.
-        PopoverKind::CommitShaLinkMenu { .. } => Some(PopoverWidthSpec::range(300.0, 220.0, 400.0)),
-        // Keep room for the longer commit actions.
-        PopoverKind::CommitMenu { .. } => Some(PopoverWidthSpec::range(300.0, 220.0, 400.0)),
+        // Both menus need room for the longer commit actions.
+        PopoverKind::CommitShaLinkMenu { .. } | PopoverKind::CommitMenu { .. } => {
+            Some(PopoverWidthSpec::range(300.0, 220.0, 400.0))
+        }
         // Resolver settings have substantially longer labels than diff actions.
         // A dedicated preferred width also feeds the shared anchor-side chooser,
         // allowing the menu to flip toward the side where the full label fits.
@@ -1319,7 +1320,8 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::ReflogEntryMenu { .. }
         | PopoverKind::FileHistoryCommitMenu { .. }
         | PopoverKind::FileListFolderMenu { .. }
-        | PopoverKind::BrowseHistoryMenu { .. } => Some(DEFAULT_CONTEXT_MENU_WIDTH),
+        | PopoverKind::BrowseHistoryMenu { .. }
+        | PopoverKind::NavigationMenu { .. } => Some(DEFAULT_CONTEXT_MENU_WIDTH),
         PopoverKind::RepoTabMenu { .. } => Some(REPO_TAB_MENU_WIDTH),
         PopoverKind::Repo {
             kind: RepoPopoverKind::Remote(RemotePopoverKind::OpenInBrowserMenu),

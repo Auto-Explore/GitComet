@@ -221,3 +221,27 @@ fn unheld_pointer_movement_cancels_a_missed_release(cx: &mut TestAppContext) {
         }
     }
 }
+
+#[gpui::test]
+fn another_windows_idle_move_or_release_leaves_the_original_click_paired(cx: &mut TestAppContext) {
+    let mut other = cx.clone();
+    for kind in [TargetKind::Element, TargetKind::Canvas] {
+        for window_reset in [false, true] {
+            let (origin, first) = fixture(cx, [kind; 2], MouseButton::Left, window_reset);
+            let (neighbor, second) =
+                fixture(&mut other, [kind; 2], MouseButton::Left, window_reset);
+            let at = first.debug_bounds("click_target_0").unwrap().center();
+            let elsewhere = second.debug_bounds("click_target_1").unwrap().center();
+            first.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+            second.simulate_mouse_move(elsewhere, None, Modifiers::default());
+            first.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+            assert_eq!(origin.read_with(first, |view, _| view.clicks), [1, 0]);
+
+            first.simulate_mouse_down(at, MouseButton::Left, Modifiers::default());
+            second.simulate_mouse_up(elsewhere, MouseButton::Left, Modifiers::default());
+            first.simulate_mouse_up(at, MouseButton::Left, Modifiers::default());
+            assert_eq!(origin.read_with(first, |view, _| view.clicks), [2, 0]);
+            assert_eq!(neighbor.read_with(second, |view, _| view.clicks), [0, 0]);
+        }
+    }
+}

@@ -64,7 +64,11 @@ fn finish_filesystem_rename(thread_state: &Arc<RwLock<Arc<AppState>>>) -> Vec<cr
         &mut Default::default(),
         &std::sync::atomic::AtomicU64::new(2),
         &mut state,
-        Msg::FilesystemPathsChanged(changes),
+        Msg::FilesystemPathsChanged {
+            operation: gitcomet_core::filesystem::OperationId::allocate(),
+            journal: None,
+            changes,
+        },
     );
     *thread_state.write().unwrap() = Arc::new(state);
     effects

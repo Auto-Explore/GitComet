@@ -6,6 +6,39 @@ use gitcomet_core::filesystem::{Operation, Request};
 use std::sync::atomic::AtomicU64;
 
 #[test]
+fn a_document_save_releases_all_receipts_without_a_window_broadcast() {
+    let dir = tempfile::tempdir().unwrap();
+    let request = Request::new(Operation::Save {
+        path: dir.path().join("saved.txt"),
+        worktree: None,
+        contents: Arc::from(&b"written"[..]),
+        expected: None,
+        overwrite: true,
+    });
+    let id = request.id;
+    let result = gitcomet_core::filesystem::Filesystem::default().execute(request, |_| {});
+    assert!(result.saved_version.is_some());
+    assert!(!result.changes.is_empty());
+    let mut state = AppState::test_default();
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(1);
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::FilesystemFinished(result),
+    );
+    reduce(
+        &mut repos,
+        &ids,
+        &mut state,
+        Msg::AcknowledgeFilesystemResults(vec![id]),
+    );
+    assert!(state.filesystem.awaiting_path_broadcast.is_empty());
+    assert_eq!(state.filesystem.last_path_broadcast, None);
+}
+
+#[test]
 fn a_pending_operation_is_tracked_without_copying_its_request() {
     let mut repos = RepositoryRuntimes::default();
     let ids = AtomicU64::new(1);

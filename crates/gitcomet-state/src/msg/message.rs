@@ -316,7 +316,11 @@ pub enum Msg {
         redo: bool,
     },
     FilesystemFinished(gitcomet_core::filesystem::OperationResult),
-    FilesystemPathsChanged(Vec<gitcomet_core::filesystem::PathChange>),
+    FilesystemPathsChanged {
+        operation: gitcomet_core::filesystem::OperationId,
+        changes: Vec<gitcomet_core::filesystem::PathChange>,
+        journal: Option<gitcomet_core::filesystem::JournalMove>,
+    },
     SelectExplorerPath {
         repo_id: RepoId,
         path: PathBuf,
@@ -778,15 +782,7 @@ pub enum Msg {
     ViewerNavForward {
         repo_id: RepoId,
     },
-    /// Step back through the broad global navigation history (mouse back
-    /// button): diffs, file-content views, and commit selections.
-    GlobalNavBack {
-        repo_id: RepoId,
-    },
-    /// Step forward through the global navigation history (mouse forward button).
-    GlobalNavForward {
-        repo_id: RepoId,
-    },
+    Navigation(super::NavigationMsg),
     SetSidebarMode {
         mode: SidebarMode,
     },

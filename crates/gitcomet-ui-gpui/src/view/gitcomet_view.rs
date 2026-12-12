@@ -11,6 +11,30 @@ type ExtensionWindowAction =
     std::rc::Rc<dyn Fn(gitcomet_extension_api::WindowHost, &mut Window, &mut App)>;
 
 impl GitCometView {
+    fn observe_ui_model(
+        model: &Entity<AppUiModel>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Subscription {
+        cx.observe_in(model, window, |this, model, window, cx| {
+            let next = Arc::clone(&model.read(cx).state);
+            let previous = Arc::clone(&this.state);
+            let should_quit = crate::startup_probe::observe_app_state(next.as_ref());
+            let should_notify = this.apply_state_snapshot(next, cx);
+            this.observe_published_place(&previous, window, cx);
+            this.run_ordered_navigation(window, cx);
+            this.sync_timeline_navigation(cx);
+            this.process_filesystem_results(cx);
+            if should_notify {
+                cx.notify();
+            }
+            if should_quit {
+                crate::app::mark_clean_shutdown_from_view(cx);
+                cx.quit();
+            }
+        })
+    }
+
     fn hook_activity_workflow_repo(kind: &PopoverKind) -> Option<RepoId> {
         match kind {
             PopoverKind::HookActivity { repo_id, .. } => Some(*repo_id),
@@ -707,6 +731,8 @@ impl GitCometView {
             preferences: super::hosted::environment::DiffPreferences::Window(ui_model.downgrade()),
             window: window.window_handle(),
         };
+        let history_visits =
+            super::nav_timeline_host::history_visit_data::SharedHistoryVisits::default();
         let extension_window = super::extension_host::ExtensionWindow::new(
             window,
             &store,
@@ -720,6 +746,7 @@ impl GitCometView {
             } else {
                 gitcomet_core::identity::WindowKind::Main
             },
+            std::rc::Rc::clone(&history_visits),
             cx,
         );
         let focused_diff_pane = focused_diff.and_then(|config| {
@@ -766,19 +793,7 @@ impl GitCometView {
             startup_repo_bootstrap_pending = false;
         }
 
-        let ui_model_subscription = cx.observe(&ui_model, |this, model, cx| {
-            let next = Arc::clone(&model.read(cx).state);
-            let should_quit = crate::startup_probe::observe_app_state(next.as_ref());
-            let should_notify = this.apply_state_snapshot(next, cx);
-            this.process_filesystem_results(cx);
-            if should_notify {
-                cx.notify();
-            }
-            if should_quit {
-                crate::app::mark_clean_shutdown_from_view(cx);
-                cx.quit();
-            }
-        });
+        let ui_model_subscription = Self::observe_ui_model(&ui_model, window, cx);
 
         let weak_view = cx.weak_entity();
         // The receiver retains a coalesced StateChanged even if repository loading
@@ -1185,6 +1200,10 @@ impl GitCometView {
         let mut view = Self {
             state: Arc::clone(&initial_state),
             repositories: WindowRepositories {
+                navigation: super::nav_timeline_host::WindowNavigation::new(
+                    initial_state.nav_visit_seq,
+                    history_visits,
+                ),
                 active: ui_model.read(cx).active_repo_index.clone(),
                 registered_workdirs: Default::default(),
             },
@@ -1372,6 +1391,7 @@ impl GitCometView {
             active_context_menu_invoker: None,
         };
 
+        view.record_shown_place(None);
         view.set_theme(initial_theme, cx);
         view.sync_terminal_button_target(cx);
         view.consume_initial_store_feedback(cx);
@@ -1389,6 +1409,9 @@ impl GitCometView {
         view.schedule_after_initial_frame(window, cx);
 
         view.sync_workspace_and_registry(cx);
+        if view.repository_views.is_some() && view.active_repo().is_some() {
+            view.sync_extension_navigation(cx);
+        }
         if view.is_home_screen_active() {
             let focus = view.home.read(cx).search_focus_handle(cx);
             window.focus(&focus, cx);
@@ -2665,37 +2688,26 @@ impl GitCometView {
         });
     }
 
-    /// Mouse back/forward side buttons: step the active repo's global navigation
-    /// history (diffs, file content, commit selections). Active anywhere in the
+    /// Back and Forward, from the action bar, the commands and the mouse side
+    /// buttons: step the window's timeline of places. Active anywhere in the
     /// window.
     pub(super) fn dispatch_global_nav(&self, forward: bool, cx: &mut gpui::Context<Self>) {
         if !self.shell_action_allowed(super::shell_policy::ShellAction::Repository) {
             return;
         }
-        // Over a canvas overlay, Back uncovers the view behind and Forward
-        // waits: neither moves a view the user cannot see.
-        match self.main_slot() {
-            MainSlot::Overlay(_) => {
-                if !forward {
-                    self.hide_active_canvas_overlay(cx);
-                }
-                return;
-            }
-            MainSlot::Document | MainSlot::View(_) | MainSlot::History => {}
-        }
-        if self.route_extension_navigation(forward, cx) {
-            return;
-        }
-        let Some(repo_id) = self.diff_renderer.read(cx).active_repo_id() else {
-            return;
-        };
-        let msg = if forward {
-            Msg::GlobalNavForward { repo_id }
+        let dir = if forward {
+            gitcomet_state::model::ViewNavDir::Forward
         } else {
-            Msg::GlobalNavBack { repo_id }
+            gitcomet_state::model::ViewNavDir::Back
         };
-        self.store.dispatch(msg);
-        cx.notify();
+        // Showing a view takes the window, which a command does not carry.
+        let root = cx.weak_entity();
+        let window = self.window_handle;
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                let _ = root.update(cx, |root, cx| root.step_timeline(dir, window, cx));
+            });
+        });
     }
 
     #[cfg(test)]

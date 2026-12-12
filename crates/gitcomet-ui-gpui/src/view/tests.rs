@@ -366,6 +366,7 @@ mod hosted_file_lists;
 mod hosted_panes;
 mod invalidation;
 mod modal_hovers;
+mod nav_timeline;
 mod notifications;
 mod panel_headers;
 mod previews;

@@ -56,6 +56,16 @@ pub(in crate::view) enum RootRequest {
     ToggleShortcutHelp,
     NavigateBack,
     NavigateForward,
+    /// List the places Back (or Forward) leads to, at `at`.
+    OpenNavigationMenu {
+        forward: bool,
+        at: Point<Pixels>,
+    },
+    /// Go to a place that list showed.
+    NavigateTo {
+        forward: bool,
+        row: super::nav_timeline::NavigationRow,
+    },
     CancelFilesystemOperations,
     FocusDiffPanel,
     FocusHistoryPanel,
@@ -371,6 +381,12 @@ impl GitCometView {
             RootRequest::OpenPopoverCentered(kind) => self.open_popover_centered(kind, window, cx),
             RootRequest::OpenPopoverAt(kind, anchor) => {
                 self.open_popover_at(kind, anchor, window, cx)
+            }
+            RootRequest::OpenNavigationMenu { forward, at } => {
+                self.open_navigation_menu(forward, at, window, cx)
+            }
+            RootRequest::NavigateTo { forward, row } => {
+                self.navigate_to_row(forward, row, window, cx)
             }
             RootRequest::OpenPopoverForBounds(kind, bounds) => {
                 self.open_popover_for_bounds(kind, bounds, window, cx)

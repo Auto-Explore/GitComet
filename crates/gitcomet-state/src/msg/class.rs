@@ -1,24 +1,23 @@
 //! One classification per message: how the store queues it, what it prepares
 //! before reducing it, and how the reducer admits it.
 
-use super::{FetchMsg, InternalMsg, Msg};
+use super::{CommitSelectMode, FetchMsg, InternalMsg, Msg, NavigationMsg};
 use crate::indexed_history::IndexedHistoryMsg;
 use crate::model::RepoId;
 use crate::model::ViewNavDir::{self, Back, Forward};
-use NavHistory::{Main, Viewer};
 use ViewNavigation::{Replay, Request, Resolved, Step};
-use gitcomet_core::domain::RepositoryRequirement;
+use gitcomet_core::domain::{CommitId, RepositoryRequirement};
 
 /// How the store treats a message.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) struct MsgClass {
+pub(crate) struct MsgClass<'a> {
     /// Dropped while Git is unavailable.
     pub(crate) requires_git: bool,
     /// Its repository, and what that repository must provide.
     pub(crate) repository: Option<(RepoId, RepositoryRequirement)>,
     /// Which repository's main view it moves, and how; anything else is a
     /// background change folded into the current step.
-    pub(crate) navigation: Option<(RepoId, ViewNavigation)>,
+    pub(crate) navigation: Option<(RepoId, ViewNavigation<'a>)>,
     /// The worker takes it ahead of queued completions.
     pub(crate) control: bool,
     /// Only releases entries the window has shown. The worker applies it in
@@ -32,7 +31,7 @@ pub(crate) struct MsgClass {
     pub(crate) facts: PreparedFacts,
 }
 
-impl MsgClass {
+impl<'a> MsgClass<'a> {
     const fn control(self) -> Self {
         Self {
             control: true,
@@ -47,7 +46,7 @@ impl MsgClass {
         }
     }
 
-    const fn navigates(self, repo_id: RepoId, navigation: ViewNavigation) -> Self {
+    const fn navigates(self, repo_id: RepoId, navigation: ViewNavigation<'a>) -> Self {
         Self {
             navigation: Some((repo_id, navigation)),
             ..self
@@ -60,7 +59,7 @@ impl MsgClass {
 }
 
 /// A request handled whether or not Git is available.
-const PLAIN: MsgClass = MsgClass {
+const PLAIN: MsgClass<'static> = MsgClass {
     requires_git: false,
     repository: None,
     navigation: None,
@@ -73,11 +72,11 @@ const PLAIN: MsgClass = MsgClass {
     },
 };
 /// A request that runs Git.
-const GIT: MsgClass = MsgClass {
+const GIT: MsgClass<'static> = MsgClass {
     requires_git: true,
     ..PLAIN
 };
-const COMPLETION: MsgClass = MsgClass {
+const COMPLETION: MsgClass<'static> = MsgClass {
     completion: true,
     ..PLAIN
 };
@@ -119,34 +118,48 @@ const PATHS_AND_QUERIES: PreparedFacts = PreparedFacts {
     queries: true,
 };
 
-/// A back/forward history the user steps through.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum NavHistory {
-    /// The global history across the main view.
-    Main,
-    /// The file viewer's own history of versions, kept apart so it does not
-    /// pollute the global one.
-    Viewer,
-}
-
 /// How a message moves its repository's main view.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(crate) enum ViewNavigation {
+pub(crate) enum ViewNavigation<'a> {
     /// The user goes to a view: a new global back/forward step, and a request
     /// for the repository's canvas.
     Step,
     /// The user asks for the canvas, and the selection folds into the current
     /// step.
     Request,
-    /// The user's Back or Forward through a history.
-    Replay(NavHistory, ViewNavDir),
+    /// The user's Back or Forward through the file viewer's own history of
+    /// versions, kept apart so it does not pollute the global one.
+    Replay(ViewNavDir),
     /// A view asked for earlier arrives: its step, but the ask already
     /// counted.
-    Resolved,
+    Resolved(&'a CommitId),
 }
 
 impl Msg {
-    pub(crate) fn class(&self) -> MsgClass {
+    pub(crate) fn activates_repository(&self) -> bool {
+        matches!(
+            self,
+            Self::SetActiveRepo { .. }
+                | Self::OpenRepo(_)
+                | Self::OpenRepoFromExternalDrop(_)
+                | Self::OpenDocumentRepository { activate: true, .. }
+                | Self::CloseRepo { .. }
+                | Self::CloseRepos { .. }
+                | Self::MoveRepoOut { .. }
+        )
+    }
+
+    pub(crate) fn interrupts_navigation_input(&self) -> bool {
+        !matches!(self, Self::Internal(_))
+            && (self.activates_repository()
+                || msg_class(self).navigation.is_some()
+                || matches!(
+                    self,
+                    Self::OpenFileAtCommitParent { .. } | Self::ClearDiffSelection { .. }
+                ))
+    }
+
+    pub(crate) fn class(&self) -> MsgClass<'_> {
         MsgClass {
             repository: self.repository_requirement(),
             ..msg_class(self)
@@ -155,14 +168,31 @@ impl Msg {
 }
 
 impl InternalMsg {
-    pub(crate) fn class(&self) -> MsgClass {
+    pub(crate) fn class(&self) -> MsgClass<'_> {
         internal_class(self)
     }
 }
 
-fn indexed_history(message: &IndexedHistoryMsg) -> MsgClass {
+fn commit_selection(repo_id: RepoId, mode: CommitSelectMode) -> MsgClass<'static> {
+    let navigation = match mode {
+        CommitSelectMode::Single => Step,
+        CommitSelectMode::Range
+        | CommitSelectMode::Toggle
+        | CommitSelectMode::PreserveIfSelected => Request,
+    };
+    PLAIN.navigates(repo_id, navigation)
+}
+
+fn select_working_tree(repo_id: RepoId, request: Option<u64>) -> MsgClass<'static> {
+    match request {
+        Some(_) => PLAIN.navigates(repo_id, Step),
+        None => PLAIN,
+    }
+}
+
+fn indexed_history(message: &IndexedHistoryMsg) -> MsgClass<'_> {
     match message {
-        IndexedHistoryMsg::Select { repo_id, .. } => PLAIN.navigates(*repo_id, Request),
+        IndexedHistoryMsg::Select { repo_id, mode, .. } => commit_selection(*repo_id, *mode),
         IndexedHistoryMsg::Retry { .. }
         | IndexedHistoryMsg::Ensure { .. }
         | IndexedHistoryMsg::Publish { .. }
@@ -174,15 +204,28 @@ fn indexed_history(message: &IndexedHistoryMsg) -> MsgClass {
     }
 }
 
-fn fetch(message: &FetchMsg) -> MsgClass {
+fn fetch(message: &FetchMsg) -> MsgClass<'_> {
     match message {
         FetchMsg::All { .. } | FetchMsg::Remote { .. } | FetchMsg::Refspecs { .. } => GIT,
     }
 }
 
+fn navigation(message: &NavigationMsg) -> MsgClass<'_> {
+    match message {
+        NavigationMsg::Acknowledge { .. }
+        | NavigationMsg::WindowInput { .. }
+        | NavigationMsg::Cancel { origin: None, .. } => PLAIN,
+        NavigationMsg::Restore { .. }
+        | NavigationMsg::Cancel {
+            origin: Some(_), ..
+        }
+        | NavigationMsg::WindowVisit { .. } => PLAIN.prepares(QUERIES),
+    }
+}
+
 /// One row per variant, in declaration order, and no wildcard arm: a
 /// variant without a row does not compile.
-fn msg_class(message: &Msg) -> MsgClass {
+fn msg_class(message: &Msg) -> MsgClass<'_> {
     match message {
         Msg::OpenDocumentRepository { .. } => PLAIN.prepares(PATHS_AND_QUERIES),
         Msg::RememberDocumentInRepository { .. } => PLAIN,
@@ -191,7 +234,7 @@ fn msg_class(message: &Msg) -> MsgClass {
         Msg::AcknowledgeFilesystemResults(..) => PLAIN,
         Msg::FilesystemJournalUpdated { .. } => PLAIN,
         Msg::FilesystemFinished(..) => PLAIN.prepares(QUERIES),
-        Msg::FilesystemPathsChanged(..) => PLAIN.prepares(QUERIES),
+        Msg::FilesystemPathsChanged { .. } => PLAIN.prepares(QUERIES),
         Msg::SelectExplorerPath { .. } => PLAIN,
         Msg::FocusExplorerPath { .. } => PLAIN,
         Msg::SelectAllExplorerPaths { .. } => PLAIN,
@@ -245,9 +288,12 @@ fn msg_class(message: &Msg) -> MsgClass {
         Msg::HistoryFilter(..) => GIT,
         Msg::LoadMoreHistory { .. } => GIT,
         Msg::SelectCommit { repo_id, .. } => GIT.navigates(*repo_id, Step),
-        Msg::SelectCommitMulti { repo_id, .. } => PLAIN.navigates(*repo_id, Request),
+        Msg::SelectCommitMulti { repo_id, mode, .. } => commit_selection(*repo_id, *mode),
         Msg::ToggleHistoryWorkingTree { repo_id, .. } => PLAIN.navigates(*repo_id, Request),
-        Msg::ClearCommitSelection { .. } => PLAIN,
+        Msg::ClearCommitSelection {
+            repo_id,
+            request_id,
+        } => select_working_tree(*repo_id, *request_id),
         Msg::CompareCommitRange { repo_id, .. } => GIT.navigates(*repo_id, Step),
         Msg::CompareWithWorkingTree { repo_id, .. } => GIT.navigates(*repo_id, Step),
         Msg::CompareWithOptions { repo_id, .. } => GIT.navigates(*repo_id, Step),
@@ -299,18 +345,13 @@ fn msg_class(message: &Msg) -> MsgClass {
         Msg::FinishCommitReveal { .. } => PLAIN,
         Msg::ResolveCommitLookup { .. } => GIT,
         Msg::ResetBrowseToLive { repo_id, .. } => GIT.navigates(*repo_id, Step),
-        Msg::ViewerNavBack { repo_id, .. } => GIT
-            .navigates(*repo_id, Replay(Viewer, Back))
-            .prepares(QUERIES),
-        Msg::ViewerNavForward { repo_id, .. } => GIT
-            .navigates(*repo_id, Replay(Viewer, Forward))
-            .prepares(QUERIES),
-        Msg::GlobalNavBack { repo_id, .. } => GIT
-            .navigates(*repo_id, Replay(Main, Back))
-            .prepares(QUERIES),
-        Msg::GlobalNavForward { repo_id, .. } => GIT
-            .navigates(*repo_id, Replay(Main, Forward))
-            .prepares(QUERIES),
+        Msg::ViewerNavBack { repo_id, .. } => {
+            GIT.navigates(*repo_id, Replay(Back)).prepares(QUERIES)
+        }
+        Msg::ViewerNavForward { repo_id, .. } => {
+            GIT.navigates(*repo_id, Replay(Forward)).prepares(QUERIES)
+        }
+        Msg::Navigation(message) => navigation(message),
         Msg::SetSidebarMode { .. } => PLAIN,
         Msg::StageHunk { .. } => GIT,
         Msg::ApplyPreparedDiffPatch { .. } => GIT,
@@ -437,7 +478,7 @@ fn msg_class(message: &Msg) -> MsgClass {
 
 /// One row per variant, in declaration order, and no wildcard arm: a
 /// variant without a row does not compile.
-fn internal_class(message: &InternalMsg) -> MsgClass {
+fn internal_class(message: &InternalMsg) -> MsgClass<'_> {
     match message {
         InternalMsg::AutoFetchUpdated { .. } => COMPLETION,
         InternalMsg::AutoFetchRefresh { .. } => COMPLETION,
@@ -504,9 +545,9 @@ fn internal_class(message: &InternalMsg) -> MsgClass {
         InternalMsg::CommitSignaturesVerified { .. } => COMPLETION,
         // A reveal moves the main view when its reference resolves, not when it is
         // asked for; a stale or failed answer moves nothing.
-        InternalMsg::CommitRevealResolved { repo_id, .. } => {
-            COMPLETION.navigates(*repo_id, Resolved)
-        }
+        InternalMsg::CommitRevealResolved {
+            repo_id, reference, ..
+        } => COMPLETION.navigates(*repo_id, Resolved(reference)),
         InternalMsg::CommitLookupResolved { .. } => COMPLETION,
         InternalMsg::RangeFilesLoaded { .. } => COMPLETION,
         InternalMsg::SquashMessagePreviewLoaded { .. } => COMPLETION,
@@ -610,7 +651,7 @@ mod tests {
         };
         assert_eq!(
             Msg::Internal(resolved()).class().navigation,
-            Some((RepoId(7), Resolved))
+            Some((RepoId(7), Resolved(&CommitId("a".into()))))
         );
         assert_eq!(Msg::Internal(loaded(resolved())).class().navigation, None);
         assert_eq!(
@@ -622,7 +663,8 @@ mod tests {
     #[test]
     fn an_internal_message_is_a_completion_without_a_repository_requirement() {
         for message in [tags(), loaded(status()), operation(open_failed())] {
-            let class = Msg::Internal(message).class();
+            let message = Msg::Internal(message);
+            let class = message.class();
             assert!(class.completion && !class.control && !class.requires_git);
             assert_eq!(class.repository, None);
         }

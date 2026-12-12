@@ -186,8 +186,44 @@ pub trait WindowHostImpl {
         &self,
         repository: &RepositoryHandle,
         target: crate::ViewTarget,
+        place: Option<crate::Place>,
         cx: &mut App,
     ) -> Result<(), HostError>;
+    fn record_place(
+        &self,
+        _repository: &RepositoryHandle,
+        _view: &ContributionId,
+        _place: crate::Place,
+        _cx: &mut App,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unsupported)
+    }
+    fn update_place(
+        &self,
+        _repository: &RepositoryHandle,
+        _view: &ContributionId,
+        _place: crate::Place,
+        _cx: &mut App,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unsupported)
+    }
+    fn places_changed(
+        &self,
+        _repository: &RepositoryHandle,
+        _view: &ContributionId,
+        _cx: &mut App,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unsupported)
+    }
+    fn update_history_visit(
+        &self,
+        _repository: &RepositoryHandle,
+        _contribution: &ContributionId,
+        _data: Rc<dyn std::any::Any>,
+        _cx: &mut App,
+    ) -> Result<(), HostError> {
+        Err(HostError::Unsupported)
+    }
     fn open_settings_at(
         &self,
         target: crate::SettingsTarget,
@@ -606,14 +642,79 @@ impl WindowHost {
         self.0.notifier()
     }
 
+    /// Requests History or a registered view. Pass `None` to open the view.
+    /// Named places require a registered [`PlaceHandler`](crate::PlaceHandler).
+    /// Unsupported targets return [`HostError::Unsupported`]. A successful
+    /// request for a named place still awaits the owner's decision.
     pub fn navigate(
         &self,
         repository: &RepositoryHandle,
         target: crate::ViewTarget,
+        place: Option<crate::Place>,
         cx: &mut App,
     ) -> Result<(), HostError> {
         self.check(repository, cx)?;
-        self.0.navigate(repository, target, cx)
+        self.0.navigate(repository, target, place, cx)
+    }
+
+    /// Records a deliberate visit in a view with a place handler. A visible
+    /// visit can branch the timeline. The host remembers offscreen visits
+    /// for the next time it shows the view. A missing handler returns
+    /// [`HostError::Unsupported`].
+    pub fn record_place(
+        &self,
+        repository: &RepositoryHandle,
+        view: &ContributionId,
+        place: crate::Place,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.check(repository, cx)?;
+        self.0.record_place(repository, view, place, cx)
+    }
+
+    /// Refreshes a known place's label and data by key, or names an unnamed
+    /// initial root. A new key under preparation stays staged until acceptance.
+    /// The cursor and forward visits stay in place. A missing
+    /// handler returns [`HostError::Unsupported`].
+    pub fn update_place(
+        &self,
+        repository: &RepositoryHandle,
+        view: &ContributionId,
+        place: crate::Place,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.check(repository, cx)?;
+        self.0.update_place(repository, view, place, cx)
+    }
+
+    /// Reconsiders declined places for this repository and view after the
+    /// owner's availability changes. A missing handler returns [`HostError::Unsupported`].
+    pub fn places_changed(
+        &self,
+        repository: &RepositoryHandle,
+        view: &ContributionId,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.check(repository, cx)?;
+        self.0.places_changed(repository, view, cx)
+    }
+
+    /// Keeps `data` with the History visit `repository` is on now, in place of
+    /// what `contribution` kept there before. The visit is the repository's
+    /// current History entry, also while a view is in front of History. When
+    /// Back, Forward or the history menu returns to that visit, the
+    /// contribution's [`HistoryVisitHandler`](crate::HistoryVisitHandler) gets
+    /// the data back. A missing handler returns [`HostError::Unsupported`].
+    pub fn update_history_visit(
+        &self,
+        repository: &RepositoryHandle,
+        contribution: &ContributionId,
+        data: impl std::any::Any,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.check(repository, cx)?;
+        self.0
+            .update_history_visit(repository, contribution, Rc::new(data), cx)
     }
 
     pub fn open_settings_at(

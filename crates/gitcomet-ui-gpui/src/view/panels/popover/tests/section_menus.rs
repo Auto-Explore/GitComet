@@ -280,6 +280,14 @@ fn a_submodule_menu_explains_its_status_and_offers_the_recorded_commit(
         entry(&mismatch, "Copy recorded SHA").2,
         ContextMenuAction::CopyCommitSha { commit_id } if commit_id.as_ref() == "1111111aaaa"
     ));
+    let labels = mismatch
+        .clone()
+        .entry_labels_with_extension_entry("Extension entry");
+    assert_eq!(
+        labels[labels.len() - 2..],
+        ["Extension entry", "Remove…"],
+        "an extension's entries sit above Remove"
+    );
 
     let unloaded = menu_model(
         cx,

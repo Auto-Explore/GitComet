@@ -488,11 +488,12 @@ fn global_nav_back_to_deleted_gitlink_keeps_submodule_classification() {
     );
 
     // 4. Navigate back to the submodule.
-    let effects = reduce(
+    let effects = reducer::test_support::reduce_global_nav_step(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::GlobalNavBack { repo_id: RepoId(1) },
+        RepoId(1),
+        crate::model::ViewNavDir::Back,
     );
 
     assert_eq!(

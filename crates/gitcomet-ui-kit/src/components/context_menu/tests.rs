@@ -350,3 +350,70 @@ fn every_menu_icon_literal_in_the_kit_resolves() {
         unresolved.join("\n")
     );
 }
+
+struct TwoLineRow {
+    theme: AppTheme,
+}
+
+impl gpui::Render for TwoLineRow {
+    fn render(
+        &mut self,
+        _window: &mut gpui::Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> impl IntoElement {
+        let scale = crate::ui_scale::UiScale::current(cx);
+        div()
+            .w(px(320.0))
+            .flex()
+            .flex_col()
+            .child(
+                ContextMenuEntry::new("plain", "Working tree")
+                    .render(self.theme, scale, cx)
+                    .debug_selector(|| "row_plain".to_string()),
+            )
+            .child(
+                ContextMenuEntry::new("two_line", "Working tree")
+                    .detail(Some("GitComet · History".into()))
+                    .render(self.theme, scale, cx)
+                    .debug_selector(|| "row_two_line".to_string()),
+            )
+    }
+}
+
+/// A detail is a second line under the label, in the secondary size: it sat
+/// beside the label as a shortcut column, squeezing both into wrapped halves.
+#[gpui::test]
+fn entry_detail_is_a_smaller_second_line_under_the_label(cx: &mut gpui::TestAppContext) {
+    let theme = AppTheme::gitcomet_dark();
+    let (_view, cx) = cx.add_window_view(|_, _| TwoLineRow { theme });
+    crate::test_support::redraw(cx);
+
+    let plain = cx.debug_bounds("row_plain").expect("plain row");
+    let row = cx.debug_bounds("row_two_line").expect("two-line row");
+    let detail = cx
+        .debug_bounds("context_menu_entry_detail_Working tree")
+        .expect("the detail line renders");
+
+    let label_line = px(18.0);
+    assert!(
+        detail.origin.y >= row.origin.y + label_line,
+        "detail must sit under the label line, got {detail:?} in {row:?}"
+    );
+    assert!(
+        detail.bottom() <= row.bottom(),
+        "detail must stay inside its row"
+    );
+    assert!(
+        detail.size.height < label_line,
+        "detail must read smaller than the label, got {:?}",
+        detail.size.height
+    );
+    assert!(
+        row.size.height > plain.size.height,
+        "a two-line row must be taller than a one-line row"
+    );
+    assert!(
+        detail.size.width > row.size.width / 2.0,
+        "detail must span the row's text column, not share it with the label"
+    );
+}

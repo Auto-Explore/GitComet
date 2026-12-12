@@ -147,6 +147,8 @@ impl GitCometView {
         if files.is_empty() {
             return false;
         }
+        self.cancel_navigation();
+        self.sync_timeline_navigation(cx);
         self.pending_unsaved_file_edits_prompt = Some(UnsavedFileEditsPrompt {
             action,
             files,

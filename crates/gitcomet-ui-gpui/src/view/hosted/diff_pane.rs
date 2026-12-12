@@ -779,12 +779,7 @@ impl DiffPaneView {
         let PaneSource::Session { repository, .. } = &self.source else {
             return None;
         };
-        state
-            .repos
-            .iter()
-            .find(|repo| {
-                repo.id == repository.repo_id() && repo.lifetime() == repository.lifetime()
-            })?
+        crate::view::extension_host::repo_for(state, repository)?
             .diff_sessions
             .get(&self.view_id)
             .filter(|session| {

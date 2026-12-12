@@ -1,5 +1,7 @@
 use super::bar_items::{self, BarItemOwner, BarItems, ExtensionBarItem, RelocatedBarItems};
 use super::*;
+use crate::kit::click::PointerClickExt as _;
+use crate::kit::hold::HoldExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use crate::view::repository_views::{MORE_VIEWS_INVOKER, RoutedArea, ViewTabs};
@@ -239,15 +241,13 @@ fn push_tooltip_text(push_count: usize, tracking_branch_name: Option<&str>) -> S
     }
 }
 
+/// The second line of the Back and Forward tooltips.
+const NAVIGATION_LIST_HINT: &str = "Hold or right-click to list places";
+
 pub(in super::super) struct ActionBarView {
     pub(super) relocated_items: RelocatedBarItems,
     extension_items: Vec<ExtensionBarItem>,
     active_view: gitcomet_extension_api::ViewTarget,
-    /// Set while an extension's repository view is selected.
-    extension_navigation: Option<(
-        gitcomet_extension_api::RepositoryViewContext,
-        Option<gitcomet_extension_api::ViewNavigation>,
-    )>,
     /// That view's action-bar context.
     extension_slot: Option<gpui::AnyView>,
     /// The repository's views as tabs, while an extension registers any.
@@ -255,6 +255,10 @@ pub(in super::super) struct ActionBarView {
     /// An extension's canvas overlay covers the active repository's view:
     /// Back is enabled to uncover it, and Forward waits.
     canvas_covered: bool,
+    /// Whether the window's timeline has a place to go Back and Forward to.
+    timeline_navigation: [bool; 2],
+    /// The press each of Back and Forward is timing, to list its places.
+    navigation_holds: [crate::kit::hold::HoldGesture; 2],
     store: Arc<AppStore>,
     state: Arc<AppState>,
     active_repo_index: ActiveRepoIndex,
@@ -294,9 +298,6 @@ impl ActionBarView {
             // `file_browser_rev`: that moves on every sidebar search keystroke.
             repo.file_browser.active.hash(&mut hasher);
             repo.file_browser.source.hash(&mut hasher);
-            // Global back/forward buttons enable/disable with nav stack position.
-            repo.navigation.main_history.cursor.hash(&mut hasher);
-            repo.navigation.main_history.entries.len().hash(&mut hasher);
         }
 
         hasher.finish()
@@ -327,10 +328,11 @@ impl ActionBarView {
             relocated_items: Vec::new(),
             extension_items: Vec::new(),
             active_view: gitcomet_extension_api::ViewTarget::History,
-            extension_navigation: None,
             extension_slot: None,
             view_tabs: None,
             canvas_covered: false,
+            timeline_navigation: [false; 2],
+            navigation_holds: Default::default(),
             store,
             state,
             active_repo_index: ui_model.read(cx).active_repo_index.clone(),
@@ -352,15 +354,23 @@ impl ActionBarView {
         cx.notify();
     }
 
+    /// The view the active repository shows, and that view's action-bar
+    /// context when it brings one.
     pub(in crate::view) fn set_active_view(
         &mut self,
         view: gitcomet_extension_api::ViewTarget,
+        slot: Option<gpui::AnyView>,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.active_view != view {
+        if self.active_view != view || self.extension_slot != slot {
             self.active_view = view;
+            self.extension_slot = slot;
             cx.notify();
         }
+    }
+
+    fn extension_view_selected(&self) -> bool {
+        self.active_view != gitcomet_extension_api::ViewTarget::History
     }
 
     pub(in crate::view) fn set_open_terminal_repo_ids(
@@ -385,23 +395,6 @@ impl ActionBarView {
         }
     }
 
-    pub(in crate::view) fn set_extension_navigation(
-        &mut self,
-        navigation: Option<(
-            gitcomet_extension_api::RepositoryViewContext,
-            Option<gitcomet_extension_api::ViewNavigation>,
-        )>,
-        slot: Option<gpui::AnyView>,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.extension_navigation.is_none() && navigation.is_none() {
-            return;
-        }
-        self.extension_navigation = navigation;
-        self.extension_slot = slot;
-        cx.notify();
-    }
-
     pub(in crate::view) fn set_view_tabs(
         &mut self,
         tabs: Option<ViewTabs>,
@@ -424,6 +417,57 @@ impl ActionBarView {
         }
         self.canvas_covered = covered;
         cx.notify();
+    }
+
+    pub(in crate::view) fn set_timeline_navigation(
+        &mut self,
+        available: [bool; 2],
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.timeline_navigation != available {
+            self.timeline_navigation = available;
+            cx.notify();
+        }
+    }
+
+    /// Makes holding or right-clicking a Back or Forward button list the
+    /// places it leads to, while it leads anywhere.
+    fn lists_places(
+        &self,
+        button: gpui::Stateful<gpui::Div>,
+        forward: bool,
+        leads_somewhere: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        if !leads_somewhere {
+            return button.into_element();
+        }
+        let open = move |this: &mut Self, at, window: &mut Window, cx: &mut gpui::Context<Self>| {
+            let root = this.root_view.clone();
+            window.defer(cx, move |window, cx| {
+                let _ = root.request(
+                    RootRequest::OpenNavigationMenu { forward, at },
+                    Some(window),
+                    cx,
+                );
+            });
+        };
+        let view = cx.weak_entity();
+        button
+            .on_pointer_click(
+                MouseButton::Right,
+                cx.listener(move |this, event: &MouseDownEvent, window, cx| {
+                    cx.stop_propagation();
+                    open(this, event.position, window, cx);
+                }),
+            )
+            .on_hold(
+                &self.navigation_holds[usize::from(forward)],
+                move |at, window, cx| {
+                    let _ = view.update(cx, |this, cx| open(this, at, window, cx));
+                },
+            )
+            .into_element()
     }
 
     /// Shows History (`None`) or view `index`. Deferred: the root updates
@@ -760,26 +804,7 @@ impl BarItemOwner for ActionBarView {
 
         // Global back/forward navigation, mirroring the mouse side-buttons and
         // Alt+Left / Alt+Right (Option on macOS). Sits at the very start of the action bar.
-        let (nav_can_back, nav_can_forward) = self
-            .active_repo()
-            .map(|repo| {
-                (
-                    repo.navigation.main_history.can_back(),
-                    repo.navigation.main_history.can_forward(),
-                )
-            })
-            .unwrap_or((false, false));
-        let (nav_can_back, nav_can_forward) = self.extension_navigation.as_ref().map_or(
-            (nav_can_back, nav_can_forward),
-            |(context, navigation)| {
-                navigation.as_ref().map_or((false, false), |navigation| {
-                    (
-                        (navigation.can_back)(context, cx),
-                        (navigation.can_forward)(context, cx),
-                    )
-                })
-            },
-        );
+        let [nav_can_back, nav_can_forward] = self.timeline_navigation;
         let (nav_can_back, nav_can_forward) = if self.canvas_covered {
             (true, false)
         } else {
@@ -802,11 +827,12 @@ impl BarItemOwner for ActionBarView {
             .gitcomet_tooltip(
                 theme,
                 format!(
-                    "Navigate Back ({})",
+                    "Navigate Back ({})\n{NAVIGATION_LIST_HINT}",
                     crate::kit::components::alt_shortcut("Left")
                 )
                 .into(),
             );
+        let nav_back = self.lists_places(nav_back, false, nav_can_back && !self.canvas_covered, cx);
         let nav_forward = components::Button::new("global_nav_forward", "")
             .start_slot(icon(
                 "icons/arrow_right.svg",
@@ -826,11 +852,12 @@ impl BarItemOwner for ActionBarView {
             .gitcomet_tooltip(
                 theme,
                 format!(
-                    "Navigate Forward ({})",
+                    "Navigate Forward ({})\n{NAVIGATION_LIST_HINT}",
                     crate::kit::components::alt_shortcut("Right")
                 )
                 .into(),
             );
+        let nav_forward = self.lists_places(nav_forward, true, nav_can_forward, cx);
         let global_nav = div()
             .id("global_nav")
             .debug_selector(|| "global_nav".to_string())
@@ -1252,7 +1279,7 @@ impl BarItemOwner for ActionBarView {
             .child(push);
 
         items.push(BuiltinBarItem::Navigation, global_nav);
-        if (self.extension_navigation.is_none() || is_bare)
+        if (!self.extension_view_selected() || is_bare)
             && let Some(badge) = worktree_badge
         {
             items.push(BuiltinBarItem::Worktree, badge);
@@ -1297,7 +1324,7 @@ impl BarItemOwner for ActionBarView {
             );
         }
         // The selected view owns its context and visibility, in either bar.
-        if self.extension_navigation.is_some() {
+        if self.extension_view_selected() {
             if let Some(slot) = self.extension_slot.clone() {
                 items.push(
                     BuiltinBarItem::ViewContext,

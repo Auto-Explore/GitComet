@@ -132,12 +132,10 @@ fn open(cx: &mut gpui::TestAppContext, initial: Arc<AppState>) -> Opened<'_> {
     .expect("valid registration");
     cx.update(|app| extension_host::install(registry, app));
     let (store, events) = AppStore::new_test(Arc::new(test_support::StandaloneBackend));
+    store.replace_snapshot_for_test(initial);
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     cx.update(|window, app| {
-        view.update(app, |this, cx| {
-            test_support::push_test_state(this, initial, cx)
-        });
         extension_host::window_opened(&view, app);
         window.activate();
     });
@@ -411,7 +409,7 @@ fn asking_for_the_main_canvas_hides_the_overlay(cx: &mut gpui::TestAppContext) {
     opened.show();
     let (host, repository) = (opened.host.clone(), opened.repository.clone());
     opened.cx.update(|_, app| {
-        host.navigate(&repository, ViewTarget::History, app)
+        host.navigate(&repository, ViewTarget::History, None, app)
             .unwrap()
     });
     settle(opened.cx);
@@ -513,11 +511,9 @@ fn choosing_the_file_shown_again_hides_the_overlay(cx: &mut gpui::TestAppContext
     let target = DiffTarget::working_tree(PathBuf::from("a.txt"), DiffArea::Unstaged);
     let mut repo = repo(RepoId(1), "/tmp/overlay-reselect");
     repo.diff_state.diff_target = Some(target.clone());
-    let initial = state(vec![repo], RepoId(1));
-    let mut opened = open(cx, Arc::clone(&initial));
+    let mut opened = open(cx, state(vec![repo], RepoId(1)));
     let view = opened.view.clone();
     let store = opened.cx.update(|_, app| view.read(app).store.clone());
-    store.replace_snapshot_for_test(initial);
     opened.show();
 
     let selected = |store: &AppStore| store.snapshot().repos[0].diff_state.diff_state_rev;

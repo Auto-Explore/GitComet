@@ -26,7 +26,7 @@ impl StoreInstanceId {
 impl StoreWorkerCommand {
     pub(super) fn msg(&self) -> Option<&Msg> {
         match self {
-            Self::Msg(msg) | Self::Traced(msg, _) => Some(msg),
+            Self::Msg(msg) | Self::Traced(msg, _) | Self::Input { msg, .. } => Some(msg),
             _ => None,
         }
     }
@@ -38,6 +38,11 @@ pub(super) enum StoreWorkerCommand {
     /// A message sent while operation tracing is on, carrying the sender's
     /// operation and enqueue time. Handled exactly like [`Self::Msg`].
     Traced(Box<Msg>, op_trace::Stamp),
+    Input {
+        msg: Box<Msg>,
+        epoch: u64,
+        stamp: Option<op_trace::Stamp>,
+    },
     ActivationRefresh(Box<super::repo_monitor::CheckedActivation>),
     Shutdown,
     Repository {
@@ -57,11 +62,26 @@ pub(super) enum StoreWorkerCommand {
     /// An ordering barrier, never a priority control command.
     #[cfg(any(test, feature = "test-support"))]
     BarrierForTest(mpsc::Sender<u64>),
+    #[cfg(any(test, feature = "test-support"))]
+    PauseForTest {
+        parked: mpsc::Sender<()>,
+        release: mpsc::Receiver<()>,
+    },
     #[cfg(test)]
     RepoMonitorBarrierForTest {
         repo_id: RepoId,
         reply: mpsc::Sender<()>,
     },
+}
+
+#[cfg(any(test, feature = "test-support"))]
+struct WorkerPause(mpsc::Sender<()>);
+
+#[cfg(any(test, feature = "test-support"))]
+impl Drop for WorkerPause {
+    fn drop(&mut self) {
+        let _ = self.0.send(());
+    }
 }
 
 #[derive(Clone)]
@@ -303,6 +323,17 @@ impl StoreWorkerSender {
             SendFailureKind::StoreDispatch,
             "AppStore::dispatch",
             false,
+            None,
+        );
+    }
+
+    pub(super) fn dispatch_input(&self, msg: Msg, epoch: u64) {
+        self.send_or_log(
+            msg,
+            SendFailureKind::StoreDispatch,
+            "AppStore::dispatch",
+            false,
+            Some(epoch),
         );
     }
 
@@ -321,11 +352,17 @@ impl StoreWorkerSender {
             context
         );
         let msg = self.wrap_effect_message(msg);
-        self.send_or_log(msg, SendFailureKind::EffectMessage, context, true);
+        self.send_or_log(msg, SendFailureKind::EffectMessage, context, true, None);
     }
 
     pub(super) fn send_repo_monitor_or_log(&self, msg: Msg, context: &'static str) {
-        self.send_or_log(msg, SendFailureKind::RepoMonitorMessage, context, true);
+        self.send_or_log(
+            msg,
+            SendFailureKind::RepoMonitorMessage,
+            context,
+            true,
+            None,
+        );
     }
 
     pub(super) fn send_activation_refresh_or_log(
@@ -391,6 +428,7 @@ impl StoreWorkerSender {
         kind: SendFailureKind,
         context: &'static str,
         suppress_after_shutdown: bool,
+        epoch: Option<u64>,
     ) {
         if suppress_after_shutdown && !self.is_alive() {
             return;
@@ -398,13 +436,21 @@ impl StoreWorkerSender {
 
         match &self.inner {
             StoreWorkerSenderInner::Command(tx) => {
-                let command = match op_trace::Stamp::capture() {
-                    Some(stamp) => {
-                        let name = repo_load_trace::stage_label(&msg);
-                        op_trace::record(op_trace::Stage::Dispatch, stamp.op, name, 0, 0);
-                        StoreWorkerCommand::Traced(Box::new(msg), stamp)
-                    }
-                    None => StoreWorkerCommand::Msg(Box::new(msg)),
+                let stamp = op_trace::Stamp::capture();
+                if let Some(stamp) = &stamp {
+                    op_trace::record(
+                        op_trace::Stage::Dispatch,
+                        stamp.op,
+                        repo_load_trace::stage_label(&msg),
+                        0,
+                        0,
+                    );
+                }
+                let msg = Box::new(msg);
+                let command = match (epoch, stamp) {
+                    (Some(epoch), stamp) => StoreWorkerCommand::Input { msg, epoch, stamp },
+                    (None, Some(stamp)) => StoreWorkerCommand::Traced(msg, stamp),
+                    (None, None) => StoreWorkerCommand::Msg(msg),
                 };
                 send_diagnostics::send_or_log(tx, command, kind, context)
             }
@@ -441,6 +487,23 @@ impl StoreWorkerSender {
             let _ = sender.send(StoreWorkerCommand::BarrierForTest(reply));
         }
         receive
+    }
+
+    #[cfg(any(test, feature = "test-support"))]
+    pub(super) fn pause_worker_for_test(&self) -> impl Drop + use<> {
+        let (parked, wait) = mpsc::channel();
+        let (guard, release) = mpsc::channel();
+        if self.is_alive()
+            && let StoreWorkerSenderInner::Command(sender) = &self.inner
+        {
+            sender
+                .send(StoreWorkerCommand::PauseForTest { parked, release })
+                .expect("store worker is live");
+        } else {
+            panic!("a live store worker is required");
+        }
+        wait.recv().expect("store worker parked");
+        WorkerPause(guard)
     }
 
     #[cfg(test)]

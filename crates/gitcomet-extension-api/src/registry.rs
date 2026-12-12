@@ -8,6 +8,7 @@ use crate::contributions::{
     UpdateCheckAction, WindowGateDescriptor,
 };
 use crate::id::{ContributionId, ExtensionId};
+use crate::navigation::HistoryVisitHandler;
 use crate::{BarItemLocation, BuiltinBarItem, Extension, HistoryAnnotator};
 use gitcomet_ui_kit::gpui::{KeyBindingContextPredicate, Keystroke, SharedString};
 use std::borrow::Cow;
@@ -76,6 +77,7 @@ pub struct Registrar {
     details_tabs: Vec<(ContributionId, DetailsTabDescriptor)>,
     sidebar_tabs: Vec<(ContributionId, SidebarTabDescriptor)>,
     history_annotators: Vec<(ContributionId, HistoryAnnotator)>,
+    history_visit_handlers: Vec<(ContributionId, HistoryVisitHandler)>,
     sidebar_providers: Vec<(ContributionId, crate::SidebarProvider)>,
     sidebar_decorators: Vec<(ContributionId, crate::SidebarDecorator)>,
     edition_strip: Vec<(ContributionId, ChromeDescriptor)>,
@@ -94,6 +96,7 @@ pub struct Registrar {
     startup_workflows: Vec<(ContributionId, crate::StartupWorkflow)>,
     crash_report_actions: Vec<(ContributionId, CrashReportActions)>,
     update_check_actions: Vec<(ContributionId, UpdateCheckAction)>,
+    names_history_places: bool,
     errors: Vec<String>,
 }
 
@@ -108,6 +111,7 @@ impl Registrar {
             details_tabs: Vec::new(),
             sidebar_tabs: Vec::new(),
             history_annotators: Vec::new(),
+            history_visit_handlers: Vec::new(),
             sidebar_providers: Vec::new(),
             sidebar_decorators: Vec::new(),
             edition_strip: Vec::new(),
@@ -126,6 +130,7 @@ impl Registrar {
             startup_workflows: Vec::new(),
             crash_report_actions: Vec::new(),
             update_check_actions: Vec::new(),
+            names_history_places: false,
             errors: Vec::new(),
         }
     }
@@ -146,6 +151,15 @@ impl Registrar {
     /// ```
     pub fn place_bar_item(&mut self, item: BuiltinBarItem, location: BarItemLocation) -> &mut Self {
         self.bar_item_locations.push((item, location));
+        self
+    }
+
+    /// Makes Back and Forward name History beside the repository of each of
+    /// its places, as they name every other repository view. Without it a
+    /// History place lists under its repository alone, which is enough
+    /// while History is the only view.
+    pub fn name_history_places(&mut self) -> &mut Self {
+        self.names_history_places = true;
         self
     }
 
@@ -267,6 +281,17 @@ impl Registrar {
     ) -> &mut Self {
         if let Some(id) = self.id(local) {
             self.history_annotators.push((id, provider));
+        }
+        self
+    }
+
+    pub fn history_visit_handler(
+        &mut self,
+        local: impl Into<Cow<'static, str>>,
+        handler: HistoryVisitHandler,
+    ) -> &mut Self {
+        if let Some(id) = self.id(local) {
+            self.history_visit_handlers.push((id, handler));
         }
         self
     }
@@ -508,6 +533,7 @@ pub struct Registry {
     details_tabs: Vec<(ContributionId, DetailsTabDescriptor)>,
     sidebar_tabs: Vec<(ContributionId, SidebarTabDescriptor)>,
     history_annotators: Vec<(ContributionId, HistoryAnnotator)>,
+    history_visit_handlers: Vec<(ContributionId, HistoryVisitHandler)>,
     sidebar_providers: Vec<(ContributionId, crate::SidebarProvider)>,
     sidebar_decorators: Vec<(ContributionId, crate::SidebarDecorator)>,
     edition_strip: Vec<(ContributionId, ChromeDescriptor)>,
@@ -526,6 +552,7 @@ pub struct Registry {
     startup_workflows: Vec<(ContributionId, crate::StartupWorkflow)>,
     crash_report_actions: Vec<(ContributionId, CrashReportActions)>,
     update_check_actions: Vec<(ContributionId, UpdateCheckAction)>,
+    names_history_places: bool,
 }
 
 impl Registry {
@@ -555,7 +582,7 @@ impl Registry {
             for message in std::mem::take(&mut registrar.errors) {
                 error(&id, message);
             }
-            for (item, location) in registrar.bar_item_locations {
+            for (item, location) in std::mem::take(&mut registrar.bar_item_locations) {
                 if placed_bar_items.insert(item) {
                     registry.bar_item_locations.push((item, location));
                 } else {
@@ -564,42 +591,7 @@ impl Registry {
             }
             registry.extensions.push(id.clone());
             registry.instances.push(extension);
-            registry.repository_views.extend(registrar.repository_views);
-            registry.bottom_panels.extend(registrar.bottom_panels);
-            registry.canvas_overlays.extend(registrar.canvas_overlays);
-            registry.details_tabs.extend(registrar.details_tabs);
-            registry.sidebar_tabs.extend(registrar.sidebar_tabs);
-            registry
-                .history_annotators
-                .extend(registrar.history_annotators);
-            registry
-                .sidebar_providers
-                .extend(registrar.sidebar_providers);
-            registry
-                .sidebar_decorators
-                .extend(registrar.sidebar_decorators);
-            registry.edition_strip.extend(registrar.edition_strip);
-            registry
-                .crash_report_actions
-                .extend(registrar.crash_report_actions);
-            registry
-                .update_check_actions
-                .extend(registrar.update_check_actions);
-            registry.title_bar_brand.extend(registrar.title_bar_brand);
-            registry.status_items.extend(registrar.status_items);
-            registry.commit_box_items.extend(registrar.commit_box_items);
-            registry.settings_pages.extend(registrar.settings_pages);
-            registry.commands.extend(registrar.commands);
-            registry.key_bindings.extend(registrar.key_bindings);
-            registry.menu_items.extend(registrar.menu_items);
-            registry.ref_menu_items.extend(registrar.ref_menu_items);
-            registry.assets.extend(registrar.assets);
-            registry.entry_gates.extend(registrar.entry_gates);
-            registry.window_gates.extend(registrar.window_gates);
-            registry.close_guards.extend(registrar.close_guards);
-            registry
-                .startup_workflows
-                .extend(registrar.startup_workflows);
+            registry.absorb(registrar);
         }
 
         fn duplicates<'a>(
@@ -636,6 +628,10 @@ impl Registry {
             (
                 "history annotator",
                 duplicates(registry.history_annotators.iter().map(|(id, _)| id)),
+            ),
+            (
+                "history visit handler",
+                duplicates(registry.history_visit_handlers.iter().map(|(id, _)| id)),
             ),
             (
                 "sidebar provider",
@@ -750,6 +746,39 @@ impl Registry {
         }
     }
 
+    /// Appends one extension's contributions after those registered before it.
+    fn absorb(&mut self, registrar: Registrar) {
+        self.repository_views.extend(registrar.repository_views);
+        self.bottom_panels.extend(registrar.bottom_panels);
+        self.canvas_overlays.extend(registrar.canvas_overlays);
+        self.details_tabs.extend(registrar.details_tabs);
+        self.sidebar_tabs.extend(registrar.sidebar_tabs);
+        self.history_annotators.extend(registrar.history_annotators);
+        self.history_visit_handlers
+            .extend(registrar.history_visit_handlers);
+        self.sidebar_providers.extend(registrar.sidebar_providers);
+        self.sidebar_decorators.extend(registrar.sidebar_decorators);
+        self.edition_strip.extend(registrar.edition_strip);
+        self.crash_report_actions
+            .extend(registrar.crash_report_actions);
+        self.update_check_actions
+            .extend(registrar.update_check_actions);
+        self.title_bar_brand.extend(registrar.title_bar_brand);
+        self.status_items.extend(registrar.status_items);
+        self.commit_box_items.extend(registrar.commit_box_items);
+        self.settings_pages.extend(registrar.settings_pages);
+        self.commands.extend(registrar.commands);
+        self.key_bindings.extend(registrar.key_bindings);
+        self.menu_items.extend(registrar.menu_items);
+        self.ref_menu_items.extend(registrar.ref_menu_items);
+        self.assets.extend(registrar.assets);
+        self.entry_gates.extend(registrar.entry_gates);
+        self.window_gates.extend(registrar.window_gates);
+        self.close_guards.extend(registrar.close_guards);
+        self.startup_workflows.extend(registrar.startup_workflows);
+        self.names_history_places |= registrar.names_history_places;
+    }
+
     /// Nothing registered: the host allocates no extension state or tasks.
     pub fn is_empty(&self) -> bool {
         self.extensions.is_empty()
@@ -765,6 +794,11 @@ impl Registry {
             .iter()
             .find_map(|(placed, location)| (*placed == item).then_some(*location))
             .unwrap_or_else(|| item.default_location())
+    }
+
+    /// Whether an extension asked Back and Forward to name History.
+    pub fn names_history_places(&self) -> bool {
+        self.names_history_places
     }
 
     pub fn bar_item_locations(&self) -> &[(BuiltinBarItem, BarItemLocation)] {
@@ -810,6 +844,10 @@ impl Registry {
 
     pub fn history_annotators(&self) -> &[(ContributionId, HistoryAnnotator)] {
         &self.history_annotators
+    }
+
+    pub fn history_visit_handlers(&self) -> &[(ContributionId, HistoryVisitHandler)] {
+        &self.history_visit_handlers
     }
 
     /// The crash banner's native report-review action, when provided.

@@ -627,6 +627,7 @@ fn concurrent_last_app_store_drops_shutdown_worker_once() {
     {
         super::worker_channel::StoreWorkerCommand::Shutdown => {}
         super::worker_channel::StoreWorkerCommand::BarrierForTest(_)
+        | super::worker_channel::StoreWorkerCommand::PauseForTest { .. }
         | super::worker_channel::StoreWorkerCommand::RepoMonitorBarrierForTest { .. } => {
             panic!("expected shutdown command, got worker barrier")
         }
@@ -637,6 +638,7 @@ fn concurrent_last_app_store_drops_shutdown_worker_once() {
             panic!("expected shutdown command, got checked repository activation")
         }
         super::worker_channel::StoreWorkerCommand::Msg(_)
+        | super::worker_channel::StoreWorkerCommand::Input { .. }
         | super::worker_channel::StoreWorkerCommand::SetAutoFetchAllowed(_)
         | super::worker_channel::StoreWorkerCommand::Traced(..) => {
             panic!("expected shutdown command, got message command")
