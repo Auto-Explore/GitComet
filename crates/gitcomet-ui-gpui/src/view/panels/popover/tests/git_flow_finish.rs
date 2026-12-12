@@ -359,6 +359,49 @@ fn the_next_action_menu_recommends_finish_then_continue_and_abort(cx: &mut gpui:
 }
 
 #[gpui::test]
+fn continue_is_off_in_the_bar_menu_and_palette_while_conflicts_are_left(
+    cx: &mut gpui::TestAppContext,
+) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let mut repo = feature_repo(temp.path().into(), facts(true, true), None);
+    repo.git_flow = paused(Some(FlowPause::Merge));
+    repo.has_unstaged_conflicts = true;
+    let reason = "Resolve all conflicts before continuing";
+    assert_eq!(
+        crate::view::panels::popover::git_flow::availability::continue_unavailable(&repo),
+        Some(reason)
+    );
+    let (view, cx) = window_with(cx, repo, tracking);
+    let menu = cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host.update(cx, |host, cx| {
+                host.context_menu_model(
+                    &PopoverKind::git_flow(REPO, GitFlowPopoverKind::NextActionMenu),
+                    cx,
+                )
+                .expect("a menu")
+            })
+        })
+    });
+    let continue_ix = menu
+        .items
+        .iter()
+        .position(|item| {
+            matches!(item, ContextMenuItem::Entry { label, .. } if label.as_ref() == "Continue finish")
+        })
+        .expect("Continue is listed");
+    assert!(!menu.is_selectable(continue_ix));
+    assert_eq!(
+        menu.entry_tooltips
+            .get(&continue_ix)
+            .map(|text| text.as_ref()),
+        Some(reason)
+    );
+    assert!(cx.debug_bounds("git_flow_continue").is_some());
+}
+
+#[gpui::test]
 fn the_branch_menu_offers_finish_only_for_a_finishable_branch(cx: &mut gpui::TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));

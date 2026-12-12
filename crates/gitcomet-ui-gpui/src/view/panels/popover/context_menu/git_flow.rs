@@ -2,8 +2,8 @@
 
 use super::super::PopoverHost;
 use super::super::git_flow::availability::{
-    GitFlowPause, NO_COMMITS, checked_out_branch, finishable_topic, flow_config, git_flow_pause,
-    git_flow_paused, has_commits,
+    GitFlowPause, NO_COMMITS, checked_out_branch, continue_unavailable, finishable_topic,
+    flow_config, git_flow_pause, git_flow_paused, has_commits,
 };
 use crate::view::panels::{ContextMenuAction, ContextMenuItem, ContextMenuModel, GitFlowResume};
 use crate::view::{GitFlowPopoverKind, PopoverKind};
@@ -168,10 +168,14 @@ pub(super) fn branch_entries(
         .chain(integrate_entry(repo_id, repo, branch))
 }
 
-/// Continue, or Retry push after a command whose push alone failed; `None`
-/// when the record can't be read or an Abort stopped part-way, and only
-/// Abort can go on.
-fn continue_entry(repo_id: RepoId, pause: GitFlowPause<'_>) -> Option<ContextMenuItem> {
+/// Continue, or Retry push after a command whose push alone failed, off with
+/// its reason while conflicts are left; `None` when the record can't be read
+/// or an Abort stopped part-way, and only Abort can go on.
+fn continue_entry(
+    repo_id: RepoId,
+    repo: &RepoState,
+    pause: GitFlowPause<'_>,
+) -> Option<(ContextMenuItem, Option<SharedString>)> {
     let GitFlowPause::Paused {
         resume: Some(resume),
         command,
@@ -184,13 +188,15 @@ fn continue_entry(repo_id: RepoId, pause: GitFlowPause<'_>) -> Option<ContextMen
         GitFlowResume::RetryPush => "Retry push".to_owned(),
         GitFlowResume::Continue => format!("Continue {}", command.noun()),
     };
-    Some(ContextMenuItem::Entry {
+    let unavailable = continue_unavailable(repo);
+    let entry = ContextMenuItem::Entry {
         label: label.into(),
         icon: Some("icons/check.svg".into()),
         shortcut: None,
-        disabled: false,
+        disabled: unavailable.is_some(),
         action: Box::new(ContextMenuAction::GitFlow { repo_id, resume }),
-    })
+    };
+    Some((entry, unavailable.map(SharedString::from)))
 }
 
 /// "Abort finish…" and the like, or the discard of a record that can't be read.
@@ -233,9 +239,9 @@ pub(super) fn next_action_menu(this: &PopoverHost, repo_id: RepoId) -> ContextMe
                 FlowAction::Finish { branch } => {
                     finish_entry(repo_id, Some(repo), branch).map(|entry| (entry, None))
                 }
-                FlowAction::Continue => pause
-                    .and_then(|pause| continue_entry(repo_id, pause))
-                    .map(|entry| (entry, None)),
+                FlowAction::Continue => {
+                    pause.and_then(|pause| continue_entry(repo_id, repo, pause))
+                }
                 FlowAction::Abort => pause.map(|pause| (abort_entry(repo_id, pause), None)),
                 FlowAction::UpdateFromParent { branch } => {
                     update_entry(repo_id, Some(repo), branch).map(|entry| (entry, None))

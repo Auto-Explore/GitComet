@@ -21,6 +21,7 @@ pub(in crate::view) const COMMAND_PAUSED: &str =
 const NOTHING_PAUSED: &str = "No Git Flow command is paused.";
 const RECORD_UNREADABLE: &str = "The paused Git Flow command can't be read. Abort to discard it.";
 const ABORT_UNFINISHED: &str = "An abort stopped part-way. Choose Abort again to finish it.";
+const CONFLICTS_LEFT: &str = "Resolve all conflicts before continuing";
 
 /// An unborn repository lists no branch; a list still loading counts as one.
 pub(in crate::view) fn has_commits(repo: &RepoState) -> bool {
@@ -248,13 +249,18 @@ pub(in crate::view) fn integrate_unavailable(repo: &RepoState) -> Option<&'stati
     }
 }
 
-/// Why Continue is off; `None` when a readable Git Flow command is paused
-/// and no Abort of it stopped part-way.
+/// Why Continue or Retry push is off; `None` when a readable Git Flow command
+/// is paused, no Abort of it stopped part-way and, for Continue, no conflict
+/// is left. The bar, the next-action menu and the palette all go by it.
 pub(in crate::view) fn continue_unavailable(repo: &RepoState) -> Option<&'static str> {
     match git_flow_pause(repo) {
         None => Some(NOTHING_PAUSED),
         Some(GitFlowPause::Unreadable(_)) => Some(RECORD_UNREADABLE),
         Some(GitFlowPause::Paused { resume: None, .. }) => Some(ABORT_UNFINISHED),
+        Some(GitFlowPause::Paused {
+            resume: Some(GitFlowResume::Continue),
+            ..
+        }) if repo.has_unstaged_conflicts => Some(CONFLICTS_LEFT),
         Some(GitFlowPause::Paused {
             resume: Some(_), ..
         }) => None,

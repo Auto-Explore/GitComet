@@ -4,7 +4,7 @@
 
 use super::super::GitFlowResume;
 use super::super::popover::git_flow::availability::{
-    GitFlowPause, git_flow_holds_git_operation, git_flow_pause,
+    GitFlowPause, continue_unavailable, git_flow_holds_git_operation, git_flow_pause,
 };
 use super::ActionBarView;
 use crate::theme::AppTheme;
@@ -148,11 +148,11 @@ fn git_flow_controls(
                 format!("Continue the paused {}", command.noun()),
             ),
         };
-        let conflicts = resume == GitFlowResume::Continue && repo.has_unstaged_conflicts;
+        let unavailable = continue_unavailable(repo);
         row = row.child(
             components::Button::new(id, text)
                 .style(components::ButtonStyle::Outlined)
-                .disabled(is_bare || busy || conflicts)
+                .disabled(is_bare || busy || unavailable.is_some())
                 .on_click(theme, cx, move |this, _e, _w, _cx| {
                     this.store.dispatch(Msg::GitFlow(resume.message(repo_id)));
                 })
@@ -162,8 +162,8 @@ fn git_flow_controls(
                         WORKING_TREE_REQUIRED_MESSAGE.into()
                     } else if busy {
                         SEQUENCER_BUSY_TOOLTIP.into()
-                    } else if conflicts {
-                        "Resolve all conflicts before continuing".into()
+                    } else if let Some(reason) = unavailable {
+                        reason.into()
                     } else {
                         tooltip.into()
                     },
