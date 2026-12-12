@@ -461,6 +461,7 @@ impl RepoCommandKind {
                 open_after: true,
                 ..
             } => Some(path),
+            Self::GitFlow(command) => command.opens_worktree(),
             _ => None,
         }
     }
@@ -472,6 +473,7 @@ impl RepoCommandKind {
                 open_after: true,
                 ..
             } => Some(path),
+            Self::GitFlow(command) => command.opens_worktree_mut(),
             _ => None,
         }
     }

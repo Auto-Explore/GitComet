@@ -6,10 +6,11 @@ use gitcomet_core::git_flow::config::FlowConfig;
 use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts};
 use gitcomet_core::git_flow::finish::FinishOptions;
 use gitcomet_core::git_flow::integrate::IntegrateOptions;
-use gitcomet_core::git_flow::plan::{FlowFetch, FlowPlan, StartOptions};
+use gitcomet_core::git_flow::plan::{FlowFetch, FlowPlan, FlowStep, StartOptions};
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_core::git_flow::update::UpdateOptions;
 use gitcomet_core::services::CommandOutput;
+use std::path::PathBuf;
 
 /// What the user asks of Git Flow.
 #[derive(Clone, Debug)]
@@ -125,6 +126,21 @@ impl GitFlowCommandKind {
             | Self::Continue { .. }
             | Self::Abort
             | Self::RetryPush { .. } => true,
+        }
+    }
+
+    /// The worktree a start made, which opens as a tab once it succeeds.
+    pub(crate) fn opens_worktree(&self) -> Option<&PathBuf> {
+        match self {
+            Self::Start { plan, .. } => plan.steps.iter().find_map(FlowStep::new_worktree),
+            _ => None,
+        }
+    }
+
+    pub(crate) fn opens_worktree_mut(&mut self) -> Option<&mut PathBuf> {
+        match self {
+            Self::Start { plan, .. } => plan.steps.iter_mut().find_map(FlowStep::new_worktree_mut),
+            _ => None,
         }
     }
 

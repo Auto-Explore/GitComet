@@ -181,6 +181,21 @@ impl FlowStep {
         }
     }
 
+    /// The worktree the step creates, which opens once the command is done.
+    pub fn new_worktree(&self) -> Option<&PathBuf> {
+        match self {
+            Self::AddWorktree { path, .. } => Some(path),
+            _ => None,
+        }
+    }
+
+    pub fn new_worktree_mut(&mut self) -> Option<&mut PathBuf> {
+        match self {
+            Self::AddWorktree { path, .. } => Some(path),
+            _ => None,
+        }
+    }
+
     /// The step as the preview lists it.
     pub fn describe(&self) -> String {
         match self {

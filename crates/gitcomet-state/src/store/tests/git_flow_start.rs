@@ -420,3 +420,58 @@ fn a_finished_start_releases_its_count_and_reloads_the_snapshot() {
         }
     }
 }
+
+/// A start in a new worktree, which Git has made at `path`.
+fn worktree_start(path: PathBuf) -> RepoCommandKind {
+    let (options, mut plan) = start_command();
+    plan.steps = vec![FlowStep::AddWorktree {
+        branch: "feature/x".to_owned(),
+        start_point: "develop".to_owned(),
+        at: gitcomet_core::domain::CommitId("b".repeat(40).into()),
+        path,
+    }];
+    RepoCommandKind::GitFlow(GitFlowCommandKind::Start {
+        options: StartOptions {
+            worktree: true,
+            ..options
+        },
+        plan,
+    })
+}
+
+#[test]
+fn a_start_in_a_new_worktree_opens_it_once_it_succeeds() {
+    let dir = tempfile::tempdir().unwrap();
+    let worktree = gitcomet_core::path_utils::canonicalize_or_original(dir.path().to_path_buf());
+    let failed = Error::new(ErrorKind::Backend("git refused".into()));
+    for (result, opens) in [
+        (Err(failed), false),
+        (Ok(CommandOutput::empty_success("git flow")), true),
+    ] {
+        let mut state = configured_state();
+        let mut repos = RepositoryRuntimes::default();
+        let ids = AtomicU64::new(2);
+
+        let effects = reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            Msg::Internal(worktree_start(worktree.clone()).finished(REPO, result)),
+        );
+
+        let opened = state
+            .repos
+            .iter()
+            .find(|repo| repo.spec.workdir == worktree);
+        assert_eq!(opened.is_some(), opens);
+        assert_eq!(
+            effects
+                .iter()
+                .any(|effect| matches!(effect, Effect::OpenRepo { path, .. } if *path == worktree)),
+            opens
+        );
+        if let Some(opened) = opened {
+            assert_eq!(state.active_repo, Some(opened.id));
+        }
+    }
+}
