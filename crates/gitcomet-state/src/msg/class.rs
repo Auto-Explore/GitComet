@@ -193,7 +193,8 @@ fn git_flow(message: &GitFlowMsg) -> MsgClass {
         | GitFlowMsg::Continue { .. }
         | GitFlowMsg::Abort { .. }
         | GitFlowMsg::RetryPush { .. }
-        | GitFlowMsg::DiscardRecord { .. } => GIT,
+        | GitFlowMsg::DiscardRecord { .. }
+        | GitFlowMsg::Undo { .. } => GIT,
     }
 }
 

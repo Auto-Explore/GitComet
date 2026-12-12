@@ -3,7 +3,7 @@
 //! every branch it moved is still where it left it.
 
 use crate::domain::CommitId;
-use crate::git_flow::plan::FlowCommand;
+use crate::git_flow::plan::{FlowCommand, FlowPlan, FlowStep};
 use crate::git_flow::record::{BranchPosition, FlowOperationRecord};
 use std::path::PathBuf;
 
@@ -57,6 +57,18 @@ impl FinishUndo {
                 .cloned()
                 .collect(),
         })
+    }
+
+    /// Whether a finish running `plan` leaves something Undo can reverse:
+    /// it neither pushes nor removes the branch's worktree.
+    pub fn offered_after(plan: &FlowPlan) -> bool {
+        matches!(plan.command, FlowCommand::Finish { .. })
+            && !plan.steps.iter().any(|step| {
+                matches!(
+                    step,
+                    FlowStep::Push { .. } | FlowStep::RemoveWorktree { .. }
+                )
+            })
     }
 
     /// The first moved branch whose tip, as `tip` reads it, is no longer
@@ -154,6 +166,34 @@ mod tests {
         let mut paused = finished(finish());
         paused.pause = Some(FlowPause::Push);
         assert_eq!(FinishUndo::of(&paused), Err(UndoWithheld::NoFinish));
+    }
+
+    #[test]
+    fn test_undo_is_offered_after_a_finish_that_neither_pushes_nor_removes_a_worktree() {
+        let record = finished(finish());
+        assert!(FinishUndo::offered_after(&record.plan));
+
+        let mut pushing = record.plan.clone();
+        pushing.steps.push(FlowStep::Push {
+            remote: "origin".to_owned(),
+            branches: Vec::new(),
+            tag: None,
+            delete: None,
+        });
+        assert!(!FinishUndo::offered_after(&pushing));
+
+        let mut removing = record.plan.clone();
+        removing.steps.push(FlowStep::RemoveWorktree {
+            branch: "feature/x".to_owned(),
+            path: PathBuf::from("/w/feature-x"),
+        });
+        assert!(!FinishUndo::offered_after(&removing));
+
+        let started = finished(FlowCommand::Start {
+            type_id: "feature".to_owned(),
+            branch: "feature/y".to_owned(),
+        });
+        assert!(!FinishUndo::offered_after(&started.plan));
     }
 
     #[test]

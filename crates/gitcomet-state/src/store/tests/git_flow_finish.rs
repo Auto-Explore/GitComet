@@ -214,6 +214,10 @@ fn every_command() -> Vec<(Msg, GitFlowCommandKind)> {
             Msg::GitFlow(GitFlowMsg::DiscardRecord { repo_id: REPO }),
             GitFlowCommandKind::DiscardRecord,
         ),
+        (
+            Msg::GitFlow(GitFlowMsg::Undo { repo_id: REPO }),
+            GitFlowCommandKind::Undo,
+        ),
     ]
 }
 
@@ -318,7 +322,7 @@ fn a_finish_lists_its_steps_and_a_failed_push_is_marked_for_retry() {
         entry.summary,
         "Git Flow: Finished feature/x\n• Check out develop\n• Delete feature/x"
     );
-    assert_eq!(entry.kind, CommandLogKind::Other);
+    assert_eq!(entry.kind, CommandLogKind::GitFlowUndoableFinish);
 
     run(&mut state, finish_msg());
     run(
@@ -347,6 +351,46 @@ fn a_finish_lists_its_steps_and_a_failed_push_is_marked_for_retry() {
         "{}",
         entry.summary
     );
+}
+
+#[test]
+fn only_a_finish_that_neither_pushed_nor_failed_is_marked_undoable() {
+    let (options, plan) = finish_command();
+    let mut pushing = plan.clone();
+    pushing.steps.push(FlowStep::Push {
+        remote: "origin".to_owned(),
+        branches: Vec::new(),
+        tag: None,
+        delete: None,
+    });
+    let logged = |plan: FlowPlan, result| {
+        let mut state = state_with(None);
+        run(&mut state, finish_msg());
+        let command = GitFlowCommandKind::Finish {
+            options: Box::new(options.clone()),
+            plan,
+            finished_locally: None,
+        };
+        run(
+            &mut state,
+            Msg::Internal(kind(command).finished(REPO, result)),
+        );
+        state.repos[0]
+            .feedback
+            .command_log
+            .last()
+            .expect("logged")
+            .kind
+    };
+    let ok = || Ok(CommandOutput::empty_success("git flow"));
+    let refused = || Err(Error::new(ErrorKind::Backend("refused".into())));
+
+    assert_eq!(
+        logged(plan.clone(), ok()),
+        CommandLogKind::GitFlowUndoableFinish
+    );
+    assert_eq!(logged(pushing, ok()), CommandLogKind::Other);
+    assert_eq!(logged(plan, refused()), CommandLogKind::Other);
 }
 
 #[test]

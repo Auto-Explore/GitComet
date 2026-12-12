@@ -99,6 +99,7 @@ pub(super) fn reduce_msg(
             },
         ),
         GitFlowMsg::DiscardRecord { repo_id } => (repo_id, GitFlowCommandKind::DiscardRecord),
+        GitFlowMsg::Undo { repo_id } => (repo_id, GitFlowCommandKind::Undo),
     };
     command_effects(state, repo_id, command)
 }

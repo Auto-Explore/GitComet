@@ -8,6 +8,7 @@ use gitcomet_core::git_flow::finish::FinishOptions;
 use gitcomet_core::git_flow::integrate::IntegrateOptions;
 use gitcomet_core::git_flow::plan::{FlowFetch, FlowPlan, FlowStep, StartOptions};
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
+use gitcomet_core::git_flow::undo::FinishUndo;
 use gitcomet_core::git_flow::update::UpdateOptions;
 use gitcomet_core::services::CommandOutput;
 use std::path::PathBuf;
@@ -62,6 +63,8 @@ pub enum GitFlowMsg {
     RetryPush { repo_id: RepoId },
     /// Delete paused-command state that can't be read, putting nothing back.
     DiscardRecord { repo_id: RepoId },
+    /// Put back what the last finish in this worktree changed.
+    Undo { repo_id: RepoId },
 }
 
 impl GitFlowMsg {
@@ -80,7 +83,8 @@ impl GitFlowMsg {
             | Self::Continue { repo_id }
             | Self::Abort { repo_id }
             | Self::RetryPush { repo_id }
-            | Self::DiscardRecord { repo_id } => (*repo_id, RepositoryRequirement::WorkingTree),
+            | Self::DiscardRecord { repo_id }
+            | Self::Undo { repo_id } => (*repo_id, RepositoryRequirement::WorkingTree),
         }
     }
 }
@@ -124,6 +128,7 @@ pub enum GitFlowCommandKind {
         finished_locally: Option<Box<CommandOutput>>,
     },
     DiscardRecord,
+    Undo,
 }
 
 impl GitFlowCommandKind {
@@ -140,7 +145,8 @@ impl GitFlowCommandKind {
             | Self::Integrate { .. }
             | Self::Continue { .. }
             | Self::Abort
-            | Self::RetryPush { .. } => true,
+            | Self::RetryPush { .. }
+            | Self::Undo => true,
         }
     }
 
@@ -177,7 +183,8 @@ impl GitFlowCommandKind {
             | Self::Start { .. }
             | Self::Update { .. }
             | Self::Abort
-            | Self::DiscardRecord => {}
+            | Self::DiscardRecord
+            | Self::Undo => {}
         }
     }
 
@@ -199,12 +206,18 @@ impl GitFlowCommandKind {
             | Self::Start { .. }
             | Self::Update { .. }
             | Self::Abort
-            | Self::DiscardRecord => None,
+            | Self::DiscardRecord
+            | Self::Undo => None,
         }
     }
 
     pub fn push_failed(&self) -> bool {
         self.finished_locally().is_some()
+    }
+
+    /// A finish whose success leaves something Undo can reverse.
+    pub(crate) fn offers_undo(&self) -> bool {
+        matches!(self, Self::Finish { plan, .. } if FinishUndo::offered_after(plan))
     }
 
     /// What runs again after a sign-in prompt: Continue once the engine has
@@ -239,7 +252,8 @@ impl GitFlowCommandKind {
             | Self::Start { .. }
             | Self::Update { .. }
             | Self::Abort
-            | Self::DiscardRecord => {
+            | Self::DiscardRecord
+            | Self::Undo => {
                 return None;
             }
         };
@@ -271,6 +285,7 @@ impl GitFlowCommandKind {
             Self::Abort => "Git Flow abort",
             Self::RetryPush { .. } => "Git Flow push",
             Self::DiscardRecord => "Git Flow discard",
+            Self::Undo => "Git Flow undo",
         }
     }
 
@@ -304,6 +319,7 @@ impl GitFlowCommandKind {
             Self::Abort => "Git Flow: Aborted".to_owned(),
             Self::RetryPush { .. } => "Git Flow: Pushed".to_owned(),
             Self::DiscardRecord => "Git Flow: Discarded the unreadable record".to_owned(),
+            Self::Undo => "Git Flow: Undid the finish".to_owned(),
         }
     }
 
@@ -330,7 +346,8 @@ impl GitFlowCommandKind {
             | Self::Continue { .. }
             | Self::Abort
             | Self::RetryPush { .. }
-            | Self::DiscardRecord => String::new(),
+            | Self::DiscardRecord
+            | Self::Undo => String::new(),
         }
     }
 }

@@ -1180,6 +1180,9 @@ pub(super) fn push_command_log(
             RepoCommandKind::GitFlow(command) if command.push_failed() => {
                 CommandLogKind::GitFlowPushFailed
             }
+            RepoCommandKind::GitFlow(command) if ok && command.offers_undo() => {
+                CommandLogKind::GitFlowUndoableFinish
+            }
             _ => CommandLogKind::Other,
         },
         command: command_text,

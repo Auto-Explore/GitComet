@@ -10,6 +10,7 @@ use gitcomet_core::git_flow::facts::gather;
 use gitcomet_core::git_flow::plan::FlowOptions;
 use gitcomet_core::git_flow::run::{
     FlowOutcome, abort_operation, continue_operation, discard_unreadable_record, execute,
+    undo_finish,
 };
 use gitcomet_core::git_flow::setup::save_settings;
 use gitcomet_core::git_flow::shared::{save_shared_file, use_shared_settings};
@@ -128,6 +129,7 @@ pub(super) fn schedule_command(
             GitFlowCommandKind::DiscardRecord => {
                 discard_unreadable_record(repo, &token).map(FlowOutcome::Completed)
             }
+            GitFlowCommandKind::Undo => undo_finish(repo, &token).map(FlowOutcome::Completed),
         })?;
         match outcome {
             FlowOutcome::Completed(output) => Ok(output),
