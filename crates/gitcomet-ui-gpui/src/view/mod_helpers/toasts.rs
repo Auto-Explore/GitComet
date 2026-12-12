@@ -18,6 +18,8 @@ pub(crate) struct ToastState {
 pub(crate) enum ToastBody {
     /// Selectable text; indented lines show as code.
     Text {
+        /// A success summary's first line, shown as its title above the rest.
+        title: Option<SharedString>,
         input: Entity<components::TextInput>,
         is_code_message: bool,
     },

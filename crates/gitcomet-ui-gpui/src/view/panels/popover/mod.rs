@@ -591,10 +591,14 @@ pub(super) fn checkbox_row(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Stateful<gpui::Div> {
     let scaled_px = popover_scaled_px_fn(cx);
+    // An unchecked box is a control boundary, so it keeps contrast against
+    // the row's hover fill; dark themes take the text inputs' dark boundary.
     let border = if checked {
         theme.colors.status.success.foreground
+    } else if theme.is_dark {
+        with_alpha(theme.colors.foreground.secondary, 0.55)
     } else {
-        theme.colors.stroke.default
+        theme.colors.stroke.control
     };
     let background = if checked {
         with_alpha(

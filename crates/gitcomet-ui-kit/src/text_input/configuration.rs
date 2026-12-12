@@ -1,5 +1,6 @@
 use super::state::*;
 use super::*;
+use palette::IntoColor as _;
 
 impl TextInput {
     pub fn new(options: TextInputOptions, _window: &mut Window, cx: &mut Context<Self>) -> Self {
@@ -27,6 +28,7 @@ impl TextInput {
             text_size: options
                 .text_size
                 .filter(|size| size.is_finite() && *size > 0.0),
+            secondary_text: options.secondary_text,
             probe_action: 0,
             content: TextModel::new(),
             placeholder: options.placeholder,
@@ -82,7 +84,11 @@ impl TextInput {
     /// Restyles the input for its window's theme, so shaped lines drawn with
     /// the old colours are not reused.
     pub(super) fn sync_theme(&mut self, cx: &App) {
-        let style = TextInputStyle::from_theme(AppTheme::current(cx));
+        let theme = AppTheme::current(cx);
+        let mut style = TextInputStyle::from_theme(theme);
+        if self.secondary_text {
+            style.text = theme.colors.foreground.secondary.into_color();
+        }
         let fonts = crate::bundled_fonts::FontGeneration::current();
         if self.style != style || self.layout.font_generation != fonts {
             self.style = style;

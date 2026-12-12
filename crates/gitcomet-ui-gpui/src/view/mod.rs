@@ -265,6 +265,7 @@ mod commit_signature;
 pub(crate) mod components;
 mod conflict_markers;
 mod review_navigation;
+mod temp_capture;
 pub(crate) use gitcomet_conflict_resolver as conflict_resolver;
 mod conflict_style_cache;
 #[cfg(feature = "benchmarks")]

@@ -589,3 +589,42 @@ fn clone_progress_shell_uses_a_subtle_accent_border() {
 fn toast_stack_anchor_is_bottom_left() {
     assert_eq!(toast_viewport_corner(), ToastViewportCorner::BottomLeft);
 }
+
+#[gpui::test]
+fn a_multi_line_success_summary_shows_its_first_line_as_the_title(cx: &mut gpui::TestAppContext) {
+    let (host, cx) = cx.add_window_view(|_, cx| {
+        let mut host = ToastHost::new(gpui::WeakEntity::new_invalid());
+        host.push_success_toast(
+            "Git Flow: Finished feature/x\n• Check out develop\n• Delete feature/x".to_owned(),
+            Vec::new(),
+            cx,
+        );
+        host
+    });
+    crate::test_support::refresh_and_draw(cx);
+    let (id, title, detail) = cx.update(|_, app| {
+        let host = host.read(app);
+        let ToastBody::Text { title, input, .. } = &host.toasts[0].body else {
+            panic!("a success toast is text");
+        };
+        (
+            host.toasts[0].id,
+            title.clone(),
+            input.read(app).text().to_string(),
+        )
+    });
+    assert_eq!(title.as_deref(), Some("Git Flow: Finished feature/x"));
+    assert_eq!(detail, "• Check out develop\n• Delete feature/x");
+    let detail_color = cx.update(|_, app| {
+        let ToastBody::Text { input, .. } = &host.read(app).toasts[0].body else {
+            unreachable!("checked above")
+        };
+        input.read(app).debug_text_color()
+    });
+    let theme = cx.update(|_, app| AppTheme::current(app));
+    assert_eq!(detail_color, theme.colors.foreground.secondary.into_color());
+    assert!(
+        cx.debug_bounds(format!("toast_title_{id}").leak())
+            .is_some()
+    );
+}

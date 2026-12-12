@@ -269,6 +269,9 @@ fn submodule_add_progress_url_label(url: &str) -> String {
     gitcomet_core::text_utils::redact_url_userinfo(url)
 }
 
+/// The size of a toast's detail under its title, as error toasts use.
+const DETAIL_TEXT_SIZE: f32 = 13.0;
+
 impl ToastHost {
     pub(super) fn new(root_view: WeakEntity<GitCometView>) -> Self {
         Self {
@@ -317,8 +320,18 @@ impl ToastHost {
         cx: &mut gpui::Context<Self>,
     ) {
         let kind = components::ToastKind::Success;
-        let _ = self.push_toast_inner(
+        // A multi-line summary, such as a Git Flow finish with its steps,
+        // reads as a title over secondary detail.
+        let (title, message) = match message.split_once('\n') {
+            Some((title, detail)) => (
+                Some(SharedString::from(title.to_owned())),
+                detail.to_owned(),
+            ),
+            None => (None, message),
+        };
+        let _ = self.push_text_toast(
             kind,
+            title,
             message,
             actions,
             ToastDismissBehavior::Remove,
@@ -573,6 +586,23 @@ impl ToastHost {
         ttl: Option<Duration>,
         cx: &mut gpui::Context<Self>,
     ) -> u64 {
+        self.push_text_toast(kind, None, message, actions, dismiss_behavior, ttl, cx)
+    }
+
+    #[expect(
+        clippy::too_many_arguments,
+        reason = "the toast's parts, each its own value"
+    )]
+    fn push_text_toast(
+        &mut self,
+        kind: components::ToastKind,
+        title: Option<SharedString>,
+        message: String,
+        actions: Vec<ToastAction>,
+        dismiss_behavior: ToastDismissBehavior,
+        ttl: Option<Duration>,
+        cx: &mut gpui::Context<Self>,
+    ) -> u64 {
         let id = self.next_id();
         let is_code_message = looks_like_code_message(&message);
         let display_message = if is_code_message {
@@ -587,6 +617,8 @@ impl ToastHost {
                     read_only: true,
                     chromeless: true,
                     soft_wrap: true,
+                    text_size: title.is_some().then_some(DETAIL_TEXT_SIZE),
+                    secondary_text: title.is_some(),
                     ..Default::default()
                 },
                 cx,
@@ -607,6 +639,7 @@ impl ToastHost {
             id,
             kind,
             body: ToastBody::Text {
+                title,
                 input,
                 is_code_message,
             },
@@ -673,7 +706,13 @@ impl ToastHost {
             .iter()
             .map(|toast| {
                 let text = match &toast.body {
-                    ToastBody::Text { input, .. } => input.read(cx).text().to_string(),
+                    ToastBody::Text { title, input, .. } => {
+                        let detail = input.read(cx).text().to_string();
+                        match title {
+                            Some(title) => format!("{title}\n{detail}"),
+                            None => detail,
+                        }
+                    }
                     ToastBody::Error(notice) => notice.message.clone(),
                 };
                 (toast.kind, text)
@@ -1758,6 +1797,7 @@ impl ToastHost {
                             .min_w(px(0.0))
                             .font_weight(FontWeight::SEMIBOLD)
                             .line_clamp(2)
+                            .text_ellipsis()
                             .overflow_hidden()
                             .child(summary),
                     )
@@ -1785,6 +1825,7 @@ impl ToastHost {
                         .text_size(theme.ui_text(13.0))
                         .text_color(theme.colors.foreground.secondary)
                         .line_clamp(2)
+                        .text_ellipsis()
                         .overflow_hidden()
                         .child(preview.to_string()),
                 )
@@ -1912,11 +1953,12 @@ impl Render for ToastHost {
                     .debug_selector(move || format!("toast_close_{toast_id}"))
                     .gitcomet_tooltip(theme, "Dismiss notification".into());
 
-                let (input, is_code_message) = match &t.body {
+                let (title, input, is_code_message) = match &t.body {
                     ToastBody::Text {
+                        title,
                         input,
                         is_code_message,
-                    } => (input.clone(), *is_code_message),
+                    } => (title.clone(), input.clone(), *is_code_message),
                     ToastBody::Error(notice) => {
                         let body = Self::render_error_toast_body(
                             theme,
@@ -1984,6 +2026,15 @@ impl Render for ToastHost {
                             .flex()
                             .flex_col()
                             .justify_center()
+                            .gap(scaled_px(2.0))
+                            .when_some(title, |this, title| {
+                                this.child(
+                                    div()
+                                        .debug_selector(move || format!("toast_title_{toast_id}"))
+                                        .font_weight(FontWeight::SEMIBOLD)
+                                        .child(title),
+                                )
+                            })
                             .child(message_scroll),
                     )
                     .when_some(action_buttons, |this, buttons| this.child(buttons));
