@@ -329,6 +329,7 @@ fn start_command() -> (StartOptions, FlowPlan) {
         steps: vec![FlowStep::Checkout {
             branch: "feature/x".to_owned(),
         }],
+        reads: Vec::new(),
     };
     (options, plan)
 }

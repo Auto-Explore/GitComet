@@ -33,13 +33,13 @@ use std::sync::atomic::{AtomicUsize, Ordering};
 
 /// A classic Git Flow clone of a bare `origin`, with `main` and `develop`
 /// published and tracking, and `v` as the version tag prefix.
-struct Fixture {
+pub(crate) struct Fixture {
     _dir: tempfile::TempDir,
-    repo: PathBuf,
-    remote: PathBuf,
+    pub(crate) repo: PathBuf,
+    pub(crate) remote: PathBuf,
 }
 
-fn fixture() -> Fixture {
+pub(crate) fn fixture() -> Fixture {
     let dir = tempfile::tempdir().unwrap();
     let remote = dir.path().join("origin.git");
     let repo = dir.path().join("repo");
@@ -81,14 +81,14 @@ fn fixture() -> Fixture {
     }
 }
 
-fn commit(repo: &Path, file: &str, contents: &str, message: &str) {
+pub(crate) fn commit(repo: &Path, file: &str, contents: &str, message: &str) {
     fs::write(repo.join(file), contents).unwrap();
     run_git(repo, &["add", "."]);
     run_git(repo, &["commit", "-qm", message]);
 }
 
 /// Starts `branch` from `base` with `commits` commits, as Start would.
-fn topic(repo: &Path, branch: &str, base: &str, commits: &[(&str, &str)]) {
+pub(crate) fn topic(repo: &Path, branch: &str, base: &str, commits: &[(&str, &str)]) {
     run_git(repo, &["checkout", "-q", "-b", branch, base]);
     run_git(
         repo,
@@ -99,17 +99,17 @@ fn topic(repo: &Path, branch: &str, base: &str, commits: &[(&str, &str)]) {
     }
 }
 
-fn rev(repo: &Path, revision: &str) -> String {
+pub(crate) fn rev(repo: &Path, revision: &str) -> String {
     git_stdout(repo, &["rev-parse", revision]).trim().to_owned()
 }
 
-fn exists(repo: &Path, revision: &str) -> bool {
+pub(crate) fn exists(repo: &Path, revision: &str) -> bool {
     git_output(repo, &["rev-parse", "--verify", "-q", revision])
         .status
         .success()
 }
 
-fn parents(repo: &Path, revision: &str) -> Vec<String> {
+pub(crate) fn parents(repo: &Path, revision: &str) -> Vec<String> {
     git_stdout(repo, &["rev-list", "--parents", "-n", "1", revision])
         .split_whitespace()
         .skip(1)
@@ -117,19 +117,19 @@ fn parents(repo: &Path, revision: &str) -> Vec<String> {
         .collect()
 }
 
-fn head_branch(repo: &Path) -> String {
+pub(crate) fn head_branch(repo: &Path) -> String {
     git_stdout(repo, &["symbolic-ref", "--short", "HEAD"])
         .trim()
         .to_owned()
 }
 
-fn subject(repo: &Path, revision: &str) -> String {
+pub(crate) fn subject(repo: &Path, revision: &str) -> String {
     git_stdout(repo, &["log", "-1", "--format=%s", revision])
         .trim()
         .to_owned()
 }
 
-fn config_value(repo: &Path, key: &str) -> Option<String> {
+pub(crate) fn config_value(repo: &Path, key: &str) -> Option<String> {
     let output = git_output(repo, &["config", "--get", key]);
     output
         .status
@@ -137,20 +137,20 @@ fn config_value(repo: &Path, key: &str) -> Option<String> {
         .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
 }
 
-fn clean(repo: &Path) -> bool {
+pub(crate) fn clean(repo: &Path) -> bool {
     git_stdout(repo, &["status", "--porcelain", "--untracked-files=no"]).is_empty()
 }
 
-fn open(repo: &Path) -> Arc<dyn GitRepository> {
+pub(crate) fn open(repo: &Path) -> Arc<dyn GitRepository> {
     GixBackend.open(repo).unwrap()
 }
 
-fn read_config(repo: &dyn GitRepository) -> FlowConfig {
+pub(crate) fn read_config(repo: &dyn GitRepository) -> FlowConfig {
     let inputs = repo.git_flow_inputs(&CancellationToken::new()).unwrap();
     FlowConfig::parse(&inputs.config).config.unwrap()
 }
 
-fn snapshot(repo: &Path) -> GitFlowSnapshot {
+pub(crate) fn snapshot(repo: &Path) -> GitFlowSnapshot {
     GitFlowSnapshot::from_inputs(
         &open(repo)
             .git_flow_inputs(&CancellationToken::new())
@@ -201,7 +201,7 @@ fn finish(
     finish_with(open(repo).as_ref(), branch, change)
 }
 
-fn completed(outcome: Result<FlowOutcome>) -> CommandOutput {
+pub(crate) fn completed(outcome: Result<FlowOutcome>) -> CommandOutput {
     match outcome {
         Ok(FlowOutcome::Completed(output)) => output,
         Ok(FlowOutcome::PushFailed { error, .. }) => panic!("push failed: {error}"),
@@ -209,14 +209,14 @@ fn completed(outcome: Result<FlowOutcome>) -> CommandOutput {
     }
 }
 
-fn continued(repo: &Path) -> CommandOutput {
+pub(crate) fn continued(repo: &Path) -> CommandOutput {
     completed(continue_operation(
         open(repo).as_ref(),
         &CancellationToken::new(),
     ))
 }
 
-fn stopped_at_conflicts(outcome: Result<FlowOutcome>) {
+pub(crate) fn stopped_at_conflicts(outcome: Result<FlowOutcome>) {
     match outcome {
         Err(error) => assert!(
             matches!(
@@ -230,14 +230,14 @@ fn stopped_at_conflicts(outcome: Result<FlowOutcome>) {
     }
 }
 
-fn paused(repo: &Path) -> Option<FlowPause> {
+pub(crate) fn paused(repo: &Path) -> Option<FlowPause> {
     match snapshot(repo).paused {
         Some(PausedOperation::Own { pause, .. }) => pause,
         other => panic!("expected GitComet's paused finish, got {other:?}"),
     }
 }
 
-fn refusal(error: gitcomet_core::error::Error) -> FlowRefusal {
+pub(crate) fn refusal(error: gitcomet_core::error::Error) -> FlowRefusal {
     match error.kind() {
         ErrorKind::GitFlow(refusal) => refusal.clone(),
         other => panic!("expected a Git Flow refusal, got {other:?}"),
@@ -634,6 +634,40 @@ fn a_finish_stops_before_any_change_when_the_branch_moved_after_the_preview() {
             .state_files
             .own_operation,
         None
+    );
+}
+
+#[test]
+fn a_finish_stops_before_any_change_when_its_target_moved_after_the_preview() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    topic(
+        repo,
+        "feature/x",
+        "develop",
+        &[("f1.txt", "1\n"), ("f2.txt", "2\n")],
+    );
+    let opened = open(repo);
+    let (options, plan) = preview(opened.as_ref(), "feature/x", |options| {
+        options.method = MergeMethod::MergeCommit;
+    });
+    run_git(repo, &["checkout", "-q", "develop"]);
+    commit(repo, "d.txt", "develop\n", "after the preview");
+    run_git(repo, &["checkout", "-q", "feature/x"]);
+    let (tip, develop) = (rev(repo, "feature/x"), rev(repo, "develop"));
+
+    let error = execute(
+        opened.as_ref(),
+        &FlowOptions::Finish(options),
+        &plan.unwrap(),
+        &CancellationToken::new(),
+    )
+    .unwrap_err();
+
+    assert_eq!(refusal(error), FlowRefusal::PlanChanged);
+    assert_eq!(
+        (rev(repo, "feature/x"), rev(repo, "develop")),
+        (tip, develop)
     );
 }
 

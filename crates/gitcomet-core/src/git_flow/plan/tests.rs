@@ -2,7 +2,7 @@ use crate::domain::{CommitId, UpstreamDivergence};
 use crate::git_flow::config::FlowConfig;
 use crate::git_flow::facts::{FlowFacts, LocalBranch, NamedTip, RemoteCopy};
 use crate::git_flow::plan::{
-    FlowBlocker, FlowCommand, FlowFetch, FlowPlan, FlowStep, StartOptions, normalize_name,
+    FlowBlocker, FlowCommand, FlowFetch, FlowPlan, FlowStep, ReadTip, StartOptions, normalize_name,
     stale_start_branch, start_fetch, start_plan,
 };
 use crate::git_flow::settings::FlowPreset;
@@ -97,6 +97,10 @@ fn test_start_plan_creates_records_the_base_and_checks_out() {
                 branch: "feature/login-form".to_owned(),
             },
             steps: start_steps("feature/login-form", "develop", 'b', "develop"),
+            reads: vec![ReadTip {
+                branch: "develop".to_owned(),
+                tip: id('b'),
+            }],
         }
     );
     assert_eq!(

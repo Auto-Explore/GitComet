@@ -93,6 +93,7 @@ fn finish_command() -> (FinishOptions, FlowPlan) {
                 branch: "feature/x".to_owned(),
             },
         ],
+        reads: Vec::new(),
     };
     (options, plan)
 }

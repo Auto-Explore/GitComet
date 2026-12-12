@@ -1,7 +1,7 @@
 //! Each step's done check and how it runs.
 
 use crate::domain::CommitId;
-use crate::git_flow::inputs::BASE;
+use crate::git_flow::inputs::{BASE, MANAGED};
 use crate::git_flow::plan::{FlowBlocker, FlowStep, UpdateSource};
 use crate::git_flow::record::CreatedTag;
 use crate::git_flow::run::{Run, blocked};
@@ -11,9 +11,6 @@ use crate::services::{
     Result, TagKind,
 };
 use std::path::PathBuf;
-
-/// `gitflow.worktree.<branch>.managed`: Git Flow made the branch's worktree.
-const MANAGED: &str = "managed";
 
 impl Run<'_> {
     /// The local branch's tip; `None` when it does not exist.

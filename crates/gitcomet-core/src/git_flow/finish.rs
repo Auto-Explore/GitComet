@@ -3,7 +3,7 @@
 
 use crate::git_flow::admission::{
     behind_its_copy, checked_out_elsewhere, diverged_from_its_copy, fast_forward_steps,
-    is_strictly_behind, push_branch, tag_exists, worktree_blockers,
+    is_strictly_behind, push_branch, tag_exists, topic_branch, worktree_blockers,
 };
 use crate::git_flow::classify::{FlowRole, classify};
 use crate::git_flow::config::{FlowConfig, MergeStrategy, TopicType};
@@ -12,7 +12,8 @@ use crate::git_flow::messages::{
     default_merge_message, default_squash_message, default_update_message, expand_template,
 };
 use crate::git_flow::plan::{
-    FlowBlocker, FlowCommand, FlowFetch, FlowPlan, FlowStep, PlanResult, RemoteDelete, UpdateSource,
+    FlowBlocker, FlowCommand, FlowFetch, FlowPlan, FlowStep, PlanResult, RemoteDelete,
+    UpdateSource, fetch_allowed, published_refspecs, read_tips,
 };
 use crate::services::{GitHooks, MergeFastForward, TagSigning};
 use serde::{Deserialize, Serialize};
@@ -258,26 +259,21 @@ pub fn finish_fetch(
     remote_branches: Option<&[&str]>,
 ) -> Option<FlowFetch> {
     let published = remote_branches?;
-    if config.bool_option(&topic.id, FINISH, "fetch") == Some(false) {
+    if !fetch_allowed(config, &topic.id, FINISH) {
         return None;
     }
-    let remote = &config.remote;
-    let mut refspecs: Vec<String> = std::iter::once(branch)
-        .chain(config.bases.iter().map(|base| base.name.as_str()))
-        .filter(|name| published.contains(name))
-        .map(|name| format!("+refs/heads/{name}:refs/remotes/{remote}/{name}"))
-        .collect();
+    let mut refspecs = published_refspecs(
+        config,
+        std::iter::once(branch).chain(config.bases.iter().map(|base| base.name.as_str())),
+        published,
+    );
     for other in step_six_types(config, topic).filter(|other| !other.prefix.is_empty()) {
         refspecs.push(format!(
-            "+refs/heads/{0}*:refs/remotes/{remote}/{0}*",
-            other.prefix
+            "+refs/heads/{0}*:refs/remotes/{1}/{0}*",
+            other.prefix, config.remote
         ));
     }
-    refspecs.dedup();
-    (!refspecs.is_empty()).then(|| FlowFetch {
-        remote: remote.clone(),
-        refspecs,
-    })
+    FlowFetch::of(config, refspecs)
 }
 
 /// Whether a plan checks admission. Resume mode skips it, as Continue and
@@ -324,28 +320,18 @@ fn subject<'a>(
     facts: &'a FlowFacts,
     options: &FinishOptions,
 ) -> Result<Subject<'a>, Vec<FlowBlocker>> {
-    let Some(topic) = config.topics.iter().find(|t| t.id == options.type_id) else {
-        return Err(vec![FlowBlocker::UnknownType {
-            type_id: options.type_id.clone(),
-        }]);
-    };
-    if topic.upstream_strategy == MergeStrategy::None {
+    let never_finished = |topic: &&TopicType| topic.upstream_strategy == MergeStrategy::None;
+    if let Some(topic) = config
+        .topics
+        .iter()
+        .find(|topic| topic.id == options.type_id)
+        .filter(never_finished)
+    {
         return Err(vec![FlowBlocker::NotFinishable {
             type_id: topic.id.clone(),
         }]);
     }
-    let Some(branch) = facts.branch(&options.branch) else {
-        return Err(vec![FlowBlocker::MissingBranch {
-            branch: options.branch.clone(),
-        }]);
-    };
-    if !matches!(classify(&branch.name, config), FlowRole::Topic { topic: found, .. } if found.id == topic.id)
-    {
-        return Err(vec![FlowBlocker::WrongType {
-            branch: branch.name.clone(),
-            type_id: topic.id.clone(),
-        }]);
-    }
+    let (topic, branch) = topic_branch(config, facts, &options.type_id, &options.branch)?;
     let target_name = finish_target(topic, &branch.name, facts);
     let candidates = update_candidates(config, topic, &target_name, facts);
     let mut missing: Vec<FlowBlocker> = Vec::new();
@@ -470,6 +456,11 @@ fn plan(
             branch: branch.name.clone(),
         },
         steps,
+        reads: read_tips(
+            [*branch, *target]
+                .into_iter()
+                .chain(subject.updates.iter().copied()),
+        ),
     })
 }
 

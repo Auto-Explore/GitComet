@@ -8,7 +8,7 @@ use crate::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use crate::git_flow::config::FlowConfig;
 use crate::git_flow::facts::{FlowFacts, gather};
 use crate::git_flow::inputs::{BASE, GitFlowInputs};
-use crate::git_flow::plan::{FlowBlocker, FlowCommand, FlowOptions, FlowPlan, FlowStep};
+use crate::git_flow::plan::{FlowBlocker, FlowOptions, FlowPlan, FlowStep};
 use crate::git_flow::record::{BranchPosition, FlowOperationRecord, FlowPause, PausedOperation};
 use crate::git_flow::settings::{ConfigEdit, FlowKey};
 use crate::services::{
@@ -33,11 +33,11 @@ pub enum FlowRefusal {
     PlanChanged,
     #[error("{}", blockers_text(.0))]
     Blocked(Vec<FlowBlocker>),
-    #[error("A Git Flow finish is paused in this worktree. Continue or abort it first.")]
+    #[error("A Git Flow command is paused in this worktree. Continue or abort it first.")]
     OperationPaused,
-    #[error("No Git Flow finish is paused in this worktree.")]
+    #[error("No Git Flow command is paused in this worktree.")]
     NothingPaused,
-    #[error("The paused Git Flow finish can't be read: {0}")]
+    #[error("The paused Git Flow command's record can't be read: {0}")]
     RecordUnreadable(String),
     /// AVH's state names the target only, and no topic branch is being
     /// merged into it.
@@ -106,7 +106,7 @@ fn original_positions(plan: &FlowPlan, facts: &FlowFacts) -> Vec<(String, Commit
 
 /// Runs a confirmed plan under one operation lease. It rebuilds the plan from
 /// freshly read local refs and stops, before anything changes, when it
-/// differs from `confirmed` or a finish is paused here.
+/// differs from `confirmed` or a command is paused here.
 pub fn execute(
     repo: &dyn GitRepository,
     options: &FlowOptions,
@@ -131,8 +131,8 @@ pub fn execute(
     Run::new(repo, record, cancellation).run_remaining()
 }
 
-/// Continues the finish paused in this worktree: GitComet's own from its
-/// record, or another tool's in resume mode. A merge in progress is
+/// Continues the command paused in this worktree: GitComet's own from its
+/// record, or another tool's finish in resume mode. A merge in progress is
 /// committed, a rebase continued and a paused squash committed first; then
 /// the remaining steps run, each skipped when already done.
 pub fn continue_operation(
@@ -162,10 +162,10 @@ pub fn continue_operation(
     }
 }
 
-/// Aborts the finish paused in this worktree, in §5.4's order: abort Git's
-/// operation in progress, put back every branch the finish moved that is
-/// still where the finish left it, delete the tag it created and check the
-/// branch out. Nothing reached the remote, since the push is the last step.
+/// Aborts the command paused in this worktree, in §5.4's order: abort Git's
+/// operation in progress, put back every branch it moved that is still where
+/// it left it, delete the tag it created and check out the branch it worked
+/// on. Nothing reached the remote, since the push is the last step.
 /// Another tool's paused finish records nothing to put back: its operation
 /// in progress is aborted and its state file removed.
 pub fn abort_operation(
@@ -210,11 +210,11 @@ pub fn discard_unreadable_record(
     })
 }
 
-/// What to do about a finish paused at conflicts.
-pub const PAUSED_AT_CONFLICTS: &str = "The finish paused at conflicts. Resolve them, then choose \
-     Continue to finish, or Abort to put the branches back.";
+/// What to do about a command paused at conflicts.
+pub const PAUSED_AT_CONFLICTS: &str = "Git Flow paused at conflicts. Resolve them, then choose \
+     Continue to go on, or Abort to put the branches back.";
 
-/// Git's conflict text says to commit or abort the merge; a paused finish
+/// Git's conflict text says to commit or abort the merge; a paused command
 /// goes on with Continue or Abort instead. Git's own output stays below.
 fn paused_at_conflicts(error: &Error) -> Error {
     let ErrorKind::Git(failure) = error.kind() else {
@@ -342,7 +342,7 @@ impl<'a> Run<'a> {
                 error,
             });
         }
-        if conflicts && self.record.pause.is_some() {
+        if self.record.pause.is_some() {
             return Err(paused_at_conflicts(&error));
         }
         Err(error)
@@ -416,7 +416,7 @@ impl<'a> Run<'a> {
             let output = self.repo.delete_tag_with_output(&created.name)?;
             self.outputs.push(output);
         }
-        if let FlowCommand::Finish { branch, .. } = self.record.plan.command.clone()
+        if let Some(branch) = self.record.plan.command.abort_checkout().map(str::to_owned)
             && self.tip(&branch)?.is_some()
         {
             let recreated = restoring
@@ -455,7 +455,7 @@ impl<'a> Run<'a> {
         Ok(())
     }
 
-    /// The moved branches still where the finish left them; the others are
+    /// The moved branches still where the run left them; the others are
     /// left alone and reported.
     fn branches_to_restore(&mut self) -> Result<Vec<BranchPosition>> {
         let mut restoring = Vec::new();
@@ -467,7 +467,7 @@ impl<'a> Run<'a> {
                 restoring.push(position);
             } else {
                 self.note(format!(
-                    "Left {} where it is: it moved after the finish.",
+                    "Left {} where it is: it moved after Git Flow moved it.",
                     position.branch
                 ));
             }

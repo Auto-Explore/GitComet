@@ -32,7 +32,7 @@ impl MergeStrategy {
         }
     }
 
-    fn from_config(value: &str) -> Option<Self> {
+    pub(crate) fn from_config(value: &str) -> Option<Self> {
         Self::ALL
             .into_iter()
             .find(|strategy| strategy.as_str() == value)

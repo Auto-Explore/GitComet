@@ -1,8 +1,38 @@
 //! What a fresh run checks before it changes anything, and the fast-forwards
 //! of stale branches, shared by every command that merges.
 
+use crate::git_flow::classify::{FlowRole, classify};
+use crate::git_flow::config::{FlowConfig, TopicType};
 use crate::git_flow::facts::{FlowFacts, LocalBranch};
 use crate::git_flow::plan::{FlowBlocker, FlowStep, PushBranch};
+
+/// The type `type_id` and its local branch `branch`, which must be of that
+/// type.
+pub(crate) fn topic_branch<'a>(
+    config: &'a FlowConfig,
+    facts: &'a FlowFacts,
+    type_id: &str,
+    branch: &str,
+) -> Result<(&'a TopicType, &'a LocalBranch), Vec<FlowBlocker>> {
+    let Some(topic) = config.topics.iter().find(|t| t.id == type_id) else {
+        return Err(vec![FlowBlocker::UnknownType {
+            type_id: type_id.to_owned(),
+        }]);
+    };
+    let Some(local) = facts.branch(branch) else {
+        return Err(vec![FlowBlocker::MissingBranch {
+            branch: branch.to_owned(),
+        }]);
+    };
+    if !matches!(classify(&local.name, config), FlowRole::Topic { topic: found, .. } if found.id == topic.id)
+    {
+        return Err(vec![FlowBlocker::WrongType {
+            branch: local.name.clone(),
+            type_id: topic.id.clone(),
+        }]);
+    }
+    Ok((topic, local))
+}
 
 /// A dirty worktree or a Git operation in progress.
 pub(crate) fn worktree_blockers(facts: &FlowFacts) -> Vec<FlowBlocker> {

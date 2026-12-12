@@ -1,6 +1,6 @@
 use crate::domain::CommitId;
 use crate::git_flow::inputs::FlowStateFiles;
-use crate::git_flow::plan::{FlowCommand, FlowPlan, FlowStep};
+use crate::git_flow::plan::{FlowCommand, FlowPlan, FlowStep, ReadTip};
 use crate::git_flow::record::{
     CreatedTag, FlowOperationRecord, FlowPause, NextMergeState, PausedOperation,
     parse_avh_merge_base,
@@ -34,6 +34,10 @@ fn plan() -> FlowPlan {
                 },
             },
         ],
+        reads: vec![ReadTip {
+            branch: "release/1.4".to_owned(),
+            tip: id('a'),
+        }],
     }
 }
 

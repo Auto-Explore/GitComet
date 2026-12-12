@@ -24,6 +24,7 @@ mod conflict_base_checkout;
 mod git_cli_scoreboard;
 mod git_flow;
 mod git_flow_finish;
+mod git_flow_update;
 mod git_hooks;
 mod git_ops_trace;
 mod gitignore;

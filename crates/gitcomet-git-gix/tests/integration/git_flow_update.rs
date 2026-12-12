@@ -1,0 +1,362 @@
+//! Updating a topic branch from its parent and integrating base branches end
+//! to end, with conflicts and drift.
+
+use crate::git_cli::run_git;
+use crate::git_flow_finish::{
+    Fixture, clean, commit, completed, continued, exists, fixture, head_branch, open, parents,
+    paused, read_config, refusal, rev, snapshot, stopped_at_conflicts, subject, topic,
+};
+use gitcomet_core::error::ErrorKind;
+use gitcomet_core::git_flow::facts::{FactsRequest, gather};
+use gitcomet_core::git_flow::integrate::{IntegrateOptions, integrate_plan};
+use gitcomet_core::git_flow::plan::{FlowBlocker, FlowOptions, FlowPlan};
+use gitcomet_core::git_flow::record::FlowPause;
+use gitcomet_core::git_flow::run::{
+    FlowOutcome, FlowRefusal, PAUSED_AT_CONFLICTS, abort_operation, execute,
+};
+use gitcomet_core::git_flow::settings::FlowPreset;
+use gitcomet_core::git_flow::setup::save_settings;
+use gitcomet_core::git_flow::update::{UpdateMethod, UpdateOptions, update_plan};
+use gitcomet_core::services::{CancellationToken, GitRepository, Result};
+use std::fs;
+use std::path::Path;
+
+type Preview<T> = (T, std::result::Result<FlowPlan, Vec<FlowBlocker>>);
+
+fn preview_update(
+    repo: &dyn GitRepository,
+    branch: &str,
+    method: UpdateMethod,
+) -> Preview<UpdateOptions> {
+    let config = read_config(repo);
+    let type_id = branch.split('/').next().unwrap();
+    let topic = config.topics.iter().find(|t| t.id == type_id).unwrap();
+    let options = UpdateOptions {
+        method,
+        ..UpdateOptions::defaults(&config, topic, branch)
+    };
+    let facts = gather(
+        repo,
+        &config,
+        &options.facts_request(),
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    let plan = update_plan(&config, &facts, &options);
+    (options, plan)
+}
+
+/// A stopped merge or rebase, reported with Continue and Abort.
+fn paused_at_conflicts(outcome: Result<FlowOutcome>) {
+    match outcome {
+        Err(error) => assert!(
+            matches!(
+                error.kind(),
+                ErrorKind::Git(failure)
+                    if failure.detail().is_some_and(|detail| detail.starts_with(PAUSED_AT_CONFLICTS))
+            ),
+            "{error}"
+        ),
+        Ok(outcome) => panic!("expected a conflict, got {outcome:?}"),
+    }
+}
+
+fn update(repo: &Path, branch: &str, method: UpdateMethod) -> Result<FlowOutcome> {
+    let opened = open(repo);
+    let (options, plan) = preview_update(opened.as_ref(), branch, method);
+    execute(
+        opened.as_ref(),
+        &FlowOptions::Update(options),
+        &plan.expect("the plan has no blockers"),
+        &CancellationToken::new(),
+    )
+}
+
+/// `feature/x` with one commit, then `develop` moved on by another.
+fn feature_behind_develop(repo: &Path, develop_file: &str) {
+    topic(repo, "feature/x", "develop", &[("f1.txt", "1\n")]);
+    run_git(repo, &["checkout", "-q", "develop"]);
+    commit(repo, develop_file, "develop\n", "develop work");
+    run_git(repo, &["checkout", "-q", "main"]);
+}
+
+#[test]
+fn update_merges_the_parent_into_the_branch_and_checks_it_out() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    feature_behind_develop(repo, "d.txt");
+    let (tip, develop) = (rev(repo, "feature/x"), rev(repo, "develop"));
+
+    completed(update(repo, "feature/x", UpdateMethod::Merge));
+
+    assert_eq!(parents(repo, "feature/x"), [tip, develop.clone()]);
+    assert_eq!(
+        subject(repo, "feature/x"),
+        "Merge branch 'develop' into feature/x"
+    );
+    assert_eq!(head_branch(repo), "feature/x");
+    assert_eq!(rev(repo, "develop"), develop);
+    assert_eq!(snapshot(repo).paused, None);
+}
+
+#[test]
+fn update_rebases_the_branch_onto_its_parent() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    feature_behind_develop(repo, "d.txt");
+    let develop = rev(repo, "develop");
+
+    completed(update(repo, "feature/x", UpdateMethod::Rebase));
+
+    assert_eq!(parents(repo, "feature/x"), [develop]);
+    assert_eq!(subject(repo, "feature/x"), "feature/x 0");
+    assert_eq!(head_branch(repo), "feature/x");
+}
+
+#[test]
+fn a_branch_with_everything_from_its_parent_is_up_to_date() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    topic(repo, "feature/x", "develop", &[("f1.txt", "1\n")]);
+    let (_, plan) = preview_update(open(repo).as_ref(), "feature/x", UpdateMethod::Merge);
+    assert_eq!(
+        plan,
+        Err(vec![FlowBlocker::UpToDate {
+            branch: "feature/x".to_owned(),
+            parent: "develop".to_owned(),
+        }])
+    );
+}
+
+#[test]
+fn a_conflicting_update_pauses_then_continue_completes_it_or_abort_puts_it_back() {
+    for (method, pause) in [
+        (UpdateMethod::Merge, FlowPause::Merge),
+        (UpdateMethod::Rebase, FlowPause::Rebase),
+    ] {
+        for resolve in [true, false] {
+            let fixture = fixture();
+            let repo = &fixture.repo;
+            topic(repo, "feature/x", "develop", &[("a.txt", "feature\n")]);
+            run_git(repo, &["checkout", "-q", "develop"]);
+            commit(repo, "a.txt", "develop\n", "develop edit");
+            let (tip, develop) = (rev(repo, "feature/x"), rev(repo, "develop"));
+
+            paused_at_conflicts(update(repo, "feature/x", method));
+            assert_eq!(paused(repo), Some(pause), "{method:?}");
+
+            if resolve {
+                fs::write(repo.join("a.txt"), "resolved\n").unwrap();
+                run_git(repo, &["add", "a.txt"]);
+                continued(repo);
+                let expected_parents = match method {
+                    UpdateMethod::Merge => vec![tip.clone(), develop.clone()],
+                    UpdateMethod::Rebase => vec![develop.clone()],
+                };
+                assert_eq!(parents(repo, "feature/x"), expected_parents, "{method:?}");
+                assert_eq!(
+                    fs::read_to_string(repo.join("a.txt")).unwrap(),
+                    "resolved\n"
+                );
+            } else {
+                abort_operation(open(repo).as_ref(), &CancellationToken::new()).unwrap();
+                assert_eq!(rev(repo, "feature/x"), tip, "{method:?}");
+                assert!(!repo.join(".git/MERGE_HEAD").exists());
+                assert!(!repo.join(".git/rebase-merge").exists());
+            }
+            assert_eq!(rev(repo, "develop"), develop);
+            assert_eq!(head_branch(repo), "feature/x");
+            assert!(clean(repo));
+            assert_eq!(snapshot(repo).paused, None, "{method:?} {resolve}");
+        }
+    }
+}
+
+#[test]
+fn an_update_stops_before_any_change_when_the_branch_moved_after_the_preview() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    feature_behind_develop(repo, "d.txt");
+    run_git(repo, &["checkout", "-q", "feature/x"]);
+    let opened = open(repo);
+    let (options, plan) = preview_update(opened.as_ref(), "feature/x", UpdateMethod::Merge);
+    commit(repo, "f2.txt", "2\n", "after the preview");
+    let (tip, develop) = (rev(repo, "feature/x"), rev(repo, "develop"));
+
+    let error = execute(
+        opened.as_ref(),
+        &FlowOptions::Update(options),
+        &plan.unwrap(),
+        &CancellationToken::new(),
+    )
+    .unwrap_err();
+
+    assert_eq!(refusal(error), FlowRefusal::PlanChanged);
+    assert_eq!(
+        (rev(repo, "feature/x"), rev(repo, "develop")),
+        (tip, develop)
+    );
+    assert_eq!(
+        opened
+            .git_flow_inputs(&CancellationToken::new())
+            .unwrap()
+            .state_files
+            .own_operation,
+        None
+    );
+}
+
+/// A GitLab flow clone of a bare `origin`: `production`, `staging` and
+/// `main`, each published, plus `review`, a second child of `staging` that
+/// takes its updates.
+fn gitlab_fixture() -> Fixture {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    run_git(repo, &["branch", "-q", "production", "main"]);
+    let mut config = FlowPreset::GitLabFlow.config("production");
+    let mut review = config
+        .bases
+        .iter()
+        .find(|base| base.name == "main")
+        .cloned()
+        .unwrap();
+    review.name = "review".to_owned();
+    review.auto_update = true;
+    config.bases.push(review);
+    run_git(repo, &["config", "--remove-section", "gitflow"]);
+    run_git(repo, &["branch", "-q", "-D", "develop"]);
+    save_settings(open(repo).as_ref(), &config, &CancellationToken::new()).unwrap();
+    run_git(
+        repo,
+        &[
+            "push",
+            "-q",
+            "-u",
+            "origin",
+            "production",
+            "staging",
+            "review",
+        ],
+    );
+    fixture
+}
+
+fn preview_integrate(
+    repo: &dyn GitRepository,
+    branch: &str,
+    change: impl FnOnce(&mut IntegrateOptions),
+) -> Preview<IntegrateOptions> {
+    let config = read_config(repo);
+    let mut options = IntegrateOptions::new(branch);
+    change(&mut options);
+    let facts = gather(
+        repo,
+        &config,
+        &FactsRequest::for_branch(branch),
+        &CancellationToken::new(),
+    )
+    .unwrap();
+    let plan = integrate_plan(&config, &facts, &options);
+    (options, plan)
+}
+
+fn integrate(
+    repo: &Path,
+    branch: &str,
+    change: impl FnOnce(&mut IntegrateOptions),
+) -> Result<FlowOutcome> {
+    let opened = open(repo);
+    let (options, plan) = preview_integrate(opened.as_ref(), branch, change);
+    execute(
+        opened.as_ref(),
+        &FlowOptions::Integrate(options),
+        &plan.expect("the plan has no blockers"),
+        &CancellationToken::new(),
+    )
+}
+
+fn remote_rev(fixture: &Fixture, branch: &str) -> String {
+    rev(&fixture.remote, branch)
+}
+
+#[test]
+fn gitlab_flow_integrates_main_into_staging_then_staging_into_production() {
+    let fixture = gitlab_fixture();
+    let repo = &fixture.repo;
+    run_git(repo, &["checkout", "-q", "main"]);
+    commit(repo, "m.txt", "main work\n", "main work");
+    let main = rev(repo, "main");
+
+    completed(integrate(repo, "main", |options| {
+        options.tag = Some("rc1".to_owned());
+        options.push = true;
+    }));
+
+    let staging = rev(repo, "staging");
+    assert_eq!(parents(repo, "staging")[1], main);
+    assert_eq!(subject(repo, "staging"), "Merge branch 'main' into staging");
+    assert_eq!(rev(repo, "rc1^{commit}"), staging);
+    assert_eq!(parents(repo, "review")[1], staging);
+    assert_eq!(subject(repo, "review"), "Merge tag 'rc1' into review");
+    assert_eq!(head_branch(repo), "main");
+    assert_eq!(rev(repo, "main"), main);
+    assert_eq!(remote_rev(&fixture, "staging"), staging);
+    assert_eq!(remote_rev(&fixture, "review"), rev(repo, "review"));
+    assert_eq!(remote_rev(&fixture, "rc1^{commit}"), staging);
+
+    completed(integrate(repo, "staging", |_| {}));
+
+    assert_eq!(parents(repo, "production")[1], staging);
+    assert_eq!(
+        subject(repo, "production"),
+        "Merge branch 'staging' into production"
+    );
+    assert_eq!(head_branch(repo), "staging");
+    assert_eq!(rev(repo, "staging"), staging);
+    assert!(exists(repo, "refs/heads/main"));
+    assert_ne!(remote_rev(&fixture, "production"), rev(repo, "production"));
+}
+
+#[test]
+fn an_integrate_stops_before_any_change_when_the_branch_moved_after_the_preview() {
+    let fixture = gitlab_fixture();
+    let repo = &fixture.repo;
+    run_git(repo, &["checkout", "-q", "main"]);
+    commit(repo, "m.txt", "main work\n", "main work");
+    let opened = open(repo);
+    let (options, plan) = preview_integrate(opened.as_ref(), "main", |_| {});
+    commit(repo, "m2.txt", "more\n", "after the preview");
+    let (main, staging) = (rev(repo, "main"), rev(repo, "staging"));
+
+    let error = execute(
+        opened.as_ref(),
+        &FlowOptions::Integrate(options),
+        &plan.unwrap(),
+        &CancellationToken::new(),
+    )
+    .unwrap_err();
+
+    assert_eq!(refusal(error), FlowRefusal::PlanChanged);
+    assert_eq!((rev(repo, "main"), rev(repo, "staging")), (main, staging));
+    assert_eq!(head_branch(repo), "main");
+}
+
+#[test]
+fn abort_of_a_conflicting_integrate_puts_the_parent_back_and_lands_on_the_branch() {
+    let fixture = gitlab_fixture();
+    let repo = &fixture.repo;
+    run_git(repo, &["checkout", "-q", "staging"]);
+    commit(repo, "a.txt", "staging\n", "staging edit");
+    run_git(repo, &["checkout", "-q", "main"]);
+    commit(repo, "a.txt", "main\n", "main edit");
+    let (main, staging) = (rev(repo, "main"), rev(repo, "staging"));
+
+    stopped_at_conflicts(integrate(repo, "main", |_| {}));
+    assert_eq!(paused(repo), Some(FlowPause::Merge));
+    abort_operation(open(repo).as_ref(), &CancellationToken::new()).unwrap();
+
+    assert_eq!((rev(repo, "main"), rev(repo, "staging")), (main, staging));
+    assert_eq!(head_branch(repo), "main");
+    assert!(clean(repo));
+    assert_eq!(snapshot(repo).paused, None);
+}

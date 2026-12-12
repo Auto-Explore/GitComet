@@ -7,6 +7,8 @@ use crate::git_flow::classify::{FlowRole, classify};
 use crate::git_flow::config::{FlowConfig, TopicType};
 use crate::git_flow::facts::{FactsRequest, FlowFacts, GitOperation, LocalBranch};
 use crate::git_flow::finish::{FinishOptions, finish_plan};
+use crate::git_flow::integrate::{IntegrateOptions, integrate_plan};
+use crate::git_flow::update::{UpdateOptions, update_plan};
 use crate::services::{GitHooks, MergeFastForward, TagSigning};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -208,15 +210,44 @@ impl FlowStep {
 #[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case", deny_unknown_fields)]
 pub enum FlowCommand {
-    Start { type_id: String, branch: String },
-    Finish { type_id: String, branch: String },
+    Start {
+        type_id: String,
+        branch: String,
+    },
+    Finish {
+        type_id: String,
+        branch: String,
+    },
+    Update {
+        type_id: String,
+        branch: String,
+    },
+    /// Merges the base branch `branch` into its parent `into`.
+    Integrate {
+        branch: String,
+        into: String,
+    },
 }
 
 impl FlowCommand {
     /// The branch the command works on.
     pub fn branch(&self) -> &str {
         match self {
-            Self::Start { branch, .. } | Self::Finish { branch, .. } => branch,
+            Self::Start { branch, .. }
+            | Self::Finish { branch, .. }
+            | Self::Update { branch, .. }
+            | Self::Integrate { branch, .. } => branch,
+        }
+    }
+
+    /// The branch Abort checks out once it has put the others back; Start
+    /// made its branch, so it has none.
+    pub fn abort_checkout(&self) -> Option<&str> {
+        match self {
+            Self::Start { .. } => None,
+            Self::Finish { branch, .. }
+            | Self::Update { branch, .. }
+            | Self::Integrate { branch, .. } => Some(branch),
         }
     }
 }
@@ -226,6 +257,30 @@ impl FlowCommand {
 pub struct FlowPlan {
     pub command: FlowCommand,
     pub steps: Vec<FlowStep>,
+    /// Each local branch the plan was built from, at the tip the facts read,
+    /// so a commit made after the preview gives a different plan.
+    pub reads: Vec<ReadTip>,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReadTip {
+    pub branch: String,
+    pub tip: CommitId,
+}
+
+/// The tips of the branches a plan reads, each once.
+pub(crate) fn read_tips<'a>(branches: impl IntoIterator<Item = &'a LocalBranch>) -> Vec<ReadTip> {
+    let mut reads: Vec<ReadTip> = Vec::new();
+    for local in branches {
+        if reads.iter().all(|read| read.branch != local.name) {
+            reads.push(ReadTip {
+                branch: local.name.clone(),
+                tip: local.tip.clone(),
+            });
+        }
+    }
+    reads
 }
 
 /// What the Start dialog asks for.
@@ -267,6 +322,8 @@ impl StartOptions {
 pub enum FlowOptions {
     Start(StartOptions),
     Finish(FinishOptions),
+    Update(UpdateOptions),
+    Integrate(IntegrateOptions),
 }
 
 impl FlowOptions {
@@ -274,6 +331,8 @@ impl FlowOptions {
         match self {
             Self::Start(options) => options.facts_request(),
             Self::Finish(options) => options.facts_request(),
+            Self::Update(options) => options.facts_request(),
+            Self::Integrate(options) => options.facts_request(),
         }
     }
 
@@ -281,6 +340,8 @@ impl FlowOptions {
         match self {
             Self::Start(options) => start_plan(config, facts, options),
             Self::Finish(options) => finish_plan(config, facts, options),
+            Self::Update(options) => update_plan(config, facts, options),
+            Self::Integrate(options) => integrate_plan(config, facts, options),
         }
     }
 }
@@ -292,30 +353,60 @@ pub struct FlowFetch {
     pub refspecs: Vec<String>,
 }
 
+impl FlowFetch {
+    /// A fetch from the Git Flow remote, each refspec once; `None` when
+    /// there is nothing to fetch.
+    pub(crate) fn of(config: &FlowConfig, mut refspecs: Vec<String>) -> Option<Self> {
+        let mut seen = Vec::with_capacity(refspecs.len());
+        refspecs.retain(|refspec| {
+            let first = !seen.contains(refspec);
+            seen.push(refspec.clone());
+            first
+        });
+        (!refspecs.is_empty()).then(|| Self {
+            remote: config.remote.clone(),
+            refspecs,
+        })
+    }
+}
+
+/// `gitflow.<type>.<command>.fetch` is not turned off.
+pub(crate) fn fetch_allowed(config: &FlowConfig, type_id: &str, command: &str) -> bool {
+    config.bool_option(type_id, command, "fetch") != Some(false)
+}
+
+/// A refspec for each of `branches` that the Git Flow remote lists in
+/// `published`; asking for a branch the remote lacks fails the whole fetch.
+pub(crate) fn published_refspecs<'a>(
+    config: &FlowConfig,
+    branches: impl IntoIterator<Item = &'a str>,
+    published: &[&str],
+) -> Vec<String> {
+    branches
+        .into_iter()
+        .filter(|branch| published.contains(branch))
+        .map(|branch| {
+            format!(
+                "+refs/heads/{branch}:refs/remotes/{}/{branch}",
+                config.remote
+            )
+        })
+        .collect()
+}
+
 /// Start's one fetch brings every type's start branch the Git Flow remote
 /// has, so switching type in the dialog needs no second fetch. A type with
 /// `gitflow.<type>.start.fetch` false is left out. `remote_branches` lists the
-/// remote's branches, `None` when there is no such remote; a branch the remote
-/// lacks would fail the whole fetch. `None` when nothing is left to fetch.
+/// remote's branches, `None` when there is no such remote. `None` when
+/// nothing is left to fetch.
 pub fn start_fetch(config: &FlowConfig, remote_branches: Option<&[&str]>) -> Option<FlowFetch> {
     let published = remote_branches?;
-    let mut refspecs: Vec<String> = Vec::new();
-    for topic in &config.topics {
-        let refspec = format!(
-            "+refs/heads/{0}:refs/remotes/{1}/{0}",
-            topic.start_point, config.remote
-        );
-        if config.bool_option(&topic.id, "start", "fetch") != Some(false)
-            && published.contains(&topic.start_point.as_str())
-            && !refspecs.contains(&refspec)
-        {
-            refspecs.push(refspec);
-        }
-    }
-    (!refspecs.is_empty()).then(|| FlowFetch {
-        remote: config.remote.clone(),
-        refspecs,
-    })
+    let start_points = config
+        .topics
+        .iter()
+        .filter(|topic| fetch_allowed(config, &topic.id, "start"))
+        .map(|topic| topic.start_point.as_str());
+    FlowFetch::of(config, published_refspecs(config, start_points, published))
 }
 
 /// Why a command cannot run as asked.
@@ -378,6 +469,15 @@ pub enum FlowBlocker {
         branch: String,
         into: String,
     },
+    /// The branch already has every commit of the parent it updates from.
+    UpToDate {
+        branch: String,
+        parent: String,
+    },
+    /// Not a base branch that merges into a parent.
+    NoParent {
+        branch: String,
+    },
 }
 
 impl fmt::Display for FlowBlocker {
@@ -424,6 +524,12 @@ impl fmt::Display for FlowBlocker {
                 f,
                 "{into} can't fast-forward to {branch}. Rebase first or choose another merge method."
             ),
+            Self::UpToDate { branch, parent } => {
+                write!(f, "{branch} already has everything in {parent}.")
+            }
+            Self::NoParent { branch } => {
+                write!(f, "{branch} has no parent branch to integrate into.")
+            }
         }
     }
 }
@@ -523,6 +629,7 @@ pub fn start_plan(config: &FlowConfig, facts: &FlowFacts, options: &StartOptions
             branch,
         },
         steps,
+        reads: read_tips(facts.branch(start_point)),
     })
 }
 

@@ -6,6 +6,8 @@ use crate::git_flow::settings::FlowKey;
 pub const SHARED_FILE_NAME: &str = ".gitflow";
 /// The branch property Start records the base branch in.
 pub(crate) const BASE: &str = "base";
+/// The worktree property that says Git Flow made the branch's worktree.
+pub(crate) const MANAGED: &str = "managed";
 
 /// One config value. `key` is `gitflow.<subsection>.<name>` with the section
 /// and name lower-cased, as Git compares them; the subsection keeps its case.
