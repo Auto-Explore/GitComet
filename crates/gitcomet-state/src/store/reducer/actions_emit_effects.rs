@@ -3,8 +3,9 @@ use super::git_flow;
 use super::util::{
     DiffReloadMode, SelectedConflictTarget, apply_selected_diff_load_plan_state,
     apply_selected_diff_load_plan_state_with_reload_mode, diff_reload_effects,
-    format_failure_summary, push_action_log, push_command_log, refresh_full_effects,
-    refresh_primary_effects, selected_conflict_target, selected_diff_load_plan,
+    format_failure_summary, push_action_log, push_command_log, push_failed_command_log,
+    refresh_full_effects, refresh_primary_effects, selected_conflict_target,
+    selected_diff_load_plan,
 };
 use crate::model::{
     AppState, InteractiveCherryPickSetup, InteractiveRebaseSetup, LoadKind, Loadable, RepoId,
@@ -1214,20 +1215,7 @@ pub(super) fn repo_command_finished(
             push_command_log(inputs, repo_state, true, &command, &output, None, false);
         }
         Err(e) => {
-            let nothing = CommandOutput::default();
-            let printed = match &command {
-                RepoCommandKind::GitFlow(command) => command.finished_locally(),
-                _ => None,
-            };
-            push_command_log(
-                inputs,
-                repo_state,
-                false,
-                &command,
-                printed.unwrap_or(&nothing),
-                Some(&e),
-                handled_by_prompt,
-            );
+            push_failed_command_log(inputs, repo_state, &command, &e, handled_by_prompt);
             if !handled_by_prompt {
                 repo_state.feedback_mut().last_error = repo_state
                     .feedback

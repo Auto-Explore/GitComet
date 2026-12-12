@@ -1206,6 +1206,31 @@ fn command_stderr(output: &CommandOutput, error: Option<&Error>) -> String {
     }
 }
 
+/// Logs a failed command with what it printed before failing: a Git Flow
+/// run whose push alone failed keeps its local steps' output.
+pub(super) fn push_failed_command_log(
+    inputs: &ReducerInputs,
+    repo_state: &mut RepoState,
+    command: &RepoCommandKind,
+    error: &Error,
+    handled_by_prompt: bool,
+) {
+    let nothing = CommandOutput::default();
+    let printed = match command {
+        RepoCommandKind::GitFlow(command) => command.finished_locally(),
+        _ => None,
+    };
+    push_command_log(
+        inputs,
+        repo_state,
+        false,
+        command,
+        printed.unwrap_or(&nothing),
+        Some(error),
+        handled_by_prompt,
+    );
+}
+
 pub(super) fn push_action_log(
     inputs: &ReducerInputs,
     repo_state: &mut RepoState,
