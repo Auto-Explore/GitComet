@@ -881,6 +881,19 @@ fn test_finish_plan_blocks_what_admission_refuses() {
             }],
         ),
         (
+            "inside the branch's own linked worktree",
+            Box::new(|facts, _| {
+                facts.worktrees = vec![
+                    ("main".to_owned(), PathBuf::from("/repo")),
+                    ("feature/x".to_owned(), PathBuf::from("/wt/x")),
+                ]
+            }),
+            vec![FlowBlocker::InBranchWorktree {
+                branch: "feature/x".to_owned(),
+                main_worktree: PathBuf::from("/repo"),
+            }],
+        ),
+        (
             "branch worktree dirty and busy",
             Box::new(|facts, _| {
                 let worktree = in_its_own_worktree(facts, true);

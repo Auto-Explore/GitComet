@@ -1138,13 +1138,7 @@ fn a_finish_paused_in_one_worktree_is_invisible_in_another() {
     let linked = repo.parent().unwrap().join("linked");
     run_git(
         repo,
-        &[
-            "worktree",
-            "add",
-            "-q",
-            linked.to_str().unwrap(),
-            "feature/x",
-        ],
+        &["worktree", "add", "-q", linked.to_str().unwrap(), "develop"],
     );
 
     stopped_at_conflicts(finish(&linked, "feature/x", |options| {
@@ -1342,6 +1336,34 @@ fn a_managed_key_outside_the_local_config_never_lets_a_finish_remove_a_worktree(
     assert!(worktree.exists());
     assert_eq!(listed_worktrees(repo), 2);
     assert_eq!(removed_worktree(repo), None);
+}
+
+#[test]
+fn a_finish_from_inside_the_branch_worktree_is_sent_to_the_main_worktree() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    let worktree = feature_in_its_own_worktree(repo, true);
+    run_git(repo, &["checkout", "-q", "main"]);
+
+    let (_, plan) = preview(open(&worktree).as_ref(), "feature/x", |_| {});
+
+    let Err(blockers) = plan else {
+        panic!("a finish inside the branch worktree was admitted");
+    };
+    let [
+        FlowBlocker::InBranchWorktree {
+            branch,
+            main_worktree,
+        },
+    ] = blockers.as_slice()
+    else {
+        panic!("unexpected blockers: {blockers:?}");
+    };
+    assert_eq!(branch, "feature/x");
+    assert_eq!(
+        fs::canonicalize(main_worktree).unwrap(),
+        fs::canonicalize(repo).unwrap()
+    );
 }
 
 #[test]

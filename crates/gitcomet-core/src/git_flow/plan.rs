@@ -516,6 +516,12 @@ pub enum FlowBlocker {
         branch: String,
         worktree: PathBuf,
     },
+    /// This is the branch's own linked worktree, where the finish would
+    /// check out the branches it merges into.
+    InBranchWorktree {
+        branch: String,
+        main_worktree: PathBuf,
+    },
     /// The branch's own worktree has uncommitted changes.
     BranchWorktreeDirty {
         branch: String,
@@ -585,6 +591,14 @@ impl fmt::Display for FlowBlocker {
                 f,
                 "{branch} is checked out in {}. Finish from there.",
                 worktree.display()
+            ),
+            Self::InBranchWorktree {
+                branch,
+                main_worktree,
+            } => write!(
+                f,
+                "This is the worktree of {branch}. Finish from the main worktree at {}.",
+                main_worktree.display()
             ),
             Self::BranchWorktreeDirty { branch, worktree } => write!(
                 f,

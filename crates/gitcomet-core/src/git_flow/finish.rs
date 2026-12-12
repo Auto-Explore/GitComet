@@ -583,6 +583,22 @@ fn push_step(
     })
 }
 
+/// Finishing from inside the branch's own linked worktree would check the
+/// target out there; the main worktree is where it belongs.
+fn in_branch_worktree(facts: &FlowFacts, branch: &str) -> Option<FlowBlocker> {
+    if facts.head.as_deref() != Some(branch) {
+        return None;
+    }
+    facts
+        .worktrees_of(branch)
+        .iter()
+        .any(|path| *path != facts.main_worktree)
+        .then(|| FlowBlocker::InBranchWorktree {
+            branch: branch.to_owned(),
+            main_worktree: facts.main_worktree.clone(),
+        })
+}
+
 /// §5.4's admission checks, each naming its fix.
 fn admission_blockers(
     facts: &FlowFacts,
@@ -593,7 +609,11 @@ fn admission_blockers(
 ) -> Vec<FlowBlocker> {
     let merged_into = std::iter::once(subject.target).chain(subject.updates.iter().copied());
     let mut blockers = worktree_blockers(facts);
-    blockers.extend(checked_out_elsewhere(facts, merged_into.clone()));
+    let elsewhere: Vec<FlowBlocker> = checked_out_elsewhere(facts, merged_into.clone()).collect();
+    if elsewhere.is_empty() {
+        blockers.extend(in_branch_worktree(facts, &subject.branch.name));
+    }
+    blockers.extend(elsewhere);
     if let Some(worktree) = branch_worktree(facts, &subject.branch.name) {
         blockers.extend(branch_worktree_blockers(&subject.branch.name, worktree));
         if rebases {
