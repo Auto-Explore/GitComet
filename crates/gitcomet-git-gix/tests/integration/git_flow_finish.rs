@@ -171,11 +171,7 @@ fn preview(
     let config = read_config(repo);
     let type_id = branch.split('/').next().unwrap();
     let topic = config.topics.iter().find(|t| t.id == type_id).unwrap();
-    let request = FactsRequest {
-        revisions: Vec::new(),
-        topic: Some(branch.to_owned()),
-        working_tree: true,
-    };
+    let request = FactsRequest::for_branch(branch);
     let facts = gather(repo, &config, &request, &CancellationToken::new()).unwrap();
     let mut options = FinishOptions::defaults(&config, topic, branch, &facts, None);
     change(&mut options);

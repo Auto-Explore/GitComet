@@ -19,7 +19,19 @@ pub struct FactsRequest {
     pub working_tree: bool,
 }
 
-/// What the plan reads about the branch a finish works on.
+impl FactsRequest {
+    /// What a command on `branch` plans from, asked before its options
+    /// exist: the branch against its possible targets, and the worktree.
+    pub fn for_branch(branch: &str) -> Self {
+        Self {
+            revisions: Vec::new(),
+            topic: Some(branch.to_owned()),
+            working_tree: true,
+        }
+    }
+}
+
+/// What the plan reads about the branch a command works on.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct TopicFacts {
     pub branch: String,

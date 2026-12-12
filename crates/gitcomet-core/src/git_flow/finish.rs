@@ -1,6 +1,10 @@
 //! Finish (§5.4): its options and their defaults, its target, and its plan,
 //! built from the settings and the facts alone.
 
+use crate::git_flow::admission::{
+    behind_its_copy, checked_out_elsewhere, diverged_from_its_copy, fast_forward_steps,
+    is_strictly_behind, push_branch, tag_exists, worktree_blockers,
+};
 use crate::git_flow::classify::{FlowRole, classify};
 use crate::git_flow::config::{FlowConfig, MergeStrategy, TopicType};
 use crate::git_flow::facts::{FactsRequest, FlowFacts, LocalBranch};
@@ -8,8 +12,7 @@ use crate::git_flow::messages::{
     default_merge_message, default_squash_message, default_update_message, expand_template,
 };
 use crate::git_flow::plan::{
-    FlowBlocker, FlowCommand, FlowFetch, FlowPlan, FlowStep, PlanResult, PushBranch, RemoteDelete,
-    UpdateSource,
+    FlowBlocker, FlowCommand, FlowFetch, FlowPlan, FlowStep, PlanResult, RemoteDelete, UpdateSource,
 };
 use crate::services::{GitHooks, MergeFastForward, TagSigning};
 use serde::{Deserialize, Serialize};
@@ -126,16 +129,7 @@ impl FinishOptions {
     }
 
     pub fn facts_request(&self) -> FactsRequest {
-        finish_facts_request(&self.branch)
-    }
-}
-
-/// What finishing `branch` plans from, asked before its options exist.
-pub fn finish_facts_request(branch: &str) -> FactsRequest {
-    FactsRequest {
-        revisions: Vec::new(),
-        topic: Some(branch.to_owned()),
-        working_tree: true,
+        FactsRequest::for_branch(&self.branch)
     }
 }
 
@@ -419,17 +413,7 @@ fn plan(
         }
     }
 
-    let mut steps: Vec<FlowStep> = stale
-        .iter()
-        .filter_map(|local| {
-            let copy = local.remote.as_ref()?;
-            Some(FlowStep::FastForward {
-                branch: local.name.clone(),
-                from: local.tip.clone(),
-                to: copy.tip.clone(),
-            })
-        })
-        .collect();
+    let mut steps = fast_forward_steps(&stale);
     let behind_target = against_target.map(|divergence| divergence.behind);
     if options.rebase_first && (target_moves || behind_target != Some(0)) {
         steps.push(FlowStep::Rebase {
@@ -507,13 +491,6 @@ pub fn stale_finish_branches(
         .collect()
 }
 
-fn is_strictly_behind(local: &LocalBranch) -> bool {
-    local
-        .remote
-        .as_ref()
-        .is_some_and(|copy| copy.local_is_strictly_behind())
-}
-
 fn merge_step(
     options: &FinishOptions,
     branch: &LocalBranch,
@@ -575,12 +552,7 @@ fn push_step(
     let branches = if options.push {
         std::iter::once(subject.target)
             .chain(subject.updates.iter().copied())
-            .map(|local| PushBranch {
-                branch: local.name.clone(),
-                expected: facts
-                    .remote_branch(&local.name)
-                    .map(|copy| copy.tip.clone()),
-            })
+            .map(|local| push_branch(facts, local))
             .collect()
     } else {
         Vec::new()
@@ -600,57 +572,24 @@ fn admission_blockers(
     subject: &Subject<'_>,
     target_moves: bool,
 ) -> Vec<FlowBlocker> {
-    let mut blockers = Vec::new();
-    if let Some(worktree) = &facts.worktree {
-        if !worktree.clean {
-            blockers.push(FlowBlocker::DirtyWorktree);
-        }
-        if let Some(operation) = worktree.operation {
-            blockers.push(FlowBlocker::OperationInProgress { operation });
-        }
-    }
-    let checked_out = std::iter::once(subject.branch)
-        .chain(std::iter::once(subject.target))
-        .chain(subject.updates.iter().copied());
-    for local in checked_out {
-        if let Some(worktree) = facts.other_worktree(&local.name) {
-            blockers.push(FlowBlocker::CheckedOutElsewhere {
-                branch: local.name.clone(),
-                worktree,
-            });
-        }
-    }
-    if let Some(copy) = &subject.branch.remote
-        && copy.divergence.behind > 0
-    {
-        blockers.push(FlowBlocker::BehindRemote {
-            branch: subject.branch.name.clone(),
-            diverged: copy.divergence.ahead > 0,
-        });
-    }
-    for local in std::iter::once(subject.target).chain(subject.updates.iter().copied()) {
-        if let Some(copy) = &local.remote
-            && copy.divergence.ahead > 0
-            && copy.divergence.behind > 0
-        {
-            blockers.push(FlowBlocker::BehindRemote {
-                branch: local.name.clone(),
-                diverged: true,
-            });
-        }
-    }
+    let merged_into = std::iter::once(subject.target).chain(subject.updates.iter().copied());
+    let mut blockers = worktree_blockers(facts);
+    blockers.extend(checked_out_elsewhere(
+        facts,
+        std::iter::once(subject.branch).chain(merged_into.clone()),
+    ));
+    blockers.extend(behind_its_copy(subject.branch));
+    blockers.extend(merged_into.filter_map(diverged_from_its_copy));
     let against_target = facts.topic_divergence(&subject.target.name);
-    if let Some(tag) = options.tag.as_ref().filter(|_| subject.topic.tag)
-        && let Some(existing) = facts.tag(&tag.name)
-    {
-        let already_placed = existing.tip == subject.target.tip
-            && against_target.is_some_and(|divergence| divergence.ahead == 0)
-            && !target_moves;
-        if !already_placed {
-            blockers.push(FlowBlocker::TagExists {
-                tag: tag.name.clone(),
-            });
-        }
+    if let Some(tag) = options.tag.as_ref().filter(|_| subject.topic.tag) {
+        let nothing_to_merge =
+            against_target.is_some_and(|divergence| divergence.ahead == 0) && !target_moves;
+        blockers.extend(tag_exists(
+            facts,
+            &tag.name,
+            subject.target,
+            nothing_to_merge,
+        ));
     }
     if options.method == MergeMethod::FastForwardOnly
         && !options.rebase_first

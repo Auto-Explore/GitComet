@@ -499,11 +499,7 @@ fn a_finish_whose_push_alone_fails_is_marked_for_retry_push() {
         &["remote", "add", "origin", missing.to_str().unwrap()],
     );
     let topic = config.topics.iter().find(|topic| topic.id == "feature");
-    let request = gitcomet_core::git_flow::facts::FactsRequest {
-        topic: Some("feature/x".to_owned()),
-        working_tree: true,
-        ..Default::default()
-    };
+    let request = gitcomet_core::git_flow::facts::FactsRequest::for_branch("feature/x");
     let facts = gather(handle.as_ref(), &config, &request, &token).unwrap();
     let options = FinishOptions {
         method: MergeMethod::MergeCommit,

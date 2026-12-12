@@ -16,10 +16,10 @@ use crate::theme::AppTheme;
 use crate::view::components::{self, ControlInteractionExt as _, TextInput};
 use crate::view::{GitFlowPopoverKind, PopoverKind, RepoPopoverKind};
 use gitcomet_core::git_flow::config::{FlowConfig, TopicType};
-use gitcomet_core::git_flow::facts::FlowFacts;
+use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts};
 use gitcomet_core::git_flow::finish::{
-    FinishOptions, FinishTag, MergeMethod, finish_facts_request, finish_fetch, finish_plan,
-    finish_target, stale_finish_branches, update_candidates,
+    FinishOptions, FinishTag, MergeMethod, finish_fetch, finish_plan, finish_target,
+    stale_finish_branches, update_candidates,
 };
 use gitcomet_core::git_flow::messages::{default_merge_message, default_squash_message};
 use gitcomet_core::git_flow::plan::{FlowBlocker, FlowPlan, PlanResult};
@@ -153,7 +153,7 @@ pub(in crate::view) fn finish_status<'a>(
     let Some(asked) = repo.git_flow_facts.as_ref() else {
         return FinishStatus::Checking;
     };
-    if asked.request != finish_facts_request(branch) {
+    if asked.request != FactsRequest::for_branch(branch) {
         return FinishStatus::Checking;
     }
     match (&asked.facts, options) {
@@ -275,7 +275,7 @@ impl PopoverHost {
             .and_then(|topic| finish_fetch(config, topic, &form.branch, published.as_deref()));
         self.store.dispatch(Msg::GitFlow(GitFlowMsg::LoadFacts {
             repo_id: form.repo_id,
-            request: finish_facts_request(&form.branch),
+            request: FactsRequest::for_branch(&form.branch),
             fetch,
         }));
     }
@@ -308,7 +308,7 @@ impl PopoverHost {
         };
         let (Loadable::Ready(facts), true) = (
             &asked.facts,
-            asked.request == finish_facts_request(&form.branch),
+            asked.request == FactsRequest::for_branch(&form.branch),
         ) else {
             return;
         };
