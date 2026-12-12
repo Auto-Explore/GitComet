@@ -491,7 +491,7 @@ impl GitCometView {
 
                 if entry.ok {
                     if entry.announce_success {
-                        self.push_toast(components::ToastKind::Success, entry.summary.clone(), cx);
+                        self.push_command_success(next_repo.id, entry, cx);
                     }
                 } else {
                     error_reports.push(ErrorReport::command_failure(next_repo.id, entry));

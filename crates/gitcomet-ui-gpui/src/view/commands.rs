@@ -51,6 +51,7 @@ commands! {
     IntegrateGitFlowBranch => "integrate-git-flow-branch",
     ContinueGitFlow => "continue-git-flow",
     AbortGitFlow => "abort-git-flow",
+    UndoGitFlowFinish => "undo-git-flow-finish",
     AbortMerge => "abort-merge",
     ContinueRebase => "continue-rebase",
     AbortRebase => "abort-rebase",
@@ -163,7 +164,8 @@ impl Command {
             | Self::UpdateGitFlowBranch
             | Self::IntegrateGitFlowBranch
             | Self::ContinueGitFlow
-            | Self::AbortGitFlow => WorkingTree,
+            | Self::AbortGitFlow
+            | Self::UndoGitFlowFinish => WorkingTree,
             Self::CreateBranch
             | Self::DeleteBranch
             | Self::RenameBranch

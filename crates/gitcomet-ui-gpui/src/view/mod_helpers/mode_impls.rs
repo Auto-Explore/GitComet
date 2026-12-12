@@ -603,6 +603,8 @@ pub(crate) enum GitFlowPopoverKind {
     },
     /// Abort the paused command, or discard its unreadable record.
     AbortConfirm,
+    /// Undo the last finish in this worktree.
+    UndoConfirm,
     NextActionMenu,
 }
 

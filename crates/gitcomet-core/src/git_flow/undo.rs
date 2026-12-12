@@ -32,6 +32,19 @@ pub enum UndoWithheld {
     Moved { branch: String },
 }
 
+impl UndoWithheld {
+    /// The reason in one line without names, for a place that shows a fixed
+    /// text, such as the palette.
+    pub fn reason(&self) -> &'static str {
+        match self {
+            Self::NoFinish => "There is no Git Flow finish to undo.",
+            Self::Pushed => "The finish pushed to the remote.",
+            Self::RemovedWorktree(_) => "The finish removed the branch's worktree.",
+            Self::Moved { .. } => "A branch the finish moved has moved since.",
+        }
+    }
+}
+
 impl FinishUndo {
     /// The completed finish a record holds. Any other command's record
     /// replaced the finish's, so a newer command withholds Undo too.

@@ -792,6 +792,7 @@ fn popover_is_confirm_dialog(kind: &PopoverKind) -> bool {
                         | GitFlowPopoverKind::Update { .. }
                         | GitFlowPopoverKind::Integrate { .. }
                         | GitFlowPopoverKind::AbortConfirm
+                        | GitFlowPopoverKind::UndoConfirm
                 ),
                 ..
             }
@@ -1334,7 +1335,9 @@ fn repo_popover_width_spec(kind: &RepoPopoverKind) -> Option<PopoverWidthSpec> {
             | GitFlowPopoverKind::Integrate { .. },
         ) => Some(DIALOG_540_WIDTH),
         RepoPopoverKind::GitFlow(GitFlowPopoverKind::Finish { .. }) => Some(DIALOG_640_WIDTH),
-        RepoPopoverKind::GitFlow(GitFlowPopoverKind::AbortConfirm) => Some(DIALOG_420_WIDTH),
+        RepoPopoverKind::GitFlow(
+            GitFlowPopoverKind::AbortConfirm | GitFlowPopoverKind::UndoConfirm,
+        ) => Some(DIALOG_420_WIDTH),
         RepoPopoverKind::GitFlow(GitFlowPopoverKind::Setup | GitFlowPopoverKind::Settings) => {
             Some(DIALOG_900_WIDTH)
         }

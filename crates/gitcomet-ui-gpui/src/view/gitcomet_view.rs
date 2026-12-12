@@ -244,6 +244,7 @@ impl GitCometView {
             git_flow_continue_unavailable: repo
                 .and_then(git_flow_availability::continue_unavailable),
             git_flow_abort_unavailable: repo.and_then(git_flow_availability::abort_unavailable),
+            git_flow_undo_unavailable: repo.and_then(git_flow_availability::undo_unavailable),
         }
     }
 
@@ -2167,6 +2168,19 @@ impl GitCometView {
             Some(focus) => window.focus(&focus, cx),
             None => window.blur(cx),
         }
+    }
+
+    /// A command's success toast, with the buttons it offers.
+    pub(super) fn push_command_success(
+        &mut self,
+        repo_id: RepoId,
+        entry: &gitcomet_state::model::CommandLogEntry,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let actions = ToastAction::for_success(repo_id, entry);
+        let summary = entry.summary.clone();
+        self.toast_host
+            .update(cx, |host, cx| host.push_success_toast(summary, actions, cx));
     }
 
     pub(super) fn push_toast(

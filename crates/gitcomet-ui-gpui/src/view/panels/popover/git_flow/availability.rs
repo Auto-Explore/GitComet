@@ -9,6 +9,7 @@ use gitcomet_core::git_flow::integrate::integrate_parent;
 use gitcomet_core::git_flow::next_action::{FlowAction, next_actions};
 use gitcomet_core::git_flow::plan::FlowCommand;
 use gitcomet_core::git_flow::record::{FlowPause, PausedOperation};
+use gitcomet_core::git_flow::undo::{FinishUndo, UndoWithheld};
 use gitcomet_state::model::{Loadable, RepoState};
 
 pub(in crate::view) const NO_COMMITS: &str = "Make the first commit, then set up Git Flow.";
@@ -244,6 +245,34 @@ pub(in crate::view) fn continue_unavailable(repo: &RepoState) -> Option<&'static
 /// Why Abort is off; `None` while anything is paused, readable or not.
 pub(in crate::view) fn abort_unavailable(repo: &RepoState) -> Option<&'static str> {
     (!git_flow_paused(repo)).then_some(NOTHING_PAUSED)
+}
+
+/// The last finish here while Undo can reverse it, or why it can't: the
+/// snapshot keeps the finish, and the loaded branches show whether any
+/// branch it moved has moved since.
+pub(in crate::view) fn finish_undo(repo: &RepoState) -> Result<&FinishUndo, UndoWithheld> {
+    let undo = match &repo.git_flow {
+        Loadable::Ready(snapshot) => snapshot.undo.as_ref(),
+        _ => None,
+    };
+    let (Some(undo), Some(branches)) = (undo, repo.branches.ready()) else {
+        return Err(UndoWithheld::NoFinish);
+    };
+    undo.moved_since(|name| {
+        branches
+            .iter()
+            .find(|branch| branch.name == name)
+            .map(|branch| &branch.target)
+    })?;
+    Ok(undo)
+}
+
+/// Why Undo Finish is off; `None` when it can run.
+pub(in crate::view) fn undo_unavailable(repo: &RepoState) -> Option<&'static str> {
+    if git_flow_paused(repo) {
+        return Some(COMMAND_PAUSED);
+    }
+    finish_undo(repo).err().map(|withheld| withheld.reason())
 }
 
 /// The branch type a Start action starts; `None` for every other action.

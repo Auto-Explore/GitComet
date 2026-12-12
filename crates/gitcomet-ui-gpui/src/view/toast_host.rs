@@ -309,6 +309,24 @@ impl ToastHost {
         );
     }
 
+    /// A command's success, with the buttons it offers.
+    pub(super) fn push_success_toast(
+        &mut self,
+        message: String,
+        actions: Vec<ToastAction>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let kind = components::ToastKind::Success;
+        let _ = self.push_toast_inner(
+            kind,
+            message,
+            actions,
+            ToastDismissBehavior::Remove,
+            toast_ttl(kind),
+            cx,
+        );
+    }
+
     /// Show `report` until the user closes it. The same message again bumps
     /// the toast already showing it instead of stacking a copy.
     pub(super) fn push_error(&mut self, report: ErrorReport, cx: &mut gpui::Context<Self>) {
@@ -635,6 +653,19 @@ impl ToastHost {
         self.toasts.len()
     }
 
+    /// Each toast button's debug selector and label, oldest toast first.
+    #[cfg(test)]
+    pub(in crate::view) fn toast_buttons_for_test(&self) -> Vec<(String, String)> {
+        self.toasts
+            .iter()
+            .flat_map(|toast| {
+                toast.actions.iter().enumerate().map(move |(ix, action)| {
+                    (format!("toast_action_{}_{ix}", toast.id), action.label())
+                })
+            })
+            .collect()
+    }
+
     /// The kind and wording of every toast on screen, oldest first.
     #[cfg(test)]
     pub(super) fn toasts_for_tests(&self, cx: &gpui::App) -> Vec<(components::ToastKind, String)> {
@@ -767,23 +798,35 @@ impl ToastHost {
                 operation_id,
                 ..
             } => {
-                let root_view = self.root_view.clone();
-                let window_handle = window.window_handle();
-                cx.defer(move |cx| {
-                    let _ = window_handle.update(cx, |_, window, cx| {
-                        let _ = root_view.request(
-                            RootRequest::open_centered(PopoverKind::HookActivity {
-                                repo_id,
-                                operation_id: Some(operation_id),
-                            }),
-                            Some(window),
-                            cx,
-                        );
-                    });
-                });
-                self.remove_toast(id, cx);
+                let popover = PopoverKind::HookActivity {
+                    repo_id,
+                    operation_id: Some(operation_id),
+                };
+                self.open_centered_from_toast(id, popover, window, cx);
+            }
+            ToastAction::UndoGitFlowFinish { repo_id } => {
+                let popover = PopoverKind::git_flow(repo_id, GitFlowPopoverKind::UndoConfirm);
+                self.open_centered_from_toast(id, popover, window, cx);
             }
         }
+    }
+
+    /// Opens `popover` in the middle of the window, then closes the toast.
+    fn open_centered_from_toast(
+        &mut self,
+        id: u64,
+        popover: PopoverKind,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let root_view = self.root_view.clone();
+        let window_handle = window.window_handle();
+        cx.defer(move |cx| {
+            let _ = window_handle.update(cx, |_, window, cx| {
+                let _ = root_view.request(RootRequest::open_centered(popover), Some(window), cx);
+            });
+        });
+        self.remove_toast(id, cx);
     }
 
     pub(super) fn sync_clone_progress(

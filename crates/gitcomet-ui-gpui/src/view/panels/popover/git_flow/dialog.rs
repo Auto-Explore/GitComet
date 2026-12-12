@@ -109,7 +109,7 @@ impl PopoverHost {
             GitFlowPopoverKind::Integrate { branch } => {
                 return self.prepare_git_flow_integrate(repo_id, branch, window, cx);
             }
-            GitFlowPopoverKind::AbortConfirm => {
+            GitFlowPopoverKind::AbortConfirm | GitFlowPopoverKind::UndoConfirm => {
                 window.focus(self.tab_scope.container(), cx);
                 return;
             }

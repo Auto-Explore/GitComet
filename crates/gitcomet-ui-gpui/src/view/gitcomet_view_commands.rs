@@ -25,6 +25,7 @@ enum GitFlowCommand {
     Integrate,
     Continue,
     Abort,
+    Undo,
 }
 
 /// The palette's git-annex commands that run without a dialog, one per
@@ -174,6 +175,7 @@ impl GitCometView {
                 None
             }
             GitFlowCommand::Abort => Some(GitFlowPopoverKind::AbortConfirm),
+            GitFlowCommand::Undo => Some(GitFlowPopoverKind::UndoConfirm),
         };
         if let Some(kind) = kind {
             self.open_git_flow(kind, window, cx);
@@ -435,6 +437,7 @@ impl GitCometView {
             Command::IntegrateGitFlowBranch => self.git_flow(GitFlowCommand::Integrate, window, cx),
             Command::ContinueGitFlow => self.git_flow(GitFlowCommand::Continue, window, cx),
             Command::AbortGitFlow => self.git_flow(GitFlowCommand::Abort, window, cx),
+            Command::UndoGitFlowFinish => self.git_flow(GitFlowCommand::Undo, window, cx),
             Command::PruneMergedBranches => {
                 self.dispatch_to_active_repo(|repo_id| Msg::PruneMergedBranches { repo_id })
             }

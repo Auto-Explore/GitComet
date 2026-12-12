@@ -14,6 +14,7 @@ mod shared;
 pub(in crate::view) mod start;
 mod table;
 mod type_pills;
+mod undo;
 pub(in crate::view) mod update;
 
 pub(super) use popover::panel;
