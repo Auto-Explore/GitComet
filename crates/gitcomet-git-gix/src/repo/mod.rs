@@ -67,6 +67,7 @@ mod git_ops;
 mod history;
 mod history_rebase;
 mod history_transaction;
+mod hooks;
 mod large_files;
 mod lfs;
 mod line_stats;

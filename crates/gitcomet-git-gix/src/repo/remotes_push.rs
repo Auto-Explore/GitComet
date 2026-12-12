@@ -94,26 +94,10 @@ fn runs_pre_push_hook(repo: &gix::Repository) -> bool {
                 .iter()
                 .any(|event| event == "pre-push")
         });
-    // A relative `core.hooksPath` is relative to where hooks run.
-    let hooks = match config.trusted_path("core.hooksPath") {
-        Ok(Some(path)) => repo.workdir().unwrap_or(repo.git_dir()).join(path),
-        Ok(None) => repo.common_dir().join("hooks"),
-        Err(_) => return true,
+    let Some(hooks) = super::hooks::hooks_dir(repo, None) else {
+        return true;
     };
-    configured || is_hook_program(&hooks.join("pre-push"))
-}
-
-/// Git's `find_hook`: an executable file, which Windows reads as any file,
-/// with or without `.exe`.
-#[cfg(unix)]
-fn is_hook_program(path: &std::path::Path) -> bool {
-    use std::os::unix::fs::PermissionsExt as _;
-    std::fs::metadata(path).is_ok_and(|metadata| metadata.permissions().mode() & 0o111 != 0)
-}
-
-#[cfg(not(unix))]
-fn is_hook_program(path: &std::path::Path) -> bool {
-    path.exists() || path.with_extension("exe").exists()
+    configured || super::hooks::is_hook_program(&hooks.join("pre-push"))
 }
 
 fn safe_push_ref_display(remote: &str, branch: &str) -> String {
