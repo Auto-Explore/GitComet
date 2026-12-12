@@ -196,6 +196,21 @@ pub enum PausedOperation {
 }
 
 impl PausedOperation {
+    /// Whether Git's merge, rebase or squash in progress is the paused
+    /// command's own, so Git's Continue and Abort act on the command. A
+    /// command paused at its push, at a failed step or in an abort holds
+    /// none, and a Git operation beside it is the user's.
+    pub fn holds_git_operation(&self) -> bool {
+        match self {
+            Self::Own { pause, .. } => matches!(
+                pause,
+                Some(FlowPause::Merge | FlowPause::Rebase | FlowPause::Squash)
+            ),
+            Self::GitFlowNext(_) | Self::Avh { .. } => true,
+            Self::Aborting { .. } => false,
+        }
+    }
+
     /// The paused operation the state files record, this app's own first.
     /// `Err` names a file that cannot be read.
     pub fn from_state_files(files: &FlowStateFiles) -> Result<Option<Self>, String> {

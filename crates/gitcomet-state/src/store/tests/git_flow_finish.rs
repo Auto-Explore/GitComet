@@ -509,6 +509,50 @@ fn a_plain_merge_or_rebase_is_never_taken_for_a_paused_finish() {
     }
 }
 
+#[test]
+fn a_merge_beside_a_push_paused_or_half_aborted_command_keeps_its_own_controls() {
+    let command = FlowCommand::Finish {
+        type_id: "feature".to_owned(),
+        branch: "feature/x".to_owned(),
+    };
+    let paused = [
+        PausedOperation::Own {
+            command: command.clone(),
+            pause: Some(FlowPause::Push),
+        },
+        PausedOperation::Own {
+            command: command.clone(),
+            pause: None,
+        },
+        PausedOperation::Aborting { command },
+    ];
+    for paused in paused {
+        for message in [
+            Msg::RebaseContinue { repo_id: REPO },
+            Msg::RebaseAbort { repo_id: REPO },
+            Msg::MergeAbort { repo_id: REPO },
+        ] {
+            let mut state = state_with(Some(paused.clone()));
+            state.repos[0].set_merge_commit_message(Loadable::Ready(Some("Merge".into())));
+            let name: &'static str = (&message).into();
+
+            let effects = run(&mut state, message);
+
+            assert!(
+                matches!(
+                    effects.as_slice(),
+                    [Effect::RepoCommand(
+                        RepoCommandEffect::RebaseContinue { .. }
+                            | RepoCommandEffect::RebaseAbort { .. }
+                            | RepoCommandEffect::MergeAbort { .. }
+                    )]
+                ),
+                "{paused:?} {name}: {effects:?}"
+            );
+        }
+    }
+}
+
 fn facts_listing_remote_branch(state: &mut AppState, listed: bool) {
     let (options, _) = finish_command();
     let tip = tip();

@@ -1,6 +1,7 @@
 //! Continue and Abort of the merge, rebase, cherry-pick or revert paused in a
-//! worktree. While a Git Flow finish is paused there they continue or abort
-//! that finish instead; a plain merge is never taken for one.
+//! worktree. While a paused Git Flow command holds Git's operation they
+//! continue or abort that command instead; a plain merge, or one beside a
+//! command paused at its push, is never taken for one.
 
 use super::begin_local_action;
 use super::git_flow;
@@ -51,7 +52,7 @@ pub(super) fn rebase_continue(
     if sequencer_step_blocked(inputs, state, repo_id) {
         return Vec::new();
     }
-    if git_flow::command_paused(state, repo_id) {
+    if git_flow::holds_git_operation(state, repo_id) {
         let command = GitFlowCommandKind::Continue {
             finished_locally: None,
         };
@@ -72,7 +73,7 @@ pub(super) fn rebase_abort(
     if sequencer_step_blocked(inputs, state, repo_id) {
         return Vec::new();
     }
-    if git_flow::command_paused(state, repo_id) {
+    if git_flow::holds_git_operation(state, repo_id) {
         return git_flow::command_effects(state, repo_id, GitFlowCommandKind::Abort);
     }
     begin_local_action(state, repo_id);
@@ -89,7 +90,7 @@ pub(super) fn merge_abort(
     if sequencer_step_blocked(inputs, state, repo_id) {
         return Vec::new();
     }
-    if git_flow::command_paused(state, repo_id) {
+    if git_flow::holds_git_operation(state, repo_id) {
         return git_flow::command_effects(state, repo_id, GitFlowCommandKind::Abort);
     }
     begin_local_action(state, repo_id);

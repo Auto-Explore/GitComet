@@ -3,7 +3,9 @@
 //! Abort and Continue.
 
 use super::super::GitFlowResume;
-use super::super::popover::git_flow::availability::{GitFlowPause, git_flow_pause};
+use super::super::popover::git_flow::availability::{
+    GitFlowPause, git_flow_holds_git_operation, git_flow_pause,
+};
 use super::ActionBarView;
 use crate::theme::AppTheme;
 use crate::view::GitFlowPopoverKind;
@@ -173,7 +175,8 @@ fn git_flow_controls(
 
 impl ActionBarView {
     /// The paused operation's label and controls; `None` when nothing is
-    /// paused. `dense` shortens "Abort merge" to "Abort".
+    /// paused. `dense` shortens "Abort merge" to "Abort" unless Git Flow's own
+    /// Abort shows beside it.
     pub(super) fn operation_controls(
         &self,
         dense: bool,
@@ -182,15 +185,24 @@ impl ActionBarView {
     ) -> Option<gpui::Div> {
         let repo = self.active_repo()?;
         let theme = AppTheme::current(cx);
-        // A paused command leaves Git's merge in progress; it names the command.
-        if let Some(pause) = git_flow_pause(repo) {
-            let controls = git_flow_controls(repo, pause, theme, cx);
-            return Some(div().flex().items_center().gap(gap).child(controls));
+        let git_flow = git_flow_pause(repo).map(|pause| git_flow_controls(repo, pause, theme, cx));
+        let git_flow_paused = git_flow.is_some();
+        // Wider than the gap inside a group, so beside Git's controls the two
+        // read as separate groups.
+        let controls = div()
+            .flex()
+            .items_center()
+            .gap(gap * 3.0)
+            .children(git_flow);
+        // A command paused in Git's merge or rebase names it; Git's operation
+        // beside any other pause keeps its own controls.
+        if git_flow_holds_git_operation(repo) {
+            return Some(controls);
         }
         let is_merging = merge_in_progress(repo);
         let banner = sequencer_banner(active_sequencer_state(repo));
         if !is_merging && banner.is_none() {
-            return None;
+            return git_flow_paused.then_some(controls);
         }
         let is_bare = repo.is_bare();
         let rebase_has_unstaged_conflicts = repo.has_unstaged_conflicts;
@@ -198,8 +210,12 @@ impl ActionBarView {
         // reducer also refuses Continue/Abort until it finishes. A merge tool
         // or submodule clone does not count.
         let sequencer_step_busy = repo.sequencer_actions_in_flight > 0;
-        let merge_abort_label = if dense { "Abort" } else { "Abort merge" };
-        let controls = div().flex().items_center().gap(gap);
+        // Beside Git Flow's own Abort, the merge's names what it stops.
+        let merge_abort_label = if dense && !git_flow_paused {
+            "Abort"
+        } else {
+            "Abort merge"
+        };
         if is_merging {
             return Some(
                 controls.child(

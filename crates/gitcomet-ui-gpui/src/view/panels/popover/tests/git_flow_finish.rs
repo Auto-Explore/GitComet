@@ -429,6 +429,17 @@ fn an_abort_that_stopped_part_way_offers_only_abort(cx: &mut gpui::TestAppContex
 }
 
 #[gpui::test]
+fn a_merge_beside_a_failed_push_or_an_unreadable_record_keeps_its_controls(
+    cx: &mut gpui::TestAppContext,
+) {
+    for git_flow in [paused(Some(FlowPause::Push)), unreadable()] {
+        let (_temp, _view, cx) = bar_with(git_flow, true, cx);
+        assert!(cx.debug_bounds("git_flow_pause_controls").is_some());
+        assert!(cx.debug_bounds("merge_controls").is_some());
+    }
+}
+
+#[gpui::test]
 fn a_plain_merge_keeps_its_own_controls(cx: &mut gpui::TestAppContext) {
     let (_temp, _view, cx) = bar_with(classic_snapshot(), true, cx);
     assert!(cx.debug_bounds("merge_controls").is_some());

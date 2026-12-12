@@ -170,12 +170,12 @@ fn remote_delete_choice(repo: &RepoState, options: &FinishOptions) -> Option<Eff
     )
 }
 
-/// A Git Flow command paused in this worktree, which Continue and Abort act
-/// on.
-pub(super) fn command_paused(state: &AppState, repo_id: RepoId) -> bool {
+/// A Git Flow command paused in this worktree that holds Git's operation in
+/// progress, which Git's Continue and Abort then act on.
+pub(super) fn holds_git_operation(state: &AppState, repo_id: RepoId) -> bool {
     state.repos.iter().any(|repo| {
         repo.id == repo_id
-            && matches!(&repo.git_flow, Loadable::Ready(snapshot) if snapshot.paused.is_some())
+            && matches!(&repo.git_flow, Loadable::Ready(snapshot) if snapshot.holds_git_operation())
     })
 }
 

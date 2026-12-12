@@ -179,6 +179,12 @@ pub(in crate::view) fn git_flow_pause(repo: &RepoState) -> Option<GitFlowPause<'
     Some(paused)
 }
 
+/// The paused Git Flow command holds Git's operation in progress, so its
+/// controls replace Git's.
+pub(in crate::view) fn git_flow_holds_git_operation(repo: &RepoState) -> bool {
+    matches!(&repo.git_flow, Loadable::Ready(snapshot) if snapshot.holds_git_operation())
+}
+
 /// A Git Flow command is paused in this worktree, or its record can't be
 /// read.
 pub(in crate::view) fn git_flow_paused(repo: &RepoState) -> bool {

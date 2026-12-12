@@ -32,6 +32,14 @@ pub struct SharedSettings {
 }
 
 impl GitFlowSnapshot {
+    /// A command paused here holds Git's operation in progress, so Git's
+    /// Continue and Abort act on it and its controls replace Git's.
+    pub fn holds_git_operation(&self) -> bool {
+        self.paused
+            .as_ref()
+            .is_some_and(PausedOperation::holds_git_operation)
+    }
+
     pub fn from_inputs(inputs: &GitFlowInputs) -> Self {
         let parsed = FlowConfig::parse(&inputs.config);
         let mut problems = parsed.problems;

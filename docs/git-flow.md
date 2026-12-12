@@ -139,7 +139,7 @@ Undo is withheld once a branch the finish moved has moved again, or once another
 
 ## Conflicts
 
-A conflicting merge, rebase or squash pauses the command. Git's own operation stays in progress and the conflict tools work as for any merge. The action bar shows **FINISHING `<branch>`** with **Abort** and **Continue** instead of the plain merge banner, and Rebase Continue, Rebase Abort and Merge Abort act on the paused command.
+A conflicting merge, rebase or squash pauses the command. Git's own operation stays in progress and the conflict tools work as for any merge. The action bar shows **FINISHING `<branch>`** with **Abort** and **Continue** instead of the plain merge banner, and Rebase Continue, Rebase Abort and Merge Abort act on the paused command. A merge, rebase or cherry-pick that is not the command's own, such as one started after the command paused at its push or failed a step, keeps Git's own controls beside the Git Flow ones.
 
 - **Continue** commits the merge, continues the rebase or commits the squash, then runs the remaining steps. A step whose work is already done is skipped.
 - **Abort** stops Git's operation, puts back every branch the command moved that is still where it left it, deletes the tag it created and checks out the branch. Nothing has reached the remote, since the push is last. An Abort that stops part-way leaves only Abort to finish it; Continue is no longer offered.
