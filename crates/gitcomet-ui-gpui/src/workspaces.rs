@@ -233,7 +233,7 @@ impl WorkspaceWriter {
 }
 
 fn persist_workspaces_to_session(workspaces: &[Workspace]) {
-    if let Err(error) = session::persist_workspaces(workspaces) {
+    if let Err(error) = crate::session_writes::persist_workspaces(workspaces) {
         eprintln!("Failed to persist workspaces: {error}");
     }
 }

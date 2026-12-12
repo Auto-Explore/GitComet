@@ -41,11 +41,6 @@ impl GitCometView {
     /// flushes that manager without serializing this window's potentially
     /// stale copy of process-wide UI preferences.
     pub(super) fn schedule_workspace_persist(&mut self, cx: &mut gpui::Context<Self>) {
-        if !crate::ui_runtime::current().persists_ui_settings() {
-            let _ = cx;
-            return;
-        }
-
         self.workspace_persist_seq = self.workspace_persist_seq.wrapping_add(1);
         let seq = self.workspace_persist_seq;
         cx.spawn(
@@ -73,11 +68,6 @@ impl GitCometView {
             self.ui_settings_persist_requests_for_test =
                 self.ui_settings_persist_requests_for_test.wrapping_add(1);
         }
-        if !crate::ui_runtime::current().persists_ui_settings() {
-            let _ = cx;
-            return;
-        }
-
         self.ui_settings_persist_seq = self.ui_settings_persist_seq.wrapping_add(1);
         let seq = self.ui_settings_persist_seq;
         cx.spawn(
@@ -101,7 +91,7 @@ impl GitCometView {
                     let _ = cx
                         .background_executor()
                         .spawn_with_priority(gpui::Priority::Low, async move {
-                            session::persist_mergetool_window_size(width, height)
+                            crate::session_writes::persist_mergetool_window_size(width, height)
                         })
                         .await;
                 }
@@ -116,11 +106,6 @@ impl GitCometView {
             self.ui_settings_persist_requests_for_test =
                 self.ui_settings_persist_requests_for_test.wrapping_add(1);
         }
-        if !crate::ui_runtime::current().persists_ui_settings() {
-            let _ = cx;
-            return;
-        }
-
         self.ui_settings_persist_seq = self.ui_settings_persist_seq.wrapping_add(1);
         let seq = self.ui_settings_persist_seq;
 
@@ -305,7 +290,7 @@ impl GitCometView {
                 };
 
                 let _ = cx.background_executor().spawn_with_priority(gpui::Priority::Low, async move {
-                    session::persist_ui_settings(settings)
+                    crate::session_writes::persist_ui_settings(settings)
                 }).await;
             },
         )

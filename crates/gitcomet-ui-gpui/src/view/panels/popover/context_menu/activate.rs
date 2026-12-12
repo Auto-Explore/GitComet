@@ -501,7 +501,7 @@ impl PopoverHost {
                 });
             }
             ContextMenuAction::PinRepository { path } => {
-                let _ = session::persist_pinned_repo(&path);
+                let _ = crate::session_writes::persist_pinned_repo(&path);
                 if !self.cached_pinned_repos.contains(&path) {
                     self.cached_pinned_repos.push(path);
                 }
@@ -510,7 +510,7 @@ impl PopoverHost {
                 close_after_action = false;
             }
             ContextMenuAction::UnpinRepository { path } => {
-                let _ = session::remove_pinned_repo(&path);
+                let _ = crate::session_writes::remove_pinned_repo(&path);
                 self.cached_pinned_repos.retain(|pin| pin != &path);
                 close_after_action = false;
             }
@@ -519,7 +519,7 @@ impl PopoverHost {
                 // guard keeps it that way: a pin is what keeps a closed
                 // repository listed, so forgetting one would strand it.
                 if !self.cached_pinned_repos.contains(&path) {
-                    let _ = session::remove_recent_repo(&path);
+                    let _ = crate::session_writes::remove_recent_repo(&path);
                     self.cached_recent_repos.retain(|recent| recent != &path);
                 }
                 close_after_action = false;

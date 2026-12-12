@@ -3,13 +3,11 @@ use super::*;
 
 pub(in crate::view) fn publish_appearance(next: crate::appearance::Appearance, cx: &mut App) {
     cx.set_global(next);
-    if crate::ui_runtime::current().persists_ui_settings() {
-        let settings = appearance_ui_settings(next);
-        cx.background_spawn(async move {
-            let _ = session::persist_ui_settings(settings);
-        })
-        .detach();
-    }
+    let settings = appearance_ui_settings(next);
+    cx.background_spawn(async move {
+        let _ = crate::session_writes::persist_ui_settings(settings);
+    })
+    .detach();
     apply_to_main_windows_after_this_update(PreferenceChange::Fonts, cx);
     cx.refresh_windows();
 }
