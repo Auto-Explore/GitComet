@@ -1285,8 +1285,8 @@ fn a_one_sided_preview_converts_the_worktree_file_only_when_textconv_changes_it(
         "tc:fresh\n"
     );
     assert_eq!(
-        preview("new.same").path,
-        root.canonicalize().unwrap().join("new.same")
+        preview("new.same").path.canonicalize().unwrap(),
+        root.join("new.same").canonicalize().unwrap()
     );
 }
 
