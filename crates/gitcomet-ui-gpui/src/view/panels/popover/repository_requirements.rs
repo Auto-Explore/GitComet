@@ -1,6 +1,24 @@
 use super::*;
 use gitcomet_core::domain::{FileSource, RepositoryRequirement, WORKING_TREE_REQUIRED_MESSAGE};
 
+/// The diff reads this repository's working tree.
+fn reads_own_working_tree(target: &DiffTarget) -> bool {
+    match target {
+        DiffTarget::WorkingTree { worktree: None, .. }
+        | DiffTarget::CommitRange {
+            to_commit_id: None, ..
+        } => true,
+        DiffTarget::WorkingTree {
+            worktree: Some(_), ..
+        }
+        | DiffTarget::Commit { .. }
+        | DiffTarget::CommitRange {
+            to_commit_id: Some(_),
+            ..
+        } => false,
+    }
+}
+
 impl PopoverKind {
     pub(in crate::view) fn working_tree_repository(
         &self,
@@ -198,20 +216,9 @@ impl PopoverHost {
             | ContextMenuAction::ApplyWorktreePatch { repo_id, .. }
             | ContextMenuAction::StageHunk { repo_id, .. }
             | ContextMenuAction::UnstageHunk { repo_id, .. } => Some(*repo_id),
-            ContextMenuAction::SelectDiff { repo_id, target } => match target {
-                DiffTarget::WorkingTree { worktree: None, .. }
-                | DiffTarget::CommitRange {
-                    to_commit_id: None, ..
-                } => Some(*repo_id),
-                DiffTarget::WorkingTree {
-                    worktree: Some(_), ..
-                }
-                | DiffTarget::Commit { .. }
-                | DiffTarget::CommitRange {
-                    to_commit_id: Some(_),
-                    ..
-                } => None,
-            },
+            ContextMenuAction::SelectDiff { repo_id, target } => {
+                reads_own_working_tree(target).then_some(*repo_id)
+            }
             ContextMenuAction::OpenFileContent {
                 repo_id, source, ..
             } => match source {

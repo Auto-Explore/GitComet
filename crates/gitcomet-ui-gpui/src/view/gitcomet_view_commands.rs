@@ -13,6 +13,15 @@ use crate::kit::search_keys::OpenActiveViewSearch;
 use crate::view::panels::popover::git_flow::availability as git_flow_availability;
 use gitcomet_core::large_files::LargeFileCommand;
 
+/// The palette's Git Flow commands, one per palette command.
+#[derive(Clone, Copy)]
+enum GitFlowCommand {
+    SetUp,
+    Settings,
+    Start,
+    NextAction,
+}
+
 /// The palette's git-annex commands that run without a dialog, one per
 /// palette command, so a new one needs its own arm.
 #[derive(Clone, Copy)]
@@ -123,12 +132,22 @@ impl GitCometView {
         }
     }
 
-    /// Start on the type the badge recommends here.
-    fn start_git_flow(&mut self, window: Option<&mut Window>, cx: &mut gpui::Context<Self>) {
-        let recommended = self
-            .active_repo()
-            .and_then(git_flow_availability::recommended_start);
-        if let Some(kind) = recommended {
+    fn git_flow(
+        &mut self,
+        command: GitFlowCommand,
+        window: Option<&mut Window>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let kind = match command {
+            GitFlowCommand::SetUp => Some(GitFlowPopoverKind::Setup),
+            GitFlowCommand::Settings => Some(GitFlowPopoverKind::Settings),
+            // Start on the type the badge recommends here.
+            GitFlowCommand::Start => self
+                .active_repo()
+                .and_then(git_flow_availability::recommended_start),
+            GitFlowCommand::NextAction => Some(GitFlowPopoverKind::NextActionMenu),
+        };
+        if let Some(kind) = kind {
             self.open_git_flow(kind, window, cx);
         }
     }
@@ -363,14 +382,10 @@ impl GitCometView {
                     self.open_remote_in_browser(window, cx);
                 }
             }
-            Command::SetUpGitFlow => self.open_git_flow(GitFlowPopoverKind::Setup, window, cx),
-            Command::GitFlowSettings => {
-                self.open_git_flow(GitFlowPopoverKind::Settings, window, cx)
-            }
-            Command::StartGitFlowBranch => self.start_git_flow(window, cx),
-            Command::GitFlowNextAction => {
-                self.open_git_flow(GitFlowPopoverKind::NextActionMenu, window, cx)
-            }
+            Command::SetUpGitFlow => self.git_flow(GitFlowCommand::SetUp, window, cx),
+            Command::GitFlowSettings => self.git_flow(GitFlowCommand::Settings, window, cx),
+            Command::StartGitFlowBranch => self.git_flow(GitFlowCommand::Start, window, cx),
+            Command::GitFlowNextAction => self.git_flow(GitFlowCommand::NextAction, window, cx),
             Command::PruneMergedBranches => {
                 if let Some(repo_id) = self.active_repo_id() {
                     self.store.dispatch(Msg::PruneMergedBranches { repo_id });

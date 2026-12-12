@@ -13,6 +13,7 @@ use super::{
 use crate::view::WorktreePopoverKind;
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use gitcomet_state::history_filter::HistoryFilterMsg;
+use gitcomet_state::msg::FetchMsg;
 
 /// Every remote tag into a local tag of the same name; unforced, so a tag that
 /// differs locally is reported, never moved.
@@ -989,15 +990,11 @@ impl PopoverHost {
                 self.store.dispatch(Msg::LoadLfsLocks { repo_id });
             }
             ContextMenuAction::FetchAll { repo_id } => {
-                self.store
-                    .dispatch(Msg::Fetch(gitcomet_state::msg::FetchMsg::All { repo_id }));
+                self.store.dispatch(Msg::Fetch(FetchMsg::All { repo_id }));
             }
             ContextMenuAction::FetchRemote { repo_id, remote } => {
                 self.store
-                    .dispatch(Msg::Fetch(gitcomet_state::msg::FetchMsg::Remote {
-                        repo_id,
-                        remote,
-                    }));
+                    .dispatch(Msg::Fetch(FetchMsg::Remote { repo_id, remote }));
             }
             ContextMenuAction::PruneMergedBranches { repo_id } => {
                 self.store.dispatch(Msg::PruneMergedBranches { repo_id });
@@ -1018,12 +1015,11 @@ impl PopoverHost {
                 self.store.dispatch(Msg::LoadStashes { repo_id });
             }
             ContextMenuAction::FetchTags { repo_id, remote } => {
-                self.store
-                    .dispatch(Msg::Fetch(gitcomet_state::msg::FetchMsg::Refspecs {
-                        repo_id,
-                        remote,
-                        refspecs: vec![TAGS_REFSPEC.to_owned()],
-                    }));
+                self.store.dispatch(Msg::Fetch(FetchMsg::Refspecs {
+                    repo_id,
+                    remote,
+                    refspecs: vec![TAGS_REFSPEC.to_owned()],
+                }));
             }
             ContextMenuAction::Pull { repo_id, mode } => {
                 self.store.dispatch(Msg::Pull { repo_id, mode });
