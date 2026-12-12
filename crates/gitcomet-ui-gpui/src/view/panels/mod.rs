@@ -766,6 +766,9 @@ struct ContextMenuModel {
     /// Stable debug selectors for menus whose entries predate the shared context-menu
     /// renderer. Sparse so ordinary menus continue deriving selectors from labels.
     entry_debug_selectors: FxHashMap<usize, SharedString>,
+    /// Colour per entry index for the rare entry that should not take the
+    /// colour its icon and action imply (`menu_presentation`). Sparse.
+    entry_tones: FxHashMap<usize, components::ContextMenuTone>,
     /// Item ranges painted as one tinted block: an inline submenu's header
     /// plus the rows it expands to. Sparse and ordered.
     groups: Vec<std::ops::Range<usize>>,
@@ -809,6 +812,7 @@ impl ContextMenuModel {
             entry_tooltips: FxHashMap::default(),
             entry_details: FxHashMap::default(),
             entry_debug_selectors: FxHashMap::default(),
+            entry_tones: FxHashMap::default(),
             groups: Vec::new(),
             extension_slot: None,
         }
@@ -877,6 +881,11 @@ impl ContextMenuModel {
         entry_debug_selectors: FxHashMap<usize, SharedString>,
     ) -> Self {
         self.entry_debug_selectors = entry_debug_selectors;
+        self
+    }
+
+    fn with_entry_tone(mut self, ix: usize, tone: components::ContextMenuTone) -> Self {
+        self.entry_tones.insert(ix, tone);
         self
     }
 

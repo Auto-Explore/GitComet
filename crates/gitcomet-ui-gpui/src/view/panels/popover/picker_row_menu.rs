@@ -409,6 +409,7 @@ pub(super) fn layer(
                 let (icon_slot, tone) = crate::view::menu_presentation::entry_presentation(
                     label.as_ref(),
                     icon,
+                    action.as_ref(),
                     reserve_icon_column,
                 );
                 list = list.child(

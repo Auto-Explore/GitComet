@@ -1395,6 +1395,7 @@ impl PopoverHost {
         let entry_tooltips = model.entry_tooltips.clone();
         let entry_details = model.entry_details.clone();
         let entry_debug_selectors = model.entry_debug_selectors.clone();
+        let entry_tones = model.entry_tones.clone();
         let slots = context_menu_slots(model.items.len(), &model.groups);
         let shortcut_keycaps = model.shortcut_keycaps;
 
@@ -1658,8 +1659,10 @@ impl PopoverHost {
                                 crate::view::menu_presentation::entry_presentation(
                                     label.as_ref(),
                                     icon,
+                                    action.as_ref(),
                                     reserve_icon_column,
                                 );
+                            let tone = entry_tones.get(&ix).copied().unwrap_or(tone);
                             let row = components::ContextMenuEntry::new(
                                 ("context_menu_entry", ix),
                                 label,

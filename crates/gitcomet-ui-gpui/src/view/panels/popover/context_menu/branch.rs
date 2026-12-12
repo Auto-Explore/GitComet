@@ -632,12 +632,15 @@ mod tests {
         let (label, disabled, action) = entry(local("feat/free"));
         assert_eq!(label, "Open in new worktree");
         assert_eq!(
-            crate::view::menu_presentation::context_menu_tone(
+            crate::view::menu_presentation::entry_presentation(
                 &label,
-                Some("icons/git_worktree.svg")
-            ),
+                Some("icons/git_worktree.svg".into()),
+                &action,
+                false,
+            )
+            .1,
             gitcomet_ui_kit::components::ContextMenuTone::Success,
-            "the menu's own label keeps the green icon"
+            "creating a worktree is green, whatever the label says"
         );
         assert!(!disabled);
         assert_eq!(
