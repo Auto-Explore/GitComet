@@ -145,7 +145,7 @@ A conflicting merge, rebase or squash pauses the command. Git's own operation st
 - **Abort** stops Git's operation, puts back every branch the command moved that is still where it left it, deletes the tag it created and checks out the branch. Nothing has reached the remote, since the push is last. An Abort that stops part-way leaves only Abort to finish it; Continue is no longer offered.
 - **Retry push** replaces Continue when every local step is done and only the push failed. The atomic push left the remote untouched.
 
-A paused command belongs to its worktree; other worktrees don't see it. Its record is kept in that worktree's Git directory. An unreadable record can be discarded without putting branches back.
+A paused command belongs to its worktree; other worktrees don't see it. Its record is kept in that worktree's Git directory. An unreadable record can be discarded without putting branches back; only the files that can't be read go, so another tool's readable paused finish stays for Continue or Abort.
 
 ## Update and integrate
 

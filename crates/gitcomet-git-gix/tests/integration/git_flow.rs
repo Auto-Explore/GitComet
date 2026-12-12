@@ -5,7 +5,9 @@ use crate::git_cli::{git_output, git_stdout, run_git};
 use gitcomet_core::error::ErrorKind;
 use gitcomet_core::git_flow::config::{FlowConfig, FlowSource};
 use gitcomet_core::git_flow::facts::gather;
-use gitcomet_core::git_flow::inputs::{ConfigEntry, GitFlowInputs, SharedFlowFile};
+use gitcomet_core::git_flow::inputs::{
+    ConfigEntry, ForeignStateFile, GitFlowInputs, SharedFlowFile,
+};
 use gitcomet_core::git_flow::plan::{FlowBlocker, FlowOptions, FlowPlan, StartOptions, start_plan};
 use gitcomet_core::git_flow::run::{FlowRefusal, execute};
 use gitcomet_core::git_flow::settings::FlowPreset;
@@ -252,8 +254,12 @@ fn stored_operation_records_and_cleared_foreign_state_stay_in_their_worktree() {
 
     opened.store_git_flow_operation(Some("first")).unwrap();
     opened.store_git_flow_operation(Some("second")).unwrap();
-    opened.clear_foreign_git_flow_state().unwrap();
-    opened.clear_foreign_git_flow_state().unwrap();
+    opened
+        .clear_foreign_git_flow_state(&ForeignStateFile::ALL)
+        .unwrap();
+    opened
+        .clear_foreign_git_flow_state(&ForeignStateFile::ALL)
+        .unwrap();
 
     let linked_files = inputs(&linked).state_files;
     assert_eq!(linked_files.own_operation.as_deref(), Some(&b"second"[..]));

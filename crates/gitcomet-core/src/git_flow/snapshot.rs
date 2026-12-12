@@ -49,8 +49,10 @@ impl GitFlowSnapshot {
             });
         }
         let paused =
-            PausedOperation::from_state_files(&inputs.state_files).unwrap_or_else(|message| {
-                problems.push(FlowProblem::StateFileUnreadable { message });
+            PausedOperation::from_state_files(&inputs.state_files).unwrap_or_else(|unreadable| {
+                problems.push(FlowProblem::StateFileUnreadable {
+                    message: unreadable.message,
+                });
                 None
             });
         let shared = match &inputs.shared_file {

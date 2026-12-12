@@ -1104,9 +1104,12 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
-    /// Removes the paused-finish state git-flow-next and git-flow AVH leave in
-    /// this worktree's git directory.
-    fn clear_foreign_git_flow_state(&self) -> Result<()> {
+    /// Removes the given paused-finish state files git-flow-next and
+    /// git-flow AVH leave in this worktree's git directory.
+    fn clear_foreign_git_flow_state(
+        &self,
+        _files: &[crate::git_flow::inputs::ForeignStateFile],
+    ) -> Result<()> {
         Err(Error::new(ErrorKind::Unsupported(
             "Git Flow operations are not implemented for this backend",
         )))

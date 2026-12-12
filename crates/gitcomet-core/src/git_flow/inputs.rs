@@ -121,6 +121,20 @@ pub struct FlowStateFiles {
     pub avh_merge_base: Option<Vec<u8>>,
 }
 
+/// A paused-finish state file another tool leaves in the worktree's git
+/// directory.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ForeignStateFile {
+    /// git-flow-next's `gitflow/state/merge.json`.
+    NextMerge,
+    /// git-flow AVH's `.gitflow/MERGE_BASE`.
+    AvhMergeBase,
+}
+
+impl ForeignStateFile {
+    pub const ALL: [Self; 2] = [Self::NextMerge, Self::AvhMergeBase];
+}
+
 #[cfg(test)]
 mod tests {
     use crate::git_flow::inputs::{ConfigEntry, ConfigScope, GitFlowInputs};

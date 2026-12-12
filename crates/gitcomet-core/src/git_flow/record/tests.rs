@@ -1,8 +1,8 @@
 use crate::domain::CommitId;
-use crate::git_flow::inputs::FlowStateFiles;
+use crate::git_flow::inputs::{FlowStateFiles, ForeignStateFile};
 use crate::git_flow::plan::{FlowCommand, FlowPlan, FlowStep, ReadTip};
 use crate::git_flow::record::{
-    CreatedTag, FlowOperationRecord, FlowPause, NextMergeState, PausedOperation,
+    CreatedTag, FlowOperationRecord, FlowPause, NextMergeState, PausedOperation, StateFile,
     parse_avh_merge_base,
 };
 use crate::services::{GitHooks, MergeFastForward, TagSigning};
@@ -187,9 +187,20 @@ fn test_paused_operation_prefers_an_unfinished_own_record() {
     for (files, expected) in cases {
         assert_eq!(PausedOperation::from_state_files(&files), Ok(expected));
     }
-    let unreadable = FlowStateFiles {
+    let own = FlowStateFiles {
         own_operation: Some(b"{".to_vec()),
+        next_merge: Some(b"{".to_vec()),
         ..FlowStateFiles::default()
     };
-    assert!(PausedOperation::from_state_files(&unreadable).is_err());
+    let next = FlowStateFiles {
+        next_merge: Some(b"{".to_vec()),
+        ..FlowStateFiles::default()
+    };
+    for (files, file) in [
+        (own, StateFile::Own),
+        (next, StateFile::Foreign(ForeignStateFile::NextMerge)),
+    ] {
+        let unreadable = PausedOperation::from_state_files(&files).unwrap_err();
+        assert_eq!(unreadable.file, file);
+    }
 }

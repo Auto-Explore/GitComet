@@ -1087,9 +1087,12 @@ impl GitRepository for GixRepo {
         self.store_git_flow_operation_impl(record)
     }
 
-    fn clear_foreign_git_flow_state(&self) -> Result<()> {
+    fn clear_foreign_git_flow_state(
+        &self,
+        files: &[gitcomet_core::git_flow::inputs::ForeignStateFile],
+    ) -> Result<()> {
         let _operation = self.operation_lease()?;
-        self.clear_foreign_git_flow_state_impl()
+        self.clear_foreign_git_flow_state_impl(files)
     }
 
     fn write_git_flow_shared_file(

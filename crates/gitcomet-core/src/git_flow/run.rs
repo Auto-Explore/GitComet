@@ -10,7 +10,9 @@ use crate::git_flow::facts::{FlowFacts, gather};
 use crate::git_flow::hooks::{HookContext, script_output};
 use crate::git_flow::inputs::{BASE, GitFlowInputs};
 use crate::git_flow::plan::{FlowBlocker, FlowOptions, FlowPlan, FlowStep};
-use crate::git_flow::record::{BranchPosition, FlowOperationRecord, FlowPause, PausedOperation};
+use crate::git_flow::record::{
+    BranchPosition, FlowOperationRecord, FlowPause, PausedOperation, StateFile,
+};
 use crate::git_flow::settings::{ConfigEdit, FlowKey};
 use crate::git_flow::undo::{FinishUndo, UndoWithheld};
 use crate::services::{
@@ -137,7 +139,7 @@ fn nothing_paused(inputs: &GitFlowInputs) -> Result<()> {
     match PausedOperation::from_state_files(&inputs.state_files) {
         Ok(None) => Ok(()),
         Ok(Some(_)) => Err(refused(FlowRefusal::OperationPaused)),
-        Err(message) => Err(refused(FlowRefusal::RecordUnreadable(message))),
+        Err(unreadable) => Err(refused(FlowRefusal::RecordUnreadable(unreadable.message))),
     }
 }
 
@@ -257,7 +259,7 @@ pub fn continue_operation(
         return run.run_remaining();
     }
     match PausedOperation::from_state_files(&inputs.state_files)
-        .map_err(|message| refused(FlowRefusal::RecordUnreadable(message)))?
+        .map_err(|unreadable| refused(FlowRefusal::RecordUnreadable(unreadable.message)))?
     {
         Some(PausedOperation::GitFlowNext(state)) => resume::resume(
             repo,
@@ -292,7 +294,7 @@ pub fn abort_operation(
                 resume::abandon(repo, cancellation)
             }
             Ok(_) => Err(refused(FlowRefusal::NothingPaused)),
-            Err(message) => Err(refused(FlowRefusal::RecordUnreadable(message))),
+            Err(unreadable) => Err(refused(FlowRefusal::RecordUnreadable(unreadable.message))),
         };
     };
     let mut run = Run::new(repo, record, cancellation, None);
@@ -317,22 +319,25 @@ pub fn undo_finish(
     Ok(CommandOutput::combine(COMMAND, &run.outputs))
 }
 
-/// Deletes this worktree's paused-finish state when it can't be read, so an
-/// unreadable record never blocks Git Flow. Nothing is put back. A readable
-/// paused finish is refused: Abort puts its branches back.
+/// Deletes the paused-finish state file that can't be read, so an unreadable
+/// record never blocks Git Flow; another tool's readable state stays for
+/// Continue or Abort. Nothing is put back. A readable paused finish is
+/// refused: Abort puts its branches back.
 pub fn discard_unreadable_record(
     repo: &dyn GitRepository,
     cancellation: &CancellationToken,
 ) -> Result<CommandOutput> {
     let _lease = repo.acquire_operation_lease()?;
     let inputs = repo.git_flow_inputs(cancellation)?;
-    match PausedOperation::from_state_files(&inputs.state_files) {
+    let unreadable = match PausedOperation::from_state_files(&inputs.state_files) {
         Ok(Some(_)) => return Err(refused(FlowRefusal::OperationPaused)),
         Ok(None) => return Err(refused(FlowRefusal::NothingPaused)),
-        Err(_) => {}
+        Err(unreadable) => unreadable,
+    };
+    match unreadable.file {
+        StateFile::Own => repo.store_git_flow_operation(None)?,
+        StateFile::Foreign(file) => repo.clear_foreign_git_flow_state(&[file])?,
     }
-    repo.store_git_flow_operation(None)?;
-    repo.clear_foreign_git_flow_state()?;
     Ok(CommandOutput {
         stdout: "Discard the unreadable Git Flow record".to_owned(),
         ..CommandOutput::empty_success(COMMAND)

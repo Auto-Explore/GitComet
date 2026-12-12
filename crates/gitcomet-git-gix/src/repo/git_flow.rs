@@ -1,7 +1,8 @@
 use super::GixRepo;
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::git_flow::inputs::{
-    ConfigEntry, ConfigScope, FlowStateFiles, GitFlowInputs, SHARED_FILE_NAME, SharedFlowFile,
+    ConfigEntry, ConfigScope, FlowStateFiles, ForeignStateFile, GitFlowInputs, SHARED_FILE_NAME,
+    SharedFlowFile,
 };
 use gitcomet_core::git_flow::settings::{ConfigEdit, FlowKey};
 use gitcomet_core::services::{CancellationToken, Result};
@@ -59,11 +60,20 @@ impl GixRepo {
         }
     }
 
-    pub(super) fn clear_foreign_git_flow_state_impl(&self) -> Result<()> {
+    pub(super) fn clear_foreign_git_flow_state_impl(
+        &self,
+        files: &[ForeignStateFile],
+    ) -> Result<()> {
         let repo = self.repo();
         let git_dir = repo.git_dir();
-        remove_optional(&git_dir.join(NEXT_MERGE_STATE))?;
-        remove_optional(&git_dir.join(AVH_MERGE_BASE))
+        for file in files {
+            let name = match file {
+                ForeignStateFile::NextMerge => NEXT_MERGE_STATE,
+                ForeignStateFile::AvhMergeBase => AVH_MERGE_BASE,
+            };
+            remove_optional(&git_dir.join(name))?;
+        }
+        Ok(())
     }
 
     pub(super) fn write_git_flow_shared_file_impl(&self, entries: &[ConfigEntry]) -> Result<()> {

@@ -4,7 +4,7 @@
 
 use crate::domain::CommitId;
 use crate::error::{Error, ErrorKind};
-use crate::git_flow::inputs::FlowStateFiles;
+use crate::git_flow::inputs::{FlowStateFiles, ForeignStateFile};
 use crate::git_flow::plan::{FlowCommand, FlowPlan};
 use serde::{Deserialize, Serialize};
 use std::path::PathBuf;
@@ -175,6 +175,21 @@ pub fn parse_avh_merge_base(bytes: &[u8]) -> Option<String> {
     (!target.is_empty()).then_some(target)
 }
 
+/// A paused-finish state file in this worktree's git directory.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum StateFile {
+    /// This app's own record.
+    Own,
+    Foreign(ForeignStateFile),
+}
+
+/// The state file that can't be read, and why.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct UnreadableState {
+    pub file: StateFile,
+    pub message: String,
+}
+
 /// A finish that stopped part-way in this worktree. Only a state file marks
 /// one; a merge alone never does.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -212,10 +227,11 @@ impl PausedOperation {
     }
 
     /// The paused operation the state files record, this app's own first.
-    /// `Err` names a file that cannot be read.
-    pub fn from_state_files(files: &FlowStateFiles) -> Result<Option<Self>, String> {
+    /// `Err` names the first file that cannot be read.
+    pub fn from_state_files(files: &FlowStateFiles) -> Result<Option<Self>, UnreadableState> {
+        let unreadable = |file| move |message| UnreadableState { file, message };
         if let Some(bytes) = &files.own_operation {
-            let record = FlowOperationRecord::parse(bytes)?;
+            let record = FlowOperationRecord::parse(bytes).map_err(unreadable(StateFile::Own))?;
             if record.is_unfinished() {
                 return Ok(Some(match record.restoring {
                     Some(_) => Self::Aborting {
@@ -229,7 +245,8 @@ impl PausedOperation {
             }
         }
         if let Some(bytes) = &files.next_merge {
-            let state = NextMergeState::parse(bytes)?;
+            let state = NextMergeState::parse(bytes)
+                .map_err(unreadable(StateFile::Foreign(ForeignStateFile::NextMerge)))?;
             if state.action == NEXT_FINISH_ACTION && !state.full_branch_name.is_empty() {
                 return Ok(Some(Self::GitFlowNext(Box::new(state))));
             }

@@ -10,7 +10,7 @@ use crate::git_flow::config::{FlowConfig, MergeStrategy};
 use crate::git_flow::facts::{FactsRequest, FlowFacts, gather};
 use crate::git_flow::finish::{FinishOptions, FinishTag, MergeMethod, resume_finish_plan};
 use crate::git_flow::hooks::HookContext;
-use crate::git_flow::inputs::GitFlowInputs;
+use crate::git_flow::inputs::{ForeignStateFile, GitFlowInputs};
 use crate::git_flow::plan::FlowBlocker;
 use crate::git_flow::record::{FlowOperationRecord, NextMergeState};
 use crate::git_flow::run::{
@@ -82,7 +82,7 @@ pub(super) fn resume(
     );
     run.outputs = finished;
     run.save()?;
-    repo.clear_foreign_git_flow_state()?;
+    repo.clear_foreign_git_flow_state(&ForeignStateFile::ALL)?;
     run.run_remaining()
 }
 
@@ -206,7 +206,7 @@ pub(super) fn abandon(
     } else if repo.merge_commit_message(cancellation)?.is_some() {
         outputs.push(repo.merge_abort_with_output()?);
     }
-    repo.clear_foreign_git_flow_state()?;
+    repo.clear_foreign_git_flow_state(&ForeignStateFile::ALL)?;
     Ok(CommandOutput::combine(COMMAND, &outputs))
 }
 

@@ -933,7 +933,7 @@ impl GitRepository for CutOff {
         merge_commit_message(&self, cancellation: &CancellationToken) -> Result<Option<String>>;
         git_flow_inputs(&self, cancellation: &CancellationToken) -> Result<gitcomet_core::git_flow::inputs::GitFlowInputs>;
         apply_git_flow_config(&self, edits: &[gitcomet_core::git_flow::settings::ConfigEdit]) -> Result<()>;
-        clear_foreign_git_flow_state(&self) -> Result<()>;
+        clear_foreign_git_flow_state(&self, files: &[gitcomet_core::git_flow::inputs::ForeignStateFile]) -> Result<()>;
         apply_branch_updates_with_output(&self, updates: &[BranchUpdate]) -> Result<CommandOutput>;
         recover_branch_updates_with_output(&self, updates: &[BranchUpdate]) -> Result<CommandOutput>;
         push_refs_with_lease_with_output(&self, remote: &str, updates: &[RemoteRefUpdate], atomic: bool) -> Result<CommandOutput>;
@@ -1179,6 +1179,37 @@ fn abort_gives_up_another_tools_paused_finish_without_moving_branches() {
         (tip, develop)
     );
     assert_eq!(snapshot(repo).paused, None);
+}
+
+#[test]
+fn discard_keeps_another_tools_readable_paused_finish() {
+    let fixture = next_paused_release("merge");
+    let repo = &fixture.repo;
+    let next = repo.join(".git/gitflow/state/merge.json");
+    let avh = repo.join(".git/.gitflow/MERGE_BASE");
+    fs::create_dir_all(avh.parent().unwrap()).unwrap();
+    fs::write(&avh, "main\n").unwrap();
+    let record = repo
+        .join(".git")
+        .join(gitcomet_core::identity::current().directory_name())
+        .join("flow-operation.json");
+    fs::create_dir_all(record.parent().unwrap()).unwrap();
+    fs::write(&record, "{").unwrap();
+
+    discard_unreadable_record(open(repo).as_ref(), &CancellationToken::new()).unwrap();
+
+    assert!(!record.exists());
+    assert!(next.exists() && avh.exists());
+    assert!(matches!(
+        snapshot(repo).paused,
+        Some(PausedOperation::GitFlowNext(_))
+    ));
+
+    fs::write(&next, "{").unwrap();
+    discard_unreadable_record(open(repo).as_ref(), &CancellationToken::new()).unwrap();
+
+    assert!(!next.exists());
+    assert!(avh.exists());
 }
 
 #[test]
