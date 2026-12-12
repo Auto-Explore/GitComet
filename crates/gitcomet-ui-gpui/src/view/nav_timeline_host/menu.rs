@@ -73,7 +73,7 @@ impl GitCometView {
         let mut rows = Vec::new();
         let mut requested = FxHashMap::<RepoKey, CommitRows>::default();
         let names_history = crate::view::extension_host::registry(cx)
-            .is_some_and(|registry| registry.names_history_places() && false);
+            .is_some_and(|registry| registry.names_history_places());
         for (visit, opens) in timeline.steps(dir, |entry| self.place_opens(state, entry, cx)) {
             let Some(entry) = timeline.entry(visit) else {
                 continue;
