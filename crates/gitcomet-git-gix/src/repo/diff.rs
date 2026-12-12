@@ -294,8 +294,8 @@ impl GixRepo {
         let sides = [old_attributes.as_ref().unwrap_or(&attributes), &attributes];
         let old = source(old, old_path, sides[0])?;
         let new = source(new, &path, sides[1])?;
-        // A converted side is produced when its diff is shown, so no
-        // converted text is kept for a commit nobody opened.
+        // Prefetch converts only to learn whether a side changes. A converted
+        // side is dropped, so no converted text outlives a commit nobody opened.
         if old.iter().chain(&new).any(|source| {
             source.is_converted()
                 || super::large_files::read_pointer_candidate(&source.path).is_some()

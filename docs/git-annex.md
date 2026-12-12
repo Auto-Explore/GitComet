@@ -11,11 +11,13 @@ Showing what is annexed never runs git-annex: file rows, presence and the sideba
 | Where | What |
 | --- | --- |
 | Changed-file rows and commit details | An **annex** chip. It turns to the warning colour when the content is not in this clone. |
-| Diff pane | A card with the key and size of each side. When the content is here, the real diff sits below the card, including images and older versions of unlocked files. **Where is it?** lists the repositories git-annex has recorded as holding each displayed version, including historical or deleted files. Untrusted copies are labelled. It reads git-annex's location log and does not contact the remotes. The **Blame** toggle is disabled over this content, because blame describes what Git stores. |
+| Diff pane | A card with the key and size of each side. When the content is here, the real diff sits below the card, including images and older versions of unlocked files. **Where is it?** lists the repositories git-annex has recorded as holding each displayed version, including historical or deleted files. Untrusted copies are labelled. It reads git-annex's location log and does not contact the remotes. |
 | Sidebar | A **git-annex** section with this clone, other repositories and special remotes, their type and trust level, and the numcopies setting or adjusted-branch mode. The section appears only in repositories that use git-annex. With the sidebar collapsed, the same section opens from its icon in the rail. |
 | Branch lists | The `git-annex` and `synced/*` branches are hidden, locally and on remotes: in the sidebar, the branch badge's picker, the delete, rebase-onto and branch-from lists, and the upstream picker. A checked-out bookkeeping branch stays listed. |
 | Branch badge | An adjusted branch reads as its base branch, for example **main · adjusted (unlocked)**. |
 | [Git activity](git-activity.md) | Transfer progress for get, copy and move. |
+
+The **Blame** toggle is disabled over annexed content, because blame describes what Git stores.
 
 ## Commands
 
