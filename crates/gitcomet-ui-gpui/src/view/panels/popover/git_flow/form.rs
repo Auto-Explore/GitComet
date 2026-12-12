@@ -11,8 +11,8 @@ use gitcomet_state::model::RepoId;
 use gitcomet_ui_kit::focus_order;
 use gpui::{App, Entity, FocusHandle, Subscription, Window};
 
-/// The order the merge method button steps through.
-const MERGE_METHODS: [MergeStrategy; 4] = [
+/// The order of the "Finish by" list.
+pub(super) const MERGE_METHODS: [MergeStrategy; 4] = [
     MergeStrategy::Merge,
     MergeStrategy::Rebase,
     MergeStrategy::Squash,
@@ -36,6 +36,8 @@ pub(in crate::view) struct SettingsForm {
     /// "Use paths from .gitflow", unticked until the user ticks it.
     pub(in crate::view::panels::popover) trust_paths: bool,
     pub(in crate::view::panels::popover) trust_focus: FocusHandle,
+    /// The type row whose "Finish by" list is open.
+    pub(in crate::view::panels::popover) merge_menu: Option<usize>,
 }
 
 pub(in crate::view::panels::popover) struct BaseRow {
@@ -74,14 +76,6 @@ pub(super) fn merge_method_label(strategy: MergeStrategy) -> &'static str {
         MergeStrategy::Squash => "Squash",
         MergeStrategy::None => "Never",
     }
-}
-
-fn next_merge_method(strategy: MergeStrategy) -> MergeStrategy {
-    let index = MERGE_METHODS
-        .iter()
-        .position(|method| *method == strategy)
-        .unwrap_or_default();
-    MERGE_METHODS[(index + 1) % MERGE_METHODS.len()]
 }
 
 /// A base branch keeps its strategy towards a parent; the trunk has none, and
@@ -215,6 +209,7 @@ impl SettingsForm {
             next_key: 0,
             trust_paths: false,
             trust_focus: focus_order::field(cx),
+            merge_menu: None,
         };
         form.set_rows(&config, window, cx);
         form
@@ -276,7 +271,7 @@ impl SettingsForm {
         let (prefix, prefix_subscription) = field(&topic.prefix, "prefix/", window, cx);
         let (parent, parent_subscription) = field(&topic.parent, "branch", window, cx);
         let (start_point, start_subscription) = field(&topic.start_point, "branch", window, cx);
-        let (tag_prefix, tag_prefix_subscription) = field(&topic.tag_prefix, "v", window, cx);
+        let (tag_prefix, tag_prefix_subscription) = field(&topic.tag_prefix, "none", window, cx);
         self.topics.push(TopicRow {
             key,
             id,
@@ -376,10 +371,17 @@ impl SettingsForm {
         }
     }
 
-    pub(super) fn step_merge_method(&mut self, key: usize) {
+    /// Opens the row's "Finish by" list, or closes it when it is open.
+    pub(super) fn toggle_merge_menu(&mut self, key: usize) {
+        self.merge_menu = (self.merge_menu != Some(key)).then_some(key);
+    }
+
+    /// Picks the row's merge method from its list, which then closes.
+    pub(super) fn choose_merge_method(&mut self, key: usize, method: MergeStrategy) {
         if let Some(row) = self.topics.iter_mut().find(|row| row.key == key) {
-            row.upstream = next_merge_method(row.upstream);
+            row.upstream = method;
         }
+        self.merge_menu = None;
     }
 
     /// The settings the rows describe, with everything else kept.

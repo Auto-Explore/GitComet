@@ -1,13 +1,14 @@
 //! The base branch rows and the branch type table both dialogs edit.
 
 use super::super::{PopoverHost, checkbox_row, input_label, popover_scaled_px_fn};
-use super::form::{SettingsForm, merge_method_label};
+use super::form::{MERGE_METHODS, SettingsForm, merge_method_label};
 use crate::kit::interaction::ControlActivation;
 use crate::theme::AppTheme;
 use crate::view::components::{self, ControlInteractionExt as _};
 use crate::view::icons::svg_icon;
+use gitcomet_core::git_flow::config::MergeStrategy;
 use gpui::prelude::*;
-use gpui::{ClickEvent, Pixels, div, px};
+use gpui::{ClickEvent, Pixels, anchored, deferred, div, px};
 
 /// Column widths in design pixels; a type row fits the 900 px dialog.
 const BASE_NAME_WIDTH: f32 = 180.0;
@@ -36,6 +37,70 @@ fn header_cell(theme: AppTheme, width: Pixels, label: &'static str) -> gpui::Div
         .text_size(theme.ui_text(12.0))
         .text_color(theme.colors.foreground.secondary)
         .child(label)
+}
+
+/// "Finish by": a button naming the method, with a list of the four below
+/// it while open.
+fn merge_picker(
+    key: usize,
+    method: MergeStrategy,
+    open: bool,
+    theme: AppTheme,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> gpui::Div {
+    let scaled_px = popover_scaled_px_fn(cx);
+    let button = components::Button::new(
+        format!("git_flow_type_merge_{key}"),
+        merge_method_label(method),
+    )
+    .style(components::ButtonStyle::Outlined)
+    .open(open)
+    .end_slot(svg_icon(
+        "icons/chevron_down.svg",
+        theme.colors.foreground.secondary,
+        scaled_px(12.0),
+    ))
+    .on_click(theme, cx, move |this, _e, _w, cx| {
+        if let Some(form) = this.git_flow.settings.as_mut() {
+            form.toggle_merge_menu(key);
+        }
+        cx.notify();
+    });
+    let picker = div().child(button);
+    if !open {
+        return picker;
+    }
+    let choices = MERGE_METHODS.iter().map(|&choice| {
+        components::Button::new(
+            format!("git_flow_type_merge_{key}_{}", choice.as_str()),
+            merge_method_label(choice),
+        )
+        .style(components::ButtonStyle::Transparent)
+        .selected(choice == method)
+        .on_click(theme, cx, move |this, _e, _w, cx| {
+            if let Some(form) = this.git_flow.settings.as_mut() {
+                form.choose_merge_method(key, choice);
+            }
+            cx.notify();
+        })
+    });
+    picker.child(deferred(
+        anchored().child(
+            div()
+                .debug_selector(move || format!("git_flow_type_merge_{key}_list"))
+                .mt_1()
+                .p_1()
+                .flex()
+                .flex_col()
+                .min_w(scaled_px(MERGE_WIDTH))
+                .bg(theme.colors.surface.raised)
+                .border_1()
+                .border_color(theme.colors.stroke.control)
+                .rounded(scaled_px(theme.radii.control))
+                .shadow_md()
+                .children(choices),
+        ),
+    ))
 }
 
 fn row() -> gpui::Div {
@@ -171,9 +236,11 @@ pub(super) fn topics(
                 .child(header_cell(theme, scaled_px(BRANCH_WIDTH), "Finishes into"))
                 .child(header_cell(theme, scaled_px(BRANCH_WIDTH), "Starts from"))
                 .child(header_cell(theme, scaled_px(MERGE_WIDTH), "Finish by"))
+                // Each tag box names itself, so its column has no header.
+                .child(header_cell(theme, scaled_px(TAG_WIDTH), ""))
                 .child(header_cell(
                     theme,
-                    scaled_px(TAG_WIDTH + TAG_PREFIX_WIDTH) + px(8.0),
+                    scaled_px(TAG_PREFIX_WIDTH),
                     "Tag prefix",
                 )),
         );
@@ -188,17 +255,7 @@ pub(super) fn topics(
                 .child(cell(scaled_px(BRANCH_WIDTH), topic.start_point.clone()))
                 .child(cell(
                     scaled_px(MERGE_WIDTH),
-                    components::Button::new(
-                        format!("git_flow_type_merge_{key}"),
-                        merge_method_label(topic.upstream),
-                    )
-                    .style(components::ButtonStyle::Outlined)
-                    .on_click(theme, cx, move |this, _e, _w, cx| {
-                        if let Some(form) = this.git_flow.settings.as_mut() {
-                            form.step_merge_method(key);
-                        }
-                        cx.notify();
-                    }),
+                    merge_picker(key, topic.upstream, form.merge_menu == Some(key), theme, cx),
                 ))
                 .child(cell(
                     scaled_px(TAG_WIDTH),

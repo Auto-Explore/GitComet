@@ -6,7 +6,7 @@ use crate::view::commands::Command;
 use crate::view::panels::popover::git_flow::form::FormMode;
 use crate::view::panels::popover::git_flow::setup::SetupPreset;
 use gitcomet_core::domain::{Branch, CommitId, RepoSpec, RepositoryMode};
-use gitcomet_core::git_flow::config::FlowConfig;
+use gitcomet_core::git_flow::config::{FlowConfig, MergeStrategy};
 use gitcomet_core::git_flow::defaults::FlowDefaults;
 use gitcomet_core::git_flow::inputs::{ConfigEntry, GitFlowInputs};
 use gitcomet_core::git_flow::settings::FlowPreset;
@@ -282,6 +282,33 @@ fn a_field_that_stops_the_save_is_marked_until_fixed(cx: &mut gpui::TestAppConte
 
     set_prefix(&view, 1, "bugfix/", cx);
     assert!(!invalid_prefixes(&view, cx).contains(&true));
+}
+
+#[gpui::test]
+fn finish_by_lists_the_four_methods_and_takes_the_one_picked(cx: &mut gpui::TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let (view, cx) = window_with(cx, repo_with(temp.path().into(), &["main"]), tracking);
+    open(&view, GitFlowPopoverKind::Setup, cx);
+    let key = cx.update(|_window, app| {
+        let host = view.read(app).popover_host.read(app);
+        host.git_flow.settings.as_ref().expect("a form").topics[0].key
+    });
+    let list = format!("git_flow_type_merge_{key}_list");
+    assert!(cx.debug_bounds(list.clone().leak()).is_none());
+
+    click(cx, format!("git_flow_type_merge_{key}").leak());
+    for method in ["merge", "rebase", "squash", "none"] {
+        let choice = format!("git_flow_type_merge_{key}_{method}");
+        assert!(cx.debug_bounds(choice.leak()).is_some(), "{method}");
+    }
+    click(cx, format!("git_flow_type_merge_{key}_squash").leak());
+
+    assert!(cx.debug_bounds(list.leak()).is_none(), "the list closes");
+    assert_eq!(
+        form_config(&view, cx).topics[0].upstream_strategy,
+        MergeStrategy::Squash
+    );
 }
 
 #[gpui::test]
