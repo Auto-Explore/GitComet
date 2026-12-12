@@ -11,6 +11,7 @@ use gitcomet_core::error::{ErrorKind, GitFailureId};
 use gitcomet_core::git_flow::config::FlowConfig;
 use gitcomet_core::git_flow::facts::{FactsRequest, GitOperation, gather};
 use gitcomet_core::git_flow::finish::{FinishOptions, MergeMethod, finish_plan};
+use gitcomet_core::git_flow::inputs::ConfigScope;
 use gitcomet_core::git_flow::plan::{FlowBlocker, FlowOptions, FlowPlan};
 use gitcomet_core::git_flow::record::{FlowOperationRecord, FlowPause, PausedOperation};
 use gitcomet_core::git_flow::run::{
@@ -1308,6 +1309,39 @@ fn a_finish_detaches_a_branch_worktree_it_does_not_remove_and_keeps_its_files() 
         );
         assert_eq!(removed_worktree(repo), None);
     }
+}
+
+#[test]
+fn a_managed_key_outside_the_local_config_never_lets_a_finish_remove_a_worktree() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    let worktree = feature_in_its_own_worktree(repo, false);
+    run_git(repo, &["config", "extensions.worktreeConfig", "true"]);
+    run_git(
+        repo,
+        &[
+            "config",
+            "--worktree",
+            "gitflow.worktree.feature/x.managed",
+            "true",
+        ],
+    );
+    let inputs = open(repo)
+        .git_flow_inputs(&CancellationToken::new())
+        .unwrap();
+    assert!(
+        inputs
+            .config
+            .iter()
+            .any(|entry| entry.key == "gitflow.worktree.feature/x.managed"
+                && entry.scope == ConfigScope::Worktree)
+    );
+
+    completed(finish(repo, "feature/x", |_| {}));
+
+    assert!(worktree.exists());
+    assert_eq!(listed_worktrees(repo), 2);
+    assert_eq!(removed_worktree(repo), None);
 }
 
 #[test]

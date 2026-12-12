@@ -1,6 +1,7 @@
 //! The keys Git Flow keeps per branch, `gitflow.branch.<branch>.base` and
 //! `gitflow.worktree.<branch>.managed`, follow the branch through the plain
-//! Rename branch and Delete branch.
+//! Rename branch and Delete branch. Only the repository's own config holds
+//! them: a value elsewhere is neither moved nor taken for one.
 
 use crate::git_flow::inputs::{BASE, GIT_TRUE, GitFlowInputs, MANAGED};
 use crate::git_flow::settings::{ConfigEdit, FlowKey};
@@ -19,7 +20,7 @@ pub fn rename_edits(inputs: &GitFlowInputs, old: &str, new: &str) -> Vec<ConfigE
         .into_iter()
         .zip(branch_keys(new))
         .filter_map(|(old_key, new_key)| {
-            let value = inputs.value(&old_key)?;
+            let value = inputs.local_value(&old_key)?;
             Some([
                 ConfigEdit::Set {
                     key: new_key,
@@ -37,7 +38,7 @@ pub fn delete_edits(inputs: &GitFlowInputs, branches: &[&str]) -> Vec<ConfigEdit
     branches
         .iter()
         .flat_map(|branch| branch_keys(branch))
-        .filter(|key| inputs.value(key).is_some())
+        .filter(|key| inputs.local_value(key).is_some())
         .map(|key| ConfigEdit::Unset { key })
         .collect()
 }
@@ -77,7 +78,7 @@ fn apply(
 #[cfg(test)]
 mod tests {
     use crate::git_flow::branch_keys::{delete_edits, rename_edits};
-    use crate::git_flow::inputs::{ConfigEntry, GitFlowInputs};
+    use crate::git_flow::inputs::{ConfigEntry, ConfigScope, GitFlowInputs};
     use crate::git_flow::settings::{ConfigEdit, FlowKey};
 
     fn inputs(entries: &[(&str, Option<&str>)]) -> GitFlowInputs {
@@ -137,5 +138,26 @@ mod tests {
                 },
             ]
         );
+    }
+
+    #[test]
+    fn test_keys_outside_the_local_config_are_neither_moved_nor_unset() {
+        let inputs = GitFlowInputs {
+            config: vec![
+                ConfigEntry::scoped(
+                    "gitflow.worktree.feature/x.managed",
+                    Some("true"),
+                    ConfigScope::Global,
+                ),
+                ConfigEntry::scoped(
+                    "gitflow.branch.feature/x.base",
+                    Some("develop"),
+                    ConfigScope::System,
+                ),
+            ],
+            ..GitFlowInputs::default()
+        };
+        assert_eq!(rename_edits(&inputs, "feature/x", "feature/y"), Vec::new());
+        assert_eq!(delete_edits(&inputs, &["feature/x"]), Vec::new());
     }
 }

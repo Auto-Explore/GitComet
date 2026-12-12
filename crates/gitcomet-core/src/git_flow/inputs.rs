@@ -13,6 +13,18 @@ pub(crate) const MANAGED: &str = "managed";
 /// for a key written without `=`.
 pub(crate) const GIT_TRUE: &str = "true";
 
+/// The config file a value came from, as `git config --show-scope` names it.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum ConfigScope {
+    System,
+    Global,
+    /// The repository's own `.git/config`, what `git config --local` reads.
+    Local,
+    Worktree,
+    /// The environment or the command line.
+    Command,
+}
+
 /// One config value. `key` is `gitflow.<subsection>.<name>` with the section
 /// and name lower-cased, as Git compares them; the subsection keeps its case.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -20,13 +32,20 @@ pub struct ConfigEntry {
     pub key: String,
     /// `None` for a key written without `=`, which Git reads as boolean true.
     pub value: Option<String>,
+    pub scope: ConfigScope,
 }
 
 impl ConfigEntry {
+    /// A value from the repository's own config.
     pub fn new(key: impl Into<String>, value: Option<&str>) -> Self {
+        Self::scoped(key, value, ConfigScope::Local)
+    }
+
+    pub fn scoped(key: impl Into<String>, value: Option<&str>, scope: ConfigScope) -> Self {
         Self {
             key: key.into(),
             value: value.map(str::to_owned),
+            scope,
         }
     }
 }
@@ -48,10 +67,11 @@ impl GitFlowInputs {
             .map(str::to_owned)
     }
 
-    /// `gitflow.worktree.<branch>.managed` is true: Git Flow made the
-    /// branch's worktree.
+    /// `gitflow.worktree.<branch>.managed` is true in the repository's own
+    /// config: Git Flow made the branch's worktree. A value in any other
+    /// scope is no record of this repository's worktrees.
     pub fn worktree_managed(&self, branch: &str) -> bool {
-        self.value(&FlowKey::worktree(branch, MANAGED))
+        self.local_value(&FlowKey::worktree(branch, MANAGED))
             .and_then(parse_bool)
             == Some(true)
     }
@@ -66,6 +86,17 @@ impl GitFlowInputs {
             .find(|entry| entry.key == key)
             .map(|entry| entry.value.as_deref())
     }
+
+    /// The key's value in the repository's own config, the only one Git Flow
+    /// writes.
+    pub fn local_value(&self, key: &FlowKey) -> Option<Option<&str>> {
+        let key = key.to_string();
+        self.config
+            .iter()
+            .rev()
+            .find(|entry| entry.scope == ConfigScope::Local && entry.key == key)
+            .map(|entry| entry.value.as_deref())
+    }
 }
 
 /// The committed `.gitflow` file at the repository root.
@@ -73,7 +104,8 @@ impl GitFlowInputs {
 pub enum SharedFlowFile {
     #[default]
     Absent,
-    /// Its `gitflow.*` values in file order.
+    /// Its `gitflow.*` values in file order, in the local scope they are
+    /// copied to.
     Present(Vec<ConfigEntry>),
     Unreadable(String),
 }
@@ -87,4 +119,34 @@ pub struct FlowStateFiles {
     pub next_merge: Option<Vec<u8>>,
     /// git-flow AVH's `.gitflow/MERGE_BASE` in the worktree's git directory.
     pub avh_merge_base: Option<Vec<u8>>,
+}
+
+#[cfg(test)]
+mod tests {
+    use crate::git_flow::inputs::{ConfigEntry, ConfigScope, GitFlowInputs};
+
+    const MANAGED_KEY: &str = "gitflow.worktree.feature/x.managed";
+
+    fn inputs(config: Vec<ConfigEntry>) -> GitFlowInputs {
+        GitFlowInputs {
+            config,
+            ..GitFlowInputs::default()
+        }
+    }
+
+    #[test]
+    fn test_worktree_managed_reads_only_the_repositorys_own_config() {
+        let global = ConfigEntry::scoped(MANAGED_KEY, Some("true"), ConfigScope::Global);
+        assert!(!inputs(vec![global.clone()]).worktree_managed("feature/x"));
+        assert!(
+            !inputs(vec![
+                ConfigEntry::new(MANAGED_KEY, Some("false")),
+                ConfigEntry::scoped(MANAGED_KEY, Some("true"), ConfigScope::Worktree),
+            ])
+            .worktree_managed("feature/x")
+        );
+        assert!(
+            inputs(vec![global, ConfigEntry::new(MANAGED_KEY, None)]).worktree_managed("feature/x")
+        );
+    }
 }

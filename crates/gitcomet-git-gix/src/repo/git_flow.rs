@@ -1,7 +1,7 @@
 use super::GixRepo;
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::git_flow::inputs::{
-    ConfigEntry, FlowStateFiles, GitFlowInputs, SHARED_FILE_NAME, SharedFlowFile,
+    ConfigEntry, ConfigScope, FlowStateFiles, GitFlowInputs, SHARED_FILE_NAME, SharedFlowFile,
 };
 use gitcomet_core::git_flow::settings::{ConfigEdit, FlowKey};
 use gitcomet_core::services::{CancellationToken, Result};
@@ -109,6 +109,7 @@ fn gitflow_entries(file: &gix::config::File) -> Vec<ConfigEntry> {
     };
     let mut entries = Vec::new();
     for section in sections {
+        let scope = config_scope(section.meta().source);
         let prefix = match section.header().subsection_name() {
             Some(subsection) => format!("{SECTION}.{}.", subsection.to_str_lossy()),
             None => format!("{SECTION}."),
@@ -127,10 +128,22 @@ fn gitflow_entries(file: &gix::config::File) -> Vec<ConfigEntry> {
             entries.push(ConfigEntry {
                 key: format!("{prefix}{name}"),
                 value: value.map(|value| value.to_str_lossy().into_owned()),
+                scope,
             });
         }
     }
     entries
+}
+
+fn config_scope(source: gix::config::Source) -> ConfigScope {
+    use gix::config::Source;
+    match source {
+        Source::GitInstallation | Source::System => ConfigScope::System,
+        Source::Git | Source::User => ConfigScope::Global,
+        Source::Local => ConfigScope::Local,
+        Source::Worktree => ConfigScope::Worktree,
+        Source::Env | Source::Cli | Source::Api | Source::EnvOverride => ConfigScope::Command,
+    }
 }
 
 fn read_shared_file(path: &Path) -> Result<SharedFlowFile> {
