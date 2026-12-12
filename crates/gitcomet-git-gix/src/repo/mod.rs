@@ -1092,6 +1092,15 @@ impl GitRepository for GixRepo {
         self.clear_foreign_git_flow_state_impl()
     }
 
+    fn read_git_flow_message_file(&self, path: &Path) -> Result<String> {
+        let _operation = self.operation_lease()?;
+        let path = self.spec.workdir.join(path);
+        std::fs::read_to_string(&path).map_err(|error| {
+            gitcomet_core::error::Error::from(error)
+                .with_context("read a Git Flow message file", Some(&path))
+        })
+    }
+
     fn run_git_flow_hook(
         &self,
         request: &gitcomet_core::git_flow::hooks::FlowHookRequest,

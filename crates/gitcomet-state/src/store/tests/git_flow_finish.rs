@@ -469,7 +469,7 @@ fn facts_listing_remote_branch(state: &mut AppState, listed: bool) {
     let (options, _) = finish_command();
     let tip = tip();
     state.repos[0].set_git_flow_facts(Some(GitFlowFacts {
-        request: options.facts_request(),
+        request: FinishOptions::dialog_facts_request(&options.type_id, &options.branch),
         fetch: FlowFetchState::Succeeded,
         facts: Loadable::Ready(Arc::new(FlowFacts {
             head: Some("feature/x".to_owned()),
@@ -494,6 +494,7 @@ fn facts_listing_remote_branch(state: &mut AppState, listed: bool) {
             revisions: Vec::new(),
             topic: None,
             worktree: None,
+            defaults: None,
         })),
     }));
 }

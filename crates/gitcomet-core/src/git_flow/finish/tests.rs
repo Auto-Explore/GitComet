@@ -97,6 +97,7 @@ fn facts(branch: &str, base: &str, ahead: usize, behind: usize) -> FlowFacts {
             clean: true,
             operation: None,
         }),
+        defaults: None,
     }
 }
 

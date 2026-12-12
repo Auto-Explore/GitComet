@@ -145,6 +145,15 @@ pub(in crate::view) enum FinishStatus<'a> {
     },
 }
 
+/// What the dialog reads: the facts and, for a type of the settings, the tag
+/// defaults its filters and message file give.
+fn dialog_facts_request(config: &FlowConfig, branch: &str) -> FactsRequest {
+    match finish_topic(config, branch) {
+        Some(topic) => FinishOptions::dialog_facts_request(&topic.id, branch),
+        None => FactsRequest::for_branch(branch),
+    }
+}
+
 pub(in crate::view) fn finish_status<'a>(
     repo: &'a RepoState,
     config: &FlowConfig,
@@ -152,7 +161,7 @@ pub(in crate::view) fn finish_status<'a>(
     options: Option<&FinishOptions>,
 ) -> FinishStatus<'a> {
     match (
-        facts_status(repo, &FactsRequest::for_branch(branch)),
+        facts_status(repo, &dialog_facts_request(config, branch)),
         options,
     ) {
         (FactsStatus::Ready(facts), Some(options)) => FinishStatus::Planned {
@@ -273,7 +282,7 @@ impl PopoverHost {
             .and_then(|topic| finish_fetch(config, topic, &form.branch, published.as_deref()));
         self.store.dispatch(Msg::GitFlow(GitFlowMsg::LoadFacts {
             repo_id: form.repo_id,
-            request: FactsRequest::for_branch(&form.branch),
+            request: dialog_facts_request(config, &form.branch),
             fetch,
         }));
     }
@@ -301,7 +310,8 @@ impl PopoverHost {
         if form.options.is_some() {
             return;
         }
-        let FactsStatus::Ready(facts) = facts_status(repo, &FactsRequest::for_branch(&form.branch))
+        let FactsStatus::Ready(facts) =
+            facts_status(repo, &dialog_facts_request(config, &form.branch))
         else {
             return;
         };

@@ -5,6 +5,7 @@ use crate::branch_name::is_valid_branch_name;
 use crate::domain::CommitId;
 use crate::git_flow::classify::{FlowRole, classify};
 use crate::git_flow::config::{FlowConfig, TopicType};
+use crate::git_flow::defaults::DefaultsRequest;
 use crate::git_flow::facts::{FactsRequest, FlowFacts, GitOperation, LocalBranch};
 use crate::git_flow::finish::{FinishOptions, finish_plan};
 use crate::git_flow::integrate::{IntegrateOptions, integrate_plan};
@@ -371,6 +372,17 @@ impl StartOptions {
             ..FactsRequest::default()
         }
     }
+
+    /// What the dialog reads: the facts, and the version its filter
+    /// suggests.
+    pub fn dialog_facts_request(&self) -> FactsRequest {
+        FactsRequest {
+            defaults: Some(DefaultsRequest::StartVersion {
+                type_id: self.type_id.clone(),
+            }),
+            ..self.facts_request()
+        }
+    }
 }
 
 /// The options of any command, so one engine runs them all.
@@ -558,6 +570,17 @@ pub enum FlowBlocker {
     },
     /// The worktree path starts with `~` and there is no home folder.
     NoHomeFolder,
+    /// A filter hook the dialog's defaults went through failed.
+    FilterFailed {
+        filter: String,
+        output: String,
+    },
+    /// The tag message file `gitflow.<type>.finish.messagefile` names can't
+    /// be read.
+    MessageFileUnreadable {
+        path: String,
+        message: String,
+    },
     /// The new worktree's path already holds something, which `git worktree
     /// add` refuses.
     WorktreePathTaken {
@@ -646,6 +669,15 @@ impl fmt::Display for FlowBlocker {
                 f,
                 "The worktree path starts with ~, but there is no home folder. Change gitflow.worktreePath."
             ),
+            Self::FilterFailed { filter, output } if output.is_empty() => {
+                write!(f, "The filter hook {filter} failed.")
+            }
+            Self::FilterFailed { filter, output } => {
+                write!(f, "The filter hook {filter} failed: {output}")
+            }
+            Self::MessageFileUnreadable { path, message } => {
+                write!(f, "The tag message file {path} can't be read: {message}")
+            }
             Self::WorktreePathTaken { path } => write!(
                 f,
                 "{} already exists. Move it away or change gitflow.worktreePath.",
@@ -702,6 +734,7 @@ pub fn start_plan(config: &FlowConfig, facts: &FlowFacts, options: &StartOptions
     if topic.tag && !name.is_empty() && facts.tag(&tag).is_some() {
         blockers.push(FlowBlocker::TagExists { tag });
     }
+    blockers.extend(facts.defaults_blocker().cloned());
     let open = open_branches(config, topic, facts);
     if !open.is_empty() && !options.allow_another {
         blockers.push(FlowBlocker::AnotherOpen {

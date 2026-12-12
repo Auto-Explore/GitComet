@@ -6,6 +6,8 @@ use crate::domain::{
 };
 use crate::error::ErrorKind;
 use crate::git_flow::config::FlowConfig;
+use crate::git_flow::defaults::{DefaultsRequest, FlowDefaults, read_defaults};
+use crate::git_flow::plan::FlowBlocker;
 use crate::services::{CancellationToken, GitRepository, Result, SequencerState};
 use std::fmt;
 use std::path::PathBuf;
@@ -19,6 +21,9 @@ pub struct FactsRequest {
     pub topic: Option<String>,
     /// Read whether the worktree is clean and what Git operation is running.
     pub working_tree: bool,
+    /// The dialog's defaults that run a filter or read a file; a run never
+    /// asks, so it runs no filter.
+    pub defaults: Option<DefaultsRequest>,
 }
 
 impl FactsRequest {
@@ -29,6 +34,7 @@ impl FactsRequest {
             revisions: Vec::new(),
             topic: Some(branch.to_owned()),
             working_tree: true,
+            defaults: None,
         }
     }
 }
@@ -140,6 +146,8 @@ pub struct FlowFacts {
     pub topic: Option<TopicFacts>,
     /// Read when the request asks for the working tree.
     pub worktree: Option<WorktreeFacts>,
+    /// Read when the request asks for them.
+    pub defaults: Option<FlowDefaults>,
 }
 
 impl FlowFacts {
@@ -183,6 +191,14 @@ impl FlowFacts {
             return None;
         }
         self.worktrees_of(branch).into_iter().next()
+    }
+
+    /// Why the dialog's defaults can't be had, which stops the command.
+    pub fn defaults_blocker(&self) -> Option<&FlowBlocker> {
+        match &self.defaults {
+            Some(FlowDefaults::Failed(blocker)) => Some(blocker),
+            _ => None,
+        }
     }
 
     /// The worktrees with `branch` checked out.
@@ -238,7 +254,7 @@ pub fn gather(
             remote,
         });
     }
-    let tags = repo
+    let tags: Vec<NamedTip> = repo
         .list_tags(cancellation)?
         .into_iter()
         .map(|tag| NamedTip {
@@ -246,6 +262,10 @@ pub fn gather(
             tip: tag.target,
         })
         .collect();
+    let defaults = match &request.defaults {
+        Some(asked) => Some(read_defaults(repo, config, asked, &tags)?),
+        None => None,
+    };
     let listed = repo.list_worktrees(cancellation)?;
     // Git lists the main worktree first.
     let main_worktree = listed
@@ -293,6 +313,7 @@ pub fn gather(
         revisions,
         topic,
         worktree,
+        defaults,
     })
 }
 

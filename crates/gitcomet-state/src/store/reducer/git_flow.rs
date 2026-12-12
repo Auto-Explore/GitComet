@@ -152,7 +152,8 @@ fn remote_delete_choice(repo: &RepoState, options: &FinishOptions) -> Option<Eff
     let Loadable::Ready(facts) = &asked.facts else {
         return None;
     };
-    if asked.request != options.facts_request() || facts.remote_branch(&options.branch).is_none() {
+    let dialog_request = FinishOptions::dialog_facts_request(&options.type_id, &options.branch);
+    if asked.request != dialog_request || facts.remote_branch(&options.branch).is_none() {
         return None;
     }
     super::repository_preferences::update_effect(
@@ -309,7 +310,7 @@ fn facts_loaded(
     state: &mut AppState,
     repo_id: RepoId,
     request: FactsRequest,
-    result: Result<FlowFacts, Error>,
+    result: Result<Arc<FlowFacts>, Error>,
 ) {
     let Some(repo_state) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
         return;
@@ -321,7 +322,7 @@ fn facts_loaded(
         return;
     }
     let facts = match result {
-        Ok(facts) => Loadable::Ready(Arc::new(facts)),
+        Ok(facts) => Loadable::Ready(facts),
         Err(error) if matches!(error.kind(), ErrorKind::Cancelled) => return,
         Err(error) => Loadable::Error(error.to_string()),
     };

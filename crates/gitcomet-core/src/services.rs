@@ -1112,6 +1112,14 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// The text of a Git Flow tag message file, `path` being relative to the
+    /// worktree root.
+    fn read_git_flow_message_file(&self, _path: &Path) -> Result<String> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Git Flow message files are not implemented for this backend",
+        )))
+    }
+
     /// Runs a Git Flow hook or filter script from the hooks directory, with
     /// the worktree root as its working directory, and returns what it
     /// printed and its exit code. `None` when the script is missing or not

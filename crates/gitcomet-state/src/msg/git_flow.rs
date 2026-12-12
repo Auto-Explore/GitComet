@@ -11,6 +11,7 @@ use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
 use gitcomet_core::git_flow::update::UpdateOptions;
 use gitcomet_core::services::CommandOutput;
 use std::path::PathBuf;
+use std::sync::Arc;
 
 /// What the user asks of Git Flow.
 #[derive(Clone, Debug)]
@@ -353,6 +354,6 @@ pub enum GitFlowInternalMsg {
     FactsLoaded {
         repo_id: RepoId,
         request: FactsRequest,
-        result: Result<FlowFacts, Error>,
+        result: Result<Arc<FlowFacts>, Error>,
     },
 }

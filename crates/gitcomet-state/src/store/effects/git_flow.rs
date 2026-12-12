@@ -76,7 +76,7 @@ fn run(
             request,
         } => InternalMsg::GitFlow(GitFlowInternalMsg::FactsLoaded {
             repo_id,
-            result: gather(repo, &config, &request, cancellation),
+            result: gather(repo, &config, &request, cancellation).map(Arc::new),
             request,
         }),
     }

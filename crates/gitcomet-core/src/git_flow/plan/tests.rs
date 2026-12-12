@@ -63,6 +63,7 @@ fn facts() -> FlowFacts {
         ],
         topic: None,
         worktree: None,
+        defaults: None,
     }
 }
 

@@ -2,6 +2,7 @@ pub(crate) mod admission;
 pub mod branch_keys;
 pub mod classify;
 pub mod config;
+pub mod defaults;
 pub mod facts;
 pub mod finish;
 pub mod hooks;

@@ -84,7 +84,10 @@ fn open_update(
 ) {
     let temp = tempfile::tempdir().unwrap();
     let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
-    let repo = feature_repo(temp.path().into(), facts, None);
+    let mut repo = feature_repo(temp.path().into(), facts, None);
+    if let Some(asked) = repo.git_flow_facts.as_mut() {
+        asked.request = FactsRequest::for_branch(FEATURE);
+    }
     let (view, cx) = window_with(cx, repo, tracking);
     open(
         &view,
@@ -179,6 +182,7 @@ fn develop_facts() -> FlowFacts {
             clean: true,
             operation: None,
         }),
+        defaults: None,
     }
 }
 

@@ -75,6 +75,7 @@ fn facts() -> FlowFacts {
         revisions: Vec::new(),
         topic: None,
         worktree: None,
+        defaults: None,
     }
 }
 
@@ -82,7 +83,7 @@ fn facts_loaded(start_point: &str, result: Result<FlowFacts, Error>) -> Msg {
     Msg::Internal(InternalMsg::GitFlow(GitFlowInternalMsg::FactsLoaded {
         repo_id: REPO,
         request: request(start_point),
-        result,
+        result: result.map(Arc::new),
     }))
 }
 

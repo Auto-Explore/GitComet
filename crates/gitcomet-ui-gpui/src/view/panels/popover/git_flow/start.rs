@@ -14,13 +14,13 @@ use crate::theme::AppTheme;
 use crate::view::components::{self, ControlInteractionExt as _, TextInput};
 use crate::view::{GitFlowPopoverKind, PopoverKind, RepoPopoverKind};
 use gitcomet_core::git_flow::config::{FlowConfig, TopicType};
+use gitcomet_core::git_flow::defaults::FlowDefaults;
 use gitcomet_core::git_flow::facts::FlowFacts;
 use gitcomet_core::git_flow::next_action::type_label;
 use gitcomet_core::git_flow::plan::{
     FlowBlocker, PlanResult, StartOptions, open_branches, stale_start_branch, start_fetch,
     start_plan,
 };
-use gitcomet_core::git_flow::version::suggest_version;
 use gitcomet_core::services::CheckoutRemoteBranchMode;
 use gitcomet_state::model::{Loadable, RepoId, RepoState};
 use gitcomet_state::msg::{GitFlowMsg, Msg};
@@ -78,7 +78,7 @@ pub(in crate::view) fn start_status<'a>(
     let Some(asked) = repo.git_flow_facts.as_ref() else {
         return StartStatus::Checking;
     };
-    if asked.request != options.facts_request() {
+    if asked.request != options.dialog_facts_request() {
         return StartStatus::Checking;
     }
     match &asked.facts {
@@ -198,7 +198,7 @@ impl PopoverHost {
             .flatten();
         self.store.dispatch(Msg::GitFlow(GitFlowMsg::LoadFacts {
             repo_id: form.repo_id,
-            request: form.options(cx).facts_request(),
+            request: form.options(cx).dialog_facts_request(),
             fetch,
         }));
     }
@@ -233,8 +233,10 @@ impl PopoverHost {
             else {
                 return None;
             };
-            let tags = facts.tags.iter().map(|tag| tag.name.as_str());
-            Some(topic(config, &form.type_id).and_then(|topic| suggest_version(topic, tags)))
+            match &facts.defaults {
+                Some(FlowDefaults::StartVersion(version)) => Some(version.clone()),
+                _ => Some(None),
+            }
         });
         if let (Some(suggestion), Some(form)) = (suggestion, self.git_flow.start.as_mut()) {
             form.version_offered = true;
@@ -525,6 +527,7 @@ pub(in crate::view::panels::popover) fn panel(
 mod tests {
     use super::{StartStatus, name_refused, start_status};
     use gitcomet_core::domain::{CommitId, RepoSpec};
+    use gitcomet_core::git_flow::defaults::DefaultsRequest;
     use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts, LocalBranch};
     use gitcomet_core::git_flow::plan::{FlowBlocker, StartOptions};
     use gitcomet_core::git_flow::settings::FlowPreset;
@@ -550,6 +553,7 @@ mod tests {
             revisions: vec![("develop".to_owned(), Some(CommitId("b".repeat(40).into())))],
             topic: None,
             worktree: None,
+            defaults: None,
         }
     }
 
@@ -563,6 +567,9 @@ mod tests {
         repo.git_flow_facts = asked.map(|(start_point, facts)| GitFlowFacts {
             request: FactsRequest {
                 revisions: vec![start_point.to_owned()],
+                defaults: Some(DefaultsRequest::StartVersion {
+                    type_id: "feature".to_owned(),
+                }),
                 ..FactsRequest::default()
             },
             fetch: FlowFetchState::Skipped,

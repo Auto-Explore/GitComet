@@ -1,16 +1,19 @@
-//! Git Flow's hooks (§5.8): which script runs, with what
+//! Git Flow's hooks and filters (§5.8): which script runs, with what
 //! arguments and environment. Arguments follow git-flow AVH and the
 //! environment git-flow-next. Where the scripts live and how they run is the
 //! backend's.
 
 use crate::git_flow::config::FlowConfig;
+use crate::git_flow::config::TopicType;
 use crate::git_flow::finish::short_name;
-use crate::git_flow::plan::{FlowCommand, FlowPlan, FlowStep, UpdateSource};
+use crate::git_flow::plan::{FlowBlocker, FlowCommand, FlowPlan, FlowStep, UpdateSource};
 use crate::services::CommandOutput;
 
 const START: &str = "start";
 const FINISH: &str = "finish";
 const UPDATE: &str = "update";
+/// The one type AVH runs `filter-flow-release-finish-version` for.
+const RELEASE: &str = "release";
 
 /// One script to run from the hooks directory.
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -141,6 +144,87 @@ fn base(plan: &FlowPlan) -> Option<&str> {
             ..
         } if updated == branch => Some(parent.as_str()),
         _ => None,
+    })
+}
+
+/// `filter-flow-<type>-start-version <version>`, which may replace the
+/// version a Start suggests.
+pub fn start_version_filter(
+    config: &FlowConfig,
+    topic: &TopicType,
+    version: &str,
+) -> FlowHookRequest {
+    filter(
+        config,
+        format!("filter-flow-{}-start-version", topic.id),
+        vec![version.to_owned()],
+    )
+}
+
+/// `filter-flow-release-finish-version <version>`, which may replace the
+/// version a release's tag is named after; `None` for any other type.
+pub fn finish_version_filter(
+    config: &FlowConfig,
+    topic: &TopicType,
+    version: &str,
+) -> Option<FlowHookRequest> {
+    (topic.id == RELEASE).then(|| {
+        filter(
+            config,
+            format!("filter-flow-{RELEASE}-finish-version"),
+            vec![version.to_owned()],
+        )
+    })
+}
+
+/// `filter-flow-<type>-finish-tag-message <message> <tag>`, which may
+/// replace a finish's tag message.
+pub fn tag_message_filter(
+    config: &FlowConfig,
+    topic: &TopicType,
+    message: &str,
+    tag: &str,
+) -> FlowHookRequest {
+    filter(
+        config,
+        format!("filter-flow-{}-finish-tag-message", topic.id),
+        vec![message.to_owned(), tag.to_owned()],
+    )
+}
+
+fn filter(config: &FlowConfig, name: String, args: Vec<String>) -> FlowHookRequest {
+    FlowHookRequest {
+        name,
+        args,
+        env: Vec::new(),
+        hooks_path: config.hooks_path.clone(),
+    }
+}
+
+/// A filter's value, or the blocker its failure is.
+pub type Filtered<T> = std::result::Result<T, FlowBlocker>;
+
+/// A filter's answer: its trimmed output, or `original` when it printed
+/// nothing or there was no script. A failing filter is a blocker.
+pub fn filtered(
+    request: &FlowHookRequest,
+    original: &str,
+    output: Option<&CommandOutput>,
+) -> Filtered<String> {
+    let Some(output) = output else {
+        return Ok(original.to_owned());
+    };
+    if output.exit_code != Some(0) {
+        return Err(FlowBlocker::FilterFailed {
+            filter: request.name.clone(),
+            output: script_output(output),
+        });
+    }
+    let replacement = output.stdout.trim();
+    Ok(if replacement.is_empty() {
+        original.to_owned()
+    } else {
+        replacement.to_owned()
     })
 }
 

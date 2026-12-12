@@ -1,4 +1,4 @@
-//! Git Flow's hooks end to end: AVH's arguments and git-flow-next's
+//! Git Flow's hooks and filters end to end: AVH's arguments and git-flow-next's
 //! environment, a failing pre-hook that stops the command before any change,
 //! and post-hooks that run however the command ends. Nothing here is
 //! Unix-only, so Windows CI runs each script through Git for Windows' `sh`.
@@ -8,9 +8,10 @@ use crate::git_flow_finish::{
     commit, completed, conflicting_feature, continued, exists, finish, fixture, open, paused,
     read_config, refusal, rev, snapshot, stopped_at_conflicts, topic,
 };
-use gitcomet_core::git_flow::facts::gather;
-use gitcomet_core::git_flow::finish::MergeMethod;
-use gitcomet_core::git_flow::plan::{FlowOptions, StartOptions, start_plan};
+use gitcomet_core::git_flow::defaults::FlowDefaults;
+use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts, gather};
+use gitcomet_core::git_flow::finish::{FinishOptions, MergeMethod, finish_plan};
+use gitcomet_core::git_flow::plan::{FlowBlocker, FlowOptions, StartOptions, start_plan};
 use gitcomet_core::git_flow::record::FlowPause;
 use gitcomet_core::git_flow::run::{FlowOutcome, FlowRefusal, execute};
 use gitcomet_core::git_flow::update::{UpdateOptions, update_plan};
@@ -261,4 +262,187 @@ fn a_hook_that_is_not_executable_is_skipped() {
     completed(start(repo, "feature", "login"));
 
     assert!(exists(repo, "refs/heads/feature/login"));
+}
+
+fn dialog_facts(repo: &Path, request: &FactsRequest) -> FlowFacts {
+    let opened = open(repo);
+    let config = read_config(opened.as_ref());
+    gather(opened.as_ref(), &config, request, &CancellationToken::new()).unwrap()
+}
+
+fn start_defaults(repo: &Path, type_id: &str) -> (StartOptions, FlowFacts) {
+    let config = read_config(open(repo).as_ref());
+    let topic = config.topics.iter().find(|t| t.id == type_id).unwrap();
+    let options = StartOptions::new(topic, "");
+    let facts = dialog_facts(repo, &options.dialog_facts_request());
+    (options, facts)
+}
+
+fn finish_defaults(repo: &Path, branch: &str) -> (FinishOptions, FlowFacts) {
+    let config = read_config(open(repo).as_ref());
+    let topic = config.topics.iter().find(|t| t.id == "release").unwrap();
+    let facts = dialog_facts(
+        repo,
+        &FinishOptions::dialog_facts_request(&topic.id, branch),
+    );
+    let options = FinishOptions::defaults(&config, topic, branch, &facts, None);
+    (options, facts)
+}
+
+fn tag(options: &FinishOptions) -> (&str, &str) {
+    let tag = options.tag.as_ref().unwrap();
+    (tag.name.as_str(), tag.message.as_str())
+}
+
+#[test]
+fn the_start_version_filter_replaces_the_suggestion_and_empty_output_keeps_it() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    run_git(repo, &["tag", "v1.0.0", "main"]);
+    let (_, facts) = start_defaults(repo, "release");
+    assert_eq!(
+        facts.defaults,
+        Some(FlowDefaults::StartVersion(Some("1.1.0".to_owned())))
+    );
+
+    install_hook(
+        repo,
+        "filter-flow-release-start-version",
+        "#!/bin/sh\necho \"$1-rc1\"\n",
+    );
+    let (_, facts) = start_defaults(repo, "release");
+    assert_eq!(
+        facts.defaults,
+        Some(FlowDefaults::StartVersion(Some("1.1.0-rc1".to_owned())))
+    );
+
+    install_hook(
+        repo,
+        "filter-flow-release-start-version",
+        "#!/bin/sh\necho\n",
+    );
+    let (_, facts) = start_defaults(repo, "release");
+    assert_eq!(
+        facts.defaults,
+        Some(FlowDefaults::StartVersion(Some("1.1.0".to_owned())))
+    );
+}
+
+#[test]
+fn a_failing_start_version_filter_stops_the_start() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    install_hook(
+        repo,
+        "filter-flow-feature-start-version",
+        "#!/bin/sh\necho 'no version' >&2\nexit 1\n",
+    );
+    let config = read_config(open(repo).as_ref());
+    let (mut options, facts) = start_defaults(repo, "feature");
+    options.name = "login".to_owned();
+
+    let blocker = FlowBlocker::FilterFailed {
+        filter: "filter-flow-feature-start-version".to_owned(),
+        output: "no version".to_owned(),
+    };
+    assert_eq!(facts.defaults, Some(FlowDefaults::Failed(blocker.clone())));
+    assert_eq!(start_plan(&config, &facts, &options), Err(vec![blocker]));
+}
+
+#[test]
+fn finish_filters_name_the_tag_and_word_its_message_and_the_run_reruns_none() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    topic(repo, "release/1.4", "develop", &[("r.txt", "1\n")]);
+    install_hook(
+        repo,
+        "filter-flow-release-finish-version",
+        "#!/bin/sh\necho \"$1.0\" >> .git/filters.log\necho \"$1.0\"\n",
+    );
+    install_hook(
+        repo,
+        "filter-flow-release-finish-tag-message",
+        "#!/bin/sh\necho \"$1\" >> .git/filters.log\nprintf 'Release %s\\n' \"$2\"\n",
+    );
+
+    let (options, facts) = finish_defaults(repo, "release/1.4");
+
+    assert_eq!(tag(&options), ("v1.4.0", "Release v1.4.0"));
+    let filters_log = || fs::read_to_string(repo.join(".git/filters.log")).unwrap();
+    assert_eq!(filters_log(), "1.4.0\nv1.4.0\n");
+    let config = read_config(open(repo).as_ref());
+    let plan = finish_plan(&config, &facts, &options).unwrap();
+    completed(execute(
+        open(repo).as_ref(),
+        &FlowOptions::Finish(options),
+        &plan,
+        &CancellationToken::new(),
+    ));
+    assert_eq!(filters_log(), "1.4.0\nv1.4.0\n");
+    assert!(exists(repo, "refs/tags/v1.4.0"));
+}
+
+#[test]
+fn the_tag_message_comes_from_the_message_file_and_empty_filter_output_keeps_it() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    topic(repo, "release/1.4", "develop", &[("r.txt", "1\n")]);
+    fs::write(repo.join(".git/release-notes.txt"), "Notes for 1.4\n\n").unwrap();
+    run_git(
+        repo,
+        &[
+            "config",
+            "gitflow.release.finish.messagefile",
+            ".git/release-notes.txt",
+        ],
+    );
+    install_hook(
+        repo,
+        "filter-flow-release-finish-tag-message",
+        "#!/bin/sh\nexit 0\n",
+    );
+
+    let (options, _) = finish_defaults(repo, "release/1.4");
+
+    assert_eq!(tag(&options), ("v1.4", "Notes for 1.4"));
+}
+
+#[test]
+fn an_unreadable_message_file_or_a_failing_tag_filter_stops_the_finish() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    topic(repo, "release/1.4", "develop", &[("r.txt", "1\n")]);
+    let config = read_config(open(repo).as_ref());
+    run_git(
+        repo,
+        &[
+            "config",
+            "gitflow.release.finish.messagefile",
+            "missing.txt",
+        ],
+    );
+    let (options, facts) = finish_defaults(repo, "release/1.4");
+    let blockers = finish_plan(&config, &facts, &options).unwrap_err();
+    assert!(
+        matches!(blockers.as_slice(), [FlowBlocker::MessageFileUnreadable { path, .. }] if path == "missing.txt"),
+        "{blockers:?}"
+    );
+
+    run_git(
+        repo,
+        &["config", "--unset", "gitflow.release.finish.messagefile"],
+    );
+    install_hook(
+        repo,
+        "filter-flow-release-finish-tag-message",
+        "#!/bin/sh\nexit 2\n",
+    );
+    let (options, facts) = finish_defaults(repo, "release/1.4");
+    assert_eq!(
+        finish_plan(&config, &facts, &options),
+        Err(vec![FlowBlocker::FilterFailed {
+            filter: "filter-flow-release-finish-tag-message".to_owned(),
+            output: String::new(),
+        }])
+    );
 }

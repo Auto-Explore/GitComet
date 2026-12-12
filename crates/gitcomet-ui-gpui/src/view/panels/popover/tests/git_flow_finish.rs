@@ -10,9 +10,7 @@ use crate::view::commands::Command;
 use crate::view::panels::popover::git_flow::finish::FinishBox;
 use gitcomet_core::domain::{CommitId, RepoSpec, UpstreamDivergence};
 use gitcomet_core::git_flow::config::FlowProblem;
-use gitcomet_core::git_flow::facts::{
-    FactsRequest, FlowFacts, LocalBranch, NamedTip, TopicFacts, WorktreeFacts,
-};
+use gitcomet_core::git_flow::facts::{FlowFacts, LocalBranch, NamedTip, TopicFacts, WorktreeFacts};
 use gitcomet_core::git_flow::finish::FinishOptions;
 use gitcomet_core::git_flow::plan::FlowCommand;
 use gitcomet_core::git_flow::record::{FlowPause, PausedOperation};
@@ -76,6 +74,7 @@ pub(super) fn facts(published: bool, clean: bool) -> FlowFacts {
             clean,
             operation: None,
         }),
+        defaults: None,
     }
 }
 
@@ -93,7 +92,7 @@ pub(super) fn feature_repo(
     }]));
     repo.git_flow = classic_snapshot();
     repo.git_flow_facts = Some(GitFlowFacts {
-        request: FactsRequest::for_branch(FEATURE),
+        request: FinishOptions::dialog_facts_request("feature", FEATURE),
         fetch: FlowFetchState::Succeeded,
         facts: Loadable::Ready(Arc::new(facts)),
     });

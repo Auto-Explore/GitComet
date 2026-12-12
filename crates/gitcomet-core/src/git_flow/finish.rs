@@ -8,6 +8,7 @@ use crate::git_flow::admission::{
 };
 use crate::git_flow::classify::{FlowRole, classify};
 use crate::git_flow::config::{FlowConfig, MergeStrategy, TopicType};
+use crate::git_flow::defaults::{DefaultsRequest, FlowDefaults};
 use crate::git_flow::facts::{BranchWorktree, FactsRequest, FlowFacts, LocalBranch};
 use crate::git_flow::messages::{
     default_merge_message, default_squash_message, default_update_message, expand_template,
@@ -90,9 +91,19 @@ impl FinishOptions {
                 .map(str::to_owned)
         };
         let tag = (topic.tag && !flag("notag")).then(|| {
-            let name = format!("{}{}", topic.tag_prefix, short_name(config, topic, branch));
+            let (name, message) = match &facts.defaults {
+                Some(FlowDefaults::FinishTag(Some(read))) => {
+                    (read.name.clone(), read.message.clone())
+                }
+                _ => {
+                    let name = tag_name(topic, short_name(config, topic, branch));
+                    let message =
+                        configured_tag_message(config, topic).unwrap_or_else(|| name.clone());
+                    (name, message)
+                }
+            };
             FinishTag {
-                message: text("message").unwrap_or_else(|| name.clone()),
+                message,
                 signing: if flag("sign") {
                     TagSigning::Sign {
                         key: text("signingkey"),
@@ -133,6 +144,31 @@ impl FinishOptions {
     pub fn facts_request(&self) -> FactsRequest {
         FactsRequest::for_branch(&self.branch)
     }
+
+    /// What the dialog for finishing `branch` of `type_id` reads: the facts,
+    /// and the tag name and message its filters and message file give.
+    pub fn dialog_facts_request(type_id: &str, branch: &str) -> FactsRequest {
+        FactsRequest {
+            defaults: Some(DefaultsRequest::FinishTag {
+                type_id: type_id.to_owned(),
+                branch: branch.to_owned(),
+            }),
+            ..FactsRequest::for_branch(branch)
+        }
+    }
+}
+
+/// `<tag prefix><version>`.
+pub(crate) fn tag_name(topic: &TopicType, version: &str) -> String {
+    format!("{}{version}", topic.tag_prefix)
+}
+
+/// `gitflow.<type>.finish.message`, when set.
+pub(crate) fn configured_tag_message(config: &FlowConfig, topic: &TopicType) -> Option<String> {
+    config
+        .string_option(&topic.id, FINISH, "message")
+        .filter(|message| !message.is_empty())
+        .map(str::to_owned)
 }
 
 /// The name after the type's prefix.
@@ -613,6 +649,7 @@ fn admission_blockers(
 ) -> Vec<FlowBlocker> {
     let merged_into = std::iter::once(subject.target).chain(subject.updates.iter().copied());
     let mut blockers = worktree_blockers(facts);
+    blockers.extend(facts.defaults_blocker().cloned());
     let elsewhere: Vec<FlowBlocker> = checked_out_elsewhere(facts, merged_into.clone()).collect();
     if elsewhere.is_empty() {
         blockers.extend(in_branch_worktree(facts, &subject.branch.name));
