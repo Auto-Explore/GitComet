@@ -90,63 +90,53 @@ impl SidebarPaneView {
         };
         let detail_height = sidebar_detail_line_height(ctx.ui_scale_percent);
         let secondary = theme.colors.foreground.secondary;
-        let detail_line =
-            div()
-                .id(("stash_detail", index))
-                .debug_selector(move || format!("stash_detail_{index}"))
-                .h(detail_height)
-                .line_height(detail_height)
-                .min_w(px(0.0))
-                .flex()
-                .items_center()
-                .gap(ctx.gap())
-                .overflow_hidden()
-                .text_size(theme.ui_text(12.0))
-                .text_color(secondary)
-                .child(
-                    div()
-                        .debug_selector(move || format!("stash_branch_{index}"))
-                        .flex()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .items_center()
-                        .gap(ctx.px(3.0))
-                        .overflow_hidden()
-                        .child(ctx.svg_icon("icons/git_branch.svg", secondary, 10.0))
-                        .child(
-                            components::TruncatedText::new(
-                                branch.clone().unwrap_or_else(|| "detached".into()),
-                                theme.ui_text(12.0),
-                            )
-                            .id(("stash_branch_text", index))
-                            .text_color(secondary)
-                            .render(cx),
-                        ),
-                )
-                .child(
-                    div()
-                        .debug_selector(move || format!("stash_age_{index}"))
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .child(age.clone()),
-                )
-                .when_some(
-                    patch.as_ref().and_then(|patch| patch.detail.as_ref()),
-                    |line, detail| {
-                        line.child(
-                            div()
-                                .debug_selector(move || format!("stash_extension_detail_{index}"))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .gap(ctx.gap())
-                                .children(ctx.spans(
-                                    &detail.spans,
-                                    &format!("stash_extension_detail_{index}"),
-                                )),
+        let detail_line = div()
+            .id(("stash_detail", index))
+            .debug_selector(move || format!("stash_detail_{index}"))
+            .h(detail_height)
+            .line_height(detail_height)
+            .min_w(px(0.0))
+            .flex()
+            .items_center()
+            .gap(ctx.gap())
+            .overflow_hidden()
+            .text_size(theme.ui_text(12.0))
+            .text_color(secondary)
+            .child(
+                div()
+                    .debug_selector(move || format!("stash_branch_{index}"))
+                    .flex()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .items_center()
+                    .gap(ctx.px(3.0))
+                    .overflow_hidden()
+                    .child(ctx.svg_icon("icons/git_branch.svg", secondary, 10.0))
+                    .child(
+                        components::TruncatedText::new(
+                            branch.clone().unwrap_or_else(|| "detached".into()),
+                            theme.ui_text(12.0),
                         )
-                    },
-                );
+                        .id(("stash_branch_text", index))
+                        .text_color(secondary)
+                        .render(cx),
+                    ),
+            )
+            .child(
+                div()
+                    .debug_selector(move || format!("stash_age_{index}"))
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .child(age.clone()),
+            )
+            .when_some(
+                patch.as_ref().and_then(|patch| patch.detail.as_ref()),
+                |line, detail| {
+                    line.child(
+                        ctx.detail_spans(&detail.spans, format!("stash_extension_detail_{index}")),
+                    )
+                },
+            );
 
         let message_for_menu = message.to_string();
         div()

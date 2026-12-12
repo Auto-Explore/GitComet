@@ -1,4 +1,5 @@
 use super::*;
+use gitcomet_state::model::AuthPromptState;
 
 pub(super) fn hook_completion_notice(
     operation: &GitHookOperation,
@@ -565,6 +566,35 @@ impl GitCometView {
         }
     }
 
+    /// Clears the auth prompt's input once the store's prompt changed from
+    /// `previous`, keeping what was typed while that prompt is validated.
+    fn reset_auth_prompt_input(
+        &mut self,
+        previous: Option<&AuthPromptState>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let generation_changed = previous.map(|prompt| prompt.generation)
+            != self
+                .state
+                .auth_prompt
+                .as_ref()
+                .map(|prompt| prompt.generation);
+        let validating = self
+            .state
+            .auth_prompt
+            .as_ref()
+            .is_some_and(|prompt| prompt.status == AuthPromptStatus::Validating);
+        self.auth_prompt_input_error = None;
+        if !validating || generation_changed {
+            self.auth_prompt_submitted_generation = None;
+        }
+        if generation_changed || !validating {
+            self.auth_prompt_key = None;
+            self.auth_prompt_secret_input
+                .update(cx, |input, cx| input.set_text("", cx));
+        }
+    }
+
     pub(super) fn apply_state_snapshot(
         &mut self,
         next: Arc<AppState>,
@@ -775,26 +805,7 @@ impl GitCometView {
             self.startup_repo_bootstrap_pending = false;
         }
         if prev_auth_prompt != self.state.auth_prompt {
-            let generation_changed = prev_auth_prompt.as_ref().map(|prompt| prompt.generation)
-                != self
-                    .state
-                    .auth_prompt
-                    .as_ref()
-                    .map(|prompt| prompt.generation);
-            let validating = self
-                .state
-                .auth_prompt
-                .as_ref()
-                .is_some_and(|prompt| prompt.status == AuthPromptStatus::Validating);
-            self.auth_prompt_input_error = None;
-            if !validating || generation_changed {
-                self.auth_prompt_submitted_generation = None;
-            }
-            if generation_changed || !validating {
-                self.auth_prompt_key = None;
-                self.auth_prompt_secret_input
-                    .update(cx, |input, cx| input.set_text("", cx));
-            }
+            self.reset_auth_prompt_input(prev_auth_prompt.as_ref(), cx);
         }
         if prev_branch_exists_prompt != self.state.branch_exists_prompt {
             self.pending_branch_exists_prompt = self.state.branch_exists_prompt.clone();
