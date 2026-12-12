@@ -682,6 +682,90 @@ fn opening_start_asks_for_the_facts_of_its_start_point(cx: &mut gpui::TestAppCon
     panic!("the Start dialog never asked for its facts");
 }
 
+/// git-flow-next settings whose feature type starts in a new worktree.
+fn worktree_feature_snapshot() -> Loadable<Arc<GitFlowSnapshot>> {
+    snapshot(&[
+        ("gitflow.version", "1.0"),
+        ("gitflow.branch.main.type", "base"),
+        ("gitflow.branch.develop.type", "base"),
+        ("gitflow.branch.develop.parent", "main"),
+        ("gitflow.branch.feature.type", "topic"),
+        ("gitflow.branch.feature.parent", "develop"),
+        ("gitflow.branch.feature.prefix", "feature/"),
+        ("gitflow.branch.feature.worktree", "true"),
+        ("gitflow.branch.hotfix.type", "topic"),
+        ("gitflow.branch.hotfix.parent", "main"),
+        ("gitflow.branch.hotfix.prefix", "hotfix/"),
+    ])
+}
+
+fn start_in_a_worktree(
+    view: &gpui::Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+) -> bool {
+    cx.update(|_window, app| {
+        let host = view.read(app).popover_host.read(app);
+        let form = host.git_flow.start.as_ref().expect("a Start form");
+        assert_eq!(form.options(app).worktree, form.worktree);
+        form.worktree
+    })
+}
+
+#[gpui::test]
+fn the_worktree_box_starts_from_the_type_and_toggles(cx: &mut gpui::TestAppContext) {
+    let temp = tempfile::tempdir().unwrap();
+    let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
+    let mut repo = repo_with(temp.path().into(), &["main", "develop"]);
+    repo.git_flow = worktree_feature_snapshot();
+    let (view, cx) = window_with(cx, repo, tracking);
+
+    open(
+        &view,
+        GitFlowPopoverKind::Start {
+            type_id: "feature".to_owned(),
+            start_point: "develop".to_owned(),
+            name: String::new(),
+        },
+        cx,
+    );
+    assert!(start_in_a_worktree(&view, cx));
+
+    click(cx, "git_flow_start_type_hotfix");
+    assert!(!start_in_a_worktree(&view, cx));
+
+    click(cx, "git_flow_start_worktree");
+    assert!(start_in_a_worktree(&view, cx));
+
+    click(cx, "git_flow_start_type_feature");
+    assert!(start_in_a_worktree(&view, cx));
+
+    let (start_point, worktree_box) = cx.update(|_window, app| {
+        let host = view.read(app).popover_host.read(app);
+        let form = host.git_flow.start.as_ref().expect("a Start form");
+        (
+            form.start_point.read(app).focus_handle(),
+            form.worktree_focus.clone(),
+        )
+    });
+    cx.update(|window, app| window.focus(&start_point, app));
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    cx.update(|window, app| {
+        assert_window_focus(window, app, worktree_box, "Tab from the start point");
+    });
+    cx.simulate_keystrokes("space");
+    cx.update(|window, app| {
+        window.dispatch_event(
+            gpui::PlatformInput::KeyUp(gpui::KeyUpEvent {
+                keystroke: gpui::Keystroke::parse("space").unwrap(),
+            }),
+            app,
+        );
+    });
+    cx.run_until_parked();
+    assert!(!start_in_a_worktree(&view, cx));
+}
+
 #[gpui::test]
 fn a_bare_repository_badge_menu_says_why_start_is_off(cx: &mut gpui::TestAppContext) {
     let temp = tempfile::tempdir().unwrap();

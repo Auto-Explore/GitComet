@@ -26,7 +26,7 @@ use gitcomet_state::model::{Loadable, RepoId, RepoState};
 use gitcomet_state::msg::{GitFlowMsg, Msg};
 use gitcomet_ui_kit::focus_order;
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Entity, FocusHandle, Subscription, Window, div};
+use gpui::{App, ClickEvent, Entity, FocusHandle, SharedString, Subscription, Window, div};
 
 pub(in crate::view) struct StartForm {
     pub(in crate::view::panels::popover) repo_id: RepoId,
@@ -37,6 +37,9 @@ pub(in crate::view) struct StartForm {
     fast_forward_focus: FocusHandle,
     pub(in crate::view::panels::popover) allow_another: bool,
     allow_another_focus: FocusHandle,
+    /// Start the branch in a new worktree; opens as the type's `worktree` key.
+    pub(in crate::view::panels::popover) worktree: bool,
+    pub(in crate::view::panels::popover) worktree_focus: FocusHandle,
     /// The version was offered for this type, so typed text is never replaced.
     version_offered: bool,
     _subscriptions: [Subscription; 2],
@@ -50,7 +53,7 @@ impl StartForm {
             start_point: self.start_point.read(cx).text().trim().to_owned(),
             fast_forward: self.fast_forward,
             allow_another: self.allow_another,
-            worktree: false,
+            worktree: self.worktree,
         }
     }
 }
@@ -112,6 +115,11 @@ fn topic<'a>(config: &'a FlowConfig, type_id: &str) -> Option<&'a TopicType> {
     config.topics.iter().find(|topic| topic.id == type_id)
 }
 
+/// The box opens as the type's `worktree` key.
+fn worktree_default(config: &FlowConfig, type_id: &str) -> bool {
+    topic(config, type_id).is_some_and(|topic| topic.worktree)
+}
+
 impl PopoverHost {
     fn git_flow_start_repo(&self) -> Option<(&StartForm, &RepoState, &FlowConfig)> {
         let form = self.git_flow.start.as_ref()?;
@@ -154,6 +162,13 @@ impl PopoverHost {
             cx.notify();
         });
         window.focus(&name_input.read(cx).focus_handle(), cx);
+        let worktree = self
+            .state
+            .repos
+            .iter()
+            .find(|repo| repo.id == repo_id)
+            .and_then(flow_config)
+            .is_some_and(|config| worktree_default(config, &type_id));
         self.git_flow.start = Some(StartForm {
             repo_id,
             type_id,
@@ -163,6 +178,8 @@ impl PopoverHost {
             fast_forward_focus: focus_order::field(cx),
             allow_another: false,
             allow_another_focus: focus_order::field(cx),
+            worktree,
+            worktree_focus: focus_order::field(cx),
             version_offered: false,
             _subscriptions: [name_subscription, start_subscription],
         });
@@ -236,10 +253,11 @@ impl PopoverHost {
         type_id: String,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(start_point) = self
-            .git_flow_start_repo()
-            .and_then(|(_, _, config)| topic(config, &type_id))
-            .map(|topic| topic.start_point.clone())
+        let Some((start_point, worktree)) =
+            self.git_flow_start_repo().and_then(|(_, _, config)| {
+                let start_point = topic(config, &type_id)?.start_point.clone();
+                Some((start_point, worktree_default(config, &type_id)))
+            })
         else {
             return;
         };
@@ -249,6 +267,7 @@ impl PopoverHost {
         form.type_id = type_id;
         form.version_offered = false;
         form.allow_another = false;
+        form.worktree = worktree;
         let start = form.start_point.clone();
         start.update(cx, |input, cx| input.set_text(start_point, cx));
         self.sync_git_flow_start(cx);
@@ -309,28 +328,15 @@ fn planned_checks(
 ) -> Vec<gpui::AnyElement> {
     let mut sections = Vec::new();
     if let Some(branch) = stale_start_branch(facts, &options.start_point) {
-        sections.push(
-            checkbox_row(
-                "git_flow_start_fast_forward",
-                "git_flow_start_fast_forward",
-                format!("Fast-forward {} first", branch.name),
-                form.fast_forward,
-                &form.fast_forward_focus,
-                theme,
-                cx,
-            )
-            .on_activate(
-                false,
-                ControlActivation::Action,
-                cx.listener(|this, _e: &ClickEvent, _w, cx| {
-                    if let Some(form) = this.git_flow.start.as_mut() {
-                        form.fast_forward = !form.fast_forward;
-                    }
-                    cx.notify();
-                }),
-            )
-            .into_any_element(),
-        );
+        sections.push(form_box(
+            "git_flow_start_fast_forward",
+            format!("Fast-forward {} first", branch.name),
+            form.fast_forward,
+            &form.fast_forward_focus,
+            |form| &mut form.fast_forward,
+            theme,
+            cx,
+        ));
     }
     let open = topic(config, &options.type_id)
         .map(|topic| open_branches(config, topic, facts))
@@ -347,29 +353,42 @@ fn planned_checks(
         )
         .into_any_element(),
     );
-    sections.push(
-        checkbox_row(
-            "git_flow_start_allow_another",
-            "git_flow_start_allow_another",
-            format!("Start another {label}"),
-            form.allow_another,
-            &form.allow_another_focus,
-            theme,
-            cx,
-        )
+    sections.push(form_box(
+        "git_flow_start_allow_another",
+        format!("Start another {label}"),
+        form.allow_another,
+        &form.allow_another_focus,
+        |form| &mut form.allow_another,
+        theme,
+        cx,
+    ));
+    sections
+}
+
+/// A box that flips one of the form's choices; `id` is also its debug
+/// selector.
+fn form_box(
+    id: &'static str,
+    label: impl Into<SharedString>,
+    checked: bool,
+    focus: &FocusHandle,
+    choice: fn(&mut StartForm) -> &mut bool,
+    theme: AppTheme,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> gpui::AnyElement {
+    checkbox_row(id, id, label, checked, focus, theme, cx)
         .on_activate(
             false,
             ControlActivation::Action,
-            cx.listener(|this, _e: &ClickEvent, _w, cx| {
+            cx.listener(move |this, _e: &ClickEvent, _w, cx| {
                 if let Some(form) = this.git_flow.start.as_mut() {
-                    form.allow_another = !form.allow_another;
+                    let value = choice(form);
+                    *value = !*value;
                 }
                 cx.notify();
             }),
         )
-        .into_any_element(),
-    );
-    sections
+        .into_any_element()
 }
 
 /// The branch exists only on the remote: offer to check that one out.
@@ -427,6 +446,15 @@ pub(in crate::view::panels::popover) fn panel(
     if let Some(fetch) = fetch_note(repo, config, theme) {
         dialog = dialog.section(fetch);
     }
+    dialog = dialog.section(form_box(
+        "git_flow_start_worktree",
+        "Start in a new worktree",
+        form.worktree,
+        &form.worktree_focus,
+        |form| &mut form.worktree,
+        theme,
+        cx,
+    ));
 
     let mut blockers = Vec::new();
     let mut planned = None;
