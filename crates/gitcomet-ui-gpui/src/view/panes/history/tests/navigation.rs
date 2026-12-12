@@ -855,6 +855,9 @@ fn the_split_keeps_history_above_the_open_diff(cx: &mut gpui::TestAppContext) {
     assert_ne!(opened, None);
 
     fixture.click(cx, "diff_close");
+    wait_for_store(cx, &fixture.root, "diff closed", || {
+        fixture.shown_diff().is_none()
+    });
     assert_eq!(fixture.content(cx), MainPaneContent::History);
     assert!(cx.debug_bounds("main_split_divider").is_none());
 
