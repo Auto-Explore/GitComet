@@ -96,6 +96,7 @@ pub struct Registrar {
     startup_workflows: Vec<(ContributionId, crate::StartupWorkflow)>,
     crash_report_actions: Vec<(ContributionId, CrashReportActions)>,
     update_check_actions: Vec<(ContributionId, UpdateCheckAction)>,
+    names_history_places: bool,
     errors: Vec<String>,
 }
 
@@ -129,6 +130,7 @@ impl Registrar {
             startup_workflows: Vec::new(),
             crash_report_actions: Vec::new(),
             update_check_actions: Vec::new(),
+            names_history_places: false,
             errors: Vec::new(),
         }
     }
@@ -149,6 +151,15 @@ impl Registrar {
     /// ```
     pub fn place_bar_item(&mut self, item: BuiltinBarItem, location: BarItemLocation) -> &mut Self {
         self.bar_item_locations.push((item, location));
+        self
+    }
+
+    /// Makes Back and Forward name History beside the repository of each of
+    /// its places, as they name every other repository view. Without it a
+    /// History place lists under its repository alone, which is enough
+    /// while History is the only view.
+    pub fn name_history_places(&mut self) -> &mut Self {
+        self.names_history_places = true;
         self
     }
 
@@ -541,6 +552,7 @@ pub struct Registry {
     startup_workflows: Vec<(ContributionId, crate::StartupWorkflow)>,
     crash_report_actions: Vec<(ContributionId, CrashReportActions)>,
     update_check_actions: Vec<(ContributionId, UpdateCheckAction)>,
+    names_history_places: bool,
 }
 
 impl Registry {
@@ -764,6 +776,7 @@ impl Registry {
         self.window_gates.extend(registrar.window_gates);
         self.close_guards.extend(registrar.close_guards);
         self.startup_workflows.extend(registrar.startup_workflows);
+        self.names_history_places |= registrar.names_history_places;
     }
 
     /// Nothing registered: the host allocates no extension state or tasks.
@@ -781,6 +794,11 @@ impl Registry {
             .iter()
             .find_map(|(placed, location)| (*placed == item).then_some(*location))
             .unwrap_or_else(|| item.default_location())
+    }
+
+    /// Whether an extension asked Back and Forward to name History.
+    pub fn names_history_places(&self) -> bool {
+        self.names_history_places
     }
 
     pub fn bar_item_locations(&self) -> &[(BuiltinBarItem, BarItemLocation)] {

@@ -72,11 +72,14 @@ impl GitCometView {
         let timeline = &self.repositories.navigation.timeline;
         let mut rows = Vec::new();
         let mut requested = FxHashMap::<RepoKey, CommitRows>::default();
+        let names_history = crate::view::extension_host::registry(cx)
+            .is_some_and(|registry| registry.names_history_places() && false);
         for (visit, opens) in timeline.steps(dir, |entry| self.place_opens(state, entry, cx)) {
             let Some(entry) = timeline.entry(visit) else {
                 continue;
             };
-            let Some((label, context)) = self.place_name(state, &opens, entry) else {
+            let Some((label, context)) = self.place_name(state, &opens, entry, names_history)
+            else {
                 continue;
             };
             let label = match label {
@@ -112,13 +115,14 @@ impl GitCometView {
         state: &'a AppState,
         opens: &Opens,
         entry: &Entry,
+        names_history: bool,
     ) -> Option<(PlaceLabel<'a>, SharedString)> {
         let repo = state
             .repos
             .iter()
             .find(|repo| repo_key(repo) == entry.repo)?;
         let repo_name = repo_path_name(&repo.spec.workdir);
-        let (label, view): (_, SharedString) = match (opens, &entry.destination) {
+        let (label, view): (_, Option<SharedString>) = match (opens, &entry.destination) {
             (Opens::History { entry, .. }, _) => {
                 let root = if repo.is_bare() {
                     "History"
@@ -130,18 +134,22 @@ impl GitCometView {
                     .map_or(PlaceLabel::Text(root.into()), |shown| {
                         history_place_label(shown, root)
                     });
-                (label, "History".into())
+                (label, names_history.then(|| "History".into()))
             }
             (Opens::View { id, .. }, Destination::View { place, .. }) => {
                 let title = self.repository_view_title(self.repository_view_index(id)?)?;
                 let label = place
                     .as_ref()
                     .map_or_else(|| title.clone(), |place| place.label.clone());
-                (PlaceLabel::Text(label), title)
+                (PlaceLabel::Text(label), Some(title))
             }
             (Opens::View { .. }, Destination::History(_)) => return None,
         };
-        Some((label, format!("{repo_name} · {view}").into()))
+        let context = match view {
+            Some(view) => format!("{repo_name} · {view}").into(),
+            None => repo_name,
+        };
+        Some((label, context))
     }
 }
 

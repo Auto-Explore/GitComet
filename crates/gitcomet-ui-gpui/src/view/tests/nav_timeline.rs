@@ -714,8 +714,8 @@ fn branching_discards_forward_visits_even_after_manually_reentering_their_tab(
         rows(&view, cx, false),
         [
             row("Plain", "nav-timeline-1 · Plain"),
-            row("base", "nav-timeline-1 · History"),
-            row("Working tree", "nav-timeline-1 · History"),
+            row("base", "nav-timeline-1"),
+            row("Working tree", "nav-timeline-1"),
         ]
     );
     step(&view, cx, false);
@@ -727,7 +727,7 @@ fn branching_discards_forward_visits_even_after_manually_reentering_their_tab(
         rows(&view, cx, true),
         [
             row("Plain", "nav-timeline-1 · Plain"),
-            row("Working tree", "nav-timeline-2 · History"),
+            row("Working tree", "nav-timeline-2"),
         ]
     );
     step(&view, cx, true);
@@ -1178,7 +1178,7 @@ fn the_first_deliberate_detail_appends_and_an_unnamed_visit_stops_being_replayab
     assert_review(&view, cx, 1, REVIEW, Live);
     assert_eq!(
         rows(&view, cx, false),
-        [row("Working tree", "nav-timeline-1 · History")]
+        [row("Working tree", "nav-timeline-1")]
     );
     step(&view, cx, false);
     assert_history(&view, cx, 1, None);
@@ -1373,7 +1373,7 @@ fn coalesced_close_and_reopen_of_the_same_tab_resets_its_view_and_place(
     assert_history(&view, cx, 1, None);
     assert_eq!(
         rows(&view, cx, false),
-        [row("Working tree", "nav-timeline-2 · History")]
+        [row("Working tree", "nav-timeline-2")]
     );
     cx.update(|_, app| {
         assert_eq!(
@@ -1716,7 +1716,8 @@ fn window_with_places(
 }
 
 /// The list names every place Back leads to, nearest first, with its
-/// repository and view; a place that cannot be shown is left out.
+/// repository and, outside History, its view; a place that cannot be shown
+/// is left out.
 #[gpui::test]
 fn the_list_names_each_place_with_its_repository_and_view(cx: &mut gpui::TestAppContext) {
     let (views, view, cx) = window_with_places(cx);
@@ -1724,9 +1725,9 @@ fn the_list_names_each_place_with_its_repository_and_view(cx: &mut gpui::TestApp
         rows(&view, cx, false),
         [
             row("Review queue", "nav-timeline-2 · Reviews"),
-            row("Working tree", "nav-timeline-2 · History"),
-            row("01234567", "nav-timeline-1 · History"),
-            row("Working tree", "nav-timeline-1 · History"),
+            row("Working tree", "nav-timeline-2"),
+            row("01234567", "nav-timeline-1"),
+            row("Working tree", "nav-timeline-1"),
         ]
     );
     assert_eq!(rows(&view, cx, true), []);
@@ -1736,7 +1737,38 @@ fn the_list_names_each_place_with_its_repository_and_view(cx: &mut gpui::TestApp
     assert_eq!(rows(&view, cx, false).len(), 3);
     assert_eq!(
         rows(&view, cx, false)[0],
-        row("Working tree", "nav-timeline-2 · History")
+        row("Working tree", "nav-timeline-2")
+    );
+}
+
+struct NamesHistory;
+
+impl Extension for NamesHistory {
+    fn id(&self) -> ExtensionId {
+        ExtensionId::new("com.example.names-history").unwrap()
+    }
+
+    fn register(&self, registrar: &mut Registrar) {
+        registrar.name_history_places();
+    }
+}
+
+/// A product can have History named like every other view.
+#[gpui::test]
+fn an_extension_can_have_history_places_named(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = open_window_with_extensions(
+        cx,
+        1,
+        vec![Box::new(Views::default()), Box::new(NamesHistory)],
+    );
+    select_commit(&view, cx, 1, "0123456789abcdef");
+    select_view(&view, cx, Some(0));
+    assert_eq!(
+        rows(&view, cx, false),
+        [
+            row("01234567", "nav-timeline-1 · History"),
+            row("Working tree", "nav-timeline-1 · History"),
+        ]
     );
 }
 

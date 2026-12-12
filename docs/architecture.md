@@ -18,6 +18,8 @@ Extension commands declare working-file access with `CommandDescriptor::requirin
 
 Back and Forward follow repository tabs, view tabs, History steps and deliberate visits inside extension views on one timeline per window. Closing a repository removes its visits. Canvas overlays and standalone documents sit outside the timeline. [Window timeline](../crates/gitcomet-ui-gpui/src/view/nav_timeline.rs)
 
+Holding or right-clicking Back or Forward lists the places it leads to. Each row names its repository, plus its view when that is an extension view. An extension that calls `Registrar::name_history_places` names History too. [Place names](../crates/gitcomet-ui-gpui/src/view/nav_timeline_host/menu.rs)
+
 ### History visits
 
 The window timeline and each repository’s built-in History keep at most 64 entries. A History visit names the root or an exact snapshot entry ID within that open repository’s lifetime. When History rewrites a step in place, such as when a Ctrl- or Cmd-click adds a commit to the selection, its visits follow the rewrite. A new visit after Back truncates the Forward branch. [History snapshots](../crates/gitcomet-state/src/model/navigation.rs)
