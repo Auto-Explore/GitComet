@@ -2069,6 +2069,11 @@ impl GitRepository for GixRepo {
         self.force_remove_worktree_with_output_impl(path)
     }
 
+    fn worktree_path_available(&self, path: &Path) -> Result<bool> {
+        let _operation = self.operation_lease()?;
+        worktrees::worktree_path_available(path)
+    }
+
     fn detach_worktree_head(&self, path: &Path) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
         self.detach_worktree_head_impl(path)

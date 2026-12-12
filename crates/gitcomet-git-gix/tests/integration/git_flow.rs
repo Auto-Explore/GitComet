@@ -6,7 +6,7 @@ use gitcomet_core::error::ErrorKind;
 use gitcomet_core::git_flow::config::{FlowConfig, FlowSource};
 use gitcomet_core::git_flow::facts::gather;
 use gitcomet_core::git_flow::inputs::{ConfigEntry, GitFlowInputs, SharedFlowFile};
-use gitcomet_core::git_flow::plan::{FlowOptions, FlowPlan, StartOptions, start_plan};
+use gitcomet_core::git_flow::plan::{FlowBlocker, FlowOptions, FlowPlan, StartOptions, start_plan};
 use gitcomet_core::git_flow::run::{FlowRefusal, execute};
 use gitcomet_core::git_flow::settings::FlowPreset;
 use gitcomet_core::git_flow::setup::save_settings;
@@ -698,5 +698,57 @@ fn start_stops_with_nothing_changed_when_the_start_branch_moved_after_the_previe
     assert_eq!(
         config_value(&repo, "gitflow.branch.feature/late.base"),
         None
+    );
+}
+
+#[test]
+fn start_in_a_taken_worktree_path_stops_before_the_fast_forward() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = start_repo(dir.path());
+    let develop = rev(&repo, "develop");
+    let newer = git_stdout(
+        &repo,
+        &[
+            "commit-tree",
+            "develop^{tree}",
+            "-p",
+            "develop",
+            "-m",
+            "remote work",
+        ],
+    )
+    .trim()
+    .to_owned();
+    run_git(
+        &repo,
+        &["update-ref", "refs/remotes/origin/develop", &newer],
+    );
+    let taken = dir.path().join("repo-worktrees/feature/login");
+    fs::create_dir_all(&taken).unwrap();
+    fs::write(taken.join("notes.txt"), "mine\n").unwrap();
+    let options = StartOptions {
+        worktree: true,
+        ..start_options("feature", "login", None)
+    };
+    let plan = preview(&repo, &options);
+
+    let error = run_start(&repo, options, &plan).unwrap_err();
+
+    let ErrorKind::GitFlow(FlowRefusal::Blocked(blockers)) = error.kind() else {
+        panic!("{error}");
+    };
+    assert!(
+        matches!(blockers.as_slice(), [FlowBlocker::WorktreePathTaken { path }] if path.ends_with("repo-worktrees/feature/login")),
+        "{blockers:?}"
+    );
+    assert_eq!(rev(&repo, "develop"), develop);
+    assert!(
+        !git_output(&repo, &["rev-parse", "--verify", "-q", "feature/login"])
+            .status
+            .success()
+    );
+    assert_eq!(
+        fs::read_to_string(taken.join("notes.txt")).unwrap(),
+        "mine\n"
     );
 }

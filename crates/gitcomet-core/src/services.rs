@@ -2211,6 +2211,14 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// Whether a new worktree can go at `path`: nothing is there, or an empty
+    /// directory, as `git worktree add` accepts.
+    fn worktree_path_available(&self, _path: &Path) -> Result<bool> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "worktree path checks are not implemented for this backend",
+        )))
+    }
+
     /// Detaches HEAD in this repository's worktree at `path`, keeping its
     /// files and changes: `git -C <path> checkout --detach`.
     fn detach_worktree_head(&self, _path: &Path) -> Result<CommandOutput> {

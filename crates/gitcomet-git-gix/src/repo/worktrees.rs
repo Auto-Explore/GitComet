@@ -4,7 +4,7 @@ use crate::util::{
     run_git_with_output, validate_ref_like_arg,
 };
 use gitcomet_core::domain::{CommitId, Worktree};
-use gitcomet_core::error::ErrorKind;
+use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::{
     CancellationToken, CommandOutput, GitBackend, GitRepository, Result, WorktreeCheckout,
@@ -459,6 +459,18 @@ fn last_activity(
 
 fn canonicalize_worktree_path(worktree: &mut Worktree) {
     worktree.path = canonicalize_or_original(worktree.path.clone());
+}
+
+/// Nothing is at `path`, or an empty directory.
+pub(super) fn worktree_path_available(path: &Path) -> Result<bool> {
+    match std::fs::read_dir(path) {
+        Ok(mut entries) => Ok(entries.next().is_none()),
+        Err(error) if error.kind() == std::io::ErrorKind::NotFound => Ok(true),
+        Err(error) if error.kind() == std::io::ErrorKind::NotADirectory => Ok(false),
+        Err(error) => {
+            Err(Error::from(error).with_context("read the new worktree's folder", Some(path)))
+        }
+    }
 }
 
 #[cfg(test)]

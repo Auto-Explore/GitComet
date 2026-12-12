@@ -104,6 +104,18 @@ fn original_positions(plan: &FlowPlan, facts: &FlowFacts) -> Vec<(String, Commit
     positions
 }
 
+/// A new worktree's path that already holds something. `git worktree add`
+/// would refuse it only after the steps before it ran, so the run checks
+/// before its first step.
+fn worktree_path_taken(repo: &dyn GitRepository, plan: &FlowPlan) -> Result<Option<FlowBlocker>> {
+    for path in plan.steps.iter().filter_map(FlowStep::new_worktree) {
+        if !repo.worktree_path_available(path)? {
+            return Ok(Some(FlowBlocker::WorktreePathTaken { path: path.clone() }));
+        }
+    }
+    Ok(None)
+}
+
 /// Runs a confirmed plan under one operation lease. It rebuilds the plan from
 /// freshly read local refs and stops, before anything changes, when it
 /// differs from `confirmed` or a command is paused here.
@@ -126,6 +138,9 @@ pub fn execute(
         Ok(plan) if plan == *confirmed => {}
         Ok(_) => return Err(refused(FlowRefusal::PlanChanged)),
         Err(blockers) => return Err(refused(FlowRefusal::Blocked(blockers))),
+    }
+    if let Some(taken) = worktree_path_taken(repo, confirmed)? {
+        return Err(blocked(taken));
     }
     let record = FlowOperationRecord::new(confirmed.clone(), original_positions(confirmed, &facts));
     Run::new(repo, record, cancellation).run_remaining()

@@ -558,6 +558,11 @@ pub enum FlowBlocker {
     },
     /// The worktree path starts with `~` and there is no home folder.
     NoHomeFolder,
+    /// The new worktree's path already holds something, which `git worktree
+    /// add` refuses.
+    WorktreePathTaken {
+        path: PathBuf,
+    },
 }
 
 impl fmt::Display for FlowBlocker {
@@ -640,6 +645,11 @@ impl fmt::Display for FlowBlocker {
             Self::NoHomeFolder => write!(
                 f,
                 "The worktree path starts with ~, but there is no home folder. Change gitflow.worktreePath."
+            ),
+            Self::WorktreePathTaken { path } => write!(
+                f,
+                "{} already exists. Move it away or change gitflow.worktreePath.",
+                path.display()
             ),
         }
     }
