@@ -40,7 +40,7 @@ Start is in the badge's menu, the palette (**Start Branch**), a type's folder me
 
 - The full name is the prefix and the name; typed spaces become hyphens.
 - The start point is a branch, tag or commit, by default the type's start point.
-- Releases and hotfixes suggest the next version from the highest tag: a hotfix gets the next patch version, a release the next minor version.
+- Releases and hotfixes suggest the next version from the highest version tag, where `1.0` counts as `1.0.0`. A hotfix gets the next patch version (`1.0.1`), a release the next minor version written like that tag (`1.1`, or `1.1.0` after `1.0.0`).
 - A second open release or hotfix asks first, unless `gitflow.multi-hotfix` allows hotfixes.
 - A branch only the remote has is offered for checkout instead.
 - A start branch strictly behind its remote copy gets a ticked **Fast-forward `<branch>` first**. A diverged branch is never moved.
