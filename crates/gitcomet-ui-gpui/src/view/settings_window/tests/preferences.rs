@@ -1369,6 +1369,71 @@ fn graph_gradient_toggle_updates_every_main_window(cx: &mut gpui::TestAppContext
 }
 
 #[gpui::test]
+fn italic_comments_toggle_restyles_every_main_window(cx: &mut gpui::TestAppContext) {
+    for query in ["italic", "Render comments as italic", "comments"] {
+        assert!(
+            SettingsCategory::Diff.matches_query(query),
+            "query: {query}"
+        );
+    }
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (first, first_cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    first_cx.update(|_, app| open_settings_window(app));
+    first_cx.run_until_parked();
+    let settings_window = first_cx.update(|_, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .unwrap()
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (second, second_cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), second_cx);
+    settings_cx.simulate_resize(size(px(720.0), px(1200.0)));
+    settings_window
+        .update(&mut settings_cx, |settings, _, cx| {
+            settings.select_category(SettingsCategory::Diff, cx);
+        })
+        .unwrap();
+    settings_cx.run_until_parked();
+    for enabled in [true, false] {
+        settings_cx.update(|window, app| {
+            let _ = window.draw(app);
+        });
+        let toggle = settings_cx
+            .debug_bounds("settings_window_diff_italic_comments")
+            .expect("italic comments toggle");
+        settings_cx.simulate_click(toggle.center(), Modifiers::default());
+        settings_cx.run_until_parked();
+        settings_window
+            .update(&mut settings_cx, |settings, _, _| {
+                assert_eq!(settings.appearance_metrics.italic_comments, enabled);
+                assert_eq!(
+                    settings.preference_settings().italic_comments,
+                    Some(enabled)
+                );
+            })
+            .unwrap();
+        settings_cx.update(|_, app| {
+            assert_eq!(crate::appearance::current(app).italic_comments, enabled);
+            for view in [&first, &second] {
+                let root = view.read(app);
+                assert_eq!(root.theme.metrics.italic_comments, enabled);
+                assert_eq!(
+                    root.diff_renderer.read(app).theme.metrics.italic_comments,
+                    enabled
+                );
+                let window_theme =
+                    AppTheme::for_window(app, root.window_handle.window_id()).unwrap();
+                assert_eq!(window_theme.metrics.italic_comments, enabled);
+            }
+        });
+    }
+}
+
+#[gpui::test]
 fn git_activity_auto_open_options_update_every_main_window(cx: &mut gpui::TestAppContext) {
     use gitcomet_state::model::GitActivityAutoOpen;
 

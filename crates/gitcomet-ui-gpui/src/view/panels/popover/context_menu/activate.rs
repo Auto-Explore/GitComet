@@ -497,7 +497,7 @@ impl PopoverHost {
                 });
             }
             ContextMenuAction::PinRepository { path } => {
-                let _ = session::persist_pinned_repo(&path);
+                let _ = crate::session_writes::persist_pinned_repo(&path);
                 if !self.cached_pinned_repos.contains(&path) {
                     self.cached_pinned_repos.push(path);
                 }
@@ -506,7 +506,7 @@ impl PopoverHost {
                 close_after_action = false;
             }
             ContextMenuAction::UnpinRepository { path } => {
-                let _ = session::remove_pinned_repo(&path);
+                let _ = crate::session_writes::remove_pinned_repo(&path);
                 self.cached_pinned_repos.retain(|pin| pin != &path);
                 close_after_action = false;
             }
@@ -515,7 +515,7 @@ impl PopoverHost {
                 // guard keeps it that way: a pin is what keeps a closed
                 // repository listed, so forgetting one would strand it.
                 if !self.cached_pinned_repos.contains(&path) {
-                    let _ = session::remove_recent_repo(&path);
+                    let _ = crate::session_writes::remove_recent_repo(&path);
                     self.cached_recent_repos.retain(|recent| recent != &path);
                 }
                 close_after_action = false;
@@ -826,6 +826,17 @@ impl PopoverHost {
                     diff_renderer.update(cx, |pane, cx| {
                         pane.set_diff_show_line_numbers_and_persist(enabled, cx);
                     });
+                });
+            }
+            ContextMenuAction::SetItalicComments { enabled } => {
+                close_after_action = false;
+                restore_diff_panel_focus_after_action = true;
+                cx.defer(move |cx| {
+                    let next = crate::appearance::Appearance {
+                        italic_comments: enabled,
+                        ..crate::appearance::current(cx)
+                    };
+                    crate::view::preference_sync::publish_appearance(next, cx);
                 });
             }
             ContextMenuAction::SetExplorerVisibility {

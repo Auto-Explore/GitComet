@@ -315,7 +315,7 @@ impl SettingsWindowView {
         let sequence = FALLBACK_FONT_WRITER.next();
         let write = cx.background_spawn(async move {
             FALLBACK_FONT_WRITER.persist(sequence, || {
-                gitcomet_state::session::persist_font_fallback_families(families)
+                crate::session_writes::persist_font_fallback_families(families)
             })
         });
         cx.spawn(async move |view, cx| {

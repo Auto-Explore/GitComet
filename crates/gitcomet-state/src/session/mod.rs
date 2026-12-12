@@ -52,6 +52,7 @@ pub struct UiSession {
     pub editor_font_family: Option<String>,
     pub font_fallback_families: Vec<String>,
     pub use_font_ligatures: Option<bool>,
+    pub italic_comments: Option<bool>,
     pub date_time_format: Option<String>,
     pub timezone: Option<String>,
     pub show_timezone: Option<bool>,
@@ -224,6 +225,8 @@ pub(crate) struct UiSessionFile {
     font_fallback_families: Option<Vec<String>>,
     #[serde(default, deserialize_with = "lenient")]
     use_font_ligatures: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
+    italic_comments: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     date_time_format: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -533,6 +536,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
         editor_font_family: file.editor_font_family,
         font_fallback_families: file.font_fallback_families.unwrap_or_default(),
         use_font_ligatures: file.use_font_ligatures,
+        italic_comments: file.italic_comments,
         date_time_format: file.date_time_format,
         timezone: file.timezone,
         show_timezone: file.show_timezone,

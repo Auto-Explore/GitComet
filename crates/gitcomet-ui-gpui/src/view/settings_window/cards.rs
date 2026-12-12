@@ -1173,6 +1173,21 @@ impl SettingsWindowView {
                 }),
             );
 
+        let diff_italic_comments_row = self
+            .toggle_row(
+                "settings_window_diff_italic_comments",
+                "Render comments as italic",
+                self.appearance_metrics.italic_comments,
+                theme,
+            )
+            .on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(|this, _e: &ClickEvent, _window, cx| {
+                    this.set_italic_comments(!this.appearance_metrics.italic_comments, cx);
+                }),
+            );
+
         let mut diff_card = self.card("settings_window_diff_card", "Diff", theme).child(
             self.summary_row(
                 "settings_window_diff_engine",
@@ -1335,7 +1350,9 @@ impl SettingsWindowView {
             ));
         }
 
-        diff_card = diff_card.child(diff_show_line_numbers_row);
+        diff_card = diff_card
+            .child(diff_show_line_numbers_row)
+            .child(diff_italic_comments_row);
 
         diff_card = diff_card.child(diff_scroll_sync_row);
 

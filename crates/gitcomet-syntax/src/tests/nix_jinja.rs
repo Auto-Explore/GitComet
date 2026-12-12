@@ -485,7 +485,7 @@ fn prepared_jinja_document_highlights_template_tags() {
             token_kinds_for_line_fragment(doc, line_ix, JINJA_TEMPLATE_FIXTURE[line_ix], keyword);
         assert!(
             kinds.contains(&SyntaxTokenKind::KeywordControl),
-            "`{keyword}` is control flow and should render semibold: {kinds:?}"
+            "`{keyword}` is control flow and should take the control-keyword colour: {kinds:?}"
         );
     }
 

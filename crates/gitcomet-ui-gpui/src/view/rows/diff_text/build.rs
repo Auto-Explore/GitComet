@@ -271,57 +271,7 @@ pub(in crate::view::rows) fn hash_rgba_bits(hasher: &mut FxHasher, rgba: gpui::R
 }
 
 pub(in crate::view::rows) fn syntax_theme_signature(theme: AppTheme) -> u64 {
-    let mut hasher = FxHasher::default();
-    let syntax = theme.syntax;
-    hash_rgba_bits(&mut hasher, syntax.comment);
-    hash_rgba_bits(&mut hasher, syntax.comment_doc);
-    hash_rgba_bits(&mut hasher, syntax.string);
-    hash_rgba_bits(&mut hasher, syntax.string_escape);
-    hash_rgba_bits(&mut hasher, syntax.string_regex);
-    hash_rgba_bits(&mut hasher, syntax.string_special);
-    hash_rgba_bits(&mut hasher, syntax.keyword);
-    hash_rgba_bits(&mut hasher, syntax.keyword_control);
-    hash_rgba_bits(&mut hasher, syntax.preproc);
-    hash_rgba_bits(&mut hasher, syntax.number);
-    hash_rgba_bits(&mut hasher, syntax.boolean);
-    hash_rgba_bits(&mut hasher, syntax.function);
-    hash_rgba_bits(&mut hasher, syntax.function_method);
-    hash_rgba_bits(&mut hasher, syntax.function_special);
-    hash_rgba_bits(&mut hasher, syntax.constructor);
-    hash_rgba_bits(&mut hasher, syntax.type_name);
-    hash_rgba_bits(&mut hasher, syntax.type_builtin);
-    hash_rgba_bits(&mut hasher, syntax.type_interface);
-    hash_rgba_bits(&mut hasher, syntax.namespace);
-    syntax.variable.is_some().hash(&mut hasher);
-    if let Some(variable) = syntax.variable {
-        hash_rgba_bits(&mut hasher, variable);
-    }
-    hash_rgba_bits(&mut hasher, syntax.variable_parameter);
-    hash_rgba_bits(&mut hasher, syntax.variable_special);
-    hash_rgba_bits(&mut hasher, syntax.variable_builtin);
-    hash_rgba_bits(&mut hasher, syntax.property);
-    syntax.label.is_some().hash(&mut hasher);
-    if let Some(label) = syntax.label {
-        hash_rgba_bits(&mut hasher, label);
-    }
-    hash_rgba_bits(&mut hasher, syntax.constant);
-    hash_rgba_bits(&mut hasher, syntax.constant_builtin);
-    hash_rgba_bits(&mut hasher, syntax.operator);
-    hash_rgba_bits(&mut hasher, syntax.punctuation);
-    hash_rgba_bits(&mut hasher, syntax.punctuation_bracket);
-    hash_rgba_bits(&mut hasher, syntax.punctuation_delimiter);
-    hash_rgba_bits(&mut hasher, syntax.punctuation_special);
-    hash_rgba_bits(&mut hasher, syntax.punctuation_list_marker);
-    hash_rgba_bits(&mut hasher, syntax.tag);
-    hash_rgba_bits(&mut hasher, syntax.attribute);
-    hash_rgba_bits(&mut hasher, syntax.markup_heading);
-    hash_rgba_bits(&mut hasher, syntax.markup_link);
-    hash_rgba_bits(&mut hasher, syntax.text_literal);
-    hash_rgba_bits(&mut hasher, syntax.diff_plus);
-    hash_rgba_bits(&mut hasher, syntax.diff_minus);
-    hash_rgba_bits(&mut hasher, syntax.diff_delta);
-    hash_rgba_bits(&mut hasher, syntax.lifetime);
-    hasher.finish()
+    syntax_highlight_palette(theme).signature()
 }
 
 pub(super) fn should_cache_single_line_styled_text(text: &str) -> bool {
@@ -624,35 +574,12 @@ pub(super) fn build_styled_text_fused(
             }
             let next_offset = combined.len();
 
-            let mut style = gpui::HighlightStyle::default();
-
-            let mut semantic_word_foreground = None;
-            if in_word && let Some(c) = word_kind {
-                let (background, foreground) = word_highlight_colors(theme, c);
-                style.background_color = Some(background.into_color());
-                semantic_word_foreground = foreground;
-            }
-
-            let mut semantic_query_foreground = None;
-            if in_query {
-                let (background, foreground) = query_highlight_colors(theme);
-                style.background_color = Some(background.into_color());
-                semantic_query_foreground = foreground;
-            }
-
-            let syntax_fg = syntax_highlight_color(theme, syntax);
-            if let Some(fg) = syntax_fg {
-                style.color = Some(fg.into_color());
-            }
-            if syntax_fg.is_none()
-                && let Some(foreground) = semantic_word_foreground
-            {
-                style.color = Some(foreground.into_color());
-            }
-            if let Some(foreground) = semantic_query_foreground {
-                style.color = Some(foreground.into_color());
-            }
-
+            let style = segment_highlight_style(
+                theme,
+                syntax,
+                in_word.then_some(word_kind).flatten(),
+                in_query,
+            );
             if style != gpui::HighlightStyle::default() && offset < next_offset {
                 highlights.push((offset..next_offset, style));
             }
@@ -1351,6 +1278,33 @@ pub(in crate::view) fn syntax_highlights_for_line(
     prepared_document_line_highlights_from_tokens(theme, text.len(), &tokens)
 }
 
+fn segment_highlight_style(
+    theme: AppTheme,
+    syntax: SyntaxTokenKind,
+    word_kind: Option<crate::theme::DiffColorKind>,
+    in_query: bool,
+) -> gpui::HighlightStyle {
+    let syntax_style = syntax_highlight_style(theme, syntax);
+    let mut style = syntax_style.unwrap_or_default();
+    if let Some(kind) = word_kind {
+        let (background, foreground) = word_highlight_colors(theme, kind);
+        style.background_color = Some(background.into_color());
+        if syntax_style.is_none()
+            && let Some(foreground) = foreground
+        {
+            style.color = Some(foreground.into_color());
+        }
+    }
+    if in_query {
+        let (background, foreground) = query_highlight_colors(theme);
+        style.background_color = Some(background.into_color());
+        if let Some(foreground) = foreground {
+            style.color = Some(foreground.into_color());
+        }
+    }
+    style
+}
+
 #[cfg(test)]
 pub(super) fn styled_text_for_diff_segments(
     theme: AppTheme,
@@ -1367,37 +1321,12 @@ pub(super) fn styled_text_for_diff_segments(
         combined.push_str(seg.text.as_ref());
         let next_offset = offset + seg.text.len();
 
-        let mut style = gpui::HighlightStyle::default();
-
-        let mut semantic_word_foreground = None;
-        if seg.in_word
-            && let Some(c) = word_kind
-        {
-            let (background, foreground) = word_highlight_colors(theme, c);
-            style.background_color = Some(background.into_color());
-            semantic_word_foreground = foreground;
-        }
-
-        let mut semantic_query_foreground = None;
-        if seg.in_query {
-            let (background, foreground) = query_highlight_colors(theme);
-            style.background_color = Some(background.into_color());
-            semantic_query_foreground = foreground;
-        }
-
-        let syntax_fg = syntax_highlight_color(theme, seg.syntax);
-        if let Some(fg) = syntax_fg {
-            style.color = Some(fg.into_color());
-        }
-        if syntax_fg.is_none()
-            && let Some(foreground) = semantic_word_foreground
-        {
-            style.color = Some(foreground.into_color());
-        }
-        if let Some(foreground) = semantic_query_foreground {
-            style.color = Some(foreground.into_color());
-        }
-
+        let style = segment_highlight_style(
+            theme,
+            seg.syntax,
+            seg.in_word.then_some(word_kind).flatten(),
+            seg.in_query,
+        );
         if style != gpui::HighlightStyle::default() && offset < next_offset {
             highlights.push((offset..next_offset, style));
         }

@@ -19,8 +19,7 @@ pub(in crate::view) use display::{
 use gitcomet_syntax as syntax;
 
 pub(super) use crate::kit::syntax_style::{
-    SyntaxHighlightPalette, syntax_highlight_color, syntax_highlight_palette,
-    syntax_highlight_style,
+    SyntaxHighlightPalette, syntax_highlight_palette, syntax_highlight_style,
 };
 
 use build::*;

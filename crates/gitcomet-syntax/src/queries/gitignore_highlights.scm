@@ -16,9 +16,10 @@
 ; `@keyword.control`, not `@operator`. The theme resolves `operator` to
 ; `foreground.secondary`, the same muted grey as punctuation and comments, so a
 ; `!` came out *less* prominent than the path beside it -- backwards for the one
-; character that inverts the rule. `keyword.control` is the accent colour plus
-; semibold (see `syntax_highlight_style` in rows/diff_text/build.rs), which is
-; what "this line means the opposite" should look like.
+; character that inverts the rule. `keyword.control` takes the theme's
+; `keyword_control` accent colour (see `syntax_highlight_color` in
+; gitcomet-ui-kit's syntax_style.rs), which is what "this line means the
+; opposite" should look like.
 (negation) @keyword.control
 
 ; `*`, `**`, `?`, `[a-z]`.

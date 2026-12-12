@@ -83,7 +83,7 @@ impl UiRuntime {
         matches!(self.mode, UiRuntimeMode::Live)
     }
 
-    pub const fn persists_ui_settings(self) -> bool {
+    pub const fn persists_session(self) -> bool {
         matches!(self.mode, UiRuntimeMode::Live)
     }
 

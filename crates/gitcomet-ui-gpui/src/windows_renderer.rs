@@ -174,7 +174,9 @@ mod windows {
                     let writer = observer.borrow().writer.clone();
                     let sequence = writer.next();
                     let result = writer.persist(sequence, || {
-                        session::persist_ui_settings(preference_settings(RendererPreference::Dx11))
+                        crate::session_writes::persist_ui_settings(preference_settings(
+                            RendererPreference::Dx11,
+                        ))
                     });
                     observer.borrow_mut().record_fallback(result);
                 }

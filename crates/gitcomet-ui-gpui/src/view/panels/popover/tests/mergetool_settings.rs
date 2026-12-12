@@ -110,3 +110,53 @@ fn the_minimap_has_no_row_in_the_settings_menu(cx: &mut gpui::TestAppContext) {
     // The view row is still there, so this is not just an unopened menu.
     assert!(cx.debug_bounds("mergetool_view_three_way").is_some());
 }
+
+fn italic_comments_entry_checked(view: &gpui::Entity<GitCometView>, app: &mut gpui::App) -> bool {
+    let host = view.read(app).popover_host.clone();
+    let model = host
+        .update(app, |host, cx| {
+            host.context_menu_model(&PopoverKind::MergetoolSettingsMenu, cx)
+        })
+        .expect("merge tool settings model");
+    model
+        .items
+        .iter()
+        .find_map(|item| match item {
+            ContextMenuItem::Entry { label, icon, .. }
+                if label.as_ref() == "Render comments as italic" =>
+            {
+                Some(icon.is_some())
+            }
+            _ => None,
+        })
+        .expect("the merge tool cog lists Render comments as italic")
+}
+
+#[gpui::test]
+fn italic_comments_entry_follows_and_sets_the_shared_appearance(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|window, app| {
+        crate::app::bind_text_input_keys_for_test(app);
+        let _ = window.draw(app);
+    });
+    open_mergetool_settings_and_draw(&view, cx);
+    let selector: &'static str =
+        super::context_menu::context_menu_entry_debug_selector("Render comments as italic").leak();
+
+    for enabled in [true, false] {
+        click_debug_selector(cx, selector);
+        cx.update(|window, app| {
+            let _ = window.draw(app);
+            assert_eq!(crate::appearance::current(app).italic_comments, enabled);
+            assert!(view.read(app).popover_host.read(app).is_open());
+            assert_eq!(italic_comments_entry_checked(&view, app), enabled);
+            let diff_renderer = view.read(app).diff_renderer.clone();
+            assert_eq!(
+                diff_renderer.read(app).theme.metrics.italic_comments,
+                enabled
+            );
+        });
+    }
+}

@@ -5,7 +5,7 @@ impl SettingsWindowView {
         let settings = self.preference_settings();
 
         cx.background_spawn(async move {
-            let _ = session::persist_ui_settings(settings);
+            let _ = crate::session_writes::persist_ui_settings(settings);
         })
         .detach();
     }
@@ -35,6 +35,7 @@ impl SettingsWindowView {
             markdown_preview_font_size_px: Some(
                 self.appearance_metrics.markdown_preview_font_size_px,
             ),
+            italic_comments: Some(self.appearance_metrics.italic_comments),
             ui_font_family: Some(self.ui_font_family.clone()),
             editor_font_family: Some(self.editor_font_family.clone()),
             use_font_ligatures: Some(self.use_font_ligatures),
@@ -380,29 +381,12 @@ impl SettingsWindowView {
         cx.notify();
     }
 
-    /// Applies `change` to every main window after the current update.
     pub(super) fn broadcast_preference(
         &self,
         change: PreferenceChange,
         cx: &mut gpui::Context<Self>,
     ) {
-        let handles: Vec<_> = cx
-            .windows()
-            .into_iter()
-            .filter_map(|window| window.downcast::<GitCometView>())
-            .collect();
-        cx.spawn(
-            async move |_view: WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
-                cx.update(move |cx| {
-                    for handle in handles {
-                        let _ = handle.update(cx, |view, window, cx| {
-                            view.apply_preference_change(&change, window, cx)
-                        });
-                    }
-                });
-            },
-        )
-        .detach();
+        crate::view::preference_sync::apply_to_main_windows_after_this_update(change, cx);
     }
 }
 
@@ -435,7 +419,7 @@ impl SettingsWindowView {
         let setting_for_persist = setting.clone();
         cx.background_spawn(async move {
             let _ = persist_queue.persist(sequence, || {
-                session::persist_ui_settings(external_editor_preference_settings(
+                crate::session_writes::persist_ui_settings(external_editor_preference_settings(
                     setting_for_persist,
                 ))
             });
@@ -1334,11 +1318,16 @@ impl SettingsWindowView {
 impl SettingsWindowView {
     fn publish_appearance(&mut self, cx: &mut gpui::Context<Self>) {
         self.theme = self.theme.with_appearance(self.appearance_metrics);
-        cx.set_global(self.appearance_metrics);
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::Fonts, cx);
-        cx.refresh_windows();
+        crate::view::preference_sync::publish_appearance(self.appearance_metrics, cx);
         cx.notify();
+    }
+
+    pub(super) fn set_italic_comments(&mut self, enabled: bool, cx: &mut gpui::Context<Self>) {
+        if self.appearance_metrics.italic_comments == enabled {
+            return;
+        }
+        self.appearance_metrics.italic_comments = enabled;
+        self.publish_appearance(cx);
     }
 
     pub(super) fn set_font_size(

@@ -359,6 +359,7 @@ impl PopoverHost {
             | ContextMenuAction::SetDiffRevealWhitespaceChars { .. }
             | ContextMenuAction::SetDiffWordWrap { .. }
             | ContextMenuAction::SetDiffShowLineNumbers { .. }
+            | ContextMenuAction::SetItalicComments { .. }
             | ContextMenuAction::SetExplorerVisibility { .. }
             | ContextMenuAction::SetChangeTrackingView { .. }
             | ContextMenuAction::SetUiScale { .. }

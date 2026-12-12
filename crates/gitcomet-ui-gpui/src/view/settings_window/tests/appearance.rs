@@ -693,6 +693,7 @@ fn density_and_font_geometry_remain_independent_across_scales() {
                         ui_font_size_px: ui_size,
                         editor_font_size_px: editor_size,
                         markdown_preview_font_size_px: 18,
+                        ..Appearance::default()
                     };
                     let theme = AppTheme::gitcomet_dark().with_appearance(metrics);
                     let scale = ui_scale::UiScale::from_percent(percent).with_appearance(metrics);
