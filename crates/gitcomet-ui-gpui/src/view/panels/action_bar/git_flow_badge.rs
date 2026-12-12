@@ -29,7 +29,7 @@ impl ActionBarView {
             components::Button::new(INVOKER, label)
                 .start_slot(svg_icon(
                     "icons/git_flow.svg",
-                    theme.colors.foreground.secondary,
+                    theme.colors.accent.foreground,
                     icon_size,
                 ))
                 .style(components::ButtonStyle::Subtle)
