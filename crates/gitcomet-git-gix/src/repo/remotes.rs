@@ -1575,6 +1575,12 @@ impl GixRepo {
         self.run_integrating_git(cmd, &command_str, Integration::Squash)
     }
 
+    pub(super) fn prepared_squash_message_impl(&self) -> Result<String> {
+        let path = self.repo().path().join("SQUASH_MSG");
+        std::fs::read_to_string(&path)
+            .map_err(|error| Error::from(error).with_context("read squash message", Some(&path)))
+    }
+
     pub(super) fn add_remote_with_output_impl(
         &self,
         name: &str,

@@ -1311,6 +1311,12 @@ impl GitRepository for GixRepo {
         self.squash_ref_with_output_impl(reference)
     }
 
+    fn prepared_squash_message(&self) -> Result<String> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.prepared_squash_message_impl()
+    }
+
     fn squash_message_preview(&self, oldest: &CommitId, head: &CommitId) -> Result<String> {
         let _operation = self.operation_lease()?;
         self.squash_message_preview_impl(oldest, head)

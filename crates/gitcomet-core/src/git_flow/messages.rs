@@ -8,11 +8,6 @@ pub fn default_merge_message(branch: &str, target: &str) -> String {
     format!("Merge branch '{branch}' into {target}")
 }
 
-/// The message of a squash of `branch` into `target`.
-pub fn default_squash_message(branch: &str, target: &str) -> String {
-    format!("Squash branch '{branch}' into {target}")
-}
-
 /// The message of the merge that brings `source` into `branch` after a finish.
 pub fn default_update_message(source: &UpdateSource, branch: &str) -> String {
     match source {
@@ -57,7 +52,7 @@ pub fn expand_template(template: &str, branch: &str, parent: &str) -> String {
 #[cfg(test)]
 mod tests {
     use crate::git_flow::messages::{
-        default_merge_message, default_squash_message, default_update_message, expand_template,
+        default_merge_message, default_update_message, expand_template,
     };
     use crate::git_flow::plan::UpdateSource;
 
@@ -95,10 +90,6 @@ mod tests {
         assert_eq!(
             default_merge_message("release/1.4", "main"),
             "Merge branch 'release/1.4' into main"
-        );
-        assert_eq!(
-            default_squash_message("feature/x", "develop"),
-            "Squash branch 'feature/x' into develop"
         );
         assert_eq!(
             default_update_message(&UpdateSource::Tag("v1.4".to_owned()), "develop"),

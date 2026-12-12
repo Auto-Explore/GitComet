@@ -22,7 +22,7 @@ use gitcomet_core::git_flow::finish::{
     FinishOptions, FinishTag, MergeMethod, finish_fetch, finish_plan, finish_target,
     stale_finish_branches, update_candidates,
 };
-use gitcomet_core::git_flow::messages::{default_merge_message, default_squash_message};
+use gitcomet_core::git_flow::messages::default_merge_message;
 use gitcomet_core::git_flow::plan::{FlowPlan, PlanResult};
 use gitcomet_core::services::{GitHooks, TagSigning};
 use gitcomet_state::model::{RepoId, RepoState};
@@ -30,6 +30,10 @@ use gitcomet_state::msg::{GitFlowMsg, Msg};
 use gitcomet_ui_kit::focus_order;
 use gpui::prelude::*;
 use gpui::{App, ClickEvent, Entity, FocusHandle, SharedString, Subscription, Window, div};
+
+/// How Git's squash message starts, before its list of the squashed
+/// commits: what an empty squash message field commits.
+const GIT_SQUASH_MESSAGE: &str = "Squashed commit of the following: …";
 
 const METHODS: [(MergeMethod, &str, &str); 5] = [
     (
@@ -81,6 +85,7 @@ pub(in crate::view) struct FinishForm {
     pub(in crate::view::panels::popover) tag_name: Entity<TextInput>,
     pub(in crate::view::panels::popover) tag_message: Entity<TextInput>,
     pub(in crate::view::panels::popover) merge_message: Entity<TextInput>,
+    pub(in crate::view::panels::popover) squash_message: Entity<TextInput>,
     pub(in crate::view::panels::popover) update_message: Entity<TextInput>,
     pub(in crate::view::panels::popover) more_options: bool,
     /// The signing key the settings name, kept while the box is unticked.
@@ -90,7 +95,7 @@ pub(in crate::view) struct FinishForm {
     submit_focus: FocusHandle,
     focus: Vec<(FinishBox, FocusHandle)>,
     update_focus: Vec<(String, FocusHandle)>,
-    _subscriptions: [Subscription; 4],
+    _subscriptions: [Subscription; 5],
 }
 
 impl FinishForm {
@@ -106,6 +111,7 @@ impl FinishForm {
             tag.message = self.tag_message.read(cx).text().to_owned();
         }
         options.merge_message = text(&self.merge_message);
+        options.squash_message = text(&self.squash_message);
         options.update_message = text(&self.update_message);
         Some(options)
     }
@@ -115,11 +121,7 @@ impl FinishForm {
         let (Some(options), Some(target)) = (&self.options, &self.target) else {
             return;
         };
-        let placeholder = if options.method == MergeMethod::Squash {
-            default_squash_message(&self.branch, target)
-        } else {
-            default_merge_message(&self.branch, target)
-        };
+        let placeholder = default_merge_message(&self.branch, target);
         self.merge_message
             .update(cx, |input, cx| input.set_placeholder(placeholder, cx));
     }
@@ -219,7 +221,7 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let inputs = ["tag name", "tag message", "", ""].map(|placeholder| {
+        let inputs = ["tag name", "tag message", "", GIT_SQUASH_MESSAGE, ""].map(|placeholder| {
             let input = single_line_input(placeholder, window, cx);
             let subscription = cx.observe_in(&input, window, |this, input, window, cx| {
                 if input.update(cx, |input, _| input.take_enter_pressed()) {
@@ -234,6 +236,7 @@ impl PopoverHost {
             (tag_name, tag_name_sub),
             (tag_message, tag_message_sub),
             (merge_message, merge_sub),
+            (squash_message, squash_sub),
             (update_message, update_sub),
         ] = inputs;
         let boxes = [
@@ -256,6 +259,7 @@ impl PopoverHost {
             tag_name,
             tag_message,
             merge_message,
+            squash_message,
             update_message,
             more_options: false,
             signing_key: None,
@@ -266,7 +270,13 @@ impl PopoverHost {
                 .map(|which| (which, focus_order::field(cx)))
                 .collect(),
             update_focus: Vec::new(),
-            _subscriptions: [tag_name_sub, tag_message_sub, merge_sub, update_sub],
+            _subscriptions: [
+                tag_name_sub,
+                tag_message_sub,
+                merge_sub,
+                squash_sub,
+                update_sub,
+            ],
         });
         self.request_git_flow_finish_facts();
         self.adopt_git_flow_finish_defaults(cx);
@@ -575,7 +585,8 @@ fn update_rows(
         .collect()
 }
 
-/// The merge and update messages and the commit hooks, behind More options.
+/// The merge or squash message, the update message and the commit hooks,
+/// behind More options.
 fn more_rows(
     form: &FinishForm,
     options: &FinishOptions,
@@ -601,13 +612,13 @@ fn more_rows(
     if !form.more_options {
         return rows;
     }
-    let merge_label = if options.method == MergeMethod::Squash {
-        "Squash message"
+    let (label, message) = if options.method == MergeMethod::Squash {
+        ("Squash message", &form.squash_message)
     } else {
-        "Merge message"
+        ("Merge message", &form.merge_message)
     };
-    rows.push(input_label(theme, merge_label).into_any_element());
-    rows.push(field(&form.merge_message).into_any_element());
+    rows.push(input_label(theme, label).into_any_element());
+    rows.push(field(message).into_any_element());
     if !form.update_focus.is_empty() {
         rows.push(input_label(theme, "Update message").into_any_element());
         rows.push(field(&form.update_message).into_any_element());

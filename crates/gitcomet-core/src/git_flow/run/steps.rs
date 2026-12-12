@@ -4,7 +4,7 @@ use crate::domain::CommitId;
 use crate::git_flow::inputs::{BASE, GIT_TRUE, MANAGED};
 use crate::git_flow::plan::{FlowBlocker, FlowStep, PushBranch, RemoteDelete, UpdateSource};
 use crate::git_flow::record::CreatedTag;
-use crate::git_flow::run::{Run, blocked};
+use crate::git_flow::run::{Run, blocked, squash_message};
 use crate::git_flow::settings::{ConfigEdit, FlowKey};
 use crate::services::{
     BranchUpdate, CommandOutput, MergeFastForward, MergeOptions, RefUpdate, RemoteRefUpdate,
@@ -190,7 +190,8 @@ impl Run<'_> {
                 self.record.squash_base = Some(self.required_tip(into)?);
                 self.save()?;
                 let output = self.repo.squash_ref_with_output(branch)?;
-                self.repo.commit_with_hooks(message, None, *hooks)?;
+                let message = squash_message(self.repo, message.as_ref())?;
+                self.repo.commit_with_hooks(&message, None, *hooks)?;
                 output
             }
             FlowStep::Tag {

@@ -11,11 +11,11 @@ use crate::git_flow::facts::{FactsRequest, FlowFacts, gather};
 use crate::git_flow::finish::{FinishOptions, FinishTag, MergeMethod, resume_finish_plan};
 use crate::git_flow::hooks::HookContext;
 use crate::git_flow::inputs::GitFlowInputs;
-use crate::git_flow::messages::default_squash_message;
 use crate::git_flow::plan::FlowBlocker;
 use crate::git_flow::record::{FlowOperationRecord, NextMergeState};
 use crate::git_flow::run::{
     COMMAND, FlowOutcome, FlowRefusal, Run, current_config, original_positions, refused,
+    squash_message,
 };
 use crate::services::{
     CancellationToken, CommandOutput, GitHooks, GitRepository, Result, SequencerState, TagSigning,
@@ -60,7 +60,7 @@ pub(super) fn resume(
         ])));
     };
 
-    let finished = finish_in_progress(repo, &foreign, &branch, cancellation)?;
+    let finished = finish_in_progress(repo, &foreign, cancellation)?;
     let request = FactsRequest {
         topic: Some(branch.clone()),
         ..FactsRequest::default()
@@ -91,7 +91,6 @@ pub(super) fn resume(
 fn finish_in_progress(
     repo: &dyn GitRepository,
     foreign: &Foreign,
-    branch: &str,
     cancellation: &CancellationToken,
 ) -> Result<Vec<CommandOutput>> {
     let hooks = match foreign {
@@ -107,10 +106,7 @@ fn finish_in_progress(
             if state.merge_strategy == MergeStrategy::Squash.as_str()
                 && !repo.status(cancellation)?.staged.is_empty() =>
         {
-            state
-                .squash_message
-                .clone()
-                .unwrap_or_else(|| default_squash_message(branch, &state.parent_branch))
+            squash_message(repo, state.squash_message.as_ref())?
         }
         _ => return Ok(Vec::new()),
     };

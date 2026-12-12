@@ -67,11 +67,12 @@ pub enum FlowStep {
         message: String,
         hooks: GitHooks,
     },
-    /// Checks out `into`, squashes `branch` onto it and commits.
+    /// Checks out `into`, squashes `branch` onto it and commits with
+    /// `message`, or with Git's squash message when it is `None`.
     Squash {
         branch: String,
         into: String,
-        message: String,
+        message: Option<String>,
         hooks: GitHooks,
     },
     /// Tags `on`'s tip with an annotated tag.

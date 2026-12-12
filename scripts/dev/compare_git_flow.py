@@ -290,7 +290,7 @@ def _next_commit_set(scenario, key, values, outcomes):
 
 def _next_squash_message(scenario, key, values, outcomes):
     return (key.startswith("subject ") and values["next"].startswith("Squashed commit of branch ")
-            and values["gitcomet"].startswith("Squash branch "))
+            and values["gitcomet"].startswith("Squashed commit of the following"))
 
 
 def _destination_named(scenario, key, values, outcomes):
@@ -303,11 +303,6 @@ def _avh_filter_echo(scenario, key, values, outcomes):
     (ours, message), (theirs, avh_message) = tag_parts(values["gitcomet"]), tag_parts(values["avh"])
     tag = key.removeprefix("refs/tags/")
     return ours == theirs and avh_message == f"{message[:-1]} {tag}'"
-
-
-def _squash_message(scenario, key, values, outcomes):
-    return (key.startswith("subject ") and values["avh"].startswith("Squashed commit of the following")
-            and values["gitcomet"].startswith("Squash branch "))
 
 
 def _hotfix_reaches_release(tool):
@@ -334,16 +329,13 @@ EXPECTED = [
     Rule("next", _next_shape, NEXT_MERGES),
     Rule("next", _next_commit_set, NEXT_MERGES),
     Rule("next", _next_squash_message,
-         "stage D's recorded choice: the squash commit is 'Squash branch <branch> into <target>'."),
+         "plan §5.4: the squash commit takes Git's squash message, as AVH's does; git-flow-next writes its own."),
     Rule("next", _hotfix_reaches_release("next"), STEP_SIX),
     Rule("avh", _destination_named,
          "plan §5.4: the merge message always names the destination; Git leaves out 'into main'."),
     Rule("avh", _avh_filter_echo,
          "AVH appends the tag name to -m when no filter-flow-*-finish-tag-message hook exists "
          "(run_filter_hook echoes all its arguments); plan §5.8 keeps the message unchanged."),
-    Rule("avh", _squash_message,
-         "stage D's recorded choice: the squash commit is 'Squash branch <branch> into <target>', "
-         "not Git's SQUASH_MSG listing."),
     Rule("avh", _hotfix_reaches_release("avh"), STEP_SIX),
 ]
 

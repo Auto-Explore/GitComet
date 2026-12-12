@@ -11,7 +11,7 @@ use crate::view::panels::popover::git_flow::finish::FinishBox;
 use gitcomet_core::domain::{CommitId, RepoSpec, UpstreamDivergence};
 use gitcomet_core::git_flow::config::FlowProblem;
 use gitcomet_core::git_flow::facts::{FlowFacts, LocalBranch, NamedTip, TopicFacts, WorktreeFacts};
-use gitcomet_core::git_flow::finish::FinishOptions;
+use gitcomet_core::git_flow::finish::{FinishOptions, MergeMethod};
 use gitcomet_core::git_flow::plan::FlowCommand;
 use gitcomet_core::git_flow::record::{FlowPause, PausedOperation};
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
@@ -188,6 +188,35 @@ fn finishing_runs_the_previewed_plan_and_closes(cx: &mut gpui::TestAppContext) {
     click(cx, "git_flow_finish_submit");
 
     assert!(!is_open(&view, cx));
+}
+
+#[gpui::test]
+fn a_squash_takes_its_message_from_the_squash_field(cx: &mut gpui::TestAppContext) {
+    let (_temp, view, cx) = open_finish(None, facts(true, true), cx);
+    let input = cx.update(|_window, app| {
+        let host = view.read(app).popover_host.clone();
+        host.update(app, |host, _| {
+            let form = host.git_flow.finish.as_mut().unwrap();
+            form.options.as_mut().unwrap().method = MergeMethod::Squash;
+            form.squash_message.clone()
+        })
+    });
+    assert!(
+        options(&view, cx).squash_message.is_none(),
+        "Git's squash message while the field is empty"
+    );
+
+    cx.update(|_window, app| {
+        input.update(app, |input, cx| input.set_text("Add the login form", cx));
+    });
+
+    let options = options(&view, cx);
+    assert_eq!(options.method, MergeMethod::Squash);
+    assert_eq!(
+        options.squash_message.as_deref(),
+        Some("Add the login form")
+    );
+    assert_eq!(options.merge_message, None);
 }
 
 #[gpui::test]

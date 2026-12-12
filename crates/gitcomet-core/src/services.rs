@@ -2057,6 +2057,14 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// The commit message the last [`Self::squash_ref_with_output`] prepared:
+    /// Git's SQUASH_MSG, which lists the squashed commits.
+    fn prepared_squash_message(&self) -> Result<String> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "squashing a specific ref is not implemented for this backend",
+        )))
+    }
+
     /// Builds the default combined message for squashing the linear commit
     /// range `oldest..=head`: the oldest commit's full message first, younger
     /// messages appended as paragraphs.

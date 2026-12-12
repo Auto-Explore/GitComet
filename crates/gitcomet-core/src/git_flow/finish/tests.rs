@@ -498,7 +498,7 @@ fn test_each_merge_method_maps_to_its_step() {
         FlowStep::Squash {
             branch: "feature/x".to_owned(),
             into: "develop".to_owned(),
-            message: "Add x".to_owned(),
+            message: Some("Add x".to_owned()),
             hooks: GitHooks::Skip,
         }
     );

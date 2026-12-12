@@ -110,7 +110,7 @@ Rebase first starts ticked with `finish.rebase`, `finish.merge = rebase` or `ups
 - **Delete `<branch>`**: ticked unless `finish.keep` or `finish.keeplocal` is set.
 - **Also delete `<remote>/<branch>`**: shown only for a published branch. It starts unticked, then remembers the last choice for the repository and branch type. No setting ticks it.
 - **Push to `<remote>` afterwards**: `finish.push`.
-- Under **More options**, the merge and update messages, with `finish.mergemessage` and `finish.updatemessage` templates, and **Skip commit hooks** from `finish.noverify`.
+- Under **More options**, the merge or squash message and the update message, with `finish.mergemessage` and `finish.updatemessage` templates, and **Skip commit hooks** from `finish.noverify`. An empty squash message commits Git's, which lists the squashed commits.
 
 ### What stops a finish
 
@@ -214,7 +214,7 @@ Only a state file marks a paused finish. A plain conflicting merge of `feature/x
 - **What `develop` takes.** After a release or hotfix, `develop` takes the tag, as in AVH, so `git describe` works there. git-flow-next merges `main` into `develop`.
 - **Hotfix and an open release.** A hotfix also merges into each open release branch, so the release doesn't lose the fix. AVH 1.12.3 and git-flow-next skip it.
 - **Merge messages name the destination.** Git leaves out "into main" for `main` and `master`; GitComet always writes it.
-- **Squash message.** "Squash branch '`<branch>`' into `<target>`", where AVH keeps Git's list of commits and git-flow-next writes "Squashed commit of branch '`<branch>`'".
+- **Squash message.** Git's list of the squashed commits, as in AVH. git-flow-next writes "Squashed commit of branch '`<branch>`'".
 - **Tag message.** Without a tag-message filter, AVH appends the tag name to the message. GitComet keeps the message as typed.
 - **Remote branch deletion** only when you tick it; see [Options](#options). AVH and git-flow-next delete it by default.
 - **One fetch, one push**, and the preview is what runs; see [Every command's shape](#every-commands-shape).

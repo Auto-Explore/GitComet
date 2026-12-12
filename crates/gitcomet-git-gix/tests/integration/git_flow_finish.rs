@@ -130,6 +130,20 @@ pub(crate) fn subject(repo: &Path, revision: &str) -> String {
         .to_owned()
 }
 
+fn message(repo: &Path, revision: &str) -> String {
+    git_stdout(repo, &["log", "-1", "--format=%B", revision])
+        .trim_end()
+        .to_owned()
+}
+
+/// Git's SQUASH_MSG names each squashed commit with its indented message.
+fn lists_squashed_commits(message: &str, subjects: &[&str]) -> bool {
+    message.starts_with("Squashed commit of the following:\n")
+        && subjects
+            .iter()
+            .all(|subject| message.lines().any(|line| line == format!("    {subject}")))
+}
+
 pub(crate) fn config_value(repo: &Path, key: &str) -> Option<String> {
     let output = git_output(repo, &["config", "--get", key]);
     output
@@ -310,12 +324,31 @@ fn feature_finish_runs_every_merge_method() {
         };
         assert_eq!(parents(repo, "develop"), expected, "{method:?}");
         if method == MergeMethod::Squash {
-            assert_eq!(
-                subject(repo, "develop"),
-                "Squash branch 'feature/x' into develop"
+            let message = message(repo, "develop");
+            assert!(
+                lists_squashed_commits(&message, &["feature/x 0", "feature/x 1"]),
+                "{message}"
             );
+            assert!(!repo.join(".git/SQUASH_MSG").exists());
         }
     }
+}
+
+#[test]
+fn a_typed_squash_message_replaces_gits() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    topic(repo, "feature/x", "develop", &[("f1.txt", "1\n")]);
+
+    completed(finish(repo, "feature/x", |options| {
+        options.method = MergeMethod::Squash;
+        options.squash_message = Some("Add the login form\n\nWith validation.".to_owned());
+    }));
+
+    assert_eq!(
+        message(repo, "develop"),
+        "Add the login form\n\nWith validation."
+    );
 }
 
 #[test]
@@ -569,9 +602,10 @@ fn a_squash_conflict_pauses_then_continue_commits_it_or_abort_resets_the_target(
             run_git(repo, &["add", "a.txt"]);
             continued(repo);
             assert_eq!(parents(repo, "develop"), std::slice::from_ref(&develop));
-            assert_eq!(
-                subject(repo, "develop"),
-                "Squash branch 'feature/x' into develop"
+            let message = message(repo, "develop");
+            assert!(
+                lists_squashed_commits(&message, &["feature/x 0"]),
+                "{message}"
             );
             assert!(!exists(repo, "refs/heads/feature/x"));
         } else {
@@ -866,6 +900,7 @@ impl GitRepository for CutOff {
         rebase_abort_with_output(&self) -> Result<CommandOutput>;
         merge_ref_with_output(&self, reference: &str, options: &MergeOptions) -> Result<CommandOutput>;
         squash_ref_with_output(&self, reference: &str) -> Result<CommandOutput>;
+        prepared_squash_message(&self) -> Result<String>;
         merge_abort_with_output(&self) -> Result<CommandOutput>;
         reset_with_output(&self, target: &str, mode: ResetMode) -> Result<CommandOutput>;
         create_tag_with_output(&self, name: &str, target: &str, kind: &TagKind) -> Result<CommandOutput>;

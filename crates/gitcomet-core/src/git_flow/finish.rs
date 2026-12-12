@@ -10,9 +10,7 @@ use crate::git_flow::classify::{FlowRole, classify};
 use crate::git_flow::config::{FlowConfig, MergeStrategy, TopicType};
 use crate::git_flow::defaults::{DefaultsRequest, FlowDefaults};
 use crate::git_flow::facts::{BranchWorktree, FactsRequest, FlowFacts, LocalBranch};
-use crate::git_flow::messages::{
-    default_merge_message, default_squash_message, default_update_message, expand_template,
-};
+use crate::git_flow::messages::{default_merge_message, default_update_message, expand_template};
 use crate::git_flow::plan::{
     FlowBlocker, FlowCommand, FlowFetch, FlowPlan, FlowStep, PlanResult, RemoteDelete,
     UpdateSource, fetch_allowed, published_refspecs, read_tips,
@@ -537,10 +535,7 @@ fn merge_step(
         return FlowStep::Squash {
             branch: branch.name.clone(),
             into: target.name.clone(),
-            message: options
-                .squash_message
-                .clone()
-                .unwrap_or_else(|| default_squash_message(&branch.name, &target.name)),
+            message: options.squash_message.clone(),
             hooks: options.hooks,
         };
     }

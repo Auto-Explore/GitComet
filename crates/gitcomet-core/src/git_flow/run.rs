@@ -147,6 +147,14 @@ fn original_positions(plan: &FlowPlan, facts: &FlowFacts) -> Vec<(String, Commit
     positions
 }
 
+/// A squash's commit message: the one chosen, else the one Git prepared.
+fn squash_message(repo: &dyn GitRepository, chosen: Option<&String>) -> Result<String> {
+    match chosen {
+        Some(message) => Ok(message.clone()),
+        None => repo.prepared_squash_message(),
+    }
+}
+
 /// A new worktree's path that already holds something. `git worktree add`
 /// would refuse it only after the steps before it ran, so the run checks
 /// before its first step.
@@ -517,8 +525,10 @@ impl<'a> Run<'a> {
             (FlowPause::Squash, Some(step @ FlowStep::Squash { message, hooks, .. }))
                 if !self.is_done(step)? =>
             {
-                self.repo.commit_with_hooks(message, None, *hooks)?;
-                self.note(format!("Commit the squash: {message}"));
+                let message = squash_message(self.repo, message.as_ref())?;
+                self.repo.commit_with_hooks(&message, None, *hooks)?;
+                let subject = message.lines().next().unwrap_or_default();
+                self.note(format!("Commit the squash: {subject}"));
             }
             _ => {}
         }
