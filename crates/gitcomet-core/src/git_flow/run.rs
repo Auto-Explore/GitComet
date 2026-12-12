@@ -47,6 +47,8 @@ pub enum FlowRefusal {
         exit_code: Option<i32>,
         output: String,
     },
+    #[error("There is no .gitflow file to take the settings from.")]
+    NoSharedFile,
     /// AVH's state names the target only, and no topic branch is being
     /// merged into it.
     #[error("The paused finish into {target} doesn't say which branch it was finishing.")]
@@ -73,7 +75,7 @@ fn hook_failed_text(hook: &str, exit_code: Option<i32>, output: &str) -> String 
     }
 }
 
-fn refused(refusal: FlowRefusal) -> Error {
+pub(crate) fn refused(refusal: FlowRefusal) -> Error {
     Error::new(ErrorKind::GitFlow(refusal))
 }
 

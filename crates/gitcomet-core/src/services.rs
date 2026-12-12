@@ -1112,6 +1112,16 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// Writes `entries` as the repository's `.gitflow`, replacing it.
+    fn write_git_flow_shared_file(
+        &self,
+        _entries: &[crate::git_flow::inputs::ConfigEntry],
+    ) -> Result<()> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "the Git Flow shared file is not implemented for this backend",
+        )))
+    }
+
     /// The text of a Git Flow tag message file, `path` being relative to the
     /// worktree root.
     fn read_git_flow_message_file(&self, _path: &Path) -> Result<String> {

@@ -1092,6 +1092,14 @@ impl GitRepository for GixRepo {
         self.clear_foreign_git_flow_state_impl()
     }
 
+    fn write_git_flow_shared_file(
+        &self,
+        entries: &[gitcomet_core::git_flow::inputs::ConfigEntry],
+    ) -> Result<()> {
+        let _operation = self.operation_lease()?;
+        self.write_git_flow_shared_file_impl(entries)
+    }
+
     fn read_git_flow_message_file(&self, path: &Path) -> Result<String> {
         let _operation = self.operation_lease()?;
         let path = self.spec.workdir.join(path);

@@ -3,6 +3,7 @@
 use crate::git_flow::config::{FlowConfig, FlowProblem};
 use crate::git_flow::inputs::{GitFlowInputs, SharedFlowFile};
 use crate::git_flow::record::PausedOperation;
+use crate::git_flow::shared::{SharedDifference, auto_init, shared_diff};
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct GitFlowSnapshot {
@@ -11,6 +12,19 @@ pub struct GitFlowSnapshot {
     pub problems: Vec<FlowProblem>,
     /// The finish paused in this worktree, which Continue and Abort act on.
     pub paused: Option<PausedOperation>,
+    /// The readable `.gitflow`; `None` when there is none.
+    pub shared: Option<SharedSettings>,
+    /// `Some(trust)` when `.gitflow` is to be copied as the repository opens.
+    pub auto_init: Option<bool>,
+}
+
+/// What the committed `.gitflow` holds against the clone's settings.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub struct SharedSettings {
+    /// The file's settings, for Setup's "From .gitflow" preset; `None` when
+    /// they set nothing up.
+    pub config: Option<FlowConfig>,
+    pub differences: Vec<SharedDifference>,
 }
 
 impl GitFlowSnapshot {
@@ -27,10 +41,19 @@ impl GitFlowSnapshot {
                 problems.push(FlowProblem::StateFileUnreadable { message });
                 None
             });
+        let shared = match &inputs.shared_file {
+            SharedFlowFile::Present(file) => Some(SharedSettings {
+                config: FlowConfig::parse(file).config,
+                differences: shared_diff(&inputs.config, file),
+            }),
+            SharedFlowFile::Absent | SharedFlowFile::Unreadable(_) => None,
+        };
         Self {
             config: parsed.config,
             problems,
             paused,
+            shared,
+            auto_init: auto_init(inputs),
         }
     }
 }

@@ -15,6 +15,7 @@ pub mod record;
 pub mod run;
 pub mod settings;
 pub mod setup;
+pub mod shared;
 pub mod snapshot;
 pub mod update;
 pub mod version;

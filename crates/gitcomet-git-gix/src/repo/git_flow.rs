@@ -66,6 +66,32 @@ impl GixRepo {
         remove_optional(&git_dir.join(AVH_MERGE_BASE))
     }
 
+    pub(super) fn write_git_flow_shared_file_impl(&self, entries: &[ConfigEntry]) -> Result<()> {
+        let repo = self.repo();
+        let Some(workdir) = repo.workdir() else {
+            return Err(Error::new(ErrorKind::Backend(
+                "a bare repository has no .gitflow".to_owned(),
+            )));
+        };
+        let path = workdir.join(SHARED_FILE_NAME);
+        let mut file = gix::config::File::new(gix::config::file::Metadata::from(
+            gix::config::Source::Local,
+        ));
+        for entry in entries {
+            let Some(key) = FlowKey::parse(&entry.key) else {
+                continue;
+            };
+            let mut section = file
+                .section_mut_or_create_new(SECTION, subsection(&key))
+                .map_err(|error| config_edit_error(&key, error))?;
+            section
+                .push(&key.name, entry.value.as_deref().map(BStr::new))
+                .map_err(|error| config_edit_error(&key, error))?;
+        }
+        super::patch::write_replacing_destination(&path, &file.to_bstring())
+            .map_err(|error| io_error(error, &path))
+    }
+
     pub(super) fn apply_git_flow_config_impl(&self, edits: &[ConfigEdit]) -> Result<()> {
         let repo = self.repo_with_current_config()?;
         super::porcelain::edit_local_config_strict(&repo, |config| {
