@@ -6,7 +6,8 @@ use super::super::{DIALOG_900_WIDTH, PopoverHost, dialog_cancel_button, popover_
 use super::availability::{branch_names, flow_config};
 use super::check::check;
 use super::form::{FormMode, SettingsForm};
-use super::{settings, setup, table};
+use super::setup::SetupPreset;
+use super::{settings, setup, shared, table};
 use crate::theme::AppTheme;
 use crate::view::GitFlowPopoverKind;
 use crate::view::components;
@@ -32,20 +33,43 @@ fn labels(mode: FormMode) -> (&'static str, &'static str, &'static str) {
     }
 }
 
+/// The settings of the committed `.gitflow`, when it sets Git Flow up.
+fn shared_config(repo: &RepoState) -> Option<&FlowConfig> {
+    match &repo.git_flow {
+        Loadable::Ready(snapshot) => snapshot.shared.as_ref()?.config.as_ref(),
+        _ => None,
+    }
+}
+
+/// `preset`'s rows: the file's for From .gitflow, else the preset over the
+/// repository's own production branch.
+fn preset_config(repo: &RepoState, preset: SetupPreset, remote: &str) -> FlowConfig {
+    match (preset, shared_config(repo)) {
+        (SetupPreset::Shared, Some(shared)) => shared.clone(),
+        (SetupPreset::Shared, None) => FlowPreset::Custom.config(production_branch(repo, remote)),
+        (SetupPreset::Fixed(preset), _) => FlowConfig {
+            remote: remote.to_owned(),
+            ..preset.config(production_branch(repo, remote))
+        },
+    }
+}
+
 /// What the dialog opens with: the saved settings for Settings, else the
-/// classic preset over the repository's own production branch.
+/// `.gitflow` settings when there are some, else the classic preset.
 fn initial_form(repo: &RepoState, kind: &GitFlowPopoverKind) -> (FormMode, FlowConfig) {
     let saved = flow_config(repo);
     if let (GitFlowPopoverKind::Settings, Some(saved)) = (kind, saved) {
         return (FormMode::Settings, saved.clone());
     }
     let remote = saved.map_or(DEFAULT_REMOTE, |saved| saved.remote.as_str());
-    let preset = FlowPreset::Classic;
-    let config = FlowConfig {
-        remote: remote.to_owned(),
-        ..preset.config(production_branch(repo, remote))
+    let preset = match shared_config(repo) {
+        Some(_) => SetupPreset::Shared,
+        None => SetupPreset::Fixed(FlowPreset::Classic),
     };
-    (FormMode::Setup { preset }, config)
+    (
+        FormMode::Setup { preset },
+        preset_config(repo, preset, remote),
+    )
 }
 
 impl PopoverHost {
@@ -108,21 +132,20 @@ impl PopoverHost {
 
     pub(in crate::view::panels::popover) fn select_git_flow_preset(
         &mut self,
-        preset: FlowPreset,
+        preset: SetupPreset,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(form) = self.git_flow.settings.as_ref() else {
             return;
         };
-        let production = self
-            .git_flow_repo(form.repo_id)
-            .map_or(FALLBACK_PRODUCTION, |repo| {
-                production_branch(repo, form.remote())
-            });
+        let config = match self.git_flow_repo(form.repo_id) {
+            Some(repo) => preset_config(repo, preset, form.remote()),
+            None => FlowPreset::Custom.config(FALLBACK_PRODUCTION),
+        };
         if let Some(form) = self.git_flow.settings.as_mut() {
             form.mode = FormMode::Setup { preset };
-            form.set_rows(&preset.config(production), window, cx);
+            form.set_rows(&config, window, cx);
         }
         cx.notify();
     }
@@ -221,17 +244,25 @@ pub(in crate::view::panels::popover) fn panel(
         problems.extend(saved.missing_bases(branches.iter().map(|branch| branch.name.as_str())));
     }
 
+    let shared = match repo.map(|repo| &repo.git_flow) {
+        Some(Loadable::Ready(snapshot)) => Some(snapshot.shared.as_ref()),
+        _ => None,
+    };
     let mut dialog = ConfirmDialog::new(title, DIALOG_900_WIDTH);
     match form.mode {
         FormMode::Setup { preset } => {
-            dialog = dialog.section(setup::preset_picker(preset, theme, cx));
+            let has_shared = repo.and_then(shared_config).is_some();
+            dialog = dialog.section(setup::preset_picker(preset, has_shared, theme, cx));
         }
-        FormMode::Settings if !problems.is_empty() => {
-            dialog = dialog
-                .section(settings::problems(&problems, theme, cx))
-                .divider(theme);
+        FormMode::Settings => {
+            if !problems.is_empty() {
+                dialog = dialog.section(settings::problems(&problems, theme, cx));
+            }
+            if let Some(shared) = shared {
+                dialog = dialog.section(shared::section(form, shared, theme, cx));
+            }
+            dialog = dialog.divider(theme);
         }
-        FormMode::Settings => {}
     }
     // A fixed height either way, so the footer stays put while typing.
     let notes = if report.errors.is_empty() {

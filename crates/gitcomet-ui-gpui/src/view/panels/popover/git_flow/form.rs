@@ -3,9 +3,10 @@
 
 use super::super::PopoverHost;
 use super::super::host::single_line_input;
+use super::setup::SetupPreset;
 use crate::view::components::TextInput;
 use gitcomet_core::git_flow::config::{BaseBranch, FlowConfig, MergeStrategy, TopicType};
-use gitcomet_core::git_flow::settings::{FlowPreset, SettingsError};
+use gitcomet_core::git_flow::settings::SettingsError;
 use gitcomet_state::model::RepoId;
 use gitcomet_ui_kit::focus_order;
 use gpui::{App, Entity, FocusHandle, Subscription, Window};
@@ -20,7 +21,7 @@ const MERGE_METHODS: [MergeStrategy; 4] = [
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) enum FormMode {
-    Setup { preset: FlowPreset },
+    Setup { preset: SetupPreset },
     Settings,
 }
 
@@ -32,6 +33,9 @@ pub(in crate::view) struct SettingsForm {
     pub(in crate::view::panels::popover) bases: Vec<BaseRow>,
     pub(in crate::view::panels::popover) topics: Vec<TopicRow>,
     next_key: usize,
+    /// "Use paths from .gitflow", unticked until the user ticks it.
+    pub(in crate::view::panels::popover) trust_paths: bool,
+    pub(in crate::view::panels::popover) trust_focus: FocusHandle,
 }
 
 pub(in crate::view::panels::popover) struct BaseRow {
@@ -207,6 +211,8 @@ impl SettingsForm {
             bases: Vec::new(),
             topics: Vec::new(),
             next_key: 0,
+            trust_paths: false,
+            trust_focus: focus_order::field(cx),
         };
         form.set_rows(&config, window, cx);
         form

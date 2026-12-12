@@ -4,6 +4,7 @@ use super::*;
 use crate::view::command_palette::{COMMANDS, Needs, PaletteContext, unavailable_reason};
 use crate::view::commands::Command;
 use crate::view::panels::popover::git_flow::form::FormMode;
+use crate::view::panels::popover::git_flow::setup::SetupPreset;
 use gitcomet_core::domain::{Branch, CommitId, RepoSpec, RepositoryMode};
 use gitcomet_core::git_flow::config::FlowConfig;
 use gitcomet_core::git_flow::inputs::{ConfigEntry, GitFlowInputs};
@@ -145,7 +146,7 @@ fn setup_starts_from_the_classic_preset_on_the_repository_production_branch(
     assert_eq!(
         form_mode(&view, cx),
         FormMode::Setup {
-            preset: FlowPreset::Classic
+            preset: SetupPreset::Fixed(FlowPreset::Classic)
         }
     );
     let config = form_config(&view, cx);
@@ -170,7 +171,7 @@ fn choosing_a_preset_replaces_the_rows(cx: &mut gpui::TestAppContext) {
     assert_eq!(
         form_mode(&view, cx),
         FormMode::Setup {
-            preset: FlowPreset::GitHubFlow
+            preset: SetupPreset::Fixed(FlowPreset::GitHubFlow)
         }
     );
 }

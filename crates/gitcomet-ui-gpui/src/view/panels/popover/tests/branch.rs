@@ -34,6 +34,8 @@ pub(super) struct TrackingRepo {
     actions: Arc<Mutex<Vec<String>>>,
     unmerged_branches: Arc<Mutex<BTreeSet<String>>>,
     worktree_removal_blocker: Arc<Mutex<Option<WorktreeRemovalBlocker>>>,
+    /// What `git_flow_inputs` reads as `.gitflow`.
+    shared_file: Arc<Mutex<gitcomet_core::git_flow::inputs::SharedFlowFile>>,
 }
 
 impl TrackingRepo {
@@ -47,7 +49,15 @@ impl TrackingRepo {
             actions: Arc::new(Mutex::new(Vec::new())),
             unmerged_branches: Arc::new(Mutex::new(BTreeSet::new())),
             worktree_removal_blocker: Arc::new(Mutex::new(None)),
+            shared_file: Arc::new(Mutex::new(Default::default())),
         }
+    }
+
+    pub(super) fn set_shared_file(&self, file: gitcomet_core::git_flow::inputs::SharedFlowFile) {
+        *self
+            .shared_file
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner()) = file;
     }
 
     /// `branch -d` refuses it until it is force-deleted.
@@ -228,6 +238,28 @@ impl GitRepository for TrackingRepo {
         Err(Error::new(ErrorKind::Unsupported(
             "diffs are not needed in create-branch popover tests",
         )))
+    }
+
+    fn git_flow_inputs(
+        &self,
+        _cancellation: &gitcomet_core::services::CancellationToken,
+    ) -> Result<gitcomet_core::git_flow::inputs::GitFlowInputs> {
+        Ok(gitcomet_core::git_flow::inputs::GitFlowInputs {
+            shared_file: self
+                .shared_file
+                .lock()
+                .unwrap_or_else(|poisoned| poisoned.into_inner())
+                .clone(),
+            ..Default::default()
+        })
+    }
+
+    fn write_git_flow_shared_file(
+        &self,
+        entries: &[gitcomet_core::git_flow::inputs::ConfigEntry],
+    ) -> Result<()> {
+        self.record(format!("gitflow-file:{}", entries.len()));
+        Ok(())
     }
 
     fn apply_git_flow_config(
