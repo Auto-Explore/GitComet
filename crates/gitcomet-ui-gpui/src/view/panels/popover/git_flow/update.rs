@@ -183,7 +183,7 @@ fn option_sections(
         let parent = finish_target(topic, &options.branch, facts);
         sections.push(popover_detail(theme, format!("From {parent}")).into_any_element());
     }
-    sections.push(input_label(theme, "Method").into_any_element());
+    sections.push(input_label(theme, "Merge method").into_any_element());
     sections.push(method_pills(options.method, theme, cx).into_any_element());
     if rewrites_published(facts, options) {
         sections.push(

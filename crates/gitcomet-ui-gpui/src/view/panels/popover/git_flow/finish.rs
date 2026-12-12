@@ -506,7 +506,7 @@ fn tag_rows(
         form,
         FinishBox::Tag,
         "git_flow_finish_tag",
-        "Tag the release",
+        "Create a tag",
         tagged,
         theme,
         cx,

@@ -221,6 +221,14 @@ fn test_update_plan_fast_forwards_a_stale_parent_only_when_asked() {
             parent: "develop".to_owned(),
         }])
     );
+    let up_to_date = FlowBlocker::UpToDate {
+        branch: "feature/x".to_owned(),
+        parent: "develop".to_owned(),
+    };
+    assert_eq!(
+        up_to_date.to_string(),
+        "feature/x is up to date with develop."
+    );
 }
 
 #[test]

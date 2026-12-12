@@ -661,7 +661,7 @@ impl fmt::Display for FlowBlocker {
                 "{into} can't fast-forward to {branch}. Rebase first or choose another merge method."
             ),
             Self::UpToDate { branch, parent } => {
-                write!(f, "{branch} already has everything in {parent}.")
+                write!(f, "{branch} is up to date with {parent}.")
             }
             Self::NoParent { branch } => {
                 write!(f, "{branch} has no parent branch to integrate into.")

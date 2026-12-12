@@ -164,11 +164,12 @@ pub(super) fn blocker_row(
     theme: AppTheme,
     cx: &mut gpui::Context<PopoverHost>,
 ) -> gpui::Div {
-    let text = note(
-        theme,
-        theme.colors.status.danger.foreground,
-        blocker.to_string(),
-    );
+    // Nothing to do is no fault, so it reads calm.
+    let color = match blocker {
+        FlowBlocker::UpToDate { .. } => theme.colors.foreground.secondary,
+        _ => theme.colors.status.danger.foreground,
+    };
+    let text = note(theme, color, blocker.to_string());
     let pullable = matches!(
         blocker,
         FlowBlocker::BehindRemote { branch, .. } if checked_out_branch(repo) == Some(branch.as_str())

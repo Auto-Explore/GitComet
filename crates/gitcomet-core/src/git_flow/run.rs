@@ -345,8 +345,8 @@ pub fn discard_unreadable_record(
 }
 
 /// What to do about a command paused at conflicts.
-pub const PAUSED_AT_CONFLICTS: &str = "Git Flow paused at conflicts. Resolve them, then choose \
-     Continue to go on, or Abort to put the branches back.";
+pub const PAUSED_AT_CONFLICTS: &str =
+    "Resolve the conflicts, then choose Continue, or Abort to put the branches back.";
 
 /// Git's conflict text says to commit or abort the merge; a paused command
 /// goes on with Continue or Abort instead. Git's own output stays below.

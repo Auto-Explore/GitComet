@@ -5,7 +5,7 @@
 use super::super::host::single_line_input;
 use super::super::{
     ConfirmDialog, DIALOG_540_WIDTH, PopoverHost, checkbox_row, dialog_cancel_button, hotkey_hint,
-    input_label,
+    input_label, popover_detail,
 };
 use super::availability::flow_config;
 use super::dialog_parts::{field, has_remote, planned_sections, published_branches, runnable_plan};
@@ -193,10 +193,14 @@ fn option_sections(
     cx: &mut gpui::Context<PopoverHost>,
 ) -> Vec<gpui::AnyElement> {
     let theme = AppTheme::current(cx);
-    let mut sections = vec![
-        input_label(theme, "Tag").into_any_element(),
+    let mut sections = Vec::new();
+    if let Some(parent) = integrate_parent(config, &options.branch) {
+        sections.push(popover_detail(theme, format!("Into {}", parent.name)).into_any_element());
+    }
+    sections.extend([
+        input_label(theme, "Tag name").into_any_element(),
         field(&form.tag_name).into_any_element(),
-    ];
+    ]);
     if has_remote(repo, config) {
         sections.push(check(
             form,
@@ -232,11 +236,7 @@ pub(in crate::view::panels::popover) fn panel(
         return div();
     };
     let options = form.current_options(cx);
-    let title = match integrate_parent(config, &options.branch) {
-        Some(parent) => format!("Integrate {} into {}", options.branch, parent.name),
-        None => format!("Integrate {}", options.branch),
-    };
-    let dialog = ConfirmDialog::new(title, DIALOG_540_WIDTH);
+    let dialog = ConfirmDialog::new(format!("Integrate {}", options.branch), DIALOG_540_WIDTH);
     let can_integrate = runnable(&options, repo, config).is_some();
     let dialog = planned_sections(
         dialog,
