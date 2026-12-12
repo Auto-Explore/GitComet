@@ -6,12 +6,14 @@ mod dialog;
 mod dialog_parts;
 pub(in crate::view) mod finish;
 pub(in crate::view) mod form;
+pub(in crate::view) mod integrate;
 mod popover;
 mod settings;
 mod setup;
 pub(in crate::view) mod start;
 mod table;
 mod type_pills;
+pub(in crate::view) mod update;
 
 pub(super) use popover::panel;
 
@@ -21,4 +23,6 @@ pub(in crate::view) struct GitFlowForms {
     pub(in crate::view::panels::popover) settings: Option<form::SettingsForm>,
     pub(in crate::view::panels::popover) start: Option<start::StartForm>,
     pub(in crate::view::panels::popover) finish: Option<finish::FinishForm>,
+    pub(in crate::view::panels::popover) update: Option<update::UpdateForm>,
+    pub(in crate::view::panels::popover) integrate: Option<integrate::IntegrateForm>,
 }

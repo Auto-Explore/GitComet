@@ -22,13 +22,13 @@ use gitcomet_state::model::{
     RepositoryPreferencesSnapshot, SharedRepositoryPreferences,
 };
 
-const FEATURE: &str = "feature/login";
+pub(super) const FEATURE: &str = "feature/login";
 
-fn tip(fill: char) -> CommitId {
+pub(super) fn tip(fill: char) -> CommitId {
     CommitId(Arc::from(fill.to_string().repeat(40)))
 }
 
-fn local(name: &str, fill: char) -> LocalBranch {
+pub(super) fn local(name: &str, fill: char) -> LocalBranch {
     LocalBranch {
         name: name.to_owned(),
         tip: tip(fill),
@@ -38,7 +38,7 @@ fn local(name: &str, fill: char) -> LocalBranch {
 
 /// `feature/login` two commits ahead of `develop`, published on origin
 /// when `published`, in a worktree that is clean when `clean`.
-fn facts(published: bool, clean: bool) -> FlowFacts {
+pub(super) fn facts(published: bool, clean: bool) -> FlowFacts {
     FlowFacts {
         head: Some(FEATURE.to_owned()),
         branches: vec![
@@ -76,7 +76,7 @@ fn facts(published: bool, clean: bool) -> FlowFacts {
     }
 }
 
-fn feature_repo(
+pub(super) fn feature_repo(
     workdir: std::path::PathBuf,
     facts: FlowFacts,
     remembered: Option<bool>,
@@ -279,8 +279,12 @@ fn the_next_action_menu_recommends_finish_then_continue_and_abort(cx: &mut gpui:
             .collect()
     };
     assert_eq!(
-        menu_for(classic_snapshot(), cx)[..2],
-        ["Finish feature \u{201c}login\u{201d}…", "Start feature…"]
+        menu_for(classic_snapshot(), cx)[..3],
+        [
+            "Finish feature \u{201c}login\u{201d}…",
+            "Update from develop…",
+            "Start feature…"
+        ]
     );
     assert_eq!(
         menu_for(paused(Some(FlowPause::Merge)), cx),
@@ -424,7 +428,7 @@ fn the_palette_rows_follow_the_paused_finish() {
     let paused_context = context(&repo);
     assert_eq!(
         unavailable_reason(Needs::GitFlowFinish, &paused_context),
-        Some("Continue or abort the paused finish first.")
+        Some("Continue or abort the paused Git Flow command first.")
     );
     assert_eq!(
         unavailable_reason(Needs::GitFlowContinue, &paused_context),

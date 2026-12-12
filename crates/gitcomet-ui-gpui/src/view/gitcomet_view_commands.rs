@@ -21,6 +21,8 @@ enum GitFlowCommand {
     Start,
     NextAction,
     Finish,
+    Update,
+    Integrate,
     Continue,
     Abort,
 }
@@ -155,6 +157,18 @@ impl GitCometView {
                 .map(|branch| GitFlowPopoverKind::Finish {
                     branch: branch.to_owned(),
                 }),
+            GitFlowCommand::Update => self
+                .active_repo()
+                .and_then(git_flow_availability::finishable_branch)
+                .map(|branch| GitFlowPopoverKind::Update {
+                    branch: branch.to_owned(),
+                }),
+            GitFlowCommand::Integrate => self
+                .active_repo()
+                .and_then(git_flow_availability::integrable_branch)
+                .map(|branch| GitFlowPopoverKind::Integrate {
+                    branch: branch.to_owned(),
+                }),
             GitFlowCommand::Continue => {
                 self.resume_git_flow();
                 None
@@ -166,7 +180,7 @@ impl GitCometView {
         }
     }
 
-    /// Continues the paused finish, or pushes again when only its push failed.
+    /// Continues the paused command, or pushes again when only its push failed.
     fn resume_git_flow(&mut self) {
         let Some(repo) = self.active_repo() else {
             return;
@@ -417,6 +431,8 @@ impl GitCometView {
             Command::StartGitFlowBranch => self.git_flow(GitFlowCommand::Start, window, cx),
             Command::GitFlowNextAction => self.git_flow(GitFlowCommand::NextAction, window, cx),
             Command::FinishGitFlowBranch => self.git_flow(GitFlowCommand::Finish, window, cx),
+            Command::UpdateGitFlowBranch => self.git_flow(GitFlowCommand::Update, window, cx),
+            Command::IntegrateGitFlowBranch => self.git_flow(GitFlowCommand::Integrate, window, cx),
             Command::ContinueGitFlow => self.git_flow(GitFlowCommand::Continue, window, cx),
             Command::AbortGitFlow => self.git_flow(GitFlowCommand::Abort, window, cx),
             Command::PruneMergedBranches => {

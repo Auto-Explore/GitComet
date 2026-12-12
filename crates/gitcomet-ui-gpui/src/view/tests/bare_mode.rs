@@ -321,6 +321,8 @@ fn bare_palette_refuses_working_file_actions_but_keeps_repository_and_tool_prere
         Command::GitFlowSettings,
         Command::StartGitFlowBranch,
         Command::FinishGitFlowBranch,
+        Command::UpdateGitFlowBranch,
+        Command::IntegrateGitFlowBranch,
         Command::ContinueGitFlow,
         Command::AbortGitFlow,
     ] {

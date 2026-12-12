@@ -1,5 +1,5 @@
-//! Confirming Abort of a paused finish, or discarding paused-finish state
-//! that can't be read.
+//! Confirming Abort of a paused Git Flow command, or discarding paused
+//! state that can't be read.
 
 use super::super::{ConfirmDialog, DIALOG_420_WIDTH, PopoverHost, dialog_cancel_button};
 use super::availability::{GitFlowPause, git_flow_pause};
@@ -30,12 +30,12 @@ pub(in crate::view::panels::popover) fn panel(
             problem = Some((*reason).to_owned());
             (
                 "Discard the Git Flow record?".to_owned(),
-                "The record of the paused finish can't be read. Discarding it \
-                 lets Git Flow run again. Branches the finish moved are not put \
-                 back."
+                "The record of the paused Git Flow command can't be read. \
+                 Discarding it lets Git Flow run again. Branches it moved are \
+                 not put back."
                     .to_owned(),
                 "git_flow_discard_go",
-                "Discard the record",
+                "Discard the record".to_owned(),
                 GitFlowMsg::DiscardRecord { repo_id },
             )
         }
@@ -53,20 +53,23 @@ pub(in crate::view::panels::popover) fn panel(
                     .unwrap_or_default()
             ),
             "git_flow_abort_go",
-            "Abort finish",
+            "Abort finish".to_owned(),
             GitFlowMsg::Abort { repo_id },
         ),
-        GitFlowPause::Paused { branch, .. } => {
+        GitFlowPause::Paused {
+            branch, command, ..
+        } => {
             let branch = branch.unwrap_or("the branch");
+            let noun = command.noun();
             (
-                format!("Abort finishing {branch}?"),
+                format!("Abort {} {branch}?", command.gerund()),
                 format!(
-                    "Puts back every branch the finish moved, deletes the tag \
+                    "Puts back every branch the {noun} moved, deletes any tag \
                      it created and checks out {branch}. Nothing reached the \
                      remote."
                 ),
                 "git_flow_abort_go",
-                "Abort finish",
+                format!("Abort {noun}"),
                 GitFlowMsg::Abort { repo_id },
             )
         }

@@ -79,6 +79,12 @@ impl PopoverHost {
             GitFlowPopoverKind::Finish { branch } => {
                 return self.prepare_git_flow_finish(repo_id, branch, window, cx);
             }
+            GitFlowPopoverKind::Update { branch } => {
+                return self.prepare_git_flow_update(repo_id, branch, window, cx);
+            }
+            GitFlowPopoverKind::Integrate { branch } => {
+                return self.prepare_git_flow_integrate(repo_id, branch, window, cx);
+            }
             GitFlowPopoverKind::AbortConfirm => {
                 window.focus(self.tab_scope.container(), cx);
                 return;

@@ -593,7 +593,15 @@ pub(crate) enum GitFlowPopoverKind {
     Finish {
         branch: String,
     },
-    /// Abort the paused finish, or discard its unreadable record.
+    /// Update a topic branch from its parent.
+    Update {
+        branch: String,
+    },
+    /// Integrate a base branch into its parent.
+    Integrate {
+        branch: String,
+    },
+    /// Abort the paused command, or discard its unreadable record.
     AbortConfirm,
     NextActionMenu,
 }

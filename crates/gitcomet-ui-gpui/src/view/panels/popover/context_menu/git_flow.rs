@@ -9,6 +9,7 @@ use crate::view::panels::{ContextMenuAction, ContextMenuItem, ContextMenuModel, 
 use crate::view::{GitFlowPopoverKind, PopoverKind};
 use gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE;
 use gitcomet_core::git_flow::config::TopicType;
+use gitcomet_core::git_flow::integrate::integrate_parent;
 use gitcomet_core::git_flow::next_action::{FlowAction, next_actions, type_label};
 use gitcomet_state::model::{RepoId, RepoState};
 use gpui::SharedString;
@@ -76,7 +77,7 @@ pub(super) fn start_entry(
 
 /// "Finish <type> “<name>”…" for a branch Git Flow finishes; `None` for
 /// any other branch, and while a finish is paused here.
-pub(super) fn finish_entry(
+fn finish_entry(
     repo_id: RepoId,
     repo: Option<&RepoState>,
     branch: &str,
@@ -103,15 +104,82 @@ pub(super) fn finish_entry(
     })
 }
 
-/// Continue, or Retry push after a finish whose push alone failed; `None`
+/// "Update from <parent>…" for a branch Git Flow finishes; `None` for any
+/// other branch, and while a command is paused here. The label names the
+/// type's parent; the dialog shows a recorded base once its facts load.
+fn update_entry(
+    repo_id: RepoId,
+    repo: Option<&RepoState>,
+    branch: &str,
+) -> Option<ContextMenuItem> {
+    let repo = repo.filter(|repo| !git_flow_paused(repo))?;
+    let (topic, _) = finishable_topic(flow_config(repo)?, branch)?;
+    Some(ContextMenuItem::Entry {
+        label: format!("Update from {}…", topic.parent).into(),
+        icon: Some("icons/arrow_down.svg".into()),
+        shortcut: None,
+        disabled: false,
+        action: Box::new(ContextMenuAction::OpenPopover {
+            kind: PopoverKind::git_flow(
+                repo_id,
+                GitFlowPopoverKind::Update {
+                    branch: branch.to_owned(),
+                },
+            ),
+        }),
+    })
+}
+
+/// "Integrate into <parent>…" for a base branch with a parent; `None` for
+/// any other branch, and while a command is paused here.
+fn integrate_entry(
+    repo_id: RepoId,
+    repo: Option<&RepoState>,
+    branch: &str,
+) -> Option<ContextMenuItem> {
+    let repo = repo.filter(|repo| !git_flow_paused(repo))?;
+    let parent = integrate_parent(flow_config(repo)?, branch)?;
+    Some(ContextMenuItem::Entry {
+        label: format!("Integrate into {}…", parent.name).into(),
+        icon: Some("icons/arrow_up.svg".into()),
+        shortcut: None,
+        disabled: false,
+        action: Box::new(ContextMenuAction::OpenPopover {
+            kind: PopoverKind::git_flow(
+                repo_id,
+                GitFlowPopoverKind::Integrate {
+                    branch: branch.to_owned(),
+                },
+            ),
+        }),
+    })
+}
+
+/// Git Flow's entries in a local branch's menu: Finish and Update for a
+/// branch Git Flow finishes, Integrate for a base branch with a parent.
+pub(super) fn branch_entries(
+    repo_id: RepoId,
+    repo: Option<&RepoState>,
+    branch: &str,
+) -> impl Iterator<Item = ContextMenuItem> {
+    finish_entry(repo_id, repo, branch)
+        .into_iter()
+        .chain(update_entry(repo_id, repo, branch))
+        .chain(integrate_entry(repo_id, repo, branch))
+}
+
+/// Continue, or Retry push after a command whose push alone failed; `None`
 /// when the record can't be read and only Abort can clear it.
 fn continue_entry(repo_id: RepoId, pause: GitFlowPause<'_>) -> Option<ContextMenuItem> {
-    let GitFlowPause::Paused { resume, .. } = pause else {
+    let GitFlowPause::Paused {
+        resume, command, ..
+    } = pause
+    else {
         return None;
     };
     let label = match resume {
-        GitFlowResume::RetryPush => "Retry push",
-        GitFlowResume::Continue => "Continue finish",
+        GitFlowResume::RetryPush => "Retry push".to_owned(),
+        GitFlowResume::Continue => format!("Continue {}", command.noun()),
     };
     Some(ContextMenuItem::Entry {
         label: label.into(),
@@ -122,11 +190,11 @@ fn continue_entry(repo_id: RepoId, pause: GitFlowPause<'_>) -> Option<ContextMen
     })
 }
 
-/// "Abort finish…", or the discard of a record that can't be read.
+/// "Abort finish…" and the like, or the discard of a record that can't be read.
 fn abort_entry(repo_id: RepoId, pause: GitFlowPause<'_>) -> ContextMenuItem {
     let label = match pause {
-        GitFlowPause::Paused { .. } => "Abort finish…",
-        GitFlowPause::Unreadable(_) => "Discard the Git Flow record…",
+        GitFlowPause::Paused { command, .. } => format!("Abort {}…", command.noun()),
+        GitFlowPause::Unreadable(_) => "Discard the Git Flow record…".to_owned(),
     };
     ContextMenuItem::Entry {
         label: label.into(),
@@ -140,8 +208,7 @@ fn abort_entry(repo_id: RepoId, pause: GitFlowPause<'_>) -> ContextMenuItem {
 }
 
 /// The badge's menu: the recommended actions, then the others, then the
-/// settings, each off entry with its reason. Update is left out until it
-/// runs.
+/// settings, each off entry with its reason.
 pub(super) fn next_action_menu(this: &PopoverHost, repo_id: RepoId) -> ContextMenuModel {
     let Some(repo) = this.state.repos.iter().find(|repo| repo.id == repo_id) else {
         return ContextMenuModel::new(Vec::new());
@@ -167,7 +234,9 @@ pub(super) fn next_action_menu(this: &PopoverHost, repo_id: RepoId) -> ContextMe
                     .and_then(|pause| continue_entry(repo_id, pause))
                     .map(|entry| (entry, None)),
                 FlowAction::Abort => pause.map(|pause| (abort_entry(repo_id, pause), None)),
-                FlowAction::UpdateFromParent { .. } => None,
+                FlowAction::UpdateFromParent { branch } => {
+                    update_entry(repo_id, Some(repo), branch).map(|entry| (entry, None))
+                }
             })
             .collect()
     };

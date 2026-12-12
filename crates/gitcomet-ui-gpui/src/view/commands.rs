@@ -47,6 +47,8 @@ commands! {
     StartGitFlowBranch => "start-git-flow-branch",
     GitFlowNextAction => "git-flow-next-action",
     FinishGitFlowBranch => "finish-git-flow-branch",
+    UpdateGitFlowBranch => "update-git-flow-branch",
+    IntegrateGitFlowBranch => "integrate-git-flow-branch",
     ContinueGitFlow => "continue-git-flow",
     AbortGitFlow => "abort-git-flow",
     AbortMerge => "abort-merge",
@@ -158,6 +160,8 @@ impl Command {
             | Self::GitFlowSettings
             | Self::StartGitFlowBranch
             | Self::FinishGitFlowBranch
+            | Self::UpdateGitFlowBranch
+            | Self::IntegrateGitFlowBranch
             | Self::ContinueGitFlow
             | Self::AbortGitFlow => WorkingTree,
             Self::CreateBranch

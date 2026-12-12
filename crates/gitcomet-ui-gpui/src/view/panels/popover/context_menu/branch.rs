@@ -276,7 +276,7 @@ pub(super) fn model(
                 }),
             });
         }
-        items.extend(super::git_flow::finish_entry(repo_id, repo, &name));
+        items.extend(super::git_flow::branch_entries(repo_id, repo, &name));
         items.push(delete_entry(repo_id, &name, is_current_branch));
     }
 

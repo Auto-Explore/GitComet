@@ -5,16 +5,20 @@ use crate::view::GitFlowPopoverKind;
 use crate::view::panels::GitFlowResume;
 use gitcomet_core::git_flow::classify::{FlowRole, classify};
 use gitcomet_core::git_flow::config::{FlowConfig, FlowProblem, TopicType};
+use gitcomet_core::git_flow::integrate::integrate_parent;
 use gitcomet_core::git_flow::next_action::{FlowAction, next_actions};
+use gitcomet_core::git_flow::plan::FlowCommand;
 use gitcomet_core::git_flow::record::{FlowPause, PausedOperation};
 use gitcomet_state::model::{Loadable, RepoState};
 
 pub(in crate::view) const NO_COMMITS: &str = "Make the first commit, then set up Git Flow.";
 pub(in crate::view) const NOT_SET_UP: &str = "Set up Git Flow first.";
 pub(in crate::view) const NOT_FINISHABLE: &str = "Check out a branch Git Flow finishes first.";
-pub(in crate::view) const COMMAND_PAUSED: &str = "Continue or abort the paused finish first.";
-const NOTHING_PAUSED: &str = "No Git Flow finish is paused.";
-const RECORD_UNREADABLE: &str = "The paused finish can't be read. Abort to discard it.";
+const NOT_INTEGRABLE: &str = "Check out a base branch that has a parent first.";
+pub(in crate::view) const COMMAND_PAUSED: &str =
+    "Continue or abort the paused Git Flow command first.";
+const NOTHING_PAUSED: &str = "No Git Flow command is paused.";
+const RECORD_UNREADABLE: &str = "The paused Git Flow command can't be read. Abort to discard it.";
 
 /// An unborn repository lists no branch; a list still loading counts as one.
 pub(in crate::view) fn has_commits(repo: &RepoState) -> bool {
@@ -64,6 +68,46 @@ pub(in crate::view) fn checked_out_branch(repo: &RepoState) -> Option<&str> {
         .filter(|_| !crate::view::head_is_detached(repo))
 }
 
+/// Which command paused, for the words the controls and menus use.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum PausedCommand {
+    Start,
+    Finish,
+    Update,
+    Integrate,
+}
+
+impl PausedCommand {
+    fn of(command: &FlowCommand) -> Self {
+        match command {
+            FlowCommand::Start { .. } => Self::Start,
+            FlowCommand::Finish { .. } => Self::Finish,
+            FlowCommand::Update { .. } => Self::Update,
+            FlowCommand::Integrate { .. } => Self::Integrate,
+        }
+    }
+
+    /// "Continue finish", "Abort update…".
+    pub(in crate::view) fn noun(self) -> &'static str {
+        match self {
+            Self::Start => "start",
+            Self::Finish => "finish",
+            Self::Update => "update",
+            Self::Integrate => "integration",
+        }
+    }
+
+    /// "Abort finishing feature/x?".
+    pub(in crate::view) fn gerund(self) -> &'static str {
+        match self {
+            Self::Start => "starting",
+            Self::Finish => "finishing",
+            Self::Update => "updating",
+            Self::Integrate => "integrating",
+        }
+    }
+}
+
 /// A Git Flow command paused in this worktree, or paused state that can't
 /// be read, which only Abort can clear.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -77,6 +121,8 @@ pub(in crate::view) enum GitFlowPause<'a> {
         resume: GitFlowResume,
         /// Another tool's, which records nothing to put back.
         foreign: bool,
+        /// Another tool's is always a finish.
+        command: PausedCommand,
     },
     Unreadable(&'a str),
 }
@@ -95,18 +141,21 @@ pub(in crate::view) fn git_flow_pause(repo: &RepoState) -> Option<GitFlowPause<'
                 GitFlowResume::Continue
             },
             foreign: false,
+            command: PausedCommand::of(command),
         },
         Some(PausedOperation::GitFlowNext(state)) => GitFlowPause::Paused {
             branch: Some(&state.full_branch_name),
             target: Some(&state.parent_branch),
             resume: GitFlowResume::Continue,
             foreign: true,
+            command: PausedCommand::Finish,
         },
         Some(PausedOperation::Avh { target }) => GitFlowPause::Paused {
             branch: None,
             target: Some(target),
             resume: GitFlowResume::Continue,
             foreign: true,
+            command: PausedCommand::Finish,
         },
         None => {
             return snapshot.problems.iter().find_map(|problem| match problem {
@@ -149,7 +198,8 @@ pub(in crate::view) fn finishable_branch(repo: &RepoState) -> Option<&str> {
     finishable_topic(flow_config(repo)?, head).map(|_| head)
 }
 
-/// Why Finish Current Branch is off; `None` when it can run.
+/// Why Finish Current Branch and Update From Parent are off; `None` when
+/// they can run.
 pub(in crate::view) fn finish_unavailable(repo: &RepoState) -> Option<&'static str> {
     if flow_config(repo).is_none() {
         Some(NOT_SET_UP)
@@ -157,6 +207,26 @@ pub(in crate::view) fn finish_unavailable(repo: &RepoState) -> Option<&'static s
         Some(COMMAND_PAUSED)
     } else if finishable_branch(repo).is_none() {
         Some(NOT_FINISHABLE)
+    } else {
+        None
+    }
+}
+
+/// The checked-out branch, when it is a base branch Git Flow integrates
+/// into a parent.
+pub(in crate::view) fn integrable_branch(repo: &RepoState) -> Option<&str> {
+    let head = checked_out_branch(repo)?;
+    integrate_parent(flow_config(repo)?, head).map(|_| head)
+}
+
+/// Why Integrate Into Parent is off; `None` when it can run.
+pub(in crate::view) fn integrate_unavailable(repo: &RepoState) -> Option<&'static str> {
+    if flow_config(repo).is_none() {
+        Some(NOT_SET_UP)
+    } else if git_flow_paused(repo) {
+        Some(COMMAND_PAUSED)
+    } else if integrable_branch(repo).is_none() {
+        Some(NOT_INTEGRABLE)
     } else {
         None
     }

@@ -64,9 +64,9 @@ fn banner_label(theme: AppTheme, label: impl Into<SharedString>) -> gpui::Div {
         .child(label.into())
 }
 
-/// "FINISHING <branch>" with Abort, which asks first, and Continue, or Retry
-/// push once only the push failed. A record that can't be read offers only
-/// its discard.
+/// "FINISHING <branch>", or the paused command's own word, with Abort, which
+/// asks first, and Continue, or Retry push once only the push failed. A
+/// record that can't be read offers only its discard.
 fn git_flow_controls(
     repo: &RepoState,
     pause: GitFlowPause<'_>,
@@ -76,24 +76,32 @@ fn git_flow_controls(
     let repo_id = repo.id;
     let is_bare = repo.is_bare();
     let busy = repo.local_actions_in_flight > 0;
-    let (label, resume) = match pause {
+    let (label, paused) = match pause {
         GitFlowPause::Paused {
             branch: Some(branch),
             resume,
+            command,
             ..
-        } => (format!("FINISHING {branch}"), Some(resume)),
+        } => (
+            format!("{} {branch}", command.gerund().to_uppercase()),
+            Some((resume, command)),
+        ),
         GitFlowPause::Paused {
             branch: None,
             target,
             resume,
+            command,
             ..
-        } => (
-            target.map_or_else(|| "FINISHING".to_owned(), |t| format!("FINISHING INTO {t}")),
-            Some(resume),
-        ),
+        } => {
+            let gerund = command.gerund().to_uppercase();
+            (
+                target.map_or_else(|| gerund.clone(), |t| format!("{gerund} INTO {t}")),
+                Some((resume, command)),
+            )
+        }
         GitFlowPause::Unreadable(_) => ("GIT FLOW RECORD UNREADABLE".to_owned(), None),
     };
-    let abort_label = if resume.is_some() {
+    let abort_label = if paused.is_some() {
         "Abort"
     } else {
         "Discard…"
@@ -121,17 +129,17 @@ fn git_flow_controls(
                     button.gitcomet_tooltip(theme, WORKING_TREE_REQUIRED_MESSAGE.into())
                 }),
         );
-    if let Some(resume) = resume {
+    if let Some((resume, command)) = paused {
         let (id, text, tooltip) = match resume {
             GitFlowResume::RetryPush => (
                 "git_flow_retry_push",
                 "Retry push",
-                "Push the finished branches and tag again",
+                "Push the branches and tag again".to_owned(),
             ),
             GitFlowResume::Continue => (
                 "git_flow_continue",
                 "Continue",
-                "Continue the paused finish",
+                format!("Continue the paused {}", command.noun()),
             ),
         };
         let conflicts = resume == GitFlowResume::Continue && repo.has_unstaged_conflicts;
@@ -170,7 +178,7 @@ impl ActionBarView {
     ) -> Option<gpui::Div> {
         let repo = self.active_repo()?;
         let theme = AppTheme::current(cx);
-        // A paused finish leaves Git's merge in progress; it names the finish.
+        // A paused command leaves Git's merge in progress; it names the command.
         if let Some(pause) = git_flow_pause(repo) {
             let controls = git_flow_controls(repo, pause, theme, cx);
             return Some(div().flex().items_center().gap(gap).child(controls));
