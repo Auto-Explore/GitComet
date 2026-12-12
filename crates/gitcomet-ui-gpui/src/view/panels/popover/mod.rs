@@ -472,8 +472,7 @@ pub(in super::super) struct PopoverHost {
     rebase_reword_input: Entity<components::TextInput>,
     rebase_reword_description_input: Entity<components::TextInput>,
     rebase_reword_description_scroll: ScrollHandle,
-    git_flow_form: Option<git_flow::form::SettingsForm>,
-    git_flow_start: Option<git_flow::start::StartForm>,
+    git_flow: git_flow::GitFlowForms,
 }
 
 type PinMenuEntries = std::rc::Rc<[(SharedString, SharedString)]>;

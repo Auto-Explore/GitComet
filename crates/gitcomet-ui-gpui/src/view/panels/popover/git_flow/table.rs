@@ -51,7 +51,7 @@ fn remove_button(
 ) -> gpui::Div {
     let button =
         components::Button::new(id, "Remove").on_click(theme, cx, move |this, _e, _w, cx| {
-            if let Some(form) = this.git_flow_form.as_mut() {
+            if let Some(form) = this.git_flow.settings.as_mut() {
                 remove(form, cx);
             }
             cx.notify();
@@ -76,7 +76,7 @@ fn add_button(
             ))
             .borderless()
             .on_click(theme, cx, move |this, _e, window, cx| {
-                if let Some(form) = this.git_flow_form.as_mut() {
+                if let Some(form) = this.git_flow.settings.as_mut() {
                     add(form, window, cx);
                 }
                 cx.notify();
@@ -118,7 +118,7 @@ pub(super) fn bases(
                 false,
                 ControlActivation::Action,
                 cx.listener(move |this, _e: &ClickEvent, _w, cx| {
-                    if let Some(form) = this.git_flow_form.as_mut() {
+                    if let Some(form) = this.git_flow.settings.as_mut() {
                         form.toggle_auto_update(key);
                     }
                     cx.notify();
@@ -194,7 +194,7 @@ pub(super) fn topics(
                     )
                     .style(components::ButtonStyle::Outlined)
                     .on_click(theme, cx, move |this, _e, _w, cx| {
-                        if let Some(form) = this.git_flow_form.as_mut() {
+                        if let Some(form) = this.git_flow.settings.as_mut() {
                             form.step_merge_method(key);
                         }
                         cx.notify();
@@ -215,7 +215,7 @@ pub(super) fn topics(
                         false,
                         ControlActivation::Action,
                         cx.listener(move |this, _e: &ClickEvent, _w, cx| {
-                            if let Some(form) = this.git_flow_form.as_mut() {
+                            if let Some(form) = this.git_flow.settings.as_mut() {
                                 form.toggle_tag(key);
                             }
                             cx.notify();
@@ -243,7 +243,7 @@ pub(super) fn topics(
                         false,
                         ControlActivation::Action,
                         cx.listener(move |this, _e: &ClickEvent, _w, cx| {
-                            if let Some(form) = this.git_flow_form.as_mut() {
+                            if let Some(form) = this.git_flow.settings.as_mut() {
                                 form.toggle_worktree(key);
                             }
                             cx.notify();

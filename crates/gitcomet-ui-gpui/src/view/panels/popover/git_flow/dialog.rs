@@ -82,7 +82,7 @@ impl PopoverHost {
             .git_flow_repo(repo_id)
             .map(|repo| initial_form(repo, &kind))
         else {
-            self.git_flow_form = None;
+            self.git_flow.settings = None;
             return;
         };
         let form = SettingsForm::new(repo_id, mode, config, window, cx);
@@ -90,7 +90,7 @@ impl PopoverHost {
             let focus = first.name.read(cx).focus_handle();
             window.focus(&focus, cx);
         }
-        self.git_flow_form = Some(form);
+        self.git_flow.settings = Some(form);
     }
 
     pub(in crate::view::panels::popover) fn select_git_flow_preset(
@@ -99,7 +99,7 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(form) = self.git_flow_form.as_ref() else {
+        let Some(form) = self.git_flow.settings.as_ref() else {
             return;
         };
         let production = self
@@ -107,7 +107,7 @@ impl PopoverHost {
             .map_or(FALLBACK_PRODUCTION, |repo| {
                 production_branch(repo, form.remote())
             });
-        if let Some(form) = self.git_flow_form.as_mut() {
+        if let Some(form) = self.git_flow.settings.as_mut() {
             form.mode = FormMode::Setup { preset };
             form.set_rows(&preset.config(production), window, cx);
         }
@@ -120,7 +120,7 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(form) = self.git_flow_form.as_ref() else {
+        let Some(form) = self.git_flow.settings.as_ref() else {
             return;
         };
         let repo_id = form.repo_id;
@@ -139,7 +139,7 @@ impl PopoverHost {
     /// Rewrites the saved settings, so git-flow AVH's keys follow them again.
     /// The dialog stays open with its edits; the problem clears on reload.
     pub(in crate::view::panels::popover) fn make_git_flow_keys_match(&mut self) {
-        let Some(repo_id) = self.git_flow_form.as_ref().map(|form| form.repo_id) else {
+        let Some(repo_id) = self.git_flow.settings.as_ref().map(|form| form.repo_id) else {
             return;
         };
         let Some(config) = self.git_flow_repo(repo_id).and_then(flow_config).cloned() else {
@@ -191,7 +191,7 @@ pub(in crate::view::panels::popover) fn panel(
 ) -> gpui::Div {
     let theme = AppTheme::current(cx);
     let scaled_px = popover_scaled_px_fn(cx);
-    let Some(form) = this.git_flow_form.as_ref() else {
+    let Some(form) = this.git_flow.settings.as_ref() else {
         return div();
     };
     let (title, submit_label, submit_id) = labels(form.mode);

@@ -7,6 +7,7 @@ use super::super::{
     input_label, popover_scaled_px_fn,
 };
 use super::availability::flow_config;
+use super::dialog_parts::{fetch_note, field, has_remote, note, steps_section};
 use super::type_pills::type_pills;
 use crate::kit::interaction::ControlActivation;
 use crate::theme::AppTheme;
@@ -21,11 +22,11 @@ use gitcomet_core::git_flow::plan::{
 };
 use gitcomet_core::git_flow::version::suggest_version;
 use gitcomet_core::services::CheckoutRemoteBranchMode;
-use gitcomet_state::model::{FlowFetchState, Loadable, RepoId, RepoState};
+use gitcomet_state::model::{Loadable, RepoId, RepoState};
 use gitcomet_state::msg::{GitFlowMsg, Msg};
 use gitcomet_ui_kit::focus_order;
 use gpui::prelude::*;
-use gpui::{App, ClickEvent, Entity, FocusHandle, SharedString, Subscription, Window, div, px};
+use gpui::{App, ClickEvent, Entity, FocusHandle, Subscription, Window, div};
 
 pub(in crate::view) struct StartForm {
     pub(in crate::view::panels::popover) repo_id: RepoId,
@@ -106,19 +107,13 @@ fn name_refused(status: &StartStatus<'_>) -> bool {
     })
 }
 
-fn has_remote(repo: &RepoState, config: &FlowConfig) -> bool {
-    repo.remotes
-        .ready()
-        .is_some_and(|remotes| remotes.iter().any(|remote| remote.name == config.remote))
-}
-
 fn topic<'a>(config: &'a FlowConfig, type_id: &str) -> Option<&'a TopicType> {
     config.topics.iter().find(|topic| topic.id == type_id)
 }
 
 impl PopoverHost {
     fn git_flow_start_repo(&self) -> Option<(&StartForm, &RepoState, &FlowConfig)> {
-        let form = self.git_flow_start.as_ref()?;
+        let form = self.git_flow.start.as_ref()?;
         let repo = self
             .state
             .repos
@@ -158,7 +153,7 @@ impl PopoverHost {
             cx.notify();
         });
         window.focus(&name_input.read(cx).focus_handle(), cx);
-        self.git_flow_start = Some(StartForm {
+        self.git_flow.start = Some(StartForm {
             repo_id,
             type_id,
             name: name_input,
@@ -223,7 +218,7 @@ impl PopoverHost {
             let tags = facts.tags.iter().map(|tag| tag.name.as_str());
             Some(topic(config, &form.type_id).and_then(|topic| suggest_version(topic, tags)))
         });
-        if let (Some(suggestion), Some(form)) = (suggestion, self.git_flow_start.as_mut()) {
+        if let (Some(suggestion), Some(form)) = (suggestion, self.git_flow.start.as_mut()) {
             form.version_offered = true;
             let name = form.name.clone();
             if let Some(version) = suggestion
@@ -247,7 +242,7 @@ impl PopoverHost {
         else {
             return;
         };
-        let Some(form) = self.git_flow_start.as_mut() else {
+        let Some(form) = self.git_flow.start.as_mut() else {
             return;
         };
         form.type_id = type_id;
@@ -287,7 +282,7 @@ impl PopoverHost {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(repo_id) = self.git_flow_start.as_ref().map(|form| form.repo_id) else {
+        let Some(repo_id) = self.git_flow.start.as_ref().map(|form| form.repo_id) else {
             return;
         };
         self.store.dispatch(Msg::CheckoutRemoteBranch {
@@ -299,43 +294,6 @@ impl PopoverHost {
         });
         self.close_popover_and_restore_focus(window, cx);
     }
-}
-
-fn note(theme: AppTheme, color: gpui::Rgba, text: impl Into<SharedString>) -> gpui::Div {
-    div()
-        .px_2()
-        .py_0p5()
-        .text_size(theme.ui_text(12.0))
-        .text_color(color)
-        .child(text.into())
-}
-
-fn fetch_note(repo: &RepoState, config: &FlowConfig, theme: AppTheme) -> Option<gpui::Div> {
-    match repo.git_flow_facts.as_ref().map(|asked| &asked.fetch)? {
-        FlowFetchState::Running(_) => Some(note(
-            theme,
-            theme.colors.foreground.secondary,
-            format!("Fetching from {}…", config.remote),
-        )),
-        FlowFetchState::Failed => Some(note(
-            theme,
-            theme.colors.status.warning.foreground,
-            format!(
-                "Couldn't fetch from {}. The checks use what was fetched before.",
-                config.remote
-            ),
-        )),
-        FlowFetchState::Skipped | FlowFetchState::Succeeded => None,
-    }
-}
-
-fn field(input: &Entity<TextInput>) -> gpui::Div {
-    div()
-        .px_2()
-        .pb_1()
-        .w_full()
-        .min_w(px(0.0))
-        .child(input.clone())
 }
 
 /// The boxes the facts call for: fast-forwarding a stale start branch, and
@@ -364,7 +322,7 @@ fn planned_checks(
                 false,
                 ControlActivation::Action,
                 cx.listener(|this, _e: &ClickEvent, _w, cx| {
-                    if let Some(form) = this.git_flow_start.as_mut() {
+                    if let Some(form) = this.git_flow.start.as_mut() {
                         form.fast_forward = !form.fast_forward;
                     }
                     cx.notify();
@@ -402,7 +360,7 @@ fn planned_checks(
             false,
             ControlActivation::Action,
             cx.listener(|this, _e: &ClickEvent, _w, cx| {
-                if let Some(form) = this.git_flow_start.as_mut() {
+                if let Some(form) = this.git_flow.start.as_mut() {
                     form.allow_another = !form.allow_another;
                 }
                 cx.notify();
@@ -470,7 +428,7 @@ pub(in crate::view::panels::popover) fn panel(
     }
 
     let mut blockers = Vec::new();
-    let mut steps = Vec::new();
+    let mut planned = None;
     let can_start = matches!(&status, StartStatus::Planned { plan: Ok(_), .. });
     match &status {
         StartStatus::Checking => {
@@ -483,7 +441,7 @@ pub(in crate::view::panels::popover) fn panel(
                 dialog = dialog.section(section);
             }
             match plan {
-                Ok(plan) => steps = plan.steps.iter().map(|step| step.describe()).collect(),
+                Ok(plan) => planned = Some(plan),
                 Err(found) => {
                     for blocker in found {
                         match blocker {
@@ -507,22 +465,13 @@ pub(in crate::view::panels::popover) fn panel(
     for blocker in blockers {
         dialog = dialog.section(note(theme, theme.colors.status.danger.foreground, blocker));
     }
-    if !steps.is_empty() {
-        dialog = dialog.divider(theme).section(
-            div()
-                .debug_selector(|| "git_flow_start_steps".to_owned())
-                .px_2()
-                .py_1()
-                .flex()
-                .flex_col()
-                .min_h(scaled_px(20.0))
-                .child(input_label(theme, "Steps"))
-                .children(
-                    steps
-                        .into_iter()
-                        .map(|step| note(theme, theme.colors.foreground.secondary, step)),
-                ),
-        );
+    if let Some(plan) = planned.filter(|plan| !plan.steps.is_empty()) {
+        dialog = dialog.divider(theme).section(steps_section(
+            "git_flow_start_steps",
+            plan,
+            theme,
+            scaled_px(20.0),
+        ));
     }
     dialog.render(
         theme,

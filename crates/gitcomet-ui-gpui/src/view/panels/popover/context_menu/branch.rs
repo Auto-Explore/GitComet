@@ -62,22 +62,7 @@ pub(super) fn model(
         repo,
         &this.state.large_file_settings,
     );
-    let branch_commit_id: Option<CommitId> = match target {
-        BranchMenuTarget::Local { name } => repo.and_then(|repo| {
-            repo.branches
-                .ready()?
-                .iter()
-                .find(|branch| branch.name == *name)
-                .map(|branch| branch.target.clone())
-        }),
-        BranchMenuTarget::Remote { remote, branch } => repo.and_then(|repo| {
-            repo.remote_branches
-                .ready()?
-                .iter()
-                .find(|candidate| candidate.remote == *remote && candidate.name == *branch)
-                .map(|candidate| candidate.target.clone())
-        }),
-    };
+    let branch_commit_id = repo.and_then(|repo| branch_tip(repo, target));
     // Local Git actions operate on the exact loaded tip. This is independent
     // of the remote-tracking ref's destination, which can be renamed by a
     // custom fetch refspec.
@@ -440,6 +425,24 @@ enum WorktreeStart<'a> {
     Local(String),
     /// A remote branch no local branch tracks yet.
     Track { remote: &'a str, branch: &'a str },
+}
+
+/// The loaded tip of the branch the menu is for.
+fn branch_tip(repo: &RepoState, target: &BranchMenuTarget) -> Option<CommitId> {
+    match target {
+        BranchMenuTarget::Local { name } => repo
+            .branches
+            .ready()?
+            .iter()
+            .find(|branch| branch.name == *name)
+            .map(|branch| branch.target.clone()),
+        BranchMenuTarget::Remote { remote, branch } => repo
+            .remote_branches
+            .ready()?
+            .iter()
+            .find(|candidate| candidate.remote == *remote && candidate.name == *branch)
+            .map(|candidate| candidate.target.clone()),
+    }
 }
 
 /// Starts a new worktree for the branch, after opening the other worktree

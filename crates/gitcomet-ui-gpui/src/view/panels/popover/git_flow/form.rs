@@ -109,7 +109,7 @@ fn field(
             this.submit_git_flow_settings(window, cx);
             return;
         }
-        if let Some(form) = this.git_flow_form.as_ref() {
+        if let Some(form) = this.git_flow.settings.as_ref() {
             form.mark_invalid_fields(cx);
         }
         cx.notify();

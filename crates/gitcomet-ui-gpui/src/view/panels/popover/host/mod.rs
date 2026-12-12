@@ -863,8 +863,7 @@ impl PopoverHost {
             rebase_reword_input,
             rebase_reword_description_input,
             rebase_reword_description_scroll,
-            git_flow_form: None,
-            git_flow_start: None,
+            git_flow: git_flow::GitFlowForms::default(),
         }
     }
 

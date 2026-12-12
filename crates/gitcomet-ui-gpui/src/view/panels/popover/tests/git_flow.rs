@@ -90,7 +90,8 @@ fn open(
 fn form_config(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> FlowConfig {
     cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
-        host.git_flow_form
+        host.git_flow
+            .settings
             .as_ref()
             .expect("an open form")
             .config(app)
@@ -100,7 +101,7 @@ fn form_config(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestConte
 fn form_mode(view: &gpui::Entity<GitCometView>, cx: &mut gpui::VisualTestContext) -> FormMode {
     cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
-        host.git_flow_form.as_ref().expect("an open form").mode
+        host.git_flow.settings.as_ref().expect("an open form").mode
     })
 }
 
@@ -188,7 +189,7 @@ fn an_empty_prefix_blocks_saving_and_says_why(cx: &mut gpui::TestAppContext) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
-                let form = host.git_flow_form.as_ref().unwrap();
+                let form = host.git_flow.settings.as_ref().unwrap();
                 form.topics[0]
                     .prefix
                     .update(cx, |input, cx| input.set_text("", cx));
@@ -223,7 +224,7 @@ fn set_prefix(
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
-                let form = host.git_flow_form.as_ref().unwrap();
+                let form = host.git_flow.settings.as_ref().unwrap();
                 form.topics[row]
                     .prefix
                     .update(cx, |input, cx| input.set_text(prefix, cx));
@@ -240,7 +241,7 @@ fn invalid_prefixes(
 ) -> Vec<bool> {
     cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
-        let form = host.git_flow_form.as_ref().unwrap();
+        let form = host.git_flow.settings.as_ref().unwrap();
         form.topics
             .iter()
             .map(|row| row.prefix.read(app).is_invalid())
@@ -632,7 +633,7 @@ fn the_create_branch_row_switches_to_start_with_the_typed_name(cx: &mut gpui::Te
     );
     let (name, start_point) = cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
-        let form = host.git_flow_start.as_ref().expect("a Start form");
+        let form = host.git_flow.start.as_ref().expect("a Start form");
         (
             form.name.read(app).text().to_owned(),
             form.start_point.read(app).text().to_owned(),
