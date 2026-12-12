@@ -3,6 +3,7 @@
 
 use super::super::{ConfirmDialog, DIALOG_420_WIDTH, PopoverHost, dialog_cancel_button};
 use super::availability::{GitFlowPause, git_flow_pause};
+use super::undo::put_back_text;
 use crate::theme::AppTheme;
 use crate::view::components;
 use gitcomet_state::model::RepoId;
@@ -57,17 +58,26 @@ pub(in crate::view::panels::popover) fn panel(
             GitFlowMsg::Abort { repo_id },
         ),
         GitFlowPause::Paused {
-            branch, command, ..
+            branch,
+            command,
+            put_back,
+            ..
         } => {
             let branch = branch.unwrap_or("the branch");
             let noun = command.noun();
+            let undone = match put_back {
+                Some(put_back) => {
+                    let moved: Vec<&str> = put_back.moved.iter().map(String::as_str).collect();
+                    put_back_text(branch, &moved, put_back.tag)
+                }
+                None => format!(
+                    "Puts back every branch the {noun} moved, deletes any tag it created \
+                     and checks out {branch}."
+                ),
+            };
             (
                 format!("Abort {} {branch}?", command.gerund()),
-                format!(
-                    "Puts back every branch the {noun} moved, deletes any tag \
-                     it created and checks out {branch}. Nothing reached the \
-                     remote."
-                ),
+                format!("{undone} Nothing reached the remote."),
                 "git_flow_abort_go",
                 format!("Abort {noun}"),
                 GitFlowMsg::Abort { repo_id },

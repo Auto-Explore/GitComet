@@ -46,6 +46,7 @@ fn finished_repo(workdir: std::path::PathBuf, develop_tip: char) -> RepoState {
                     current: None,
                 },
             ],
+            tag: None,
         }),
         ..snapshot.as_ref().clone()
     }));
@@ -139,15 +140,16 @@ fn the_confirmation_runs_undo(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
-fn undo_stays_off_in_the_confirmation_once_a_branch_moved(cx: &mut gpui::TestAppContext) {
+fn a_withheld_undo_only_explains_and_closes(cx: &mut gpui::TestAppContext) {
     let temp = tempfile::tempdir().unwrap();
     let tracking = Arc::new(super::branch::TrackingRepo::new(temp.path().to_path_buf()));
     let (view, cx) = window_with(cx, finished_repo(temp.path().into(), 'e'), tracking);
     open(&view, GitFlowPopoverKind::UndoConfirm, cx);
 
-    click(cx, "git_flow_undo_go");
+    assert!(cx.debug_bounds("git_flow_undo_go").is_none());
+    click(cx, "git_flow_undo_close");
 
-    assert!(is_open(&view, cx), "a disabled Undo leaves the dialog open");
+    assert!(!is_open(&view, cx));
     let running =
         cx.update(|_window, app| view.read(app).store.snapshot().repos[0].local_actions_in_flight);
     assert_eq!(running, 0);

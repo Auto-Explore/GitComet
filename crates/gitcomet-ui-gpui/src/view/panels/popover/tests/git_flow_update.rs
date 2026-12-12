@@ -289,6 +289,8 @@ fn paused_update() -> Loadable<Arc<GitFlowSnapshot>> {
                 branch: FEATURE.to_owned(),
             },
             pause: Some(FlowPause::Rebase),
+            moved: Vec::new(),
+            tag: None,
         }),
         ..(*snapshot).clone()
     }))

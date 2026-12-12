@@ -57,6 +57,8 @@ fn paused_finish() -> Option<PausedOperation> {
             branch: "feature/x".to_owned(),
         },
         pause: Some(FlowPause::Merge),
+        moved: Vec::new(),
+        tag: None,
     })
 }
 
@@ -519,10 +521,14 @@ fn a_merge_beside_a_push_paused_or_half_aborted_command_keeps_its_own_controls()
         PausedOperation::Own {
             command: command.clone(),
             pause: Some(FlowPause::Push),
+            moved: Vec::new(),
+            tag: None,
         },
         PausedOperation::Own {
             command: command.clone(),
             pause: None,
+            moved: Vec::new(),
+            tag: None,
         },
         PausedOperation::Aborting { command },
     ];

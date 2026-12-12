@@ -111,6 +111,13 @@ impl PausedCommand {
     }
 }
 
+/// The branches a paused command moved and the tag it created.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) struct PutBack<'a> {
+    pub(in crate::view) moved: &'a [String],
+    pub(in crate::view) tag: Option<&'a str>,
+}
+
 /// A Git Flow command paused in this worktree, or paused state that can't
 /// be read, which only Abort can clear.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -127,6 +134,9 @@ pub(in crate::view) enum GitFlowPause<'a> {
         foreign: bool,
         /// Another tool's is always a finish.
         command: PausedCommand,
+        /// What Abort puts back, for this app's own command; `None` for
+        /// another tool's, or once an Abort stopped part-way.
+        put_back: Option<PutBack<'a>>,
     },
     Unreadable(&'a str),
 }
@@ -136,7 +146,12 @@ pub(in crate::view) fn git_flow_pause(repo: &RepoState) -> Option<GitFlowPause<'
         return None;
     };
     let paused = match &snapshot.paused {
-        Some(PausedOperation::Own { command, pause }) => GitFlowPause::Paused {
+        Some(PausedOperation::Own {
+            command,
+            pause,
+            moved,
+            tag,
+        }) => GitFlowPause::Paused {
             branch: Some(command.branch()),
             target: None,
             resume: Some(if *pause == Some(FlowPause::Push) {
@@ -146,6 +161,10 @@ pub(in crate::view) fn git_flow_pause(repo: &RepoState) -> Option<GitFlowPause<'
             }),
             foreign: false,
             command: PausedCommand::of(command),
+            put_back: Some(PutBack {
+                moved,
+                tag: tag.as_deref(),
+            }),
         },
         Some(PausedOperation::Aborting { command }) => GitFlowPause::Paused {
             branch: Some(command.branch()),
@@ -153,6 +172,7 @@ pub(in crate::view) fn git_flow_pause(repo: &RepoState) -> Option<GitFlowPause<'
             resume: None,
             foreign: false,
             command: PausedCommand::of(command),
+            put_back: None,
         },
         Some(PausedOperation::GitFlowNext(state)) => GitFlowPause::Paused {
             branch: Some(&state.full_branch_name),
@@ -160,6 +180,7 @@ pub(in crate::view) fn git_flow_pause(repo: &RepoState) -> Option<GitFlowPause<'
             resume: Some(GitFlowResume::Continue),
             foreign: true,
             command: PausedCommand::Finish,
+            put_back: None,
         },
         Some(PausedOperation::Avh { target }) => GitFlowPause::Paused {
             branch: None,
@@ -167,6 +188,7 @@ pub(in crate::view) fn git_flow_pause(repo: &RepoState) -> Option<GitFlowPause<'
             resume: Some(GitFlowResume::Continue),
             foreign: true,
             command: PausedCommand::Finish,
+            put_back: None,
         },
         None => {
             return snapshot.problems.iter().find_map(|problem| match problem {

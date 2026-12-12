@@ -117,6 +117,20 @@ impl FlowOperationRecord {
         })
     }
 
+    /// Each branch the run has moved from where it was.
+    pub fn moved_positions(&self) -> impl Iterator<Item = &BranchPosition> {
+        self.branches
+            .iter()
+            .filter(|position| position.current.as_ref() != Some(&position.original))
+    }
+
+    /// Each branch the run has moved from where it was, by name.
+    pub fn moved_branches(&self) -> Vec<String> {
+        self.moved_positions()
+            .map(|position| position.branch.clone())
+            .collect()
+    }
+
     /// Steps remain, or the run paused; Continue and Abort apply.
     pub fn is_unfinished(&self) -> bool {
         self.pause.is_some() || self.next_step < self.plan.steps.len()
@@ -197,6 +211,10 @@ pub enum PausedOperation {
     Own {
         command: FlowCommand,
         pause: Option<FlowPause>,
+        /// The branches the run has moved so far, which Abort puts back.
+        moved: Vec<String>,
+        /// The tag the run created, which Abort deletes.
+        tag: Option<String>,
     },
     /// An Abort of this app's own command stopped after journalling its
     /// branch restore, so only Abort may go on.
@@ -238,6 +256,8 @@ impl PausedOperation {
                         command: record.plan.command,
                     },
                     None => Self::Own {
+                        moved: record.moved_branches(),
+                        tag: record.created_tag.map(|tag| tag.name),
                         command: record.plan.command,
                         pause: record.pause,
                     },

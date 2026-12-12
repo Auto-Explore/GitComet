@@ -169,6 +169,8 @@ fn test_paused_operation_prefers_an_unfinished_own_record() {
             Some(PausedOperation::Own {
                 command: plan().command,
                 pause: None,
+                moved: Vec::new(),
+                tag: None,
             }),
         ),
         (

@@ -14,6 +14,8 @@ pub struct FinishUndo {
     pub branch: String,
     /// Each branch the finish moved, deleted or created.
     pub moved: Vec<BranchPosition>,
+    /// The tag the finish created, which Undo deletes.
+    pub tag: Option<String>,
 }
 
 /// Why Undo is not offered.
@@ -63,12 +65,8 @@ impl FinishUndo {
         }
         Ok(Self {
             branch: branch.clone(),
-            moved: record
-                .branches
-                .iter()
-                .filter(|position| position.current.as_ref() != Some(&position.original))
-                .cloned()
-                .collect(),
+            moved: record.moved_positions().cloned().collect(),
+            tag: record.created_tag.as_ref().map(|tag| tag.name.clone()),
         })
     }
 
