@@ -476,10 +476,12 @@ pub(in crate::view::panels::popover) fn panel(
             cx,
             |this, type_id, _window, cx| this.select_git_flow_start_type(type_id, cx),
         )))
-        .section(input_label(theme, "Name"))
-        .section(field(&form.name))
+        // Create branch asks for its source first, so a name handed over
+        // from there stays in the second field.
         .section(input_label(theme, "Start point"))
-        .section(field(&form.start_point));
+        .section(field(&form.start_point))
+        .section(input_label(theme, "Name"))
+        .section(field(&form.name));
     dialog = dialog.section(form_box(
         "git_flow_start_worktree",
         "Start in a new worktree",

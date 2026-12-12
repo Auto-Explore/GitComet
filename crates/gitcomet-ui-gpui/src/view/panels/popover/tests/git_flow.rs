@@ -770,11 +770,12 @@ fn the_worktree_box_starts_from_the_type_and_toggles(cx: &mut gpui::TestAppConte
     click(cx, "git_flow_start_type_feature");
     assert!(start_in_a_worktree(&view, cx));
 
-    let (start_point, worktree_box) = cx.update(|_window, app| {
+    let (start_point, name, worktree_box) = cx.update(|_window, app| {
         let host = view.read(app).popover_host.read(app);
         let form = host.git_flow.start.as_ref().expect("a Start form");
         (
             form.start_point.read(app).focus_handle(),
+            form.name.read(app).focus_handle(),
             form.worktree_focus.clone(),
         )
     });
@@ -782,7 +783,12 @@ fn the_worktree_box_starts_from_the_type_and_toggles(cx: &mut gpui::TestAppConte
     cx.simulate_keystrokes("tab");
     cx.run_until_parked();
     cx.update(|window, app| {
-        assert_window_focus(window, app, worktree_box, "Tab from the start point");
+        assert_window_focus(window, app, name, "Tab from the start point");
+    });
+    cx.simulate_keystrokes("tab");
+    cx.run_until_parked();
+    cx.update(|window, app| {
+        assert_window_focus(window, app, worktree_box, "Tab from the name");
     });
     cx.simulate_keystrokes("space");
     cx.update(|window, app| {

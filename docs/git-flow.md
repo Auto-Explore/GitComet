@@ -36,7 +36,7 @@ Saving writes git-flow-next's keys. When the setup has the classic shape, it als
 
 ## Start
 
-Start is in the badge's menu, the palette (**Start Branch**), a type's folder menu such as `feature/`, and a row of type pills in the Create branch dialog that carries the typed name over. The dialog takes the type, the name, the start point and **Start in a new worktree**.
+Start is in the badge's menu, the palette (**Start Branch**), a type's folder menu such as `feature/`, and a row of type pills in the Create branch dialog that carries the typed name over. The dialog takes the type, the start point, the name and **Start in a new worktree**, the fields in the order Create branch uses.
 
 - The full name is the prefix and the name; typed spaces become hyphens.
 - The start point is a branch, tag or commit, by default the type's start point.
