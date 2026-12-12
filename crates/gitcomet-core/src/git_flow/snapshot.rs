@@ -2,8 +2,9 @@
 
 use crate::git_flow::config::{FlowConfig, FlowProblem};
 use crate::git_flow::inputs::{GitFlowInputs, SharedFlowFile};
-use crate::git_flow::record::PausedOperation;
+use crate::git_flow::record::{FlowOperationRecord, PausedOperation};
 use crate::git_flow::shared::{SharedDifference, auto_init, shared_diff};
+use crate::git_flow::undo::FinishUndo;
 
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub struct GitFlowSnapshot {
@@ -16,6 +17,9 @@ pub struct GitFlowSnapshot {
     pub shared: Option<SharedSettings>,
     /// `Some(trust)` when `.gitflow` is to be copied as the repository opens.
     pub auto_init: Option<bool>,
+    /// The last finish here, which Undo reverses while none of the branches
+    /// it moved has moved since.
+    pub undo: Option<FinishUndo>,
 }
 
 /// What the committed `.gitflow` holds against the clone's settings.
@@ -54,15 +58,23 @@ impl GitFlowSnapshot {
             paused,
             shared,
             auto_init: auto_init(inputs),
+            undo: inputs
+                .state_files
+                .own_operation
+                .as_deref()
+                .and_then(|bytes| FlowOperationRecord::parse(bytes).ok())
+                .and_then(|record| FinishUndo::of(&record).ok()),
         }
     }
 }
 
 #[cfg(test)]
 mod tests {
+    use crate::domain::CommitId;
     use crate::git_flow::config::{FlowProblem, FlowSource};
     use crate::git_flow::inputs::{ConfigEntry, FlowStateFiles, GitFlowInputs, SharedFlowFile};
-    use crate::git_flow::record::PausedOperation;
+    use crate::git_flow::plan::{FlowCommand, FlowPlan};
+    use crate::git_flow::record::{FlowOperationRecord, PausedOperation};
     use crate::git_flow::snapshot::GitFlowSnapshot;
 
     #[test]
@@ -109,5 +121,32 @@ mod tests {
             snapshot.problems.as_slice(),
             [FlowProblem::StateFileUnreadable { .. }]
         ));
+    }
+
+    #[test]
+    fn test_a_completed_finish_record_offers_undo() {
+        let record = FlowOperationRecord::new(
+            FlowPlan {
+                command: FlowCommand::Finish {
+                    type_id: "feature".to_owned(),
+                    branch: "feature/x".to_owned(),
+                },
+                steps: Vec::new(),
+                reads: Vec::new(),
+            },
+            vec![("develop".to_owned(), CommitId("a".repeat(40).into()))],
+        );
+        let snapshot = GitFlowSnapshot::from_inputs(&GitFlowInputs {
+            state_files: FlowStateFiles {
+                own_operation: Some(record.to_json().unwrap().into_bytes()),
+                ..FlowStateFiles::default()
+            },
+            ..GitFlowInputs::default()
+        });
+        assert_eq!(snapshot.paused, None);
+        assert_eq!(
+            snapshot.undo.map(|undo| undo.branch),
+            Some("feature/x".to_owned())
+        );
     }
 }

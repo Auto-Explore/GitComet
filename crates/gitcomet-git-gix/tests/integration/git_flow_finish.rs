@@ -1215,7 +1215,7 @@ fn a_dirty_worktree_refuses_a_fresh_finish() {
 
 /// `feature/x` with one commit, checked out in its own worktree, which Git
 /// Flow made when `managed`; the main worktree is on `develop`.
-fn feature_in_its_own_worktree(repo: &Path, managed: bool) -> PathBuf {
+pub(crate) fn feature_in_its_own_worktree(repo: &Path, managed: bool) -> PathBuf {
     topic(repo, "feature/x", "develop", &[("f1.txt", "1\n")]);
     run_git(repo, &["checkout", "-q", "develop"]);
     let worktree = repo.parent().unwrap().join("feature-x");

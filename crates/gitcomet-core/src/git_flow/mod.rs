@@ -17,6 +17,7 @@ pub mod settings;
 pub mod setup;
 pub mod shared;
 pub mod snapshot;
+pub mod undo;
 pub mod update;
 pub mod version;
 pub mod worktree_path;

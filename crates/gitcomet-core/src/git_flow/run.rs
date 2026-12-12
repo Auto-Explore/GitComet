@@ -12,6 +12,7 @@ use crate::git_flow::inputs::{BASE, GitFlowInputs};
 use crate::git_flow::plan::{FlowBlocker, FlowOptions, FlowPlan, FlowStep};
 use crate::git_flow::record::{BranchPosition, FlowOperationRecord, FlowPause, PausedOperation};
 use crate::git_flow::settings::{ConfigEdit, FlowKey};
+use crate::git_flow::undo::{FinishUndo, UndoWithheld};
 use crate::services::{
     BranchUpdate, CancellationToken, CommandOutput, GitHooks, GitRepository, RefUpdate, ResetMode,
     Result, SequencerState,
@@ -47,6 +48,8 @@ pub enum FlowRefusal {
         exit_code: Option<i32>,
         output: String,
     },
+    #[error("{0}")]
+    UndoWithheld(UndoWithheld),
     #[error("There is no .gitflow file to take the settings from.")]
     NoSharedFile,
     /// AVH's state names the target only, and no topic branch is being
@@ -83,6 +86,10 @@ fn blocked(blocker: FlowBlocker) -> Error {
     refused(FlowRefusal::Blocked(vec![blocker]))
 }
 
+fn withheld(reason: UndoWithheld) -> Error {
+    refused(FlowRefusal::UndoWithheld(reason))
+}
+
 /// What a run did.
 #[derive(Debug)]
 pub enum FlowOutcome {
@@ -105,12 +112,26 @@ fn current_config(inputs: &GitFlowInputs) -> Result<FlowConfig> {
 /// This worktree's unfinished record; `None` when there is none or it
 /// finished.
 fn unfinished_record(inputs: &GitFlowInputs) -> Result<Option<FlowOperationRecord>> {
+    Ok(own_record(inputs)?.filter(FlowOperationRecord::is_unfinished))
+}
+
+/// This worktree's record, finished or not; `None` when there is none.
+fn own_record(inputs: &GitFlowInputs) -> Result<Option<FlowOperationRecord>> {
     let Some(bytes) = &inputs.state_files.own_operation else {
         return Ok(None);
     };
-    let record = FlowOperationRecord::parse(bytes)
-        .map_err(|message| refused(FlowRefusal::RecordUnreadable(message)))?;
-    Ok(record.is_unfinished().then_some(record))
+    FlowOperationRecord::parse(bytes)
+        .map(Some)
+        .map_err(|message| refused(FlowRefusal::RecordUnreadable(message)))
+}
+
+/// Refuses while a command is paused in this worktree.
+fn nothing_paused(inputs: &GitFlowInputs) -> Result<()> {
+    match PausedOperation::from_state_files(&inputs.state_files) {
+        Ok(None) => Ok(()),
+        Ok(Some(_)) => Err(refused(FlowRefusal::OperationPaused)),
+        Err(message) => Err(refused(FlowRefusal::RecordUnreadable(message))),
+    }
 }
 
 /// Where each branch the plan can move is now.
@@ -177,11 +198,7 @@ pub fn execute(
 ) -> Result<FlowOutcome> {
     let _lease = repo.acquire_operation_lease()?;
     let inputs = repo.git_flow_inputs(cancellation)?;
-    match PausedOperation::from_state_files(&inputs.state_files) {
-        Ok(None) => {}
-        Ok(Some(_)) => return Err(refused(FlowRefusal::OperationPaused)),
-        Err(message) => return Err(refused(FlowRefusal::RecordUnreadable(message))),
-    }
+    nothing_paused(&inputs)?;
     let config = current_config(&inputs)?;
     let facts = gather(repo, &config, &options.facts_request(), cancellation)?;
     match options.plan(&config, &facts) {
@@ -263,6 +280,23 @@ pub fn abort_operation(
     Ok(CommandOutput::combine(COMMAND, &run.outputs))
 }
 
+/// Undoes the last finish in this worktree while [`FinishUndo`] allows it:
+/// puts back every branch it moved and recreates the deleted branch in one
+/// transaction, then restores that branch's `base` key, deletes the created
+/// tag and checks the branch out. Hooks' side effects stay.
+pub fn undo_finish(
+    repo: &dyn GitRepository,
+    cancellation: &CancellationToken,
+) -> Result<CommandOutput> {
+    let _lease = repo.acquire_operation_lease()?;
+    let inputs = repo.git_flow_inputs(cancellation)?;
+    nothing_paused(&inputs)?;
+    let record = own_record(&inputs)?.ok_or_else(|| withheld(UndoWithheld::NoFinish))?;
+    let mut run = Run::new(repo, record, cancellation, None);
+    run.undo()?;
+    Ok(CommandOutput::combine(COMMAND, &run.outputs))
+}
+
 /// Deletes this worktree's paused-finish state when it can't be read, so an
 /// unreadable record never blocks Git Flow. Nothing is put back. A readable
 /// paused finish is refused: Abort puts its branches back.
@@ -318,6 +352,14 @@ fn paused_at_conflicts_error(error: &Error) -> Error {
         paused = paused.with_auth_outcome(outcome.clone());
     }
     Error::new(ErrorKind::Git(paused))
+}
+
+/// How a journalled branch restore runs: fresh, or completing one an
+/// earlier Abort or Undo was cut off in.
+#[derive(Clone, Copy)]
+enum Restore {
+    Apply,
+    Recover,
 }
 
 /// One run of a recorded plan.
@@ -493,28 +535,58 @@ impl<'a> Run<'a> {
     }
 
     fn abort(&mut self) -> Result<()> {
-        let restoring = match self.record.restoring.clone() {
-            Some(restoring) => {
-                let updates = self.restore_updates(&restoring)?;
-                if !updates.is_empty() {
-                    let output = self.repo.recover_branch_updates_with_output(&updates)?;
-                    self.outputs.push(output);
-                }
-                restoring
-            }
+        let (restoring, restore) = match self.record.restoring.clone() {
+            Some(restoring) => (restoring, Restore::Recover),
             None => {
                 self.abort_git_operation()?;
                 let restoring = self.branches_to_restore()?;
-                self.record.restoring = Some(restoring.clone());
-                self.save()?;
-                let updates = self.restore_updates(&restoring)?;
-                if !updates.is_empty() {
-                    let output = self.repo.apply_branch_updates_with_output(&updates)?;
-                    self.outputs.push(output);
-                }
-                restoring
+                self.journal(&restoring)?;
+                (restoring, Restore::Apply)
             }
         };
+        self.put_back(&restoring, restore)
+    }
+
+    /// Puts back every branch the completed finish moved, refusing when one
+    /// moved since, then as Abort does after that.
+    fn undo(&mut self) -> Result<()> {
+        let undo = FinishUndo::of(&self.record).map_err(withheld)?;
+        if let Some(restoring) = self.record.restoring.clone() {
+            return self.put_back(&restoring, Restore::Recover);
+        }
+        let mut tips = Vec::with_capacity(undo.moved.len());
+        for position in &undo.moved {
+            tips.push((position.branch.as_str(), self.tip(&position.branch)?));
+        }
+        undo.moved_since(|branch| {
+            tips.iter()
+                .find(|(known, _)| *known == branch)
+                .and_then(|(_, tip)| tip.as_ref())
+        })
+        .map_err(withheld)?;
+        self.journal(&undo.moved)?;
+        self.put_back(&undo.moved, Restore::Apply)
+    }
+
+    /// Saves the branch restore before applying it, as the transaction
+    /// requires.
+    fn journal(&mut self, restoring: &[BranchPosition]) -> Result<()> {
+        self.record.restoring = Some(restoring.to_vec());
+        self.save()
+    }
+
+    /// Applies or completes the journalled branch restore, then deletes the
+    /// created tag, restores the recreated branch's `base` key, checks the
+    /// branch out and clears the record.
+    fn put_back(&mut self, restoring: &[BranchPosition], restore: Restore) -> Result<()> {
+        let updates = self.restore_updates(restoring)?;
+        if !updates.is_empty() {
+            let output = match restore {
+                Restore::Apply => self.repo.apply_branch_updates_with_output(&updates)?,
+                Restore::Recover => self.repo.recover_branch_updates_with_output(&updates)?,
+            };
+            self.outputs.push(output);
+        }
         if let Some(created) = self.record.created_tag.clone()
             && self.tag_commit(&created.name)?.as_ref() == Some(&created.target)
         {
