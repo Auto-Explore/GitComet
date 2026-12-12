@@ -165,7 +165,7 @@ Start, Finish and Update run `pre-flow-<type>-<command>` and `post-flow-<type>-<
 
 - Arguments follow git-flow AVH: start and update get name, remote, branch and base; finish gets name, remote and branch.
 - The environment follows git-flow-next: `BRANCH`, `BRANCH_NAME`, `BRANCH_TYPE`, `BASE_BRANCH`, `ORIGIN`, `VERSION`, and `EXIT_CODE` for post-hooks.
-- A failing pre-hook stops the command before anything changes. A post-hook runs whenever the command ends without pausing, and its exit code is ignored. Abort runs no hooks.
+- A failing pre-hook stops the command before anything changes. A post-hook runs once the local steps are done, before the push, so a retried push doesn't run it again. If a step fails and the command ends without pausing, it runs with `EXIT_CODE=1`. Its own exit code is ignored. Abort runs no hooks.
 - On Windows, scripts run through Git for Windows' `sh`.
 
 Filters run when the dialog reads its facts, and each may replace one value:

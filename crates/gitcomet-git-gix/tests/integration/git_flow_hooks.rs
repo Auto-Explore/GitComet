@@ -5,9 +5,10 @@
 
 use crate::git_cli::run_git;
 use crate::git_flow_finish::{
-    commit, completed, conflicting_feature, continued, exists, finish, fixture, open, paused,
-    read_config, refusal, rev, snapshot, stopped_at_conflicts, topic,
+    CutOff, commit, completed, conflicting_feature, continued, exists, finish, fixture, open,
+    paused, preview, read_config, refusal, rev, snapshot, stopped_at_conflicts, topic,
 };
+use gitcomet_core::error::ErrorKind;
 use gitcomet_core::git_flow::defaults::FlowDefaults;
 use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts, gather};
 use gitcomet_core::git_flow::finish::{FinishOptions, MergeMethod, finish_plan};
@@ -20,6 +21,7 @@ use gitcomet_core::services::{CancellationToken, CommandOutput, Result};
 use gitcomet_core::test_support::script::{install_hook, write_executable};
 use std::fs;
 use std::path::Path;
+use std::sync::atomic::AtomicUsize;
 
 /// Logs its name, arguments and Git Flow's variables, then says its name.
 const LOG_SCRIPT: &str = "#!/bin/sh\n\
@@ -28,9 +30,6 @@ const LOG_SCRIPT: &str = "#!/bin/sh\n\
     \"$BRANCH_TYPE\" \"$BASE_BRANCH\" \"$ORIGIN\" \"${VERSION-}\" \"${EXIT_CODE-}\" \
     >> .git/flow-hooks.log\n\
     echo \"said by $name\"\n";
-
-/// Says the command's exit code, then fails.
-const POST_SCRIPT: &str = "#!/bin/sh\necho \"exit code $EXIT_CODE\"\nexit 7\n";
 
 fn log_hooks(repo: &Path, names: &[&str]) {
     for name in names {
@@ -186,29 +185,57 @@ fn a_failing_pre_hook_stops_the_command_before_anything_changes() {
 }
 
 #[test]
-fn a_post_hook_runs_after_a_failed_push_and_its_own_failure_is_ignored() {
+fn a_post_hook_runs_once_before_the_push_and_its_own_failure_is_ignored() {
     let fixture = fixture();
     let repo = &fixture.repo;
-    write_executable(
-        &fixture.remote.join("hooks/pre-receive"),
-        "#!/bin/sh\nexit 1\n",
-    );
+    let pre_receive = fixture.remote.join("hooks/pre-receive");
+    write_executable(&pre_receive, "#!/bin/sh\nexit 1\n");
     topic(repo, "feature/x", "develop", &[("f.txt", "1\n")]);
-    install_hook(repo, "post-flow-feature-finish", POST_SCRIPT);
+    install_hook(
+        repo,
+        "post-flow-feature-finish",
+        &format!("{LOG_SCRIPT}exit 7\n"),
+    );
 
     let outcome = finish(repo, "feature/x", |options| options.push = true).unwrap();
     let FlowOutcome::PushFailed { local, .. } = outcome else {
         panic!("expected the push to fail, got {outcome:?}");
     };
-    assert!(local.stdout.contains("exit code 1"), "{}", local.stdout);
+    assert!(says(&local, "post-flow-feature-finish"), "{}", local.stdout);
+    assert_eq!(hook_log(repo).len(), 1);
+    assert!(hook_log(repo)[0].ends_with("|0"), "{:?}", hook_log(repo));
 
-    let fixture = crate::git_flow_finish::fixture();
+    fs::remove_file(&pre_receive).unwrap();
+    let retried = continued(repo);
+
+    assert_eq!(rev(&fixture.remote, "develop"), rev(repo, "develop"));
+    assert!(
+        !says(&retried, "post-flow-feature-finish"),
+        "{}",
+        retried.stdout
+    );
+    assert_eq!(hook_log(repo).len(), 1, "{:?}", hook_log(repo));
+}
+
+#[test]
+fn a_command_cancelled_after_its_post_hook_does_not_run_it_again() {
+    let fixture = fixture();
     let repo = &fixture.repo;
-    topic(repo, "feature/y", "develop", &[("g.txt", "1\n")]);
-    install_hook(repo, "post-flow-feature-finish", POST_SCRIPT);
-    let output = completed(finish(repo, "feature/y", |_| {}));
-    assert!(output.stdout.contains("exit code 0"), "{}", output.stdout);
-    assert!(!exists(repo, "refs/heads/feature/y"));
+    topic(repo, "feature/x", "develop", &[("f.txt", "1\n")]);
+    log_hooks(repo, &["post-flow-feature-finish"]);
+    let token = CancellationToken::new();
+    let cut = CutOff {
+        inner: open(repo),
+        saves: AtomicUsize::new(usize::MAX),
+        cancel_after_post_hook: Some(token.clone()),
+    };
+    let (options, plan) = preview(&cut, "feature/x", |options| options.push = true);
+
+    let error = execute(&cut, &FlowOptions::Finish(options), &plan.unwrap(), &token).unwrap_err();
+
+    assert!(matches!(error.kind(), ErrorKind::Cancelled), "{error}");
+    assert_eq!(hook_log(repo).len(), 1, "{:?}", hook_log(repo));
+    assert!(hook_log(repo)[0].ends_with("|0"), "{:?}", hook_log(repo));
 }
 
 #[test]

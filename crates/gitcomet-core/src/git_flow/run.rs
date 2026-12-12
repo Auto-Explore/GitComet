@@ -380,7 +380,9 @@ struct Run<'a> {
     record: FlowOperationRecord,
     cancellation: &'a CancellationToken,
     outputs: Vec<CommandOutput>,
-    /// The post-hook runs when the run ends, unless it paused at conflicts.
+    /// The post-hook runs once the local steps are done, before the push,
+    /// or when a step fails without pausing; running it takes it, so one run
+    /// never runs it twice.
     hook: Option<HookContext>,
 }
 
@@ -403,7 +405,7 @@ impl<'a> Run<'a> {
     /// Runs the post-hook with the command's exit code. Its own exit code is
     /// ignored, and so is a script that can't start: the command is over.
     fn post_hook(&mut self, exit_code: i32) {
-        let Some(request) = self.hook.as_ref().map(|hook| hook.post(exit_code)) else {
+        let Some(request) = self.hook.take().map(|hook| hook.post(exit_code)) else {
             return;
         };
         if let Ok(Some(output)) = self.repo.run_git_flow_hook(&request) {
@@ -423,17 +425,18 @@ impl<'a> Run<'a> {
         });
     }
 
-    /// Runs the steps left, then the post-hook unless the run paused at
-    /// conflicts: the command is not over until Continue or Abort.
+    /// Runs the steps left. A step that fails without pausing runs the
+    /// post-hook with exit code 1; a pause at conflicts runs none, since the
+    /// command is not over until Continue or Abort.
     fn run_remaining(mut self) -> Result<FlowOutcome> {
         let ended = self.run_steps();
+        if ended.is_err() && self.record.pause.is_none() {
+            self.post_hook(1);
+        }
         let paused_at_conflicts = self
             .record
             .pause
             .is_some_and(|pause| pause != FlowPause::Push);
-        if !paused_at_conflicts {
-            self.post_hook(if ended.is_ok() { 0 } else { 1 });
-        }
         match ended {
             Ok(()) => Ok(FlowOutcome::Completed(CommandOutput::combine(
                 COMMAND,
@@ -465,8 +468,21 @@ impl<'a> Run<'a> {
             self.record.next_step += 1;
             self.track(&step)?;
             self.save()?;
+            if !matches!(step, FlowStep::Push { .. }) && self.local_steps_done() {
+                self.post_hook(0);
+            }
         }
         Ok(())
+    }
+
+    /// Only the push, which comes last, is left, so a retried push never
+    /// runs the post-hook again.
+    fn local_steps_done(&self) -> bool {
+        self.record
+            .plan
+            .steps
+            .get(self.record.next_step)
+            .is_none_or(|next| matches!(next, FlowStep::Push { .. }))
     }
 
     /// Records where the step left the branch it moves.

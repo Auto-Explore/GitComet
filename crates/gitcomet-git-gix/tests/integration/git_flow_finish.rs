@@ -828,9 +828,11 @@ fn a_rejected_push_leaves_the_local_finish_complete_and_a_retry_succeeds() {
 /// Delegates to the backend, but cuts the run off: the save after `saves`
 /// successful ones fails, as if the process died just after a step changed
 /// the repository and before its record was saved.
-struct CutOff {
-    inner: Arc<dyn GitRepository>,
-    saves: AtomicUsize,
+pub(crate) struct CutOff {
+    pub(crate) inner: Arc<dyn GitRepository>,
+    pub(crate) saves: AtomicUsize,
+    /// Cancelled once a post-hook has run.
+    pub(crate) cancel_after_post_hook: Option<CancellationToken>,
 }
 
 macro_rules! delegate {
@@ -856,6 +858,19 @@ impl GitRepository for CutOff {
         self.inner.store_git_flow_operation(record)
     }
 
+    fn run_git_flow_hook(
+        &self,
+        request: &gitcomet_core::git_flow::hooks::FlowHookRequest,
+    ) -> Result<Option<CommandOutput>> {
+        let output = self.inner.run_git_flow_hook(request);
+        if let Some(token) = &self.cancel_after_post_hook
+            && request.name.starts_with("post-")
+        {
+            token.cancel();
+        }
+        output
+    }
+
     delegate! {
         acquire_operation_lease(&self) -> Result<RepositoryOperationLease>;
         log_head_page(&self, limit: usize, cursor: Option<&LogCursor>, cancellation: &CancellationToken) -> Result<Arc<LogPage>>;
@@ -878,7 +893,6 @@ impl GitRepository for CutOff {
         git_flow_inputs(&self, cancellation: &CancellationToken) -> Result<gitcomet_core::git_flow::inputs::GitFlowInputs>;
         apply_git_flow_config(&self, edits: &[gitcomet_core::git_flow::settings::ConfigEdit]) -> Result<()>;
         clear_foreign_git_flow_state(&self) -> Result<()>;
-        run_git_flow_hook(&self, request: &gitcomet_core::git_flow::hooks::FlowHookRequest) -> Result<Option<CommandOutput>>;
         apply_branch_updates_with_output(&self, updates: &[BranchUpdate]) -> Result<CommandOutput>;
         recover_branch_updates_with_output(&self, updates: &[BranchUpdate]) -> Result<CommandOutput>;
         push_refs_with_lease_with_output(&self, remote: &str, updates: &[RemoteRefUpdate], atomic: bool) -> Result<CommandOutput>;
@@ -965,6 +979,7 @@ fn a_finish_cut_off_after_any_step_completes_on_continue() {
             let cut = CutOff {
                 inner: open(repo),
                 saves: AtomicUsize::new(saves),
+                cancel_after_post_hook: None,
             };
             let outcome = finish_with(&cut, "release/1.4", options);
             last_outcome = format!("{outcome:?}");
