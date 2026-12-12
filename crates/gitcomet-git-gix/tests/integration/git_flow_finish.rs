@@ -937,11 +937,26 @@ fn assert_release_finished(fixture: &Fixture, main: &str, develop: &str, tip: &s
 #[test]
 fn a_finish_cut_off_after_any_step_completes_on_continue() {
     for method in [MergeMethod::MergeCommit, MergeMethod::Squash] {
-        let mut saves = 1;
-        loop {
+        let options = |options: &mut FinishOptions| {
+            options.push = true;
+            options.method = method;
+        };
+        // One save before the first step, and at most two in each: one
+        // before its change, one after it.
+        let mut most_saves = None;
+        let mut last_outcome = String::new();
+        for saves in 1.. {
             let fixture = fixture();
             let repo = &fixture.repo;
             topic(repo, "release/1.4", "develop", &[("r.txt", "1.4\n")]);
+            let most = *most_saves.get_or_insert_with(|| {
+                let plan = preview(open(repo).as_ref(), "release/1.4", options).1;
+                plan.expect("the plan has no blockers").steps.len() * 2 + 1
+            });
+            assert!(
+                saves <= most,
+                "{method:?} never finished within {most} saves; last outcome: {last_outcome}"
+            );
             let (main, develop, tip) = (
                 rev(repo, "main"),
                 rev(repo, "develop"),
@@ -951,10 +966,8 @@ fn a_finish_cut_off_after_any_step_completes_on_continue() {
                 inner: open(repo),
                 saves: AtomicUsize::new(saves),
             };
-            let outcome = finish_with(&cut, "release/1.4", |options| {
-                options.push = true;
-                options.method = method;
-            });
+            let outcome = finish_with(&cut, "release/1.4", options);
+            last_outcome = format!("{outcome:?}");
             let finished = matches!(outcome, Ok(FlowOutcome::Completed(_)));
             if !finished {
                 assert!(
@@ -975,11 +988,10 @@ fn a_finish_cut_off_after_any_step_completes_on_continue() {
                 assert_eq!(rev(&fixture.remote, "develop"), rev(repo, "develop"));
             }
             if finished {
+                assert!(saves > 6, "{method:?} cut off at only {saves} points");
                 break;
             }
-            saves += 1;
         }
-        assert!(saves > 6, "{method:?} cut off at only {saves} points");
     }
 }
 
