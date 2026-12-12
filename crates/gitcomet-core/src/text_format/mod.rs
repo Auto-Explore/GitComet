@@ -11,7 +11,7 @@ mod sniff;
 
 pub use attributes::{
     AutoCrlf, EncodingAttr, EolPolicy, EolSource, TabWidth, TabWidthSource, TextAttr,
-    TextAttributes, parse_whitespace_tab_width,
+    TextAttributes, TextConversion, parse_whitespace_tab_width,
 };
 pub use codec::{
     Decoded, TranscodeStats, Unmappable, decode, encode, round_trips, transcode_to_utf8,

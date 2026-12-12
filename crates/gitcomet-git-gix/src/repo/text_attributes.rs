@@ -2,9 +2,11 @@ use super::GixRepo;
 use gitcomet_core::services::Result;
 use gitcomet_core::text_format::{
     AutoCrlf, EncodingAttr, EolPolicy, LineEnding, TabWidth, TabWidthSource, TextAttr,
-    TextAttributes, parse_whitespace_tab_width,
+    TextAttributes, TextConversion, parse_whitespace_tab_width,
 };
 use gix::attrs::StateRef;
+use rustc_hash::FxHasher;
+use std::hash::{Hash, Hasher};
 use std::path::Path;
 
 /// Attributes consulted, in the order `iter_selected` returns them.
@@ -109,14 +111,31 @@ fn text_attributes_from(
             _ => None,
         };
         attributes.diff_unset = matches!(diff, AttrValue::Unset);
-        if matches!(filter, AttrValue::Value(_))
-            && let AttrValue::Value(name) = diff
-            && config
-                .plumbing()
-                .raw_value_by("diff", Some(name.as_str().into()), "textconv")
-                .is_ok_and(|cmd| !cmd.is_empty())
+        // Git LFS and git-annex paths already show their payload.
+        if let AttrValue::Value(filter) = &filter
+            && ![
+                super::large_files::LFS_FILTER_DRIVER,
+                super::large_files::ANNEX_FILTER_DRIVER,
+            ]
+            .contains(&filter.as_str())
+            && let AttrValue::Value(driver) = diff
+            && let Some(command) = config
+                .string_by("diff", driver.as_str(), "textconv")
+                .filter(|command| !command.is_empty())
         {
-            attributes.textconv = Some(name);
+            let command = command.to_string();
+            let mut fingerprint = FxHasher::default();
+            (filter, &driver, &command).hash(&mut fingerprint);
+            for key in ["smudge", "process"] {
+                config
+                    .string_by("filter", filter.as_str(), key)
+                    .hash(&mut fingerprint);
+            }
+            attributes.textconv = Some(TextConversion {
+                driver,
+                command,
+                fingerprint: fingerprint.finish(),
+            });
         }
         attributes.has_filter = matches!(filter, AttrValue::Value(_) | AttrValue::Set);
         attributes.ident = matches!(ident, AttrValue::Set);

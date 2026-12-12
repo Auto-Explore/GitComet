@@ -85,9 +85,14 @@ impl GixRepo {
                 "partial patches require a working-tree comparison",
             )));
         };
-        if self.text_attributes_impl(path)?.textconv.is_some() {
+        // Only a path with a textconv pays to learn what its diff shows.
+        if let Some(conversion) = self.text_attributes_impl(path)?.textconv
+            && self
+                .diff_file_text_impl_cancellable(target, [Some(&conversion); 2], cancellation)?
+                .is_some_and(|shown| shown.displays_converted_payload())
+        {
             return Err(Error::new(ErrorKind::Unsupported(
-                "partial patches are unavailable for textconv previews",
+                "partial patches are unavailable for converted previews",
             )));
         }
         let source = self

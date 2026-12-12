@@ -232,6 +232,27 @@ fn gitattributes_rule_written(repos: &mut RepositoryRuntimes, state: &mut AppSta
     )
 }
 
+/// `git-crypt unlock` configures the text view while the file is open.
+#[test]
+fn a_changed_text_conversion_rereads_the_open_file() {
+    let (mut repos, mut state) = selected("a.txt");
+    attributes_loaded(&mut repos, &mut state, "a.txt", TextAttributes::default());
+    let converted = |fingerprint| TextAttributes {
+        textconv: Some(gitcomet_core::text_format::TextConversion {
+            driver: "crypt".into(),
+            command: "crypt diff".into(),
+            fingerprint,
+        }),
+        ..TextAttributes::default()
+    };
+    let mut rereads =
+        |attributes| !attributes_loaded(&mut repos, &mut state, "a.txt", attributes).is_empty();
+    assert!(rereads(converted(1)));
+    assert!(!rereads(converted(1)));
+    assert!(rereads(converted(2)), "the filter behind the view changed");
+    assert!(rereads(TextAttributes::default()));
+}
+
 #[test]
 fn another_file_is_not_read_under_the_previous_files_attributes() {
     let (mut repos, mut state) = selected("a.txt");

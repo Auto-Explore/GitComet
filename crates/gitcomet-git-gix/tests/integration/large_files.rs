@@ -884,6 +884,45 @@ fn run_lfs(repo: &Path, command: gitcomet_core::large_files::LargeFileCommand) -
     format!("{}{}", output.stdout, output.stderr)
 }
 
+/// `git config diff.lfs.textconv cat` is the recipe Git LFS documents for
+/// text diffs. The payload view already covers it, pruned objects included.
+#[test]
+fn lfs_textconv_recipe_keeps_the_large_file_view() {
+    if !git_lfs_available() {
+        return;
+    }
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path().join("repo");
+    init_lfs_repo(&repo);
+    run_git(&repo, &["config", "diff.lfs.textconv", "cat"]);
+    fs::write(repo.join("a.bin"), b"edited contents\n").unwrap();
+    let cancel = CancellationToken::new();
+
+    let diff = GixBackend
+        .open(&repo)
+        .unwrap()
+        .diff_file_text(&unstaged("a.bin"), None, &cancel)
+        .unwrap()
+        .unwrap();
+    assert_eq!(
+        source_text(diff.old_source.as_ref()).as_deref(),
+        Some("large file contents\n")
+    );
+    assert_eq!(diff.old_large.unwrap().content, LargeFileContent::Available);
+
+    fs::remove_dir_all(repo.join(".git/lfs/objects")).unwrap();
+    let diff = GixBackend
+        .open(&repo)
+        .unwrap()
+        .diff_file_text(&unstaged("a.bin"), None, &cancel)
+        .expect("a pruned payload is not downloaded to show a diff")
+        .unwrap();
+    assert_eq!(
+        diff.old_large.unwrap().content,
+        LargeFileContent::MissingLocally
+    );
+}
+
 fn configure_lfs_filters(repo: &Path) {
     for (key, value) in [
         ("filter.lfs.process", "git-lfs filter-process"),
