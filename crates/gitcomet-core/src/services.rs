@@ -1112,6 +1112,19 @@ pub trait GitRepository: Send + Sync {
         )))
     }
 
+    /// Runs a Git Flow hook or filter script from the hooks directory, with
+    /// the worktree root as its working directory, and returns what it
+    /// printed and its exit code. `None` when the script is missing or not
+    /// executable.
+    fn run_git_flow_hook(
+        &self,
+        _request: &crate::git_flow::hooks::FlowHookRequest,
+    ) -> Result<Option<CommandOutput>> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "Git Flow hooks are not implemented for this backend",
+        )))
+    }
+
     /// Large-file state for the rows of a status snapshot the caller just
     /// collected. Must not run either tool.
     fn uncommitted_large_files_for_status(

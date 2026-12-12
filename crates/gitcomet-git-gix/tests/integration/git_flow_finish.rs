@@ -161,7 +161,7 @@ pub(crate) fn snapshot(repo: &Path) -> GitFlowSnapshot {
 
 /// The dialog's defaults for finishing `branch`, changed by `change`, and the
 /// plan it would preview.
-fn preview(
+pub(crate) fn preview(
     repo: &dyn GitRepository,
     branch: &str,
     change: impl FnOnce(&mut FinishOptions),
@@ -180,7 +180,7 @@ fn preview(
     (options, plan)
 }
 
-fn finish_with(
+pub(crate) fn finish_with(
     repo: &dyn GitRepository,
     branch: &str,
     change: impl FnOnce(&mut FinishOptions),
@@ -194,7 +194,7 @@ fn finish_with(
     )
 }
 
-fn finish(
+pub(crate) fn finish(
     repo: &Path,
     branch: &str,
     change: impl FnOnce(&mut FinishOptions),
@@ -440,7 +440,7 @@ fn nobackmerge_merges_the_branch_and_nodevelopmerge_skips_develop() {
 }
 
 /// `feature/x` and `develop` both change `a.txt`.
-fn conflicting_feature(repo: &Path) {
+pub(crate) fn conflicting_feature(repo: &Path) {
     topic(repo, "feature/x", "develop", &[("a.txt", "feature\n")]);
     run_git(repo, &["checkout", "-q", "develop"]);
     commit(repo, "a.txt", "develop\n", "develop edit");
@@ -844,6 +844,7 @@ impl GitRepository for CutOff {
         git_flow_inputs(&self, cancellation: &CancellationToken) -> Result<gitcomet_core::git_flow::inputs::GitFlowInputs>;
         apply_git_flow_config(&self, edits: &[gitcomet_core::git_flow::settings::ConfigEdit]) -> Result<()>;
         clear_foreign_git_flow_state(&self) -> Result<()>;
+        run_git_flow_hook(&self, request: &gitcomet_core::git_flow::hooks::FlowHookRequest) -> Result<Option<CommandOutput>>;
         apply_branch_updates_with_output(&self, updates: &[BranchUpdate]) -> Result<CommandOutput>;
         recover_branch_updates_with_output(&self, updates: &[BranchUpdate]) -> Result<CommandOutput>;
         push_refs_with_lease_with_output(&self, remote: &str, updates: &[RemoteRefUpdate], atomic: bool) -> Result<CommandOutput>;

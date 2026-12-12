@@ -1092,6 +1092,14 @@ impl GitRepository for GixRepo {
         self.clear_foreign_git_flow_state_impl()
     }
 
+    fn run_git_flow_hook(
+        &self,
+        request: &gitcomet_core::git_flow::hooks::FlowHookRequest,
+    ) -> Result<Option<CommandOutput>> {
+        let _operation = self.operation_lease()?;
+        self.run_git_flow_hook_impl(request)
+    }
+
     fn apply_git_flow_config(
         &self,
         edits: &[gitcomet_core::git_flow::settings::ConfigEdit],

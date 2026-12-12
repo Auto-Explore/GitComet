@@ -4,6 +4,7 @@ pub mod classify;
 pub mod config;
 pub mod facts;
 pub mod finish;
+pub mod hooks;
 pub mod inputs;
 pub mod integrate;
 pub mod messages;

@@ -136,7 +136,11 @@ impl FinishOptions {
 }
 
 /// The name after the type's prefix.
-fn short_name<'a>(config: &'a FlowConfig, topic: &TopicType, branch: &'a str) -> &'a str {
+pub(crate) fn short_name<'a>(
+    config: &'a FlowConfig,
+    topic: &TopicType,
+    branch: &'a str,
+) -> &'a str {
     match classify(branch, config) {
         FlowRole::Topic {
             topic: found,

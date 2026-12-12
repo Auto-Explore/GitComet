@@ -7,6 +7,7 @@ use crate::domain::CommitId;
 use crate::error::{Error, ErrorKind, GitFailure, GitFailureId};
 use crate::git_flow::config::FlowConfig;
 use crate::git_flow::facts::{FlowFacts, gather};
+use crate::git_flow::hooks::{HookContext, script_output};
 use crate::git_flow::inputs::{BASE, GitFlowInputs};
 use crate::git_flow::plan::{FlowBlocker, FlowOptions, FlowPlan, FlowStep};
 use crate::git_flow::record::{BranchPosition, FlowOperationRecord, FlowPause, PausedOperation};
@@ -39,6 +40,13 @@ pub enum FlowRefusal {
     NothingPaused,
     #[error("The paused Git Flow command's record can't be read: {0}")]
     RecordUnreadable(String),
+    /// The pre-hook failed, so nothing ran.
+    #[error("{}", hook_failed_text(.hook, *.exit_code, .output))]
+    HookFailed {
+        hook: String,
+        exit_code: Option<i32>,
+        output: String,
+    },
     /// AVH's state names the target only, and no topic branch is being
     /// merged into it.
     #[error("The paused finish into {target} doesn't say which branch it was finishing.")]
@@ -51,6 +59,18 @@ fn blockers_text(blockers: &[FlowBlocker]) -> String {
         .map(ToString::to_string)
         .collect::<Vec<_>>()
         .join(" ")
+}
+
+fn hook_failed_text(hook: &str, exit_code: Option<i32>, output: &str) -> String {
+    let ended = match exit_code {
+        Some(code) => format!("The hook {hook} stopped the command with exit code {code}."),
+        None => format!("The hook {hook} stopped the command."),
+    };
+    if output.is_empty() {
+        ended
+    } else {
+        format!("{ended}\n\n{output}")
+    }
 }
 
 fn refused(refusal: FlowRefusal) -> Error {
@@ -116,6 +136,34 @@ fn worktree_path_taken(repo: &dyn GitRepository, plan: &FlowPlan) -> Result<Opti
     Ok(None)
 }
 
+/// Runs the pre-hook; one that fails stops the command before anything
+/// changes. Returns what it printed.
+fn run_pre_hook(repo: &dyn GitRepository, hook: &HookContext) -> Result<Vec<CommandOutput>> {
+    let request = hook.pre();
+    let Some(output) = repo.run_git_flow_hook(&request)? else {
+        return Ok(Vec::new());
+    };
+    if output.exit_code != Some(0) {
+        return Err(refused(FlowRefusal::HookFailed {
+            hook: request.name,
+            exit_code: output.exit_code,
+            output: script_output(&output),
+        }));
+    }
+    Ok(hook_outputs(&request.name, output))
+}
+
+/// A line naming the hook, then what it printed.
+fn hook_outputs(name: &str, output: CommandOutput) -> Vec<CommandOutput> {
+    vec![
+        CommandOutput {
+            stdout: format!("Run {name}"),
+            ..CommandOutput::empty_success(COMMAND)
+        },
+        output,
+    ]
+}
+
 /// Runs a confirmed plan under one operation lease. It rebuilds the plan from
 /// freshly read local refs and stops, before anything changes, when it
 /// differs from `confirmed` or a command is paused here.
@@ -142,8 +190,15 @@ pub fn execute(
     if let Some(taken) = worktree_path_taken(repo, confirmed)? {
         return Err(blocked(taken));
     }
+    let hook = HookContext::of(&config, confirmed);
+    let pre_hook = match &hook {
+        Some(hook) => run_pre_hook(repo, hook)?,
+        None => Vec::new(),
+    };
     let record = FlowOperationRecord::new(confirmed.clone(), original_positions(confirmed, &facts));
-    Run::new(repo, record, cancellation).run_remaining()
+    let mut run = Run::new(repo, record, cancellation, hook);
+    run.outputs = pre_hook;
+    run.run_remaining()
 }
 
 /// Continues the command paused in this worktree: GitComet's own from its
@@ -157,7 +212,10 @@ pub fn continue_operation(
     let _lease = repo.acquire_operation_lease()?;
     let inputs = repo.git_flow_inputs(cancellation)?;
     if let Some(record) = unfinished_record(&inputs)? {
-        let mut run = Run::new(repo, record, cancellation);
+        let hook = FlowConfig::parse(&inputs.config)
+            .config
+            .and_then(|config| HookContext::of(&config, &record.plan));
+        let mut run = Run::new(repo, record, cancellation, hook);
         run.resolve_pause()?;
         return run.run_remaining();
     }
@@ -198,7 +256,7 @@ pub fn abort_operation(
             Err(message) => Err(refused(FlowRefusal::RecordUnreadable(message))),
         };
     };
-    let mut run = Run::new(repo, record, cancellation);
+    let mut run = Run::new(repo, record, cancellation, None);
     run.abort()?;
     Ok(CommandOutput::combine(COMMAND, &run.outputs))
 }
@@ -231,7 +289,7 @@ pub const PAUSED_AT_CONFLICTS: &str = "Git Flow paused at conflicts. Resolve the
 
 /// Git's conflict text says to commit or abort the merge; a paused command
 /// goes on with Continue or Abort instead. Git's own output stays below.
-fn paused_at_conflicts(error: &Error) -> Error {
+fn paused_at_conflicts_error(error: &Error) -> Error {
     let ErrorKind::Git(failure) = error.kind() else {
         return error.clone();
     };
@@ -266,6 +324,8 @@ struct Run<'a> {
     record: FlowOperationRecord,
     cancellation: &'a CancellationToken,
     outputs: Vec<CommandOutput>,
+    /// The post-hook runs when the run ends, unless it paused at conflicts.
+    hook: Option<HookContext>,
 }
 
 impl<'a> Run<'a> {
@@ -273,12 +333,25 @@ impl<'a> Run<'a> {
         repo: &'a dyn GitRepository,
         record: FlowOperationRecord,
         cancellation: &'a CancellationToken,
+        hook: Option<HookContext>,
     ) -> Self {
         Self {
             repo,
             record,
             cancellation,
             outputs: Vec::new(),
+            hook,
+        }
+    }
+
+    /// Runs the post-hook with the command's exit code. Its own exit code is
+    /// ignored, and so is a script that can't start: the command is over.
+    fn post_hook(&mut self, exit_code: i32) {
+        let Some(request) = self.hook.as_ref().map(|hook| hook.post(exit_code)) else {
+            return;
+        };
+        if let Ok(Some(output)) = self.repo.run_git_flow_hook(&request) {
+            self.outputs.extend(hook_outputs(&request.name, output));
         }
     }
 
@@ -294,24 +367,50 @@ impl<'a> Run<'a> {
         });
     }
 
+    /// Runs the steps left, then the post-hook unless the run paused at
+    /// conflicts: the command is not over until Continue or Abort.
     fn run_remaining(mut self) -> Result<FlowOutcome> {
+        let ended = self.run_steps();
+        let paused_at_conflicts = self
+            .record
+            .pause
+            .is_some_and(|pause| pause != FlowPause::Push);
+        if !paused_at_conflicts {
+            self.post_hook(if ended.is_ok() { 0 } else { 1 });
+        }
+        match ended {
+            Ok(()) => Ok(FlowOutcome::Completed(CommandOutput::combine(
+                COMMAND,
+                &self.outputs,
+            ))),
+            Err(error) if self.record.pause == Some(FlowPause::Push) => {
+                Ok(FlowOutcome::PushFailed {
+                    local: CommandOutput::combine(COMMAND, &self.outputs),
+                    error,
+                })
+            }
+            Err(error) if paused_at_conflicts => Err(paused_at_conflicts_error(&error)),
+            Err(error) => Err(error),
+        }
+    }
+
+    fn run_steps(&mut self) -> Result<()> {
         self.save()?;
         while let Some(step) = self.record.plan.steps.get(self.record.next_step).cloned() {
             self.cancellation.check_cancelled()?;
             if !self.is_done(&step)? {
                 self.note(step.describe());
                 if let Err(error) = self.run_step(&step) {
-                    return self.stopped(&step, error);
+                    self.record.pause = self.pause_for(&step, &error)?;
+                    self.save()?;
+                    return Err(error);
                 }
             }
             self.record.next_step += 1;
             self.track(&step)?;
             self.save()?;
         }
-        Ok(FlowOutcome::Completed(CommandOutput::combine(
-            COMMAND,
-            &self.outputs,
-        )))
+        Ok(())
     }
 
     /// Records where the step left the branch it moves.
@@ -333,12 +432,12 @@ impl<'a> Run<'a> {
 
     /// A step failed: conflicts and a failed push pause the run; anything
     /// else leaves it at the step for Continue or Abort.
-    fn stopped(mut self, step: &FlowStep, error: Error) -> Result<FlowOutcome> {
+    fn pause_for(&self, step: &FlowStep, error: &Error) -> Result<Option<FlowPause>> {
         let conflicts = matches!(
             error.kind(),
             ErrorKind::Git(failure) if failure.id() == GitFailureId::StoppedAtConflicts
         );
-        self.record.pause = match step {
+        Ok(match step {
             FlowStep::Push { .. } => Some(FlowPause::Push),
             FlowStep::Merge { .. } | FlowStep::Update { .. } if conflicts => Some(FlowPause::Merge),
             FlowStep::Squash { .. } if conflicts => Some(FlowPause::Squash),
@@ -349,18 +448,7 @@ impl<'a> Run<'a> {
                 Some(FlowPause::Rebase)
             }
             _ => None,
-        };
-        self.save()?;
-        if self.record.pause == Some(FlowPause::Push) {
-            return Ok(FlowOutcome::PushFailed {
-                local: CommandOutput::combine(COMMAND, &self.outputs),
-                error,
-            });
-        }
-        if self.record.pause.is_some() {
-            return Err(paused_at_conflicts(&error));
-        }
-        Err(error)
+        })
     }
 
     /// Finishes what a pause left: commits a merge in progress, continues a

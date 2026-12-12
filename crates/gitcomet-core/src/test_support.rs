@@ -23,7 +23,6 @@ pub mod child_test;
 pub mod git_fixture;
 #[cfg(unix)]
 pub mod localized_git;
-#[cfg(unix)]
 pub mod script;
 pub mod symlink;
 

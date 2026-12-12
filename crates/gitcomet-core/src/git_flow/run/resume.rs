@@ -9,6 +9,7 @@ use crate::git_flow::classify::{FlowRole, classify};
 use crate::git_flow::config::{FlowConfig, MergeStrategy};
 use crate::git_flow::facts::{FactsRequest, FlowFacts, gather};
 use crate::git_flow::finish::{FinishOptions, FinishTag, MergeMethod, resume_finish_plan};
+use crate::git_flow::hooks::HookContext;
 use crate::git_flow::inputs::GitFlowInputs;
 use crate::git_flow::messages::default_squash_message;
 use crate::git_flow::plan::FlowBlocker;
@@ -72,10 +73,12 @@ pub(super) fn resume(
     let plan = resume_finish_plan(&config, &facts, &options)
         .map_err(|blockers| refused(FlowRefusal::Blocked(blockers)))?;
     let positions = original_positions(&plan, &facts);
+    let hook = HookContext::of(&config, &plan);
     let mut run = Run::new(
         repo,
         FlowOperationRecord::new(plan, positions),
         cancellation,
+        hook,
     );
     run.outputs = finished;
     run.save()?;
