@@ -293,6 +293,7 @@ fn msg_class(message: &Msg) -> MsgClass<'_> {
         Msg::ClearCommitSelection {
             repo_id,
             request_id,
+            ..
         } => select_working_tree(*repo_id, *request_id),
         Msg::CompareCommitRange { repo_id, .. } => GIT.navigates(*repo_id, Step),
         Msg::CompareWithWorkingTree { repo_id, .. } => GIT.navigates(*repo_id, Step),

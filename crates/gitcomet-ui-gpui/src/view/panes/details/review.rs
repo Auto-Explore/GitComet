@@ -72,6 +72,7 @@ impl DetailsPaneView {
             self.store.dispatch(Msg::ClearCommitSelection {
                 request_id: None,
                 repo_id,
+                close_diff: false,
             });
         }
         review_navigation::defer(

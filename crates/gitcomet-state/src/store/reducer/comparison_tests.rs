@@ -797,6 +797,7 @@ fn clearing_the_commit_selection_closes_the_comparisons_file_diff() {
         Msg::ClearCommitSelection {
             request_id: None,
             repo_id,
+            close_diff: false,
         },
     );
     assert_eq!(repo(&state, repo_id).history_state.range_selection, None);

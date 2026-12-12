@@ -663,6 +663,7 @@ fn closure_and_replay_messages_are_not_view_navigations() {
     assert!(!pushes(&Msg::ClearCommitSelection {
         request_id: None,
         repo_id: RepoId(1),
+        close_diff: false,
     }));
     assert!(!pushes(&Msg::ViewerNavBack { repo_id: RepoId(1) }));
     assert!(!pushes(&Msg::ViewerNavForward { repo_id: RepoId(1) }));

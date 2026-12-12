@@ -1072,7 +1072,9 @@ fn the_working_tree_row_keeps_the_diff_in_the_split(cx: &mut gpui::TestAppContex
             history.select_working_tree_summary_row(RepoId(1), cx)
         });
     });
-    sync_view_with_store(cx, &fixture.root);
+    wait_for_store(cx, &fixture.root, "working tree selected", || {
+        fixture.selected().is_none()
+    });
     assert_eq!(fixture.shown_diff(), Some(opened));
 }
 

@@ -1399,22 +1399,15 @@ impl HistoryView {
     ) {
         self.cancel_history_find_navigation();
         let request_id = self.note_history_selection(repo_id, HistoryPrimarySelection::WorkingTree);
-        self.store.dispatch(Msg::ClearCommitSelection {
-            request_id: Some(request_id),
-            repo_id,
-        });
-        let keep_file_view = self.state.file_browser_settings.follow_selected_commit
-            && self.state.sidebar_mode == gitcomet_state::model::SidebarMode::Files
-            && self
-                .active_repo()
-                .is_some_and(|repo| repo.file_browser.active && repo.diff_state.content_preview);
         let shown_beside_diff = self
             .diff_renderer
             .upgrade()
             .is_some_and(|diff| diff.read(cx).effective_placement() != DiffPlacement::FullScreen);
-        if !keep_file_view && !shown_beside_diff {
-            self.store.dispatch(Msg::ClearDiffSelection { repo_id });
-        }
+        self.store.dispatch(Msg::ClearCommitSelection {
+            request_id: Some(request_id),
+            repo_id,
+            close_diff: !shown_beside_diff,
+        });
         self.dismiss_history_refs_hover(cx);
         if let Some(logical) = &mut self.scroll_interaction.borrow_mut().logical {
             logical.set_position(0.0);

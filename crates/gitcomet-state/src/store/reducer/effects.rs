@@ -1170,7 +1170,7 @@ pub(super) fn retire_orphaned_worktree_diffs(state: &mut AppState) {
 pub(super) fn clear_commit_selection(
     state: &mut AppState,
     repo_id: RepoId,
-    working_tree_row: bool,
+    close_diff: bool,
 ) -> Vec<Effect> {
     let Some(repo_state) = state.repos.iter_mut().find(|r| r.id == repo_id) else {
         return Vec::new();
@@ -1178,7 +1178,7 @@ pub(super) fn clear_commit_selection(
 
     repo_state.set_selected_commit(None);
     repo_state.set_commit_details(Loadable::NotLoaded);
-    if working_tree_row && repo_state.diff_state.diff_target.is_some() {
+    if close_diff {
         let follows_preview = state.file_browser_settings.follow_selected_commit
             && state.sidebar_mode == SidebarMode::Files
             && repo_state.file_browser.active

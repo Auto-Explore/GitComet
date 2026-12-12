@@ -518,6 +518,9 @@ pub enum Msg {
     ClearCommitSelection {
         request_id: Option<u64>,
         repo_id: RepoId,
+        /// Return to History in the same navigation step, unless a file preview
+        /// follows the selection. A split or detached diff stays open.
+        close_diff: bool,
     },
     /// Compare two points (commits, or branch/tag tips resolved to commit ids).
     /// `from` is the base/older side. Loads the changed-file list and drives the

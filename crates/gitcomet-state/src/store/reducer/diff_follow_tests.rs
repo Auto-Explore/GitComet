@@ -747,6 +747,7 @@ fn a_follow_ends_when_its_details_fail_or_its_selection_clears() {
         Msg::ClearCommitSelection {
             request_id: None,
             repo_id: REPO,
+            close_diff: false,
         },
     );
     assert_eq!(pending(&state), None, "no selection left to follow");

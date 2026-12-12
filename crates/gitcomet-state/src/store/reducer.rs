@@ -978,8 +978,9 @@ fn reduce_inner(
         }
         Msg::ClearCommitSelection {
             repo_id,
-            request_id,
-        } => effects::clear_commit_selection(state, repo_id, request_id.is_some()),
+            close_diff,
+            ..
+        } => effects::clear_commit_selection(state, repo_id, close_diff),
         Msg::CompareCommitRange {
             repo_id,
             from,

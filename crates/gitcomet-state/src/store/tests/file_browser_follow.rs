@@ -506,6 +506,7 @@ fn the_working_tree_row_goes_live() {
         Msg::ClearCommitSelection {
             request_id: None,
             repo_id,
+            close_diff: false,
         },
     );
 

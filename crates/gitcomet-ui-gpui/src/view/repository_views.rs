@@ -716,6 +716,7 @@ impl GitCometView {
         self.store.dispatch(Msg::ClearCommitSelection {
             request_id: None,
             repo_id,
+            close_diff: false,
         });
         self.finish_history_jump(jump);
         let section = match self.change_tracking_view {
