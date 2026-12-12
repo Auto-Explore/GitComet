@@ -282,7 +282,7 @@ fn remote_rev(fixture: &Fixture, branch: &str) -> String {
 }
 
 #[test]
-fn gitlab_flow_integrates_main_into_staging_then_staging_into_production() {
+fn gitlab_flow_integrates_main_and_review_into_staging_then_staging_into_production() {
     let fixture = gitlab_fixture();
     let repo = &fixture.repo;
     run_git(repo, &["checkout", "-q", "main"]);
@@ -306,6 +306,20 @@ fn gitlab_flow_integrates_main_into_staging_then_staging_into_production() {
     assert_eq!(remote_rev(&fixture, "review"), rev(repo, "review"));
     assert_eq!(remote_rev(&fixture, "rc1^{commit}"), staging);
 
+    run_git(repo, &["checkout", "-q", "review"]);
+    commit(repo, "r.txt", "review work\n", "review work");
+    let review = rev(repo, "review");
+    completed(integrate(repo, "review", |_| {}));
+
+    let staging = rev(repo, "staging");
+    assert_eq!(parents(repo, "staging")[1], review);
+    assert_eq!(parents(repo, "review"), [review, staging.clone()]);
+    assert_eq!(
+        subject(repo, "review"),
+        "Merge branch 'staging' into review"
+    );
+    assert_eq!(head_branch(repo), "review");
+
     completed(integrate(repo, "staging", |_| {}));
 
     assert_eq!(parents(repo, "production")[1], staging);
@@ -317,6 +331,25 @@ fn gitlab_flow_integrates_main_into_staging_then_staging_into_production() {
     assert_eq!(rev(repo, "staging"), staging);
     assert!(exists(repo, "refs/heads/main"));
     assert_ne!(remote_rev(&fixture, "production"), rev(repo, "production"));
+}
+
+#[test]
+fn classic_develop_integrates_into_main_then_takes_main_back() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    run_git(repo, &["checkout", "-q", "develop"]);
+    commit(repo, "d.txt", "develop work\n", "develop work");
+    let develop = rev(repo, "develop");
+
+    completed(integrate(repo, "develop", |options| options.push = true));
+
+    let main = rev(repo, "main");
+    assert_eq!(parents(repo, "main")[1], develop);
+    assert_eq!(parents(repo, "develop"), [develop, main.clone()]);
+    assert_eq!(subject(repo, "develop"), "Merge branch 'main' into develop");
+    assert_eq!(head_branch(repo), "develop");
+    assert_eq!(remote_rev(&fixture, "main"), main);
+    assert_eq!(remote_rev(&fixture, "develop"), rev(repo, "develop"));
 }
 
 #[test]

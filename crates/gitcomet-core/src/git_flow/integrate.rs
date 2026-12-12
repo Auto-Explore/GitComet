@@ -1,6 +1,6 @@
 //! Integrate (§5.6): merge a base branch into its parent base branch, tag
-//! it if asked, update the parent's other auto-update base branches and
-//! land back on the base branch. It never deletes a branch.
+//! it if asked, update the parent's auto-update base branches and land back
+//! on the base branch. It never deletes a branch.
 
 use crate::git_flow::admission::{
     behind_its_copy, checked_out_elsewhere, diverged_from_its_copy, fast_forward_steps,
@@ -57,19 +57,17 @@ pub fn integrate_parent<'a>(config: &'a FlowConfig, branch: &str) -> Option<&'a 
     config.bases.iter().find(|base| base.name == parent)
 }
 
-/// The parent's other base branches that take its updates, as a finish's
-/// step 5 updates them.
+/// The parent's base branches that take its updates, as a finish's step 5
+/// updates them. The integrated branch is one of them when it auto-updates,
+/// as in git-flow-next, so classic `develop` takes back `main`'s merge.
 pub fn integrate_updates<'a>(
     config: &'a FlowConfig,
-    branch: &'a str,
     parent: &'a str,
 ) -> impl Iterator<Item = &'a str> + 'a {
     config
         .bases
         .iter()
-        .filter(move |base| {
-            base.auto_update && base.parent.as_deref() == Some(parent) && base.name != branch
-        })
+        .filter(move |base| base.auto_update && base.parent.as_deref() == Some(parent))
         .map(|base| base.name.as_str())
 }
 
@@ -89,7 +87,7 @@ pub fn integrate_fetch(
     }
     let branches = [branch, parent.name.as_str()]
         .into_iter()
-        .chain(integrate_updates(config, branch, &parent.name));
+        .chain(integrate_updates(config, &parent.name));
     FlowFetch::of(config, published_refspecs(config, branches, published))
 }
 
@@ -122,7 +120,7 @@ fn subject<'a>(
     };
     let branch = find(&options.branch);
     let parent_branch = find(&parent.name);
-    let updates: Vec<&LocalBranch> = integrate_updates(config, &options.branch, &parent.name)
+    let updates: Vec<&LocalBranch> = integrate_updates(config, &parent.name)
         .filter_map(&mut find)
         .collect();
     match (branch, parent_branch) {
@@ -132,6 +130,20 @@ fn subject<'a>(
             updates,
         }),
         _ => Err(missing),
+    }
+}
+
+impl<'a> Subject<'a> {
+    /// The parent, then the updated branches.
+    fn merged_into(&self) -> impl Iterator<Item = &'a LocalBranch> + Clone + '_ {
+        std::iter::once(self.parent).chain(self.updates.iter().copied())
+    }
+
+    /// The branches merged into that are not the integrated branch, which is
+    /// checked against its copy on its own and is never fast-forwarded.
+    fn others(&self) -> impl Iterator<Item = &'a LocalBranch> + Clone + '_ {
+        self.merged_into()
+            .filter(|local| local.name != self.branch.name)
     }
 }
 
@@ -146,8 +158,8 @@ pub fn stale_integrate_branches(
     let Ok(subject) = subject(config, facts, options) else {
         return Vec::new();
     };
-    std::iter::once(subject.parent)
-        .chain(subject.updates)
+    subject
+        .others()
         .filter(|local| is_strictly_behind(local))
         .map(|local| local.name.clone())
         .collect()
@@ -159,14 +171,16 @@ pub fn integrate_plan(
     facts: &FlowFacts,
     options: &IntegrateOptions,
 ) -> PlanResult {
+    let subject = subject(config, facts, options)?;
     let Subject {
         branch,
         parent,
         updates,
-    } = subject(config, facts, options)?;
-    let merged_into = std::iter::once(parent).chain(updates.iter().copied());
-    let stale: Vec<&LocalBranch> = merged_into
-        .clone()
+    } = &subject;
+    let (branch, parent) = (*branch, *parent);
+    let merged_into = subject.merged_into();
+    let stale: Vec<&LocalBranch> = subject
+        .others()
         .filter(|local| options.fast_forward_stale && is_strictly_behind(local))
         .collect();
     let parent_moves = stale.iter().any(|local| local.name == parent.name);
@@ -175,10 +189,10 @@ pub fn integrate_plan(
     let mut blockers = worktree_blockers(facts);
     blockers.extend(checked_out_elsewhere(
         facts,
-        std::iter::once(branch).chain(merged_into.clone()),
+        std::iter::once(branch).chain(subject.others()),
     ));
     blockers.extend(behind_its_copy(branch));
-    blockers.extend(merged_into.clone().filter_map(diverged_from_its_copy));
+    blockers.extend(subject.others().filter_map(diverged_from_its_copy));
     let nothing_to_merge = !parent_moves
         && facts
             .topic_divergence(&parent.name)
@@ -210,7 +224,7 @@ pub fn integrate_plan(
         Some(tag) => UpdateSource::Tag(tag.to_owned()),
         None => UpdateSource::Branch(parent.name.clone()),
     };
-    for update in &updates {
+    for update in updates {
         steps.push(FlowStep::Update {
             branch: update.name.clone(),
             message: default_update_message(&source, &update.name),

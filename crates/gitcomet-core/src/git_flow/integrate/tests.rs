@@ -115,15 +115,100 @@ fn test_integrate_parent_needs_a_base_branch_that_merges_upstream() {
 }
 
 #[test]
-fn test_integrate_updates_are_the_parents_other_auto_updating_children() {
+fn test_integrate_updates_are_the_parents_auto_updating_children_the_branch_included() {
     let config = config();
     assert_eq!(
-        integrate_updates(&config, "main", "staging").collect::<Vec<_>>(),
+        integrate_updates(&config, "staging").collect::<Vec<_>>(),
         ["review"]
     );
+    let classic = FlowPreset::Classic.config("main");
     assert_eq!(
-        integrate_updates(&config, "review", "staging").collect::<Vec<_>>(),
-        Vec::<&str>::new()
+        integrate_updates(&classic, "main").collect::<Vec<_>>(),
+        ["develop"]
+    );
+}
+
+/// Classic Git Flow: `develop` integrates into `main`, then takes `main`'s
+/// merge back, as git-flow-next updates every auto-updating child.
+#[test]
+fn test_integrate_plan_updates_the_integrated_branch_when_it_auto_updates() {
+    let config = FlowPreset::Classic.config("main");
+    let facts = FlowFacts {
+        head: Some("develop".to_owned()),
+        branches: vec![
+            published("main", 'a', 'a', 0, 0),
+            published("develop", 'b', 'b', 0, 0),
+        ],
+        remote_branches: Some(vec![tip("main", 'a'), tip("develop", 'b')]),
+        worktrees: vec![("develop".to_owned(), PathBuf::from("/repo"))],
+        topic: Some(TopicFacts {
+            branch: "develop".to_owned(),
+            base: None,
+            against: vec![(
+                "main".to_owned(),
+                UpstreamDivergence {
+                    ahead: 2,
+                    behind: 0,
+                },
+            )],
+        }),
+        ..facts(0)
+    };
+    let options = IntegrateOptions {
+        push: true,
+        ..IntegrateOptions::new("develop")
+    };
+    let plan = integrate_plan(&config, &facts, &options).unwrap();
+    assert_eq!(
+        plan.steps[1..],
+        [
+            update(
+                "develop",
+                UpdateSource::Branch("main".to_owned()),
+                "Merge branch 'main' into develop"
+            ),
+            FlowStep::Checkout {
+                branch: "develop".to_owned(),
+            },
+            FlowStep::Push {
+                remote: "origin".to_owned(),
+                branches: vec![
+                    PushBranch {
+                        branch: "main".to_owned(),
+                        expected: Some(id('a')),
+                    },
+                    PushBranch {
+                        branch: "develop".to_owned(),
+                        expected: Some(id('b')),
+                    },
+                ],
+                tag: None,
+                delete: None,
+            },
+        ]
+    );
+
+    let mut behind = facts.clone();
+    behind.branches[1] = published("develop", 'b', 'e', 1, 1);
+    behind.worktrees = vec![("develop".to_owned(), PathBuf::from("/other"))];
+    behind.head = None;
+    assert_eq!(
+        integrate_plan(&config, &behind, &options),
+        Err(vec![
+            FlowBlocker::CheckedOutElsewhere {
+                branch: "develop".to_owned(),
+                worktree: PathBuf::from("/other"),
+            },
+            FlowBlocker::BehindRemote {
+                branch: "develop".to_owned(),
+                diverged: true,
+            },
+        ])
+    );
+    behind.branches[1] = published("develop", 'b', 'e', 0, 1);
+    assert_eq!(
+        stale_integrate_branches(&config, &behind, &options),
+        Vec::<String>::new()
     );
 }
 
