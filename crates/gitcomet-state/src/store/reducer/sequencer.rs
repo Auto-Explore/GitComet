@@ -51,7 +51,7 @@ pub(super) fn rebase_continue(
     if sequencer_step_blocked(inputs, state, repo_id) {
         return Vec::new();
     }
-    if git_flow::finish_paused(state, repo_id) {
+    if git_flow::command_paused(state, repo_id) {
         let command = GitFlowCommandKind::Continue {
             finished_locally: None,
         };
@@ -72,7 +72,7 @@ pub(super) fn rebase_abort(
     if sequencer_step_blocked(inputs, state, repo_id) {
         return Vec::new();
     }
-    if git_flow::finish_paused(state, repo_id) {
+    if git_flow::command_paused(state, repo_id) {
         return git_flow::command_effects(state, repo_id, GitFlowCommandKind::Abort);
     }
     begin_local_action(state, repo_id);
@@ -89,7 +89,7 @@ pub(super) fn merge_abort(
     if sequencer_step_blocked(inputs, state, repo_id) {
         return Vec::new();
     }
-    if git_flow::finish_paused(state, repo_id) {
+    if git_flow::command_paused(state, repo_id) {
         return git_flow::command_effects(state, repo_id, GitFlowCommandKind::Abort);
     }
     begin_local_action(state, repo_id);

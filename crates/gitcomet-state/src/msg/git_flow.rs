@@ -5,8 +5,10 @@ use gitcomet_core::error::Error;
 use gitcomet_core::git_flow::config::FlowConfig;
 use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts};
 use gitcomet_core::git_flow::finish::FinishOptions;
+use gitcomet_core::git_flow::integrate::IntegrateOptions;
 use gitcomet_core::git_flow::plan::{FlowFetch, FlowPlan, StartOptions};
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
+use gitcomet_core::git_flow::update::UpdateOptions;
 use gitcomet_core::services::CommandOutput;
 
 /// What the user asks of Git Flow.
@@ -32,13 +34,26 @@ pub enum GitFlowMsg {
         options: FinishOptions,
         plan: FlowPlan,
     },
-    /// Continue the finish paused in this worktree.
+    /// Run the plan the Update dialog showed, if the repository still agrees.
+    Update {
+        repo_id: RepoId,
+        options: UpdateOptions,
+        plan: FlowPlan,
+    },
+    /// Run the plan the Integrate dialog showed, if the repository still
+    /// agrees.
+    Integrate {
+        repo_id: RepoId,
+        options: IntegrateOptions,
+        plan: FlowPlan,
+    },
+    /// Continue the command paused in this worktree.
     Continue { repo_id: RepoId },
-    /// Put back what the paused finish changed.
+    /// Put back what the paused command changed.
     Abort { repo_id: RepoId },
-    /// Push again after a finish whose push alone failed.
+    /// Push again after a finish or integrate whose push alone failed.
     RetryPush { repo_id: RepoId },
-    /// Delete paused-finish state that can't be read, putting nothing back.
+    /// Delete paused-command state that can't be read, putting nothing back.
     DiscardRecord { repo_id: RepoId },
 }
 
@@ -51,6 +66,8 @@ impl GitFlowMsg {
             | Self::LoadFacts { repo_id, .. }
             | Self::Start { repo_id, .. }
             | Self::Finish { repo_id, .. }
+            | Self::Update { repo_id, .. }
+            | Self::Integrate { repo_id, .. }
             | Self::Continue { repo_id }
             | Self::Abort { repo_id }
             | Self::RetryPush { repo_id }
@@ -77,6 +94,15 @@ pub enum GitFlowCommandKind {
         plan: FlowPlan,
         finished_locally: Option<Box<CommandOutput>>,
     },
+    Update {
+        options: UpdateOptions,
+        plan: FlowPlan,
+    },
+    Integrate {
+        options: IntegrateOptions,
+        plan: FlowPlan,
+        finished_locally: Option<Box<CommandOutput>>,
+    },
     Continue {
         finished_locally: Option<Box<CommandOutput>>,
     },
@@ -94,6 +120,8 @@ impl GitFlowCommandKind {
             Self::SaveSettings { .. } | Self::DiscardRecord => false,
             Self::Start { .. }
             | Self::Finish { .. }
+            | Self::Update { .. }
+            | Self::Integrate { .. }
             | Self::Continue { .. }
             | Self::Abort
             | Self::RetryPush { .. } => true,
@@ -107,9 +135,16 @@ impl GitFlowCommandKind {
             Self::Finish {
                 finished_locally, ..
             }
+            | Self::Integrate {
+                finished_locally, ..
+            }
             | Self::Continue { finished_locally }
             | Self::RetryPush { finished_locally } => *finished_locally = Some(Box::new(local)),
-            Self::SaveSettings { .. } | Self::Start { .. } | Self::Abort | Self::DiscardRecord => {}
+            Self::SaveSettings { .. }
+            | Self::Start { .. }
+            | Self::Update { .. }
+            | Self::Abort
+            | Self::DiscardRecord => {}
         }
     }
 
@@ -120,11 +155,16 @@ impl GitFlowCommandKind {
             Self::Finish {
                 finished_locally, ..
             }
+            | Self::Integrate {
+                finished_locally, ..
+            }
             | Self::Continue { finished_locally }
             | Self::RetryPush { finished_locally } => finished_locally.as_deref(),
-            Self::SaveSettings { .. } | Self::Start { .. } | Self::Abort | Self::DiscardRecord => {
-                None
-            }
+            Self::SaveSettings { .. }
+            | Self::Start { .. }
+            | Self::Update { .. }
+            | Self::Abort
+            | Self::DiscardRecord => None,
         }
     }
 
@@ -141,15 +181,28 @@ impl GitFlowCommandKind {
                 finished_locally: Some(_),
                 ..
             }
+            | Self::Integrate {
+                finished_locally: Some(_),
+                ..
+            }
             | Self::Continue { .. } => GitFlowMsg::Continue { repo_id },
             Self::Finish { options, plan, .. } => GitFlowMsg::Finish {
                 repo_id,
                 options: *options,
                 plan,
             },
+            Self::Integrate { options, plan, .. } => GitFlowMsg::Integrate {
+                repo_id,
+                options,
+                plan,
+            },
             Self::RetryPush { .. } => GitFlowMsg::RetryPush { repo_id },
             // Local only: nothing a sign-in could fix.
-            Self::SaveSettings { .. } | Self::Start { .. } | Self::Abort | Self::DiscardRecord => {
+            Self::SaveSettings { .. }
+            | Self::Start { .. }
+            | Self::Update { .. }
+            | Self::Abort
+            | Self::DiscardRecord => {
                 return None;
             }
         };
@@ -164,11 +217,17 @@ impl GitFlowCommandKind {
             Self::Finish {
                 finished_locally: Some(_),
                 ..
-            }
-            | Self::Continue {
-                finished_locally: Some(_),
             } => "Git Flow: Finished locally, but the push",
+            Self::Integrate {
+                finished_locally: Some(_),
+                ..
+            } => "Git Flow: Integrated locally, but the push",
+            Self::Continue {
+                finished_locally: Some(_),
+            } => "Git Flow: Done locally, but the push",
             Self::Finish { .. } => "Git Flow finish",
+            Self::Update { .. } => "Git Flow update",
+            Self::Integrate { .. } => "Git Flow integrate",
             Self::Continue { .. } => "Git Flow continue",
             Self::Abort => "Git Flow abort",
             Self::RetryPush { .. } => "Git Flow push",
@@ -176,21 +235,32 @@ impl GitFlowCommandKind {
         }
     }
 
-    /// A finish lists the steps it ran, one per line.
+    /// A finish, update or integrate lists the steps it ran, one per line.
     pub(crate) fn success_summary(&self) -> String {
+        let with_steps = |done: String, plan: &FlowPlan| {
+            let mut summary = done;
+            for step in &plan.steps {
+                summary.push_str("\n• ");
+                summary.push_str(&step.describe());
+            }
+            summary
+        };
         match self {
             Self::SaveSettings { .. } => "Git Flow settings: Saved".to_owned(),
             Self::Start { plan, .. } => format!("Git Flow: Started {}", plan.command.branch()),
-            Self::Finish { plan, .. } => {
-                let mut summary = format!("Git Flow: Finished {}", plan.command.branch());
-                for step in &plan.steps {
-                    summary.push_str("\n• ");
-                    summary.push_str(&step.describe());
-                }
-                summary
+            Self::Finish { plan, .. } => with_steps(
+                format!("Git Flow: Finished {}", plan.command.branch()),
+                plan,
+            ),
+            Self::Update { plan, .. } => {
+                with_steps(format!("Git Flow: Updated {}", plan.command.branch()), plan)
             }
-            Self::Continue { .. } => "Git Flow: Finish completed".to_owned(),
-            Self::Abort => "Git Flow: Finish aborted".to_owned(),
+            Self::Integrate { plan, .. } => with_steps(
+                format!("Git Flow: Integrated {}", plan.command.branch()),
+                plan,
+            ),
+            Self::Continue { .. } => "Git Flow: Continued and completed".to_owned(),
+            Self::Abort => "Git Flow: Aborted".to_owned(),
             Self::RetryPush { .. } => "Git Flow: Pushed".to_owned(),
             Self::DiscardRecord => "Git Flow: Discarded the unreadable record".to_owned(),
         }
@@ -205,7 +275,10 @@ impl GitFlowCommandKind {
                 .map(|base| base.name.as_str())
                 .collect::<Vec<_>>()
                 .join(", "),
-            Self::Start { plan, .. } | Self::Finish { plan, .. } => plan
+            Self::Start { plan, .. }
+            | Self::Finish { plan, .. }
+            | Self::Update { plan, .. }
+            | Self::Integrate { plan, .. } => plan
                 .steps
                 .iter()
                 .map(|step| step.describe())

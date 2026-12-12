@@ -108,6 +108,12 @@ pub(super) fn schedule_command(
             GitFlowCommandKind::Finish { options, plan, .. } => {
                 execute(repo, &FlowOptions::Finish(*options), &plan, &token)
             }
+            GitFlowCommandKind::Update { options, plan } => {
+                execute(repo, &FlowOptions::Update(options), &plan, &token)
+            }
+            GitFlowCommandKind::Integrate { options, plan, .. } => {
+                execute(repo, &FlowOptions::Integrate(options), &plan, &token)
+            }
             GitFlowCommandKind::Continue { .. } | GitFlowCommandKind::RetryPush { .. } => {
                 continue_operation(repo, &token)
             }

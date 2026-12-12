@@ -1,6 +1,6 @@
-//! Finishing a Git Flow branch from the store: the commands, their routing
-//! from the merge and rebase controls, the remembered remote-delete choice
-//! and the retry after a sign-in prompt.
+//! Finishing, updating and integrating Git Flow branches from the store: the
+//! commands, their routing from the merge and rebase controls, the
+//! remembered remote-delete choice and the retry after a sign-in prompt.
 
 use crate::model::{
     AppState, CommandLogKind, FlowFetchState, GitFlowFacts, Loadable, RepoId, RepoState,
@@ -18,9 +18,11 @@ use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::git_flow::facts::{FlowFacts, LocalBranch, NamedTip};
 use gitcomet_core::git_flow::finish::FinishOptions;
 use gitcomet_core::git_flow::inputs::{ConfigEntry, GitFlowInputs};
+use gitcomet_core::git_flow::integrate::IntegrateOptions;
 use gitcomet_core::git_flow::plan::{FlowCommand, FlowPlan, FlowStep};
 use gitcomet_core::git_flow::record::{FlowPause, PausedOperation};
 use gitcomet_core::git_flow::snapshot::GitFlowSnapshot;
+use gitcomet_core::git_flow::update::{UpdateMethod, UpdateOptions};
 use gitcomet_core::services::CommandOutput;
 use std::path::PathBuf;
 use std::sync::Arc;
@@ -116,9 +118,74 @@ fn kind(command: GitFlowCommandKind) -> RepoCommandKind {
     RepoCommandKind::GitFlow(command)
 }
 
+fn update_command() -> (UpdateOptions, FlowPlan) {
+    let options = UpdateOptions {
+        type_id: "feature".to_owned(),
+        branch: "feature/x".to_owned(),
+        method: UpdateMethod::Rebase,
+        fast_forward_stale: true,
+    };
+    let plan = FlowPlan {
+        command: FlowCommand::Update {
+            type_id: "feature".to_owned(),
+            branch: "feature/x".to_owned(),
+        },
+        steps: vec![FlowStep::Rebase {
+            branch: "feature/x".to_owned(),
+            onto: "develop".to_owned(),
+            from: tip(),
+        }],
+        reads: Vec::new(),
+    };
+    (options, plan)
+}
+
+fn integrate_command() -> (IntegrateOptions, FlowPlan) {
+    let options = IntegrateOptions {
+        push: true,
+        ..IntegrateOptions::new("develop")
+    };
+    let plan = FlowPlan {
+        command: FlowCommand::Integrate {
+            branch: "develop".to_owned(),
+            into: "main".to_owned(),
+        },
+        steps: vec![FlowStep::Checkout {
+            branch: "develop".to_owned(),
+        }],
+        reads: Vec::new(),
+    };
+    (options, plan)
+}
+
 fn every_command() -> Vec<(Msg, GitFlowCommandKind)> {
     let (options, plan) = finish_command();
+    let (update, update_plan) = update_command();
+    let (integrate, integrate_plan) = integrate_command();
     vec![
+        (
+            Msg::GitFlow(GitFlowMsg::Update {
+                repo_id: REPO,
+                options: update.clone(),
+                plan: update_plan.clone(),
+            }),
+            GitFlowCommandKind::Update {
+                options: update,
+                plan: update_plan,
+            },
+        ),
+        (
+            Msg::GitFlow(GitFlowMsg::Integrate {
+                repo_id: REPO,
+                options: integrate.clone(),
+                plan: integrate_plan.clone(),
+            }),
+            GitFlowCommandKind::Integrate {
+                options: integrate,
+                plan: integrate_plan,
+                finished_locally: None,
+            },
+        ),
         (
             finish_msg(),
             GitFlowCommandKind::Finish {
@@ -283,6 +350,65 @@ fn a_finish_lists_its_steps_and_a_failed_push_is_marked_for_retry() {
 }
 
 #[test]
+fn an_update_and_an_integrate_list_their_steps_and_a_failed_integrate_push_is_marked() {
+    let (update, update_plan) = update_command();
+    let (integrate, integrate_plan) = integrate_command();
+    let finished = |state: &mut AppState, command, result| {
+        run(state, Msg::Internal(kind(command).finished(REPO, result)));
+        state.repos[0]
+            .feedback
+            .command_log
+            .last()
+            .expect("logged")
+            .clone()
+    };
+    let mut state = state_with(None);
+
+    let entry = finished(
+        &mut state,
+        GitFlowCommandKind::Update {
+            options: update,
+            plan: update_plan,
+        },
+        Ok(CommandOutput::empty_success("git flow")),
+    );
+    assert_eq!(
+        entry.summary,
+        "Git Flow: Updated feature/x\n• Rebase feature/x onto develop"
+    );
+    let entry = finished(
+        &mut state,
+        GitFlowCommandKind::Integrate {
+            options: integrate.clone(),
+            plan: integrate_plan.clone(),
+            finished_locally: None,
+        },
+        Ok(CommandOutput::empty_success("git flow")),
+    );
+    assert_eq!(
+        entry.summary,
+        "Git Flow: Integrated develop\n• Check out develop"
+    );
+    let entry = finished(
+        &mut state,
+        GitFlowCommandKind::Integrate {
+            options: integrate,
+            plan: integrate_plan,
+            finished_locally: finished_locally(),
+        },
+        Err(Error::new(ErrorKind::Backend("rejected".into()))),
+    );
+    assert_eq!(entry.kind, CommandLogKind::GitFlowPushFailed);
+    assert!(
+        entry
+            .summary
+            .starts_with("Git Flow: Integrated locally, but the push failed"),
+        "{}",
+        entry.summary
+    );
+}
+
+#[test]
 fn continue_and_abort_of_a_merge_or_rebase_act_on_a_paused_finish() {
     for (message, expected) in [
         (
@@ -427,7 +553,33 @@ fn a_retry_after_sign_in_continues_once_the_finish_recorded_progress() {
         }),
         Some(Msg::GitFlow(GitFlowMsg::RetryPush { repo_id: REPO }))
     ));
-    for local in [GitFlowCommandKind::Abort, GitFlowCommandKind::DiscardRecord] {
+    let (integrate, integrate_plan) = integrate_command();
+    assert!(matches!(
+        replay(GitFlowCommandKind::Integrate {
+            options: integrate.clone(),
+            plan: integrate_plan.clone(),
+            finished_locally: finished_locally(),
+        }),
+        Some(Msg::GitFlow(GitFlowMsg::Continue { repo_id: REPO }))
+    ));
+    assert!(matches!(
+        replay(GitFlowCommandKind::Integrate {
+            options: integrate.clone(),
+            plan: integrate_plan.clone(),
+            finished_locally: None,
+        }),
+        Some(Msg::GitFlow(GitFlowMsg::Integrate { repo_id: REPO, options: sent_options, plan: sent_plan }))
+            if sent_options == integrate && sent_plan == integrate_plan
+    ));
+    let (update, update_plan) = update_command();
+    for local in [
+        GitFlowCommandKind::Update {
+            options: update,
+            plan: update_plan,
+        },
+        GitFlowCommandKind::Abort,
+        GitFlowCommandKind::DiscardRecord,
+    ] {
         assert!(replay(local.clone()).is_none(), "{local:?}");
     }
 }

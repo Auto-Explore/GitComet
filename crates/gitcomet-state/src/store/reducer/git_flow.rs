@@ -64,6 +64,23 @@ pub(super) fn reduce_msg(
             options,
             plan,
         } => return finish(state, repo_id, options, plan),
+        GitFlowMsg::Update {
+            repo_id,
+            options,
+            plan,
+        } => (repo_id, GitFlowCommandKind::Update { options, plan }),
+        GitFlowMsg::Integrate {
+            repo_id,
+            options,
+            plan,
+        } => (
+            repo_id,
+            GitFlowCommandKind::Integrate {
+                options,
+                plan,
+                finished_locally: None,
+            },
+        ),
         GitFlowMsg::Continue { repo_id } => (
             repo_id,
             GitFlowCommandKind::Continue {
@@ -147,8 +164,9 @@ fn remote_delete_choice(repo: &RepoState, options: &FinishOptions) -> Option<Eff
     )
 }
 
-/// The finish paused in this worktree, which Continue and Abort act on.
-pub(super) fn finish_paused(state: &AppState, repo_id: RepoId) -> bool {
+/// A Git Flow command paused in this worktree, which Continue and Abort act
+/// on.
+pub(super) fn command_paused(state: &AppState, repo_id: RepoId) -> bool {
     state.repos.iter().any(|repo| {
         repo.id == repo_id
             && matches!(&repo.git_flow, Loadable::Ready(snapshot) if snapshot.paused.is_some())

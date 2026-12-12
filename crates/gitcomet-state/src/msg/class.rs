@@ -186,6 +186,8 @@ fn git_flow(message: &GitFlowMsg) -> MsgClass {
         | GitFlowMsg::LoadFacts { .. }
         | GitFlowMsg::Start { .. }
         | GitFlowMsg::Finish { .. }
+        | GitFlowMsg::Update { .. }
+        | GitFlowMsg::Integrate { .. }
         | GitFlowMsg::Continue { .. }
         | GitFlowMsg::Abort { .. }
         | GitFlowMsg::RetryPush { .. }
