@@ -28,6 +28,8 @@ Repository mode comes from native Git's effective `--is-bare-repository` result.
 
 Bare conversion uses a read-only preview bound to the observed repository identity. Existing checkout repair updates local configuration; genuine conversion stages a native checkout beside the original root, then installs it under a durable recovery journal and cross-process operation lock. State quiesces affected repository work, retires old handles and reopens the main and linked repositories. Old backend handles fail with `RepositoryChanged`. [Bare repositories](bare-repositories.md) owns the user-facing behavior and supported layouts.
 
+The [Git Flow engine](../crates/gitcomet-core/src/git_flow/run.rs) lives in core and works only through `GitRepository`. Each command is planned from the settings and locally read facts, and the run rebuilds that plan and stops before any change when it differs from the one the user confirmed. A per-worktree record in the worktree's Git directory, saved before the first step and after each, lets Continue, Abort and Undo work from what actually ran. [Git Flow](git-flow.md) owns the user-facing behavior.
+
 Core [`Error`](../crates/gitcomet-core/src/error.rs) retains an `ErrorKind` for recovery decisions, with optional typed source and operation/path context. Backend and state wrappers preserve native I/O causes; recovery and cleanup errors retain independent failures together. Paths keep their native representation, and `GitFailure` retains raw stdout and stderr bytes. The shared error representation makes errors cheap to clone into state. Formatting includes diagnostic context; callers classify failures through `kind()`.
 
 ## State and repository work

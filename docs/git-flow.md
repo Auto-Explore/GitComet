@@ -1,0 +1,224 @@
+# Git Flow
+
+GitComet sets up, starts, finishes, updates and integrates Git Flow branches itself, on repositories git-flow AVH, git-flow-next or Sourcetree set up, with nothing to install.
+
+## Recognizing a Git Flow repository
+
+A repository uses Git Flow once `gitflow.version`, `gitflow.branch.master` or `gitflow.prefix.feature` is set in its Git configuration. With `gitflow.version` set, GitComet reads git-flow-next's keys; otherwise it reads git-flow AVH's keys and maps them onto the same branch types. Where the two key sets disagree, git-flow-next's keys win, as in git-flow-next.
+
+A **Git Flow** badge then appears in the action bar after the branch badge. On a topic branch it names the type, and the version for releases and hotfixes, such as **Feature** or **Release 1.4**. The badge opens the next-action menu: the recommended action first, then every other action available, then a **Start** entry for each type and **Git Flow settings…**.
+
+| You are on | Recommended |
+| --- | --- |
+| A paused command | Continue, then Abort |
+| A topic branch Git Flow finishes | Finish, then Update from its parent |
+| A type's start point, such as `develop` | Start each type that starts there |
+| Another base branch, such as `main` | Start each type that starts there, such as hotfix |
+| Anything else | Start feature |
+
+`Cmd-Option-F` on macOS and `Shift-Alt-F` on Windows and Linux open the same menu, as in Sourcetree. Bare repositories show the badge, but every Git Flow action needs a working tree.
+
+## Set up and settings
+
+**Set up Git Flow…** is in the Local Branches section menu and the command palette. It is available once the repository has a commit. The dialog starts from a preset over the repository's production branch, the first of `production`, `main` and `master` that exists locally or on the remote:
+
+- **Classic**: `main` and `develop`, with feature, bugfix, release, hotfix and support types.
+- **GitHub flow**: `main` and feature.
+- **GitLab flow**: `production`, `staging` and `main`, with feature and hotfix.
+- **From .gitflow**: the team's [shared settings](#gitflow-and-trust), first and selected when the file exists.
+- **Custom**: an empty type table.
+
+The dialog edits the base branches and a table of topic types: prefix, parent, start point, merge method, tag and tag prefix, and the new-worktree default. A field that stops the save is marked until it is fixed. Saving creates a missing base branch from its remote copy, or `develop` from the production branch, and refuses when the production branch exists nowhere.
+
+Saving writes git-flow-next's keys. When the setup has the classic shape, it also writes git-flow AVH's branch and prefix keys, so Sourcetree, git-flow AVH and git-flow-next keep working on the clone. A repository only AVH set up stays untouched until its settings are saved here.
+
+**Git Flow settings…** replaces the setup entry once Git Flow is set up. It edits the same table and lists problems with the saved settings, such as a missing base branch or AVH keys that disagree, with **Update git-flow AVH's keys** to make them match.
+
+## Start
+
+Start is in the badge's menu, the palette (**Start Branch**), a type's folder menu such as `feature/`, and a row of type pills in the Create branch dialog that carries the typed name over. The dialog takes the type, the name, the start point and **Start in a new worktree**.
+
+- The full name is the prefix and the name; typed spaces become hyphens.
+- The start point is a branch, tag or commit, by default the type's start point.
+- Releases and hotfixes suggest the next version from the highest tag: a hotfix gets the next patch version, a release the next minor version.
+- A second open release or hotfix asks first, unless `gitflow.multi-hotfix` allows hotfixes.
+- A branch only the remote has is offered for checkout instead.
+- A start branch strictly behind its remote copy gets a ticked **Fast-forward `<branch>` first**. A diverged branch is never moved.
+
+Start creates the branch, checks it out and records `gitflow.branch.<branch>.base`, as git-flow AVH does.
+
+### Worktrees
+
+**Start in a new worktree** starts ticked for a type whose `worktree` key is set. The path comes from `gitflow.worktreePath`, by default `../{{ repo }}-worktrees/{{ branch }}`, with `{{ repo }}`, `{{ branch }}`, `{{ branchName }}` and `{{ topicType }}` expanded. A leading `~` is the home folder and a relative path starts at the main worktree. The worktree is marked with `gitflow.worktree.<branch>.managed` and opens in a tab.
+
+## Every command's shape
+
+Start, Finish, Update and Integrate work the same way:
+
+1. Opening the dialog runs one fetch of the branches involved, through the ordinary fetch with its sign-in prompt. `gitflow.<type>.<command>.fetch = false` or a missing remote skips it.
+2. The dialog shows what stops the command, with its fix, and the exact steps it will run.
+3. Running it re-reads local branches. If any branch the preview read has moved, it stops before changing anything and asks to open the dialog again.
+4. The steps run, between the [hooks](#hooks-and-filters) for Start, Finish and Update.
+
+The remote is `gitflow.origin`, by default `origin`. Without that remote, the fetch, remote checks, push and remote delete are skipped and their options hidden.
+
+## Finish
+
+**Finish `<type>` "`<name>`"…** is in the branch's menu, on its history label, in the badge's menu and in the palette as **Finish Current Branch**. The branch does not need to be checked out.
+
+A branch finishes into its type's parent. A feature, bugfix or hotfix whose recorded base is an existing local branch finishes into that base instead, as in git-flow AVH; the update branches are then skipped.
+
+| Step | What happens |
+| --- | --- |
+| Fast-forward | Each stale target or update branch moves to the remote commit the dialog showed, when ticked |
+| Rebase | The branch is rebased onto the target, when **Rebase onto `<target>` first** is ticked |
+| Merge | The target takes the branch by the chosen method |
+| Tag | Releases and hotfixes tag the target with an annotated tag |
+| Update branches | `develop` takes the tag, or the target when there is no tag; a hotfix also merges into open release branches |
+| Worktree | The branch's own worktree is removed when Git Flow made it and it is clean, otherwise its HEAD is detached |
+| Delete | The landing branch is checked out and the branch and its keys are deleted |
+| Push | One atomic push of the target, the update branches, the new tag and the remote delete |
+
+`nobackmerge` makes `develop` take the branch itself, and `gitflow.release.finish.nodevelopmerge` skips `develop`. Merges into update branches always make a merge commit.
+
+### Merge method
+
+| Method | Git |
+| --- | --- |
+| Merge commit | `merge --no-ff` |
+| Merge commit unless one | Fast-forward a branch with exactly one new commit, otherwise `--no-ff` |
+| Fast-forward | `merge --ff` |
+| Fast-forward only | `merge --ff-only`, refused when it can't |
+| Squash | `merge --squash`, then one commit |
+
+The default comes from the settings, first match wins:
+
+1. `finish.squash`, `finish.merge = squash` or the type's `upstreamStrategy = squash`: Squash.
+2. `finish.ff-only`: Fast-forward only.
+3. `finish.no-ff`: Merge commit.
+4. `finish.ff` set to true: Fast-forward.
+5. Releases and hotfixes: Merge commit.
+6. Other types: Merge commit unless one.
+
+Rebase first starts ticked with `finish.rebase`, `finish.merge = rebase` or `upstreamStrategy = rebase`. It is refused while the branch is checked out in its own worktree.
+
+### Options
+
+- **Tag name** and **Tag message**: the tag prefix and the name, and `finish.message`, `finish.messagefile` or the tag name. `finish.notag` unticks the tag.
+- **Sign the tag**: `finish.sign` with `finish.signingkey`, otherwise Git's `tag.gpgSign` decides.
+- **Merge into `<base>`** and **Also merge into `<release>`**: one box per update branch.
+- **Delete `<branch>`**: ticked unless `finish.keep` or `finish.keeplocal` is set.
+- **Also delete `<remote>/<branch>`**: shown only for a published branch. It starts unticked, then remembers the last choice for the repository and branch type. No setting ticks it.
+- **Push to `<remote>` afterwards**: `finish.push`.
+- Under **More options**, the merge and update messages, with `finish.mergemessage` and `finish.updatemessage` templates, and **Skip commit hooks** from `finish.noverify`.
+
+### What stops a finish
+
+A fresh finish needs:
+
+- a clean working tree, with no merge, rebase, cherry-pick or revert in progress;
+- the target and each update branch not checked out in another worktree, which the dialog names;
+- the branch's own worktree, if it has one, clean and idle;
+- no tag of that name, unless it already points where the finish would put it.
+
+The remote copies, as the dialog's fetch read them, decide the rest:
+
+- The branch behind or diverged is refused, with **Pull** offered; a branch ahead gets a note.
+- A target or update branch strictly behind gets a ticked **Fast-forward `<branch>`, then finish**.
+- A diverged target or update branch is refused.
+
+A branch already merged into its target still gets its tag, its update branches merged and its deletion.
+
+### The summary and Undo
+
+After a finish, a toast lists the steps it ran. A finish that pushed nothing and removed no worktree offers **Undo** on the toast, and the palette offers **Undo Finish** while it applies.
+
+Undo puts back every branch the finish moved and recreates the finished branch in one transaction, which also updates a checked-out branch's files. It then restores the branch's base key, deletes the tag the finish created and checks out the branch. What hooks did is not undone; the confirmation says so.
+
+Undo is withheld once a branch the finish moved has moved again, or once another Git Flow command ran in this worktree.
+
+## Conflicts
+
+A conflicting merge, rebase or squash pauses the command. Git's own operation stays in progress and the conflict tools work as for any merge. The action bar shows **FINISHING `<branch>`** with **Abort** and **Continue** instead of the plain merge banner, and Rebase Continue, Rebase Abort and Merge Abort act on the paused command.
+
+- **Continue** commits the merge, continues the rebase or commits the squash, then runs the remaining steps. A step whose work is already done is skipped.
+- **Abort** stops Git's operation, puts back every branch the command moved that is still where it left it, deletes the tag it created and checks out the branch. Nothing has reached the remote, since the push is last.
+- **Retry push** replaces Continue when every local step is done and only the push failed. The atomic push left the remote untouched.
+
+A paused command belongs to its worktree; other worktrees don't see it. Its record is kept in that worktree's Git directory. An unreadable record can be discarded without putting branches back.
+
+## Update and integrate
+
+**Update from `<parent>`…**, in a topic branch's menus and as **Update From Parent** in the palette, brings in the parent's new commits by merge or rebase. The default is `gitflow.<type>.update.downstreamStrategy`, then the type's `downstreamStrategy`, then merge. Before rebasing a published branch, the dialog warns that its next push must force.
+
+**Integrate into `<parent>`…**, on a base branch with a parent such as GitLab flow's `main` → `staging` → `production`, and **Integrate Into Parent** in the palette, merges the base branch into its parent with a merge commit. It tags the parent when given a name, updates every base branch under the parent that auto-updates, the integrated one included, lands back on the base branch and pushes when asked. It never deletes a branch.
+
+Both run Finish's checks and pause, continue and abort the same way.
+
+## Rename and delete
+
+The ordinary **Rename branch** moves a branch's `gitflow.branch.<branch>.base` and `gitflow.worktree.<branch>.managed` keys to the new name, and **Delete branch** removes them.
+
+## Hooks and filters
+
+Start, Finish and Update run `pre-flow-<type>-<command>` and `post-flow-<type>-<command>` from `gitflow.path.hooks`, else `core.hooksPath`, else the hooks folder of the common Git directory. A missing or non-executable script is skipped.
+
+- Arguments follow git-flow AVH: start and update get name, remote, branch and base; finish gets name, remote and branch.
+- The environment follows git-flow-next: `BRANCH`, `BRANCH_NAME`, `BRANCH_TYPE`, `BASE_BRANCH`, `ORIGIN`, `VERSION`, and `EXIT_CODE` for post-hooks.
+- A failing pre-hook stops the command before anything changes. A post-hook runs whenever the command ends without pausing, and its exit code is ignored. Abort runs no hooks.
+- On Windows, scripts run through Git for Windows' `sh`.
+
+Filters run when the dialog reads its facts, and each may replace one value:
+
+- `filter-flow-<type>-start-version`: the version Start suggests.
+- `filter-flow-release-finish-version`: the version a release's tag is named after.
+- `filter-flow-<type>-finish-tag-message`: the tag message.
+
+Empty output keeps the original; a failing filter stops the command.
+
+Push, Checkout and Delete are plain Git actions in GitComet, so `publish`, `track` and `delete` hooks don't run.
+
+## `.gitflow` and trust
+
+`.gitflow` is a Git configuration file at the repository root, committed so a team shares one setup. Git Flow settings… shows whether this clone matches it and lists the keys that differ.
+
+- **Use the team's settings** copies the file's keys into the clone and removes shared keys the file no longer has.
+- **Save to .gitflow** writes the clone's shared keys to the file, for you to commit.
+
+Only an allowlist of keys is copied: the branch structure, the per-command boolean options, `merge`, `mergemessage` and `updatemessage`.
+
+The path-valued keys `gitflow.path.hooks`, `gitflow.worktreePath`, `*.messagefile` and `*.signingkey` need **Use paths from .gitflow** ticked. That box lists each path and warns that hooks are scripts from the repository. Ticking it sets `gitflow.shared.trustHooks` in the clone.
+
+With `gitflow.shared.autoInit = true` in your Git configuration, a clone without Git Flow settings copies the file when it opens. Path-valued keys still need trust.
+
+## Working alongside Sourcetree and the command-line tools
+
+A repository set up by GitComet in the classic shape keeps both key sets, so `git flow` from git-flow AVH, git-flow-next and Sourcetree work on the same clone. Start records the same base key AVH reads.
+
+GitComet continues a finish git-flow-next or git-flow AVH paused. Continue on such a finish:
+
+- reads git-flow-next's `gitflow/state/merge.json` or AVH's `.gitflow/MERGE_BASE` in the worktree's Git directory;
+- takes the finish's options from that state;
+- never deletes the remote branch;
+- skips the steps the other tool did, then removes its state file.
+
+Abort gives up such a finish without moving branches. GitComet keeps its own record and never writes `merge.json`, so the command-line tools don't apply their defaults to a GitComet finish.
+
+Only a state file marks a paused finish. A plain conflicting merge of `feature/x` into `develop` is an ordinary merge.
+
+## Differences from the other tools
+
+`scripts/dev/compare_git_flow.py` runs the same scenarios with git-flow AVH 1.12.3, git-flow-next and GitComet's engine and lists every difference in branches, tags and history shape. GitComet's histories match git-flow AVH's, which Sourcetree runs, except where this list says.
+
+- **Merge method.** GitComet keeps AVH's defaults: a merge commit unless a feature has one commit, and merge commits for releases and hotfixes. git-flow-next fast-forwards when it can. The preview shows the outcome.
+- **What `develop` takes.** After a release or hotfix, `develop` takes the tag, as in AVH, so `git describe` works there. git-flow-next merges `main` into `develop`.
+- **Hotfix and an open release.** A hotfix also merges into each open release branch, so the release doesn't lose the fix. AVH 1.12.3 and git-flow-next skip it.
+- **Merge messages name the destination.** Git leaves out "into main" for `main` and `master`; GitComet always writes it.
+- **Squash message.** "Squash branch '`<branch>`' into `<target>`", where AVH keeps Git's list of commits and git-flow-next writes "Squashed commit of branch '`<branch>`'".
+- **Tag message.** Without a tag-message filter, AVH appends the tag name to the message. GitComet keeps the message as typed.
+- **Remote branch deletion** only when you tick it; see [Options](#options). AVH and git-flow-next delete it by default.
+- **One fetch, one push**, and the preview is what runs; see [Every command's shape](#every-commands-shape).
+- **No Force delete.** GitComet deletes a squashed branch itself after its own squash succeeded.
+- **Undo finish** has no counterpart in the other tools.
+- **Hooks** for publish, track and delete don't run; see [Hooks and filters](#hooks-and-filters).
+- **Paths from `.gitflow`** need your trust; see [`.gitflow` and trust](#gitflow-and-trust).

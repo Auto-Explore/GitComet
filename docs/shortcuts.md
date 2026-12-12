@@ -75,6 +75,7 @@ that chord (AltGr-S is `ś` on Polish), the shortcut does not run.
 | Unstage all changes | `Cmd-Option-U` | `Ctrl-Alt-U` | |
 | Create branch | `Cmd-Option-N` | `Ctrl-Alt-N` | Opens the branch creation dialog. |
 | Checkout branch | `Cmd-Option-C` | `Ctrl-Alt-C` | Opens the branch picker. |
+| Git Flow: Next Action | `Cmd-Option-F` | `Shift-Alt-F` | Opens the [Git Flow](git-flow.md) menu in a repository set up for Git Flow. |
 | Stash changes | `Cmd-Shift-S` | `Ctrl-Shift-S` | Opens the stash dialog. |
 | Toggle sidebar | `Cmd-B` | `Ctrl-B` | |
 | Toggle details pane | `Cmd-Option-B`, `Cmd-Shift-B` | `Ctrl-Alt-B`, `Ctrl-Shift-B` | |
