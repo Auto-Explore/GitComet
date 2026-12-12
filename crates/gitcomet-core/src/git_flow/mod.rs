@@ -1,4 +1,5 @@
 pub(crate) mod admission;
+pub mod branch_keys;
 pub mod classify;
 pub mod config;
 pub mod facts;

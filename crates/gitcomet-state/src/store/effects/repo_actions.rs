@@ -5,7 +5,10 @@ use crate::msg::{
 use crate::store::repository_runtime::RepositoryRuntimes;
 use gitcomet_core::auth::StagedGitAuth;
 use gitcomet_core::error::{Error, ErrorKind, GitFailureId};
-use gitcomet_core::services::{CheckoutRemoteBranchMode, GitBackend, GitHooks, GitRepository};
+use gitcomet_core::git_flow::branch_keys::{clear_branch_keys, move_branch_keys};
+use gitcomet_core::services::{
+    CancellationToken, CheckoutRemoteBranchMode, GitBackend, GitHooks, GitRepository,
+};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -578,7 +581,10 @@ pub(super) fn schedule_rename_branch(
             context,
             branch,
             WorktreeRedirect::RunThere,
-            move |repo| repo.rename_branch_force(&old_name, &new_name),
+            move |repo| {
+                repo.rename_branch_force(&old_name, &new_name)?;
+                move_branch_keys(repo, &old_name, &new_name, &CancellationToken::new())
+            },
         );
         return;
     }
@@ -598,7 +604,14 @@ pub(super) fn schedule_rename_branch(
             );
             let result = {
                 let _scope = operation.attach();
-                repo.rename_branch(&old_name, &new_name)
+                repo.rename_branch(&old_name, &new_name).and_then(|()| {
+                    move_branch_keys(
+                        repo.as_ref(),
+                        &old_name,
+                        &new_name,
+                        operation.cancellation(),
+                    )
+                })
             };
             if is_branch_already_exists(&result) {
                 finish_branch_collision(
@@ -650,7 +663,10 @@ pub(super) fn schedule_delete_branch(
         repo_id,
         RepoActionKind::DeleteBranch,
         context,
-        move |repo| repo.delete_branch(&name),
+        move |repo| {
+            repo.delete_branch(&name)?;
+            clear_branch_keys(repo.as_ref(), &[&name], &CancellationToken::new())
+        },
         send_refresh_branches_on_success,
         move |repo_id, result| {
             if is_branch_not_fully_merged(&result) {
@@ -702,12 +718,14 @@ pub(super) fn schedule_delete_branches(
             let total = names.len();
             let mut failed: Vec<String> = Vec::new();
             let mut first_error: Option<String> = None;
+            let token = CancellationToken::new();
             for name in &names {
                 let result = if force {
                     repo.delete_branch_force(name)
                 } else {
                     repo.delete_branch(name)
-                };
+                }
+                .and_then(|()| clear_branch_keys(repo.as_ref(), &[name], &token));
                 if let Err(err) = result {
                     if matches!(err.kind(), gitcomet_core::error::ErrorKind::Cancelled) {
                         return Err(err);
@@ -774,7 +792,10 @@ fn schedule_force_delete_branch(
         repo_id,
         RepoActionKind::ForceDeleteBranch,
         context,
-        move |repo| repo.delete_branch_force(&name),
+        move |repo| {
+            repo.delete_branch_force(&name)?;
+            clear_branch_keys(repo.as_ref(), &[&name], &CancellationToken::new())
+        },
         send_refresh_branches_on_success,
         repo_action_finished(RepoActionKind::ForceDeleteBranch),
     );

@@ -1,12 +1,14 @@
 //! Updating a topic branch from its parent and integrating base branches end
-//! to end, with conflicts and drift.
+//! to end, with conflicts and drift, and the branch keys Rename and Delete
+//! keep.
 
 use crate::git_cli::run_git;
 use crate::git_flow_finish::{
-    Fixture, clean, commit, completed, continued, exists, fixture, head_branch, open, parents,
-    paused, read_config, refusal, rev, snapshot, stopped_at_conflicts, subject, topic,
+    Fixture, clean, commit, completed, config_value, continued, exists, fixture, head_branch, open,
+    parents, paused, read_config, refusal, rev, snapshot, stopped_at_conflicts, subject, topic,
 };
 use gitcomet_core::error::ErrorKind;
+use gitcomet_core::git_flow::branch_keys::{clear_branch_keys, move_branch_keys};
 use gitcomet_core::git_flow::facts::{FactsRequest, gather};
 use gitcomet_core::git_flow::integrate::{IntegrateOptions, integrate_plan};
 use gitcomet_core::git_flow::plan::{FlowBlocker, FlowOptions, FlowPlan};
@@ -359,4 +361,37 @@ fn abort_of_a_conflicting_integrate_puts_the_parent_back_and_lands_on_the_branch
     assert_eq!(head_branch(repo), "main");
     assert!(clean(repo));
     assert_eq!(snapshot(repo).paused, None);
+}
+
+#[test]
+fn renaming_a_branch_moves_its_keys_and_deleting_one_clears_them() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    topic(repo, "feature/x", "develop", &[("f1.txt", "1\n")]);
+    run_git(
+        repo,
+        &["config", "gitflow.worktree.feature/x.managed", "true"],
+    );
+    run_git(repo, &["checkout", "-q", "develop"]);
+    let opened = open(repo);
+    let token = CancellationToken::new();
+
+    opened.rename_branch("feature/x", "feature/y").unwrap();
+    move_branch_keys(opened.as_ref(), "feature/x", "feature/y", &token).unwrap();
+
+    let key = |name: &str| config_value(repo, &format!("gitflow.{name}"));
+    assert_eq!(key("branch.feature/x.base"), None);
+    assert_eq!(key("worktree.feature/x.managed"), None);
+    assert_eq!(key("branch.feature/y.base").as_deref(), Some("develop"));
+    assert_eq!(key("worktree.feature/y.managed").as_deref(), Some("true"));
+
+    opened.delete_branch_force("feature/y").unwrap();
+    clear_branch_keys(opened.as_ref(), &["feature/y"], &token).unwrap();
+
+    assert_eq!(key("branch.feature/y.base"), None);
+    assert_eq!(key("worktree.feature/y.managed"), None);
+    assert_eq!(
+        config_value(repo, "gitflow.branch.develop.parent"),
+        Some("main".to_owned())
+    );
 }

@@ -358,3 +358,129 @@ fn the_save_settings_command_writes_the_settings_through_the_backend() {
         git(workdir, &["rev-parse", "main"])
     );
 }
+
+/// `git config --get`, `None` when the key is unset.
+fn config_value(repo: &Path, key: &str) -> Option<String> {
+    let output = git_command()
+        .current_dir(repo)
+        .args(["config", "--get", key])
+        .output()
+        .unwrap();
+    output
+        .status
+        .success()
+        .then(|| String::from_utf8_lossy(&output.stdout).trim().to_owned())
+}
+
+#[test]
+fn rename_and_delete_branch_move_and_clear_git_flow_keys() {
+    let dir = tempfile::tempdir().unwrap();
+    let workdir = dir.path();
+    git(workdir, &["init", "-q", "-b", "main"]);
+    git(
+        workdir,
+        &[
+            "-c",
+            "user.name=Test",
+            "-c",
+            "user.email=test@example.com",
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "init",
+        ],
+    );
+    for branch in [
+        "feature/x",
+        "feature/y",
+        "feature/w",
+        "feature/v",
+        "feature/t",
+    ] {
+        git(workdir, &["branch", branch]);
+        git(
+            workdir,
+            &["config", &format!("gitflow.branch.{branch}.base"), "main"],
+        );
+        git(
+            workdir,
+            &[
+                "config",
+                &format!("gitflow.worktree.{branch}.managed"),
+                "true",
+            ],
+        );
+    }
+    let backend: Arc<dyn GitBackend> = Arc::new(gitcomet_git_gix::GixBackend);
+    let handle = backend.open(workdir).unwrap();
+    let mut state = open_state();
+    state.repos[0].set_spec(handle.spec().clone());
+    let mut repos = RepositoryRuntimes::default();
+    repos.attach_repository_for_test(REPO, handle);
+    let (sender, _receiver) = std::sync::mpsc::channel();
+
+    for effect in [
+        Effect::RenameBranch {
+            repo_id: REPO,
+            old_name: "feature/x".to_owned(),
+            new_name: "feature/z".to_owned(),
+            force: false,
+        },
+        Effect::DeleteBranch {
+            repo_id: REPO,
+            name: "feature/y".to_owned(),
+            force: false,
+        },
+        Effect::DeleteBranches {
+            repo_id: REPO,
+            names: vec!["feature/w".to_owned()],
+            force: true,
+        },
+        Effect::RenameBranch {
+            repo_id: REPO,
+            old_name: "feature/v".to_owned(),
+            new_name: "feature/u".to_owned(),
+            force: true,
+        },
+        Effect::DeleteBranch {
+            repo_id: REPO,
+            name: "feature/t".to_owned(),
+            force: true,
+        },
+    ] {
+        let executor = TaskExecutor::new(1);
+        schedule_effect_with_state_for_test(
+            &executor,
+            &executor,
+            &backend,
+            &mut repos,
+            state.clone(),
+            sender.clone(),
+            effect,
+        );
+        executor.join();
+    }
+
+    let key = |name: &str| config_value(workdir, &format!("gitflow.{name}"));
+    for renamed in ["feature/z", "feature/u"] {
+        assert_eq!(
+            key(&format!("branch.{renamed}.base")).as_deref(),
+            Some("main")
+        );
+        assert_eq!(
+            key(&format!("worktree.{renamed}.managed")).as_deref(),
+            Some("true")
+        );
+    }
+    for gone in [
+        "feature/x",
+        "feature/y",
+        "feature/w",
+        "feature/v",
+        "feature/t",
+    ] {
+        assert_eq!(key(&format!("branch.{gone}.base")), None, "{gone}");
+        assert_eq!(key(&format!("worktree.{gone}.managed")), None, "{gone}");
+    }
+}

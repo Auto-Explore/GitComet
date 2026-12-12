@@ -39,12 +39,20 @@ pub struct GitFlowInputs {
 impl GitFlowInputs {
     /// `gitflow.branch.<branch>.base`, the branch it was started from.
     pub fn branch_base(&self, branch: &str) -> Option<String> {
-        let key = FlowKey::branch(branch, BASE).to_string();
+        self.value(&FlowKey::branch(branch, BASE))
+            .flatten()
+            .map(str::to_owned)
+    }
+
+    /// The key's effective value, the last one written; `Some(None)` for a
+    /// key written without `=`.
+    pub fn value(&self, key: &FlowKey) -> Option<Option<&str>> {
+        let key = key.to_string();
         self.config
             .iter()
             .rev()
             .find(|entry| entry.key == key)
-            .and_then(|entry| entry.value.clone())
+            .map(|entry| entry.value.as_deref())
     }
 }
 
