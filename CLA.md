@@ -1,10 +1,10 @@
 # GitComet Individual Contributor License Agreement
 
-Version: 1.0
+Version: 1.1
 
 Thank you for your interest in contributing to GitComet. This contributor agreement ("Agreement") documents the rights granted by contributors to AutoExplore Oy ("We" or "Us"), the company managing GitComet.
 
-This Agreement covers the GitComet project only. GitComet's public contribution repository is https://github.com/Auto-Explore/GitComet. It does not cover unrelated projects managed by Us.
+This Agreement covers the GitComet project only. GitComet's public contribution repositories are https://github.com/Auto-Explore/GitComet, for its source code, and https://github.com/Auto-Explore/gitcomet-translations, for the translations of GitComet and GitComet Pro. It does not cover unrelated projects managed by Us.
 
 To make this document effective, please accept it electronically through CLA Assistant, following the instructions at https://github.com/Auto-Explore/GitComet/blob/dev/CONTRIBUTING.md#cla-signing-instructions. This is a legally binding document, so please read it carefully before agreeing to it.
 
@@ -104,6 +104,6 @@ Questions about this Agreement or employer authorization should be sent to info@
 
 Adapted from Project Harmony's **Harmony Combined Contributor Agreement Template, Version 1.0**, available at https://www.harmonyagreements.org/docs/ha-combined-v1, under the **Creative Commons Attribution 3.0 Unported License** (https://creativecommons.org/licenses/by/3.0/).
 
-Adaptation: GitComet-only project scope; AutoExplore Oy as recipient; copyright-license rather than assignment variant; outbound Option Five; Finland as the proposed governing law; mutual disclaimer and consequential-damage-waiver choices; no additional media licenses; and project-specific submission, third-party-material, and acceptance instructions. The individual version replaces the paper signature block with proposed electronic acceptance wording; the entity version retains a manual signing path. Unused alternatives and the multi-project sentence in the Material definition have been removed. These adaptations are not an endorsement or approval by Project Harmony.
+Adaptation: GitComet-only project scope, covering its source code and translations repositories; AutoExplore Oy as recipient; copyright-license rather than assignment variant; outbound Option Five; Finland as the proposed governing law; mutual disclaimer and consequential-damage-waiver choices; no additional media licenses; and project-specific submission, third-party-material, and acceptance instructions. The individual version replaces the paper signature block with proposed electronic acceptance wording; the entity version retains a manual signing path. Unused alternatives and the multi-project sentence in the Material definition have been removed. These adaptations are not an endorsement or approval by Project Harmony.
 
 This attribution and Creative Commons notice apply to the agreement text, not to the licensing of GitComet software or contributions.
