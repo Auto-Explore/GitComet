@@ -889,49 +889,110 @@ fn gitignore_change_reinit_unwatches_newly_ignored_dir() {
 }
 
 #[test]
-fn watch_degraded_transition_fires_once_per_degraded_episode() {
-    let mut degraded = false;
-    // Entering the skipped state warns, carrying the folder count.
+fn watch_warnings_show_once_per_episode() {
+    use crate::msg::WatchWarning;
+    let skipped = WatchSetupOutcome::WorktreeSubdirsSkipped { dir_count: 9000 }.coverage();
+    let failures = WatchSetupOutcome::Watching { failed_dirs: 7 }.coverage();
+    let full = WatchSetupOutcome::Watching { failed_dirs: 0 }.coverage();
+    let unavailable = WatchSetupOutcome::Unavailable.coverage();
+    for linked in [false, true] {
+        assert_eq!(
+            skipped.warning_since(RepoWatchCoverage::Unknown, linked),
+            Some(WatchWarning::Partial(
+                RepoWatchDegradedReason::TooManyFolders { dir_count: 9000 }
+            ))
+        );
+        assert_eq!(failures.warning_since(skipped, linked), None);
+        assert_eq!(full.warning_since(failures, linked), None);
+        for previous in [full, unavailable] {
+            assert_eq!(
+                failures.warning_since(previous, linked),
+                Some(WatchWarning::Partial(
+                    RepoWatchDegradedReason::WatchLimitReached { unwatched_dirs: 7 }
+                ))
+            );
+        }
+    }
     assert_eq!(
-        watch_degraded_transition(
-            &mut degraded,
-            WatchSetupOutcome::WorktreeSubdirsSkipped { dir_count: 9000 }
-        ),
-        Some(RepoWatchDegradedReason::TooManyFolders { dir_count: 9000 })
+        unavailable.disabled_reason(),
+        Some(WatchDisabledReason::NativeUnavailable)
     );
-    // Staying degraded (e.g. a .gitignore rebuild that is still over budget) does not re-warn.
+    assert_eq!(unavailable.warning_since(full, false), None);
     assert_eq!(
-        watch_degraded_transition(
-            &mut degraded,
-            WatchSetupOutcome::WorktreeSubdirsSkipped { dir_count: 9001 }
-        ),
-        None
+        unavailable.warning_since(full, true),
+        Some(WatchWarning::LinkedUnavailable)
     );
-    // Recovering to full watching clears the flag without warning.
-    assert_eq!(
-        watch_degraded_transition(
-            &mut degraded,
-            WatchSetupOutcome::Watching { failed_dirs: 0 }
-        ),
-        None
+    assert_eq!(unavailable.warning_since(unavailable, true), None);
+}
+
+#[test]
+fn an_unavailable_linked_watcher_warns_once_per_failure() {
+    let id = RepoId(1);
+    let mut repo = crate::model::RepoState::new_opening(
+        id,
+        gitcomet_core::domain::RepoSpec {
+            workdir: PathBuf::from("checkout"),
+        },
     );
-    assert!(!degraded);
-    // A partial watch failure is also a degraded transition and warns with the unwatched count.
-    assert_eq!(
-        watch_degraded_transition(
-            &mut degraded,
-            WatchSetupOutcome::Watching { failed_dirs: 7 }
-        ),
-        Some(RepoWatchDegradedReason::WatchLimitReached { unwatched_dirs: 7 })
-    );
-    // Still partially failing on a rebuild does not re-warn.
-    assert_eq!(
-        watch_degraded_transition(
-            &mut degraded,
-            WatchSetupOutcome::Watching { failed_dirs: 3 }
-        ),
-        None
-    );
+    repo.set_open(crate::model::Loadable::Ready(()));
+    let config = MonitorConfig {
+        lifetime: repo.lifetime(),
+        linked_worktree: Some(PathBuf::from("linked")),
+        ..Default::default()
+    };
+    let (store, _events) =
+        crate::store::AppStore::new_test(Arc::new(crate::store::tests::FailingBackend));
+    store.disable_repo_monitors_for_test();
+    store.replace_snapshot_for_test(Arc::new(crate::model::AppState {
+        repos: vec![repo],
+        ..crate::model::AppState::test_default()
+    }));
+    let unavailable = WatchSetupOutcome::Unavailable;
+    let watching = WatchSetupOutcome::Watching { failed_dirs: 0 };
+    let retry = |from, to| {
+        config.begin_rebuild(from);
+        config.publish_coverage(&store.msg_tx, id, to);
+    };
+    let warnings = || {
+        store.barrier_for_test().recv().unwrap();
+        store.snapshot().notifications.len()
+    };
+
+    config.publish_coverage(&store.msg_tx, id, unavailable);
+    retry(unavailable, unavailable);
+    retry(unavailable, unavailable);
+    assert_eq!(warnings(), 1);
+    retry(unavailable, watching);
+    retry(watching, unavailable);
+    assert_eq!(warnings(), 2);
+}
+
+#[test]
+fn coverage_requires_a_registered_worktree_location() {
+    use super::native_watcher::{WatchMode, has_worktree_watch};
+    let root = Path::new("checkouts").join("main");
+    let child = root.join("src");
+    let worktree_dirs = [root.clone(), child.clone()].into_iter().collect();
+    let mut watched = [root.join(".git"), PathBuf::from("linked.git")]
+        .into_iter()
+        .collect();
+    for mode in [WatchMode::Recursive, WatchMode::Shallow] {
+        assert!(!has_worktree_watch(mode, &watched, &root, &worktree_dirs));
+    }
+    watched.insert(child);
+    assert!(has_worktree_watch(
+        WatchMode::Shallow,
+        &watched,
+        &root,
+        &worktree_dirs
+    ));
+    watched.insert(root.parent().unwrap().to_path_buf());
+    assert!(has_worktree_watch(
+        WatchMode::Recursive,
+        &watched,
+        &root,
+        &worktree_dirs
+    ));
 }
 
 #[test]

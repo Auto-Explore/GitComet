@@ -239,7 +239,7 @@ fn msg_class(message: &Msg) -> MsgClass {
         Msg::WatchWorktree { .. } => PLAIN,
         Msg::WorktreeExternallyChanged { .. } => PLAIN,
         Msg::RepoExternallyChanged { .. } => GIT.prepares(QUERIES),
-        Msg::RepoWatchDegraded { .. } => PLAIN,
+        Msg::RepoWatchReport { .. } => PLAIN,
         Msg::UpdateRepositoryPreference { .. } => PLAIN,
         Msg::ApplyRepositoryPreferences(..) => PLAIN,
         Msg::HistoryFilter(..) => GIT,

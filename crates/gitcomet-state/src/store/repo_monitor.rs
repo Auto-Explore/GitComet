@@ -1,4 +1,4 @@
-use crate::model::RepoId;
+use crate::model::{RepoId, RepoWatchCoverage, WatchDisabledReason};
 use crate::msg::{Msg, RepoExternalChange, RepoWatchDegradedReason};
 use gitcomet_core::services::{GitBackend, WorktreeIgnoreMatcher, WorktreePathKind};
 #[cfg(all(target_os = "macos", test))]
@@ -11,9 +11,9 @@ use notify::{Config as NotifyConfig, RecommendedWatcher, RecursiveMode, Watcher}
 use rustc_hash::{FxHashMap, FxHashSet};
 use std::fs;
 use std::path::{Path, PathBuf};
-use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc;
+use std::sync::{Arc, Mutex};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -118,6 +118,26 @@ fn monitor_failure_counter(kind: MonitorFailureKind) -> &'static AtomicU64 {
         MonitorFailureKind::Stop => &REPO_MONITOR_STOP_FAILURES,
         MonitorFailureKind::Join => &REPO_MONITOR_JOIN_FAILURES,
     }
+}
+
+fn record_path_failure(operation: &'static str, path: &Path, error: impl std::fmt::Display) {
+    record_monitor_failure(
+        MonitorFailureKind::Start,
+        operation,
+        format_args!("{}: {error}", path.display()),
+    );
+}
+
+fn record_discovery_failure(
+    incomplete: &mut bool,
+    operation: &'static str,
+    path: &Path,
+    cause: impl std::fmt::Display,
+) {
+    if !*incomplete {
+        record_path_failure(operation, path, cause);
+    }
+    *incomplete = true;
 }
 
 fn record_monitor_failure(
@@ -412,7 +432,10 @@ impl RepoMonitorManager {
     /// active, makes [`Self::unchanged_since_inactive`] false.
     pub(super) fn mark_inactive(&mut self, repo_id: RepoId) {
         match self.handles.get(&repo_id) {
-            Some(handle) if handle.monitor_enabled.load(Ordering::Relaxed) => {
+            Some(handle)
+                if handle.coverage.get() == RepoWatchCoverage::Full
+                    && handle.monitor_enabled.load(Ordering::Relaxed) =>
+            {
                 self.inactive_marks
                     .insert(repo_id, handle.change_generation.load(Ordering::SeqCst));
             }
@@ -432,7 +455,7 @@ impl RepoMonitorManager {
             handle.monitor_enabled.load(Ordering::Relaxed)
                 // A panicked monitor flushes nothing.
                 && !handle.join.is_finished()
-                && !handle.degraded.load(Ordering::SeqCst)
+                && handle.coverage.get() == RepoWatchCoverage::Full
                 && handle.change_generation.load(Ordering::SeqCst) == mark
         })
     }
@@ -453,6 +476,7 @@ impl RepoMonitorManager {
         self.handles.get(&repo_id).is_some_and(|handle| {
             handle.monitor_enabled.load(Ordering::Relaxed)
                 && !handle.join.is_finished()
+                && handle.coverage.get().disabled_reason().is_none()
                 && handle
                     .msg_tx
                     .send(MonitorMsg::RefreshOnActivation(context))
@@ -498,12 +522,20 @@ impl RepoMonitorManager {
     pub(super) fn start(
         &mut self,
         repo_id: RepoId,
+        lifetime: u64,
         workdir: PathBuf,
         msg_tx: StoreWorkerSender,
         active_repo_id: Arc<AtomicU64>,
         backend: Arc<dyn GitBackend>,
     ) {
-        if self.disabled {
+        if self
+            .handles
+            .get(&repo_id)
+            .is_some_and(|handle| handle.lifetime != lifetime || handle.workdir != workdir)
+        {
+            self.stop(repo_id);
+        }
+        if self.disabled || WatchDisabledReason::for_path(&workdir).is_some() {
             return;
         }
         let std::collections::hash_map::Entry::Vacant(entry) = self.handles.entry(repo_id) else {
@@ -515,7 +547,10 @@ impl RepoMonitorManager {
             msg_tx,
             active_repo_id,
             backend,
-            MonitorConfig::default(),
+            MonitorConfig {
+                lifetime,
+                ..Default::default()
+            },
         ));
     }
 
@@ -541,6 +576,9 @@ impl RepoMonitorManager {
             }
         }
         for key in wanted {
+            if WatchDisabledReason::for_path(&key.2).is_some() {
+                continue;
+            }
             let std::collections::hash_map::Entry::Vacant(entry) =
                 self.worktree_handles.entry(key.clone())
             else {
@@ -548,8 +586,9 @@ impl RepoMonitorManager {
             };
             let (repo_id, lifetime, workdir) = key;
             let config = MonitorConfig {
+                lifetime,
                 leased: Arc::new(AtomicBool::new(true)),
-                worktree_owner: Some((lifetime, workdir.clone())),
+                linked_worktree: Some(workdir.clone()),
                 ..Default::default()
             };
             entry.insert(spawn_monitor(
@@ -571,10 +610,21 @@ impl RepoMonitorManager {
         }
     }
 
+    pub(super) fn linked_needs_activation(&self, key: &(RepoId, u64, PathBuf)) -> bool {
+        self.worktree_handles.get(key).is_none_or(|handle| {
+            handle.coverage.get().disabled_reason().is_some() || handle.join.is_finished()
+        })
+    }
+
     #[cfg(test)]
     pub(super) fn thread_name_for_test(&self, repo_id: RepoId) -> Option<String> {
         let handle = self.handles.get(&repo_id)?;
         handle.join.thread().name().map(str::to_owned)
+    }
+
+    #[cfg(test)]
+    pub(super) fn thread_id_for_test(&self, repo_id: RepoId) -> Option<thread::ThreadId> {
+        Some(self.handles.get(&repo_id)?.join.thread().id())
     }
 
     #[cfg(test)]
@@ -603,12 +653,14 @@ impl RepoMonitorManager {
         self.handles.insert(
             repo_id,
             RepoMonitorHandle {
+                lifetime: 0,
+                workdir: PathBuf::new(),
                 msg_tx: monitor_tx,
                 join,
                 monitor_enabled: Arc::clone(&monitor_enabled),
                 leased: Arc::default(),
                 change_generation: Arc::default(),
-                degraded: Arc::default(),
+                coverage: Arc::new(MonitorCoverage(Mutex::new(RepoWatchCoverage::Full))),
             },
         );
         monitor_enabled
@@ -622,20 +674,35 @@ impl RepoMonitorManager {
     }
 
     #[cfg(test)]
-    pub(super) fn set_degraded_for_test(&self, repo_id: RepoId, degraded: bool) {
+    pub(super) fn set_coverage_for_test(&self, repo_id: RepoId, coverage: RepoWatchCoverage) {
         if let Some(handle) = self.handles.get(&repo_id) {
-            handle.degraded.store(degraded, Ordering::SeqCst);
+            handle.coverage.replace(coverage);
         }
     }
 }
 
 struct RepoMonitorHandle {
+    lifetime: u64,
+    workdir: PathBuf,
     msg_tx: mpsc::Sender<MonitorMsg>,
     join: thread::JoinHandle<()>,
     monitor_enabled: Arc<AtomicBool>,
     leased: Arc<AtomicBool>,
     change_generation: Arc<AtomicU64>,
-    degraded: Arc<AtomicBool>,
+    coverage: Arc<MonitorCoverage>,
+}
+
+#[derive(Default)]
+struct MonitorCoverage(Mutex<RepoWatchCoverage>);
+
+impl MonitorCoverage {
+    fn get(&self) -> RepoWatchCoverage {
+        *self.0.lock().unwrap_or_else(|e| e.into_inner())
+    }
+
+    fn replace(&self, next: RepoWatchCoverage) -> RepoWatchCoverage {
+        std::mem::replace(&mut *self.0.lock().unwrap_or_else(|e| e.into_inner()), next)
+    }
 }
 
 /// Named, or the thread shows under its creator's name (the store worker)
@@ -652,7 +719,9 @@ fn spawn_monitor(
     let monitor_enabled = Arc::new(AtomicBool::new(true));
     let leased = Arc::clone(&config.leased);
     let change_generation = Arc::clone(&config.change_generation);
-    let degraded = Arc::clone(&config.degraded);
+    let coverage = Arc::clone(&config.coverage);
+    let lifetime = config.lifetime;
+    let monitored_path = workdir.clone();
     let join = {
         let monitor_tx = monitor_tx.clone();
         let monitor_enabled = Arc::clone(&monitor_enabled);
@@ -674,12 +743,14 @@ fn spawn_monitor(
             .expect("spawn repo monitor thread")
     };
     RepoMonitorHandle {
+        lifetime,
+        workdir: monitored_path,
         msg_tx: monitor_tx,
         join,
         monitor_enabled,
         leased,
         change_generation,
-        degraded,
+        coverage,
     }
 }
 
@@ -694,50 +765,59 @@ fn stop_monitor_handle(repo_id: RepoId, handle: RepoMonitorHandle, context: &'st
     spawn_monitor_join(repo_id, handle.join, context);
 }
 
-fn watch_degraded_reason(outcome: WatchSetupOutcome) -> Option<RepoWatchDegradedReason> {
-    match outcome {
-        WatchSetupOutcome::PolicyFailed => Some(RepoWatchDegradedReason::IgnorePolicyFailed),
-        WatchSetupOutcome::WorktreeSubdirsSkipped { dir_count } => {
-            Some(RepoWatchDegradedReason::TooManyFolders { dir_count })
-        }
-        WatchSetupOutcome::Watching { failed_dirs } if failed_dirs > 0 => {
-            Some(RepoWatchDegradedReason::WatchLimitReached {
+impl WatchSetupOutcome {
+    fn coverage(self) -> RepoWatchCoverage {
+        let reason = match self {
+            Self::Unavailable => {
+                return RepoWatchCoverage::Disabled(WatchDisabledReason::NativeUnavailable);
+            }
+            Self::Watching { failed_dirs: 0 } => return RepoWatchCoverage::Full,
+            Self::Watching { failed_dirs } => RepoWatchDegradedReason::WatchLimitReached {
                 unwatched_dirs: failed_dirs,
-            })
+            },
+            Self::PolicyFailed => RepoWatchDegradedReason::IgnorePolicyFailed,
+            Self::DiscoveryIncomplete => RepoWatchDegradedReason::DiscoveryIncomplete,
+            Self::WorktreeSubdirsSkipped { dir_count } => {
+                RepoWatchDegradedReason::TooManyFolders { dir_count }
+            }
+        };
+        RepoWatchCoverage::Partial(reason)
+    }
+
+    fn degraded(self) -> bool {
+        self.coverage() != RepoWatchCoverage::Full
+    }
+}
+
+impl MonitorConfig {
+    fn publish_coverage(
+        &self,
+        tx: &StoreWorkerSender,
+        repo_id: RepoId,
+        outcome: WatchSetupOutcome,
+    ) {
+        let coverage = outcome.coverage();
+        let previous = self.coverage.replace(coverage);
+        if previous != coverage {
+            tx.send_watch_coverage(
+                repo_id,
+                self.lifetime,
+                &self.enabled,
+                self.linked_worktree.is_some(),
+                previous,
+                coverage,
+            );
         }
-        WatchSetupOutcome::Watching { .. } => None,
     }
-}
 
-/// Pure transition logic for the degraded-watch warning: returns the reason exactly when the outcome
-/// moves *into* a degraded state (skipped, or partially-watched), so the rare `.gitignore`-triggered
-/// rebuilds and idle re-checks don't re-warn while it stays degraded; clears the flag on recovery.
-fn watch_degraded_transition(
-    previously_degraded: &mut bool,
-    outcome: WatchSetupOutcome,
-) -> Option<RepoWatchDegradedReason> {
-    let reason = watch_degraded_reason(outcome);
-    let should_warn = reason.is_some() && !*previously_degraded;
-    *previously_degraded = reason.is_some();
-    if should_warn { reason } else { None }
-}
-
-/// Surfaces the degraded-watch warning to the user when the worktree setup transitions into a
-/// degraded state, and clears the flag when it recovers.
-fn note_watch_outcome(
-    msg_tx: &StoreWorkerSender,
-    repo_id: RepoId,
-    previously_degraded: &mut bool,
-    degraded_flag: &AtomicBool,
-    outcome: WatchSetupOutcome,
-) {
-    if let Some(reason) = watch_degraded_transition(previously_degraded, outcome) {
-        msg_tx.send_repo_monitor_or_log(
-            Msg::RepoWatchDegraded { repo_id, reason },
-            "repo monitor watch degraded",
-        );
+    /// The watcher is gone until the rebuild publishes again, so neither its
+    /// coverage nor an unchanged count can vouch for this gap.
+    fn begin_rebuild(&self, outcome: WatchSetupOutcome) {
+        if !outcome.degraded() {
+            self.coverage.replace(RepoWatchCoverage::Unknown);
+        }
+        self.change_generation.fetch_add(1, Ordering::SeqCst);
     }
-    degraded_flag.store(*previously_degraded, Ordering::SeqCst);
 }
 
 /// While degraded (worktree over budget), re-check for recovery at most this often rather than on

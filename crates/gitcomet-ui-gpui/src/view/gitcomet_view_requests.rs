@@ -4,9 +4,9 @@
 
 use super::{
     Bounds, BranchMenuTarget, ChangeTrackingView, ErrorReport, FilesystemUnsavedEditsChoice,
-    GitCometView, Msg, Pixels, Point, PopoverKind, PopoverRequest, RepoId, SharedString,
-    TerminalShutdownAction, TerminalShutdownPrompt, ThemeMode, UnsavedFileEditsAction, WeakEntity,
-    Window, components,
+    GitCometView, Instant, Msg, Pixels, Point, PopoverKind, PopoverRequest, REFRESH_CLICK_THROTTLE,
+    RepoId, SharedString, TerminalShutdownAction, TerminalShutdownPrompt, ThemeMode,
+    UnsavedFileEditsAction, WeakEntity, Window, components,
 };
 use crate::view::date_time::{DateTimeFormat, Timezone};
 use gitcomet_core::domain::{CommitId, LogScope};
@@ -138,6 +138,7 @@ pub(in crate::view) enum RootRequest {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     InstallLinuxDesktopIntegration,
     Toast(components::ToastKind, String),
+    RefreshActiveRepo,
     CopyCommitSha(CommitId),
     ClearPendingTerminalShutdownPrompt,
     ConfirmTerminalShutdown(TerminalShutdownPrompt),
@@ -286,6 +287,14 @@ impl GitCometView {
                 self.install_linux_desktop_integration(cx)
             }
             RootRequest::Toast(kind, message) => self.push_toast(kind, message, cx),
+            RootRequest::RefreshActiveRepo => {
+                self.refresh_active_repo(Instant::now(), REFRESH_CLICK_THROTTLE);
+                self.push_toast(
+                    components::ToastKind::Success,
+                    "Refreshing repository…".into(),
+                    cx,
+                );
+            }
             RootRequest::Dispatch(msg) => self.store.dispatch(*msg),
             RootRequest::CopyCommitSha(commit_id) => self.copy_commit_sha(commit_id, cx),
             RootRequest::ClearPendingTerminalShutdownPrompt => {

@@ -3,6 +3,194 @@
 use super::*;
 
 #[gpui::test]
+fn disabled_watcher_controls_follow_coverage_in_both_change_layouts(cx: &mut gpui::TestAppContext) {
+    use gitcomet_state::model::{RepoWatchCoverage as Coverage, WatchDisabledReason};
+    use gitcomet_state::msg::RepoWatchDegradedReason;
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    store.disable_repo_monitors_for_test();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let id = RepoId(83);
+    let mut repo = repo_with_unstaged_paths(id, &[]);
+    repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
+    draw_with_details_width(cx, &view, 300.0);
+    for (mode, top, reason, tooltip) in [
+        (
+            ChangeTrackingView::Combined,
+            "unstaged_header",
+            WatchDisabledReason::WslShare,
+            "Windows can’t receive file change notifications from this WSL share. Refocus GitComet or select Refresh to check for changes.",
+        ),
+        (
+            ChangeTrackingView::SplitUntracked,
+            "untracked_header",
+            WatchDisabledReason::NativeUnavailable,
+            "GitComet couldn’t watch this working tree and will retry automatically. You can refresh now.",
+        ),
+    ] {
+        cx.update(|_, app| view.update(app, |view, cx| view.set_change_tracking_view(mode, cx)));
+        for (open, coverage) in [
+            (Loadable::Ready(()), Coverage::Unknown),
+            (Loadable::Loading, Coverage::Disabled(reason)),
+            (
+                Loadable::Error("opening failed".into()),
+                Coverage::Disabled(reason),
+            ),
+            (Loadable::Ready(()), Coverage::Disabled(reason)),
+            (Loadable::Ready(()), Coverage::Full),
+            (
+                Loadable::Ready(()),
+                Coverage::Partial(RepoWatchDegradedReason::DiscoveryIncomplete),
+            ),
+        ] {
+            repo.open = open;
+            repo.watch_coverage = coverage;
+            cx.update(|_, app| {
+                view.update(app, |this, cx| {
+                    push_test_state(this, app_state_with_repo(repo.clone(), id), cx)
+                })
+            });
+            draw_and_drain_test_window(cx);
+            let indicator = cx.debug_bounds("watcher_off_indicator");
+            let refresh = cx.debug_bounds("refresh_repository_changes");
+            if matches!(repo.open, Loadable::Ready(())) && matches!(coverage, Coverage::Disabled(_))
+            {
+                let header = cx.debug_bounds(top).expect("top status header");
+                let indicator = indicator.expect("watcher explanation on an empty list");
+                assert!(header.contains(&indicator.center()));
+                assert!(
+                    header.contains(&refresh.expect("manual refresh on an empty list").center())
+                );
+                cx.simulate_mouse_move(indicator.center(), None, Default::default());
+                crate::view::test_support::wait_for_native_tooltip(cx);
+                assert_eq!(
+                    crate::view::test_support::tooltip_text(cx, &view),
+                    Some(tooltip.into())
+                );
+                cx.simulate_mouse_move(gpui::point(px(1.0), px(1.0)), None, Default::default());
+            } else {
+                assert!(
+                    indicator.is_none() && refresh.is_none(),
+                    "unexpected controls for {coverage:?}"
+                );
+            }
+        }
+    }
+}
+
+/// An empty checkout on a WSL share, its opening refresh settled long ago.
+fn settled_wsl_share_checkout<'a>(
+    cx: &'a mut gpui::TestAppContext,
+    workdir: &Path,
+    id: RepoId,
+    prepare: impl FnOnce(&mut gitcomet_state::model::RepoState),
+) -> (
+    AppStore,
+    gpui::Entity<GitCometView>,
+    &'a mut gpui::VisualTestContext,
+) {
+    use gitcomet_core::services::GitBackend;
+    use gitcomet_state::model::{RepoWatchCoverage, WatchDisabledReason};
+    crate::test_support::git(workdir, &["init", "-q"]);
+    let mut repo = opening_repo_state(id, workdir);
+    repo.open = Loadable::Ready(());
+    repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
+    repo.worktree_status = Loadable::Ready(Arc::new(Vec::new()));
+    repo.watch_coverage = RepoWatchCoverage::Disabled(WatchDisabledReason::WslShare);
+    prepare(&mut repo);
+    let (store, events) = AppStore::new_test(Arc::new(gitcomet_git_gix::GixBackend));
+    store.disable_repo_monitors_for_test();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    cx.update(|_, app| {
+        view.update(app, |this, cx| {
+            push_test_state(this, app_state_with_repo(repo, id), cx)
+        })
+    });
+    store.insert_repo_for_test(id, gitcomet_git_gix::GixBackend.open(workdir).unwrap());
+    store.dispatch(Msg::RepoActivated { repo_id: id });
+    super::super::shortcuts::wait_until(cx, "automatic refresh to settle", |_| {
+        let snapshot = store.snapshot();
+        snapshot.repos[0].worktree_change_rev > 0
+            && !snapshot.repos[0].loads_in_flight.any_in_flight()
+    });
+    cx.update(|_, app| view.update(app, |this, _| this.last_repo_activation_dispatch_at.clear()));
+    (store, view, cx)
+}
+
+fn refresh_toasts(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) -> usize {
+    cx.update(|_, app| {
+        view.read(app)
+            .toast_host
+            .read(app)
+            .toasts_for_tests(app)
+            .iter()
+            .filter(|(_, text)| text == "Refreshing repository…")
+            .count()
+    })
+}
+
+#[gpui::test]
+fn disabled_watcher_refresh_button_finds_new_files_and_toasts_once(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let prior = gitcomet_state::model::ViewHistoryEntry {
+        source: gitcomet_core::domain::FileSource::WorkingDirectory,
+        path: "previous.txt".into(),
+        old_path: None,
+    };
+    let (store, view, cx) = settled_wsl_share_checkout(cx, dir.path(), RepoId(31), |repo| {
+        repo.navigation.view_history.record(prior.clone())
+    });
+    assert_eq!(refresh_toasts(cx, &view), 0);
+    std::fs::write(dir.path().join("from-wsl.txt"), "new").unwrap();
+    let button = cx
+        .debug_bounds("refresh_repository_changes")
+        .expect("refresh button")
+        .center();
+    cx.simulate_click(button, Default::default());
+    assert_eq!(refresh_toasts(cx, &view), 1);
+    super::super::shortcuts::wait_until(cx, "manual refresh to discover the new file", |_| {
+        store.snapshot().repos[0]
+            .worktree_status_entries()
+            .is_some_and(|files| {
+                files
+                    .iter()
+                    .any(|file| file.path == Path::new("from-wsl.txt"))
+            })
+    });
+    assert_eq!(
+        store.snapshot().repos[0].navigation.view_history.entries,
+        [prior]
+    );
+    assert_eq!(refresh_toasts(cx, &view), 1);
+}
+
+#[gpui::test]
+fn refresh_click_that_focuses_the_window_refreshes_once(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    let (store, view, cx) = settled_wsl_share_checkout(cx, dir.path(), RepoId(32), |_| {});
+    let refreshes = store.snapshot().repos[0].worktree_change_rev;
+    let button = cx
+        .debug_bounds("refresh_repository_changes")
+        .expect("refresh button")
+        .center();
+
+    cx.deactivate_window();
+    cx.update(|window, _| window.activate());
+    cx.simulate_click(button, Default::default());
+
+    store
+        .barrier_for_test()
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .unwrap();
+    assert_eq!(store.snapshot().repos[0].worktree_change_rev, refreshes + 1);
+    assert_eq!(refresh_toasts(cx, &view), 1);
+    super::super::shortcuts::wait_until(cx, "the refresh to settle", |_| {
+        !store.snapshot().repos[0].loads_in_flight.any_in_flight()
+    });
+}
+
+#[gpui::test]
 fn status_section_drag_updates_saved_height(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
@@ -823,6 +1011,7 @@ fn stage_selected_label_shrinks_when_the_details_pane_is_narrow(cx: &mut gpui::T
 #[gpui::test]
 fn a_measured_width_change_redraws_the_details_pane_by_itself(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    store.disable_repo_monitors_for_test();
     let (view, cx) = cx.add_window_view(|window, cx| {
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
@@ -884,6 +1073,34 @@ fn a_measured_width_change_redraws_the_details_pane_by_itself(cx: &mut gpui::Tes
         narrow < wide,
         "the frame after the resize must use the measured width (wide={wide:?}, narrow={narrow:?})"
     );
+    cx.update(|_, app| {
+        view.update(app, |this, cx| {
+            let mut state = this.store.snapshot();
+            let repo = &mut Arc::make_mut(&mut state).repos[0];
+            repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
+            repo.watch_coverage = gitcomet_state::model::RepoWatchCoverage::Disabled(
+                gitcomet_state::model::WatchDisabledReason::NativeUnavailable,
+            );
+            push_test_state(this, state, cx);
+        })
+    });
+    draw_and_drain_test_window(cx);
+    let header = cx.debug_bounds("unstaged_header").unwrap();
+    for selector in [
+        "watcher_off_indicator",
+        "refresh_repository_changes",
+        "status_unstaged_sort_button",
+        "stage_selected_button",
+        "discard_selected",
+        "stage_all_button",
+    ] {
+        let bounds = cx.debug_bounds(selector).expect(selector);
+        assert_eq!(
+            bounds.intersect(&header),
+            bounds,
+            "{selector} clipped by {header:?}"
+        );
+    }
     let _ = std::fs::remove_dir_all(&workdir);
 }
 

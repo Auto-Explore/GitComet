@@ -5,7 +5,7 @@
 clock-calls gitcomet-core 10 -
 clock-calls gitcomet-git-gix 57 -
 clock-calls gitcomet-state 56 -
-clock-calls gitcomet-ui-gpui 88 -
+clock-calls gitcomet-ui-gpui 89 a Refresh click joins the refresh its window activation started
 diff-renderer-refs gitcomet-ui-gpui 1663 -
 enum-variants gitcomet-state::Effect 74 -
 enum-variants gitcomet-state::InternalMsg 81 -
@@ -22,7 +22,7 @@ fn-lines crates/gitcomet-core/src/word_diff.rs::word_diff_ranges_with_bufs 203 -
 fn-lines crates/gitcomet-extension-api/src/registry.rs::build 217 -
 fn-lines crates/gitcomet-git-gix/examples/interaction-probe.rs::main 157 -
 fn-lines crates/gitcomet-git-gix/examples/operation-context-probe.rs::main 171 -
-fn-lines crates/gitcomet-git-gix/src/ignore.rs::repository_watch_info 254 -
+fn-lines crates/gitcomet-git-gix/src/ignore.rs::repository_watch_info 203 -
 fn-lines crates/gitcomet-git-gix/src/repo/annex.rs::run_annex_command_inner 255 -
 fn-lines crates/gitcomet-git-gix/src/repo/diff.rs::conflict_session_with_encoding_impl 173 -
 fn-lines crates/gitcomet-git-gix/src/repo/diff.rs::diff_file_text_impl_cancellable 168 -
@@ -47,8 +47,7 @@ fn-lines crates/gitcomet-state/src/store/effects/repo_commands.rs::schedule 618 
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_selected_diff 184 -
 fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_worktree_dirty 173 -
 fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailable_git_effect_result 540 -
-fn-lines crates/gitcomet-state/src/store/mod.rs::handle_effects 167 -
-fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 471 -
+fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 452 -
 fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1589 -
 fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 352 -
 fn-lines crates/gitcomet-state/src/store/reducer/auth.rs::retry_msg_for_repo_command 300 -
@@ -62,8 +61,8 @@ fn-lines crates/gitcomet-state/src/store/reducer/repo_management.rs::fill_set_ac
 fn-lines crates/gitcomet-state/src/store/reducer/repo_management.rs::repo_opened_ok 208 -
 fn-lines crates/gitcomet-state/src/store/reducer/util.rs::summarize_command 490 -
 fn-lines crates/gitcomet-state/src/store/repo_monitor/activation.rs::add 178 -
-fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::repo_monitor_thread 365 -
-fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::setup 188 -
+fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::repo_monitor_thread 364 -
+fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::setup 185 -
 fn-lines crates/gitcomet-state/src/store/repo_monitor/monitor.rs::summarize 207 -
 fn-lines crates/gitcomet-syntax/src/heuristic.rs::advance_streamed_heuristic_open_state_ascii 181 -
 fn-lines crates/gitcomet-syntax/src/heuristic.rs::heuristic_comment_config 188 -
@@ -79,7 +78,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/command_palette.rs::render_rows 158 -
 fn-lines crates/gitcomet-ui-gpui/src/view/diff_commands.rs::for_window 174 -
 fn-lines crates/gitcomet-ui-gpui/src/view/documents.rs::render_header 204 -
 fn-lines crates/gitcomet-ui-gpui/src/view/documents.rs::render_text 171 -
-fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view.rs::new_with_bootstrap 817 -
+fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view.rs::new_with_bootstrap 813 -
 fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_commands.rs::execute_builtin_command 600 -
 fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_render.rs::render 921 -
 fn-lines crates/gitcomet-ui-gpui/src/view/history_graph_walk.rs::styled_transition 192 -
@@ -93,7 +92,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/layout/commit_card.rs::commit_d
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/layout/commit_details.rs::single_commit_details_view 192 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/layout/commit_form.rs::commit_box 247 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/layout/comparison.rs::range_comparison_view 275 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/layout/status_view.rs::status_view_inputs 165 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/layout/worktree_uncommitted.rs::worktree_uncommitted_view 260 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/binary_conflict.rs::render_binary_conflict_resolver 397 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/conflict_resolver_view.rs::conflict_toolbar_full_controls 237 -

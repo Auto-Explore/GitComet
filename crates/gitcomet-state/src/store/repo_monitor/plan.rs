@@ -1,5 +1,5 @@
 //! Register parents before enumerating children; each stable setup walks once.
-use super::native_watcher::WatchMode;
+use super::native_watcher::{WATCH_MODE, WatchMode};
 use super::*;
 use std::collections::VecDeque;
 
@@ -23,6 +23,7 @@ pub(super) struct WatchPlan {
     pub skipped: Option<usize>,
     pub git_dirs_skipped: bool,
     pub failures: usize,
+    pub discovery_incomplete: bool,
 }
 impl WatchPlan {
     #[cfg(test)]
@@ -96,6 +97,13 @@ impl WatchPlan {
                 if worktree {
                     self.skipped = Some(count + 1);
                 } else {
+                    if !self.git_dirs_skipped && WATCH_MODE == WatchMode::Shallow {
+                        record_path_failure(
+                            "discover Git watch directories",
+                            &dir,
+                            format_args!("reached the {limit}-directory watch limit"),
+                        );
+                    }
                     self.git_dirs_skipped = true;
                 }
                 break;
@@ -108,7 +116,10 @@ impl WatchPlan {
             } else {
                 self.discovery_work.metadata_visits += 1;
             }
-            if visit(&dir).is_err() {
+            if let Err(error) = visit(&dir) {
+                if self.failures == 0 {
+                    record_path_failure("register directory watch", &dir, error);
+                }
                 self.failures += 1;
             }
             self.dirs.insert(dir.clone());
@@ -139,16 +150,31 @@ impl WatchPlan {
                                 match entry.file_type() {
                                     Ok(kind) if kind.is_dir() => children.push(entry.path()),
                                     Ok(_) => {}
-                                    Err(_) => self.failures += 1,
+                                    Err(error) => record_discovery_failure(
+                                        &mut self.discovery_incomplete,
+                                        "read entry type",
+                                        &entry.path(),
+                                        error,
+                                    ),
                                 }
                             }
-                            Err(_) => self.failures += 1,
+                            Err(error) => record_discovery_failure(
+                                &mut self.discovery_incomplete,
+                                "read directory entry",
+                                &dir,
+                                error,
+                            ),
                         }
                     }
                     children.sort(); // Stable BFS boundaries for native exclusion priority.
                     pending.extend(children);
                 }
-                Err(_) => self.failures += 1,
+                Err(error) => record_discovery_failure(
+                    &mut self.discovery_incomplete,
+                    "enumerate directory",
+                    &dir,
+                    error,
+                ),
             }
         }
         keep_going()
@@ -166,13 +192,16 @@ impl WatchPlan {
             && let Some(dir_count) = self.skipped
         {
             WatchSetupOutcome::WorktreeSubdirsSkipped { dir_count }
+        } else if self.discovery_incomplete
+            || inputs.info.discovery_incomplete
+            || (mode == WatchMode::Shallow && self.git_dirs_skipped)
+        {
+            WatchSetupOutcome::DiscoveryIncomplete
         } else {
             // Recursive root watches cover directories beyond the discovery
             // budget. Only per-directory watches lose coverage at that limit.
             WatchSetupOutcome::Watching {
-                failed_dirs: self.failures
-                    + usize::from(mode == WatchMode::Shallow && self.git_dirs_skipped)
-                    + usize::from(inputs.info.discovery_incomplete),
+                failed_dirs: self.failures,
             }
         }
     }

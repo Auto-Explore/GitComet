@@ -1,4 +1,4 @@
-use crate::msg::Msg;
+use crate::msg::{Msg, WatchReport};
 use gitcomet_core::op_trace;
 use gitcomet_core::services::CancellationToken;
 use gitcomet_core::services::GitRepository;
@@ -39,6 +39,12 @@ pub(super) enum StoreWorkerCommand {
     /// operation and enqueue time. Handled exactly like [`Self::Msg`].
     Traced(Box<Msg>, op_trace::Stamp),
     ActivationRefresh(Box<super::repo_monitor::CheckedActivation>),
+    WatchCoverage {
+        repo_id: RepoId,
+        lifetime: u64,
+        enabled: Arc<AtomicBool>,
+        report: WatchReport,
+    },
     Shutdown,
     Repository {
         repo_id: RepoId,
@@ -326,6 +332,53 @@ impl StoreWorkerSender {
 
     pub(super) fn send_repo_monitor_or_log(&self, msg: Msg, context: &'static str) {
         self.send_or_log(msg, SendFailureKind::RepoMonitorMessage, context, true);
+    }
+
+    pub(super) fn send_watch_coverage(
+        &self,
+        repo_id: RepoId,
+        lifetime: u64,
+        enabled: &Arc<AtomicBool>,
+        linked: bool,
+        previous: crate::model::RepoWatchCoverage,
+        coverage: crate::model::RepoWatchCoverage,
+    ) {
+        if !self.is_alive() {
+            return;
+        }
+        let warning = coverage.warning_since(previous, linked);
+        match &self.inner {
+            StoreWorkerSenderInner::Command(tx) => {
+                let report = match (linked, warning) {
+                    (false, _) => WatchReport::Coverage(coverage),
+                    (true, Some(warning)) => WatchReport::Degraded(warning),
+                    (true, None) => return,
+                };
+                send_diagnostics::send_or_log(
+                    tx,
+                    StoreWorkerCommand::WatchCoverage {
+                        repo_id,
+                        lifetime,
+                        enabled: enabled.clone(),
+                        report,
+                    },
+                    SendFailureKind::RepoMonitorMessage,
+                    "repository watch coverage",
+                );
+            }
+            #[cfg(test)]
+            StoreWorkerSenderInner::MsgForTest(_) => {
+                if let Some(warning) = warning {
+                    self.send_repo_monitor_or_log(
+                        Msg::RepoWatchReport {
+                            repo_id,
+                            report: WatchReport::Degraded(warning),
+                        },
+                        "repository watch coverage",
+                    );
+                }
+            }
+        }
     }
 
     pub(super) fn send_activation_refresh_or_log(

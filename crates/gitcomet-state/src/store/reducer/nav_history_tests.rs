@@ -40,9 +40,11 @@ fn repo_watch_degraded_pushes_warning_notification() {
     let mut state = AppState::default();
     dispatch(
         &mut state,
-        Msg::RepoWatchDegraded {
+        Msg::RepoWatchReport {
             repo_id: RepoId(1),
-            reason: crate::msg::RepoWatchDegradedReason::TooManyFolders { dir_count: 9000 },
+            report: crate::msg::WatchReport::Degraded(crate::msg::WatchWarning::Partial(
+                crate::msg::RepoWatchDegradedReason::TooManyFolders { dir_count: 9000 },
+            )),
         },
     );
     assert_eq!(state.notifications.len(), 1);
@@ -57,9 +59,11 @@ fn repo_watch_degraded_pushes_warning_notification() {
     // A partial watch failure surfaces a (distinct) warning too — not just the stderr log.
     dispatch(
         &mut state,
-        Msg::RepoWatchDegraded {
+        Msg::RepoWatchReport {
             repo_id: RepoId(1),
-            reason: crate::msg::RepoWatchDegradedReason::WatchLimitReached { unwatched_dirs: 42 },
+            report: crate::msg::WatchReport::Degraded(crate::msg::WatchWarning::Partial(
+                crate::msg::RepoWatchDegradedReason::WatchLimitReached { unwatched_dirs: 42 },
+            )),
         },
     );
     assert_eq!(state.notifications.len(), 2);

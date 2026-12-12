@@ -282,9 +282,28 @@ pub enum WorktreeSaveBaseline {
 
 pub use gitcomet_core::conflict_session::ConflictAutosolveStats;
 
-/// Why the file-system watcher is in a degraded state (carried by [`Msg::RepoWatchDegraded`]).
+/// A watcher report (carried by [`Msg::RepoWatchReport`]).
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WatchReport {
+    /// The repository's coverage, shown beside its changes.
+    Coverage(crate::model::RepoWatchCoverage),
+    /// Watching got worse and the user is warned once.
+    Degraded(WatchWarning),
+}
+
+/// What a watch warning tells the user.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum WatchWarning {
+    Partial(RepoWatchDegradedReason),
+    /// A linked worktree's watcher could not start. It has no indicator.
+    LinkedUnavailable,
+}
+
+/// Why the file-system watcher is in a degraded state.
+#[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
 pub enum RepoWatchDegradedReason {
+    /// Some locations to watch could not be listed, so their changes can be missed.
+    DiscoveryIncomplete,
     /// Ignore/configuration inputs could not be read; existing selective coverage is retained.
     IgnorePolicyFailed,
     /// The worktree exceeds its watch budget; only the worktree root and Git
@@ -475,12 +494,11 @@ pub enum Msg {
         repo_id: RepoId,
         change: RepoExternalChange,
     },
-    /// The file-system watcher could not fully watch the worktree, so live change detection is
-    /// degraded. The repository still refreshes when the window regains focus; the `reason` carries
-    /// the detail for the user-facing warning.
-    RepoWatchDegraded {
+    /// What the file-system watcher saw of its own coverage. Where it is incomplete, the
+    /// repository still refreshes when the window regains focus.
+    RepoWatchReport {
         repo_id: RepoId,
-        reason: RepoWatchDegradedReason,
+        report: WatchReport,
     },
     UpdateRepositoryPreference {
         repo_id: RepoId,

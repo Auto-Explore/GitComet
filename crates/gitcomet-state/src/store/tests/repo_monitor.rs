@@ -41,6 +41,8 @@ impl RepoActivationCallCounts {
 struct RepoActivationRecordingRepo {
     spec: RepoSpec,
     calls: std::sync::Arc<RepoActivationCallCounts>,
+    linked: Option<PathBuf>,
+    unstaged: Vec<gitcomet_core::domain::FileStatus>,
 }
 
 impl RepoActivationRecordingRepo {
@@ -48,7 +50,37 @@ impl RepoActivationRecordingRepo {
         Self {
             spec: RepoSpec { workdir },
             calls,
+            linked: None,
+            unstaged: Vec::new(),
         }
+    }
+
+    fn with_linked(self, linked: PathBuf) -> Self {
+        Self {
+            linked: Some(linked),
+            ..self
+        }
+    }
+}
+
+/// Opens only the linked checkout, recording what is asked of it.
+struct LinkedCheckoutBackend {
+    linked: PathBuf,
+    calls: std::sync::Arc<RepoActivationCallCounts>,
+    unstaged: Vec<gitcomet_core::domain::FileStatus>,
+}
+
+impl GitBackend for LinkedCheckoutBackend {
+    fn open(&self, path: &Path) -> Result<std::sync::Arc<dyn GitRepository>> {
+        if path != self.linked {
+            return Err(Error::new(ErrorKind::Unsupported(
+                "only the linked checkout opens",
+            )));
+        }
+        Ok(std::sync::Arc::new(RepoActivationRecordingRepo {
+            unstaged: self.unstaged.clone(),
+            ..RepoActivationRecordingRepo::new(self.linked.clone(), self.calls.clone())
+        }))
     }
 }
 
@@ -151,7 +183,7 @@ impl GitRepository for RepoActivationRecordingRepo {
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
             Ok(RepoStatus {
                 staged: std::sync::Arc::new(Vec::new()),
-                unstaged: std::sync::Arc::new(Vec::new()),
+                unstaged: std::sync::Arc::new(self.unstaged.clone()),
             })
         };
         let result = result?;
@@ -168,15 +200,18 @@ impl GitRepository for RepoActivationRecordingRepo {
             self.calls
                 .worktree_lists
                 .fetch_add(1, std::sync::atomic::Ordering::Relaxed);
-            Ok(vec![gitcomet_core::domain::Worktree {
+            let worktree = |path: &PathBuf, branch: &str| gitcomet_core::domain::Worktree {
                 bare: false,
-                path: self.spec.workdir.clone(),
+                path: path.clone(),
                 head: None,
-                branch: Some("main".into()),
+                branch: Some(branch.into()),
                 detached: false,
                 last_activity: None,
                 missing: false,
-            }])
+            };
+            Ok(std::iter::once(worktree(&self.spec.workdir, "main"))
+                .chain(self.linked.iter().map(|path| worktree(path, "feature")))
+                .collect())
         };
         let result = result?;
         cancellation.check_cancelled()?;
@@ -323,6 +358,7 @@ fn repo_monitor_start_failures_are_recorded_for_missing_workdir() {
 
     monitors.start(
         RepoId(1),
+        1,
         missing_workdir,
         msg_tx,
         std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1)),
@@ -342,6 +378,7 @@ fn repo_monitor_thread_has_its_own_name() {
 
     monitors.start(
         RepoId(1),
+        1,
         workdir.path().to_path_buf(),
         msg_tx,
         std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1)),
@@ -354,6 +391,47 @@ fn repo_monitor_thread_has_its_own_name() {
         Some("gitcomet-watch")
     );
     monitors.stop(RepoId(1));
+}
+
+#[test]
+fn a_new_lifetime_or_workdir_restarts_the_repository_monitor() {
+    let mut monitors = monitor_impl::RepoMonitorManager::new();
+    let first = tempfile::tempdir().unwrap();
+    let second = tempfile::tempdir().unwrap();
+    let (msg_tx, _msg_rx) = std::sync::mpsc::channel::<Msg>();
+    let msg_tx = super::super::worker_channel::StoreWorkerSender::for_test_msg_sender(msg_tx);
+    let mut start = |lifetime, workdir: &Path| {
+        monitors.start(
+            RepoId(1),
+            lifetime,
+            workdir.to_path_buf(),
+            msg_tx.clone(),
+            std::sync::Arc::new(std::sync::atomic::AtomicU64::new(1)),
+            std::sync::Arc::new(FailingBackend),
+        );
+        monitors
+            .thread_id_for_test(RepoId(1))
+            .expect("a running monitor")
+    };
+    let running = start(1, first.path());
+    assert_eq!(start(1, first.path()), running);
+    let reopened = start(2, first.path());
+    assert_ne!(reopened, running);
+    assert_ne!(start(2, second.path()), reopened);
+    monitors.stop_all();
+}
+
+#[test]
+fn a_running_monitor_reports_its_coverage_to_the_repository() {
+    let dir = tempfile::tempdir().unwrap();
+    run_git(dir.path(), &["init", "-q"]);
+    let (store, _events) = AppStore::new_test(Arc::new(gitcomet_git_gix::GixBackend));
+    let id = super::worktree_redirect::open_repo_and_wait(&store, dir.path());
+    super::worktree_redirect::wait_until("the monitor's coverage report", || {
+        store.snapshot().repos.iter().any(|repo| {
+            repo.id == id && repo.watch_coverage == crate::model::RepoWatchCoverage::Full
+        })
+    });
 }
 
 #[test]
@@ -378,6 +456,153 @@ fn linked_worktree_monitor_threads_have_the_same_name() {
     monitors.stop_all();
 }
 
+#[cfg(windows)]
+#[test]
+fn wsl_checkouts_never_spawn_primary_or_linked_monitor_threads() {
+    let mut monitors = monitor_impl::RepoMonitorManager::new();
+    let (tx, _rx) = std::sync::mpsc::channel();
+    let sender = StoreWorkerSender::for_test_msg_sender(tx);
+    let active = Arc::new(AtomicU64::new(1));
+    for path in [
+        r"\\wsl.localhost\Ubuntu\home\repo",
+        r"\\?\UNC\WSL$\Debian\repo",
+    ] {
+        let state = active_ready_repo_state(RepoId(1), path.into());
+        let repo = &state.repos[0];
+        assert_eq!(
+            repo.watch_coverage.disabled_reason(),
+            Some(crate::model::WatchDisabledReason::WslShare)
+        );
+        let key = (repo.id, repo.lifetime(), repo.spec.workdir.clone());
+        monitors.start(
+            key.0,
+            key.1,
+            key.2.clone(),
+            sender.clone(),
+            active.clone(),
+            Arc::new(FailingBackend),
+        );
+        monitors.reconcile_worktrees(
+            vec![key.clone()],
+            sender.clone(),
+            active.clone(),
+            Arc::new(FailingBackend),
+        );
+        assert!(monitors.running_repo_ids().is_empty());
+        assert!(monitors.worktree_thread_name_for_test(&key).is_none());
+        assert!(monitors.linked_needs_activation(&key));
+        assert!(
+            !monitors
+                .refresh_on_activation(repo.id, monitor_impl::ActivationContext::for_repo(repo))
+        );
+    }
+}
+
+#[test]
+fn only_current_primary_monitor_reports_change_the_repository_indicator() {
+    use crate::model::{RepoWatchCoverage as Coverage, WatchDisabledReason};
+    use std::sync::atomic::AtomicBool;
+    let id = RepoId(1);
+    let state = active_ready_repo_state(id, PathBuf::from("checkout"));
+    let lifetime = state.repos[0].lifetime();
+    let (store, _events) = AppStore::new_test(Arc::new(FailingBackend));
+    store.disable_repo_monitors_for_test();
+    store.replace_snapshot_for_test(Arc::new(state));
+    let disabled = Coverage::Disabled(WatchDisabledReason::NativeUnavailable);
+    let send = |lifetime, running, linked, coverage| {
+        store.msg_tx.send_watch_coverage(
+            id,
+            lifetime,
+            &Arc::new(AtomicBool::new(running)),
+            linked,
+            Coverage::Unknown,
+            coverage,
+        );
+        store.barrier_for_test().recv().unwrap();
+        store.snapshot().repos[0].watch_coverage
+    };
+    let notifications = || store.snapshot().notifications.len();
+    let partial = Coverage::Partial(crate::msg::RepoWatchDegradedReason::DiscoveryIncomplete);
+    assert_eq!(send(lifetime, true, true, disabled), Coverage::Unknown);
+    assert_eq!(send(lifetime, true, true, partial), Coverage::Unknown);
+    assert_eq!(notifications(), 2);
+    assert_eq!(send(lifetime, true, false, disabled), disabled);
+    assert_eq!(notifications(), 2);
+    assert_eq!(send(lifetime, false, false, Coverage::Full), disabled);
+    assert_eq!(
+        send(lifetime.wrapping_add(1), true, false, Coverage::Full),
+        disabled
+    );
+    assert_eq!(send(lifetime, true, false, partial), partial);
+    assert_eq!(send(lifetime, true, false, partial), partial);
+    assert_eq!(notifications(), 3);
+    assert_eq!(send(lifetime, true, false, Coverage::Full), Coverage::Full);
+}
+
+#[test]
+fn a_linked_worktree_whose_watcher_cannot_start_warns() {
+    use crate::model::{AppNotificationKind, RepoWatchCoverage as Coverage, WatchDisabledReason};
+    use std::sync::atomic::AtomicBool;
+    let id = RepoId(1);
+    let state = active_ready_repo_state(id, PathBuf::from("checkout"));
+    let lifetime = state.repos[0].lifetime();
+    let (store, _events) = AppStore::new_test(Arc::new(FailingBackend));
+    store.disable_repo_monitors_for_test();
+    store.replace_snapshot_for_test(Arc::new(state));
+
+    store.msg_tx.send_watch_coverage(
+        id,
+        lifetime,
+        &Arc::new(AtomicBool::new(true)),
+        true,
+        Coverage::Full,
+        Coverage::Disabled(WatchDisabledReason::NativeUnavailable),
+    );
+    store.barrier_for_test().recv().unwrap();
+
+    let state = store.snapshot();
+    assert_eq!(state.repos[0].watch_coverage, Coverage::Unknown);
+    let [warning] = state.notifications.as_slice() else {
+        panic!("expected one warning, got {:?}", state.notifications);
+    };
+    assert_eq!(warning.kind, AppNotificationKind::Warning);
+    assert_eq!(
+        warning.message,
+        "Live file watching could not start for a linked worktree. Its changes refresh when \
+         the window regains focus. Watching will retry automatically."
+    );
+}
+
+#[test]
+fn repeated_watch_coverage_report_publishes_nothing() {
+    use crate::model::{RepoWatchCoverage as Coverage, WatchDisabledReason};
+    use std::sync::atomic::AtomicBool;
+    let id = RepoId(1);
+    let mut state = active_ready_repo_state(id, PathBuf::from("checkout"));
+    state.repos[0].watch_coverage = Coverage::Full;
+    let lifetime = state.repos[0].lifetime();
+    let (store, _events) = AppStore::new_test(Arc::new(FailingBackend));
+    store.disable_repo_monitors_for_test();
+    store.replace_snapshot_for_test(Arc::new(state));
+    let running = Arc::new(AtomicBool::new(true));
+    let report = |coverage| {
+        store.msg_tx.send_watch_coverage(
+            id,
+            lifetime,
+            &running,
+            false,
+            Coverage::Unknown,
+            coverage,
+        );
+        store.barrier_for_test().recv().unwrap()
+    };
+    let publication = report(Coverage::Full);
+    assert_eq!(report(Coverage::Full), publication);
+    let unavailable = Coverage::Disabled(WatchDisabledReason::NativeUnavailable);
+    assert!(report(unavailable) > publication);
+    assert_eq!(store.snapshot().repos[0].watch_coverage, unavailable);
+}
+
 #[test]
 fn repo_monitor_manager_reports_running_enabled_monitors() {
     let mut monitors = monitor_impl::RepoMonitorManager::new();
@@ -398,6 +623,122 @@ fn repo_monitor_manager_reports_running_enabled_monitors() {
     exited_rx
         .recv_timeout(std::time::Duration::from_secs(1))
         .expect("test monitor thread should exit after release");
+}
+
+#[test]
+fn activation_scans_an_unwatched_selected_linked_checkout_once() {
+    let main = tempfile::tempdir().unwrap();
+    let linked = tempfile::tempdir().unwrap();
+    let main = canonicalize_or_original(main.path().to_path_buf());
+    let linked = canonicalize_or_original(linked.path().to_path_buf());
+    let linked_calls = std::sync::Arc::new(RepoActivationCallCounts::default());
+    let (store, _events) = AppStore::new_test(std::sync::Arc::new(LinkedCheckoutBackend {
+        linked: linked.clone(),
+        calls: linked_calls.clone(),
+        unstaged: Vec::new(),
+    }));
+    store.disable_repo_monitors_for_test();
+    let id = RepoId(1);
+    let mut state = active_ready_repo_state(id, main.clone());
+    state.repos[0].history_state.worktree_selection = Some(linked.clone());
+    store.replace_snapshot_for_test(std::sync::Arc::new(state));
+    store.insert_repo_for_test(
+        id,
+        std::sync::Arc::new(
+            RepoActivationRecordingRepo::new(main, Default::default()).with_linked(linked),
+        ),
+    );
+
+    store.dispatch(Msg::RepoActivated { repo_id: id });
+
+    let linked_scans = || {
+        linked_calls
+            .status
+            .load(std::sync::atomic::Ordering::Relaxed)
+    };
+    super::worktree_redirect::wait_until("the activation refresh to settle", || {
+        linked_scans() > 0 && !store.snapshot().repos[0].loads_in_flight.any_in_flight()
+    });
+    assert_eq!(linked_scans(), 1);
+}
+
+#[test]
+fn activation_loads_an_open_unwatched_linked_diff_once() {
+    let main = tempfile::tempdir().unwrap();
+    let linked = tempfile::tempdir().unwrap();
+    let main = canonicalize_or_original(main.path().to_path_buf());
+    let linked = canonicalize_or_original(linked.path().to_path_buf());
+    let changed = gitcomet_core::domain::FileStatus {
+        path: PathBuf::from("changed.txt"),
+        kind: gitcomet_core::domain::FileStatusKind::Modified,
+        conflict: None,
+    };
+    let linked_calls = std::sync::Arc::new(RepoActivationCallCounts::default());
+    let (store, _events) = AppStore::new_test(std::sync::Arc::new(LinkedCheckoutBackend {
+        linked: linked.clone(),
+        calls: linked_calls.clone(),
+        unstaged: vec![changed.clone()],
+    }));
+    store.disable_repo_monitors_for_test();
+    let id = RepoId(1);
+    let mut state = active_ready_repo_state(id, main.clone());
+    state.repos[0].history_state.worktree_selection = Some(linked.clone());
+    store.replace_snapshot_for_test(std::sync::Arc::new(state));
+    store.insert_repo_for_test(
+        id,
+        std::sync::Arc::new(
+            RepoActivationRecordingRepo::new(main, Default::default()).with_linked(linked.clone()),
+        ),
+    );
+    let entries =
+        crate::model::worktree_inline_diff_entries(&gitcomet_core::domain::WorktreeDirtySummary {
+            path: linked.clone(),
+            head: None,
+            branch: Some("feature".into()),
+            detached: false,
+            added: 0,
+            modified: 1,
+            deleted: 0,
+            staged: Vec::new(),
+            unstaged: vec![changed],
+            line_stats: Default::default(),
+        });
+    store.dispatch(Msg::OpenInlineSubmoduleDiff {
+        repo_id: id,
+        origin: crate::model::ForeignDiffOrigin::Worktree {
+            branch: Some("feature".into()),
+            detached: false,
+        },
+        submodule_repo_path: linked.clone(),
+        parent_submodule_path: linked,
+        entries: entries.into(),
+        selected_ix: 0,
+    });
+    let settled = || {
+        store.barrier_for_test().recv().unwrap();
+        !store.snapshot().repos[0].loads_in_flight.any_in_flight()
+    };
+    super::worktree_redirect::wait_until("the opened diff to settle", settled);
+    let loads = || {
+        store.snapshot().repos[0]
+            .diff_state
+            .inline_submodule_diff
+            .as_ref()
+            .expect("the linked diff stays open")
+            .rev
+    };
+    let before = loads();
+
+    store.dispatch(Msg::RepoActivated { repo_id: id });
+
+    super::worktree_redirect::wait_until("the activation refresh to settle", || {
+        linked_calls
+            .status
+            .load(std::sync::atomic::Ordering::Relaxed)
+            > 0
+            && settled()
+    });
+    assert_eq!(loads() - before, 1);
 }
 
 #[test]
@@ -1038,10 +1379,19 @@ fn repo_monitor_manager_reports_unchanged_since_inactive_once() {
     assert!(!monitors.unchanged_since_inactive(RepoId(7)));
 
     // Degraded coverage may have missed a change.
-    monitors.mark_inactive(RepoId(7));
-    monitors.set_degraded_for_test(RepoId(7), true);
-    assert!(!monitors.unchanged_since_inactive(RepoId(7)));
-    monitors.set_degraded_for_test(RepoId(7), false);
+    use crate::model::{RepoWatchCoverage as Coverage, WatchDisabledReason};
+    for incomplete in [
+        Coverage::Unknown,
+        Coverage::Partial(crate::msg::RepoWatchDegradedReason::DiscoveryIncomplete),
+        Coverage::Disabled(WatchDisabledReason::NativeUnavailable),
+    ] {
+        monitors.mark_inactive(RepoId(7));
+        monitors.set_coverage_for_test(RepoId(7), incomplete);
+        assert!(!monitors.unchanged_since_inactive(RepoId(7)));
+        monitors.mark_inactive(RepoId(7));
+        monitors.set_coverage_for_test(RepoId(7), Coverage::Full);
+        assert!(!monitors.unchanged_since_inactive(RepoId(7)));
+    }
 
     // A stopped monitor proves nothing.
     monitors.mark_inactive(RepoId(7));

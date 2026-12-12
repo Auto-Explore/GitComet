@@ -82,7 +82,10 @@ fn native_sync_degraded_coverage_is_not_a_successful_checkpoint() {
     );
     assert!(matches!(
         monitor.rx.try_recv(),
-        Ok(Msg::RepoWatchDegraded { .. })
+        Ok(Msg::RepoWatchReport {
+            report: crate::msg::WatchReport::Degraded(_),
+            ..
+        })
     ));
     assert!(matches!(
         monitor.checkpoint_native(Instant::now() + SYNC_TIMEOUT),
@@ -401,14 +404,14 @@ fn inactive_change_moves_the_generation_without_a_refresh() {
 }
 
 #[test]
-fn degraded_flag_follows_coverage() {
+fn partial_watch_recovers_to_full_coverage() {
     let (_temp, root) = repository();
     let failing = Arc::new(AtomicBool::new(true));
     let config = MonitorConfig {
         recovery_interval: Duration::ZERO,
         ..Default::default()
     };
-    let degraded = Arc::clone(&config.degraded);
+    let coverage = Arc::clone(&config.coverage);
     let (tx, _callbacks) = mpsc::channel();
     let monitor = RunningMonitor::start_with_callback(
         &root,
@@ -421,14 +424,20 @@ fn degraded_flag_follows_coverage() {
     );
     assert!(matches!(
         monitor.rx.try_recv(),
-        Ok(Msg::RepoWatchDegraded { .. })
+        Ok(Msg::RepoWatchReport {
+            report: crate::msg::WatchReport::Degraded(_),
+            ..
+        })
     ));
-    assert!(degraded.load(Ordering::SeqCst));
+    assert_eq!(
+        coverage.get(),
+        RepoWatchCoverage::Partial(RepoWatchDegradedReason::IgnorePolicyFailed)
+    );
     failing.store(false, Ordering::Relaxed);
     monitor.revalidate();
     assert!(matches!(
         monitor.rx.recv_timeout(SYNC_TIMEOUT),
         Ok(Msg::RepoExternallyChanged { .. })
     ));
-    assert!(!degraded.load(Ordering::SeqCst));
+    assert_eq!(coverage.get(), RepoWatchCoverage::Full);
 }

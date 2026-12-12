@@ -81,11 +81,13 @@ fn replacing_repository_root_detaches_old_tree_and_watches_replacement() {
     }
     // Windows does not report moving the watched root itself. Revalidation on
     // the existing idle tick must notice its changed identity and reattach.
+    let coverage = Arc::new(MonitorCoverage::default());
     let monitor = RunningMonitor::start_custom(
         &root,
         Arc::new(gitcomet_git_gix::GixBackend),
         MonitorConfig {
             idle_tick: Duration::from_millis(100),
+            coverage: coverage.clone(),
             ..Default::default()
         },
     );
@@ -98,10 +100,18 @@ fn replacing_repository_root_detaches_old_tree_and_watches_replacement() {
             // missing root legitimately degrades coverage; its replacement
             // must recover on input revalidation, before the 120-second retry.
             monitor.revalidate();
-            assert!(matches!(
-                monitor.rx.recv_timeout(Duration::from_secs(10)),
-                Ok(Msg::RepoWatchDegraded { .. })
-            ));
+            let (tx, rx) = mpsc::channel();
+            monitor.tx.send(MonitorMsg::Barrier(tx)).unwrap();
+            rx.recv_timeout(SYNC_TIMEOUT).unwrap();
+            assert_eq!(
+                coverage.get(),
+                RepoWatchCoverage::Disabled(WatchDisabledReason::NativeUnavailable)
+            );
+            let gap = monitor.rx.try_iter().collect::<Vec<_>>();
+            assert!(
+                gap.iter()
+                    .any(|message| matches!(message, Msg::RepoExternallyChanged { .. }))
+            );
         }
         fs::rename(replacement, &root).unwrap();
         // Even back-to-back renames can straddle an idle tick on a busy runner.
@@ -113,13 +123,21 @@ fn replacing_repository_root_detaches_old_tree_and_watches_replacement() {
                 .rx
                 .recv_timeout(deadline.saturating_duration_since(Instant::now()))
             {
-                Ok(Msg::RepoWatchDegraded {
-                    reason:
-                        RepoWatchDegradedReason::IgnorePolicyFailed
-                        | RepoWatchDegradedReason::WatchLimitReached { .. },
+                Ok(Msg::RepoWatchReport {
+                    report:
+                        crate::msg::WatchReport::Degraded(crate::msg::WatchWarning::Partial(
+                            RepoWatchDegradedReason::IgnorePolicyFailed
+                            | RepoWatchDegradedReason::DiscoveryIncomplete
+                            | RepoWatchDegradedReason::WatchLimitReached { .. },
+                        )),
                     ..
                 }) => {}
-                Ok(Msg::RepoExternallyChanged { .. }) => break,
+                Ok(Msg::RepoExternallyChanged { .. })
+                    if coverage.get() == RepoWatchCoverage::Full =>
+                {
+                    break;
+                }
+                Ok(Msg::RepoExternallyChanged { .. }) => {}
                 other => panic!("root replacement did not refresh: {other:?}"),
             }
         }

@@ -1004,13 +1004,9 @@ impl GitCometView {
             if !git_available {
                 return;
             }
-            if let Some(msg) =
-                repo_activation_msg(&this.state, &mut this.last_repo_activation_dispatch_at, now)
-            {
-                // The full refresh already requests the other worktrees' scan.
-                // Requesting it here too schedules a redundant trailing scan.
-                this.store.dispatch(msg);
-            }
+            // The full refresh already requests the other worktrees' scan.
+            // Requesting it here too schedules a redundant trailing scan.
+            this.refresh_active_repo(now, REPO_ACTIVATION_THROTTLE);
         });
 
         let window_bounds_subscription = cx.observe_window_bounds(window, |this, window, cx| {
@@ -2156,6 +2152,19 @@ impl GitCometView {
         match previous {
             Some(focus) => window.focus(&focus, cx),
             None => window.blur(cx),
+        }
+    }
+
+    /// Refreshes the active repository unless this window refreshed it within
+    /// `throttle`.
+    pub(super) fn refresh_active_repo(&mut self, now: Instant, throttle: Duration) {
+        if let Some(msg) = repo_activation_msg(
+            &self.state,
+            &mut self.last_repo_activation_dispatch_at,
+            now,
+            throttle,
+        ) {
+            self.store.dispatch(msg);
         }
     }
 
