@@ -20,6 +20,7 @@ pub(in crate::view) const COMMAND_PAUSED: &str =
     "Continue or abort the paused Git Flow command first.";
 const NOTHING_PAUSED: &str = "No Git Flow command is paused.";
 const RECORD_UNREADABLE: &str = "The paused Git Flow command can't be read. Abort to discard it.";
+const ABORT_UNFINISHED: &str = "An abort stopped part-way. Choose Abort again to finish it.";
 
 /// An unborn repository lists no branch; a list still loading counts as one.
 pub(in crate::view) fn has_commits(repo: &RepoState) -> bool {
@@ -118,8 +119,9 @@ pub(in crate::view) enum GitFlowPause<'a> {
         branch: Option<&'a str>,
         target: Option<&'a str>,
         /// Continue, or Retry push once every local step is done and only
-        /// the push failed.
-        resume: GitFlowResume,
+        /// the push failed; `None` once an Abort stopped part-way, when only
+        /// Abort may go on.
+        resume: Option<GitFlowResume>,
         /// Another tool's, which records nothing to put back.
         foreign: bool,
         /// Another tool's is always a finish.
@@ -136,25 +138,32 @@ pub(in crate::view) fn git_flow_pause(repo: &RepoState) -> Option<GitFlowPause<'
         Some(PausedOperation::Own { command, pause }) => GitFlowPause::Paused {
             branch: Some(command.branch()),
             target: None,
-            resume: if *pause == Some(FlowPause::Push) {
+            resume: Some(if *pause == Some(FlowPause::Push) {
                 GitFlowResume::RetryPush
             } else {
                 GitFlowResume::Continue
-            },
+            }),
+            foreign: false,
+            command: PausedCommand::of(command),
+        },
+        Some(PausedOperation::Aborting { command }) => GitFlowPause::Paused {
+            branch: Some(command.branch()),
+            target: None,
+            resume: None,
             foreign: false,
             command: PausedCommand::of(command),
         },
         Some(PausedOperation::GitFlowNext(state)) => GitFlowPause::Paused {
             branch: Some(&state.full_branch_name),
             target: Some(&state.parent_branch),
-            resume: GitFlowResume::Continue,
+            resume: Some(GitFlowResume::Continue),
             foreign: true,
             command: PausedCommand::Finish,
         },
         Some(PausedOperation::Avh { target }) => GitFlowPause::Paused {
             branch: None,
             target: Some(target),
-            resume: GitFlowResume::Continue,
+            resume: Some(GitFlowResume::Continue),
             foreign: true,
             command: PausedCommand::Finish,
         },
@@ -233,12 +242,16 @@ pub(in crate::view) fn integrate_unavailable(repo: &RepoState) -> Option<&'stati
     }
 }
 
-/// Why Continue is off; `None` when a readable Git Flow command is paused.
+/// Why Continue is off; `None` when a readable Git Flow command is paused
+/// and no Abort of it stopped part-way.
 pub(in crate::view) fn continue_unavailable(repo: &RepoState) -> Option<&'static str> {
     match git_flow_pause(repo) {
         None => Some(NOTHING_PAUSED),
         Some(GitFlowPause::Unreadable(_)) => Some(RECORD_UNREADABLE),
-        Some(GitFlowPause::Paused { .. }) => None,
+        Some(GitFlowPause::Paused { resume: None, .. }) => Some(ABORT_UNFINISHED),
+        Some(GitFlowPause::Paused {
+            resume: Some(_), ..
+        }) => None,
     }
 }
 

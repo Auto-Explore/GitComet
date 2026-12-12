@@ -169,10 +169,13 @@ pub(super) fn branch_entries(
 }
 
 /// Continue, or Retry push after a command whose push alone failed; `None`
-/// when the record can't be read and only Abort can clear it.
+/// when the record can't be read or an Abort stopped part-way, and only
+/// Abort can go on.
 fn continue_entry(repo_id: RepoId, pause: GitFlowPause<'_>) -> Option<ContextMenuItem> {
     let GitFlowPause::Paused {
-        resume, command, ..
+        resume: Some(resume),
+        command,
+        ..
     } = pause
     else {
         return None;

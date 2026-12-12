@@ -183,6 +183,11 @@ pub enum PausedOperation {
         command: FlowCommand,
         pause: Option<FlowPause>,
     },
+    /// An Abort of this app's own command stopped after journalling its
+    /// branch restore, so only Abort may go on.
+    Aborting {
+        command: FlowCommand,
+    },
     GitFlowNext(Box<NextMergeState>),
     /// AVH names only the target; the branch is the one being merged.
     Avh {
@@ -197,9 +202,14 @@ impl PausedOperation {
         if let Some(bytes) = &files.own_operation {
             let record = FlowOperationRecord::parse(bytes)?;
             if record.is_unfinished() {
-                return Ok(Some(Self::Own {
-                    command: record.plan.command,
-                    pause: record.pause,
+                return Ok(Some(match record.restoring {
+                    Some(_) => Self::Aborting {
+                        command: record.plan.command,
+                    },
+                    None => Self::Own {
+                        command: record.plan.command,
+                        pause: record.pause,
+                    },
                 }));
             }
         }

@@ -565,6 +565,47 @@ fn abort_restores_every_branch_and_removes_the_tag() {
 }
 
 #[test]
+fn after_an_abort_cut_off_past_its_journal_only_abort_goes_on() {
+    let fixture = fixture();
+    let repo = &fixture.repo;
+    topic(repo, "release/1.4", "develop", &[("a.txt", "release\n")]);
+    run_git(repo, &["checkout", "-q", "develop"]);
+    commit(repo, "a.txt", "develop\n", "develop edit");
+    run_git(repo, &["checkout", "-q", "release/1.4"]);
+    let (main, develop, tip) = (
+        rev(repo, "main"),
+        rev(repo, "develop"),
+        rev(repo, "release/1.4"),
+    );
+    stopped_at_conflicts(finish(repo, "release/1.4", |_| {}));
+
+    let cut = CutOff {
+        inner: open(repo),
+        saves: AtomicUsize::new(1),
+        cancel_after_post_hook: None,
+    };
+    abort_operation(&cut, &CancellationToken::new()).unwrap_err();
+
+    assert!(matches!(
+        snapshot(repo).paused,
+        Some(PausedOperation::Aborting { .. })
+    ));
+    let error = continue_operation(open(repo).as_ref(), &CancellationToken::new()).unwrap_err();
+    assert_eq!(refusal(error), FlowRefusal::AbortUnfinished);
+    assert_eq!(rev(repo, "main"), main);
+    assert!(!repo.join(".git/MERGE_HEAD").exists());
+
+    abort_operation(open(repo).as_ref(), &CancellationToken::new()).unwrap();
+
+    assert_eq!(rev(repo, "main"), main);
+    assert_eq!(rev(repo, "develop"), develop);
+    assert_eq!(rev(repo, "release/1.4"), tip);
+    assert!(!exists(repo, "refs/tags/v1.4"));
+    assert_eq!(head_branch(repo), "release/1.4");
+    assert_eq!(snapshot(repo).paused, None);
+}
+
+#[test]
 fn abort_after_a_rebase_stops_puts_the_branch_back() {
     let fixture = fixture();
     let repo = &fixture.repo;

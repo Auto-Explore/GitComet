@@ -65,8 +65,9 @@ fn banner_label(theme: AppTheme, label: impl Into<SharedString>) -> gpui::Div {
 }
 
 /// "FINISHING <branch>", or the paused command's own word, with Abort, which
-/// asks first, and Continue, or Retry push once only the push failed. A
-/// record that can't be read offers only its discard.
+/// asks first, and Continue, or Retry push once only the push failed. After
+/// an Abort that stopped part-way it reads "ABORTING <branch>" and offers
+/// only Abort, and a record that can't be read offers only its discard.
 fn git_flow_controls(
     repo: &RepoState,
     pause: GitFlowPause<'_>,
@@ -82,10 +83,13 @@ fn git_flow_controls(
             resume,
             command,
             ..
-        } => (
-            format!("{} {branch}", command.gerund().to_uppercase()),
-            Some((resume, command)),
-        ),
+        } => {
+            let gerund = match resume {
+                Some(_) => command.gerund().to_uppercase(),
+                None => "ABORTING".to_owned(),
+            };
+            (format!("{gerund} {branch}"), Some((resume, command)))
+        }
         GitFlowPause::Paused {
             branch: None,
             target,
@@ -129,7 +133,7 @@ fn git_flow_controls(
                     button.gitcomet_tooltip(theme, WORKING_TREE_REQUIRED_MESSAGE.into())
                 }),
         );
-    if let Some((resume, command)) = paused {
+    if let Some((Some(resume), command)) = paused {
         let (id, text, tooltip) = match resume {
             GitFlowResume::RetryPush => (
                 "git_flow_retry_push",

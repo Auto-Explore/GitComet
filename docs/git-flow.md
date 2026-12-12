@@ -142,7 +142,7 @@ Undo is withheld once a branch the finish moved has moved again, or once another
 A conflicting merge, rebase or squash pauses the command. Git's own operation stays in progress and the conflict tools work as for any merge. The action bar shows **FINISHING `<branch>`** with **Abort** and **Continue** instead of the plain merge banner, and Rebase Continue, Rebase Abort and Merge Abort act on the paused command.
 
 - **Continue** commits the merge, continues the rebase or commits the squash, then runs the remaining steps. A step whose work is already done is skipped.
-- **Abort** stops Git's operation, puts back every branch the command moved that is still where it left it, deletes the tag it created and checks out the branch. Nothing has reached the remote, since the push is last.
+- **Abort** stops Git's operation, puts back every branch the command moved that is still where it left it, deletes the tag it created and checks out the branch. Nothing has reached the remote, since the push is last. An Abort that stops part-way leaves only Abort to finish it; Continue is no longer offered.
 - **Retry push** replaces Continue when every local step is done and only the push failed. The atomic push left the remote untouched.
 
 A paused command belongs to its worktree; other worktrees don't see it. Its record is kept in that worktree's Git directory. An unreadable record can be discarded without putting branches back.

@@ -265,6 +265,21 @@ fn paused(pause: Option<FlowPause>) -> Loadable<Arc<GitFlowSnapshot>> {
     }))
 }
 
+fn aborting() -> Loadable<Arc<GitFlowSnapshot>> {
+    let Loadable::Ready(snapshot) = classic_snapshot() else {
+        unreachable!("classic_snapshot is loaded")
+    };
+    Loadable::Ready(Arc::new(GitFlowSnapshot {
+        paused: Some(PausedOperation::Aborting {
+            command: FlowCommand::Finish {
+                type_id: "feature".to_owned(),
+                branch: FEATURE.to_owned(),
+            },
+        }),
+        ..(*snapshot).clone()
+    }))
+}
+
 fn unreadable() -> Loadable<Arc<GitFlowSnapshot>> {
     let Loadable::Ready(snapshot) = classic_snapshot() else {
         unreachable!("classic_snapshot is loaded")
@@ -324,6 +339,10 @@ fn the_next_action_menu_recommends_finish_then_continue_and_abort(cx: &mut gpui:
     assert_eq!(
         menu_for(paused(Some(FlowPause::Push)), cx)[..2],
         ["Retry push", "Abort finish…"]
+    );
+    assert_eq!(
+        menu_for(aborting(), cx)[..2],
+        ["Abort finish…", "Start feature…"]
     );
     assert_eq!(
         menu_for(unreadable(), cx)[..1],
@@ -402,6 +421,14 @@ fn a_failed_push_offers_retry_push(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn an_abort_that_stopped_part_way_offers_only_abort(cx: &mut gpui::TestAppContext) {
+    let (_temp, _view, cx) = bar_with(aborting(), false, cx);
+    assert!(cx.debug_bounds("git_flow_abort").is_some());
+    assert!(cx.debug_bounds("git_flow_continue").is_none());
+    assert!(cx.debug_bounds("git_flow_retry_push").is_none());
+}
+
+#[gpui::test]
 fn a_plain_merge_keeps_its_own_controls(cx: &mut gpui::TestAppContext) {
     let (_temp, _view, cx) = bar_with(classic_snapshot(), true, cx);
     assert!(cx.debug_bounds("merge_controls").is_some());
@@ -467,6 +494,17 @@ fn the_palette_rows_follow_the_paused_finish() {
     );
     assert_eq!(
         unavailable_reason(Needs::GitFlowAbort, &paused_context),
+        None
+    );
+
+    repo.git_flow = aborting();
+    let aborting_context = context(&repo);
+    assert_eq!(
+        unavailable_reason(Needs::GitFlowContinue, &aborting_context),
+        Some("An abort stopped part-way. Choose Abort again to finish it.")
+    );
+    assert_eq!(
+        unavailable_reason(Needs::GitFlowAbort, &aborting_context),
         None
     );
 

@@ -39,6 +39,9 @@ pub enum FlowRefusal {
     OperationPaused,
     #[error("No Git Flow command is paused in this worktree.")]
     NothingPaused,
+    /// An Abort stopped after it began putting the branches back.
+    #[error("An abort of this Git Flow command stopped part-way. Choose Abort again to finish it.")]
+    AbortUnfinished,
     #[error("The paused Git Flow command's record can't be read: {0}")]
     RecordUnreadable(String),
     /// The pre-hook failed, so nothing ran.
@@ -243,6 +246,9 @@ pub fn continue_operation(
     let _lease = repo.acquire_operation_lease()?;
     let inputs = repo.git_flow_inputs(cancellation)?;
     if let Some(record) = unfinished_record(&inputs)? {
+        if record.restoring.is_some() {
+            return Err(refused(FlowRefusal::AbortUnfinished));
+        }
         let hook = FlowConfig::parse(&inputs.config)
             .config
             .and_then(|config| HookContext::of(&config, &record.plan));
@@ -262,7 +268,9 @@ pub fn continue_operation(
         Some(PausedOperation::Avh { target }) => {
             resume::resume(repo, &inputs, resume::Foreign::Avh { target }, cancellation)
         }
-        Some(PausedOperation::Own { .. }) | None => Err(refused(FlowRefusal::NothingPaused)),
+        Some(PausedOperation::Own { .. } | PausedOperation::Aborting { .. }) | None => {
+            Err(refused(FlowRefusal::NothingPaused))
+        }
     }
 }
 
