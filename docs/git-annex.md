@@ -17,6 +17,8 @@ Showing what is annexed never runs git-annex: file rows, presence and the sideba
 | Branch badge | An adjusted branch reads as its base branch, for example **main · adjusted (unlocked)**. |
 | [Git activity](git-activity.md) | Transfer progress for get, copy and move. |
 
+The **Blame** toggle is disabled over annexed content, because blame describes what Git stores.
+
 ## Commands
 
 [Bare repositories](bare-repositories.md#large-files) support key-based and all-versions content operations. Working-file actions stay unavailable.

@@ -108,7 +108,7 @@ impl DiffRenderer {
             });
 
         let allow_patch_actions =
-            allow_apply && !is_file_preview && !self.has_large_file_text_diff();
+            allow_apply && !is_file_preview && !self.displays_converted_payload();
 
         let (hunks_count, hunk_patch, lines_count, lines_patch, discard_lines_patch) =
             if allow_patch_actions && let Some((sel_a, sel_b)) = self.diff_line_action_rows() {

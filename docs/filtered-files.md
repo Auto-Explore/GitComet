@@ -1,0 +1,38 @@
+# Encrypted and filtered files
+
+GitComet shows a readable diff for files that Git stores in another form, such as files encrypted with [git-crypt](https://github.com/AGWA/git-crypt) or [transcrypt](https://github.com/elasticdog/transcrypt). It reads them as `git diff` does, through the `textconv` command of the file's diff driver.
+
+## When a file is converted
+
+A file is read through textconv when all of these hold:
+
+- **A filter and a diff driver.** `.gitattributes` gives the path both, as `filter=git-crypt diff=git-crypt` does.
+- **A textconv command.** Git config sets `diff.<driver>.textconv` for that driver.
+- **A different result.** The command changes the bytes GitComet would show otherwise.
+
+A filter that already stores readable text, such as nbstripout, fails the last test. Its files are shown, staged and blamed like any other file.
+
+[Git LFS](git-lfs.md) and [git-annex](git-annex.md) files keep their own content view, whatever textconv is configured for them. A file with a diff driver but no filter shows its own text.
+
+A locked git-crypt repository has no textconv configured, so its encrypted files show as binary.
+
+## What GitComet shows
+
+| Where | What |
+| --- | --- |
+| Diff pane | Both sides as textconv reads them, the text `git diff` prints. Stored versions pass through the smudge filter first. |
+| Markdown and file previews | The same converted text. |
+| Exported patches | The bytes Git stores, so the patch still applies. |
+
+## What is unavailable
+
+The rows of a converted diff are not the lines Git stores, so two features that address stored lines are off:
+
+- **Line and hunk actions.** Stage, unstage or discard the file as a whole.
+- **Blame annotations.** The **Blame** toggle is disabled, and its tooltip says why.
+
+## Commands and temporary files
+
+GitComet runs the commands your Git config names, as `git diff` would. A stored version is converted once each time its diff is opened. The working file is converted again whenever the diff reloads.
+
+Converted text is written to a private temporary file. GitComet deletes it when the diff that shows it closes, and does not write Git's `refs/notes/textconv` cache.

@@ -979,6 +979,377 @@ fn a_resolved_conflict_side_is_written_as_git_checks_it_out() {
 }
 
 #[test]
+fn textconv_previews_read_the_selected_side_and_release_converted_files() {
+    use gitcomet_core::domain::DiffPreviewTextSide;
+    test_git_env::ensure_initialized();
+    let dir = init_repo();
+    let root = dir.path();
+    git(
+        root,
+        &["config", "filter.document.clean", "printf stored:; cat"],
+    );
+    git(root, &["config", "filter.document.smudge", "tail -c +8"]);
+    git(root, &["config", "diff.document.textconv", "cat"]);
+    git(root, &["config", "diff.document.cachetextconv", "true"]);
+    fs::write(
+        root.join(".gitattributes"),
+        "*.doc filter=document diff=document\n",
+    )
+    .unwrap();
+    commit_all(root, "attributes");
+    let name = "test note.doc";
+    let staged_bytes = b"\xff\xfeS\0t\0a\0g\0e\0d\0\n\0";
+    fs::write(root.join(name), staged_bytes).unwrap();
+    git(root, &["add", "--", name]);
+    fs::write(root.join(name), b"Edit\n").unwrap();
+    let repo = open(root);
+    let cancel = CancellationToken::new();
+    let preview = repo
+        .diff_preview_text_file(&staged(name), DiffPreviewTextSide::New, &cancel)
+        .unwrap()
+        .unwrap();
+    assert_eq!(fs::read(&preview.path).unwrap(), staged_bytes);
+    let path = preview.path.clone();
+    drop(preview);
+    assert!(!path.exists());
+    let text = file_text(&*repo, &unstaged(name), None);
+    assert_eq!(read_side(text.old_source.as_ref()), "Staged\n");
+    assert_eq!(read_side(text.new_source.as_ref()), "Edit\n");
+    assert!(text.displays_converted_payload());
+    assert!(repo.diff_action_snapshot(&unstaged(name), &cancel).is_err());
+    let reader = text.old_source.as_ref().unwrap().clone();
+    drop(text);
+    let path = reader.path.clone();
+    let raw = reader.raw_path.clone().unwrap();
+    assert_eq!(fs::read(&raw).unwrap(), staged_bytes);
+    assert_eq!(fs::read_to_string(&path).unwrap(), "Staged\n");
+    drop(reader);
+    assert!(!path.exists() && !raw.exists());
+    assert_eq!(
+        git(root, &["show", ":test note.doc"]),
+        [b"stored:".as_slice(), staged_bytes].concat()
+    );
+    assert!(git(root, &["for-each-ref", "refs/notes/textconv"]).is_empty());
+    git(root, &["config", "diff.document.textconv", "false"]);
+    assert!(
+        repo.diff_preview_text_file(&staged(name), DiffPreviewTextSide::New, &cancel)
+            .is_err()
+    );
+}
+
+/// A repository whose `*.z` files are stored gzipped and read through a
+/// textconv that marks every line, so a converted side is recognizable.
+fn init_converting_repo() -> tempfile::TempDir {
+    let dir = init_repo();
+    let root = dir.path();
+    git(root, &["config", "filter.z.clean", "gzip -cn"]);
+    git(root, &["config", "filter.z.smudge", "gzip -dc"]);
+    git(root, &["config", "diff.z.textconv", "sed s/^/tc:/"]);
+    fs::write(root.join(".gitattributes"), "*.z filter=z diff=z\n").unwrap();
+    commit_all(root, "attributes");
+    dir
+}
+
+#[test]
+fn textconv_converts_the_worktree_side_like_git_diff() {
+    test_git_env::ensure_initialized();
+    let dir = init_converting_repo();
+    let root = dir.path();
+    fs::write(root.join("a.z"), "one\n").unwrap();
+    commit_all(root, "base");
+    fs::write(root.join("a.z"), "two\n").unwrap();
+    fs::write(root.join("new.z"), "fresh\n").unwrap();
+    let git_diff = String::from_utf8(git(root, &["diff", "--", "a.z"])).unwrap();
+    assert!(git_diff.contains("-tc:one\n+tc:two\n"), "{git_diff}");
+
+    let repo = open(root);
+    let text = file_text(&*repo, &unstaged("a.z"), None);
+    assert_eq!(read_side(text.old_source.as_ref()), "tc:one\n");
+    assert_eq!(read_side(text.new_source.as_ref()), "tc:two\n");
+    assert!(text.displays_converted_payload());
+    assert!(
+        repo.diff_action_snapshot(&unstaged("a.z"), &CancellationToken::new())
+            .is_err(),
+        "converted rows do not address the stored bytes"
+    );
+
+    let untracked = file_text(&*repo, &unstaged("new.z"), None);
+    assert!(untracked.old_source.is_none());
+    assert_eq!(read_side(untracked.new_source.as_ref()), "tc:fresh\n");
+    assert!(untracked.displays_converted_payload());
+}
+
+#[test]
+fn textconv_converts_both_sides_of_a_commit() {
+    test_git_env::ensure_initialized();
+    let dir = init_converting_repo();
+    let root = dir.path();
+    fs::write(root.join("a.z"), "one\n").unwrap();
+    commit_all(root, "base");
+    fs::write(root.join("a.z"), "two\n").unwrap();
+    let edited = commit_all(root, "edit");
+
+    let repo = open(root);
+    let details = repo.commit_details(&edited).unwrap();
+    let target = DiffTarget::commit_change(edited, &details.files[0]);
+    let text = file_text(&*repo, &target, None);
+    assert_eq!(read_side(text.old_source.as_ref()), "tc:one\n");
+    assert_eq!(read_side(text.new_source.as_ref()), "tc:two\n");
+    assert!(text.displays_converted_payload());
+}
+
+/// git-crypt after `git-crypt init`: history still holds the plaintext, the
+/// worktree file now cleans to ciphertext.
+#[test]
+fn a_file_committed_before_its_filter_diffs_against_the_converted_worktree() {
+    test_git_env::ensure_initialized();
+    let dir = init_repo();
+    let root = dir.path();
+    fs::write(root.join("a.z"), "one\n").unwrap();
+    commit_all(root, "plaintext");
+    git(root, &["config", "filter.z.clean", "gzip -cn"]);
+    git(root, &["config", "filter.z.smudge", "gzip -dcf"]);
+    git(root, &["config", "diff.z.textconv", "gzip -dcf"]);
+    fs::write(root.join(".gitattributes"), "*.z filter=z diff=z\n").unwrap();
+    fs::write(root.join("a.z"), "two\n").unwrap();
+    let git_diff = String::from_utf8(git(root, &["diff", "--", "a.z"])).unwrap();
+    assert!(git_diff.contains("-one\n+two\n"), "{git_diff}");
+
+    let text = file_text(&*open(root), &unstaged("a.z"), None);
+    assert_eq!(read_side(text.old_source.as_ref()), "one\n");
+    assert!(!text.old_source.as_ref().unwrap().is_converted());
+    assert_eq!(read_side(text.new_source.as_ref()), "two\n");
+    assert!(text.displays_converted_payload());
+}
+
+/// The driver's name is the user's; Git would run its own `diff` for an
+/// alias of that name.
+#[test]
+fn a_diff_driver_named_like_a_git_command_converts_the_worktree_side() {
+    test_git_env::ensure_initialized();
+    let dir = init_repo();
+    let root = dir.path();
+    git(root, &["config", "filter.z.clean", "gzip -cn"]);
+    git(root, &["config", "filter.z.smudge", "gzip -dc"]);
+    git(root, &["config", "diff.diff.textconv", "sed s/^/tc:/"]);
+    fs::write(root.join(".gitattributes"), "*.z filter=z diff=diff\n").unwrap();
+    fs::write(root.join("a.z"), "one\n").unwrap();
+    commit_all(root, "base");
+    fs::write(root.join("a.z"), "two\n").unwrap();
+
+    let text = file_text(&*open(root), &unstaged("a.z"), None);
+    assert_eq!(read_side(text.old_source.as_ref()), "tc:one\n");
+    assert_eq!(read_side(text.new_source.as_ref()), "tc:two\n");
+}
+
+/// A reload must equal the diff on screen, or the view is rebuilt.
+#[cfg(unix)]
+#[test]
+fn a_shown_blob_is_converted_once_and_released_with_its_diff() {
+    test_git_env::ensure_initialized();
+    let dir = init_converting_repo();
+    let root = dir.path();
+    let outside = tempfile::tempdir().unwrap();
+    let runs = outside.path().join("runs");
+    let script = outside.path().join("textconv.sh");
+    fs::write(
+        &script,
+        format!("echo run >> '{}'\nsed s/^/tc:/ \"$1\"\n", runs.display()),
+    )
+    .unwrap();
+    let command = format!("sh '{}'", script.display());
+    git(root, &["config", "diff.z.textconv", &command]);
+    let conversions = || fs::read_to_string(&runs).map_or(0, |log| log.lines().count());
+    fs::write(root.join("a.z"), "one\n").unwrap();
+    commit_all(root, "base");
+    fs::write(root.join("a.z"), "two\n").unwrap();
+    git(root, &["add", "a.z"]);
+
+    let repo = open(root);
+    let shown = file_text(&*repo, &staged("a.z"), None);
+    assert_eq!(read_side(shown.new_source.as_ref()), "tc:two\n");
+    assert_eq!(conversions(), 2);
+    assert_eq!(file_text(&*repo, &staged("a.z"), None), shown);
+    assert_eq!(
+        conversions(),
+        2,
+        "the blobs on screen are not converted again"
+    );
+
+    let converted = shown.old_source.as_ref().unwrap().path.clone();
+    drop(shown);
+    assert!(!converted.exists());
+    let reopened = file_text(&*repo, &staged("a.z"), None);
+    assert_eq!(conversions(), 4, "a diff opened again converts again");
+
+    fs::write(root.join("a.z"), "three\n").unwrap();
+    let edited = file_text(&*repo, &unstaged("a.z"), None);
+    assert_eq!(read_side(edited.new_source.as_ref()), "tc:three\n");
+    assert_eq!(file_text(&*repo, &unstaged("a.z"), None), edited);
+    drop(reopened);
+}
+
+#[test]
+fn a_converted_side_in_another_encoding_reloads_as_the_same_diff() {
+    test_git_env::ensure_initialized();
+    let dir = init_repo();
+    let root = dir.path();
+    git(
+        root,
+        &["config", "filter.document.clean", "printf stored:; cat"],
+    );
+    git(root, &["config", "filter.document.smudge", "tail -c +8"]);
+    git(root, &["config", "diff.document.textconv", "cat"]);
+    fs::write(
+        root.join(".gitattributes"),
+        "*.doc filter=document diff=document\n",
+    )
+    .unwrap();
+    commit_all(root, "attributes");
+    fs::write(root.join("a.doc"), b"\xff\xfeS\0t\0a\0g\0e\0d\0\n\0").unwrap();
+    git(root, &["add", "a.doc"]);
+
+    let repo = open(root);
+    let shown = file_text(&*repo, &staged("a.doc"), None);
+    assert_eq!(read_side(shown.new_source.as_ref()), "Staged\n");
+    assert_eq!(file_text(&*repo, &staged("a.doc"), None), shown);
+}
+
+#[test]
+fn commit_prefetch_leaves_a_converted_file_to_the_diff_that_shows_it() {
+    test_git_env::ensure_initialized();
+    let dir = init_converting_repo();
+    let root = dir.path();
+    git(root, &["config", "filter.strip.clean", "sed /^out:/d"]);
+    git(root, &["config", "filter.strip.smudge", "cat"]);
+    git(root, &["config", "diff.nb.textconv", "sed /^out:/d"]);
+    fs::write(
+        root.join(".gitattributes"),
+        "*.z filter=z diff=z\n*.nb filter=strip diff=nb\n",
+    )
+    .unwrap();
+    fs::write(root.join("a.z"), "one\n").unwrap();
+    fs::write(root.join("a.nb"), "cell 1\n").unwrap();
+    commit_all(root, "base");
+    fs::write(root.join("a.z"), "two\n").unwrap();
+    fs::write(root.join("a.nb"), "cell 2\n").unwrap();
+    let edited = commit_all(root, "edit");
+
+    let repo = open(root);
+    let details = repo.commit_details(&edited).unwrap();
+    let prefetch = |name: &str| {
+        let file = details
+            .files
+            .iter()
+            .find(|file| file.path == Path::new(name))
+            .expect("the file is in the commit");
+        repo.prefetch_file_text(
+            &DiffTarget::commit_change(edited.clone(), file),
+            u64::MAX,
+            &CancellationToken::new(),
+        )
+        .unwrap()
+    };
+    assert!(prefetch("a.z").is_none());
+    let unchanged = prefetch("a.nb").expect("a text view Git already stores is prefetched");
+    assert_eq!(read_side(unchanged.new_source.as_ref()), "cell 2\n");
+    assert!(!unchanged.displays_converted_payload());
+}
+
+#[test]
+fn a_one_sided_preview_converts_the_worktree_file_only_when_textconv_changes_it() {
+    use gitcomet_core::domain::DiffPreviewTextSide;
+    test_git_env::ensure_initialized();
+    let dir = init_converting_repo();
+    let root = dir.path();
+    git(root, &["config", "diff.same.textconv", "cat"]);
+    fs::write(
+        root.join(".gitattributes"),
+        "*.z filter=z diff=z\n*.same filter=z diff=same\n",
+    )
+    .unwrap();
+    fs::write(root.join("new.z"), "fresh\n").unwrap();
+    fs::write(root.join("new.same"), "fresh\n").unwrap();
+    let repo = open(root);
+    let preview = |name: &str| {
+        repo.diff_preview_text_file(
+            &unstaged(name),
+            DiffPreviewTextSide::New,
+            &CancellationToken::new(),
+        )
+        .unwrap()
+        .unwrap()
+    };
+    assert_eq!(
+        fs::read_to_string(&preview("new.z").path).unwrap(),
+        "tc:fresh\n"
+    );
+    assert_eq!(
+        preview("new.same").path.canonicalize().unwrap(),
+        root.join("new.same").canonicalize().unwrap()
+    );
+}
+
+/// transcrypt's shape: the stored form is text too (base64 there), so only
+/// the comparison tells that the rows on screen are not the stored lines.
+#[test]
+fn partial_patches_are_refused_when_stored_text_shows_converted() {
+    test_git_env::ensure_initialized();
+    let dir = init_repo();
+    let root = dir.path();
+    git(root, &["config", "filter.caps.clean", "tr a-z A-Z"]);
+    git(root, &["config", "filter.caps.smudge", "tr A-Z a-z"]);
+    git(root, &["config", "diff.caps.textconv", "cat"]);
+    fs::write(
+        root.join(".gitattributes"),
+        "*.caps filter=caps diff=caps\n",
+    )
+    .unwrap();
+    fs::write(root.join("a.caps"), "one\n").unwrap();
+    commit_all(root, "base");
+    fs::write(root.join("a.caps"), "one\ntwo\n").unwrap();
+
+    let repo = open(root);
+    let text = file_text(&*repo, &unstaged("a.caps"), None);
+    assert_eq!(read_side(text.old_source.as_ref()), "one\n");
+    assert_eq!(read_side(text.new_source.as_ref()), "one\ntwo\n");
+    assert!(text.displays_converted_payload());
+    assert!(
+        repo.diff_action_snapshot(&unstaged("a.caps"), &CancellationToken::new())
+            .is_err()
+    );
+}
+
+/// nbstripout's shape: the clean filter already stores the text view, so
+/// conversion changes nothing and the diff is the one Git stages from.
+#[test]
+fn a_filter_that_stores_its_text_view_diffs_and_stages_as_without_textconv() {
+    test_git_env::ensure_initialized();
+    let dir = init_repo();
+    let root = dir.path();
+    git(root, &["config", "filter.strip.clean", "sed /^out:/d"]);
+    git(root, &["config", "filter.strip.smudge", "cat"]);
+    git(root, &["config", "diff.nb.textconv", "sed /^out:/d"]);
+    fs::write(root.join(".gitattributes"), "*.nb filter=strip diff=nb\n").unwrap();
+    fs::write(root.join("a.nb"), "cell 1\ncell 2\n").unwrap();
+    commit_all(root, "base");
+    fs::write(root.join("a.nb"), "cell 1\nout: result\ncell 2 edited\n").unwrap();
+    let git_diff = String::from_utf8(git(root, &["diff", "--", "a.nb"])).unwrap();
+    assert!(!git_diff.contains("out:"), "{git_diff}");
+
+    let repo = open(root);
+    let text = file_text(&*repo, &unstaged("a.nb"), None);
+    assert_eq!(read_side(text.old_source.as_ref()), "cell 1\ncell 2\n");
+    assert_eq!(
+        read_side(text.new_source.as_ref()),
+        "cell 1\ncell 2 edited\n"
+    );
+    assert!(!text.displays_converted_payload());
+    repo.diff_action_snapshot(&unstaged("a.nb"), &CancellationToken::new())
+        .expect("the rows address the stored bytes");
+}
+
+#[test]
 fn built_in_patch_displays_file_text_when_a_converter_is_configured() {
     test_git_env::ensure_initialized();
     let dir = init_repo();

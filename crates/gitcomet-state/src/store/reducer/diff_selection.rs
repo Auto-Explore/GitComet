@@ -1033,7 +1033,7 @@ pub(super) fn text_attributes_loaded(
     // change decoding.
     let decoding_changed = matches!(
         (&repo_state.diff_state.text_attributes, &next),
-        (Loadable::Ready(current), Loadable::Ready(new)) if current.decoding_encodings() != new.decoding_encodings()
+        (Loadable::Ready(current), Loadable::Ready(new)) if current.changes_file_preview(new)
     );
     if !unchanged {
         repo_state.diff_state.text_attributes = next;

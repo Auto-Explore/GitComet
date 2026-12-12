@@ -43,9 +43,30 @@ impl DiffRenderer {
         }
     }
 
-    pub(in crate::view) fn has_large_file_text_diff(&self) -> bool {
-        matches!(self.rendered_file_diff_loadable(), Some(Loadable::Ready(Some(file)))
-            if file.old_large.is_some() || file.new_large.is_some())
+    /// The rows on screen are not the lines Git stores: a Git LFS or
+    /// git-annex payload, or text read through a textconv. Hunk actions and
+    /// blame address stored lines, so neither applies.
+    pub(in crate::view) fn displays_converted_payload(&self) -> bool {
+        if let Some(Loadable::Ready(Some(file))) = self.rendered_file_diff_loadable() {
+            return file.displays_converted_payload();
+        }
+        if self.pending_target.is_some() || self.is_inline_submodule_diff_active() {
+            return false;
+        }
+        let Some(state) = self.input.diff() else {
+            return false;
+        };
+        if let Loadable::Ready(Some(preview)) = &state.diff_preview_text_file {
+            return preview.displays_converted_payload();
+        }
+        // Undecided until the text arrives: only the load compares the
+        // converted bytes with the stored ones.
+        state
+            .diff_target
+            .as_ref()
+            .and_then(DiffTarget::file_path)
+            .is_some()
+            && matches!(&state.text_attributes, Loadable::Ready(attrs) if attrs.textconv.is_some())
     }
 
     pub(in crate::view) fn rendered_file_diff_rev(&self) -> u64 {

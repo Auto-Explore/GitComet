@@ -459,6 +459,8 @@ pub(crate) struct GixRepo {
     ref_metadata_cache: RefMetadataCache,
     preview_blob_verified: std::sync::Mutex<rustc_hash::FxHashMap<PathBuf, VerifiedPreviewBlob>>,
     worktree_source_memo: std::sync::Mutex<rustc_hash::FxHashMap<PathBuf, WorktreeSourceMemoEntry>>,
+    side_leases: diff::text_conversion::SideLeases,
+    converted_utf8_copies: text_decode::ConvertedUtf8Copies,
     /// Keyed by source identity, attributes and encoding choice.
     text_format_memo:
         std::sync::Mutex<rustc_hash::FxHashMap<u64, text_decode::TextFormatMemoEntry>>,
@@ -524,6 +526,8 @@ impl GixRepo {
             ref_metadata_cache: std::sync::Mutex::new(None),
             preview_blob_verified: std::sync::Mutex::default(),
             worktree_source_memo: std::sync::Mutex::default(),
+            side_leases: Default::default(),
+            converted_utf8_copies: Default::default(),
             text_format_memo: std::sync::Mutex::default(),
             line_stats_memo: std::sync::Mutex::default(),
             stat_refreshed_index: std::sync::Mutex::new(None),

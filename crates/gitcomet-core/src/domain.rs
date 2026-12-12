@@ -1412,6 +1412,75 @@ pub struct DiffPreviewTextFile {
     pub path: PathBuf,
     pub side: DiffPreviewTextSide,
     pub large_file: Option<crate::large_files::LargeFileSide>,
+    backing: SmallVec<[SideLease; 1]>,
+}
+
+impl DiffPreviewTextFile {
+    pub fn new(path: PathBuf, side: DiffPreviewTextSide) -> Self {
+        Self {
+            path,
+            side,
+            large_file: None,
+            backing: SmallVec::new(),
+        }
+    }
+
+    /// See [`FileDiffText::displays_converted_payload`].
+    pub fn displays_converted_payload(&self) -> bool {
+        self.large_file.is_some() || self.backing.iter().any(|lease| lease.path().is_some())
+    }
+}
+
+/// What a text conversion produced for one side, kept for as long as a diff
+/// holds the side. Two sides are equal only when they share the lease.
+#[derive(Clone, Debug)]
+pub struct SideLease(Arc<ConvertedSide>);
+
+#[derive(Debug)]
+enum ConvertedSide {
+    /// The converted text, deleted with the last lease.
+    File(tempfile::TempPath),
+    /// Conversion left the stored bytes as they were.
+    Unchanged,
+}
+
+impl SideLease {
+    pub fn file(file: tempfile::NamedTempFile) -> Self {
+        Self(Arc::new(ConvertedSide::File(file.into_temp_path())))
+    }
+
+    pub fn unchanged() -> Self {
+        Self(Arc::new(ConvertedSide::Unchanged))
+    }
+
+    /// The converted text, when conversion changed the side.
+    pub fn path(&self) -> Option<&std::path::Path> {
+        match &*self.0 {
+            ConvertedSide::File(path) => Some(path),
+            ConvertedSide::Unchanged => None,
+        }
+    }
+
+    pub fn downgrade(&self) -> WeakSideLease {
+        WeakSideLease(Arc::downgrade(&self.0))
+    }
+}
+
+impl PartialEq for SideLease {
+    fn eq(&self, other: &Self) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
+    }
+}
+impl Eq for SideLease {}
+
+/// A [`SideLease`] that does not keep its side alive.
+#[derive(Clone, Debug)]
+pub struct WeakSideLease(std::sync::Weak<ConvertedSide>);
+
+impl WeakSideLease {
+    pub fn upgrade(&self) -> Option<SideLease> {
+        self.0.upgrade().map(SideLease)
+    }
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -1667,6 +1736,7 @@ impl From<SharedLineText> for Arc<str> {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct FileDiffTextSource {
+    backing: SmallVec<[SideLease; 1]>,
     /// The original, content-addressed bytes before transcoding.
     pub raw_path: Option<PathBuf>,
     /// UTF-8 content, transcoded from the file's encoding when needed.
@@ -1679,26 +1749,57 @@ pub struct FileDiffTextSource {
 impl FileDiffTextSource {
     pub fn new(path: PathBuf) -> Self {
         let identity = Self::filesystem_identity(&path);
-        Self {
-            raw_path: None,
-            path,
-            identity,
-            format: None,
-        }
+        Self::with_identity(path, identity)
     }
 
     pub fn with_identity(path: PathBuf, identity: impl Into<Arc<str>>) -> Self {
         Self {
             raw_path: None,
             path,
+            backing: SmallVec::new(),
             identity: identity.into(),
             format: None,
         }
     }
 
+    pub fn into_preview(
+        self,
+        side: DiffPreviewTextSide,
+        large_file: Option<crate::large_files::LargeFileSide>,
+    ) -> DiffPreviewTextFile {
+        DiffPreviewTextFile {
+            path: self.path,
+            backing: self.backing,
+            side,
+            large_file,
+        }
+    }
+
+    /// Read the UTF-8 copy at `path`, keeping the original as the raw bytes
+    /// and whatever the side holds.
+    pub fn transcoded_at(mut self, path: PathBuf, identity: impl Into<Arc<str>>) -> Self {
+        self.raw_path = Some(std::mem::replace(&mut self.path, path));
+        self.identity = identity.into();
+        self
+    }
+
     pub fn with_raw_path(mut self, path: PathBuf) -> Self {
         self.raw_path = Some(path);
         self
+    }
+
+    /// Hold `lease`, reading its converted text when it has one.
+    pub fn with_lease(mut self, lease: SideLease) -> Self {
+        if let Some(path) = lease.path() {
+            self.path = path.to_owned();
+        }
+        self.backing.push(lease);
+        self
+    }
+
+    /// The side reads converted text, not the bytes Git stores.
+    pub fn is_converted(&self) -> bool {
+        self.backing.iter().any(|lease| lease.path().is_some())
     }
 
     pub fn with_format(mut self, format: crate::text_format::SideTextFormat) -> Self {
@@ -1737,6 +1838,18 @@ pub struct FileDiffText {
 }
 
 impl FileDiffText {
+    /// A side shows a large-file payload or converted text, not the lines
+    /// Git stores.
+    pub fn displays_converted_payload(&self) -> bool {
+        self.old_large.is_some()
+            || self.new_large.is_some()
+            || self
+                .old_source
+                .iter()
+                .chain(&self.new_source)
+                .any(FileDiffTextSource::is_converted)
+    }
+
     pub fn new(path: PathBuf, old: Option<String>, new: Option<String>) -> Self {
         Self::new_shared(path, old.map(Arc::<str>::from), new.map(Arc::<str>::from))
     }

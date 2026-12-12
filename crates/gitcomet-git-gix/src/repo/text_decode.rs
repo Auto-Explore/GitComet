@@ -3,8 +3,9 @@
 //! once into a content-addressed UTF-8 cache file.
 
 use super::diff::persist_worktree_git_cache_file;
+use super::diff::text_conversion::keep_while_shown;
 use super::{DiskFileStamp, GixRepo, TEMP_FILE_MEMO_LIMIT};
-use gitcomet_core::domain::{FileDiffText, FileDiffTextSource};
+use gitcomet_core::domain::{FileDiffText, FileDiffTextSource, SideLease, WeakSideLease};
 use gitcomet_core::error::Error;
 use gitcomet_core::services::{CancellationToken, Result};
 use gitcomet_core::text_format::{
@@ -211,26 +212,37 @@ pub(super) struct TextFormatMemoEntry {
     transcoded: Option<(PathBuf, Arc<str>, Option<DiskFileStamp>)>,
 }
 
+/// The UTF-8 copy of a converted side in another encoding, kept while a
+/// diff holds it; keyed by the side's identity and how it is read.
+#[derive(Clone, Debug)]
+pub(super) struct ConvertedUtf8Copy {
+    lease: WeakSideLease,
+    format: SideTextFormat,
+}
+
+pub(super) type ConvertedUtf8Copies =
+    std::sync::Mutex<rustc_hash::FxHashMap<(Arc<str>, u64), ConvertedUtf8Copy>>;
+
 impl GixRepo {
     /// Both sides of a file diff, pointed at UTF-8 content and tagged with how
     /// they were read.
     pub(super) fn decode_file_diff_text(
         &self,
         text: FileDiffText,
-        attributes: &TextAttributes,
+        attributes: [&TextAttributes; 2],
         encoding: Option<TextEncoding>,
         cancellation: &CancellationToken,
     ) -> Result<FileDiffText> {
         let path = text.path.clone();
-        let decode = |source: Option<FileDiffTextSource>| {
+        let decode = |source: Option<FileDiffTextSource>, attributes: &TextAttributes| {
             source
                 .map(|source| {
                     self.decode_file_diff_source(source, &path, attributes, encoding, cancellation)
                 })
                 .transpose()
         };
-        let old = decode(text.old_source)?;
-        let new = decode(text.new_source)?;
+        let old = decode(text.old_source, attributes[0])?;
+        let new = decode(text.new_source, attributes[1])?;
         Ok(FileDiffText::new_sources(path, old, new)
             .with_large_sides(text.old_large, text.new_large))
     }
@@ -245,15 +257,26 @@ impl GixRepo {
     ) -> Result<FileDiffTextSource> {
         cancellation.check_cancelled()?;
         let key = memo_key(&source.identity, attributes, encoding);
-        if let Some(entry) = self.text_format_memo_get(key) {
+        // A converted side is an external program's output: read it again,
+        // and reuse its UTF-8 copy only while a diff holds that copy.
+        let converted = source.is_converted();
+        let utf8_copy = (Arc::clone(&source.identity), key);
+        if converted && let Some((lease, format)) = self.converted_utf8_copy(&utf8_copy) {
+            let raw = source.path.clone();
+            return Ok(source
+                .with_lease(lease)
+                .with_raw_path(raw)
+                .with_format(format));
+        }
+        if !converted && let Some(entry) = self.text_format_memo_get(key) {
             match entry.transcoded {
                 None => return Ok(source.with_format(entry.format)),
                 Some((path, identity, Some(stamp)))
                     if DiskFileStamp::read(&path) == Some(stamp) =>
                 {
-                    return Ok(FileDiffTextSource::with_identity(path, identity)
-                        .with_format(entry.format)
-                        .with_raw_path(source.path.clone()));
+                    return Ok(source
+                        .transcoded_at(path, identity)
+                        .with_format(entry.format));
                 }
                 Some(_) => {}
             }
@@ -262,13 +285,15 @@ impl GixRepo {
         let (sniff, _) = sniff_file(&source.path, cancellation)?;
         let mut format = sniff.resolve(SideKind::GitInternal, attributes, encoding);
         if format.binary || (format.format.is_plain_utf8() && sniff.utf8_valid) {
-            self.text_format_memo_put(
-                key,
-                TextFormatMemoEntry {
-                    format,
-                    transcoded: None,
-                },
-            );
+            if !converted {
+                self.text_format_memo_put(
+                    key,
+                    TextFormatMemoEntry {
+                        format,
+                        transcoded: None,
+                    },
+                );
+            }
             return Ok(source.with_format(format));
         }
 
@@ -285,6 +310,26 @@ impl GixRepo {
         format.lossy = stats.lossy;
         if !format.format.encoding.is_ascii_compatible() {
             format.line_endings = stats.line_endings;
+        }
+        if converted {
+            let raw = source.path.clone();
+            let lease = SideLease::file(tmp_file);
+            keep_while_shown(
+                &mut self
+                    .converted_utf8_copies
+                    .lock()
+                    .unwrap_or_else(|poisoned| poisoned.into_inner()),
+                utf8_copy,
+                ConvertedUtf8Copy {
+                    lease: lease.downgrade(),
+                    format,
+                },
+                |copy| copy.lease.upgrade().is_some(),
+            );
+            return Ok(source
+                .with_lease(lease)
+                .with_raw_path(raw)
+                .with_format(format));
         }
         let identity: Arc<str> = Arc::from(format!(
             "{}@{}{}",
@@ -308,9 +353,18 @@ impl GixRepo {
                 transcoded: Some((cache_path.clone(), Arc::clone(&identity), stamp)),
             },
         );
-        Ok(FileDiffTextSource::with_identity(cache_path, identity)
-            .with_format(format)
-            .with_raw_path(source.path.clone()))
+        Ok(source
+            .transcoded_at(cache_path, identity)
+            .with_format(format))
+    }
+
+    fn converted_utf8_copy(&self, key: &(Arc<str>, u64)) -> Option<(SideLease, SideTextFormat)> {
+        let copies = self
+            .converted_utf8_copies
+            .lock()
+            .unwrap_or_else(|poisoned| poisoned.into_inner());
+        let copy = copies.get(key)?;
+        Some((copy.lease.upgrade()?, copy.format))
     }
 
     fn text_format_memo_get(&self, key: u64) -> Option<TextFormatMemoEntry> {

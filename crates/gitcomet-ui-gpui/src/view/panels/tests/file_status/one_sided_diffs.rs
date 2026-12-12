@@ -84,11 +84,9 @@ fn seed_preview_text(
     std::fs::write(&source, text).expect("write preview source");
     repo.diff_state.diff = Loadable::Error("a one-sided change loads no patch".into());
     repo.diff_state.diff_file = Loadable::Error("a one-sided change loads no file diff".into());
-    repo.diff_state.diff_preview_text_file = Loadable::Ready(Some(Arc::new(DiffPreviewTextFile {
-        path: source.clone(),
-        side,
-        large_file: None,
-    })));
+    repo.diff_state.diff_preview_text_file = Loadable::Ready(Some(Arc::new(
+        DiffPreviewTextFile::new(source.clone(), side),
+    )));
     source
 }
 
@@ -227,12 +225,9 @@ fn worktree_comparison_added_file_notices_disk_edits(cx: &mut gpui::TestAppConte
         seed_comparison_to(repo, &path, FileStatusKind::Added, None);
         repo.diff_state.diff = Loadable::Error("a one-sided change loads no patch".into());
         repo.diff_state.diff_file = Loadable::Error("a one-sided change loads no file diff".into());
-        repo.diff_state.diff_preview_text_file =
-            Loadable::Ready(Some(Arc::new(DiffPreviewTextFile {
-                path: abs.clone(),
-                side: DiffPreviewTextSide::New,
-                large_file: None,
-            })));
+        repo.diff_state.diff_preview_text_file = Loadable::Ready(Some(Arc::new(
+            DiffPreviewTextFile::new(abs.clone(), DiffPreviewTextSide::New),
+        )));
         repo.worktree_change_rev = rev;
     };
     push_repo(cx, &view, RepoId(905), |repo| seed(repo, 0), &workdir);

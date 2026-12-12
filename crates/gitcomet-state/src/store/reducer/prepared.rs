@@ -1081,7 +1081,7 @@ fn capture_internal(
                 && selected.file_path() == target.file_path()
                 && let (Loadable::Ready(current), Ok(next)) =
                     (&repo.diff_state.text_attributes, result)
-                && current.decoding_encodings() != next.decoding_encodings()
+                && current.changes_file_preview(next)
                 && util::selected_conflict_target(repo, selected).is_none()
             {
                 inputs.marker(repo, selected);
