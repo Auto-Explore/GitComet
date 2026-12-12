@@ -2,8 +2,8 @@
 
 use super::super::PopoverHost;
 use super::super::git_flow::availability::{
-    FinishPause, NO_COMMITS, checked_out_branch, finish_pause, finish_paused, finishable_topic,
-    flow_config, has_commits,
+    GitFlowPause, NO_COMMITS, checked_out_branch, finishable_topic, flow_config, git_flow_pause,
+    git_flow_paused, has_commits,
 };
 use crate::view::panels::{ContextMenuAction, ContextMenuItem, ContextMenuModel, GitFlowResume};
 use crate::view::{GitFlowPopoverKind, PopoverKind};
@@ -81,7 +81,7 @@ pub(super) fn finish_entry(
     repo: Option<&RepoState>,
     branch: &str,
 ) -> Option<ContextMenuItem> {
-    let repo = repo.filter(|repo| !finish_paused(repo))?;
+    let repo = repo.filter(|repo| !git_flow_paused(repo))?;
     let (topic, short_name) = finishable_topic(flow_config(repo)?, branch)?;
     Some(ContextMenuItem::Entry {
         label: format!(
@@ -105,8 +105,8 @@ pub(super) fn finish_entry(
 
 /// Continue, or Retry push after a finish whose push alone failed; `None`
 /// when the record can't be read and only Abort can clear it.
-fn continue_entry(repo_id: RepoId, pause: FinishPause<'_>) -> Option<ContextMenuItem> {
-    let FinishPause::Paused { resume, .. } = pause else {
+fn continue_entry(repo_id: RepoId, pause: GitFlowPause<'_>) -> Option<ContextMenuItem> {
+    let GitFlowPause::Paused { resume, .. } = pause else {
         return None;
     };
     let label = match resume {
@@ -123,10 +123,10 @@ fn continue_entry(repo_id: RepoId, pause: FinishPause<'_>) -> Option<ContextMenu
 }
 
 /// "Abort finish…", or the discard of a record that can't be read.
-fn abort_entry(repo_id: RepoId, pause: FinishPause<'_>) -> ContextMenuItem {
+fn abort_entry(repo_id: RepoId, pause: GitFlowPause<'_>) -> ContextMenuItem {
     let label = match pause {
-        FinishPause::Paused { .. } => "Abort finish…",
-        FinishPause::Unreadable(_) => "Discard the Git Flow record…",
+        GitFlowPause::Paused { .. } => "Abort finish…",
+        GitFlowPause::Unreadable(_) => "Discard the Git Flow record…",
     };
     ContextMenuItem::Entry {
         label: label.into(),
@@ -149,8 +149,8 @@ pub(super) fn next_action_menu(this: &PopoverHost, repo_id: RepoId) -> ContextMe
     let Some(config) = flow_config(repo) else {
         return ContextMenuModel::new(Vec::new());
     };
-    let actions = next_actions(config, checked_out_branch(repo), finish_paused(repo));
-    let pause = finish_pause(repo);
+    let actions = next_actions(config, checked_out_branch(repo), git_flow_paused(repo));
+    let pause = git_flow_pause(repo);
     let entries = |actions: &[FlowAction]| -> Vec<(ContextMenuItem, Option<SharedString>)> {
         actions
             .iter()

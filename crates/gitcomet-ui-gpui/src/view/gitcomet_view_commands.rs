@@ -171,8 +171,8 @@ impl GitCometView {
         let Some(repo) = self.active_repo() else {
             return;
         };
-        let Some(git_flow_availability::FinishPause::Paused { resume, .. }) =
-            git_flow_availability::finish_pause(repo)
+        let Some(git_flow_availability::GitFlowPause::Paused { resume, .. }) =
+            git_flow_availability::git_flow_pause(repo)
         else {
             return;
         };

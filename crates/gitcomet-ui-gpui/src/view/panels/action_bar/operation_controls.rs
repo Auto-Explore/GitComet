@@ -3,7 +3,7 @@
 //! Abort and Continue.
 
 use super::super::GitFlowResume;
-use super::super::popover::git_flow::availability::{FinishPause, finish_pause};
+use super::super::popover::git_flow::availability::{GitFlowPause, git_flow_pause};
 use super::ActionBarView;
 use crate::theme::AppTheme;
 use crate::view::GitFlowPopoverKind;
@@ -69,7 +69,7 @@ fn banner_label(theme: AppTheme, label: impl Into<SharedString>) -> gpui::Div {
 /// its discard.
 fn git_flow_controls(
     repo: &RepoState,
-    pause: FinishPause<'_>,
+    pause: GitFlowPause<'_>,
     theme: AppTheme,
     cx: &mut gpui::Context<ActionBarView>,
 ) -> gpui::Div {
@@ -77,12 +77,12 @@ fn git_flow_controls(
     let is_bare = repo.is_bare();
     let busy = repo.local_actions_in_flight > 0;
     let (label, resume) = match pause {
-        FinishPause::Paused {
+        GitFlowPause::Paused {
             branch: Some(branch),
             resume,
             ..
         } => (format!("FINISHING {branch}"), Some(resume)),
-        FinishPause::Paused {
+        GitFlowPause::Paused {
             branch: None,
             target,
             resume,
@@ -91,7 +91,7 @@ fn git_flow_controls(
             target.map_or_else(|| "FINISHING".to_owned(), |t| format!("FINISHING INTO {t}")),
             Some(resume),
         ),
-        FinishPause::Unreadable(_) => ("GIT FLOW RECORD UNREADABLE".to_owned(), None),
+        GitFlowPause::Unreadable(_) => ("GIT FLOW RECORD UNREADABLE".to_owned(), None),
     };
     let abort_label = if resume.is_some() {
         "Abort"
@@ -171,7 +171,7 @@ impl ActionBarView {
         let repo = self.active_repo()?;
         let theme = AppTheme::current(cx);
         // A paused finish leaves Git's merge in progress; it names the finish.
-        if let Some(pause) = finish_pause(repo) {
+        if let Some(pause) = git_flow_pause(repo) {
             let controls = git_flow_controls(repo, pause, theme, cx);
             return Some(div().flex().items_center().gap(gap).child(controls));
         }

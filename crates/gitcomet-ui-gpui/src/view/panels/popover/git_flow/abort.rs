@@ -2,7 +2,7 @@
 //! that can't be read.
 
 use super::super::{ConfirmDialog, DIALOG_420_WIDTH, PopoverHost, dialog_cancel_button};
-use super::availability::{FinishPause, finish_pause};
+use super::availability::{GitFlowPause, git_flow_pause};
 use crate::theme::AppTheme;
 use crate::view::components;
 use gitcomet_state::model::RepoId;
@@ -20,13 +20,13 @@ pub(in crate::view::panels::popover) fn panel(
         .repos
         .iter()
         .find(|repo| repo.id == repo_id)
-        .and_then(finish_pause)
+        .and_then(git_flow_pause)
     else {
         return div();
     };
     let mut problem = None;
     let (title, body, button_id, label, message) = match &pause {
-        FinishPause::Unreadable(reason) => {
+        GitFlowPause::Unreadable(reason) => {
             problem = Some((*reason).to_owned());
             (
                 "Discard the Git Flow record?".to_owned(),
@@ -39,7 +39,7 @@ pub(in crate::view::panels::popover) fn panel(
                 GitFlowMsg::DiscardRecord { repo_id },
             )
         }
-        FinishPause::Paused {
+        GitFlowPause::Paused {
             branch,
             foreign: true,
             ..
@@ -56,7 +56,7 @@ pub(in crate::view::panels::popover) fn panel(
             "Abort finish",
             GitFlowMsg::Abort { repo_id },
         ),
-        FinishPause::Paused { branch, .. } => {
+        GitFlowPause::Paused { branch, .. } => {
             let branch = branch.unwrap_or("the branch");
             (
                 format!("Abort finishing {branch}?"),

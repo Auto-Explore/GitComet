@@ -7,10 +7,11 @@ use super::super::{
     ConfirmDialog, DIALOG_640_WIDTH, PopoverHost, checkbox_row, dialog_cancel_button, hotkey_hint,
     input_label, popover_detail, popover_scaled_px_fn, segment_button, segmented_row,
 };
-use super::availability::{
-    FINISH_PAUSED, checked_out_branch, finish_paused, finishable_topic, flow_config,
+use super::availability::{COMMAND_PAUSED, finishable_topic, flow_config, git_flow_paused};
+use super::dialog_parts::{
+    FactsStatus, blocker_row, facts_status, fetch_note, field, has_remote, note,
+    published_branches, steps_section,
 };
-use super::dialog_parts::{fetch_note, field, has_remote, note, published_branches, steps_section};
 use crate::kit::interaction::ControlActivation;
 use crate::theme::AppTheme;
 use crate::view::components::{self, ControlInteractionExt as _, TextInput};
@@ -22,9 +23,9 @@ use gitcomet_core::git_flow::finish::{
     stale_finish_branches, update_candidates,
 };
 use gitcomet_core::git_flow::messages::{default_merge_message, default_squash_message};
-use gitcomet_core::git_flow::plan::{FlowBlocker, FlowPlan, PlanResult};
-use gitcomet_core::services::{GitHooks, PullMode, TagSigning};
-use gitcomet_state::model::{Loadable, RepoId, RepoState};
+use gitcomet_core::git_flow::plan::{FlowPlan, PlanResult};
+use gitcomet_core::services::{GitHooks, TagSigning};
+use gitcomet_state::model::{RepoId, RepoState};
 use gitcomet_state::msg::{GitFlowMsg, Msg};
 use gitcomet_ui_kit::focus_order;
 use gpui::prelude::*;
@@ -150,19 +151,16 @@ pub(in crate::view) fn finish_status<'a>(
     branch: &str,
     options: Option<&FinishOptions>,
 ) -> FinishStatus<'a> {
-    let Some(asked) = repo.git_flow_facts.as_ref() else {
-        return FinishStatus::Checking;
-    };
-    if asked.request != FactsRequest::for_branch(branch) {
-        return FinishStatus::Checking;
-    }
-    match (&asked.facts, options) {
-        (Loadable::Ready(facts), Some(options)) => FinishStatus::Planned {
+    match (
+        facts_status(repo, &FactsRequest::for_branch(branch)),
+        options,
+    ) {
+        (FactsStatus::Ready(facts), Some(options)) => FinishStatus::Planned {
             facts,
             plan: finish_plan(config, facts, options),
         },
-        (Loadable::Error(message), _) => FinishStatus::Unreadable(message),
-        _ => FinishStatus::Checking,
+        (FactsStatus::Unreadable(message), _) => FinishStatus::Unreadable(message),
+        (FactsStatus::Ready(_) | FactsStatus::Checking, _) => FinishStatus::Checking,
     }
 }
 
@@ -182,7 +180,7 @@ fn runnable(
     config: &FlowConfig,
     cx: &App,
 ) -> Option<(FinishOptions, FlowPlan)> {
-    if finish_paused(repo) {
+    if git_flow_paused(repo) {
         return None;
     }
     let options = form.current_options(cx)?;
@@ -303,13 +301,8 @@ impl PopoverHost {
         if form.options.is_some() {
             return;
         }
-        let Some(asked) = repo.git_flow_facts.as_ref() else {
-            return;
-        };
-        let (Loadable::Ready(facts), true) = (
-            &asked.facts,
-            asked.request == FactsRequest::for_branch(&form.branch),
-        ) else {
+        let FactsStatus::Ready(facts) = facts_status(repo, &FactsRequest::for_branch(&form.branch))
+        else {
             return;
         };
         let Some(topic) = finish_topic(config, &form.branch) else {
@@ -437,17 +430,6 @@ impl PopoverHost {
             options,
             plan,
         }));
-        self.close_popover_and_restore_focus(window, cx);
-    }
-
-    fn pull_git_flow_finish_branch(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
-        let Some(repo_id) = self.git_flow.finish.as_ref().map(|form| form.repo_id) else {
-            return;
-        };
-        self.store.dispatch(Msg::Pull {
-            repo_id,
-            mode: PullMode::Default,
-        });
         self.close_popover_and_restore_focus(window, cx);
     }
 }
@@ -632,34 +614,6 @@ fn more_rows(
     rows
 }
 
-/// A blocker with its fix: Pull for the checked-out branch behind its copy.
-fn blocker_row(
-    blocker: &FlowBlocker,
-    repo: &RepoState,
-    theme: AppTheme,
-    cx: &mut gpui::Context<PopoverHost>,
-) -> gpui::Div {
-    let text = note(
-        theme,
-        theme.colors.status.danger.foreground,
-        blocker.to_string(),
-    );
-    let pullable = matches!(
-        blocker,
-        FlowBlocker::BehindRemote { branch, .. } if checked_out_branch(repo) == Some(branch.as_str())
-    );
-    if !pullable {
-        return text;
-    }
-    div().flex().items_center().gap_2().child(text).child(
-        components::Button::new("git_flow_finish_pull", "Pull").on_click(
-            theme,
-            cx,
-            |this, _e, window, cx| this.pull_git_flow_finish_branch(window, cx),
-        ),
-    )
-}
-
 /// The options the facts call for: method, rebase, tag, updates, deletes,
 /// push, the fast-forward of stale branches, and More options.
 fn option_sections(
@@ -760,7 +714,7 @@ pub(in crate::view::panels::popover) fn panel(
         dialog = dialog.section(fetch);
     }
     let can_finish = runnable(form, repo, config, cx).is_some();
-    let paused = finish_paused(repo);
+    let paused = git_flow_paused(repo);
     match (
         &status,
         options.as_ref(),
@@ -775,7 +729,7 @@ pub(in crate::view::panels::popover) fn panel(
                     dialog = dialog.divider(theme).section(note(
                         theme,
                         theme.colors.status.danger.foreground,
-                        FINISH_PAUSED,
+                        COMMAND_PAUSED,
                     ));
                 }
                 Ok(plan) => {

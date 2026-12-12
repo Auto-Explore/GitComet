@@ -1,13 +1,17 @@
 //! Parts the Git Flow dialogs share: notes, the fetch line, an input row, the
-//! remote check and the steps a plan will run.
+//! remote check, the facts a dialog plans from, what stops it and the steps
+//! a plan will run.
 
-use super::super::input_label;
-use super::availability::branch_names;
+use super::super::{PopoverHost, input_label};
+use super::availability::{branch_names, checked_out_branch};
 use crate::theme::AppTheme;
-use crate::view::components::TextInput;
+use crate::view::components::{self, TextInput};
 use gitcomet_core::git_flow::config::FlowConfig;
-use gitcomet_core::git_flow::plan::FlowPlan;
-use gitcomet_state::model::{FlowFetchState, RepoState};
+use gitcomet_core::git_flow::facts::{FactsRequest, FlowFacts};
+use gitcomet_core::git_flow::plan::{FlowBlocker, FlowPlan};
+use gitcomet_core::services::PullMode;
+use gitcomet_state::model::{FlowFetchState, Loadable, RepoState};
+use gitcomet_state::msg::Msg;
 use gpui::prelude::*;
 use gpui::{Entity, Pixels, SharedString, div, px};
 
@@ -88,4 +92,65 @@ pub(super) fn steps_section(
                 .iter()
                 .map(|step| note(theme, theme.colors.foreground.secondary, step.describe())),
         )
+}
+
+/// The facts an open dialog plans from, once they arrive for its request.
+#[derive(Debug, Eq, PartialEq)]
+pub(in crate::view) enum FactsStatus<'a> {
+    Checking,
+    Unreadable(&'a str),
+    Ready(&'a FlowFacts),
+}
+
+pub(in crate::view) fn facts_status<'a>(
+    repo: &'a RepoState,
+    request: &FactsRequest,
+) -> FactsStatus<'a> {
+    let Some(asked) = repo
+        .git_flow_facts
+        .as_ref()
+        .filter(|asked| asked.request == *request)
+    else {
+        return FactsStatus::Checking;
+    };
+    match &asked.facts {
+        Loadable::Ready(facts) => FactsStatus::Ready(facts),
+        Loadable::Error(message) => FactsStatus::Unreadable(message),
+        Loadable::NotLoaded | Loadable::Loading => FactsStatus::Checking,
+    }
+}
+
+/// A blocker with its fix: Pull for the checked-out branch behind its copy.
+pub(super) fn blocker_row(
+    blocker: &FlowBlocker,
+    repo: &RepoState,
+    theme: AppTheme,
+    cx: &mut gpui::Context<PopoverHost>,
+) -> gpui::Div {
+    let text = note(
+        theme,
+        theme.colors.status.danger.foreground,
+        blocker.to_string(),
+    );
+    let pullable = matches!(
+        blocker,
+        FlowBlocker::BehindRemote { branch, .. } if checked_out_branch(repo) == Some(branch.as_str())
+    );
+    if !pullable {
+        return text;
+    }
+    let repo_id = repo.id;
+    div().flex().items_center().gap_2().child(text).child(
+        components::Button::new("git_flow_pull", "Pull").on_click(
+            theme,
+            cx,
+            move |this, _e, window, cx| {
+                this.store.dispatch(Msg::Pull {
+                    repo_id,
+                    mode: PullMode::Default,
+                });
+                this.close_popover_and_restore_focus(window, cx);
+            },
+        ),
+    )
 }

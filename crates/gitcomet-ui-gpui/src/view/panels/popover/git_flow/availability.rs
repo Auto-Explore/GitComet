@@ -12,7 +12,7 @@ use gitcomet_state::model::{Loadable, RepoState};
 pub(in crate::view) const NO_COMMITS: &str = "Make the first commit, then set up Git Flow.";
 pub(in crate::view) const NOT_SET_UP: &str = "Set up Git Flow first.";
 pub(in crate::view) const NOT_FINISHABLE: &str = "Check out a branch Git Flow finishes first.";
-pub(in crate::view) const FINISH_PAUSED: &str = "Continue or abort the paused finish first.";
+pub(in crate::view) const COMMAND_PAUSED: &str = "Continue or abort the paused finish first.";
 const NOTHING_PAUSED: &str = "No Git Flow finish is paused.";
 const RECORD_UNREADABLE: &str = "The paused finish can't be read. Abort to discard it.";
 
@@ -64,10 +64,10 @@ pub(in crate::view) fn checked_out_branch(repo: &RepoState) -> Option<&str> {
         .filter(|_| !crate::view::head_is_detached(repo))
 }
 
-/// A finish paused in this worktree, or paused-finish state that can't be
-/// read, which only Abort can clear.
+/// A Git Flow command paused in this worktree, or paused state that can't
+/// be read, which only Abort can clear.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::view) enum FinishPause<'a> {
+pub(in crate::view) enum GitFlowPause<'a> {
     Paused {
         /// `None` for git-flow AVH's, which records only the target.
         branch: Option<&'a str>,
@@ -81,12 +81,12 @@ pub(in crate::view) enum FinishPause<'a> {
     Unreadable(&'a str),
 }
 
-pub(in crate::view) fn finish_pause(repo: &RepoState) -> Option<FinishPause<'_>> {
+pub(in crate::view) fn git_flow_pause(repo: &RepoState) -> Option<GitFlowPause<'_>> {
     let Loadable::Ready(snapshot) = &repo.git_flow else {
         return None;
     };
     let paused = match &snapshot.paused {
-        Some(PausedOperation::Own { command, pause }) => FinishPause::Paused {
+        Some(PausedOperation::Own { command, pause }) => GitFlowPause::Paused {
             branch: Some(command.branch()),
             target: None,
             resume: if *pause == Some(FlowPause::Push) {
@@ -96,13 +96,13 @@ pub(in crate::view) fn finish_pause(repo: &RepoState) -> Option<FinishPause<'_>>
             },
             foreign: false,
         },
-        Some(PausedOperation::GitFlowNext(state)) => FinishPause::Paused {
+        Some(PausedOperation::GitFlowNext(state)) => GitFlowPause::Paused {
             branch: Some(&state.full_branch_name),
             target: Some(&state.parent_branch),
             resume: GitFlowResume::Continue,
             foreign: true,
         },
-        Some(PausedOperation::Avh { target }) => FinishPause::Paused {
+        Some(PausedOperation::Avh { target }) => GitFlowPause::Paused {
             branch: None,
             target: Some(target),
             resume: GitFlowResume::Continue,
@@ -111,7 +111,7 @@ pub(in crate::view) fn finish_pause(repo: &RepoState) -> Option<FinishPause<'_>>
         None => {
             return snapshot.problems.iter().find_map(|problem| match problem {
                 FlowProblem::StateFileUnreadable { message } => {
-                    Some(FinishPause::Unreadable(message))
+                    Some(GitFlowPause::Unreadable(message))
                 }
                 _ => None,
             });
@@ -120,9 +120,10 @@ pub(in crate::view) fn finish_pause(repo: &RepoState) -> Option<FinishPause<'_>>
     Some(paused)
 }
 
-/// A finish is paused in this worktree, or its record can't be read.
-pub(in crate::view) fn finish_paused(repo: &RepoState) -> bool {
-    finish_pause(repo).is_some()
+/// A Git Flow command is paused in this worktree, or its record can't be
+/// read.
+pub(in crate::view) fn git_flow_paused(repo: &RepoState) -> bool {
+    git_flow_pause(repo).is_some()
 }
 
 /// The branch's type and its name after the prefix, when Git Flow finishes
@@ -152,8 +153,8 @@ pub(in crate::view) fn finishable_branch(repo: &RepoState) -> Option<&str> {
 pub(in crate::view) fn finish_unavailable(repo: &RepoState) -> Option<&'static str> {
     if flow_config(repo).is_none() {
         Some(NOT_SET_UP)
-    } else if finish_paused(repo) {
-        Some(FINISH_PAUSED)
+    } else if git_flow_paused(repo) {
+        Some(COMMAND_PAUSED)
     } else if finishable_branch(repo).is_none() {
         Some(NOT_FINISHABLE)
     } else {
@@ -161,18 +162,18 @@ pub(in crate::view) fn finish_unavailable(repo: &RepoState) -> Option<&'static s
     }
 }
 
-/// Why Continue is off; `None` when a readable finish is paused.
+/// Why Continue is off; `None` when a readable Git Flow command is paused.
 pub(in crate::view) fn continue_unavailable(repo: &RepoState) -> Option<&'static str> {
-    match finish_pause(repo) {
+    match git_flow_pause(repo) {
         None => Some(NOTHING_PAUSED),
-        Some(FinishPause::Unreadable(_)) => Some(RECORD_UNREADABLE),
-        Some(FinishPause::Paused { .. }) => None,
+        Some(GitFlowPause::Unreadable(_)) => Some(RECORD_UNREADABLE),
+        Some(GitFlowPause::Paused { .. }) => None,
     }
 }
 
 /// Why Abort is off; `None` while anything is paused, readable or not.
 pub(in crate::view) fn abort_unavailable(repo: &RepoState) -> Option<&'static str> {
-    (!finish_paused(repo)).then_some(NOTHING_PAUSED)
+    (!git_flow_paused(repo)).then_some(NOTHING_PAUSED)
 }
 
 /// The branch type a Start action starts; `None` for every other action.
@@ -190,7 +191,7 @@ pub(in crate::view) fn start_type(action: &FlowAction) -> Option<&str> {
 /// else on the first type.
 pub(in crate::view) fn recommended_start(repo: &RepoState) -> Option<GitFlowPopoverKind> {
     let config = flow_config(repo)?;
-    let actions = next_actions(config, checked_out_branch(repo), finish_paused(repo));
+    let actions = next_actions(config, checked_out_branch(repo), git_flow_paused(repo));
     let topic = actions
         .recommended
         .iter()
