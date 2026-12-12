@@ -4,8 +4,8 @@ use super::{
     ResizeDividerDrag, components, diff_split_drag_params, empty_diff_text_document,
     next_diff_split_drag_ratio,
 };
-use crate::view::panes::diff::ZeroRowNotice;
 use crate::view::panes::diff::helpers::state::DiffHorizontalScrollColumn;
+use crate::view::panes::diff::{FileList, ZeroRowNotice};
 use gpui::{
     AnyElement, CursorStyle, MouseButton, MouseDownEvent, Window, div, prelude::*, px, uniform_list,
 };
@@ -96,6 +96,10 @@ impl DiffRenderer {
             components::empty_state(theme, "Diff", "Nothing to render.").into_any_element()
         } else {
             let markers = self.diff_scrollbar_markers_cache.clone();
+            let rows = self.diff_list_len();
+            self.note_diff_list_built(rows, window, cx);
+            // Before the split sync, which carries it to the other side.
+            self.apply_held_list_place(FileList::DiffRows, rows);
             match self.diff_view {
                 DiffViewMode::Inline => {
                     let horizontal_scrollbar_gutter =
@@ -110,8 +114,6 @@ impl DiffRenderer {
                     } else {
                         horizontal_scrollbar_gutter
                     };
-                    let rows = self.diff_list_len();
-                    self.note_diff_list_built(rows, window, cx);
                     let list =
                         uniform_list("diff", rows, cx.processor(Self::render_projected_inline))
                             .h_full()
@@ -170,8 +172,6 @@ impl DiffRenderer {
                 DiffViewMode::Split => {
                     self.sync_diff_split_scroll();
                     let vertical_sync_enabled = self.diff_scroll_sync.includes_vertical();
-                    let count = self.diff_list_len();
-                    self.note_diff_list_built(count, window, cx);
                     let horizontal_scrollbar_gutter =
                         components::Scrollbar::gutter(components::ScrollbarAxis::Horizontal);
                     let columns = self.diff_columns();
@@ -188,7 +188,7 @@ impl DiffRenderer {
                     let (_, min_col_w) = diff_split_drag_params(columns.split);
                     let left = uniform_list(
                         "diff_split_left",
-                        count,
+                        rows,
                         cx.processor(Self::render_projected_left),
                     )
                     .h_full()
@@ -206,7 +206,7 @@ impl DiffRenderer {
                     });
                     let right = uniform_list(
                         "diff_split_right",
-                        count,
+                        rows,
                         cx.processor(Self::render_projected_right),
                     )
                     .h_full()

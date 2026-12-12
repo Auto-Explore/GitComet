@@ -537,13 +537,7 @@ impl DiffRenderer {
         window: &Window,
         cx: &mut App,
     ) {
-        let built = helpers::state::DiffListBuilt {
-            rows,
-            row_height: self
-                .theme
-                .editor_row_height(crate::ui_scale::UiScale::current(cx).percent()),
-            scale_factor: window.scale_factor(),
-        };
+        let built = self.list_built_now(rows, window, cx);
         if self.hosted_decor.is_some()
             && (self.diff_list_built.row_height != built.row_height
                 || self.diff_list_built.scale_factor != built.scale_factor)
@@ -551,6 +545,22 @@ impl DiffRenderer {
             window.on_next_frame(|window, _| window.refresh());
         }
         self.diff_list_built = built;
+    }
+
+    /// A list of `rows` rows, built this frame at the editor's row height.
+    pub(in crate::view) fn list_built_now(
+        &self,
+        rows: usize,
+        window: &Window,
+        cx: &mut App,
+    ) -> helpers::state::DiffListBuilt {
+        helpers::state::DiffListBuilt {
+            rows,
+            row_height: self
+                .theme
+                .editor_row_height(crate::ui_scale::UiScale::current(cx).percent()),
+            scale_factor: window.scale_factor(),
+        }
     }
 
     pub(in crate::view) fn diff_vertical_scrollbar_gutter_for_column(
@@ -1985,7 +1995,7 @@ impl DiffRenderer {
             return false;
         }
         self.notify_fingerprint = fingerprint;
-        let leaving_file_view = self.leaving_file_view();
+        let leaving_place = self.leaving_place(&next);
         let prev_active_repo_id = self.active_repo_id();
         let prev_diff_target = self.rendered_diff_target().cloned();
         let next_repo_id = next.repository().map(|repo| repo.id);
@@ -2025,7 +2035,7 @@ impl DiffRenderer {
         }
 
         self.input = next;
-        self.hand_over_file_view(leaving_file_view);
+        self.hand_over_place(leaving_place);
         if prev_diff_target != next_diff_target {
             self.end_override_of_closed_viewer(cx);
         }

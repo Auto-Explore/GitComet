@@ -404,10 +404,10 @@ fn a_top_reveal_brings_the_caret_onto_a_row_of_a_line_that_fills_the_view(
 #[gpui::test]
 fn a_top_reveal_brings_the_caret_on_its_first_pass(cx: &mut gpui::TestAppContext) {
     let (input, _scroll, cx) = tall_fixture(cx, false);
-    let (still_settling, caret_line) = cx.update(|_, app| {
+    let (still_settling, caret_line) = cx.update(|window, app| {
         input.update(app, |input, cx| {
             input.scroll_line_to_top(121, px(0.0), px(0.0), cx);
-            input.reveal_pending_line_at_top(cx);
+            input.reveal_pending_line_at_top(window, cx);
             (
                 input.interaction.pending_top_reveal.is_some(),
                 input.text()[..input.cursor_offset()].matches('\n').count(),
@@ -486,4 +486,66 @@ fn a_top_reveal_is_asked_again_when_a_wrap_estimate_lands(cx: &mut gpui::TestApp
     finish_job(cx);
     settle(cx);
     assert_eq!(scroll.offset().y, elsewhere);
+}
+
+/// A double-click while the reveal waits for a wrap estimate makes the caret
+/// the user's: the estimate landing must not move it, or the next key edits
+/// another row instead of replacing the word.
+#[gpui::test]
+fn a_click_ends_a_top_reveal_waiting_for_a_wrap_estimate(cx: &mut gpui::TestAppContext) {
+    let (input, scroll, cx) = tall_fixture(cx, true);
+    let job = PendingWrapJob {
+        sequence: 7,
+        width_key: 1,
+        line_count: 201,
+        wrap_columns: 20,
+    };
+    cx.update(|_, app| {
+        input.update(app, |input, cx| {
+            input.wrap.pending_job = Some(job);
+            input.scroll_line_to_top(120, px(0.0), px(0.0), cx);
+        })
+    });
+    settle(cx);
+    let selected = cx.update(|window, app| {
+        input.update(app, |input, cx| {
+            let position = point(
+                input.current_text_bounds().unwrap().left() + px(15.0),
+                scroll.bounds().top() + px(3.0),
+            );
+            input.on_mouse_down(
+                &MouseDownEvent {
+                    position,
+                    modifiers: gpui::Modifiers::default(),
+                    button: MouseButton::Left,
+                    click_count: 2,
+                    first_mouse: false,
+                },
+                window,
+                cx,
+            );
+            input.end_mouse_drag();
+            assert!(
+                !input.selection.range.is_empty(),
+                "the click selects a word"
+            );
+            let mut rows = input.wrap.row_counts.clone();
+            for rows in &mut rows[40..60] {
+                *rows += 3;
+            }
+            input.complete_wrap_recompute_job(
+                job.sequence,
+                job.width_key,
+                job.line_count,
+                rows,
+                cx,
+            );
+            input.selection.range.clone()
+        })
+    });
+    settle(cx);
+    assert_eq!(
+        cx.update(|_, app| input.read(app).selection.range.clone()),
+        selected
+    );
 }

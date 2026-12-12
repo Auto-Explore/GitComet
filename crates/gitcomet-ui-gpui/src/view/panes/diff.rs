@@ -29,10 +29,11 @@ pub(in crate::view) use preview::{
     TextDecodeRequest, preflight_worktree_file_for_editing, read_worktree_file_for_editing,
     read_worktree_file_version_for_editing,
 };
+mod file_place;
 pub(in crate::view) mod submodule_summary;
 mod surface;
 mod text_format;
-mod view_anchor;
+pub(in crate::view) use file_place::FileList;
 pub(in crate::view) use text_format::TextEncodingMenuState;
 
 // The editor's free functions are exercised directly by the panel tests; the

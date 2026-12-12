@@ -392,6 +392,15 @@ pub(in crate::view) struct DiffListBuilt {
     pub(in crate::view) scale_factor: f32,
 }
 
+impl DiffListBuilt {
+    /// The pitch gpui lays the rows out at: their height in whole device
+    /// pixels. `None` before the list is built.
+    pub(in crate::view) fn pitch(self) -> Option<Pixels> {
+        (self.scale_factor > 0.0)
+            .then(|| crate::view::panes::diff::device_snapped(self.row_height, self.scale_factor))
+    }
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) struct DiffWrapVisibleCacheKey {
     pub(in crate::view) source_len: usize,
@@ -942,22 +951,14 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) diff_preview_is_new_file: bool,
     /// What the read-only preview was read from. See `super::super::file_disk`.
     pub(in crate::view) worktree_preview_disk: DiskIdentity,
-    /// Scroll offset to restore after a reload that must not jump to the top.
+    /// Scroll offset to restore after a reload of a rendered preview that must
+    /// not jump to the top. A preview of text rows holds its line instead.
     pub(in crate::view) worktree_preview_restore_scroll_offset: Option<gpui::Point<Pixels>>,
-    /// The place one view of a file left, for the view that replaces it.
-    pub(in crate::view) pending_file_view: Option<super::super::view_anchor::PendingFileView>,
-    /// The preview list's row height as gpui lays it out; zero before its
-    /// first render.
-    pub(in crate::view) worktree_preview_row_pitch: Pixels,
+    /// The reader's place, held by the view of a file that took it.
+    pub(in crate::view) held_place: Option<super::super::file_place::HeldPlace>,
+    pub(in crate::view) worktree_preview_list_built: DiffListBuilt,
     /// The editor's place, read before Cancel blanks the buffer.
-    pub(in crate::view) file_editor_leaving_view_anchor:
-        Option<super::super::view_anchor::FileViewAnchor>,
-    /// The place the preview took from the editor and the offset that put it
-    /// there, kept for a save that lands after.
-    pub(in crate::view) worktree_preview_applied_view_anchor:
-        Option<(super::super::view_anchor::FileViewAnchor, Point<Pixels>)>,
-    pub(in crate::view) worktree_preview_pending_scroll_x:
-        Option<super::super::view_anchor::PreviewPendingScrollX>,
+    pub(in crate::view) file_editor_leaving_place: Option<super::super::file_place::FilePlace>,
 
     // Editable working-tree buffer: disk sync, saves, syntax, search.
     /// The editable working-tree buffer. See `super::super::file_editor`.

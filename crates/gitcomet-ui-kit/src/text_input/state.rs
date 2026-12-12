@@ -508,9 +508,10 @@ pub(super) struct TopReveal {
     pub(super) line: usize,
     /// How far past the line's top the viewport starts.
     pub(super) past: Pixels,
-    /// The sideways offset to take with it, as a scroll handle holds it,
-    /// until it is applied.
-    pub(super) x: Option<Pixels>,
+    /// The sideways offset to take with it, as a scroll handle holds it.
+    pub(super) x: Pixels,
+    /// The offset the last pass scrolled to: any other is the user's.
+    pub(super) set: Option<Point<Pixels>>,
     pub(super) retries_remaining: u8,
     pub(super) layout_waits_remaining: u8,
 }
@@ -782,6 +783,8 @@ pub(super) struct LayoutState {
     /// Bumped by every paint.
     pub(super) paint_seq: u64,
     pub(super) line_height: Pixels,
+    /// The font and size the last layout shaped its rows in.
+    pub(super) shape_font: Option<(gpui::Font, Pixels)>,
     pub(super) font_generation: crate::bundled_fonts::FontGeneration,
     pub(super) shape_style_epoch: u64,
     pub(super) plain_line_cache: FxHashMap<ShapedRowCacheKey, EditorLine>,
@@ -798,6 +801,7 @@ impl LayoutState {
             painted_line_range: 0..0,
             paint_seq: 0,
             line_height: px(0.0),
+            shape_font: None,
             font_generation: crate::bundled_fonts::FontGeneration::current(),
             shape_style_epoch: 1,
             plain_line_cache: FxHashMap::default(),
@@ -912,12 +916,9 @@ pub(super) struct InteractionState {
     pub(super) cursor_autoscroll_retries_remaining: u8,
     /// Waiting for a new parent extent must not spend destination reveals.
     pub(super) cursor_autoscroll_layout_waits_remaining: u8,
-    /// A line the host asked to see at the top of the scroll container.
+    /// A line the host asked to see at the top of the scroll container. A
+    /// caret reveal, a click, a drag, new text or a scroll of the user's ends it.
     pub(super) pending_top_reveal: Option<TopReveal>,
-    /// A top reveal that settled on wrap rows still being estimated, and the
-    /// offset it left: asked again when the estimate lands, unless the offset
-    /// has moved since.
-    pub(super) settled_top_reveal: Option<(TopReveal, Point<Pixels>)>,
     pub(super) has_focus: bool,
     pub(super) cursor_blink_visible: bool,
     pub(super) cursor_blink_task: Option<gpui::Task<()>>,
@@ -943,12 +944,6 @@ pub(super) struct InteractionState {
 }
 
 impl InteractionState {
-    /// A caret reveal, a drag or new text owns the scroll from here on.
-    pub(super) fn drop_top_reveal(&mut self) {
-        self.pending_top_reveal = None;
-        self.settled_top_reveal = None;
-    }
-
     pub(super) fn new() -> Self {
         Self {
             is_selecting: false,
@@ -968,7 +963,6 @@ impl InteractionState {
             cursor_autoscroll_retries_remaining: 0,
             cursor_autoscroll_layout_waits_remaining: 0,
             pending_top_reveal: None,
-            settled_top_reveal: None,
             has_focus: false,
             cursor_blink_visible: true,
             cursor_blink_task: None,

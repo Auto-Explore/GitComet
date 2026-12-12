@@ -70,7 +70,6 @@ pub use scrollbar::{
 };
 #[cfg(feature = "benchmarks")]
 pub use scrollbar::{ThumbMetrics, compute_click_offset, thumb_metrics};
-pub use text_input::past_within_line;
 pub use text_input::utf8_edit_delta_between_texts;
 pub use text_input::{
     Backspace, Copy, Cut, Delete, DeleteToLineEnd, DeleteToLineStart, DeleteWordLeft,
@@ -86,6 +85,7 @@ pub use text_input::{
     benchmark_text_input_runs_streamed_visible_window, benchmark_text_input_shaping_slice,
     benchmark_text_input_wrap_rows_for_line,
 };
+pub use text_input::{past_within_line, scrolled_since};
 
 #[cfg(target_os = "macos")]
 pub use text_input::ShowCharacterPalette;

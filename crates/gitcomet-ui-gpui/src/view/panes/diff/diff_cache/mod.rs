@@ -1110,8 +1110,7 @@ impl DiffRenderer {
                 preview.source_len,
                 cx,
             );
-            self.worktree_preview_scroll
-                .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+            self.scroll_preview_to_top();
         }
     }
 }

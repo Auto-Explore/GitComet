@@ -289,7 +289,7 @@ impl DiffRenderer {
             })
     }
 
-    pub(super) fn hosted_source_line_numbers(&self, source: usize) -> (Option<u32>, Option<u32>) {
+    fn hosted_source_line_numbers(&self, source: usize) -> (Option<u32>, Option<u32>) {
         if self
             .rendered_diff_target()
             .and_then(DiffTarget::file_path)

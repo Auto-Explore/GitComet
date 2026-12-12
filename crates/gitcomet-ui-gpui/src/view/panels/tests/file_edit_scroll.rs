@@ -120,7 +120,24 @@ impl Harness {
     /// with `REMOVED` more lines above line `REMOVED_AT`, so every later line
     /// sits that many rows further down than its number.
     fn show_full_diff(&self, cx: &mut gpui::VisualTestContext, rev: u64) {
-        let new_text = std::fs::read_to_string(self.workdir.join("main.rs")).unwrap();
+        self.show_full_diff_with(
+            cx,
+            rev,
+            gitcomet_core::domain::DiffArea::Unstaged,
+            REMOVED,
+            "main.rs",
+        );
+    }
+
+    fn show_full_diff_with(
+        &self,
+        cx: &mut gpui::VisualTestContext,
+        rev: u64,
+        area: gitcomet_core::domain::DiffArea,
+        removed: usize,
+        path: &str,
+    ) {
+        let new_text = std::fs::read_to_string(self.workdir.join(path)).unwrap();
         let split = new_text
             .match_indices('\n')
             .nth(REMOVED_AT - 1)
@@ -128,7 +145,7 @@ impl Harness {
         let old_text = format!(
             "{}{}{}",
             &new_text[..split],
-            "removed();\n".repeat(REMOVED),
+            "removed();\n".repeat(removed),
             &new_text[split..]
         );
         // The same change as a patch, which the collapsed view is built from.
@@ -140,17 +157,15 @@ impl Harness {
                 .collect()
         };
         let unified = format!(
-            "diff --git a/main.rs b/main.rs\nindex 1111111..2222222 100644\n--- a/main.rs\n+++ b/main.rs\n@@ -{start},{old_count} +{start},6 @@\n{before}{removed}{after}",
+            "diff --git a/{path} b/{path}\nindex 1111111..2222222 100644\n--- a/{path}\n+++ b/{path}\n@@ -{start},{old_count} +{start},6 @@\n{before}{removed}{after}",
             start = REMOVED_AT - 2,
-            old_count = REMOVED + 6,
+            old_count = removed + 6,
             before = context(REMOVED_AT - 3..REMOVED_AT),
-            removed = "-removed();\n".repeat(REMOVED),
+            removed = "-removed();\n".repeat(removed),
             after = context(REMOVED_AT..REMOVED_AT + 3),
         );
-        let target = gitcomet_core::domain::DiffTarget::working_tree(
-            std::path::PathBuf::from("main.rs"),
-            gitcomet_core::domain::DiffArea::Unstaged,
-        );
+        let target =
+            gitcomet_core::domain::DiffTarget::working_tree(std::path::PathBuf::from(path), area);
         let mut next = AppState::clone(&self.state);
         let repo = &mut next.repos[0];
         repo.diff_state.diff_rev = rev;
@@ -159,9 +174,9 @@ impl Harness {
         ));
         set_test_file_status(
             repo,
-            "main.rs",
+            path,
             gitcomet_core::domain::FileStatusKind::Modified,
-            gitcomet_core::domain::DiffArea::Unstaged,
+            area,
         );
         repo.diff_state.content_preview = false;
         repo.diff_state.edit_mode = false;
@@ -169,7 +184,7 @@ impl Harness {
         repo.diff_state.diff_file_rev = rev;
         repo.diff_state.diff_file =
             Loadable::Ready(Some(Arc::new(gitcomet_core::domain::FileDiffText::new(
-                std::path::PathBuf::from("main.rs"),
+                std::path::PathBuf::from(path),
                 Some(old_text),
                 Some(new_text),
             ))));
@@ -243,6 +258,32 @@ impl Harness {
                     .x
             }
         })
+    }
+
+    fn set_preview_x(&self, cx: &mut gpui::VisualTestContext, x: Pixels) {
+        cx.update(|_window, app| {
+            self.renderer.update(app, |pane, cx| {
+                let y = uniform_list_offset(&pane.worktree_preview_scroll).y;
+                set_uniform_list_offset(&pane.worktree_preview_scroll, point(x, y));
+                cx.notify();
+            });
+        });
+        self.settle(cx);
+    }
+
+    /// Write the file as `edit` turns its text and tell the preview, as a save
+    /// landing does.
+    fn save_landed(&self, cx: &mut gpui::VisualTestContext, edit: impl FnOnce(String) -> String) {
+        let file = self.workdir.join("main.rs");
+        let text = std::fs::read_to_string(&file).expect("read fixture");
+        std::fs::write(&file, edit(text)).expect("write fixture");
+        cx.update(|_window, app| {
+            self.renderer.update(app, |pane, cx| {
+                pane.invalidate_worktree_preview_for_saved_path(Path::new("main.rs"));
+                cx.notify();
+            });
+        });
+        self.settle(cx);
     }
 
     fn set_word_wrap(&self, cx: &mut gpui::VisualTestContext) {
@@ -535,17 +576,8 @@ async fn a_save_landing_under_the_preview_keeps_its_place(cx: &mut gpui::TestApp
     let (harness, cx) = Harness::open(cx, "edit_keeps_scroll_late_save", 9707);
     let row = harness.row_height(cx);
     harness.scroll_preview_to(cx, 150, px(0.0));
-    let file = harness.workdir.join("main.rs");
-    let saved = format!("// saved\n{}", std::fs::read_to_string(&file).unwrap());
-    std::fs::write(&file, saved).expect("write fixture");
 
-    cx.update(|_window, app| {
-        harness.renderer.update(app, |pane, cx| {
-            pane.invalidate_worktree_preview_for_saved_path(Path::new("main.rs"));
-            cx.notify();
-        });
-    });
-    harness.settle(cx);
+    harness.save_landed(cx, |text| format!("// saved\n{text}"));
 
     assert_eq!(harness.preview_scroll_y(cx), row * 150.0);
     harness.assert_preview_has(cx, "// saved\n");
@@ -559,13 +591,7 @@ async fn a_save_landing_under_the_diff_view_does_not_scroll_the_next_preview(
     let (harness, cx) = Harness::open(cx, "edit_keeps_scroll_leak", 9709);
     harness.scroll_preview_to(cx, 250, px(0.0));
     harness.show_diff(cx, "main.rs");
-    cx.update(|_window, app| {
-        harness.renderer.update(app, |pane, cx| {
-            pane.invalidate_worktree_preview_for_saved_path(Path::new("main.rs"));
-            cx.notify();
-        });
-    });
-    harness.settle(cx);
+    harness.save_landed(cx, |text| text);
 
     harness.show_file(cx, "other.rs", false);
 
@@ -842,21 +868,8 @@ async fn a_save_landing_brings_back_a_place_the_old_file_cut_short(cx: &mut gpui
         harness.preview_scroll_y(cx) < row * 420.0,
         "cut short at the old end"
     );
-    let file = harness.workdir.join("main.rs");
-    let saved = format!(
-        "{}{}",
-        std::fs::read_to_string(&file).unwrap(),
-        "appended();\n".repeat(300)
-    );
-    std::fs::write(&file, saved).expect("write fixture");
 
-    cx.update(|_window, app| {
-        harness.renderer.update(app, |pane, cx| {
-            pane.invalidate_worktree_preview_for_saved_path(Path::new("main.rs"));
-            cx.notify();
-        });
-    });
-    harness.settle(cx);
+    harness.save_landed(cx, |text| text + &"appended();\n".repeat(300));
 
     assert_eq!(harness.preview_scroll_y(cx), row * 600.0);
 }
@@ -881,20 +894,34 @@ async fn a_queued_jump_to_the_top_does_not_beat_a_kept_place(cx: &mut gpui::Test
     assert_eq!(harness.preview_scroll_y(cx), row * 150.0);
 }
 
+/// A later re-read queues its jump while the preview already holds a line it
+/// has put back once: the jump must not take that line away.
+#[gpui::test]
+async fn a_later_reread_does_not_jump_past_a_held_line(cx: &mut gpui::TestAppContext) {
+    let (harness, cx) = Harness::open(cx, "edit_keeps_scroll_later_jump", 9737);
+    let row = harness.row_height(cx);
+    harness.scroll_preview_to(cx, 150, px(0.0));
+    harness.save_landed(cx, |text| text);
+    let path = harness.workdir.join("main.rs");
+
+    cx.update(|_window, app| {
+        harness.renderer.update(app, |pane, cx| {
+            pane.invalidate_worktree_preview_for_saved_path(Path::new("main.rs"));
+            pane.ensure_preview_loading(path);
+            cx.notify();
+        });
+    });
+    harness.settle(cx);
+
+    assert_eq!(harness.preview_scroll_y(cx), row * 150.0);
+}
+
 /// Sideways too, both ways, with the caret in the columns on screen.
 #[gpui::test]
 async fn the_sideways_scroll_is_kept(cx: &mut gpui::TestAppContext) {
     let (harness, cx) = Harness::open(cx, "edit_keeps_scroll_sideways", 9721);
     harness.scroll_preview_to(cx, 252, px(0.0));
-    cx.update(|_window, app| {
-        harness.renderer.update(app, |pane, cx| {
-            let scroll = pane.worktree_preview_scroll.0.borrow();
-            let y = scroll.base_handle.offset().y;
-            scroll.base_handle.set_offset(point(px(-100.0), y));
-            cx.notify();
-        });
-    });
-    harness.settle(cx);
+    harness.set_preview_x(cx, px(-100.0));
     assert_eq!(
         harness.scroll_x(cx),
         px(-100.0),
@@ -935,15 +962,8 @@ async fn a_save_landing_forgets_the_old_lines_widths(cx: &mut gpui::TestAppConte
         cx.update(|_window, app| harness.renderer.read(app).diff_horizontal_content_width())
     };
     let wide = width(cx);
-    std::fs::write(harness.workdir.join("main.rs"), "short\n".repeat(LINES)).unwrap();
 
-    cx.update(|_window, app| {
-        harness.renderer.update(app, |pane, cx| {
-            pane.invalidate_worktree_preview_for_saved_path(Path::new("main.rs"));
-            cx.notify();
-        });
-    });
-    harness.settle(cx);
+    harness.save_landed(cx, |_| "short\n".repeat(LINES));
 
     assert!(width(cx) < wide, "{:?} is still {wide:?}", width(cx));
 }
@@ -996,4 +1016,369 @@ async fn a_place_waiting_for_the_diff_is_not_taken_from_the_preview(cx: &mut gpu
     harness.show(cx, true);
 
     assert_eq!(harness.editor_scroll_y(cx), row * 300.0);
+}
+
+/// The re-read resets the row widths the sideways range is measured from, so
+/// the list clamps the offset until the rows report theirs again.
+#[gpui::test]
+async fn a_save_landing_keeps_the_sideways_scroll(cx: &mut gpui::TestAppContext) {
+    let (harness, cx) = Harness::open(cx, "edit_keeps_scroll_save_x", 9726);
+    harness.scroll_preview_to(cx, 252, px(0.0));
+    harness.set_preview_x(cx, px(-100.0));
+    assert_eq!(harness.scroll_x(cx), px(-100.0), "the fixture must scroll");
+
+    harness.save_landed(cx, |text| text);
+
+    assert_eq!(harness.scroll_x(cx), px(-100.0));
+}
+
+/// A save under word wrap: a longer line above the top changes the rows
+/// above it, not the line on top.
+#[gpui::test]
+async fn a_save_that_rewraps_the_preview_keeps_the_line(cx: &mut gpui::TestAppContext) {
+    let (harness, cx) = Harness::open(cx, "edit_keeps_scroll_save_rewrap", 9727);
+    harness.set_word_wrap(cx);
+    harness.show(cx, true);
+    let addition = "long line ".repeat(800);
+    cx.update(|_window, app| {
+        harness.renderer.update(app, |pane, cx| {
+            pane.file_editor_input.update(cx, |input, cx| {
+                input.replace_utf8_range(0..0, &addition, cx);
+            });
+        });
+    });
+    harness.settle(cx);
+    let editor_row =
+        cx.update(|_window, app| harness.renderer.read(app).file_editor_wrap_row_starts[180]);
+    harness.scroll_editor_to(cx, editor_row, px(0.0));
+    harness.show(cx, false);
+
+    harness.save_landed(cx, |text| format!("{addition}{text}"));
+
+    let wanted = cx.update(|_window, app| {
+        harness
+            .renderer
+            .read(app)
+            .diff_visual_ix_for_source_visible_ix(180)
+    });
+    assert_eq!(
+        harness.preview_scroll_y(cx),
+        harness.row_height(cx) * wanted as f32
+    );
+}
+
+/// The preview's row pitch must be the zoom it is drawn at, not the one it
+/// was last drawn at before the editor took over.
+#[gpui::test]
+async fn leaving_the_editor_after_a_zoom_keeps_the_line(cx: &mut gpui::TestAppContext) {
+    let (harness, cx) = Harness::open(cx, "edit_keeps_scroll_zoom_while_editing", 9728);
+    harness.show(cx, true);
+    set_ui_scale_percent_for_test(cx, &harness.view, 150);
+    harness.settle(cx);
+    harness.scroll_editor_to(cx, 145, px(0.0));
+
+    harness.show(cx, false);
+
+    let pitch = cx.update(|_window, app| {
+        let pane = harness.renderer.read(app);
+        crate::view::panes::diff::list_row_pitch(
+            &pane.worktree_preview_scroll,
+            pane.worktree_preview_visible_len().unwrap(),
+        )
+        .unwrap()
+    });
+    assert_eq!(harness.preview_scroll_y(cx), pitch * 145.0);
+}
+
+/// Save-and-exit shows the diff of the old file first, then the saved one: a
+/// place in lines the save adds comes back with them.
+#[gpui::test]
+async fn a_save_landing_under_the_diff_brings_back_the_line(cx: &mut gpui::TestAppContext) {
+    let (harness, cx) = Harness::open(cx, "edit_keeps_scroll_diff_save", 9729);
+    harness.show_full_diff(cx, 1);
+    harness.show(cx, true);
+    harness.append_lines(cx, 300);
+    harness.scroll_editor_to(cx, 600, px(0.0));
+    harness.show_full_diff(cx, 2);
+    let file = harness.workdir.join("main.rs");
+    let saved = std::fs::read_to_string(&file).unwrap() + &"appended();\n".repeat(300);
+    std::fs::write(&file, saved).expect("write fixture");
+
+    harness.show_full_diff(cx, 3);
+
+    assert_eq!(
+        harness.diff_scroll_y(cx),
+        harness.row_height(cx) * (600 + REMOVED) as f32
+    );
+}
+
+/// With vertical sync off the two sides scroll on their own: only the file's
+/// side takes the place.
+#[gpui::test]
+async fn an_unsynced_split_keeps_its_old_side(cx: &mut gpui::TestAppContext) {
+    let (harness, cx) = Harness::open(cx, "edit_keeps_scroll_split_unsynced", 9730);
+    let row = harness.row_height(cx);
+    harness.show_full_diff(cx, 1);
+    harness.set_diff_view(cx, DiffViewMode::Split);
+    set_diff_scroll_sync_for_test(cx, &harness.view, DiffScrollSync::None);
+    let old_side_y = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| uniform_list_offset(&harness.renderer.read(app).diff_scroll).y)
+    };
+    cx.update(|_window, app| {
+        harness.renderer.update(app, |pane, cx| {
+            set_uniform_list_offset(&pane.diff_scroll, point(px(0.0), -row * 80.0));
+            cx.notify();
+        });
+    });
+    harness.scroll_diff_to(cx, 220, px(0.0));
+    assert_eq!(old_side_y(cx), -row * 80.0, "the fixture must scroll apart");
+    harness.show(cx, true);
+
+    harness.show_full_diff(cx, 2);
+
+    assert_eq!(old_side_y(cx), -row * 80.0);
+}
+
+/// A place waits for the diff of the target it was left for: picking another
+/// diff of the same file first gets that diff's own opening.
+#[gpui::test]
+async fn another_diff_of_the_file_does_not_take_a_waiting_place(cx: &mut gpui::TestAppContext) {
+    let (harness, cx) = Harness::open(cx, "edit_keeps_scroll_other_area", 9731);
+    harness.show(cx, true);
+    harness.scroll_editor_to(cx, 280, px(0.0));
+    // The unstaged diff is still loading: its rows never arrive.
+    harness.show_diff(cx, "main.rs");
+
+    harness.show_full_diff_with(
+        cx,
+        2,
+        gitcomet_core::domain::DiffArea::Staged,
+        REMOVED,
+        "main.rs",
+    );
+
+    let y = harness.diff_scroll_y(cx);
+    assert!(
+        y < harness.row_height(cx) * 150.0,
+        "opens at its change near line {REMOVED_AT}, not at {y:?}"
+    );
+}
+
+/// Removed rows longer than any fixed search: the line below them is still
+/// the place.
+#[gpui::test]
+async fn edit_from_a_long_removal_opens_at_the_next_line(cx: &mut gpui::TestAppContext) {
+    let (harness, cx) = Harness::open(cx, "edit_keeps_scroll_long_removal", 9732);
+    harness.show_full_diff_with(
+        cx,
+        1,
+        gitcomet_core::domain::DiffArea::Unstaged,
+        4500,
+        "main.rs",
+    );
+    harness.scroll_diff_to(cx, REMOVED_AT + 5, px(0.0));
+
+    harness.show(cx, true);
+
+    assert_eq!(
+        harness.editor_scroll_y(cx),
+        harness.row_height(cx) * REMOVED_AT as f32
+    );
+}
+
+/// A rendered diagram hides the diff's rows: their offset is no place in it.
+#[gpui::test]
+async fn edit_from_a_rendered_diagram_opens_at_the_top(cx: &mut gpui::TestAppContext) {
+    let (harness, cx) = Harness::open(cx, "edit_keeps_scroll_diagram", 9733);
+    std::fs::write(
+        harness.workdir.join("flow.mmd"),
+        format!("flowchart LR\n{}A-->B\n", "%% comment\n".repeat(400)),
+    )
+    .expect("write fixture");
+    let set_mode = |cx: &mut gpui::VisualTestContext, mode| {
+        cx.update(|_window, app| {
+            harness.renderer.update(app, |pane, cx| {
+                pane.rendered_preview_modes
+                    .set(RenderedPreviewKind::Diagram, mode);
+                cx.notify();
+            });
+        });
+        harness.settle(cx);
+    };
+    set_mode(cx, RenderedPreviewMode::Source);
+    harness.show_full_diff_with(
+        cx,
+        1,
+        gitcomet_core::domain::DiffArea::Unstaged,
+        REMOVED,
+        "flow.mmd",
+    );
+    harness.scroll_diff_to(cx, 270, px(0.0));
+    set_mode(cx, RenderedPreviewMode::Rendered);
+    assert!(cx.debug_bounds("diff_diagram_container").is_some());
+
+    harness.show_file(cx, "flow.mmd", true);
+
+    assert_eq!(harness.editor_scroll_y(cx), px(0.0));
+}
+
+/// A diff that came back without the file's text ends the hand-over: a later
+/// refresh of it is not scrolled to the editor's old place.
+#[gpui::test]
+async fn a_diff_without_text_lets_the_place_go(cx: &mut gpui::TestAppContext) {
+    let (harness, cx) = Harness::open(cx, "edit_keeps_scroll_no_text", 9734);
+    harness.show(cx, true);
+    harness.scroll_editor_to(cx, 280, px(0.0));
+    let mut empty = AppState::clone(&harness.state);
+    let diff_state = &mut empty.repos[0].diff_state;
+    diff_state.content_preview = false;
+    diff_state.edit_mode = false;
+    diff_state.diff_file = Loadable::Ready(None);
+    diff_state.diff_file_rev = 1;
+    cx.update(|_window, app| {
+        harness
+            .view
+            .update(app, |view, cx| push_test_state(view, Arc::new(empty), cx));
+    });
+    harness.settle(cx);
+
+    harness.show_full_diff(cx, 2);
+
+    let y = harness.diff_scroll_y(cx);
+    assert!(y < harness.row_height(cx) * 150.0, "{y:?}");
+}
+
+/// A rebuilt inline diff measures its widths again: the sideways offset is
+/// put back once they allow it.
+#[gpui::test]
+async fn a_rebuilt_inline_diff_keeps_the_sideways_scroll(cx: &mut gpui::TestAppContext) {
+    let (harness, cx) = Harness::open(cx, "edit_keeps_scroll_inline_x", 9735);
+    harness.show_full_diff(cx, 1);
+    harness.set_diff_view(cx, DiffViewMode::Inline);
+    harness.show(cx, true);
+    harness.scroll_editor_to(cx, 230, px(0.0));
+    cx.update(|_window, app| {
+        harness.renderer.update(app, |pane, cx| {
+            let y = pane.file_editor_scroll.offset().y;
+            pane.file_editor_scroll.set_offset(point(px(-100.0), y));
+            cx.notify();
+        });
+    });
+    harness.settle(cx);
+    assert_eq!(harness.scroll_x(cx), px(-100.0), "the fixture must scroll");
+    let file = harness.workdir.join("main.rs");
+    let saved = std::fs::read_to_string(&file).unwrap() + "new();\n";
+    std::fs::write(&file, saved).expect("write fixture");
+
+    harness.show_full_diff(cx, 2);
+
+    let x =
+        cx.update(|_window, app| uniform_list_offset(&harness.renderer.read(app).diff_scroll).x);
+    assert_eq!(x, px(-100.0));
+}
+
+/// The last line has no newline and wraps past a whole viewport: a place in
+/// unsaved lines below it is the end, not that line's start, and comes back
+/// when the save lands.
+#[gpui::test]
+async fn a_place_past_a_long_last_line_opens_the_preview_at_its_end(cx: &mut gpui::TestAppContext) {
+    let (harness, cx) = Harness::open(cx, "edit_keeps_scroll_long_last_line", 9736);
+    let short = 50;
+    harness.save_landed(cx, |_| {
+        format!(
+            "{}{}",
+            "short();\n".repeat(short),
+            "wraps and wraps ".repeat(2000)
+        )
+    });
+    harness.set_word_wrap(cx);
+    harness.show(cx, true);
+    harness.append_lines(cx, 100);
+    let line = short + 30;
+    let editor_row =
+        cx.update(|_window, app| harness.renderer.read(app).file_editor_wrap_row_starts[line]);
+    harness.scroll_editor_to(cx, editor_row, px(0.0));
+
+    harness.show(cx, false);
+
+    let max = cx.update(|_window, app| {
+        let pane = harness.renderer.read(app);
+        uniform_list_max_offset(&pane.worktree_preview_scroll).height
+    });
+    assert_eq!(
+        harness.preview_scroll_y(cx),
+        max,
+        "the end, past the long line's start"
+    );
+    let edited = cx.update(|_window, app| {
+        harness
+            .renderer
+            .read(app)
+            .file_editor_input
+            .read(app)
+            .text()
+            .to_string()
+    });
+    harness.save_landed(cx, |_| edited);
+    let wanted = cx.update(|_window, app| {
+        harness
+            .renderer
+            .read(app)
+            .diff_visual_ix_for_source_visible_ix(line)
+    });
+    assert_eq!(
+        harness.preview_scroll_y(cx),
+        harness.row_height(cx) * wanted as f32
+    );
+}
+
+// TEMPORARY perf probe (review F12/F15): what the old restore's walk cost.
+#[gpui::test]
+async fn perf_probe_collapsed_row_walk(cx: &mut gpui::TestAppContext) {
+    let (harness, cx) = Harness::open(cx, "perf_probe_walk", 9790);
+    harness.show_full_diff_with(
+        cx,
+        1,
+        gitcomet_core::domain::DiffArea::Unstaged,
+        100_000,
+        "main.rs",
+    );
+    set_diff_content_mode_for_test(cx, &harness.view, DiffContentMode::Collapsed);
+    harness.settle(cx);
+    let (rows, walk) = cx.update(|_window, app| {
+        let pane = harness.renderer.read(app);
+        assert!(pane.is_collapsed_diff_projection_active());
+        let rows = pane.diff_visible_len();
+        let start = std::time::Instant::now();
+        let mut lines = 0usize;
+        for visible in 0..rows {
+            if pane.hosted_line_numbers(visible).1.is_some() {
+                lines += 1;
+            }
+        }
+        assert!(lines > 0);
+        (rows, start.elapsed())
+    });
+    // The old restore walked from row 0 to the line's row; the old leaving
+    // probe walked up to 4,096 rows on every update.
+    let per_row = walk / rows as u32;
+    eprintln!(
+        "PERF collapsed rows={rows} full walk={walk:?} per row={per_row:?} 4096 rows={:?}",
+        per_row * 4096
+    );
+    // The new restore: leave Edit near the end of the collapsed diff.
+    harness.show(cx, true);
+    harness.scroll_editor_to(cx, 390, px(0.0));
+    let start = std::time::Instant::now();
+    harness.show_full_diff_with(
+        cx,
+        2,
+        gitcomet_core::domain::DiffArea::Unstaged,
+        100_000,
+        "main.rs",
+    );
+    eprintln!(
+        "PERF leave edit into the collapsed diff, whole settle={:?}",
+        start.elapsed()
+    );
 }
