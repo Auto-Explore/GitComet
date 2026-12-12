@@ -1,5 +1,5 @@
 use crate::model::{
-    AppState, FlowFetchState, GitFlowFacts, LoadKind, Loadable, RepoId, RepoState,
+    AppState, CommandSource, FlowFetchState, GitFlowFacts, LoadKind, Loadable, RepoId, RepoState,
     RepositoryPreferenceUpdate,
 };
 use crate::msg::{
@@ -233,8 +233,9 @@ fn load_facts(
 }
 
 /// After any repo command: a Git Flow command reloads the snapshot, and the
-/// dialog's fetch, failed or not, is followed by the facts. A failure the
-/// sign-in prompt took keeps the fetch running, so its retry loads them again.
+/// dialog's fetch, failed or not, is followed by the facts. Its log entry
+/// raises no toast: the dialog shows a failure itself. A failure the sign-in
+/// prompt took keeps the fetch running, so its retry loads them again.
 pub(super) fn after_command(
     repo_state: &mut RepoState,
     command: &RepoCommandKind,
@@ -260,6 +261,10 @@ pub(super) fn after_command(
         FlowFetchState::Running(fetch)
             if fetch.remote == *remote && fetch.refspecs == *refspecs => {}
         _ => return Vec::new(),
+    }
+    if let Some(entry) = repo_state.feedback_mut().command_log.last_mut() {
+        entry.source = CommandSource::Background;
+        entry.announce_success = false;
     }
     let fetch = match (succeeded, handled_by_prompt) {
         (true, _) => FlowFetchState::Succeeded,

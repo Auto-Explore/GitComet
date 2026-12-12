@@ -55,7 +55,7 @@ Start creates the branch, checks it out and records `gitflow.branch.<branch>.bas
 
 Start, Finish, Update and Integrate work the same way:
 
-1. Opening the dialog runs one fetch of the branches involved, through the ordinary fetch with its sign-in prompt. `gitflow.<type>.<command>.fetch = false` or a missing remote skips it.
+1. Opening the dialog runs one fetch of the branches involved, through the ordinary fetch with its sign-in prompt. It goes to the command log without a toast, and a failure shows as a warning in the dialog. `gitflow.<type>.<command>.fetch = false` or a missing remote skips it.
 2. The dialog shows what stops the command, with its fix, and the exact steps it will run.
 3. Running it re-reads local branches. If any branch the preview read has moved, it stops before changing anything and asks to open the dialog again.
 4. The steps run, between the [hooks](#hooks-and-filters) for Start, Finish and Update.

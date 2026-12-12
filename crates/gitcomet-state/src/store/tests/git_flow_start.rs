@@ -1,6 +1,8 @@
 //! Starting a Git Flow branch: the dialog's fetch and facts, and the command.
 
-use crate::model::{AppState, FlowFetchState, GitFlowFacts, Loadable, RepoId, RepoState};
+use crate::model::{
+    AppState, CommandSource, FlowFetchState, GitFlowFacts, Loadable, RepoId, RepoState,
+};
 use crate::msg::{
     Effect, GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, GitFlowMsg, GitFlowRun,
     InternalMsg, Msg, RepoCommandEffect, RepoCommandKind,
@@ -170,6 +172,52 @@ fn facts_wait_for_the_dialog_fetch_whether_it_succeeds_or_fails() {
     }
 }
 
+fn last_log_source(state: &AppState) -> CommandSource {
+    state.repos[0]
+        .feedback
+        .command_log
+        .last()
+        .expect("logged")
+        .source
+}
+
+#[test]
+fn the_dialog_fetch_is_logged_in_the_background_whether_it_succeeds_or_fails() {
+    for succeeded in [true, false] {
+        let mut state = configured_state();
+        let mut repos = RepositoryRuntimes::default();
+        let ids = AtomicU64::new(2);
+        reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            load_facts("develop", Some(fetch())),
+        );
+        let dialog_fetch = || RepoCommandKind::FetchRefspecs {
+            remote: fetch().remote,
+            refspecs: fetch().refspecs,
+        };
+        let result = if succeeded {
+            Ok(CommandOutput::empty_success("git fetch"))
+        } else {
+            Err(Error::new(ErrorKind::Backend("offline".into())))
+        };
+
+        let finished = dialog_fetch().finished(REPO, result);
+        reduce(&mut repos, &ids, &mut state, Msg::Internal(finished));
+
+        assert_eq!(last_log_source(&state), CommandSource::Background);
+
+        let again = dialog_fetch().finished(REPO, Ok(CommandOutput::empty_success("git fetch")));
+        reduce(&mut repos, &ids, &mut state, Msg::Internal(again));
+        assert_eq!(
+            last_log_source(&state),
+            CommandSource::User,
+            "the same fetch once the dialog's finished"
+        );
+    }
+}
+
 fn needs_sign_in(command: &str) -> Error {
     use gitcomet_core::auth::{AuthChallenge, AuthOutcome, GitAuthKind};
     use gitcomet_core::error::{GitFailure, GitFailureId};
@@ -258,6 +306,7 @@ fn another_fetch_finishing_does_not_load_the_facts() {
 
     assert!(facts_loads(&effects).is_empty(), "{effects:?}");
     assert_eq!(dialog_facts(&state).fetch, FlowFetchState::Running(fetch()));
+    assert_eq!(last_log_source(&state), CommandSource::User);
 }
 
 #[test]
