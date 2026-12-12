@@ -31,6 +31,10 @@ pub enum RepositoryRequirement {
 }
 
 impl RepositoryRequirement {
+    pub fn needs_working_tree(self) -> bool {
+        self == Self::WorkingTree
+    }
+
     pub fn is_satisfied_by(self, mode: RepositoryMode) -> bool {
         match (self, mode) {
             (Self::Repository, _) | (Self::WorkingTree, RepositoryMode::WorkingTree) => true,

@@ -1,5 +1,5 @@
 use super::*;
-use gitcomet_core::domain::{FileSource, RepositoryRequirement, WORKING_TREE_REQUIRED_MESSAGE};
+use gitcomet_core::domain::{FileSource, WORKING_TREE_REQUIRED_MESSAGE};
 
 /// The diff reads this repository's working tree.
 fn reads_own_working_tree(target: &DiffTarget) -> bool {
@@ -226,8 +226,7 @@ impl PopoverHost {
                 FileSource::Commit(_) | FileSource::Branch(_) => None,
             },
             ContextMenuAction::RunLargeFileCommand { repo_id, command } => {
-                (command.repository_requirement() == RepositoryRequirement::WorkingTree)
-                    .then_some(*repo_id)
+                command.repository_requirement().needs_working_tree().then_some(*repo_id)
             }
             ContextMenuAction::OpenPopover { kind } => {
                 kind.working_tree_repository(self.active_repo_id())
@@ -236,7 +235,7 @@ impl PopoverHost {
                 .extension_repo_tab_menu
                 .iter()
                 .find(|entry| entry.id == *id)
-                .filter(|entry| entry.repository_requirement == RepositoryRequirement::WorkingTree)
+                .filter(|entry| entry.repository_requirement.needs_working_tree())
                 .map(|_| *repo_id),
             // An extension entry needs nothing of the working tree to run;
             // the extension checks what it goes on to do.
@@ -246,7 +245,7 @@ impl PopoverHost {
                 .extension_app_menu
                 .iter()
                 .find(|entry| entry.id == *id)
-                .filter(|entry| entry.repository_requirement == RepositoryRequirement::WorkingTree)
+                .filter(|entry| entry.repository_requirement.needs_working_tree())
                 .and(self.active_repo_id()),
             ContextMenuAction::AddGitattributesRule { .. }
             | ContextMenuAction::UseCommitMessage { .. }

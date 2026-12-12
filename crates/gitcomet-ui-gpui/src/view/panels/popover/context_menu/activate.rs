@@ -13,6 +13,7 @@ use super::{
 use crate::view::WorktreePopoverKind;
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use gitcomet_state::history_filter::HistoryFilterMsg;
+use gitcomet_state::model::RepoId;
 use gitcomet_state::msg::FetchMsg;
 
 /// Every remote tag into a local tag of the same name; unforced, so a tag that
@@ -20,6 +21,25 @@ use gitcomet_state::msg::FetchMsg;
 const TAGS_REFSPEC: &str = "refs/tags/*:refs/tags/*";
 
 impl PopoverHost {
+    /// Previews leaving bare mode and asks to confirm it.
+    fn preview_disable_bare_mode(
+        &mut self,
+        repo_id: RepoId,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.store.dispatch(Msg::PreviewDisableBareMode { repo_id });
+        self.open_popover(
+            PopoverKind::Repo {
+                repo_id,
+                kind: crate::view::RepoPopoverKind::DisableBareModeConfirm,
+            },
+            super::super::PopoverAnchor::Centered,
+            window,
+            cx,
+        );
+    }
+
     pub(in crate::view) fn context_menu_activate_action(
         &mut self,
         action: ContextMenuAction,
@@ -35,17 +55,7 @@ impl PopoverHost {
         let mut restore_invoker_focus_after_action = true;
         match action {
             ContextMenuAction::PreviewDisableBareMode { repo_id } => {
-                self.store.dispatch(Msg::PreviewDisableBareMode { repo_id });
-                self.open_popover(
-                    PopoverKind::Repo {
-                        repo_id,
-                        kind: crate::view::RepoPopoverKind::DisableBareModeConfirm,
-                    },
-                    super::super::PopoverAnchor::Centered,
-                    window,
-                    cx,
-                );
-                return;
+                return self.preview_disable_bare_mode(repo_id, window, cx);
             }
             ContextMenuAction::Explorer {
                 repo_id,

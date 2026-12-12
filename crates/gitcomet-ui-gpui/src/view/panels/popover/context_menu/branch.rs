@@ -276,16 +276,7 @@ pub(super) fn model(
                 }),
             });
         }
-        items.push(ContextMenuItem::Entry {
-            label: "Delete branch".into(),
-            icon: Some("icons/trash.svg".into()),
-            shortcut: None,
-            disabled: is_current_branch,
-            action: Box::new(ContextMenuAction::DeleteBranch {
-                repo_id,
-                name: name.clone(),
-            }),
-        });
+        items.push(delete_entry(repo_id, &name, is_current_branch));
     }
 
     if section == BranchSection::Remote {
@@ -425,6 +416,20 @@ enum WorktreeStart<'a> {
     Local(String),
     /// A remote branch no local branch tracks yet.
     Track { remote: &'a str, branch: &'a str },
+}
+
+/// "Delete branch", off for the checked-out branch.
+fn delete_entry(repo_id: RepoId, name: &str, checked_out: bool) -> ContextMenuItem {
+    ContextMenuItem::Entry {
+        label: "Delete branch".into(),
+        icon: Some("icons/trash.svg".into()),
+        shortcut: None,
+        disabled: checked_out,
+        action: Box::new(ContextMenuAction::DeleteBranch {
+            repo_id,
+            name: name.to_owned(),
+        }),
+    }
 }
 
 /// The loaded tip of the branch the menu is for.

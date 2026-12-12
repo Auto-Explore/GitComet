@@ -4,7 +4,7 @@ use super::commands::Command;
 use super::{
     AnnexPopoverKind, AnnexPrompt, BranchPickerPurpose, CloseWindow, DecreaseUiScale, DiffArea,
     DiffViewMode, GitCometView, GitFlowPopoverKind, IncreaseUiScale, Loadable, Msg, NewWindow,
-    OpenRepository, PopoverKind, PullMode, PushRequest, RemotePopoverKind, RepoPopoverKind,
+    OpenRepository, PopoverKind, PullMode, PushRequest, RemotePopoverKind, RepoId, RepoPopoverKind,
     ResetUiScale, StashPickerPurpose, SubmodulePopoverKind, ToggleRevealCommit, Window,
     WorktreePopoverKind, command_palette, components, head_branch_has_live_upstream,
     head_is_detached, push_request,
@@ -152,6 +152,13 @@ impl GitCometView {
         }
     }
 
+    /// Sends the message for the active repository, if one is open.
+    fn dispatch_to_active_repo(&self, message: impl FnOnce(RepoId) -> Msg) {
+        if let Some(repo_id) = self.active_repo_id() {
+            self.store.dispatch(message(repo_id));
+        }
+    }
+
     fn run_large_file_command(&mut self, command: LargeFileCommand) {
         if let Some(repo_id) = self.active_repo_id() {
             self.store
@@ -294,21 +301,16 @@ impl GitCometView {
                 self.close_active_repo_tab(cx);
             }
             Command::ReloadRepository => {
-                if let Some(repo_id) = self.active_repo_id() {
-                    self.store.dispatch(Msg::ReloadRepo { repo_id });
-                }
+                self.dispatch_to_active_repo(|repo_id| Msg::ReloadRepo { repo_id })
             }
             Command::FetchRef => {
                 if let Some(window) = window {
                     self.open_fetch_ref(window, cx);
                 }
             }
-            Command::FetchAll => {
-                if let Some(repo_id) = self.active_repo_id() {
-                    self.store
-                        .dispatch(Msg::Fetch(gitcomet_state::msg::FetchMsg::All { repo_id }));
-                }
-            }
+            Command::FetchAll => self.dispatch_to_active_repo(|repo_id| {
+                Msg::Fetch(gitcomet_state::msg::FetchMsg::All { repo_id })
+            }),
             Command::LfsDownloadAll => {
                 self.run_large_file_command(LargeFileCommand::LfsPull { paths: Vec::new() })
             }
@@ -387,14 +389,10 @@ impl GitCometView {
             Command::StartGitFlowBranch => self.git_flow(GitFlowCommand::Start, window, cx),
             Command::GitFlowNextAction => self.git_flow(GitFlowCommand::NextAction, window, cx),
             Command::PruneMergedBranches => {
-                if let Some(repo_id) = self.active_repo_id() {
-                    self.store.dispatch(Msg::PruneMergedBranches { repo_id });
-                }
+                self.dispatch_to_active_repo(|repo_id| Msg::PruneMergedBranches { repo_id })
             }
             Command::PruneLocalTags => {
-                if let Some(repo_id) = self.active_repo_id() {
-                    self.store.dispatch(Msg::PruneLocalTags { repo_id });
-                }
+                self.dispatch_to_active_repo(|repo_id| Msg::PruneLocalTags { repo_id })
             }
             Command::PushWithAnnotatedTags | Command::PushWithAllTags => {
                 let mode = if command == Command::PushWithAllTags {
@@ -419,9 +417,7 @@ impl GitCometView {
                 }
             }
             Command::ContinueRebase => {
-                if let Some(repo_id) = self.active_repo_id() {
-                    self.store.dispatch(Msg::RebaseContinue { repo_id });
-                }
+                self.dispatch_to_active_repo(|repo_id| Msg::RebaseContinue { repo_id })
             }
             Command::Hide => cx.defer(|cx| cx.hide()),
             Command::HideOthers => cx.defer(|cx| cx.hide_other_apps()),
