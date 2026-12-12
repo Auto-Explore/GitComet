@@ -6,6 +6,7 @@ use crate::git_flow::plan::{
     stale_start_branch, start_fetch, start_plan,
 };
 use crate::git_flow::settings::FlowPreset;
+use std::path::PathBuf;
 
 fn id(fill: char) -> CommitId {
     CommitId(fill.to_string().repeat(40).into())
@@ -52,6 +53,8 @@ fn facts() -> FlowFacts {
         remote_branches: Some(vec![tip("develop", 'b'), tip("feature/remote", 'c')]),
         tags: vec![tip("v1.0.0", 'a')],
         worktrees: Vec::new(),
+        main_worktree: PathBuf::from("/repo"),
+        home: None,
         revisions: vec![
             ("develop".to_owned(), Some(id('b'))),
             ("main".to_owned(), Some(id('a'))),
@@ -114,6 +117,64 @@ fn test_start_plan_creates_records_the_base_and_checks_out() {
             "Check out feature/login-form",
         ]
     );
+}
+
+#[test]
+fn test_start_plan_in_a_new_worktree_creates_it_at_the_template_path_and_records_the_base() {
+    let mut config = config();
+    config.worktree_path = Some("/trees/{{ topicType }}-{{ branchName }}".to_owned());
+    let options = StartOptions {
+        worktree: true,
+        ..options("feature", "login")
+    };
+    let plan = start_plan(&config, &facts(), &options).unwrap();
+    assert_eq!(
+        plan.steps,
+        [
+            FlowStep::AddWorktree {
+                branch: "feature/login".to_owned(),
+                start_point: "develop".to_owned(),
+                at: id('b'),
+                path: PathBuf::from("/trees/feature-login"),
+            },
+            FlowStep::RecordBase {
+                branch: "feature/login".to_owned(),
+                base: "develop".to_owned(),
+            },
+        ]
+    );
+    assert_eq!(
+        plan.steps[0].describe(),
+        "Create feature/login from develop in a new worktree at /trees/feature-login"
+    );
+}
+
+#[test]
+fn test_start_plan_in_a_new_worktree_expands_the_home_folder_or_says_there_is_none() {
+    let mut config = config();
+    config.worktree_path = Some("~/trees/{{ branch }}".to_owned());
+    let options = StartOptions {
+        worktree: true,
+        ..options("feature", "login")
+    };
+    let mut facts = facts();
+    assert_eq!(
+        start_plan(&config, &facts, &options),
+        Err(vec![FlowBlocker::NoHomeFolder])
+    );
+    facts.home = Some(PathBuf::from("/home/me"));
+    assert!(matches!(
+        &start_plan(&config, &facts, &options).unwrap().steps[0],
+        FlowStep::AddWorktree { path, .. } if path == &PathBuf::from("/home/me/trees/feature/login")
+    ));
+}
+
+#[test]
+fn test_start_options_take_the_worktree_choice_from_the_type() {
+    let mut config = config();
+    config.topics[0].worktree = true;
+    assert!(StartOptions::new(&config.topics[0], "x").worktree);
+    assert!(!StartOptions::new(&config.topics[1], "x").worktree);
 }
 
 #[test]

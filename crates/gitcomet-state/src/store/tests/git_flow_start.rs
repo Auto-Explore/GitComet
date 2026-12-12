@@ -70,6 +70,8 @@ fn facts() -> FlowFacts {
         remote_branches: None,
         tags: Vec::new(),
         worktrees: Vec::new(),
+        main_worktree: "/repo".into(),
+        home: None,
         revisions: Vec::new(),
         topic: None,
         worktree: None,
@@ -320,6 +322,7 @@ fn start_command() -> (StartOptions, FlowPlan) {
         start_point: "develop".to_owned(),
         fast_forward: true,
         allow_another: false,
+        worktree: false,
     };
     let plan = FlowPlan {
         command: FlowCommand::Start {

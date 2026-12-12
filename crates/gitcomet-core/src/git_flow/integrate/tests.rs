@@ -71,6 +71,8 @@ fn facts(ahead: usize) -> FlowFacts {
         ]),
         tags: Vec::new(),
         worktrees: vec![("main".to_owned(), PathBuf::from("/repo"))],
+        main_worktree: PathBuf::from("/repo"),
+        home: None,
         revisions: Vec::new(),
         topic: Some(TopicFacts {
             branch: "main".to_owned(),

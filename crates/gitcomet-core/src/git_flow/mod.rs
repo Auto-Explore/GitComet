@@ -16,3 +16,4 @@ pub mod setup;
 pub mod snapshot;
 pub mod update;
 pub mod version;
+pub mod worktree_path;

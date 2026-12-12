@@ -80,6 +80,8 @@ fn facts(branch: &str, base: &str, ahead: usize, behind: usize) -> FlowFacts {
         remote_branches: Some(vec![tip("main", 'a'), tip("develop", 'b')]),
         tags: Vec::new(),
         worktrees: vec![(branch.to_owned(), PathBuf::from("/repo"))],
+        main_worktree: PathBuf::from("/repo"),
+        home: None,
         revisions: Vec::new(),
         topic: Some(TopicFacts {
             branch: branch.to_owned(),

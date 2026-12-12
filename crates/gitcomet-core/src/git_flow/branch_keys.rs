@@ -2,12 +2,9 @@
 //! `gitflow.worktree.<branch>.managed`, follow the branch through the plain
 //! Rename branch and Delete branch.
 
-use crate::git_flow::inputs::{BASE, GitFlowInputs, MANAGED};
+use crate::git_flow::inputs::{BASE, GIT_TRUE, GitFlowInputs, MANAGED};
 use crate::git_flow::settings::{ConfigEdit, FlowKey};
 use crate::services::{CancellationToken, GitRepository, Result};
-
-/// The value Git reads for a key written without `=`.
-const BARE_KEY_VALUE: &str = "true";
 
 fn branch_keys(branch: &str) -> [FlowKey; 2] {
     [
@@ -26,7 +23,7 @@ pub fn rename_edits(inputs: &GitFlowInputs, old: &str, new: &str) -> Vec<ConfigE
             Some([
                 ConfigEdit::Set {
                     key: new_key,
-                    value: value.unwrap_or(BARE_KEY_VALUE).to_owned(),
+                    value: value.unwrap_or(GIT_TRUE).to_owned(),
                 },
                 ConfigEdit::Unset { key: old_key },
             ])

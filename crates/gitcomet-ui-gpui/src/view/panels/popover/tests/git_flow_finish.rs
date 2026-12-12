@@ -57,6 +57,8 @@ pub(super) fn facts(published: bool, clean: bool) -> FlowFacts {
         ),
         tags: Vec::new(),
         worktrees: Vec::new(),
+        main_worktree: "/repo".into(),
+        home: None,
         revisions: Vec::new(),
         topic: Some(TopicFacts {
             branch: FEATURE.to_owned(),

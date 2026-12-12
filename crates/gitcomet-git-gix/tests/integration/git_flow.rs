@@ -553,6 +553,73 @@ fn start_from_a_branch_creates_checks_out_and_records_the_base() {
 }
 
 #[test]
+fn start_in_a_new_worktree_creates_it_at_the_default_path_and_marks_it_managed() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = start_repo(dir.path());
+    fs::write(repo.join("d.txt"), "uncommitted\n").unwrap();
+    let options = StartOptions {
+        worktree: true,
+        ..start_options("feature", "login", None)
+    };
+
+    start(&repo, options);
+
+    let worktree = dir.path().join("repo-worktrees/feature/login");
+    assert_eq!(head_branch(&worktree), "feature/login");
+    assert_eq!(rev(&worktree, "HEAD"), rev(&repo, "develop"));
+    assert_eq!(head_branch(&repo), "develop");
+    assert_eq!(
+        fs::read_to_string(repo.join("d.txt")).unwrap(),
+        "uncommitted\n"
+    );
+    assert_eq!(
+        config_value(&repo, "gitflow.worktree.feature/login.managed").as_deref(),
+        Some("true")
+    );
+    assert_eq!(
+        config_value(&repo, "gitflow.branch.feature/login.base").as_deref(),
+        Some("develop")
+    );
+}
+
+#[test]
+fn start_in_a_new_worktree_follows_the_path_template_from_a_linked_worktree() {
+    let dir = tempfile::tempdir().unwrap();
+    let repo = start_repo(dir.path());
+    run_git(
+        &repo,
+        &[
+            "config",
+            "gitflow.worktreePath",
+            "trees/{{ topicType }}/{{ branchName }}",
+        ],
+    );
+    let linked = dir.path().join("linked");
+    run_git(
+        &repo,
+        &[
+            "worktree",
+            "add",
+            "-q",
+            "--detach",
+            linked.to_str().unwrap(),
+            "main",
+        ],
+    );
+    let options = StartOptions {
+        worktree: true,
+        ..start_options("bugfix", "crash", None)
+    };
+
+    start(&linked, options);
+
+    assert_eq!(
+        head_branch(&repo.join("trees/bugfix/crash")),
+        "bugfix/crash"
+    );
+}
+
+#[test]
 fn start_from_a_tag_or_commit_records_the_type_start_point() {
     let dir = tempfile::tempdir().unwrap();
     let repo = start_repo(dir.path());

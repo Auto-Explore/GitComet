@@ -160,6 +160,8 @@ fn develop_facts() -> FlowFacts {
         ]),
         tags: Vec::new(),
         worktrees: Vec::new(),
+        main_worktree: "/repo".into(),
+        home: None,
         revisions: Vec::new(),
         topic: Some(TopicFacts {
             branch: "develop".to_owned(),

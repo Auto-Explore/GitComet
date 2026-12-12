@@ -50,6 +50,7 @@ impl StartForm {
             start_point: self.start_point.read(cx).text().trim().to_owned(),
             fast_forward: self.fast_forward,
             allow_another: self.allow_another,
+            worktree: false,
         }
     }
 }
@@ -516,6 +517,8 @@ mod tests {
             remote_branches: None,
             tags: Vec::new(),
             worktrees: Vec::new(),
+            main_worktree: "/repo".into(),
+            home: None,
             revisions: vec![("develop".to_owned(), Some(CommitId("b".repeat(40).into())))],
             topic: None,
             worktree: None,

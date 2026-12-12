@@ -1,14 +1,14 @@
 //! Each step's done check and how it runs.
 
 use crate::domain::CommitId;
-use crate::git_flow::inputs::{BASE, MANAGED};
+use crate::git_flow::inputs::{BASE, GIT_TRUE, MANAGED};
 use crate::git_flow::plan::{FlowBlocker, FlowStep, UpdateSource};
 use crate::git_flow::record::CreatedTag;
 use crate::git_flow::run::{Run, blocked};
 use crate::git_flow::settings::{ConfigEdit, FlowKey};
 use crate::services::{
     BranchUpdate, CommandOutput, MergeFastForward, MergeOptions, RefUpdate, RemoteRefUpdate,
-    Result, TagKind,
+    Result, TagKind, WorktreeCheckout,
 };
 use std::path::PathBuf;
 
@@ -70,6 +70,7 @@ impl Run<'_> {
         match step {
             FlowStep::FastForward { branch, to, .. } => Ok(self.tip(branch)?.as_ref() == Some(to)),
             FlowStep::CreateBranch { branch, .. } => Ok(self.tip(branch)?.is_some()),
+            FlowStep::AddWorktree { branch, .. } => Ok(!self.worktrees_of(branch)?.is_empty()),
             FlowStep::RecordBase { .. } | FlowStep::Checkout { .. } | FlowStep::Push { .. } => {
                 Ok(false)
             }
@@ -120,6 +121,22 @@ impl Run<'_> {
             FlowStep::CreateBranch { branch, at, .. } => {
                 self.repo.create_branch(branch, at)?;
                 return Ok(());
+            }
+            FlowStep::AddWorktree {
+                branch, at, path, ..
+            } => {
+                let output = self.repo.add_worktree_with_output(
+                    path,
+                    &WorktreeCheckout::NewBranch {
+                        name: branch.clone(),
+                        start: Some(at.as_ref().to_owned()),
+                    },
+                )?;
+                self.repo.apply_git_flow_config(&[ConfigEdit::Set {
+                    key: FlowKey::worktree(branch, MANAGED),
+                    value: GIT_TRUE.to_owned(),
+                }])?;
+                output
             }
             FlowStep::RecordBase { branch, base } => {
                 self.repo.apply_git_flow_config(&[ConfigEdit::Set {

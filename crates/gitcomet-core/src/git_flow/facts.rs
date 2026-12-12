@@ -108,6 +108,10 @@ pub struct FlowFacts {
     pub tags: Vec<NamedTip>,
     /// Each worktree path with the branch checked out there.
     pub worktrees: Vec<(String, PathBuf)>,
+    /// The repository's main worktree, where new worktree paths start.
+    pub main_worktree: PathBuf,
+    /// The user's home folder, for a worktree path that starts with `~`.
+    pub home: Option<PathBuf>,
     /// The request's revisions in order; `None` for one that names nothing.
     pub revisions: Vec<(String, Option<CommitId>)>,
     /// Read when the request names a topic.
@@ -220,8 +224,12 @@ pub fn gather(
             tip: tag.target,
         })
         .collect();
-    let worktrees = repo
-        .list_worktrees(cancellation)?
+    let listed = repo.list_worktrees(cancellation)?;
+    // Git lists the main worktree first.
+    let main_worktree = listed
+        .first()
+        .map_or_else(|| repo.spec().workdir.clone(), |main| main.path.clone());
+    let worktrees = listed
         .into_iter()
         .filter_map(|worktree| Some((worktree.branch?, worktree.path)))
         .collect();
@@ -252,6 +260,8 @@ pub fn gather(
         remote_branches,
         tags,
         worktrees,
+        main_worktree,
+        home: std::env::home_dir(),
         revisions,
         topic,
         worktree,

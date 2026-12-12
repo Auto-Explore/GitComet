@@ -1346,6 +1346,29 @@ pub fn normalize_worktree_path(path: &std::path::Path) -> PathBuf {
     path.components().collect()
 }
 
+/// The path with `.` dropped and each `..` folded into its parent, without
+/// reading the disk; `..` at the root stays at the root.
+pub fn fold_dot_components(path: &std::path::Path) -> PathBuf {
+    use std::path::Component;
+    let mut folded = PathBuf::new();
+    for component in path.components() {
+        match component {
+            Component::CurDir => {}
+            Component::ParentDir => {
+                if matches!(folded.components().next_back(), Some(Component::Normal(_))) {
+                    folded.pop();
+                } else if !folded.has_root() {
+                    folded.push(component);
+                }
+            }
+            Component::Prefix(_) | Component::RootDir | Component::Normal(_) => {
+                folded.push(component);
+            }
+        }
+    }
+    folded
+}
+
 /// Where the change "Apply change" applies comes from.
 #[derive(Clone, Debug, Eq, PartialEq, Hash)]
 pub enum ApplyChangeSource {

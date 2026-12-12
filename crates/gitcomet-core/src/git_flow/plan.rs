@@ -9,6 +9,7 @@ use crate::git_flow::facts::{FactsRequest, FlowFacts, GitOperation, LocalBranch}
 use crate::git_flow::finish::{FinishOptions, finish_plan};
 use crate::git_flow::integrate::{IntegrateOptions, integrate_plan};
 use crate::git_flow::update::{UpdateOptions, update_plan};
+use crate::git_flow::worktree_path::worktree_path;
 use crate::services::{GitHooks, MergeFastForward, TagSigning};
 use serde::{Deserialize, Serialize};
 use std::fmt;
@@ -34,6 +35,14 @@ pub enum FlowStep {
         /// The start point as given, for the preview.
         start_point: String,
         at: CommitId,
+    },
+    /// Creates the branch checked out in a new worktree at `path`, and marks
+    /// the worktree as Git Flow's with `gitflow.worktree.<branch>.managed`.
+    AddWorktree {
+        branch: String,
+        start_point: String,
+        at: CommitId,
+        path: PathBuf,
     },
     /// Writes `gitflow.branch.<branch>.base`.
     RecordBase {
@@ -151,6 +160,7 @@ impl FlowStep {
             | Self::DeleteBranch { branch } => Some(branch),
             Self::Merge { into, .. } | Self::Squash { into, .. } => Some(into),
             Self::CreateBranch { .. }
+            | Self::AddWorktree { .. }
             | Self::RecordBase { .. }
             | Self::Checkout { .. }
             | Self::Tag { .. }
@@ -167,6 +177,15 @@ impl FlowStep {
                 start_point,
                 ..
             } => format!("Create {branch} from {start_point}"),
+            Self::AddWorktree {
+                branch,
+                start_point,
+                path,
+                ..
+            } => format!(
+                "Create {branch} from {start_point} in a new worktree at {}",
+                path.display()
+            ),
             Self::RecordBase { branch, base } => format!("Record {base} as the base of {branch}"),
             Self::Checkout { branch } => format!("Check out {branch}"),
             Self::Rebase { branch, onto, .. } => format!("Rebase {branch} onto {onto}"),
@@ -295,6 +314,8 @@ pub struct StartOptions {
     pub fast_forward: bool,
     /// The user agreed to open a second branch of a tagged type.
     pub allow_another: bool,
+    /// Check the branch out in a new worktree instead of this one.
+    pub worktree: bool,
 }
 
 impl StartOptions {
@@ -306,6 +327,7 @@ impl StartOptions {
             start_point: topic.start_point.clone(),
             fast_forward: true,
             allow_another: false,
+            worktree: topic.worktree,
         }
     }
 
@@ -478,6 +500,8 @@ pub enum FlowBlocker {
     NoParent {
         branch: String,
     },
+    /// The worktree path starts with `~` and there is no home folder.
+    NoHomeFolder,
 }
 
 impl fmt::Display for FlowBlocker {
@@ -530,6 +554,10 @@ impl fmt::Display for FlowBlocker {
             Self::NoParent { branch } => {
                 write!(f, "{branch} has no parent branch to integrate into.")
             }
+            Self::NoHomeFolder => write!(
+                f,
+                "The worktree path starts with ~, but there is no home folder. Change gitflow.worktreePath."
+            ),
         }
     }
 }
@@ -551,7 +579,7 @@ fn base_branch(topic: &TopicType, start_point: &str, facts: &FlowFacts) -> Strin
 }
 
 /// §5.3: fast-forward a stale start branch if asked, create the branch,
-/// record its base, and check it out.
+/// record its base, and check it out, here or in a new worktree.
 pub fn start_plan(config: &FlowConfig, facts: &FlowFacts, options: &StartOptions) -> PlanResult {
     let Some(topic) = config.topics.iter().find(|t| t.id == options.type_id) else {
         return Err(vec![FlowBlocker::UnknownType {
@@ -588,6 +616,13 @@ pub fn start_plan(config: &FlowConfig, facts: &FlowFacts, options: &StartOptions
             open,
         });
     }
+    let mut new_worktree = None;
+    if options.worktree {
+        new_worktree = worktree_path(config, &branch, &facts.main_worktree, facts.home.as_deref());
+        if new_worktree.is_none() {
+            blockers.push(FlowBlocker::NoHomeFolder);
+        }
+    }
     let start_point = options.start_point.trim();
     let Some(start) = facts.revision(start_point).cloned() else {
         blockers.push(FlowBlocker::UnknownStartPoint {
@@ -611,18 +646,29 @@ pub fn start_plan(config: &FlowConfig, facts: &FlowFacts, options: &StartOptions
         });
         at = copy.tip.clone();
     }
-    steps.push(FlowStep::CreateBranch {
-        branch: branch.clone(),
-        start_point: start_point.to_owned(),
-        at,
-    });
+    let in_a_new_worktree = new_worktree.is_some();
+    match new_worktree {
+        Some(path) => steps.push(FlowStep::AddWorktree {
+            branch: branch.clone(),
+            start_point: start_point.to_owned(),
+            at,
+            path,
+        }),
+        None => steps.push(FlowStep::CreateBranch {
+            branch: branch.clone(),
+            start_point: start_point.to_owned(),
+            at,
+        }),
+    }
     steps.push(FlowStep::RecordBase {
         branch: branch.clone(),
         base: base_branch(topic, start_point, facts),
     });
-    steps.push(FlowStep::Checkout {
-        branch: branch.clone(),
-    });
+    if !in_a_new_worktree {
+        steps.push(FlowStep::Checkout {
+            branch: branch.clone(),
+        });
+    }
     Ok(FlowPlan {
         command: FlowCommand::Start {
             type_id: topic.id.clone(),

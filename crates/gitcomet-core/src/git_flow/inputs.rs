@@ -8,6 +8,9 @@ pub const SHARED_FILE_NAME: &str = ".gitflow";
 pub(crate) const BASE: &str = "base";
 /// The worktree property that says Git Flow made the branch's worktree.
 pub(crate) const MANAGED: &str = "managed";
+/// Git's boolean true: what Start writes to `managed`, and what Git reads
+/// for a key written without `=`.
+pub(crate) const GIT_TRUE: &str = "true";
 
 /// One config value. `key` is `gitflow.<subsection>.<name>` with the section
 /// and name lower-cased, as Git compares them; the subsection keeps its case.

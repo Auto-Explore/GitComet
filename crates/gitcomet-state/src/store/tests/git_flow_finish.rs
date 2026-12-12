@@ -489,6 +489,8 @@ fn facts_listing_remote_branch(state: &mut AppState, listed: bool) {
             ),
             tags: Vec::new(),
             worktrees: Vec::new(),
+            main_worktree: "/repo".into(),
+            home: None,
             revisions: Vec::new(),
             topic: None,
             worktree: None,
