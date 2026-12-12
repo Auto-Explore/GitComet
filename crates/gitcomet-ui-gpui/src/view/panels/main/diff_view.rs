@@ -1153,8 +1153,15 @@ impl DiffRenderer {
                     .map(|repo| &self.bound_diff_state(repo).blame)
             })
             .flatten();
+        // Blame annotates stored lines. Like the Edit toggle beside it, the
+        // control says so itself instead of leaving an empty column.
+        let unavailable = self.displays_converted_payload();
         let mut shortcuts: Vec<SharedString> = Vec::new();
         let (tooltip, errored): (SharedString, bool) = match blame_status {
+            _ if unavailable => (
+                "No blame: the lines shown are not the lines Git stores".into(),
+                false,
+            ),
             Some(Loadable::Loading) => ("Loading blame…".into(), false),
             Some(Loadable::Error(message)) => (
                 format!("Blame failed: {message}\nToggle off and on to retry").into(),
@@ -1176,7 +1183,8 @@ impl DiffRenderer {
         components::Button::new("diff_annotate", "Blame")
             .borderless()
             .style(components::ButtonStyle::Subtle)
-            .selected(self.annotate_enabled)
+            .disabled(unavailable)
+            .selected(self.annotate_enabled && !unavailable)
             .selected_bg(selected_bg)
             .on_click(theme, cx, |this, _e, window, cx| {
                 let next = !this.annotate_enabled;

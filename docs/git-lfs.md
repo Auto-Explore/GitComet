@@ -15,7 +15,7 @@ GitComet works with repositories that store large files in [Git LFS](https://git
 
 Content above 16 MB stays behind its pointer in the text diff. Images use the normal 64 MB image limit.
 
-LFS text diffs show changes in the actual content in both Full and Collapsed views. Stage or unstage these files as a whole; line and hunk actions are unavailable because Git stores a pointer to the complete file.
+LFS text diffs show changes in the actual content in both Full and Collapsed views. Stage or unstage these files as a whole; line and hunk actions are unavailable because Git stores a pointer to the complete file. The **Blame** toggle is disabled for the same reason: blame describes the pointer's lines.
 
 ## Commands
 

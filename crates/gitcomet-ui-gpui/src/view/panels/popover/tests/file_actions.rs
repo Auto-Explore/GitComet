@@ -2348,6 +2348,88 @@ fn review_hunk_menu_uses_rendered_large_file_target(cx: &mut gpui::TestAppContex
     });
 }
 
+/// Only the load compares converted bytes with the stored ones, so a path
+/// with a textconv is undecided until its text arrives.
+#[gpui::test]
+fn textconv_path_offers_hunk_actions_and_blame_only_for_stored_lines(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::domain::{FileDiffText, FileDiffTextSource, SideLease};
+    use gitcomet_core::text_format::{TextAttributes, TextConversion};
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let view_store = store.clone();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(view_store, events, None, window, cx));
+    let repo_id = RepoId(995);
+    let target = DiffTarget::working_tree("notes.md".into(), DiffArea::Unstaged);
+    let converted_side = |text: &str| {
+        let file = tempfile::NamedTempFile::new().unwrap();
+        std::fs::write(file.path(), text).unwrap();
+        FileDiffTextSource::new(file.path().to_owned()).with_lease(SideLease::file(file))
+    };
+    let mut show = |diff_file: Loadable<Option<Arc<FileDiffText>>>| {
+        cx.update(|_, app| {
+            view.update(app, |this, cx| {
+                let mut repo = opening_repo_state(repo_id, &std::env::temp_dir());
+                repo.diff_state.diff_target = Some(target.clone());
+                repo.diff_state.diff = Loadable::Ready(Arc::new(gitcomet_core::domain::Diff::from_unified(target.clone(), "diff --git a/notes.md b/notes.md\n--- a/notes.md\n+++ b/notes.md\n@@ -1 +1 @@\n-before\n+after\n")));
+                repo.diff_state.diff_file = diff_file;
+                repo.diff_state.text_attributes = Loadable::Ready(Arc::new(TextAttributes {
+                    textconv: Some(TextConversion {
+                        driver: "crypt".into(),
+                        command: "crypt diff".into(),
+                        fingerprint: 1,
+                    }),
+                    ..TextAttributes::default()
+                }));
+                push_test_state(this, app_state_with_repo(repo, repo_id), cx);
+                this.diff_renderer.update(cx, |renderer, cx| {
+                    renderer.set_annotate_enabled(false, cx);
+                    renderer.set_annotate_enabled(true, cx);
+                });
+            });
+        });
+        store.barrier_for_test().recv().unwrap();
+        let blame_requested = !matches!(
+            store.snapshot().repos[0].diff_state.blame,
+            Loadable::NotLoaded
+        );
+        let stage_hunk_offered = cx.update(|_, app| {
+            view.update(app, |this, cx| {
+                this.popover_host.update(cx, |host, cx| {
+                    host.context_menu_model(&PopoverKind::DiffHunkMenu { repo_id, src_ix: 3 }, cx)
+                        .is_some_and(|model| !context_menu_entry_disabled(&model, "Stage hunk"))
+                })
+            })
+        });
+        let blame_painted =
+            cx.update(|_, app| view.read(app).diff_renderer.read(app).annotation_active());
+        (stage_hunk_offered, blame_requested, blame_painted)
+    };
+
+    assert_eq!(show(Loadable::Loading), (false, false, false), "undecided");
+    let converted = FileDiffText::new_sources(
+        "notes.md".into(),
+        Some(converted_side("before\n")),
+        Some(converted_side("after\n")),
+    );
+    assert_eq!(
+        show(Loadable::Ready(Some(Arc::new(converted)))),
+        (false, false, false),
+        "converted text"
+    );
+    let stored = FileDiffText::new(
+        "notes.md".into(),
+        Some("before\n".into()),
+        Some("after\n".into()),
+    );
+    assert_eq!(
+        show(Loadable::Ready(Some(Arc::new(stored)))),
+        (true, true, true),
+        "the lines Git stores"
+    );
+}
+
 fn annex_row(present: Option<bool>) -> gitcomet_core::large_files::UncommittedLargeFiles {
     let mut files = gitcomet_core::large_files::UncommittedLargeFiles::default();
     files.unstaged.insert(
