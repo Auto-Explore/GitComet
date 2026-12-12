@@ -1114,9 +1114,7 @@ impl GitRepository for GixRepo {
         command: &gitcomet_core::large_files::LargeFileCommand,
     ) -> Result<CommandOutput> {
         let _operation = self.operation_lease()?;
-        if command.repository_requirement()
-            == gitcomet_core::domain::RepositoryRequirement::WorkingTree
-        {
+        if command.repository_requirement().needs_working_tree() {
             self.require_working_tree()?;
         }
         self.run_large_file_command_impl(command)

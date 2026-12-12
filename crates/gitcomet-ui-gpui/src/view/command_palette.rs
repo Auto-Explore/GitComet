@@ -209,10 +209,8 @@ pub(crate) fn command_unavailable_reason(
     ctx: &PaletteContext,
 ) -> Option<&'static str> {
     if ctx.is_bare
-        && Command::from_id(command.id).is_some_and(|command| {
-            command.repository_requirement()
-                == gitcomet_core::domain::RepositoryRequirement::WorkingTree
-        })
+        && Command::from_id(command.id)
+            .is_some_and(|command| command.repository_requirement().needs_working_tree())
     {
         return Some(gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE);
     }

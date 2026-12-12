@@ -516,7 +516,7 @@ fn refuse_for_repository_requirement(
                 .find(|repo| repo.id == repo_id)
                 .is_some_and(|repo| repo.annex_takes_over_pull_push(&state.large_file_settings));
         let refused = !annex_routes_pull
-            && requirement == gitcomet_core::domain::RepositoryRequirement::WorkingTree
+            && requirement.needs_working_tree()
             && refuse_bare_worktree_action(state, repo_id);
         if refused {
             report_error(
