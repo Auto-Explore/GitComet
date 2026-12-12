@@ -73,6 +73,8 @@ pub(super) fn published_branches<'a>(
 }
 
 /// "Steps" and one line per step the plan runs, described as it runs them.
+/// The label and lines carry their own inset, so they line up with the
+/// dialog's other rows.
 pub(super) fn steps_section(
     selector: &'static str,
     plan: &FlowPlan,
@@ -81,12 +83,11 @@ pub(super) fn steps_section(
 ) -> gpui::Div {
     div()
         .debug_selector(move || selector.to_owned())
-        .px_2()
         .py_1()
         .flex()
         .flex_col()
         .min_h(min_height)
-        .child(input_label(theme, "Steps"))
+        .child(input_label(theme, "Steps").debug_selector(move || format!("{selector}_label")))
         .children(
             plan.steps
                 .iter()

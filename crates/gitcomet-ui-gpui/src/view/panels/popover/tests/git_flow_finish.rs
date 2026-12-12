@@ -167,6 +167,14 @@ fn an_unpublished_branch_has_no_remote_delete_box(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
+fn the_steps_line_up_with_the_dialogs_other_rows(cx: &mut gpui::TestAppContext) {
+    let (_temp, _view, cx) = open_finish(None, facts(true, true), cx);
+    let steps = cx.debug_bounds("git_flow_finish_steps").unwrap();
+    let label = cx.debug_bounds("git_flow_finish_steps_label").unwrap();
+    assert_eq!(label.left(), steps.left());
+}
+
+#[gpui::test]
 fn a_blocked_finish_says_why_and_does_not_run(cx: &mut gpui::TestAppContext) {
     let (_temp, view, cx) = open_finish(None, facts(true, false), cx);
     assert!(cx.debug_bounds("git_flow_finish_steps").is_none());
