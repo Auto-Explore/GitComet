@@ -18,6 +18,27 @@ fn patch_diff_for_visual_tests(lines: Vec<(DiffLineKind, &str)>) -> gitcomet_cor
 }
 
 #[test]
+fn ignore_case_keeps_carriage_return_changes_on_patch_refresh() {
+    let target = DiffTarget::working_tree("query.sql".into(), DiffArea::Unstaged);
+    let patch = |ending| {
+        gitcomet_core::domain::Diff::from_unified(
+            target.clone(),
+            &format!("@@ -1 +1 @@\n-SELECT name{ending}\n+select name\n"),
+        )
+    };
+    let lf = patch("");
+    let crlf = patch("\r");
+    assert_ne!(
+        patch_diff_content_signature(&lf),
+        patch_diff_content_signature(&crlf)
+    );
+    assert_eq!(
+        visual_line_kinds_for_patch_diff(&crlf, IGNORE_CASE),
+        [DiffLineKind::Hunk, DiffLineKind::Remove, DiffLineKind::Add]
+    );
+}
+
+#[test]
 fn patch_visual_line_kinds_ignore_whitespace_only_groups() {
     let diff = patch_diff_for_visual_tests(vec![
         (DiffLineKind::Hunk, "@@ -1 +1 @@"),

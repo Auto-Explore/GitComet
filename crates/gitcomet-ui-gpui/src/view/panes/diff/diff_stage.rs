@@ -60,6 +60,7 @@ impl DiffRenderer {
         let rows = self.patch_diff_rows_slice(0, self.patch_diff_row_len());
         let mut selected = FxHashSet::default();
         selected.insert(src_ix);
+        let (rows, selected) = self.prepare_line_patch_rows(rows, selected);
         match area {
             DiffArea::Unstaged => {
                 crate::view::diff_utils::build_unified_patch_for_selected_lines_across_hunks(

@@ -16,6 +16,7 @@ pub(super) fn patch_diff_content_signature(diff: &gitcomet_core::domain::Diff) -
         hasher.write_u8(kind);
         hasher.write_usize(line.text.len());
         hasher.write(line.text.as_ref().as_bytes());
+        hasher.write_u8(u8::from(line.text.raw_bytes().ends_with(b"\r")));
     }
     hasher.finish()
 }
@@ -52,23 +53,33 @@ pub(super) fn is_patch_diff_whitespace_group_line(line: &gitcomet_core::domain::
     ) || is_unified_no_newline_marker(&line.text)
 }
 
+#[cfg(test)]
 pub(super) fn visual_line_kinds_for_patch_diff(
     diff: &gitcomet_core::domain::Diff,
     comparison: DiffComparison,
 ) -> Vec<gitcomet_core::domain::DiffLineKind> {
+    patch_line_visuals(diff, comparison).0
+}
+
+fn patch_line_visuals(
+    diff: &gitcomet_core::domain::Diff,
+    comparison: DiffComparison,
+) -> (Vec<gitcomet_core::domain::DiffLineKind>, Vec<bool>) {
     use gitcomet_core::domain::DiffLineKind as DK;
 
     let mut visual = diff.lines.iter().map(|line| line.kind).collect::<Vec<_>>();
+    let mut case_only = Vec::new();
     let ignore_case = comparison.case == DiffCaseMode::Ignore;
     if ignore_case {
         neutralize_case_only_patch_pairs(
             diff,
             &mut visual,
+            &mut case_only,
             comparison.whitespace == DiffWhitespaceMode::Ignore,
         );
     }
     if comparison.whitespace == DiffWhitespaceMode::Show {
-        return visual;
+        return (visual, case_only);
     }
 
     let mut ix = 0usize;
@@ -105,7 +116,7 @@ pub(super) fn visual_line_kinds_for_patch_diff(
         }
     }
 
-    visual
+    (visual, case_only)
 }
 
 /// Case is ignored a line at a time. A run of removed lines pairs in order with
@@ -115,6 +126,7 @@ pub(super) fn visual_line_kinds_for_patch_diff(
 fn neutralize_case_only_patch_pairs(
     diff: &gitcomet_core::domain::Diff,
     visual: &mut [gitcomet_core::domain::DiffLineKind],
+    case_only: &mut Vec<bool>,
     ignore_final_newline: bool,
 ) {
     use gitcomet_core::domain::DiffLineKind as DK;
@@ -129,16 +141,24 @@ fn neutralize_case_only_patch_pairs(
         let added = PatchChangeSide::read(&diff.lines, removed.end, DK::Add);
         ix = added.end;
         for (old_ix, new_ix) in removed.lines.clone().zip(added.lines.clone()) {
-            let same_final_newline = ignore_final_newline
-                || removed.lacks_newline(old_ix) == added.lacks_newline(new_ix);
-            if same_final_newline
-                && gitcomet_core::word_diff::eq_ignoring_case(
-                    diff_line_content_text(&diff.lines[old_ix]),
-                    diff_line_content_text(&diff.lines[new_ix]),
-                )
+            let same_ending = removed.lacks_newline(old_ix) == added.lacks_newline(new_ix)
+                && diff.lines[old_ix].text.raw_bytes().ends_with(b"\r")
+                    == diff.lines[new_ix].text.raw_bytes().ends_with(b"\r");
+            let old = diff_line_content_text(&diff.lines[old_ix]);
+            let new = diff_line_content_text(&diff.lines[new_ix]);
+            if (!same_ending && !ignore_final_newline)
+                || !gitcomet_core::word_diff::eq_ignoring_case(old, new)
             {
-                visual[old_ix] = DK::Context;
-                visual[new_ix] = DK::Context;
+                continue;
+            }
+            visual[old_ix] = DK::Context;
+            visual[new_ix] = DK::Context;
+            if same_ending && old != new {
+                if case_only.is_empty() {
+                    case_only.resize(diff.lines.len(), false);
+                }
+                case_only[old_ix] = true;
+                case_only[new_ix] = true;
             }
         }
     }
@@ -183,19 +203,19 @@ impl DiffRenderer {
         &mut self,
         diff: &gitcomet_core::domain::Diff,
     ) {
-        self.diff_visual_line_kind_for_src_ix =
-            visual_line_kinds_for_patch_diff(diff, self.diff_comparison());
+        (
+            self.diff_visual_line_kind_for_src_ix,
+            self.diff_case_only_for_src_ix,
+        ) = patch_line_visuals(diff, self.diff_comparison());
     }
 
     pub(in crate::view) fn rebuild_patch_visual_line_kinds_from_current_diff(&mut self) {
-        let ready_diff = match self.rendered_patch_diff_loadable() {
-            Some(Loadable::Ready(diff)) => Some(Arc::clone(diff)),
-            _ => None,
-        };
-        if let Some(diff) = ready_diff {
-            self.rebuild_patch_visual_line_kinds_from_ready_diff(diff.as_ref());
+        if let Some(provider) = &self.diff_row_provider {
+            let diff = Arc::clone(&provider.diff);
+            self.rebuild_patch_visual_line_kinds_from_ready_diff(&diff);
         } else {
             self.diff_visual_line_kind_for_src_ix = self.diff_line_kind_for_src_ix.clone();
+            self.diff_case_only_for_src_ix.clear();
         }
     }
 

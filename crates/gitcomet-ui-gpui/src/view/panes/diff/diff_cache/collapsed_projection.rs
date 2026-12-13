@@ -542,7 +542,7 @@ impl DiffRenderer {
         gap_len.saturating_sub(visible.min(gap_len))
     }
 
-    pub(in crate::view::panes::diff) fn collapsed_diff_file_row_line_numbers(
+    pub(in crate::view::panes::diff) fn file_diff_row_line_numbers(
         &self,
         row_ix: usize,
     ) -> Option<(Option<u32>, Option<u32>)> {
@@ -627,22 +627,20 @@ impl DiffRenderer {
         let mut new_max = None;
         let mut has_revealed_context = false;
 
-        let mut visit_rows = |range: std::ops::Range<usize>,
-                              revealed_context: bool,
-                              this: &Self| {
-            if range.is_empty() {
-                return;
-            }
-            has_revealed_context |= revealed_context;
-            for row_ix in range {
-                let Some((old_line, new_line)) = this.collapsed_diff_file_row_line_numbers(row_ix)
-                else {
-                    continue;
-                };
-                update_bounds(&mut old_min, &mut old_max, old_line);
-                update_bounds(&mut new_min, &mut new_max, new_line);
-            }
-        };
+        let mut visit_rows =
+            |range: std::ops::Range<usize>, revealed_context: bool, this: &Self| {
+                if range.is_empty() {
+                    return;
+                }
+                has_revealed_context |= revealed_context;
+                for row_ix in range {
+                    let Some((old_line, new_line)) = this.file_diff_row_line_numbers(row_ix) else {
+                        continue;
+                    };
+                    update_bounds(&mut old_min, &mut old_max, old_line);
+                    update_bounds(&mut new_min, &mut new_max, new_line);
+                }
+            };
 
         if hunk_ix == 0 {
             let leading_start = hunk

@@ -941,6 +941,7 @@ impl DiffRenderer {
         self.diff_click_kinds.clear();
         self.diff_line_kind_for_src_ix.clear();
         self.diff_visual_line_kind_for_src_ix.clear();
+        self.diff_case_only_for_src_ix.clear();
         self.diff_hide_unified_header_for_src_ix.clear();
         self.diff_header_display_cache.clear();
         self.diff_split_cache = Arc::from([]);

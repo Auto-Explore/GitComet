@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::panes::diff::diff_text::DiffLineAction;
 use gitcomet_core::domain::{DiffArea, DiffTarget};
 
 fn open_diff<'a>(
@@ -231,4 +232,283 @@ fn full_inline_case_only_file_keeps_the_file_and_both_line_numbers(cx: &mut gpui
         assert_eq!(pane.diff_visible_len(), 12);
         assert_eq!(pane.diff_nav_entries(), [6]);
     });
+}
+
+fn apply_sql_patch(
+    before: &str,
+    patch: &gitcomet_state::msg::ContentBytes,
+    action: DiffLineAction,
+) -> String {
+    use crate::test_support::git;
+    use gitcomet_core::services::GitBackend as _;
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path();
+    git(path, &["init", "-q"]);
+    git(path, &["config", "core.autocrlf", "false"]);
+    std::fs::write(path.join("query.sql"), before).unwrap();
+    git(path, &["add", "query.sql"]);
+    let repo = gitcomet_git_gix::GixBackend.open(path).unwrap();
+    if action == DiffLineAction::Discard {
+        repo.apply_unified_patch_to_worktree_with_output(patch.as_bytes(), true)
+            .unwrap();
+        std::fs::read_to_string(path.join("query.sql")).unwrap()
+    } else {
+        repo.apply_unified_patch_to_index_with_output(
+            patch.as_bytes(),
+            action == DiffLineAction::Unstage,
+        )
+        .unwrap();
+        String::from_utf8(git(path, &["show", ":query.sql"])).unwrap()
+    }
+}
+
+#[gpui::test]
+fn line_actions_move_only_visible_edits_and_hunk_actions_keep_both_spellings(
+    cx: &mut gpui::TestAppContext,
+) {
+    for mode in [DiffViewMode::Inline, DiffViewMode::Split] {
+        for area in [DiffArea::Unstaged, DiffArea::Staged] {
+            let (_, old, new) = mixed_query();
+            let (action, before, expected) = match area {
+                DiffArea::Unstaged => (
+                    DiffLineAction::Stage,
+                    &old,
+                    old.replace("FROM users", "from accounts"),
+                ),
+                DiffArea::Staged => (
+                    DiffLineAction::Unstage,
+                    &new,
+                    new.replace("from accounts", "FROM users"),
+                ),
+            };
+            let (view, cx) = open_diff(cx, "ignore_case_lines", mode, area, mixed_query());
+            let keyed = cx.update(|window, app| {
+                view.read(app)
+                    .diff_renderer
+                    .clone()
+                    .update(app, |pane, cx| {
+                        let end = pane.diff_visible_len() - 1;
+                        pane.diff_selection_range = Some((0, end));
+                        let keyed = pane.selected_diff_lines_patch(action).unwrap();
+                        let region = match mode {
+                            DiffViewMode::Inline => DiffTextRegion::Inline,
+                            DiffViewMode::Split => DiffTextRegion::SplitRight,
+                        };
+                        pane.open_diff_editor_context_menu(
+                            1,
+                            region,
+                            point(px(40.), px(40.)),
+                            window,
+                            cx,
+                        );
+                        keyed
+                    })
+            });
+            assert_eq!(
+                apply_sql_patch(before, &keyed, action),
+                expected,
+                "{mode:?} {area:?}"
+            );
+            let (hunk, lines, discard) = cx.update(|_, app| {
+                match view
+                    .read(app)
+                    .popover_host
+                    .read(app)
+                    .popover_kind_for_tests()
+                {
+                    Some(PopoverKind::DiffEditorMenu {
+                        hunk_patch,
+                        lines_patch,
+                        discard_lines_patch,
+                        ..
+                    }) => (
+                        hunk_patch.unwrap(),
+                        lines_patch.unwrap(),
+                        discard_lines_patch,
+                    ),
+                    other => panic!("expected editor menu, got {other:?}"),
+                }
+            });
+            assert_eq!(keyed.as_bytes(), lines.as_bytes());
+            assert_eq!(
+                apply_sql_patch(before, &hunk, action),
+                if area == DiffArea::Unstaged {
+                    new.as_str()
+                } else {
+                    old.as_str()
+                }
+            );
+            if area == DiffArea::Unstaged {
+                assert_eq!(
+                    apply_sql_patch(&new, &discard.unwrap(), DiffLineAction::Discard),
+                    new.replace("from accounts", "FROM users")
+                );
+                assert_eq!(apply_sql_patch(&new, &hunk, DiffLineAction::Discard), old);
+            }
+        }
+    }
+}
+
+#[gpui::test]
+fn neutral_pair_offers_its_whole_hunk_without_a_line_action(cx: &mut gpui::TestAppContext) {
+    for mode in [DiffViewMode::Inline, DiffViewMode::Split] {
+        let (view, cx) = open_diff(
+            cx,
+            "ignore_case_hunk",
+            mode,
+            DiffArea::Unstaged,
+            mixed_query(),
+        );
+        cx.update(|window, app| {
+            view.read(app)
+                .diff_renderer
+                .clone()
+                .update(app, |pane, cx| {
+                    pane.diff_selection_range = Some((0, 0));
+                    assert!(
+                        pane.selected_diff_lines_patch(DiffLineAction::Stage)
+                            .is_none()
+                    );
+                    let region = if mode == DiffViewMode::Inline {
+                        DiffTextRegion::Inline
+                    } else {
+                        DiffTextRegion::SplitRight
+                    };
+                    pane.open_diff_editor_context_menu(
+                        0,
+                        region,
+                        point(px(40.), px(40.)),
+                        window,
+                        cx,
+                    );
+                });
+        });
+        cx.update(|_, app| {
+            assert!(matches!(
+                view.read(app)
+                    .popover_host
+                    .read(app)
+                    .popover_kind_for_tests(),
+                Some(PopoverKind::DiffEditorMenu {
+                    hunk_patch: Some(_),
+                    lines_patch: None,
+                    ..
+                })
+            ));
+        });
+    }
+}
+
+#[gpui::test]
+fn the_gutter_adds_one_visible_line_before_the_ignored_following_line(
+    cx: &mut gpui::TestAppContext,
+) {
+    use gitcomet_core::domain::DiffLineKind;
+    let (view, cx) = open_diff(
+        cx,
+        "ignore_case_gutter",
+        DiffViewMode::Inline,
+        DiffArea::Unstaged,
+        mixed_query(),
+    );
+    let patch = cx.update(|_, app| {
+        let pane = view.read(app).diff_renderer.read(app);
+        assert!(pane.diff_stage_gutter_patch(0, DiffLineKind::Add).is_none());
+        pane.diff_stage_gutter_patch(2, DiffLineKind::Add).unwrap()
+    });
+    let (_, old, _) = mixed_query();
+    assert_eq!(
+        apply_sql_patch(&old, &patch, DiffLineAction::Stage),
+        old.replace("FROM users", "FROM users\nfrom accounts")
+    );
+}
+
+#[gpui::test]
+fn same_target_reload_keeps_a_merged_row_out_of_line_actions(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = open_diff(
+        cx,
+        "ignore_case_reload",
+        DiffViewMode::Inline,
+        DiffArea::Unstaged,
+        mixed_query(),
+    );
+    let mut repo = cx.update(|_, app| {
+        view.read(app)
+            .diff_renderer
+            .read(app)
+            .active_repo()
+            .unwrap()
+            .clone()
+    });
+    let ready = std::mem::replace(
+        &mut repo.diff_state.diff,
+        gitcomet_state::model::Loadable::Loading,
+    );
+    repo.diff_state.diff_rev += 1;
+    repo.diff_state.diff_state_rev += 1;
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            push_test_state(view, app_state_with_repo(repo.clone(), repo.id), cx)
+        })
+    });
+    draw_and_drain_test_window(cx);
+    cx.update(|_, app| {
+        view.read(app)
+            .diff_renderer
+            .clone()
+            .update(app, |pane, cx| {
+                assert!(pane.patch_diff_row_len() > 0);
+                pane.set_diff_case_mode(DiffCaseMode::Sensitive, cx);
+                pane.set_diff_case_mode(DiffCaseMode::Ignore, cx);
+            });
+    });
+    repo.diff_state.diff = ready;
+    repo.diff_state.diff_rev += 1;
+    repo.diff_state.diff_state_rev += 1;
+    let id = repo.id;
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            push_test_state(view, app_state_with_repo(repo, id), cx)
+        })
+    });
+    wait_for_main_pane_condition(
+        cx,
+        &view,
+        "same patch reloaded",
+        |pane| pane.is_file_diff_view_active() && pane.file_diff_cache_inflight.is_none(),
+        |pane| pane.diff_visible_len(),
+    );
+    draw_and_drain_test_window(cx);
+    cx.update(|_, app| {
+        view.read(app).diff_renderer.clone().update(app, |pane, _| {
+            assert_eq!(pane.diff_visible_len(), 5);
+            pane.diff_selection_range = Some((0, 0));
+            assert!(
+                pane.selected_diff_lines_patch(DiffLineAction::Stage)
+                    .is_none()
+            );
+        });
+    });
+}
+
+#[gpui::test]
+fn case_and_crlf_edits_remain_visible_and_stageable(cx: &mut gpui::TestAppContext) {
+    let (old, new) = ("SELECT name\r\n", "select name\n");
+    let (view, cx) = open_diff(
+        cx,
+        "ignore_case_crlf",
+        DiffViewMode::Inline,
+        DiffArea::Unstaged,
+        sql_diff("@@ -1 +1 @@\n-SELECT name\r\n+select name\n", old, new),
+    );
+    let patch = cx.update(|_, app| {
+        view.read(app).diff_renderer.clone().update(app, |pane, _| {
+            assert_eq!(pane.diff_visible_len(), 2);
+            assert_eq!(pane.diff_nav_entries(), [0]);
+            pane.diff_selection_range = Some((0, 1));
+            pane.selected_diff_lines_patch(DiffLineAction::Stage)
+                .unwrap()
+        })
+    });
+    assert_eq!(apply_sql_patch(old, &patch, DiffLineAction::Stage), new);
 }

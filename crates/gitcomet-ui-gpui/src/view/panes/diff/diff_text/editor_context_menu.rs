@@ -113,7 +113,6 @@ impl DiffRenderer {
         let (hunks_count, hunk_patch, lines_count, lines_patch, discard_lines_patch) =
             if allow_patch_actions && let Some((sel_a, sel_b)) = self.diff_line_action_rows() {
                 let selected = self.selected_diff_lines(&sources, (sel_a, sel_b));
-                let selected_change_src_ixs = &selected.change_src_ixs;
 
                 let mut selected_hunks: Vec<usize> = selected
                     .src_ixs
@@ -130,6 +129,8 @@ impl DiffRenderer {
                     .map(|_| selected_hunks.len())
                     .unwrap_or(0);
 
+                let (materialized_diff, selected_change_src_ixs) =
+                    self.prepare_line_patch_rows(materialized_diff, selected.change_src_ixs);
                 // "Stage line(s)" applies forward to the index; "Unstage
                 // line(s)" applies the same selection in reverse, which needs
                 // the opposite treatment of the unselected changes around it or
@@ -137,19 +138,19 @@ impl DiffRenderer {
                 let lines_patch = match area {
                     DiffArea::Unstaged => build_unified_patch_for_selected_lines_across_hunks(
                         &materialized_diff,
-                        selected_change_src_ixs,
+                        &selected_change_src_ixs,
                     ),
                     DiffArea::Staged => {
                         build_unified_patch_for_selected_lines_across_hunks_for_reverse_apply(
                             &materialized_diff,
-                            selected_change_src_ixs,
+                            &selected_change_src_ixs,
                         )
                     }
                 };
                 let discard_lines_patch = if area == DiffArea::Unstaged {
                     build_unified_patch_for_selected_lines_across_hunks_for_reverse_apply(
                         &materialized_diff,
-                        selected_change_src_ixs,
+                        &selected_change_src_ixs,
                     )
                 } else {
                     None

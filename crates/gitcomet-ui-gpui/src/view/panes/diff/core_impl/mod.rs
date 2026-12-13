@@ -2275,19 +2275,8 @@ impl DiffRenderer {
     /// collapsed views render whole file texts rather than patch rows, so a row
     /// is matched back to the patch by file path plus line number.
     pub(in crate::view) fn patch_src_ixs_for_file_diff_row(&self, row_ix: usize) -> Vec<usize> {
-        let (old_line, new_line) = match self.diff_view {
-            DiffViewMode::Inline => {
-                let Some(line) = self.file_diff_inline_render_data(row_ix) else {
-                    return Vec::new();
-                };
-                (line.old_line, line.new_line)
-            }
-            DiffViewMode::Split => {
-                let Some(row) = self.file_diff_split_render_data(row_ix) else {
-                    return Vec::new();
-                };
-                (row.old_line, row.new_line)
-            }
+        let Some((old_line, new_line)) = self.file_diff_row_line_numbers(row_ix) else {
+            return Vec::new();
         };
         self.patch_src_ixs_for_file_line(old_line, new_line)
     }
@@ -2325,9 +2314,13 @@ impl DiffRenderer {
                 continue;
             };
             let matched = match line.kind {
-                gitcomet_core::domain::DiffLineKind::Add => line.new_line == new_line,
+                gitcomet_core::domain::DiffLineKind::Add => {
+                    new_line.is_some() && line.new_line == new_line
+                }
                 gitcomet_core::domain::DiffLineKind::Remove
-                | gitcomet_core::domain::DiffLineKind::Context => line.old_line == old_line,
+                | gitcomet_core::domain::DiffLineKind::Context => {
+                    old_line.is_some() && line.old_line == old_line
+                }
                 gitcomet_core::domain::DiffLineKind::Header
                 | gitcomet_core::domain::DiffLineKind::Hunk => false,
             };

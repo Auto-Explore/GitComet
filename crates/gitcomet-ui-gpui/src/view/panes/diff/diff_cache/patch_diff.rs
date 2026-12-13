@@ -64,7 +64,7 @@ impl Iterator for PagedPatchDiffRowsSliceIter<'_> {
 
 #[derive(Debug)]
 pub(in crate::view) struct PagedPatchDiffRows {
-    diff: Arc<gitcomet_core::domain::Diff>,
+    pub(super) diff: Arc<gitcomet_core::domain::Diff>,
     page_size: usize,
     page_start_states: std::sync::Mutex<Vec<DiffLineNumberState>>,
     pages: std::sync::Mutex<FxHashMap<usize, Arc<[AnnotatedDiffLine]>>>,
@@ -131,6 +131,9 @@ impl PagedPatchDiffRows {
         mut state: DiffLineNumberState,
         line: &gitcomet_core::domain::DiffLine,
     ) -> DiffLineNumberState {
+        if line.text.raw_bytes().starts_with(b"\\") {
+            return state;
+        }
         match line.kind {
             gitcomet_core::domain::DiffLineKind::Hunk => {
                 if let Some((old_start, new_start)) = Self::parse_hunk_start(line.text.as_ref()) {
@@ -171,6 +174,7 @@ impl PagedPatchDiffRows {
 
         for line in &self.diff.lines[start..end] {
             let (old_line, new_line) = match line.kind {
+                _ if line.text.raw_bytes().starts_with(b"\\") => (None, None),
                 gitcomet_core::domain::DiffLineKind::Context => (state.old_line, state.new_line),
                 gitcomet_core::domain::DiffLineKind::Remove => (state.old_line, None),
                 gitcomet_core::domain::DiffLineKind::Add => (None, state.new_line),
@@ -951,6 +955,27 @@ mod tests {
             click_kinds.as_slice(),
             hidden.as_slice(),
         )
+    }
+
+    #[test]
+    fn case_only_patch_with_no_newline_keeps_line_numbers_across_pages() {
+        let diff = Arc::new(Diff::from_unified(
+            DiffTarget::working_tree("query.sql".into(), DiffArea::Unstaged),
+            "@@ -7 +8 @@\n-SELECT name\n\\ No newline at end of file\n+select name\n\\ No newline at end of file\n",
+        ));
+        let rows = PagedPatchDiffRows::new(diff.clone(), 3);
+        let added = rows.row_at(3).unwrap();
+        assert_eq!((added.old_line, added.new_line), (None, Some(8)));
+        for (ix, expected) in gitcomet_core::diff::annotate_unified(&diff)
+            .iter()
+            .enumerate()
+        {
+            let actual = rows.row_at(ix).unwrap();
+            assert_eq!(
+                (actual.old_line, actual.new_line),
+                (expected.old_line, expected.new_line)
+            );
+        }
     }
 
     #[test]

@@ -342,6 +342,7 @@ impl DiffRenderer {
             diff_click_kinds: Vec::new(),
             diff_line_kind_for_src_ix: Vec::new(),
             diff_visual_line_kind_for_src_ix: Vec::new(),
+            diff_case_only_for_src_ix: Vec::new(),
             diff_hide_unified_header_for_src_ix: Vec::new(),
             diff_header_display_cache: FxHashMap::default(),
             diff_split_cache: Arc::from([]),

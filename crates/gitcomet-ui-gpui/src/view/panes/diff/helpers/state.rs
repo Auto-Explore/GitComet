@@ -628,6 +628,7 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) diff_click_kinds: Vec<DiffClickKind>,
     pub(in crate::view) diff_line_kind_for_src_ix: Vec<gitcomet_core::domain::DiffLineKind>,
     pub(in crate::view) diff_visual_line_kind_for_src_ix: Vec<gitcomet_core::domain::DiffLineKind>,
+    pub(in crate::view) diff_case_only_for_src_ix: Vec<bool>,
     pub(in crate::view) diff_hide_unified_header_for_src_ix: Vec<bool>,
     pub(in crate::view) diff_header_display_cache: FxHashMap<usize, SharedString>,
     pub(in crate::view) diff_split_cache: Arc<[PatchSplitRow]>,

@@ -24,6 +24,8 @@ Standalone GUI file comparisons also use full sources and support both engines. 
 
 **Line by line** compares case by default. Turn on **Ignore case** in the diff viewer to ignore changes in capitalization. In **Full** mode, **Inline** shows the new spelling once with both line numbers. **Split** keeps each side's spelling without highlighting the case change. If `SELECT name` becomes `select email`, the word highlights cover `name` and `email`. The search box has its own case setting.
 
+**Stage hunk**, **Unstage hunk**, and **Discard hunk** apply the entire Git hunk, including ignored changes in capitalization. Selected-line actions leave ignored case changes in place.
+
 ## Partial stage, unstage, and discard
 
 Select whole source lines or act on a structural change block. Token-level patch actions are not supported. A side-only selection includes only that side. A gutter button, or a right-click without a selection, on a pair changed on one side acts on both of its lines. Structural blocks exclude display context and do not expand to enclosing Git hunks.
