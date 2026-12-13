@@ -129,6 +129,14 @@ impl DiffRenderer {
         &self,
         row_ix: usize,
     ) -> gitcomet_core::file_diff::FileDiffRowKind {
+        if self
+            .file_diff_row_provider
+            .as_ref()
+            .is_some_and(|provider| provider.case_only(row_ix))
+            && self.case_changes_revealed_at(row_ix)
+        {
+            return gitcomet_core::file_diff::FileDiffRowKind::Modify;
+        }
         self.file_diff_row_provider
             .as_ref()
             .and_then(|provider| provider.visual_kind(row_ix))
@@ -175,6 +183,14 @@ impl DiffRenderer {
         &self,
         inline_ix: usize,
     ) -> gitcomet_core::domain::DiffLineKind {
+        if let Some(kind) = self
+            .file_diff_inline_row_provider
+            .as_ref()
+            .and_then(|provider| provider.case_only_kind(inline_ix))
+            && self.case_changes_revealed_at(inline_ix)
+        {
+            return kind;
+        }
         self.file_diff_inline_row_provider
             .as_ref()
             .and_then(|provider| provider.visual_kind(inline_ix))

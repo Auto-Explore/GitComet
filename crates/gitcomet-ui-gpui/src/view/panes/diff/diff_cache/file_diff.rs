@@ -1507,6 +1507,10 @@ pub(in crate::view) struct PagedFileDiffRows {
 }
 
 impl PagedFileDiffRows {
+    pub(super) fn case_only(&self, row_ix: usize) -> bool {
+        self.source.case_only.split.get(row_ix) == Some(&true)
+    }
+
     #[cfg(any(test, feature = "benchmarks"))]
     pub(in crate::view) fn source_byte_lengths(&self) -> (usize, usize) {
         (
@@ -1638,6 +1642,21 @@ pub(in crate::view) struct PagedFileDiffInlineRows {
 }
 
 impl PagedFileDiffInlineRows {
+    pub(super) fn case_only_kind(
+        &self,
+        inline_ix: usize,
+    ) -> Option<gitcomet_core::domain::DiffLineKind> {
+        use gitcomet_core::domain::DiffLineKind;
+        let removals = &self.source.case_only.inline_removals;
+        if removals.get(inline_ix) == Some(&true) {
+            Some(DiffLineKind::Remove)
+        } else if inline_ix > 0 && removals.get(inline_ix - 1) == Some(&true) {
+            Some(DiffLineKind::Add)
+        } else {
+            None
+        }
+    }
+
     fn new(source: Arc<StreamedFileDiffSource>, page_size: usize) -> Self {
         let full_visible_map = if source.case_only.inline_removals.is_empty() {
             PatchInlineVisibleMap::identity(source.inline_len())

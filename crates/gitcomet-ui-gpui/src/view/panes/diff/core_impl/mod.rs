@@ -918,6 +918,8 @@ impl DiffRenderer {
         }
 
         self.diff_view = next;
+        self.clear_diff_selection_state();
+        self.reset_collapsed_diff_projection(false);
         self.viewport_syntax.file = Default::default();
         // Inline keys styled segments by `row_ix` while split keys them by
         // `row_ix * 2` / `row_ix * 2 + 1` (`file_diff_split_cache_key`) against
@@ -1039,8 +1041,8 @@ impl DiffRenderer {
 
         self.diff_content_mode = next;
         self.viewport_syntax.file = Default::default();
-        self.diff_selection_anchor = None;
-        self.diff_selection_range = None;
+        self.clear_diff_selection_state();
+        self.reset_file_diff_word_highlight_caches();
         self.clear_diff_text_style_caches();
         self.clear_diff_text_query_overlay_cache();
         self.clear_conflict_diff_style_caches();
@@ -1108,7 +1110,7 @@ impl DiffRenderer {
         self.conflict_three_way_segments_cache.clear();
         self.conflict_three_way_query_segments_cache.clear();
         self.clear_worktree_preview_segments_cache();
-        self.reset_collapsed_diff_projection(false);
+        self.reset_collapsed_diff_projection(true);
         self.diff_visible_cache_len = 0;
         self.diff_visible_cache_projection_rev = u64::MAX;
         self.diff_scrollbar_markers_cache.clear();
@@ -1386,6 +1388,29 @@ impl DiffRenderer {
 }
 
 impl DiffRenderer {
+    pub(in crate::view) fn open_diff_hunk_menu_at(
+        &mut self,
+        src_ix: usize,
+        anchor: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        cx.stop_propagation();
+        if self.is_inline_submodule_diff_active() || self.displays_converted_payload() {
+            return;
+        }
+        let Some(repo_id) = self.active_repo_id() else {
+            return;
+        };
+        let invoker: SharedString = format!("diff_hunk_menu_{}_{}", repo_id.0, src_ix).into();
+        self.open_popover_at(
+            (PopoverKind::DiffHunkMenu { repo_id, src_ix }).invoked_by(invoker),
+            anchor,
+            window,
+            cx,
+        );
+    }
+
     pub(in crate::view) fn open_popover_at(
         &mut self,
         kind: impl Into<PopoverRequest>,

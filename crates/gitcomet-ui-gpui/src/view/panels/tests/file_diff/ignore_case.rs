@@ -2,13 +2,19 @@ use super::*;
 use crate::view::panes::diff::diff_text::DiffLineAction;
 use gitcomet_core::domain::{DiffArea, DiffTarget};
 
+mod collapsed;
+
 fn open_diff<'a>(
     cx: &'a mut gpui::TestAppContext,
     name: &str,
     view_mode: DiffViewMode,
     area: DiffArea,
     (patch, old, new): (String, String, String),
-) -> (gpui::Entity<GitCometView>, &'a mut gpui::VisualTestContext) {
+) -> (
+    gpui::Entity<GitCometView>,
+    gpui::Entity<DiffRenderer>,
+    &'a mut gpui::VisualTestContext,
+) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
@@ -24,14 +30,12 @@ fn open_diff<'a>(
         old,
         new,
     );
+    let renderer = diff_renderer(cx, &view);
     cx.update(|_, app| {
-        view.read(app)
-            .diff_renderer
-            .clone()
-            .update(app, |pane, cx| {
-                pane.set_diff_view_mode(view_mode, cx);
-                pane.set_diff_case_mode(DiffCaseMode::Ignore, cx);
-            });
+        renderer.update(app, |pane, cx| {
+            pane.set_diff_view_mode(view_mode, cx);
+            pane.set_diff_case_mode(DiffCaseMode::Ignore, cx);
+        });
     });
     wait_for_main_pane_condition(
         cx,
@@ -51,7 +55,7 @@ fn open_diff<'a>(
         },
     );
     draw_and_drain_test_window(cx);
-    (view, cx)
+    (view, renderer, cx)
 }
 
 fn sql_diff(hunk: &str, old: &str, new: &str) -> (String, String, String) {
@@ -81,7 +85,7 @@ fn inline_text(pane: &DiffRenderer) -> Vec<String> {
 
 #[gpui::test]
 fn full_inline_shows_the_new_spelling_once_and_keeps_real_edits(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = open_diff(
+    let (_view, renderer, cx) = open_diff(
         cx,
         "ignore_case_mixed",
         DiffViewMode::Inline,
@@ -89,7 +93,7 @@ fn full_inline_shows_the_new_spelling_once_and_keeps_real_edits(cx: &mut gpui::T
         mixed_query(),
     );
     cx.update(|_, app| {
-        view.read(app).diff_renderer.clone().update(app, |pane, _| {
+        renderer.update(app, |pane, _| {
             assert_eq!(
                 inline_text(pane),
                 [
@@ -119,7 +123,7 @@ fn full_inline_shows_the_new_spelling_once_and_keeps_real_edits(cx: &mut gpui::T
 fn full_split_keeps_both_spellings_without_marking_case_only_changes(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (view, cx) = open_diff(
+    let (_view, renderer, cx) = open_diff(
         cx,
         "ignore_case_split",
         DiffViewMode::Split,
@@ -127,7 +131,7 @@ fn full_split_keeps_both_spellings_without_marking_case_only_changes(
         mixed_query(),
     );
     cx.update(|_, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         assert_eq!(pane.diff_visible_len(), 4);
         assert_eq!(
             pane.diff_text_line_for_region(0, DiffTextRegion::SplitLeft),
@@ -146,7 +150,7 @@ fn full_split_keeps_both_spellings_without_marking_case_only_changes(
 fn full_inline_wrap_and_copy_use_the_new_spelling(cx: &mut gpui::TestAppContext) {
     let old = format!("SELECT {}name", "id, ".repeat(128));
     let new = old.to_lowercase();
-    let (view, cx) = open_diff(
+    let (view, renderer, cx) = open_diff(
         cx,
         "ignore_case_wrap",
         DiffViewMode::Inline,
@@ -160,27 +164,24 @@ fn full_inline_wrap_and_copy_use_the_new_spelling(cx: &mut gpui::TestAppContext)
     cx.update(|_, app| view.update(app, |view, cx| view.set_diff_word_wrap(true, cx)));
     draw_and_drain_test_window(cx);
     cx.update(|window, app| {
-        view.read(app)
-            .diff_renderer
-            .clone()
-            .update(app, |pane, cx| {
-                assert_eq!(pane.diff_source_visible_len(), 2);
-                assert!(pane.diff_visible_len() > 2);
-                pane.diff_text_anchor = Some(DiffTextPos {
-                    source_visible_ix: 0,
-                    region: DiffTextRegion::Inline,
-                    offset: 0,
-                });
-                pane.diff_text_head = Some(DiffTextPos {
-                    source_visible_ix: 1,
-                    region: DiffTextRegion::Inline,
-                    offset: "FROM users;".len(),
-                });
-                pane.diff_text_selection_owner.adopt(window, cx);
-                pane.copy_selected_diff_text_to_clipboard(cx);
-                pane.set_diff_case_mode(DiffCaseMode::Sensitive, cx);
-                assert!(!pane.diff_text_has_selection());
+        renderer.update(app, |pane, cx| {
+            assert_eq!(pane.diff_source_visible_len(), 2);
+            assert!(pane.diff_visible_len() > 2);
+            pane.diff_text_anchor = Some(DiffTextPos {
+                source_visible_ix: 0,
+                region: DiffTextRegion::Inline,
+                offset: 0,
             });
+            pane.diff_text_head = Some(DiffTextPos {
+                source_visible_ix: 1,
+                region: DiffTextRegion::Inline,
+                offset: "FROM users;".len(),
+            });
+            pane.diff_text_selection_owner.adopt(window, cx);
+            pane.copy_selected_diff_text_to_clipboard(cx);
+            pane.set_diff_case_mode(DiffCaseMode::Sensitive, cx);
+            assert!(!pane.diff_text_has_selection());
+        });
     });
     assert_eq!(
         cx.read_from_clipboard().and_then(|item| item.text()),
@@ -193,7 +194,7 @@ fn full_inline_case_only_file_keeps_the_file_and_both_line_numbers(cx: &mut gpui
     let prefix = "{\n  \"lsp\": {\n    \"rust\": {\n      \"command\": [\"rust-analyzer\"],\n      \"env\": {\n        \"other\": 0,\n";
     let old = format!("{prefix}        \"RUST_LOG\": \"debug\"\n      }}\n    }}\n  }}\n}}\n");
     let new = old.replace("debug", "DEBUG");
-    let (view, cx) = open_diff(
+    let (view, renderer, cx) = open_diff(
         cx,
         "ignore_case_debug",
         DiffViewMode::Inline,
@@ -205,18 +206,15 @@ fn full_inline_case_only_file_keeps_the_file_and_both_line_numbers(cx: &mut gpui
         ),
     );
     let ignored_layout = cx.update(|_, app| {
-        view.read(app)
-            .diff_renderer
-            .clone()
-            .update(app, |pane, cx| {
-                assert_eq!(inline_text(pane), new.lines().collect::<Vec<_>>());
-                assert_eq!(pane.hosted_line_numbers(6), (Some(7), Some(7)));
-                assert!(pane.diff_nav_entries().is_empty());
-                assert!(pane.zero_row_notice().is_none());
-                let layout = pane.diff_visible_layout_key();
-                pane.set_diff_case_mode(DiffCaseMode::Sensitive, cx);
-                layout
-            })
+        renderer.update(app, |pane, cx| {
+            assert_eq!(inline_text(pane), new.lines().collect::<Vec<_>>());
+            assert_eq!(pane.hosted_line_numbers(6), (Some(7), Some(7)));
+            assert!(pane.diff_nav_entries().is_empty());
+            assert!(pane.zero_row_notice().is_none());
+            let layout = pane.diff_visible_layout_key();
+            pane.set_diff_case_mode(DiffCaseMode::Sensitive, cx);
+            layout
+        })
     });
     wait_for_main_pane_condition(
         cx,
@@ -227,7 +225,7 @@ fn full_inline_case_only_file_keeps_the_file_and_both_line_numbers(cx: &mut gpui
     );
     draw_and_drain_test_window(cx);
     cx.update(|_, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         assert_ne!(pane.diff_visible_layout_key(), ignored_layout);
         assert_eq!(pane.diff_visible_len(), 12);
         assert_eq!(pane.diff_nav_entries(), [6]);
@@ -281,28 +279,26 @@ fn line_actions_move_only_visible_edits_and_hunk_actions_keep_both_spellings(
                     new.replace("from accounts", "FROM users"),
                 ),
             };
-            let (view, cx) = open_diff(cx, "ignore_case_lines", mode, area, mixed_query());
+            let (view, renderer, cx) =
+                open_diff(cx, "ignore_case_lines", mode, area, mixed_query());
             let keyed = cx.update(|window, app| {
-                view.read(app)
-                    .diff_renderer
-                    .clone()
-                    .update(app, |pane, cx| {
-                        let end = pane.diff_visible_len() - 1;
-                        pane.diff_selection_range = Some((0, end));
-                        let keyed = pane.selected_diff_lines_patch(action).unwrap();
-                        let region = match mode {
-                            DiffViewMode::Inline => DiffTextRegion::Inline,
-                            DiffViewMode::Split => DiffTextRegion::SplitRight,
-                        };
-                        pane.open_diff_editor_context_menu(
-                            1,
-                            region,
-                            point(px(40.), px(40.)),
-                            window,
-                            cx,
-                        );
-                        keyed
-                    })
+                renderer.update(app, |pane, cx| {
+                    let end = pane.diff_visible_len() - 1;
+                    pane.diff_selection_range = Some((0, end));
+                    let keyed = pane.selected_diff_lines_patch(action).unwrap();
+                    let region = match mode {
+                        DiffViewMode::Inline => DiffTextRegion::Inline,
+                        DiffViewMode::Split => DiffTextRegion::SplitRight,
+                    };
+                    pane.open_diff_editor_context_menu(
+                        1,
+                        region,
+                        point(px(40.), px(40.)),
+                        window,
+                        cx,
+                    );
+                    keyed
+                })
             });
             assert_eq!(
                 apply_sql_patch(before, &keyed, action),
@@ -352,7 +348,7 @@ fn line_actions_move_only_visible_edits_and_hunk_actions_keep_both_spellings(
 #[gpui::test]
 fn neutral_pair_offers_its_whole_hunk_without_a_line_action(cx: &mut gpui::TestAppContext) {
     for mode in [DiffViewMode::Inline, DiffViewMode::Split] {
-        let (view, cx) = open_diff(
+        let (view, renderer, cx) = open_diff(
             cx,
             "ignore_case_hunk",
             mode,
@@ -360,28 +356,19 @@ fn neutral_pair_offers_its_whole_hunk_without_a_line_action(cx: &mut gpui::TestA
             mixed_query(),
         );
         cx.update(|window, app| {
-            view.read(app)
-                .diff_renderer
-                .clone()
-                .update(app, |pane, cx| {
-                    pane.diff_selection_range = Some((0, 0));
-                    assert!(
-                        pane.selected_diff_lines_patch(DiffLineAction::Stage)
-                            .is_none()
-                    );
-                    let region = if mode == DiffViewMode::Inline {
-                        DiffTextRegion::Inline
-                    } else {
-                        DiffTextRegion::SplitRight
-                    };
-                    pane.open_diff_editor_context_menu(
-                        0,
-                        region,
-                        point(px(40.), px(40.)),
-                        window,
-                        cx,
-                    );
-                });
+            renderer.update(app, |pane, cx| {
+                pane.diff_selection_range = Some((0, 0));
+                assert!(
+                    pane.selected_diff_lines_patch(DiffLineAction::Stage)
+                        .is_none()
+                );
+                let region = if mode == DiffViewMode::Inline {
+                    DiffTextRegion::Inline
+                } else {
+                    DiffTextRegion::SplitRight
+                };
+                pane.open_diff_editor_context_menu(0, region, point(px(40.), px(40.)), window, cx);
+            });
         });
         cx.update(|_, app| {
             assert!(matches!(
@@ -404,7 +391,7 @@ fn the_gutter_adds_one_visible_line_before_the_ignored_following_line(
     cx: &mut gpui::TestAppContext,
 ) {
     use gitcomet_core::domain::DiffLineKind;
-    let (view, cx) = open_diff(
+    let (_view, renderer, cx) = open_diff(
         cx,
         "ignore_case_gutter",
         DiffViewMode::Inline,
@@ -412,7 +399,7 @@ fn the_gutter_adds_one_visible_line_before_the_ignored_following_line(
         mixed_query(),
     );
     let patch = cx.update(|_, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         assert!(pane.diff_stage_gutter_patch(0, DiffLineKind::Add).is_none());
         pane.diff_stage_gutter_patch(2, DiffLineKind::Add).unwrap()
     });
@@ -425,21 +412,14 @@ fn the_gutter_adds_one_visible_line_before_the_ignored_following_line(
 
 #[gpui::test]
 fn same_target_reload_keeps_a_merged_row_out_of_line_actions(cx: &mut gpui::TestAppContext) {
-    let (view, cx) = open_diff(
+    let (view, renderer, cx) = open_diff(
         cx,
         "ignore_case_reload",
         DiffViewMode::Inline,
         DiffArea::Unstaged,
         mixed_query(),
     );
-    let mut repo = cx.update(|_, app| {
-        view.read(app)
-            .diff_renderer
-            .read(app)
-            .active_repo()
-            .unwrap()
-            .clone()
-    });
+    let mut repo = cx.update(|_, app| renderer.read(app).active_repo().unwrap().clone());
     let ready = std::mem::replace(
         &mut repo.diff_state.diff,
         gitcomet_state::model::Loadable::Loading,
@@ -453,14 +433,11 @@ fn same_target_reload_keeps_a_merged_row_out_of_line_actions(cx: &mut gpui::Test
     });
     draw_and_drain_test_window(cx);
     cx.update(|_, app| {
-        view.read(app)
-            .diff_renderer
-            .clone()
-            .update(app, |pane, cx| {
-                assert!(pane.patch_diff_row_len() > 0);
-                pane.set_diff_case_mode(DiffCaseMode::Sensitive, cx);
-                pane.set_diff_case_mode(DiffCaseMode::Ignore, cx);
-            });
+        renderer.update(app, |pane, cx| {
+            assert!(pane.patch_diff_row_len() > 0);
+            pane.set_diff_case_mode(DiffCaseMode::Sensitive, cx);
+            pane.set_diff_case_mode(DiffCaseMode::Ignore, cx);
+        });
     });
     repo.diff_state.diff = ready;
     repo.diff_state.diff_rev += 1;
@@ -480,7 +457,7 @@ fn same_target_reload_keeps_a_merged_row_out_of_line_actions(cx: &mut gpui::Test
     );
     draw_and_drain_test_window(cx);
     cx.update(|_, app| {
-        view.read(app).diff_renderer.clone().update(app, |pane, _| {
+        renderer.update(app, |pane, _| {
             assert_eq!(pane.diff_visible_len(), 5);
             pane.diff_selection_range = Some((0, 0));
             assert!(
@@ -494,7 +471,7 @@ fn same_target_reload_keeps_a_merged_row_out_of_line_actions(cx: &mut gpui::Test
 #[gpui::test]
 fn case_and_crlf_edits_remain_visible_and_stageable(cx: &mut gpui::TestAppContext) {
     let (old, new) = ("SELECT name\r\n", "select name\n");
-    let (view, cx) = open_diff(
+    let (_view, renderer, cx) = open_diff(
         cx,
         "ignore_case_crlf",
         DiffViewMode::Inline,
@@ -502,7 +479,7 @@ fn case_and_crlf_edits_remain_visible_and_stageable(cx: &mut gpui::TestAppContex
         sql_diff("@@ -1 +1 @@\n-SELECT name\r\n+select name\n", old, new),
     );
     let patch = cx.update(|_, app| {
-        view.read(app).diff_renderer.clone().update(app, |pane, _| {
+        renderer.update(app, |pane, _| {
             assert_eq!(pane.diff_visible_len(), 2);
             assert_eq!(pane.diff_nav_entries(), [0]);
             pane.diff_selection_range = Some((0, 1));

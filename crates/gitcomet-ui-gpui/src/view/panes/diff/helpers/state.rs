@@ -173,16 +173,15 @@ pub(in crate::view) struct CollapsedDiffHunk {
     pub(in crate::view) src_ix: usize,
     pub(in crate::view) base_row_start: usize,
     pub(in crate::view) base_row_end_exclusive: usize,
-    pub(in crate::view) has_additions: bool,
-    pub(in crate::view) has_removals: bool,
-    pub(in crate::view) reveal_up_lines: usize,
-    pub(in crate::view) reveal_down_lines: usize,
+    pub(in crate::view) case_only: bool,
+    pub(in crate::view) reveal: CollapsedDiffReveal,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) struct CollapsedDiffReveal {
     pub(in crate::view) up_lines: usize,
     pub(in crate::view) down_lines: usize,
+    pub(in crate::view) case_changes: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]

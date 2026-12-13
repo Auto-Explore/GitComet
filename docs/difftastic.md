@@ -24,7 +24,9 @@ Standalone GUI file comparisons also use full sources and support both engines. 
 
 **Line by line** compares case by default. Turn on **Ignore case** in the diff viewer to ignore changes in capitalization. In **Full** mode, **Inline** shows the new spelling once with both line numbers. **Split** keeps each side's spelling without highlighting the case change. If `SELECT name` becomes `select email`, the word highlights cover `name` and `email`. The search box has its own case setting.
 
-**Stage hunk**, **Unstage hunk**, and **Discard hunk** apply the entire Git hunk, including ignored changes in capitalization. Selected-line actions leave ignored case changes in place.
+In **Collapsed** mode, lines that differ only by case are hidden, even beside other edits. The line numbers still refer to the original files. A hunk that changes only capitalization shows **Only letter case differs.** Use **Show changes** to see both spellings highlighted for that hunk. **Hide changes** folds it again. The rest of the file stays in Ignore case mode.
+
+Right-click a hunk or use **Hunk actions** on the empty view. **Stage hunk**, **Unstage hunk**, and **Discard hunk** apply the entire Git hunk, including ignored changes in capitalization. Selected-line actions affect only visible edits, including case changes you have revealed.
 
 ## Partial stage, unstage, and discard
 

@@ -4,6 +4,7 @@ use super::{
     ResizeDividerDrag, components, diff_split_drag_params, empty_diff_text_document,
     next_diff_split_drag_ratio,
 };
+use crate::kit::click::PointerClickExt as _;
 use crate::view::panes::diff::ZeroRowNotice;
 use crate::view::panes::diff::helpers::state::DiffHorizontalScrollColumn;
 use gpui::{
@@ -39,6 +40,85 @@ impl DiffRenderer {
         }
     }
 
+    fn render_zero_row_notice(
+        &self,
+        notice: ZeroRowNotice,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let buttons = div().flex().flex_wrap().justify_center().gap_2();
+        let state = components::empty_state(theme, notice.title(), notice.message())
+            .text_center()
+            .debug_selector(|| notice.debug_selector().to_string());
+        match notice {
+            ZeroRowNotice::OnlyCaseDiffers { src_ix } => state
+                .id("diff_case_notice")
+                .size_full()
+                .on_pointer_click(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                        this.open_diff_hunk_menu_at(src_ix, e.position, window, cx);
+                    }),
+                )
+                .child(
+                    buttons
+                        .child(
+                            components::Button::new(
+                                format!("diff_case_show_{src_ix}"),
+                                "Show changes",
+                            )
+                            .style(components::ButtonStyle::Filled)
+                            .on_click(
+                                theme,
+                                cx,
+                                move |this, _, _, cx| this.toggle_case_hunk(src_ix, cx),
+                            ),
+                        )
+                        .when(self.diff_stage_gutter_area().is_some(), |buttons| {
+                            buttons.child(
+                                components::Button::new("diff_case_hunk_actions", "Hunk actions")
+                                    .style(components::ButtonStyle::Outlined)
+                                    .on_click(theme, cx, move |this, e, window, cx| {
+                                        this.open_diff_hunk_menu_at(
+                                            src_ix,
+                                            e.position(),
+                                            window,
+                                            cx,
+                                        )
+                                    }),
+                            )
+                        }),
+                )
+                .into_any_element(),
+            ZeroRowNotice::OnlyTextDiffers => state
+                .size_full()
+                .child(
+                    buttons
+                        .child(
+                            components::Button::new("difftastic_show_full", "Show full text")
+                                .on_click(theme, cx, |this, _, _, cx| {
+                                    this.set_diff_content_mode(DiffContentMode::Full, cx)
+                                }),
+                        )
+                        .child(
+                            components::Button::new(
+                                "difftastic_show_line_changes",
+                                "Show line changes",
+                            )
+                            .on_click(theme, cx, |this, _, _, cx| this.show_line_changes(cx)),
+                        ),
+                )
+                .into_any_element(),
+            ZeroRowNotice::NoChanges
+            | ZeroRowNotice::EmptyFile { .. }
+            | ZeroRowNotice::NoChangedLines { .. } => empty_diff_text_document(
+                cx.entity(),
+                DiffTextRegion::Inline,
+                state.into_any_element(),
+            ),
+        }
+    }
+
     pub(super) fn render_text_diff(
         &mut self,
         theme: AppTheme,
@@ -53,45 +133,7 @@ impl DiffRenderer {
         self.maybe_advance_after_stage();
 
         if let Some(notice) = self.zero_row_notice() {
-            let state = components::empty_state(theme, notice.title(), notice.message())
-                .text_center()
-                .debug_selector(|| notice.debug_selector().to_string());
-            match notice {
-                ZeroRowNotice::OnlyTextDiffers => state
-                    .size_full()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .justify_center()
-                            .gap_2()
-                            .child(
-                                components::Button::new("difftastic_show_full", "Show full text")
-                                    .on_click(theme, cx, |this, _, _, cx| {
-                                        this.set_diff_content_mode(DiffContentMode::Full, cx)
-                                    }),
-                            )
-                            .child(
-                                components::Button::new(
-                                    "difftastic_show_line_changes",
-                                    "Show line changes",
-                                )
-                                .on_click(
-                                    theme,
-                                    cx,
-                                    |this, _, _, cx| this.show_line_changes(cx),
-                                ),
-                            ),
-                    )
-                    .into_any_element(),
-                ZeroRowNotice::NoChanges
-                | ZeroRowNotice::EmptyFile { .. }
-                | ZeroRowNotice::NoChangedLines { .. } => empty_diff_text_document(
-                    cx.entity(),
-                    DiffTextRegion::Inline,
-                    state.into_any_element(),
-                ),
-            }
+            self.render_zero_row_notice(notice, theme, cx)
         } else if self.diff_visible_len() == 0 {
             components::empty_state(theme, "Diff", "Nothing to render.").into_any_element()
         } else {
