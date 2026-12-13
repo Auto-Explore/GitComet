@@ -45,7 +45,14 @@ pub(super) fn model(
         }
 
         let menu_state = submodule::menu_state(this, repo_id, path);
-        if menu_state.status.is_some() || repo.spec.workdir.join(path).is_dir() {
+        if menu_state.status.is_some()
+            || repo
+                .spec
+                .workdir
+                .join(path)
+                .symlink_metadata()
+                .is_ok_and(|metadata| metadata.is_dir())
+        {
             Some(menu_state)
         } else {
             None

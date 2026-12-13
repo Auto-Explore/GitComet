@@ -178,3 +178,19 @@ fn staged_rename_uses_the_source_in_head_and_the_destination_in_the_index() {
     assert!(files.new.ends_with("new.txt"));
     assert_eq!(fs::read(files.new).unwrap(), b"original");
 }
+
+#[cfg(unix)]
+#[test]
+fn staged_directory_symlinks_compare_the_link_text() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    fs::create_dir(root.join("src")).unwrap();
+    std::os::unix::fs::symlink("src", root.join("alias")).unwrap();
+    git(root, &["add", "alias"]);
+    let repo = gitcomet_git_gix::GixBackend.open(root).unwrap();
+    let target = DiffTarget::working_tree("alias".into(), DiffArea::Staged);
+    let files = Snapshots::load(repo.as_ref(), &target, Some(FileStatusKind::Added)).unwrap();
+    assert_eq!(fs::read(files.old).unwrap(), b"");
+    assert_eq!(fs::read(files.new).unwrap(), b"src");
+}

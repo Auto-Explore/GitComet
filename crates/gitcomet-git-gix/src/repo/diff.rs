@@ -873,7 +873,12 @@ impl GixRepo {
         };
         let path = to_repo_path(path, &self.spec.workdir)?;
         if matches!(target, DiffTarget::WorkingTree { .. })
-            && self.spec.workdir.join(&path).is_dir()
+            && self
+                .spec
+                .workdir
+                .join(&path)
+                .symlink_metadata()
+                .is_ok_and(|metadata| metadata.is_dir())
         {
             return Ok(None);
         }
