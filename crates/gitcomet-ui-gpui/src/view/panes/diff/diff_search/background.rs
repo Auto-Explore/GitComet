@@ -440,6 +440,7 @@ impl DiffRenderer {
         let collapsed = (!source_lines && self.is_collapsed_diff_projection_active())
             .then(|| self.collapsed_diff_visible_rows.clone());
         let collapsed_rows = collapsed.is_some();
+        let content_mode = self.effective_diff_content_mode();
         let file_view = if source_lines {
             self.rendered_file_diff_cache_is_current()
         } else {
@@ -558,7 +559,7 @@ impl DiffRenderer {
                     let raw = if file_view {
                         if view == DiffViewMode::Inline {
                             if let Some(provider) = &inline {
-                                provider.render_data(ix).map(|row| row.text)
+                                provider.render_data(ix, content_mode).map(|row| row.text)
                             } else {
                                 inline_rows
                                     .get(ix)

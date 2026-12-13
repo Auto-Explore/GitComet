@@ -341,6 +341,25 @@ fn file_diff_visual_kinds_ignoring_case_keep_a_final_newline_change() {
 }
 
 #[test]
+fn patch_aligned_file_ignore_case_keeps_the_line_losing_its_newline() {
+    use gitcomet_core::domain::{Diff, DiffArea, DiffTarget, FileDiffText};
+    let file = FileDiffText::new(
+        "query.sql".into(),
+        Some("SELECT name\nFROM users;\n".into()),
+        Some("select name\nfrom users;".into()),
+    );
+    let patch = Diff::from_unified(
+        DiffTarget::working_tree("query.sql".into(), DiffArea::Unstaged),
+        "@@ -1,2 +1,2 @@\n-SELECT name\n-FROM users;\n+select name\n+from users;\n\\ No newline at end of file\n",
+    );
+    let result =
+        build_file_diff_cache_rebuild_with_patch(&file, Path::new("."), Some(&patch), IGNORE_CASE)
+            .unwrap();
+    assert_eq!(result.row_provider.change_blocks(), vec![1..2]);
+    assert_eq!(result.inline_row_provider.change_blocks(), vec![2..4]);
+}
+
+#[test]
 fn file_diff_visual_kinds_ignore_line_break_only_changes() {
     let source = streamed_file_diff_source_for_test_with_mode(
         "foo\nbar\n",

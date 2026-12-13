@@ -326,7 +326,7 @@ fn a_line_changed_on_one_side_is_one_row_showing_that_side() {
     let rows: Vec<_> = (0..6)
         .map(|row| {
             let line = inline.source.inline_row(row).unwrap();
-            let data = inline.source.inline_row_render_data(row).unwrap();
+            let data = inline.render_data(row, DiffContentMode::Full).unwrap();
             assert_eq!(
                 (data.kind, data.old_line, data.new_line),
                 (line.kind, line.old_line, line.new_line)
