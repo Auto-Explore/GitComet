@@ -59,16 +59,19 @@ pub fn syntax_highlight_style(
     kind: SyntaxTokenKind,
 ) -> Option<gpui::HighlightStyle> {
     let fg = syntax_highlight_color(theme, kind)?;
-    let mut style = gpui::HighlightStyle {
-        color: Some(fg.into_color()),
-        ..gpui::HighlightStyle::default()
-    };
-    if theme.metrics.italic_comments
+    let font_style = if theme.metrics.italic_comments
         && matches!(kind, SyntaxTokenKind::Comment | SyntaxTokenKind::CommentDoc)
     {
-        style.font_style = Some(gpui::FontStyle::Italic);
-    }
-    Some(style)
+        gpui::FontStyle::Italic
+    } else {
+        gpui::FontStyle::Normal
+    };
+    Some(gpui::HighlightStyle {
+        color: Some(fg.into_color()),
+        font_weight: Some(gpui::FontWeight::NORMAL),
+        font_style: Some(font_style),
+        ..gpui::HighlightStyle::default()
+    })
 }
 
 /// Every token kind's style for one theme, resolved once.
@@ -125,26 +128,79 @@ mod tests {
         })
     }
 
-    fn font_style(theme: AppTheme, kind: SyntaxTokenKind) -> Option<gpui::FontStyle> {
-        syntax_highlight_style(theme, kind)
-            .expect("the kind is styled")
-            .font_style
+    #[test]
+    fn syntax_keeps_normal_weight_and_only_comments_can_be_italic() {
+        use gpui::{FontStyle, FontWeight, TextStyle};
+
+        for enabled in [false, true] {
+            let palette = SyntaxHighlightPalette::new(theme_with_italic_comments(enabled));
+            for kind in SyntaxTokenKind::ALL {
+                let Some(style) = palette.style(kind) else {
+                    continue;
+                };
+                let comment =
+                    matches!(kind, SyntaxTokenKind::Comment | SyntaxTokenKind::CommentDoc);
+                let expected = if enabled && comment {
+                    FontStyle::Italic
+                } else {
+                    FontStyle::Normal
+                };
+                for weight in [FontWeight::NORMAL, FontWeight::SEMIBOLD, FontWeight::BOLD] {
+                    let parent = TextStyle {
+                        font_weight: weight,
+                        font_style: FontStyle::Italic,
+                        ..TextStyle::default()
+                    };
+                    let font = parent.highlight(style).font();
+                    assert_eq!(font.weight, FontWeight::NORMAL, "{kind:?} under {weight}");
+                    assert_eq!(font.style, expected, "{kind:?} with toggle {enabled}");
+                }
+            }
+        }
     }
 
-    #[test]
-    fn comments_render_upright_unless_italic_comments_is_on() {
-        let upright = theme_with_italic_comments(false);
-        let italic = theme_with_italic_comments(true);
-        for kind in [SyntaxTokenKind::Comment, SyntaxTokenKind::CommentDoc] {
-            assert_eq!(font_style(upright, kind), None, "{kind:?}");
-            assert_eq!(
-                font_style(italic, kind),
-                Some(gpui::FontStyle::Italic),
-                "{kind:?}"
-            );
-        }
-        assert_eq!(font_style(italic, SyntaxTokenKind::Keyword), None);
-        assert_eq!(font_style(italic, SyntaxTokenKind::String), None);
+    #[gpui::test]
+    fn toggling_comments_never_selects_a_heavier_font_face(cx: &mut gpui::TestAppContext) {
+        use gpui::{TextStyle, font, px};
+
+        crate::test_support::use_real_text_backend_with_startup_font(cx);
+        cx.update(|app| crate::bundled_fonts::register_after_first_frame(app).unwrap());
+        let cx = cx.add_empty_window();
+        cx.update(|window, _| {
+            let system = window.text_system();
+            for family in ["Lilex", "IBM Plex Sans", "Fira Code"] {
+                let base = TextStyle {
+                    font_family: family.into(),
+                    ..TextStyle::default()
+                };
+                let regular = system.resolve_font(&font(family));
+                let italic = system.resolve_font(&font(family).italic());
+                for enabled in [false, true, false] {
+                    let palette = SyntaxHighlightPalette::new(theme_with_italic_comments(enabled));
+                    let comment = if enabled { italic } else { regular };
+                    for kind in [SyntaxTokenKind::Comment, SyntaxTokenKind::CommentDoc] {
+                        let text = "if // note";
+                        let highlights = [
+                            (
+                                0..2,
+                                palette.style(SyntaxTokenKind::KeywordControl).unwrap(),
+                            ),
+                            (3..text.len(), palette.style(kind).unwrap()),
+                        ];
+                        let runs =
+                            crate::text_runs::text_runs_for_highlights(text, &base, &highlights);
+                        let line = system.shape_line(text.into(), px(14.), &runs);
+                        let faces: Vec<_> =
+                            line.paint_fragments.iter().map(|r| r.font_id).collect();
+                        assert_eq!(
+                            faces,
+                            [regular, regular, comment],
+                            "{family} {kind:?}, italic {enabled}"
+                        );
+                    }
+                }
+            }
+        });
     }
 
     #[test]
@@ -169,7 +225,7 @@ mod tests {
         let theme = AppTheme::gitcomet_dark();
         let style = syntax_highlight_style(theme, SyntaxTokenKind::KeywordControl)
             .expect("control keywords are styled");
-        assert_eq!(style.font_weight, None);
+        assert_eq!(style.font_weight, Some(gpui::FontWeight::NORMAL));
         assert_eq!(style.color, Some(theme.syntax.keyword_control.into_color()));
     }
 
