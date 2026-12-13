@@ -19,7 +19,7 @@ esac
 # dependency list.
 BUNDLED_ASSET_LICENSE_ROWS=(
   $'Fira Code\t6.2-103-ge50b177\tSIL OFL-1.1'
-  $'IBM Plex Sans\t3.005\tSIL OFL-1.1'
+  $'IBM Plex Sans\t3.006\tSIL OFL-1.1'
   $'IBM Plex Sans Arabic\t1.005\tSIL OFL-1.1'
   $'IBM Plex Math\t1.000\tSIL OFL-1.1'
   $'Noto Emoji\t3.002\tSIL OFL-1.1'
