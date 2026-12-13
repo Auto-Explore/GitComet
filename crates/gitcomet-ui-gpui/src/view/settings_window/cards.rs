@@ -1097,50 +1097,38 @@ impl SettingsWindowView {
                 }),
             );
 
-        let diff_whitespace_mode_row = self
-            .toggle_row(
-                "settings_window_diff_whitespace_mode",
-                "Show whitespace changes",
-                self.diff_whitespace_mode == DiffWhitespaceMode::Show,
-                theme,
-            )
-            .on_activate(
+        let toggle = |id: &'static str,
+                      label: &'static str,
+                      enabled: bool,
+                      action: fn(&mut Self, &mut gpui::Context<Self>)| {
+            self.toggle_row(id, label, enabled, theme).on_activate(
                 false,
                 controls::ControlActivation::Action,
-                cx.listener(|this, _e: &ClickEvent, _window, cx| {
-                    this.set_diff_whitespace_mode(this.diff_whitespace_mode.toggled(), cx);
-                }),
-            );
+                cx.listener(move |this, _e: &ClickEvent, _window, cx| action(this, cx)),
+            )
+        };
+        let diff_whitespace_mode_row = toggle(
+            "settings_window_diff_whitespace_mode",
+            "Show whitespace changes",
+            self.diff_whitespace_mode == DiffWhitespaceMode::Show,
+            |this, cx| this.set_diff_whitespace_mode(this.diff_whitespace_mode.toggled(), cx),
+        );
 
-        let diff_reveal_whitespace_chars_row = self
-            .toggle_row(
-                "settings_window_diff_reveal_whitespace_chars",
-                "Reveal whitespace characters",
-                self.diff_reveal_whitespace_chars,
-                theme,
-            )
-            .on_activate(
-                false,
-                controls::ControlActivation::Action,
-                cx.listener(|this, _e: &ClickEvent, _window, cx| {
-                    this.set_diff_reveal_whitespace_chars(!this.diff_reveal_whitespace_chars, cx);
-                }),
-            );
+        let diff_reveal_whitespace_chars_row = toggle(
+            "settings_window_diff_reveal_whitespace_chars",
+            "Reveal whitespace characters",
+            self.diff_reveal_whitespace_chars,
+            |this, cx| {
+                this.set_diff_reveal_whitespace_chars(!this.diff_reveal_whitespace_chars, cx)
+            },
+        );
 
-        let diff_word_wrap_row = self
-            .toggle_row(
-                "settings_window_diff_word_wrap",
-                "Word wrap",
-                self.diff_word_wrap,
-                theme,
-            )
-            .on_activate(
-                false,
-                controls::ControlActivation::Action,
-                cx.listener(|this, _e: &ClickEvent, _window, cx| {
-                    this.set_diff_word_wrap(!this.diff_word_wrap, cx);
-                }),
-            );
+        let diff_word_wrap_row = toggle(
+            "settings_window_diff_word_wrap",
+            "Word wrap",
+            self.diff_word_wrap,
+            |this, cx| this.set_diff_word_wrap(!this.diff_word_wrap, cx),
+        );
 
         let diff_tab_size_row = self
             .summary_row(
@@ -1158,35 +1146,19 @@ impl SettingsWindowView {
                 }),
             );
 
-        let diff_show_line_numbers_row = self
-            .toggle_row(
-                "settings_window_diff_show_line_numbers",
-                "Show line numbers",
-                self.diff_show_line_numbers,
-                theme,
-            )
-            .on_activate(
-                false,
-                controls::ControlActivation::Action,
-                cx.listener(|this, _e: &ClickEvent, _window, cx| {
-                    this.set_diff_show_line_numbers(!this.diff_show_line_numbers, cx);
-                }),
-            );
+        let diff_show_line_numbers_row = toggle(
+            "settings_window_diff_show_line_numbers",
+            "Show line numbers",
+            self.diff_show_line_numbers,
+            |this, cx| this.set_diff_show_line_numbers(!this.diff_show_line_numbers, cx),
+        );
 
-        let diff_italic_comments_row = self
-            .toggle_row(
-                "settings_window_diff_italic_comments",
-                "Render comments as italic",
-                self.appearance_metrics.italic_comments,
-                theme,
-            )
-            .on_activate(
-                false,
-                controls::ControlActivation::Action,
-                cx.listener(|this, _e: &ClickEvent, _window, cx| {
-                    this.set_italic_comments(!this.appearance_metrics.italic_comments, cx);
-                }),
-            );
+        let diff_italic_comments_row = toggle(
+            "settings_window_diff_italic_comments",
+            "Render comments as italic",
+            self.appearance_metrics.italic_comments,
+            |this, cx| this.set_italic_comments(!this.appearance_metrics.italic_comments, cx),
+        );
 
         let mut diff_card = self.card("settings_window_diff_card", "Diff", theme).child(
             self.summary_row(

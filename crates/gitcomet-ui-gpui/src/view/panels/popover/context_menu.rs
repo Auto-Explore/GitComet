@@ -1392,11 +1392,7 @@ impl PopoverHost {
         let model_for_keys = model.clone();
         let model_for_mouse = model.clone();
         let tooltip_host = self.tooltip_host.clone();
-        let entry_tooltips = model.entry_tooltips.clone();
-        let entry_details = model.entry_details.clone();
-        let entry_debug_selectors = model.entry_debug_selectors.clone();
         let slots = context_menu_slots(model.items.len(), &model.groups);
-        let shortcut_keycaps = model.shortcut_keycaps;
 
         let focus = self.context_menu_focus_handle.clone();
         // No fallback highlight: the menu opens with nothing selected (like
@@ -1640,13 +1636,15 @@ impl PopoverHost {
                             action,
                         } => {
                             let selected = selected_for_render == Some(ix);
-                            let debug_selector = entry_debug_selectors
+                            let debug_selector = model
+                                .entry_debug_selectors
                                 .get(&ix)
                                 .map(|selector| selector.to_string())
                                 .unwrap_or_else(|| {
                                     context_menu_entry_debug_selector(label.as_ref())
                                 });
-                            let tooltip_text = entry_tooltips
+                            let tooltip_text = model
+                                .entry_tooltips
                                 .get(&ix)
                                 .cloned()
                                 .or_else(|| context_menu_entry_tooltip(action.as_ref()));
@@ -1664,11 +1662,11 @@ impl PopoverHost {
                                 ("context_menu_entry", ix),
                                 label,
                             )
-                            .detail(entry_details.get(&ix).cloned())
+                            .detail(model.entry_details.get(&ix).cloned())
                             .icon(icon_slot)
                             .tone(tone)
                             .shortcut(shortcut)
-                            .shortcut_keycaps(shortcut_keycaps)
+                            .shortcut_keycaps(model.shortcut_keycaps)
                             .selected(selected)
                             .disabled(disabled)
                             .tooltip_host(tooltip_host.clone())

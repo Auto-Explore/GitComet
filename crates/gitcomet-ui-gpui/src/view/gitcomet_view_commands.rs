@@ -6,7 +6,8 @@ use super::{
     DiffViewMode, GitCometView, IncreaseUiScale, Loadable, Msg, NewWindow, OpenRepository,
     PopoverKind, PullMode, PushRequest, RemotePopoverKind, RepoPopoverKind, ResetUiScale,
     StashPickerPurpose, SubmodulePopoverKind, ToggleRevealCommit, Window, WorktreePopoverKind,
-    command_palette, components, head_branch_has_live_upstream, head_is_detached, push_request,
+    command_palette, components, head_branch_has_live_upstream, head_is_detached, preference_sync,
+    push_request,
 };
 use crate::kit::search_keys::OpenActiveViewSearch;
 
@@ -382,23 +383,14 @@ impl GitCometView {
                 };
                 self.set_diff_view_mode(next, cx);
             }
-            Command::ToggleDiffWordWrap => {
-                self.set_diff_word_wrap(!self.diff_word_wrap, cx);
-            }
+            Command::ToggleDiffWordWrap => self.set_diff_word_wrap(!self.diff_word_wrap, cx),
             Command::ToggleLineNumbers => {
-                self.set_diff_show_line_numbers(!self.diff_show_line_numbers, cx);
+                self.set_diff_show_line_numbers(!self.diff_show_line_numbers, cx)
             }
             Command::ToggleWhitespaceChars => {
                 self.set_diff_reveal_whitespace_chars(!self.diff_reveal_whitespace_chars, cx);
             }
-            Command::ToggleItalicComments => cx.defer(|cx| {
-                let current = crate::appearance::current(cx);
-                let next = crate::appearance::Appearance {
-                    italic_comments: !current.italic_comments,
-                    ..current
-                };
-                super::preference_sync::publish_appearance(next, cx);
-            }),
+            Command::ToggleItalicComments => preference_sync::update_italic_comments(cx, |on| !on),
             Command::CreateBranch => {
                 if let Some(repo_id) = self.active_repo_id()
                     && let Some(window) = window

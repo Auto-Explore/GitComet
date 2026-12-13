@@ -480,8 +480,6 @@ pub fn load_from_path(path: &Path) -> UiSession {
         .mergetool_window_width
         .zip(file.mergetool_window_height)
         .or(file.window_width.zip(file.window_height));
-    let recent_repos = parse_path_list(file.recent_repos.unwrap_or_default());
-    let pinned_repos = parse_path_list(file.pinned_repos.unwrap_or_default());
     let repo_sidebar_collapsed_items =
         parse_path_keyed_string_sets(file.repo_sidebar_collapsed_items.unwrap_or_default());
     let repo_sidebar_pinned_branches =
@@ -490,13 +488,13 @@ pub fn load_from_path(path: &Path) -> UiSession {
         workspaces,
         open_repos,
         active_repo,
-        recent_repos,
+        recent_repos: parse_path_list(file.recent_repos.unwrap_or_default()),
         recent_documents: parse_path_list(file.recent_documents.unwrap_or_default())
             .into_iter()
             .filter(|p| p.is_absolute())
             .take(50)
             .collect(),
-        pinned_repos,
+        pinned_repos: parse_path_list(file.pinned_repos.unwrap_or_default()),
         repo_picker_sort: file.repo_picker_sort,
         repo_picker_collapsed_sections: file.repo_picker_collapsed_sections.unwrap_or_default(),
         repo_sidebar_collapsed_items,

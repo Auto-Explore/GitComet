@@ -1417,14 +1417,9 @@ fn italic_comments_toggle_restyles_every_main_window(cx: &mut gpui::TestAppConte
             })
             .unwrap();
         settings_cx.update(|_, app| {
-            assert_eq!(crate::appearance::current(app).italic_comments, enabled);
             for view in [&first, &second] {
                 let root = view.read(app);
-                assert_eq!(root.theme.metrics.italic_comments, enabled);
-                assert_eq!(
-                    root.diff_renderer.read(app).theme.metrics.italic_comments,
-                    enabled
-                );
+                crate::view::test_support::assert_italic_comments(root, app, enabled);
                 let window_theme =
                     AppTheme::for_window(app, root.window_handle.window_id()).unwrap();
                 assert_eq!(window_theme.metrics.italic_comments, enabled);

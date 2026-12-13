@@ -1,6 +1,17 @@
 use super::preference_change::PreferenceChange;
 use super::*;
 
+pub(in crate::view) fn update_italic_comments(
+    cx: &mut App,
+    change: impl FnOnce(bool) -> bool + 'static,
+) {
+    cx.defer(move |cx| {
+        let mut next = crate::appearance::current(cx);
+        next.italic_comments = change(next.italic_comments);
+        publish_appearance(next, cx);
+    });
+}
+
 pub(in crate::view) fn publish_appearance(next: crate::appearance::Appearance, cx: &mut App) {
     cx.set_global(next);
     let settings = appearance_ui_settings(next);

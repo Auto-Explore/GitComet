@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::panels::tests::diff_renderer;
 
 fn open_mergetool_settings_and_draw(
     view: &gpui::Entity<GitCometView>,
@@ -50,10 +51,10 @@ fn view_mode_segments_render_and_switch_the_resolver_view(cx: &mut gpui::TestApp
         .expect("expected the 2-way segment");
 
     click_debug_selector(cx, "mergetool_view_three_way");
+    let renderer = diff_renderer(cx, &view);
     cx.update(|_window, app| {
-        let diff_renderer = view.read(app).diff_renderer.clone();
         assert_eq!(
-            diff_renderer.read(app).conflict_resolver.view_mode,
+            renderer.read(app).conflict_resolver.view_mode,
             ConflictResolverViewMode::ThreeWay,
         );
     });
@@ -64,10 +65,10 @@ fn view_mode_segments_render_and_switch_the_resolver_view(cx: &mut gpui::TestApp
         assert!(view.read(app).popover_host.read(app).is_open());
     });
     click_debug_selector(cx, "mergetool_view_two_way");
+    let renderer = diff_renderer(cx, &view);
     cx.update(|_window, app| {
-        let diff_renderer = view.read(app).diff_renderer.clone();
         assert_eq!(
-            diff_renderer.read(app).conflict_resolver.view_mode,
+            renderer.read(app).conflict_resolver.view_mode,
             ConflictResolverViewMode::TwoWayDiff,
         );
     });
@@ -86,13 +87,10 @@ fn the_minimap_has_no_row_in_the_settings_menu(cx: &mut gpui::TestAppContext) {
     });
 
     // Seed enough resolver state that a mode row would have been shown.
-    cx.update(|_window, app| {
-        let diff_renderer = view.read(app).diff_renderer.clone();
-        diff_renderer.update(app, |pane, _cx| {
-            pane.conflict_resolver.minimap_bands =
-                vec![gitcomet_core::merge::MinimapRowKind::Unchanged; 8].into();
-            pane.conflict_resolver.three_way_text.base = "alpha\nbeta\n".into();
-        });
+    diff_renderer(cx, &view).update(cx, |pane, _cx| {
+        pane.conflict_resolver.minimap_bands =
+            vec![gitcomet_core::merge::MinimapRowKind::Unchanged; 8].into();
+        pane.conflict_resolver.three_way_text.base = "alpha\nbeta\n".into();
     });
     open_mergetool_settings_and_draw(&view, cx);
 
@@ -149,14 +147,9 @@ fn italic_comments_entry_follows_and_sets_the_shared_appearance(cx: &mut gpui::T
         click_debug_selector(cx, selector);
         cx.update(|window, app| {
             let _ = window.draw(app);
-            assert_eq!(crate::appearance::current(app).italic_comments, enabled);
+            crate::view::test_support::assert_italic_comments(view.read(app), app, enabled);
             assert!(view.read(app).popover_host.read(app).is_open());
             assert_eq!(italic_comments_entry_checked(&view, app), enabled);
-            let diff_renderer = view.read(app).diff_renderer.clone();
-            assert_eq!(
-                diff_renderer.read(app).theme.metrics.italic_comments,
-                enabled
-            );
         });
     }
 }

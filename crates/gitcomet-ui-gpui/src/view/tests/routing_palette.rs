@@ -1826,12 +1826,7 @@ fn toggle_italic_comments_command_flips_the_shared_appearance(cx: &mut gpui::Tes
         });
         cx.run_until_parked();
         cx.update(|_window, app| {
-            assert_eq!(crate::appearance::current(app).italic_comments, enabled);
-            let diff_renderer = view.read(app).diff_renderer.clone();
-            assert_eq!(
-                diff_renderer.read(app).theme.metrics.italic_comments,
-                enabled
-            );
+            crate::view::test_support::assert_italic_comments(view.read(app), app, enabled);
         });
     }
 }

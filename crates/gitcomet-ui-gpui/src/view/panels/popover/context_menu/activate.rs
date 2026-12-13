@@ -5,7 +5,7 @@
 )]
 
 use super::{
-    ConflictResolverViewMode, ContextMenuAction, ContextMenuModel, DiffArea,
+    ConflictResolverViewMode, ContextMenuAction, ContextMenuModel, DiffArea, DiffRenderer,
     InteractiveRebaseAction, Msg, PopoverHost, PopoverKind, PushRequest, Window, add_repo_menu,
     app_menu, branch_group, components, context_menu_entry_action_at, push_request, repo_picker,
     resolve_checkout_file_path, session,
@@ -19,6 +19,15 @@ use gitcomet_state::history_filter::HistoryFilterMsg;
 const TAGS_REFSPEC: &str = "refs/tags/*:refs/tags/*";
 
 impl PopoverHost {
+    fn defer_diff_update(
+        &self,
+        cx: &mut gpui::App,
+        update: impl FnOnce(&mut DiffRenderer, &mut gpui::Context<DiffRenderer>) + 'static,
+    ) {
+        let renderer = self.diff_renderer.clone();
+        cx.defer(move |cx| renderer.update(cx, update));
+    }
+
     pub(in crate::view) fn context_menu_activate_action(
         &mut self,
         action: ContextMenuAction,
@@ -799,45 +808,30 @@ impl PopoverHost {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
                 self.diff_reveal_whitespace_chars = enabled;
-                let diff_renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    diff_renderer.update(cx, |pane, cx| {
-                        pane.set_diff_reveal_whitespace_chars_and_persist(enabled, cx);
-                    });
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_reveal_whitespace_chars_and_persist(enabled, cx);
                 });
             }
             ContextMenuAction::SetDiffWordWrap { enabled } => {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
                 self.diff_word_wrap = enabled;
-                let diff_renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    diff_renderer.update(cx, |pane, cx| {
-                        pane.set_diff_word_wrap_and_persist(enabled, cx);
-                    });
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_word_wrap_and_persist(enabled, cx);
                 });
             }
             ContextMenuAction::SetDiffShowLineNumbers { enabled } => {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
                 self.diff_show_line_numbers = enabled;
-                let diff_renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    diff_renderer.update(cx, |pane, cx| {
-                        pane.set_diff_show_line_numbers_and_persist(enabled, cx);
-                    });
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_show_line_numbers_and_persist(enabled, cx);
                 });
             }
             ContextMenuAction::SetItalicComments { enabled } => {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
-                cx.defer(move |cx| {
-                    let next = crate::appearance::Appearance {
-                        italic_comments: enabled,
-                        ..crate::appearance::current(cx)
-                    };
-                    crate::view::preference_sync::publish_appearance(next, cx);
-                });
+                crate::view::preference_sync::update_italic_comments(cx, move |_| enabled);
             }
             ContextMenuAction::SetExplorerVisibility {
                 repo_id,
