@@ -101,7 +101,9 @@ impl SettingsWindowView {
         let sequence = writer.next();
         let write = cx.background_spawn(async move {
             writer.persist(sequence, || {
-                session::persist_ui_settings(crate::windows_renderer::preference_settings(value))
+                crate::session_writes::persist_ui_settings(
+                    crate::windows_renderer::preference_settings(value),
+                )
             })
         });
         let window_handle = window.window_handle();

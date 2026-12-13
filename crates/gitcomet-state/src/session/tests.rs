@@ -2153,6 +2153,41 @@ fn persist_ui_settings_round_trips_font_ligatures() {
 }
 
 #[test]
+fn persist_ui_settings_round_trips_italic_comments_and_keeps_it_when_unset() {
+    let dir_guard = tempfile::tempdir().expect("create tempdir");
+    let path = dir_guard.path().join("session.json");
+    persist_to_path(
+        &path,
+        &UiSessionFile {
+            version: CURRENT_SESSION_FILE_VERSION,
+            ..UiSessionFile::default()
+        },
+    )
+    .expect("seed session file");
+    assert_eq!(load_from_path(&path).italic_comments, None);
+
+    persist_ui_settings_to_path(
+        UiSettings {
+            italic_comments: Some(true),
+            ..UiSettings::default()
+        },
+        &path,
+    )
+    .expect("persist ui settings");
+    assert_eq!(load_from_path(&path).italic_comments, Some(true));
+
+    persist_ui_settings_to_path(
+        UiSettings {
+            use_font_ligatures: Some(false),
+            ..UiSettings::default()
+        },
+        &path,
+    )
+    .expect("persist ui settings");
+    assert_eq!(load_from_path(&path).italic_comments, Some(true));
+}
+
+#[test]
 fn persist_ui_settings_round_trips_change_tracking_view() {
     let dir_guard = tempfile::tempdir().expect("create tempdir");
     let dir = dir_guard.path().to_path_buf();
