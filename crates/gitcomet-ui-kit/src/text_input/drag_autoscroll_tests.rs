@@ -541,3 +541,67 @@ fn a_pending_double_click_resolves_to_its_word(cx: &mut gpui::TestAppContext) {
     assert_eq!(selected(cx, number).as_deref(), Some("001"));
     assert_eq!(selected(cx, lorem).as_deref(), Some("001 lorem"));
 }
+
+fn caret_column(input: &Entity<TextInput>, cx: &mut gpui::VisualTestContext) -> usize {
+    cx.update(|_window, app| {
+        let input = input.read(app);
+        let text = input.text();
+        text[..input.cursor_offset()]
+            .rsplit('\n')
+            .next()
+            .unwrap_or_default()
+            .len()
+    })
+}
+
+/// The first pass of a top reveal scrolls to rows the last paint never
+/// shaped: the caret's column must still come from the row it lands on, not
+/// default to that row's start, which the sideways scroll hides.
+#[gpui::test]
+fn a_top_reveal_puts_the_caret_in_the_columns_on_screen_on_its_first_pass(
+    cx: &mut gpui::TestAppContext,
+) {
+    crate::test_support::use_real_text_backend(cx);
+    let (input, scroll, cx) = open(Host::Wide, &("abcdefgh".repeat(150) + "\n").repeat(500), cx);
+    assert!(
+        scroll.max_offset().x >= px(120.0),
+        "the fixture must scroll sideways"
+    );
+    cx.update(|window, app| {
+        input.update(app, |input, cx| {
+            input.scroll_line_to_top(170, px(0.0), px(-120.0), cx);
+            input.reveal_pending_line_at_top(window, cx);
+        })
+    });
+    assert_eq!(scroll.offset().x, px(-120.0));
+    assert_ne!(caret_column(&input, cx), 0, "column zero is off screen");
+}
+
+/// Every line in view ends before the columns on screen: the caret goes to
+/// the first one's end, and the view scrolls back so it can be seen.
+#[gpui::test]
+fn a_top_reveal_over_short_lines_scrolls_back_to_the_caret(cx: &mut gpui::TestAppContext) {
+    crate::test_support::use_real_text_backend(cx);
+    let text = format!("{}\n{}", "x".repeat(600), "short\n".repeat(400));
+    let (input, scroll, cx) = open(Host::Wide, &text, cx);
+    cx.update(|_window, app| {
+        input.update(app, |input, cx| {
+            input.scroll_line_to_top(160, px(0.0), px(-500.0), cx);
+        })
+    });
+    for _ in 0..4 {
+        draw_frame(cx);
+    }
+    let caret_x = cx.update(|_window, app| {
+        let input = input.read(app);
+        input
+            .cursor_content_x(input.cursor_offset())
+            .expect("shaped")
+    });
+    let view_left = -scroll.offset().x;
+    assert!(
+        (view_left..view_left + scroll.bounds().size.width).contains(&caret_x),
+        "caret at {caret_x:?}, view from {view_left:?}"
+    );
+    assert_eq!(caret_column(&input, cx), "short".len());
+}

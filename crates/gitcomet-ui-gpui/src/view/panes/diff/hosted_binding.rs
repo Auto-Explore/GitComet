@@ -643,6 +643,20 @@ impl DiffRenderer {
             .map_or_else(|| self.diff_visible_len(), |d| d.display.len())
     }
 
+    /// The document row at list row `list`, or the next one below a row that
+    /// is not the document's.
+    pub(in crate::view) fn diff_document_index_for_list_index(&self, list: usize) -> usize {
+        self.hosted_projection()
+            .and_then(|d| d.display.get(list..))
+            .and_then(|rows| {
+                rows.iter().find_map(|row| match row {
+                    DisplayRow::Document(ix) => Some(*ix),
+                    _ => None,
+                })
+            })
+            .unwrap_or(list)
+    }
+
     pub(in crate::view) fn diff_list_index(&self, document: usize) -> usize {
         self.hosted_projection()
             .and_then(|d| d.document.get(document))
