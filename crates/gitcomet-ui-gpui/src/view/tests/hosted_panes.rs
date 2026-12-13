@@ -3420,7 +3420,7 @@ fn hosted_layout_changes_leave_window_preferences_alone(test_cx: &mut gpui::Test
 fn hosted_settings_follow_the_invoker_and_restore_the_primary_pane(
     test_cx: &mut gpui::TestAppContext,
 ) {
-    use crate::view::panels::ContextMenuAction;
+    use crate::view::panels::{ContextMenuAction, DiffViewOption};
     let (_dir, store, view, cx) = open_repository(test_cx);
     let panes = review_hosted_panes(cx, &view, &store);
     for pane in panes {
@@ -3446,9 +3446,7 @@ fn hosted_settings_follow_the_invoker_and_restore_the_primary_pane(
         cx.update(|window, app| {
             popover.update(app, |host, cx| {
                 host.context_menu_activate_action(
-                    ContextMenuAction::SetDiffWordWrap {
-                        enabled: !primary_wrap,
-                    },
+                    ContextMenuAction::SetDiffViewOption(DiffViewOption::WordWrap(!primary_wrap)),
                     window,
                     cx,
                 );
@@ -3465,9 +3463,7 @@ fn hosted_settings_follow_the_invoker_and_restore_the_primary_pane(
             // A closed host resumes its primary command destination.
             popover.update(app, |host, cx| {
                 host.context_menu_activate_action(
-                    ContextMenuAction::SetDiffWordWrap {
-                        enabled: !primary_wrap,
-                    },
+                    ContextMenuAction::SetDiffViewOption(DiffViewOption::WordWrap(!primary_wrap)),
                     window,
                     cx,
                 );
@@ -3493,9 +3489,7 @@ fn hosted_settings_follow_the_invoker_and_restore_the_primary_pane(
         cx.update(|window, app| {
             popover.update(app, |host, cx| {
                 host.context_menu_activate_action(
-                    ContextMenuAction::SetDiffWordWrap {
-                        enabled: primary_wrap,
-                    },
+                    ContextMenuAction::SetDiffViewOption(DiffViewOption::WordWrap(primary_wrap)),
                     window,
                     cx,
                 );
@@ -3515,9 +3509,7 @@ fn hosted_settings_follow_the_invoker_and_restore_the_primary_pane(
         cx.update(|window, app| {
             popover.update(app, |host, cx| {
                 host.context_menu_activate_action(
-                    ContextMenuAction::SetDiffWordWrap {
-                        enabled: primary_wrap,
-                    },
+                    ContextMenuAction::SetDiffViewOption(DiffViewOption::WordWrap(primary_wrap)),
                     window,
                     cx,
                 );

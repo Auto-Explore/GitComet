@@ -354,15 +354,8 @@ impl PopoverHost {
             | ContextMenuAction::SetCommitFileSort { .. }
             | ContextMenuAction::SetFileListLayout { .. }
             | ContextMenuAction::SetDiffContentMode { .. }
-            | ContextMenuAction::SetDiffWhitespaceMode { .. }
-            | ContextMenuAction::SetDiffCaseMode { .. }
-            | ContextMenuAction::SetDiffLayoutMode { .. }
+            | ContextMenuAction::SetDiffViewOption(_)
             | ContextMenuAction::SetDiffEngineOverride { .. }
-            | ContextMenuAction::SetDiffRevealWhitespaceChars { .. }
-            | ContextMenuAction::SetDiffWordWrap { .. }
-            | ContextMenuAction::SetDiffShowLineNumbers { .. }
-            | ContextMenuAction::SetItalicComments { .. }
-            | ContextMenuAction::SetDiffLens { .. }
             | ContextMenuAction::SetExplorerVisibility { .. }
             | ContextMenuAction::SetChangeTrackingView { .. }
             | ContextMenuAction::SetUiScale { .. }

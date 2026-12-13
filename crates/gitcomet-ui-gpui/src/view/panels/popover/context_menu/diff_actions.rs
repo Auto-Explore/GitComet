@@ -26,11 +26,13 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
             } = item
             {
                 let syntax_based = match action.as_ref() {
-                    ContextMenuAction::SetDiffWhitespaceMode { .. } => {
+                    ContextMenuAction::SetDiffViewOption(DiffViewOption::Whitespace(_)) => {
                         "Whitespace comparison is syntax-based"
                     }
-                    ContextMenuAction::SetDiffCaseMode { .. } => "Case comparison is syntax-based",
-                    ContextMenuAction::SetDiffLayoutMode { .. } => {
+                    ContextMenuAction::SetDiffViewOption(DiffViewOption::Case(_)) => {
+                        "Case comparison is syntax-based"
+                    }
+                    ContextMenuAction::SetDiffViewOption(DiffViewOption::Layout(_)) => {
                         "Layout comparison is syntax-based"
                     }
                     _ => continue,
@@ -49,7 +51,10 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
                 disabled,
                 ..
             } = item
-                && matches!(action.as_ref(), ContextMenuAction::SetDiffLayoutMode { .. })
+                && matches!(
+                    action.as_ref(),
+                    ContextMenuAction::SetDiffViewOption(DiffViewOption::Layout(_))
+                )
             {
                 *disabled = true;
                 *label = "Layout comparison needs full text".into();
@@ -64,7 +69,10 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
                 disabled,
                 ..
             } = item
-                && matches!(action.as_ref(), ContextMenuAction::SetDiffLens { .. })
+                && matches!(
+                    action.as_ref(),
+                    ContextMenuAction::SetDiffViewOption(DiffViewOption::Lens(_))
+                )
             {
                 *disabled = true;
                 *label = "Diff Lens shows in Split view".into();
@@ -128,68 +136,72 @@ fn model_for_diff_actions(
             icon: show_whitespace.then_some("icons/check.svg".into()),
             shortcut: None,
             disabled: false,
-            action: Box::new(ContextMenuAction::SetDiffWhitespaceMode { mode: next_mode }),
+            action: Box::new(ContextMenuAction::SetDiffViewOption(
+                DiffViewOption::Whitespace(next_mode),
+            )),
         },
         ContextMenuItem::Entry {
             label: "Ignore case".into(),
             icon: ignore_case.then_some("icons/check.svg".into()),
             shortcut: None,
             disabled: false,
-            action: Box::new(ContextMenuAction::SetDiffCaseMode {
-                mode: comparison.case.toggled(),
-            }),
+            action: Box::new(ContextMenuAction::SetDiffViewOption(DiffViewOption::Case(
+                comparison.case.toggled(),
+            ))),
         },
         ContextMenuItem::Entry {
             label: "Ignore layout changes".into(),
             icon: ignore_layout.then_some("icons/check.svg".into()),
             shortcut: None,
             disabled: false,
-            action: Box::new(ContextMenuAction::SetDiffLayoutMode {
-                mode: comparison.layout.toggled(),
-            }),
+            action: Box::new(ContextMenuAction::SetDiffViewOption(
+                DiffViewOption::Layout(comparison.layout.toggled()),
+            )),
         },
         ContextMenuItem::Entry {
             label: "Reveal whitespace characters".into(),
             icon: reveal_whitespace_chars.then_some("icons/check.svg".into()),
             shortcut: None,
             disabled: false,
-            action: Box::new(ContextMenuAction::SetDiffRevealWhitespaceChars {
-                enabled: !reveal_whitespace_chars,
-            }),
+            action: Box::new(ContextMenuAction::SetDiffViewOption(
+                DiffViewOption::RevealWhitespace(!reveal_whitespace_chars),
+            )),
         },
         ContextMenuItem::Entry {
             label: "Word wrap".into(),
             icon: word_wrap.then_some("icons/check.svg".into()),
             shortcut: None,
             disabled: false,
-            action: Box::new(ContextMenuAction::SetDiffWordWrap {
-                enabled: !word_wrap,
-            }),
+            action: Box::new(ContextMenuAction::SetDiffViewOption(
+                DiffViewOption::WordWrap(!word_wrap),
+            )),
         },
         ContextMenuItem::Entry {
             label: "Show line numbers".into(),
             icon: show_line_numbers.then_some("icons/check.svg".into()),
             shortcut: None,
             disabled: false,
-            action: Box::new(ContextMenuAction::SetDiffShowLineNumbers {
-                enabled: !show_line_numbers,
-            }),
+            action: Box::new(ContextMenuAction::SetDiffViewOption(
+                DiffViewOption::LineNumbers(!show_line_numbers),
+            )),
         },
         ContextMenuItem::Entry {
             label: "Render comments as italic".into(),
             icon: italic_comments.then_some("icons/check.svg".into()),
             shortcut: None,
             disabled: false,
-            action: Box::new(ContextMenuAction::SetItalicComments {
-                enabled: !italic_comments,
-            }),
+            action: Box::new(ContextMenuAction::SetDiffViewOption(
+                DiffViewOption::ItalicComments(!italic_comments),
+            )),
         },
         ContextMenuItem::Entry {
             label: "Show Diff Lens".into(),
             icon: lens.then_some("icons/check.svg".into()),
             shortcut: None,
             disabled: false,
-            action: Box::new(ContextMenuAction::SetDiffLens { enabled: !lens }),
+            action: Box::new(ContextMenuAction::SetDiffViewOption(DiffViewOption::Lens(
+                !lens,
+            ))),
         },
     ])
 }
@@ -225,9 +237,9 @@ mod tests {
                         .is_some_and(|icon| icon.as_ref() == "icons/check.svg")
                     && matches!(
                         action.as_ref(),
-                        ContextMenuAction::SetDiffWhitespaceMode {
-                            mode: DiffWhitespaceMode::Ignore
-                        }
+                        ContextMenuAction::SetDiffViewOption(DiffViewOption::Whitespace(
+                            DiffWhitespaceMode::Ignore
+                        ))
                     )
             )
         }));
@@ -245,9 +257,9 @@ mod tests {
                     && icon.is_none()
                     && matches!(
                         action.as_ref(),
-                        ContextMenuAction::SetDiffWhitespaceMode {
-                            mode: DiffWhitespaceMode::Show
-                        }
+                        ContextMenuAction::SetDiffViewOption(DiffViewOption::Whitespace(
+                            DiffWhitespaceMode::Show
+                        ))
                     )
             )
         }));
@@ -271,7 +283,7 @@ mod tests {
                         disabled: false,
                         ..
                     } if label.as_ref() == "Ignore case" => match action.as_ref() {
-                        ContextMenuAction::SetDiffCaseMode { mode } => {
+                        ContextMenuAction::SetDiffViewOption(DiffViewOption::Case(mode)) => {
                             Some((icon.is_some(), *mode))
                         }
                         _ => None,
@@ -316,7 +328,9 @@ mod tests {
                         .is_some_and(|icon| icon.as_ref() == "icons/check.svg")
                     && matches!(
                         action.as_ref(),
-                        ContextMenuAction::SetDiffRevealWhitespaceChars { enabled: false }
+                        ContextMenuAction::SetDiffViewOption(DiffViewOption::RevealWhitespace(
+                            false
+                        ))
                     )
             )
         }));
@@ -332,7 +346,7 @@ mod tests {
                     && icon.is_none()
                     && matches!(
                         action.as_ref(),
-                        ContextMenuAction::SetDiffWordWrap { enabled: true }
+                        ContextMenuAction::SetDiffViewOption(DiffViewOption::WordWrap(true))
                     )
             )
         }));
@@ -350,7 +364,7 @@ mod tests {
                         .is_some_and(|icon| icon.as_ref() == "icons/check.svg")
                     && matches!(
                         action.as_ref(),
-                        ContextMenuAction::SetDiffShowLineNumbers { enabled: false }
+                        ContextMenuAction::SetDiffViewOption(DiffViewOption::LineNumbers(false))
                     )
             )
         }));
@@ -379,7 +393,9 @@ mod tests {
                             && icon.is_some() == italic_comments
                             && matches!(
                                 action.as_ref(),
-                                ContextMenuAction::SetItalicComments { enabled }
+                                ContextMenuAction::SetDiffViewOption(DiffViewOption::ItalicComments(
+                                    enabled
+                                ))
                                     if *enabled != italic_comments
                             )
                     )
@@ -410,7 +426,9 @@ mod tests {
                     disabled: false,
                     ..
                 } if label.as_ref() == "Show Diff Lens" => match action.as_ref() {
-                    ContextMenuAction::SetDiffLens { enabled } => Some((icon.is_some(), *enabled)),
+                    ContextMenuAction::SetDiffViewOption(DiffViewOption::Lens(enabled)) => {
+                        Some((icon.is_some(), *enabled))
+                    }
                     _ => None,
                 },
                 _ => None,

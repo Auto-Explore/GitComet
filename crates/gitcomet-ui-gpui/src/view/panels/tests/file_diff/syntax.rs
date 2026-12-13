@@ -1628,7 +1628,7 @@ fn diff_cog_italic_comments_restyles_the_open_diff(cx: &mut gpui::TestAppContext
         cx.update(|window, app| {
             popover.update(app, |host, cx| {
                 host.context_menu_activate_action(
-                    ContextMenuAction::SetItalicComments { enabled },
+                    ContextMenuAction::SetDiffViewOption(DiffViewOption::ItalicComments(enabled)),
                     window,
                     cx,
                 );

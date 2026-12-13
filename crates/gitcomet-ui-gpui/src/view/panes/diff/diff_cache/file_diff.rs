@@ -1030,7 +1030,7 @@ impl StreamedFileDiffSource {
     }
 
     fn inline_row(&self, inline_ix: usize) -> Option<AnnotatedDiffLine> {
-        let row = self.inline_line_data(inline_ix, false)?;
+        let row = self.inline_row_render_data(inline_ix, false)?;
         let prefix = match row.kind {
             gitcomet_core::domain::DiffLineKind::Remove => '-',
             gitcomet_core::domain::DiffLineKind::Add => '+',
@@ -1044,18 +1044,10 @@ impl StreamedFileDiffSource {
         })
     }
 
-    fn inline_row_render_data(
-        &self,
-        inline_ix: usize,
-        mode: DiffContentMode,
-    ) -> Option<InlineFileDiffRowRenderData> {
-        self.inline_line_data(inline_ix, mode == DiffContentMode::Full)
-    }
-
     /// An inline row's kind, line numbers and text. With `case_only_once`, as
     /// Full Inline draws under Ignore case, a case-only pair's new line stands
     /// for both: the visible map hides its old line.
-    fn inline_line_data(
+    fn inline_row_render_data(
         &self,
         inline_ix: usize,
         case_only_once: bool,
@@ -1669,7 +1661,8 @@ impl PagedFileDiffInlineRows {
         inline_ix: usize,
         mode: DiffContentMode,
     ) -> Option<InlineFileDiffRowRenderData> {
-        self.source.inline_row_render_data(inline_ix, mode)
+        self.source
+            .inline_row_render_data(inline_ix, mode == DiffContentMode::Full)
     }
 
     #[cfg(test)]
