@@ -139,6 +139,37 @@ mod tests {
     use super::*;
 
     #[gpui::test]
+    fn bundled_weights_and_italics_resolve_to_distinct_fonts(cx: &mut gpui::TestAppContext) {
+        use gpui::{FontStyle, FontWeight};
+
+        crate::test_support::use_real_text_backend_with_startup_font(cx);
+        cx.update(|app| {
+            register_after_first_frame(app).unwrap();
+            let mut resolved = std::collections::HashMap::new();
+            for family in [
+                LILEX_FONT_FAMILY,
+                IBM_PLEX_SANS_FONT_FAMILY,
+                FIRA_CODE_FONT_FAMILY,
+            ] {
+                for weight in [FontWeight::NORMAL, FontWeight::SEMIBOLD, FontWeight::BOLD] {
+                    for style in [FontStyle::Normal, FontStyle::Italic] {
+                        let font = gpui::Font {
+                            weight,
+                            style,
+                            ..gpui::font(family)
+                        };
+                        let id = app.text_system().resolve_font(&font);
+                        let requested = (family, weight, style);
+                        if let Some(other) = resolved.insert(id, requested) {
+                            panic!("{requested:?} resolved to the same font as {other:?}");
+                        }
+                    }
+                }
+            }
+        });
+    }
+
+    #[gpui::test]
     fn the_first_window_defers_other_faces_and_later_windows_use_the_registered_fonts(
         cx: &mut gpui::TestAppContext,
     ) {
