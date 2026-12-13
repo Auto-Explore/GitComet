@@ -168,6 +168,13 @@ pub(in crate::view) enum CollapsedDiffExpansionKind {
     Short,
 }
 
+#[derive(Default)]
+pub(in crate::view::panes::diff) struct PatchLineKinds {
+    pub(in crate::view::panes::diff) original: Vec<gitcomet_core::domain::DiffLineKind>,
+    pub(in crate::view::panes::diff) visual: Vec<gitcomet_core::domain::DiffLineKind>,
+    pub(in crate::view::panes::diff) case_only: Vec<bool>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) struct CollapsedDiffHunk {
     pub(in crate::view) src_ix: usize,
@@ -625,9 +632,7 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) diff_language_for_src_ix: Vec<Option<rows::DiffSyntaxLanguage>>,
     pub(in crate::view) diff_yaml_block_scalar_for_src_ix: Vec<bool>,
     pub(in crate::view) diff_click_kinds: Vec<DiffClickKind>,
-    pub(in crate::view) diff_line_kind_for_src_ix: Vec<gitcomet_core::domain::DiffLineKind>,
-    pub(in crate::view) diff_visual_line_kind_for_src_ix: Vec<gitcomet_core::domain::DiffLineKind>,
-    pub(in crate::view) diff_case_only_for_src_ix: Vec<bool>,
+    pub(in crate::view::panes::diff) patch_line_kinds: PatchLineKinds,
     pub(in crate::view) diff_hide_unified_header_for_src_ix: Vec<bool>,
     pub(in crate::view) diff_header_display_cache: FxHashMap<usize, SharedString>,
     pub(in crate::view) diff_split_cache: Arc<[PatchSplitRow]>,

@@ -204,8 +204,8 @@ impl DiffRenderer {
         diff: &gitcomet_core::domain::Diff,
     ) {
         (
-            self.diff_visual_line_kind_for_src_ix,
-            self.diff_case_only_for_src_ix,
+            self.patch_line_kinds.visual,
+            self.patch_line_kinds.case_only,
         ) = patch_line_visuals(diff, self.diff_comparison());
     }
 
@@ -214,8 +214,8 @@ impl DiffRenderer {
             let diff = Arc::clone(&provider.diff);
             self.rebuild_patch_visual_line_kinds_from_ready_diff(&diff);
         } else {
-            self.diff_visual_line_kind_for_src_ix = self.diff_line_kind_for_src_ix.clone();
-            self.diff_case_only_for_src_ix.clear();
+            self.patch_line_kinds.visual = self.patch_line_kinds.original.clone();
+            self.patch_line_kinds.case_only.clear();
         }
     }
 
@@ -253,8 +253,8 @@ impl DiffRenderer {
 
     pub(super) fn patch_split_visible_meta_from_source(&self) -> PatchSplitVisibleMeta {
         build_patch_split_visible_meta_from_src(
-            self.diff_line_kind_for_src_ix.as_slice(),
-            self.diff_visual_line_kind_for_src_ix.as_slice(),
+            self.patch_line_kinds.original.as_slice(),
+            self.patch_line_kinds.visual.as_slice(),
             self.diff_click_kinds.as_slice(),
             self.diff_hide_unified_header_for_src_ix.as_slice(),
         )

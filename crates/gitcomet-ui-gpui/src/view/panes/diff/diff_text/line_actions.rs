@@ -61,6 +61,32 @@ impl DiffLineAction {
         }
     }
 
+    pub(in crate::view::panes::diff) fn stage_or_unstage(area: DiffArea) -> Self {
+        match area {
+            DiffArea::Unstaged => Self::Stage,
+            DiffArea::Staged => Self::Unstage,
+        }
+    }
+
+    pub(in crate::view::panes::diff) fn build_patch(
+        self,
+        rows: &[AnnotatedDiffLine],
+        selected: &FxHashSet<usize>,
+    ) -> Option<ContentBytes> {
+        if selected.is_empty() {
+            return None;
+        }
+        match self {
+            Self::Stage => build_unified_patch_for_selected_lines_across_hunks(rows, selected),
+            Self::Unstage | Self::Discard => {
+                build_unified_patch_for_selected_lines_across_hunks_for_reverse_apply(
+                    rows, selected,
+                )
+            }
+        }
+        .map(Into::into)
+    }
+
     fn operation(self) -> PatchOperation {
         match self {
             Self::Stage => PatchOperation::Stage,
@@ -187,7 +213,7 @@ impl DiffRenderer {
         rows: Vec<AnnotatedDiffLine>,
         mut selected: FxHashSet<usize>,
     ) -> (Vec<AnnotatedDiffLine>, FxHashSet<usize>) {
-        let case_only = &self.diff_case_only_for_src_ix;
+        let case_only = &self.patch_line_kinds.case_only;
         if case_only.is_empty() || self.structural_diff_active() {
             return (rows, selected);
         }
@@ -220,7 +246,8 @@ impl DiffRenderer {
             for src_ix in self.diff_line_src_ixs(sources, visible_ix) {
                 // The kind table avoids cloning each line just to read its kind.
                 let Some(kind) = self
-                    .diff_line_kind_for_src_ix
+                    .patch_line_kinds
+                    .original
                     .get(src_ix)
                     .copied()
                     .or_else(|| self.patch_diff_row(src_ix).map(|line| line.kind))
@@ -365,21 +392,7 @@ impl DiffRenderer {
         }
         let diff = self.patch_diff_rows_slice(0, self.patch_diff_row_len());
         let (diff, selected) = self.prepare_line_patch_rows(diff, selected.change_src_ixs);
-        // Staging applies the lines forward to the index. Unstaging applies
-        // them in reverse to the index and discarding in reverse to the
-        // working tree, which needs the opposite treatment of the unselected
-        // changes around them or git rejects the patch.
-        match action {
-            DiffLineAction::Stage => {
-                build_unified_patch_for_selected_lines_across_hunks(&diff, &selected)
-            }
-            DiffLineAction::Unstage | DiffLineAction::Discard => {
-                build_unified_patch_for_selected_lines_across_hunks_for_reverse_apply(
-                    &diff, &selected,
-                )
-            }
-        }
-        .map(Into::into)
+        action.build_patch(&diff, &selected)
     }
 
     /// The source lines a line key acts on in a structural diff: those of the

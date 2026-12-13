@@ -109,6 +109,15 @@ impl DiffRenderer {
         }
     }
 
+    pub(super) fn refresh_file_diff_projection(&mut self) {
+        if self.diff_case_mode == DiffCaseMode::Ignore {
+            self.reset_collapsed_diff_projection(false);
+            self.ensure_diff_visible_indices_for_search();
+        } else if self.diff_visible_is_file_view && !self.is_collapsed_diff_projection_active() {
+            self.diff_scrollbar_markers_cache = self.compute_diff_scrollbar_markers();
+        }
+    }
+
     pub(in crate::view) fn ensure_diff_visible_indices(&mut self) {
         self.ensure_diff_visible_indices_inner(true);
     }

@@ -61,19 +61,7 @@ impl DiffRenderer {
         let mut selected = FxHashSet::default();
         selected.insert(src_ix);
         let (rows, selected) = self.prepare_line_patch_rows(rows, selected);
-        match area {
-            DiffArea::Unstaged => {
-                crate::view::diff_utils::build_unified_patch_for_selected_lines_across_hunks(
-                    &rows, &selected,
-                )
-            }
-            DiffArea::Staged => {
-                crate::view::diff_utils::build_unified_patch_for_selected_lines_across_hunks_for_reverse_apply(
-                    &rows, &selected,
-                )
-            }
-        }
-        .map(Into::into)
+        super::diff_text::DiffLineAction::stage_or_unstage(area).build_patch(&rows, &selected)
     }
 
     /// Whether an earlier stage or discard is still applying or reloading the

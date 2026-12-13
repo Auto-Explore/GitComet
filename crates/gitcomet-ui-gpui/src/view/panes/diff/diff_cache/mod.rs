@@ -246,10 +246,11 @@ impl DiffRenderer {
         &self,
         src_ix: usize,
     ) -> gitcomet_core::domain::DiffLineKind {
-        self.diff_visual_line_kind_for_src_ix
+        self.patch_line_kinds
+            .visual
             .get(src_ix)
             .copied()
-            .or_else(|| self.diff_line_kind_for_src_ix.get(src_ix).copied())
+            .or_else(|| self.patch_line_kinds.original.get(src_ix).copied())
             .or_else(|| self.patch_diff_row(src_ix).map(|line| line.kind))
             .unwrap_or(gitcomet_core::domain::DiffLineKind::Context)
     }
@@ -640,14 +641,7 @@ impl DiffRenderer {
                     this.file_diff_inline_row_provider = Some(rebuild.inline_row_provider);
                     this.file_diff_inline_text = rebuild.inline_text;
                     this.file_diff_cache_content_signature = Some(content_signature);
-                    if this.diff_case_mode == DiffCaseMode::Ignore {
-                        this.reset_collapsed_diff_projection(false);
-                        this.ensure_diff_visible_indices_for_search();
-                    } else if this.diff_visible_is_file_view
-                        && !this.is_collapsed_diff_projection_active()
-                    {
-                        this.diff_scrollbar_markers_cache = this.compute_diff_scrollbar_markers();
-                    }
+                    this.refresh_file_diff_projection();
                     this.clear_diff_text_projected_highlights();
                     // The rows just changed under their own indices. On the
                     // clearing path `reset_file_diff_cache_data` already did
@@ -955,9 +949,7 @@ impl DiffRenderer {
         self.diff_language_for_src_ix.clear();
         self.diff_yaml_block_scalar_for_src_ix.clear();
         self.diff_click_kinds.clear();
-        self.diff_line_kind_for_src_ix.clear();
-        self.diff_visual_line_kind_for_src_ix.clear();
-        self.diff_case_only_for_src_ix.clear();
+        self.patch_line_kinds = Default::default();
         self.diff_hide_unified_header_for_src_ix.clear();
         self.diff_header_display_cache.clear();
         self.diff_split_cache = Arc::from([]);
@@ -1000,7 +992,7 @@ impl DiffRenderer {
         self.diff_row_provider = Some(row_provider);
 
         self.diff_file_for_src_ix = compute_diff_file_for_src_ix(diff.lines.as_slice());
-        self.diff_line_kind_for_src_ix = diff
+        self.patch_line_kinds.original = diff
             .lines
             .iter()
             .map(|line| {

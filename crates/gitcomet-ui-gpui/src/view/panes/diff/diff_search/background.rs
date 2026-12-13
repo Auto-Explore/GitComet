@@ -437,9 +437,8 @@ impl DiffRenderer {
                 conflict_resolver_visible_match_indices_with_matcher(matcher, &context)
             })));
         }
-        let collapsed = (!source_lines && self.is_collapsed_diff_projection_active())
-            .then(|| self.collapsed_diff_visible_rows.clone());
-        let collapsed_rows = collapsed.is_some();
+        let collapsed_rows = !source_lines && self.is_collapsed_diff_projection_active();
+        let collapsed = collapsed_rows.then(|| self.collapsed_diff_visible_rows.clone());
         let content_mode = self.effective_diff_content_mode();
         let file_view = if source_lines {
             self.rendered_file_diff_cache_is_current()
@@ -490,7 +489,7 @@ impl DiffRenderer {
             // Only the sources this mode reads: the rest would be cloned or
             // pinned for nothing.
             let split_view = view == DiffViewMode::Split;
-            let headers = if collapsed.is_some() {
+            let headers = if collapsed_rows {
                 self.collapsed_diff_header_display_cache.clone()
             } else if file_view {
                 FxHashMap::default()

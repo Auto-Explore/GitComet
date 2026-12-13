@@ -682,49 +682,18 @@ fn visual_kinds_for_file_diff_plan(
     let mut inline = vec![DK::Context; plan.inline_row_count];
 
     for (run_ix, run) in plan.runs.iter().enumerate() {
-        let split_start = starts.split.get(run_ix).copied().unwrap_or(0);
-        let inline_start = starts.inline.get(run_ix).copied().unwrap_or(0);
-        match *run {
-            FileDiffPlanRun::Context { len, .. } => {
-                for row_ix in split_start..split_start.saturating_add(len).min(split.len()) {
-                    split[row_ix] = RK::Context;
-                }
-                for inline_ix in inline_start..inline_start.saturating_add(len).min(inline.len()) {
-                    inline[inline_ix] = DK::Context;
-                }
-            }
-            FileDiffPlanRun::Remove { len, .. } => {
-                for row_ix in split_start..split_start.saturating_add(len).min(split.len()) {
-                    split[row_ix] = RK::Remove;
-                }
-                for inline_ix in inline_start..inline_start.saturating_add(len).min(inline.len()) {
-                    inline[inline_ix] = DK::Remove;
-                }
-            }
-            FileDiffPlanRun::Add { len, .. } => {
-                for row_ix in split_start..split_start.saturating_add(len).min(split.len()) {
-                    split[row_ix] = RK::Add;
-                }
-                for inline_ix in inline_start..inline_start.saturating_add(len).min(inline.len()) {
-                    inline[inline_ix] = DK::Add;
-                }
-            }
-            FileDiffPlanRun::Modify { len, .. } => {
-                for row_ix in split_start..split_start.saturating_add(len).min(split.len()) {
-                    split[row_ix] = RK::Modify;
-                }
-                for offset in 0..len {
-                    let old_ix = inline_start.saturating_add(offset.saturating_mul(2));
-                    let new_ix = old_ix.saturating_add(1);
-                    if let Some(kind) = inline.get_mut(old_ix) {
-                        *kind = DK::Remove;
-                    }
-                    if let Some(kind) = inline.get_mut(new_ix) {
-                        *kind = DK::Add;
-                    }
-                }
+        let inline_start = starts.inline[run_ix];
+        let kinds = &mut inline[inline_start..inline_start + run.inline_row_len()];
+        match run {
+            FileDiffPlanRun::Context { .. } => continue,
+            FileDiffPlanRun::Remove { .. } => kinds.fill(DK::Remove),
+            FileDiffPlanRun::Add { .. } => kinds.fill(DK::Add),
+            FileDiffPlanRun::Modify { .. } => {
+                kinds.as_chunks_mut::<2>().0.fill([DK::Remove, DK::Add])
             }
         }
+        let split_start = starts.split[run_ix];
+        split[split_start..split_start + run.row_len()].fill(run.kind());
     }
 
     let ignore_case = comparison.case == DiffCaseMode::Ignore;
@@ -756,24 +725,10 @@ fn visual_kinds_for_file_diff_plan(
                 old_stripped == new_stripped
             };
             if unchanged {
-                for (neutral_run_ix, run) in
-                    plan.runs.iter().enumerate().take(run_ix).skip(group_start)
-                {
-                    let split_start = starts.split.get(neutral_run_ix).copied().unwrap_or(0);
-                    let inline_start = starts.inline.get(neutral_run_ix).copied().unwrap_or(0);
-                    for row_ix in
-                        split_start..split_start.saturating_add(run.row_len()).min(split.len())
-                    {
-                        split[row_ix] = RK::Context;
-                    }
-                    for inline_ix in inline_start
-                        ..inline_start
-                            .saturating_add(run.inline_row_len())
-                            .min(inline.len())
-                    {
-                        inline[inline_ix] = DK::Context;
-                    }
-                }
+                let end = starts.split.get(run_ix).copied().unwrap_or(split.len());
+                split[starts.split[group_start]..end].fill(RK::Context);
+                let end = starts.inline.get(run_ix).copied().unwrap_or(inline.len());
+                inline[starts.inline[group_start]..end].fill(DK::Context);
             }
         }
     }
@@ -789,8 +744,8 @@ fn visual_kinds_for_file_diff_plan(
             else {
                 continue;
             };
-            let split_start = starts.split.get(run_ix).copied().unwrap_or(0);
-            let inline_start = starts.inline.get(run_ix).copied().unwrap_or(0);
+            let split_start = starts.split[run_ix];
+            let inline_start = starts.inline[run_ix];
             for offset in 0..len {
                 let old_line = old_start + offset;
                 let new_line = new_start + offset;

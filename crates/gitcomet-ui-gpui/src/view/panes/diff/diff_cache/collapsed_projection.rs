@@ -5,16 +5,16 @@ use gitcomet_core::file_diff::LineToRowMap;
 impl DiffRenderer {
     fn patch_hunk_only_changes_case(&self, src_ix: usize) -> bool {
         use gitcomet_core::domain::DiffLineKind;
-        if self.diff_case_only_for_src_ix.is_empty() {
+        if self.patch_line_kinds.case_only.is_empty() {
             return false;
         }
         let mut found = false;
-        for ix in src_ix + 1..self.diff_line_kind_for_src_ix.len() {
-            match self.diff_line_kind_for_src_ix[ix] {
+        for ix in src_ix + 1..self.patch_line_kinds.original.len() {
+            match self.patch_line_kinds.original[ix] {
                 DiffLineKind::Hunk | DiffLineKind::Header => break,
                 DiffLineKind::Context => continue,
                 DiffLineKind::Remove | DiffLineKind::Add => {
-                    if !self.diff_case_only_for_src_ix[ix] {
+                    if !self.patch_line_kinds.case_only[ix] {
                         return false;
                     }
                     found = true;
