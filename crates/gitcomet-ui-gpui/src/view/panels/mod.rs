@@ -139,6 +139,10 @@ pub(in crate::view) enum ContextMenuAction {
         repo_id: RepoId,
         target: DiffTarget,
     },
+    LaunchDifftool {
+        repo_id: RepoId,
+        target: DiffTarget,
+    },
     SelectConflictDiff {
         repo_id: RepoId,
         path: std::path::PathBuf,

@@ -288,6 +288,7 @@ pub(crate) mod documents;
 pub(crate) mod error_notices;
 pub(crate) mod extension_host;
 mod extension_panels;
+mod external_diff;
 mod external_drag;
 mod fetch_ref;
 mod file_diff_display;

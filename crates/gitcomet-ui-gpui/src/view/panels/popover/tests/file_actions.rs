@@ -531,6 +531,21 @@ fn commit_file_menu_has_open_file_entries(cx: &mut gpui::TestAppContext) {
             })
             .expect("expected commit file context menu model");
 
+        assert!(!context_menu_entry_disabled(
+            &model,
+            "View diff in external tool"
+        ));
+        let ContextMenuAction::LaunchDifftool {
+            repo_id: id,
+            target,
+        } = context_menu_action_for(&model, "View diff in external tool")
+        else {
+            panic!("expected an external diff action");
+        };
+        assert_eq!(id, repo_id);
+        assert_eq!(target, DiffTarget::commit(commit_id.clone(), path.clone()));
+        assert_eq!(target.old_file_path(), Some(old_path.as_path()));
+
         // The row's click opens the diff, with its rename source; the menu
         // does not repeat it.
         assert!(!model.items.iter().any(|item| matches!(
@@ -633,6 +648,13 @@ fn status_file_menu_has_open_file_entries(cx: &mut gpui::TestAppContext) {
                 })
             })
             .expect("expected status file context menu model");
+
+        assert!(!context_menu_entry_disabled(&model, "View diff in external tool"));
+        assert!(matches!(
+            context_menu_action_for(&model, "View diff in external tool"),
+            ContextMenuAction::LaunchDifftool { repo_id: id, target }
+                if id == repo_id && target == DiffTarget::working_tree(path.clone(), DiffArea::Unstaged)
+        ));
 
         let open_file_action = model.items.iter().find_map(|item| match item {
             ContextMenuItem::Entry { label, action, .. } if label.as_ref() == "Open file" => {

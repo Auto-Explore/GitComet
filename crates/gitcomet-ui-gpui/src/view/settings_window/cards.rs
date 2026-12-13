@@ -1160,22 +1160,9 @@ impl SettingsWindowView {
             |this, cx| this.set_italic_comments(!this.appearance_metrics.italic_comments, cx),
         );
 
-        let mut diff_card = self.card("settings_window_diff_card", "Diff", theme).child(
-            self.summary_row(
-                "settings_window_diff_engine",
-                "Diff engine",
-                self.diff_engine.label().into(),
-                self.expanded_section == Some(SettingsSection::DiffEngine),
-                theme,
-            )
-            .on_activate(
-                false,
-                controls::ControlActivation::Action,
-                cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.toggle_section(SettingsSection::DiffEngine, cx)
-                }),
-            ),
-        );
+        let mut diff_card = self
+            .card("settings_window_diff_card", "Diff", theme)
+            .child(self.diff_engine_row(theme, cx));
         if self.expanded_section == Some(SettingsSection::DiffEngine) {
             for engine in DiffEngine::ALL {
                 let detail = match engine {
@@ -1200,7 +1187,9 @@ impl SettingsWindowView {
                 );
             }
         }
-        diff_card = diff_card.child(diff_content_mode_row);
+        diff_card = diff_card
+            .child(self.external_diff_settings(theme, cx))
+            .child(diff_content_mode_row);
 
         if self.expanded_section == Some(SettingsSection::DiffContentMode) {
             let list = uniform_list(
@@ -1360,6 +1349,59 @@ impl SettingsWindowView {
             ));
         }
         diff_card
+    }
+
+    fn diff_engine_row(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        self.summary_row(
+            "settings_window_diff_engine",
+            "Diff engine",
+            self.diff_engine.label().into(),
+            self.expanded_section == Some(SettingsSection::DiffEngine),
+            theme,
+        )
+        .on_activate(
+            false,
+            controls::ControlActivation::Action,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.toggle_section(SettingsSection::DiffEngine, cx)
+            }),
+        )
+    }
+
+    fn external_diff_settings(&self, theme: AppTheme, cx: &gpui::App) -> Stateful<gpui::Div> {
+        use crate::view::external_diff::{CommandSetting, Tool};
+        let error = self
+            .external_diff_save_error
+            .as_deref()
+            .or_else(|| CommandSetting::current(cx).and_then(|command| Tool::parse(command).err()));
+        self.detail_container("settings_window_external_diff_tool", theme)
+            .child(div().px_2().pt_1().child("External diff command"))
+            .child(div().px_2().w_full().min_w(px(0.0)).child(self.external_diff_input.clone()))
+            .child(
+                div()
+                    .px_2()
+                    .text_size(theme.ui_text(12.0))
+                    .text_color(if error.is_some() {
+                        theme.colors.status.danger.foreground
+                    } else {
+                        theme.colors.foreground.secondary
+                    })
+                    .child(error.unwrap_or(
+                        "$1 is the old file and $2 is the new file. Use a command that waits until you close the comparison."
+                    ).to_owned()),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .pb_1()
+                    .text_size(theme.ui_text(12.0))
+                    .text_color(theme.colors.foreground.secondary)
+                    .child("External merges use Git’s merge.tool or merge.guitool setting."),
+            )
     }
 
     fn file_editing_card(

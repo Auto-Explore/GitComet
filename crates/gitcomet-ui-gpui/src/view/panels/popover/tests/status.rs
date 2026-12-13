@@ -312,7 +312,7 @@ fn status_file_menu_offers_resolve_actions_for_conflicts(cx: &mut gpui::TestAppC
         });
         let has_external_mergetool = model.items.iter().any(|item| match item {
             ContextMenuItem::Entry { label, action, .. }
-                if label.as_ref() == "Open external mergetool" =>
+                if label.as_ref() == "Open in external merge tool" =>
             {
                 matches!(
                     action.as_ref(),
@@ -329,6 +329,7 @@ fn status_file_menu_offers_resolve_actions_for_conflicts(cx: &mut gpui::TestAppC
         assert!(has_theirs);
         assert!(!has_manual);
         assert!(has_external_mergetool);
+        assert!(!model.entry_labels().contains(&"View diff in external tool"));
     });
 }
 
@@ -393,7 +394,7 @@ fn status_file_menu_hides_external_mergetool_for_staged_conflicts(cx: &mut gpui:
 
         let has_external_mergetool = model.items.iter().any(|item| match item {
             ContextMenuItem::Entry { label, .. } => {
-                label.as_ref().starts_with("Open external mergetool")
+                label.as_ref().starts_with("Open in external merge tool")
             }
             _ => false,
         });
@@ -794,7 +795,7 @@ fn status_conflict_menu_offers_only_resolve_actions(cx: &mut gpui::TestAppContex
         [
             "Resolve using ours",
             "Resolve using theirs",
-            "Open external mergetool",
+            "Open in external merge tool",
             "Discard changes",
         ]
     );
@@ -833,7 +834,10 @@ fn status_conflict_menu_counts_a_conflicted_selection(cx: &mut gpui::TestAppCont
         [
             ("Resolve selected using ours (2)".to_string(), true),
             ("Resolve selected using theirs (2)".to_string(), true),
-            ("Open external mergetool (select 1 file)".to_string(), false),
+            (
+                "Open in external merge tool (select 1 file)".to_string(),
+                false
+            ),
             ("Discard (2)".to_string(), true),
         ]
     );

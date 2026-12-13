@@ -88,7 +88,7 @@ pub(super) fn model(
     path: &std::path::Path,
     cx: &gpui::Context<PopoverHost>,
 ) -> ContextMenuModel {
-    let is_submodule = this
+    let change = this
         .state
         .repos
         .iter()
@@ -104,12 +104,8 @@ pub(super) fn model(
                     _ => return None,
                 },
             };
-            files
-                .iter()
-                .find(|file| file.path == path)
-                .map(|file| file.is_submodule)
-        })
-        .unwrap_or(false);
+            files.iter().find(|file| file.path == path)
+        });
 
     let mut items = vec![ContextMenuItem::Header(
         path.file_name()
@@ -120,7 +116,7 @@ pub(super) fn model(
     items.push(ContextMenuItem::Label(
         components::ContextMenuText::path_single_line(path.display().to_string()),
     ));
-    if is_submodule {
+    if change.is_some_and(|file| file.is_submodule) {
         let submodule_state = super::submodule::menu_state(this, repo_id, path);
         if let Some(status_label) = super::submodule::status_label(submodule_state.status) {
             items.push(ContextMenuItem::Label(status_label.into()));
@@ -216,6 +212,10 @@ pub(super) fn model(
             }),
         });
     }
+    let target = source
+        .diff_target(path)
+        .with_old_path(change.and_then(|file| file.old_path.clone()));
+    items.push(external_diff_entry(repo_id, target));
     items.push(ContextMenuItem::Entry {
         label: "File history".into(),
         icon: Some("icons/refresh.svg".into()),

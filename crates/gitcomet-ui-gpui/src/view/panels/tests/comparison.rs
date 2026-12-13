@@ -1149,6 +1149,11 @@ fn comparison_file_menu_offers_apply_change_only_between_commits(cx: &mut gpui::
 
     let between_commits = entry_labels(cx, &view, menu(Some(CommitId(sha(0).into()))));
     assert!(
+        between_commits
+            .iter()
+            .any(|label| label == "View diff in external tool")
+    );
+    assert!(
         between_commits.iter().any(|label| label == "Apply change"),
         "{between_commits:?}"
     );
@@ -1158,6 +1163,11 @@ fn comparison_file_menu_offers_apply_change_only_between_commits(cx: &mut gpui::
     );
 
     let to_worktree = entry_labels(cx, &view, menu(None));
+    assert!(
+        to_worktree
+            .iter()
+            .any(|label| label == "View diff in external tool")
+    );
     assert!(
         !to_worktree.iter().any(|label| label == "Apply change"),
         "{to_worktree:?}"

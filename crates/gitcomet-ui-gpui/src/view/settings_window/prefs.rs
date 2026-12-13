@@ -112,6 +112,7 @@ impl SettingsWindowView {
             terminal_external_args: None,
             terminal_action_bar_target: None,
             external_code_editor: None,
+            external_diff_command: None,
         };
         self.terminal_preferences
             .apply_to_ui_settings(&mut settings);
@@ -391,6 +392,79 @@ impl SettingsWindowView {
 }
 
 impl SettingsWindowView {
+    pub(super) fn tool_input(
+        placeholder: &'static str,
+        value: String,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Entity<components::TextInput> {
+        cx.new(|cx| {
+            let mut input = components::TextInput::new(
+                components::TextInputOptions {
+                    placeholder: placeholder.into(),
+                    ..Default::default()
+                },
+                window,
+                cx,
+            );
+            input.set_text(value, cx);
+            input
+        })
+    }
+
+    pub(super) fn external_diff_input(
+        session: &session::UiSession,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> (Entity<components::TextInput>, gpui::Subscription) {
+        use crate::view::external_diff::CommandSetting;
+        CommandSetting::initialize(session, cx);
+        let command = CommandSetting::current(cx).unwrap_or_default().to_owned();
+        let input = Self::tool_input("meld $1 $2", command, window, cx);
+        let subscription = cx.observe(&input, |this, input, cx| {
+            let command = input.read(cx).text().trim();
+            let command = (!command.is_empty()).then_some(command);
+            if CommandSetting::current(cx) != command {
+                let command = command.map(str::to_owned);
+                cx.set_global(CommandSetting(command.clone()));
+                this.persist_external_diff_command(command, cx);
+            }
+        });
+        (input, subscription)
+    }
+
+    fn persist_external_diff_command(
+        &mut self,
+        command: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        static WRITER: OnceLock<PreferenceWriter> = OnceLock::new();
+        let writer = WRITER.get_or_init(Default::default);
+        let sequence = writer.next();
+        self.external_diff_save_error = None;
+        cx.notify();
+        let write = cx.background_spawn(async move {
+            writer.persist(sequence, || {
+                crate::session_writes::persist_ui_settings(session::UiSettings {
+                    external_diff_command: Some(command),
+                    ..Default::default()
+                })
+            })
+        });
+        cx.spawn(async move |view, cx| {
+            if let Err(error) = write.await
+                && writer.is_current(sequence)
+            {
+                let _ = view.update(cx, |this, cx| {
+                    this.external_diff_save_error =
+                        Some(format!("Could not save diff command. {error}"));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn external_editor_is_custom(&self) -> bool {
         matches!(
             self.external_editor_setting,

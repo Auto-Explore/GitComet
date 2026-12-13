@@ -1,6 +1,35 @@
 use super::*;
 
 #[gpui::test]
+fn external_diff_settings_apply_immediately_and_can_be_cleared(cx: &mut gpui::TestAppContext) {
+    use crate::view::external_diff::CommandSetting;
+    assert!(SettingsCategory::Diff.matches_query("external diff tool"));
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.update(|window, app| {
+        settings.update(app, |settings, cx| {
+            settings.select_category(SettingsCategory::Diff, cx)
+        });
+        let _ = window.draw(app);
+    });
+    assert!(
+        cx.debug_bounds("settings_window_external_diff_tool")
+            .is_some()
+    );
+    for (text, expected) in [("meld $1 $2", Some("meld $1 $2")), ("  ", None)] {
+        cx.update(|_, app| {
+            settings.update(app, |settings, cx| {
+                settings
+                    .external_diff_input
+                    .update(cx, |input, cx| input.set_text(text, cx));
+                assert_eq!(settings.preference_settings().external_diff_command, None);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, app| assert_eq!(CommandSetting::current(app), expected));
+    }
+}
+
+#[gpui::test]
 fn fallback_font_picker_searches_adds_reorders_and_removes_fonts(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let (_, cx) =

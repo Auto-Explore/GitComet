@@ -62,6 +62,16 @@ mod worktree;
 mod worktree_file;
 mod worktree_section;
 
+fn external_diff_entry(repo_id: RepoId, target: DiffTarget) -> ContextMenuItem {
+    ContextMenuItem::Entry {
+        label: "View diff in external tool".into(),
+        icon: Some("icons/open_external.svg".into()),
+        shortcut: None,
+        disabled: false,
+        action: Box::new(ContextMenuAction::LaunchDifftool { repo_id, target }),
+    }
+}
+
 /// The menu entry that compares a commit against the mark named `label`.
 pub(in crate::view) fn compare_with_mark_label(label: &str) -> SharedString {
     format!("Compare with {label}").into()

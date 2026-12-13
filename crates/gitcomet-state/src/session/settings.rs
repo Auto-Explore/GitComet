@@ -89,6 +89,7 @@ pub struct UiSettings {
     pub recommend_repo_maintenance: Option<bool>,
     pub git_executable_path: Option<Option<PathBuf>>,
     pub external_code_editor: Option<Option<ExternalCodeEditorSetting>>,
+    pub external_diff_command: Option<Option<String>>,
 }
 
 impl UiSession {
@@ -270,6 +271,9 @@ pub fn persist_ui_settings_to_path(settings: UiSettings, path: &Path) -> io::Res
         }
         if let Some(editor) = settings.external_code_editor {
             file.external_code_editor = editor.map(external_code_editor_to_file);
+        }
+        if let Some(command) = settings.external_diff_command {
+            file.external_diff_command = command;
         }
 
         SessionUpdate::Write

@@ -11,14 +11,72 @@ use super::{
     resolve_checkout_file_path, session,
 };
 use crate::view::WorktreePopoverKind;
+use crate::view::external_diff::{CommandSetting, Tool};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
+use gitcomet_core::domain::DiffTarget;
 use gitcomet_state::history_filter::HistoryFilterMsg;
+use gitcomet_state::model::RepoId;
 
 /// Every remote tag into a local tag of the same name; unforced, so a tag that
 /// differs locally is reported, never moved.
 const TAGS_REFSPEC: &str = "refs/tags/*:refs/tags/*";
 
 impl PopoverHost {
+    fn launch_difftool(
+        &mut self,
+        repo_id: RepoId,
+        target: DiffTarget,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(repo) = self.state.repos.iter().find(|repo| repo.id == repo_id) else {
+            self.warn_repository_gone(cx);
+            return;
+        };
+        let lifetime = repo.lifetime();
+        let tool = CommandSetting::current(cx)
+            .ok_or("Set an external diff command in Settings → Diff.")
+            .and_then(Tool::parse);
+        let tool = match tool {
+            Ok(tool) => tool,
+            Err(message) => {
+                self.push_toast(components::ToastKind::Warning, message.to_owned(), cx);
+                cx.defer(|cx| {
+                    crate::view::settings_window::open_settings_at(
+                        gitcomet_extension_api::SettingsTarget::Builtin("diff".into()),
+                        cx,
+                    )
+                });
+                return;
+            }
+        };
+        let store = self.store.clone();
+        cx.spawn(async move |host, cx| {
+            let result = smol::unblock(move || {
+                let repo = store
+                    .repository(repo_id, lifetime)
+                    .ok_or_else(|| anyhow::anyhow!("The repository was closed."))?;
+                tool.run(repo.as_ref(), &target)
+            })
+            .await;
+            if let Err(error) = result {
+                let _ = host.update(cx, |host, cx| {
+                    host.push_toast(
+                        components::ToastKind::Error,
+                        format!("Could not open external diff. {error}"),
+                        cx,
+                    );
+                });
+            }
+        })
+        .detach();
+    }
+
+    fn show_repository_canvas(&self, cx: &mut gpui::App) {
+        let _ = self
+            .root_view
+            .request(RootRequest::ShowRepositoryCanvas, None, cx);
+    }
+
     fn defer_diff_update(
         &self,
         cx: &mut gpui::App,
@@ -153,14 +211,15 @@ impl PopoverHost {
             ContextMenuAction::SelectDiff { repo_id, target } => {
                 self.store.dispatch(Msg::SelectDiff { repo_id, target });
             }
+            ContextMenuAction::LaunchDifftool { repo_id, target } => {
+                self.launch_difftool(repo_id, target, cx);
+            }
             ContextMenuAction::OpenFileContent {
                 repo_id,
                 source,
                 path,
             } => {
-                let _ = self
-                    .root_view
-                    .request(RootRequest::ShowRepositoryCanvas, None, cx);
+                self.show_repository_canvas(cx);
                 self.store.dispatch(Msg::OpenFileContent {
                     repo_id,
                     source,
@@ -168,9 +227,7 @@ impl PopoverHost {
                 });
             }
             ContextMenuAction::EditFile { repo_id, path } => {
-                let _ = self
-                    .root_view
-                    .request(RootRequest::ShowRepositoryCanvas, None, cx);
+                self.show_repository_canvas(cx);
                 self.store.dispatch(Msg::OpenFileEditor { repo_id, path });
             }
             ContextMenuAction::DiscardFileEdits { repo_id, path } => {
@@ -438,9 +495,7 @@ impl PopoverHost {
                     self.warn_repository_gone(cx);
                     return;
                 }
-                let _ = self
-                    .root_view
-                    .request(RootRequest::ShowRepositoryCanvas, None, cx);
+                self.show_repository_canvas(cx);
                 self.store.dispatch(Msg::SetActiveRepo { repo_id });
             }
             ContextMenuAction::CloseRepo { repo_id } if !self.repo_is_open(repo_id) => {

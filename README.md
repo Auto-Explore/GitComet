@@ -194,6 +194,14 @@ cargo run -p gitcomet --features ui-gpui,gix -- /path/to/repo
 
 Developer setup, workspace layout, testing, and coverage docs live in `CONTRIBUTING.md`.
 
+### Opening a diff or merge in another tool
+
+Right-click a file under **Committed files**, **Staged**, or **Unstaged** and choose **View diff in external tool**. This action is also available when comparing revisions. If no command is configured, GitComet opens **Settings → Diff**. Enter a command such as `meld $1 $2` or `diffuse $1 $2` in **External diff command**, then select the action again.
+
+GitComet passes the old file as `$1` and the new file as `$2`. For additions and deletions, the missing side is an empty file. Both files are temporary copies. Edits to them leave your checkout unchanged. Use a command that waits for the comparison to close, such as `code --wait --diff $1 $2`. GitComet removes the copies when the command exits. Quote executable paths containing spaces. GitComet runs the command directly without a shell.
+
+For an unresolved conflict, right-click the file and choose **Open in external merge tool**. This uses Git's merge tool configuration. For example, run `git config --global merge.tool meld` to choose Meld. A successful merge updates the working file and stages the resolution.
+
 ### Using as a Git difftool / mergetool
 
 GitComet can be used as a standalone diff and merge tool invoked by `git difftool` and `git mergetool`. It supports both headless (algorithm-only) and GUI (interactive GPUI window) modes.

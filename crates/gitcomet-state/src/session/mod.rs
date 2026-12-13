@@ -115,6 +115,7 @@ pub struct UiSession {
     pub recommend_repo_maintenance: Option<bool>,
     pub git_executable_path: Option<PathBuf>,
     pub external_code_editor: Option<ExternalCodeEditorSetting>,
+    pub external_diff_command: Option<String>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -351,6 +352,8 @@ pub(crate) struct UiSessionFile {
     git_executable_path: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     external_code_editor: Option<ExternalCodeEditorSettingFile>,
+    #[serde(default, deserialize_with = "lenient")]
+    external_diff_command: Option<String>,
     #[serde(
         default,
         deserialize_with = "repository_preferences::lenient_preferences"
@@ -484,6 +487,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
         parse_path_keyed_string_sets(file.repo_sidebar_collapsed_items.unwrap_or_default());
     let repo_sidebar_pinned_branches =
         parse_path_keyed_string_sets(file.repo_sidebar_pinned_branches.unwrap_or_default());
+    let git_executable_path = file.git_executable_path.as_deref();
     UiSession {
         workspaces,
         open_repos,
@@ -600,11 +604,9 @@ pub fn load_from_path(path: &Path) -> UiSession {
         auto_fetch_enabled: file.auto_fetch_enabled,
         auto_fetch_interval_minutes: file.auto_fetch_interval_minutes,
         recommend_repo_maintenance: file.recommend_repo_maintenance,
-        git_executable_path: file
-            .git_executable_path
-            .as_deref()
-            .map(path_from_storage_key),
+        git_executable_path: git_executable_path.map(path_from_storage_key),
         external_code_editor: external_code_editor_from_file(file.external_code_editor),
+        external_diff_command: file.external_diff_command,
     }
 }
 
