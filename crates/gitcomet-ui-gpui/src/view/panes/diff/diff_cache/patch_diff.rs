@@ -698,17 +698,22 @@ impl PatchInlineVisibleMap {
         self.visible_len
     }
 
+    pub(super) fn visible_source_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        let identity_len = if self.visible_runs.is_empty() {
+            self.visible_len
+        } else {
+            0
+        };
+        (0..identity_len).chain(
+            self.visible_runs
+                .iter()
+                .flat_map(|run| run.start_src_ix..run.start_src_ix + run.len),
+        )
+    }
+
     pub(in crate::view) fn for_each_visible_src_ix(&self, mut visit: impl FnMut(usize, usize)) {
-        if self.visible_runs.is_empty() {
-            for ix in 0..self.visible_len {
-                visit(ix, ix);
-            }
-            return;
-        }
-        for run in self.visible_runs.iter() {
-            for offset in 0..run.len {
-                visit(run.start_visible_ix + offset, run.start_src_ix + offset);
-            }
+        for (visible_ix, src_ix) in self.visible_source_indices().enumerate() {
+            visit(visible_ix, src_ix);
         }
     }
 
@@ -1163,6 +1168,15 @@ index 1111111..2222222 100644\n\
             .collect::<Vec<_>>();
 
         assert_eq!(mapped_visible, eager_visible);
+        assert!(
+            map.visible_source_indices()
+                .eq(eager_visible.iter().copied())
+        );
+        assert!(
+            PatchInlineVisibleMap::identity(3)
+                .visible_source_indices()
+                .eq(0..3)
+        );
         for (visible_ix, src_ix) in eager_visible.iter().copied().enumerate() {
             assert_eq!(map.visible_ix_for_src_ix(src_ix), Some(visible_ix));
         }

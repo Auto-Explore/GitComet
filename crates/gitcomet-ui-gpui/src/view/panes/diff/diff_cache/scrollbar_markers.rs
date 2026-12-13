@@ -73,7 +73,6 @@ impl DiffRenderer {
             DiffViewMode::Inline => {
                 if let Some(provider) = self.file_diff_inline_row_provider.as_ref()
                     && !self.diff_word_wrap
-                    && provider.full_visible_map.visible_len() == provider.len_hint()
                 {
                     return provider.scrollbar_markers();
                 }
