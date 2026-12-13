@@ -2,6 +2,7 @@
 
 use super::ownership::commit_stream_state;
 use super::*;
+use crate::view::test_support::repo_ops_rev;
 use gitcomet_core::domain::{CommitDetails, CommitFileChange};
 
 /// A session closed and opened again under one id starts its generations
@@ -95,6 +96,56 @@ fn session_targets(
     })
 }
 
+/// The store has taken a stage (or any other local action) since `before`.
+fn wait_for_stage(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<super::super::super::GitCometView>,
+    before: u64,
+) {
+    wait_until(cx, "the store to take the stage", |cx| {
+        repo_ops_rev(view, cx, RepoId(7101)) > before
+    });
+}
+
+/// Space in a focused section is the pane's Stage. Run on the section it
+/// selected the next file into the section's own session; the pane's flow
+/// stages and leaves the stream in place.
+#[gpui::test]
+fn space_in_a_focused_file_stages_without_closing_or_retargeting_the_stream(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+    let pressed = focus_second_file(cx, &view);
+    let before = repo_ops_rev(&view, cx, RepoId(7101));
+
+    press_key(cx, "space");
+    wait_for_stage(cx, &view, before);
+    sync_store_snapshot(cx, &view);
+
+    let state = cx.update(|_, app| view.read(app).store.snapshot());
+    assert!(
+        state.repos[0].diff_state.stream_scope.is_some(),
+        "staging does not end the stream"
+    );
+    let mut targets = session_targets(cx, &view);
+    let open = targets.len();
+    targets.dedup();
+    assert!(
+        open > 0 && targets.len() == open && targets.contains(&pressed),
+        "no file of the stream turns into its neighbour: {targets:?}"
+    );
+    assert!(
+        cx.debug_bounds("diff_stream").is_some() && cx.debug_bounds("diff_bottom_bar").is_some(),
+        "the stream and its bar are still drawn"
+    );
+}
+
 /// Ctrl/Cmd+S in a focused section is the pane's Stage, as Space is. Run on
 /// the section it selected the next file into the section's own session,
 /// leaving a neighbour's content under the pressed file's heading.
@@ -108,8 +159,10 @@ fn the_stage_chord_in_a_focused_file_does_not_retarget_its_section(cx: &mut gpui
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
     let pressed = focus_second_file(cx, &view);
+    let before = repo_ops_rev(&view, cx, RepoId(7101));
 
     press_key(cx, "ctrl-s");
+    wait_for_stage(cx, &view, before);
     sync_store_snapshot(cx, &view);
 
     let mut targets = session_targets(cx, &view);

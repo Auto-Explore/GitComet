@@ -564,67 +564,6 @@ fn pressing_in_a_file_below_the_top_selects_that_file(cx: &mut gpui::TestAppCont
 }
 
 #[gpui::test]
-fn space_in_a_focused_file_stages_without_closing_or_retargeting_the_stream(
-    cx: &mut gpui::TestAppContext,
-) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) = cx.add_window_view(|window, cx| {
-        super::super::GitCometView::new(store, events, None, window, cx)
-    });
-    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
-    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
-    draw_and_drain_test_window(cx);
-    let (_, tops) = stream_scroll(cx, &view);
-    let stream = cx.debug_bounds("diff_stream").expect("the stream");
-    let session_targets = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_, app| {
-            let state = view.read(app).store.snapshot();
-            let mut targets: Vec<_> = state.repos[0]
-                .diff_sessions
-                .values()
-                .map(|session| session.target.clone())
-                .collect();
-            targets.sort_by_key(|target| target.file_path().map(std::path::PathBuf::from));
-            targets
-        })
-    };
-    assert!(!session_targets(cx).is_empty(), "the stream has sessions");
-
-    // Keyboard focus inside the second file, then Space.
-    let inside_second = gpui::point(
-        stream.left() + gpui::px(200.0),
-        stream.top() + (tops[1] + tops[2]) / 2.0,
-    );
-    cx.simulate_click(inside_second, gpui::Modifiers::default());
-    wait_until(cx, "the pressed file is selected", |cx| {
-        sync_store_snapshot(cx, &view);
-        selected_path(cx, &view).as_deref() == Some(Path::new("file_01.rs"))
-    });
-    press_key(cx, "space");
-    sync_store_snapshot(cx, &view);
-
-    let state = cx.update(|_, app| view.read(app).store.snapshot());
-    assert!(
-        state.repos[0].diff_state.stream_scope.is_some(),
-        "staging does not end the stream"
-    );
-    // How many sessions are open follows the heights; what each one shows
-    // must not: the pressed file keeps its session, and no two show one file.
-    let mut targets = session_targets(cx);
-    let open = targets.len();
-    targets.dedup();
-    let pressed = DiffTarget::working_tree("file_01.rs".into(), DiffArea::Unstaged);
-    assert!(
-        open > 0 && targets.len() == open && targets.contains(&pressed),
-        "no file of the stream turns into its neighbour: {targets:?}"
-    );
-    assert!(
-        cx.debug_bounds("diff_stream").is_some() && cx.debug_bounds("diff_bottom_bar").is_some(),
-        "the stream and its bar are still drawn"
-    );
-}
-
-#[gpui::test]
 fn the_file_that_takes_a_staged_files_place_becomes_the_viewed_one(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) = cx.add_window_view(|window, cx| {
