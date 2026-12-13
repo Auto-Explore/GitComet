@@ -11,6 +11,11 @@ use gpui::{
     AnyElement, CursorStyle, MouseButton, MouseDownEvent, Window, div, prelude::*, px, uniform_list,
 };
 
+/// The room a horizontal scrollbar takes under a text column.
+fn horizontal_scrollbar_gutter() -> gpui::Pixels {
+    components::Scrollbar::gutter(components::ScrollbarAxis::Horizontal)
+}
+
 impl DiffRenderer {
     pub(super) fn render_selected_patch_diff(
         &mut self,
@@ -144,8 +149,7 @@ impl DiffRenderer {
             self.apply_held_list_place(FileList::DiffRows, rows);
             match self.diff_view {
                 DiffViewMode::Inline => {
-                    let horizontal_scrollbar_gutter =
-                        components::Scrollbar::gutter(components::ScrollbarAxis::Horizontal);
+                    let horizontal_scrollbar_gutter = horizontal_scrollbar_gutter();
                     let scrollbar_gutter = self.diff_vertical_scrollbar_gutter_for_column(
                         DiffHorizontalScrollColumn::Primary,
                         self.diff_scroll.clone(),
@@ -213,12 +217,8 @@ impl DiffRenderer {
                 }
                 DiffViewMode::Split => {
                     self.sync_diff_split_scroll();
-                    let lens_strip = self
-                        .diff_lens_visible()
-                        .then(|| self.render_diff_lens_strip(window, cx));
                     let vertical_sync_enabled = self.diff_scroll_sync.includes_vertical();
-                    let horizontal_scrollbar_gutter =
-                        components::Scrollbar::gutter(components::ScrollbarAxis::Horizontal);
+                    let horizontal_scrollbar_gutter = horizontal_scrollbar_gutter();
                     let columns = self.diff_columns();
                     let shared_scrollbar_gutter = columns.shared_gutter;
                     let [left_gutter, right_gutter] = columns.gutters;
@@ -482,7 +482,7 @@ impl DiffRenderer {
                                     )
                                 }),
                         )
-                        .children(lens_strip)
+                        .children(self.render_diff_lens(window, cx))
                         .into_any_element()
                 }
             }

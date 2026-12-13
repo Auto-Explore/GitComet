@@ -1,6 +1,4 @@
-use super::panes::diff::services::{
-    DiffCommand, DiffCommands, DiffNavigation, DiffPopoverAnchor, DiffPreference,
-};
+use super::panes::diff::services::{DiffCommand, DiffCommands, DiffNavigation, DiffPopoverAnchor};
 use super::*;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -89,28 +87,9 @@ pub(super) fn for_window(root: WeakEntity<GitCometView>) -> DiffCommands {
             }
             let _ = root.update(cx, |root, cx| match command {
                 DiffCommand::PersistSettings => root.schedule_ui_settings_persist(cx),
-                DiffCommand::Preference(preference) => match preference {
-                    DiffPreference::Content(value) => {
-                        root.sync_diff_content_mode_from_pane(value, cx)
-                    }
-                    DiffPreference::Whitespace(value) => {
-                        root.sync_diff_whitespace_mode_from_pane(value, cx)
-                    }
-                    DiffPreference::Case(value) => root.sync_diff_case_mode_from_pane(value, cx),
-                    DiffPreference::LayoutMode(value) => {
-                        root.sync_diff_layout_mode_from_pane(value, cx)
-                    }
-                    DiffPreference::RevealWhitespace(value) => {
-                        root.sync_diff_reveal_whitespace_chars_from_pane(value, cx)
-                    }
-                    DiffPreference::Wrap(value) => root.sync_diff_word_wrap_from_pane(value, cx),
-                    DiffPreference::Lens(value) => root.sync_diff_lens_from_pane(value, cx),
-                    DiffPreference::LineNumbers(value) => {
-                        root.sync_diff_show_line_numbers_from_pane(value, cx)
-                    }
-                    DiffPreference::Layout(value) => root.set_diff_view_mode(value, cx),
-                    DiffPreference::Annotate(value) => root.set_annotate_enabled(value, cx),
-                },
+                DiffCommand::Preference(preference) => {
+                    root.sync_diff_preference_from_pane(preference, cx)
+                }
                 DiffCommand::Error(report) => root.report_error(report, cx),
                 DiffCommand::Toast(kind, message) => root.push_toast(kind, message.to_string(), cx),
                 DiffCommand::OpenExternal(path) => root.open_path_in_external_code_editor(path, cx),

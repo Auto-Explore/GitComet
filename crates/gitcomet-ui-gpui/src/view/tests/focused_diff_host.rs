@@ -771,7 +771,7 @@ fn a_pane_without_the_engine_label_still_explains_a_fallback(cx: &mut gpui::Test
 /// the Diff Lens shows that change at once, then follows a click.
 #[gpui::test]
 fn the_diff_lens_opens_on_a_focused_diffs_first_change(cx: &mut gpui::TestAppContext) {
-    use crate::view::panes::diff::lens::DiffLensLines;
+    use crate::view::rows::DiffLensLines;
 
     let (view, cx) = focused_over(
         cx,

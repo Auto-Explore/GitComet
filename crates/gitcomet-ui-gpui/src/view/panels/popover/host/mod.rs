@@ -174,14 +174,6 @@ impl PopoverHost {
         let history_relative_dates = preferences.history.relative_dates;
         let git_activity_auto_open = preferences.activity.auto_open;
         let change_tracking_view = preferences.change_tracking.view;
-        let diff_content_mode = preferences.diff.content_mode;
-        let diff_whitespace_mode = preferences.diff.whitespace_mode;
-        let diff_case_mode = preferences.diff.case_mode;
-        let diff_layout_mode = preferences.diff.layout_mode;
-        let diff_reveal_whitespace_chars = preferences.diff.reveal_whitespace_chars;
-        let diff_word_wrap = preferences.diff.word_wrap;
-        let diff_show_line_numbers = preferences.diff.show_line_numbers;
-        let diff_lens = preferences.diff.lens;
         let state = Arc::clone(&ui_model.read(cx).state);
         let subscription = cx.observe(&ui_model, |this, model, cx| {
             let hook_activity_repo_id = match this.popover.as_ref() {
@@ -825,14 +817,14 @@ impl PopoverHost {
             history_relative_dates,
             git_activity_auto_open,
             change_tracking_view,
-            diff_content_mode,
-            diff_whitespace_mode,
-            diff_case_mode,
-            diff_layout_mode,
-            diff_reveal_whitespace_chars,
-            diff_word_wrap,
-            diff_show_line_numbers,
-            diff_lens,
+            diff_content_mode: preferences.diff.content_mode,
+            diff_whitespace_mode: preferences.diff.whitespace_mode,
+            diff_case_mode: preferences.diff.case_mode,
+            diff_layout_mode: preferences.diff.layout_mode,
+            diff_reveal_whitespace_chars: preferences.diff.reveal_whitespace_chars,
+            diff_word_wrap: preferences.diff.word_wrap,
+            diff_show_line_numbers: preferences.diff.show_line_numbers,
+            diff_lens: preferences.diff.lens,
             _ui_model_subscription: subscription,
             _repo_picker_search_input_subscription: None,
             _branch_picker_search_input_subscription: None,

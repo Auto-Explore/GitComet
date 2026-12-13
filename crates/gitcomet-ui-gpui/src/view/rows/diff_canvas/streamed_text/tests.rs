@@ -422,8 +422,8 @@ fn streamed_slices_wash_moved_words_apart_from_changed_ones() {
 
     let theme = AppTheme::gitcomet_light();
     let spec = StreamedDiffTextPaintSpec {
-        word_ranges: Arc::from(vec![0..3]),
-        moved_ranges: Arc::from(vec![4..9]),
+        word_ranges: std::iter::once(0..3).collect(),
+        moved_ranges: std::iter::once(4..9).collect(),
         word_kind: Some(DiffColorKind::Added),
         ..streamed_query_spec("new moved tail", "", DiffSearchOptions::default())
     };

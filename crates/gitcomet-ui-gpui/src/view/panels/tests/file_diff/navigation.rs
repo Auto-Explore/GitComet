@@ -569,7 +569,7 @@ index 1111111..2222222 100644
         },
         |pane| {
             (
-                pane.diff_whitespace_mode,
+                pane.diff_comparison.whitespace,
                 pane.is_file_diff_view_active(),
                 pane.file_diff_cache_inflight.is_some(),
                 pane.diff_nav_entries(),
@@ -662,7 +662,7 @@ index 1111111..2222222 100644
         },
         |pane| {
             (
-                pane.diff_case_mode,
+                pane.diff_comparison.case,
                 pane.is_file_diff_view_active(),
                 pane.file_diff_cache_inflight.is_some(),
                 pane.diff_nav_entries(),

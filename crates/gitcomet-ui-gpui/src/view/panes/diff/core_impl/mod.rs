@@ -1077,11 +1077,11 @@ impl DiffRenderer {
         next: DiffWhitespaceMode,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.diff_whitespace_mode == next {
+        if self.diff_comparison.whitespace == next {
             return;
         }
 
-        self.diff_whitespace_mode = next;
+        self.diff_comparison.whitespace = next;
         self.diff_comparison_changed(cx);
     }
 
@@ -1090,11 +1090,11 @@ impl DiffRenderer {
         next: DiffCaseMode,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.diff_case_mode == next {
+        if self.diff_comparison.case == next {
             return;
         }
 
-        self.diff_case_mode = next;
+        self.diff_comparison.case = next;
         self.diff_comparison_changed(cx);
     }
 
@@ -1103,20 +1103,12 @@ impl DiffRenderer {
         next: DiffLayoutMode,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.diff_layout_mode == next {
+        if self.diff_comparison.layout == next {
             return;
         }
 
-        self.diff_layout_mode = next;
+        self.diff_comparison.layout = next;
         self.diff_comparison_changed(cx);
-    }
-
-    pub(in crate::view) fn diff_comparison(&self) -> DiffComparison {
-        DiffComparison {
-            whitespace: self.diff_whitespace_mode,
-            case: self.diff_case_mode,
-            layout: self.diff_layout_mode,
-        }
     }
 
     /// The rows that show as changed, and the words highlighted in them,
@@ -1180,11 +1172,11 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn set_diff_lens(&mut self, next: bool, cx: &mut gpui::Context<Self>) {
-        if self.diff_lens == next {
+        if self.diff_lens.enabled == next {
             return;
         }
 
-        self.diff_lens = next;
+        self.diff_lens.enabled = next;
         cx.notify();
     }
 

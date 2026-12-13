@@ -571,9 +571,8 @@ fn word_diff_ranges_with_bufs(
         y -= 1;
     }
 
-    let (keep_old, keep_new) = (&bufs.keep_old, &bufs.keep_new);
-    push_unmatched_token_spans(old_tokens, |ix| keep_old[ix], &mut bufs.old_ranges);
-    push_unmatched_token_spans(new_tokens, |ix| keep_new[ix], &mut bufs.new_ranges);
+    push_unmatched_token_spans(old_tokens, |ix| bufs.keep_old[ix], &mut bufs.old_ranges);
+    push_unmatched_token_spans(new_tokens, |ix| bufs.keep_new[ix], &mut bufs.new_ranges);
 
     (
         coalesce_ranges_in_place(&mut bufs.old_ranges),

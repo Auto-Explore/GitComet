@@ -1126,17 +1126,6 @@ impl SettingsWindowView {
         let file_list_sort = ui_preferences.file_lists.sort;
         let terminal_preferences = ui_preferences.terminal.clone();
         let diff_scroll_sync = ui_preferences.diff.scroll_sync;
-        let diff_content_mode = ui_preferences.diff.content_mode;
-        let diff_whitespace_mode = ui_preferences.diff.whitespace_mode;
-        let diff_case_mode = ui_preferences.diff.case_mode;
-        let diff_layout_mode = ui_preferences.diff.layout_mode;
-        let diff_engine = ui_preferences.diff.engine;
-        let diff_view_mode = ui_preferences.diff.view_mode;
-        let diff_reveal_whitespace_chars = ui_preferences.diff.reveal_whitespace_chars;
-        let diff_word_wrap = ui_preferences.diff.word_wrap;
-        let diff_lens = ui_preferences.diff.lens;
-        let diff_tab_size = ui_preferences.diff.tab_size;
-        let diff_show_line_numbers = ui_preferences.diff.show_line_numbers;
         let auto_save_file_edits = ui_preferences.file_editing.auto_save;
         let open_next_file_after_last_change =
             ui_preferences.staging.open_next_file_after_last_change;
@@ -1545,17 +1534,17 @@ impl SettingsWindowView {
             terminal_external_program_input,
             terminal_external_args_input,
             terminal_status: None,
-            diff_content_mode,
-            diff_whitespace_mode,
-            diff_case_mode,
-            diff_layout_mode,
-            diff_engine,
-            diff_view_mode,
-            diff_reveal_whitespace_chars,
-            diff_word_wrap,
-            diff_lens,
-            diff_tab_size,
-            diff_show_line_numbers,
+            diff_content_mode: ui_preferences.diff.content_mode,
+            diff_whitespace_mode: ui_preferences.diff.whitespace_mode,
+            diff_case_mode: ui_preferences.diff.case_mode,
+            diff_layout_mode: ui_preferences.diff.layout_mode,
+            diff_engine: ui_preferences.diff.engine,
+            diff_view_mode: ui_preferences.diff.view_mode,
+            diff_reveal_whitespace_chars: ui_preferences.diff.reveal_whitespace_chars,
+            diff_word_wrap: ui_preferences.diff.word_wrap,
+            diff_lens: ui_preferences.diff.lens,
+            diff_tab_size: ui_preferences.diff.tab_size,
+            diff_show_line_numbers: ui_preferences.diff.show_line_numbers,
             auto_save_file_edits,
             open_next_file_after_last_change,
             remote_url_policy,
@@ -1639,6 +1628,18 @@ impl SettingsWindowView {
             #[cfg(test)]
             external_editor_browse_notify_count: 0,
         }
+    }
+
+    /// Opens the Diff page in `theme`, for captures of its rows.
+    #[cfg(test)]
+    pub(in crate::view) fn show_diff_page_for_tests(
+        &mut self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.theme = theme.with_appearance(self.appearance_metrics);
+        self.select_category(SettingsCategory::Diff, cx);
+        cx.notify();
     }
 
     fn select_category(&mut self, category: SettingsCategory, cx: &mut gpui::Context<Self>) {

@@ -161,7 +161,7 @@ impl DiffRenderer {
         self.file_diff_cache_repo_id == Some(repo_id)
             && self.file_diff_cache_rev == diff_file_rev
             && self.file_diff_cache_target == Some(diff_target)
-            && self.file_diff_cache_comparison == self.diff_comparison()
+            && self.file_diff_cache_comparison == self.diff_comparison
             && self.file_diff_cache_engine == self.effective_diff_engine()
             && self.file_diff_cache_path.as_ref() == Some(&abs_path)
     }
@@ -196,7 +196,7 @@ impl DiffRenderer {
             repo_id,
             diff_target,
             file_path: abs_path,
-            comparison: self.diff_comparison(),
+            comparison: self.diff_comparison,
             patch_content_signature: self.diff_cache_content_signature,
             file_content_signature: self.file_diff_cache_content_signature,
         })

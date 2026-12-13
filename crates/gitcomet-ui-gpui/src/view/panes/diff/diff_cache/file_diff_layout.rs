@@ -2,9 +2,17 @@
 //! judges take their row kinds and word marks from it, and every write that
 //! touches one acts on all of it.
 
-use super::*;
+use std::ops::Range;
+use std::sync::Arc;
+
+use super::{
+    FileDiffCacheError, IndexedFileDiffSource, InlineLine, PagedFileDiffInlineRows,
+    PagedFileDiffRows, StreamedFileDiffSource, line_number,
+};
+use crate::view::rows;
+use crate::view::{DiffCaseMode, DiffComparison, DiffWhitespaceMode};
 use gitcomet_core::domain::DiffLineKind;
-use gitcomet_core::file_diff::{FileDiffPlan, FileDiffPlanRun, FileDiffRowKind};
+use gitcomet_core::file_diff::{FileDiffPlan, FileDiffPlanRun, FileDiffRowKind, LineToRowMap};
 use gitcomet_core::layout_diff::{
     ComparedBlock, LayoutLexer, LayoutOptions, LayoutRules, LexState, SpanKind, WordSpan,
     compare_block,
@@ -91,6 +99,16 @@ impl LayoutBlock {
             .is_some_and(LineMarks::is_marked)
     }
 
+    /// The side and zero-based line the block's inline row `row` draws: its
+    /// old lines first, then its new lines, so each side reads whole.
+    fn inline_side(&self, row: usize) -> (bool, usize) {
+        let offset = row - self.inline_rows.start;
+        match offset.checked_sub(self.old_lines.len()) {
+            None => (true, self.old_lines.start + offset),
+            Some(new_offset) => (false, self.new_lines.start + new_offset),
+        }
+    }
+
     /// The block's one-based lines on each side.
     fn lines(&self) -> CompareBlockLines {
         let one_based = |lines: &Range<usize>| lines.start + 1..lines.end + 1;
@@ -125,6 +143,16 @@ impl LayoutTable {
         self.blocks
             .get(ix)
             .filter(|block| block.inline_rows.contains(&row))
+    }
+
+    /// The line a judged block's inline row draws; `None` outside one.
+    pub(super) fn inline_line(&self, row: usize) -> Option<InlineLine> {
+        let (old, line_ix) = self.block_for_inline_row(row)?.inline_side(row);
+        Some(if old {
+            InlineLine::Old(line_ix)
+        } else {
+            InlineLine::New(line_ix)
+        })
     }
 }
 
@@ -279,9 +307,34 @@ pub(super) fn compare_layout(
 impl StreamedFileDiffSource {
     /// Rows inside a judged block show as changed only where a side has
     /// marks: both sides make a modification, one an addition or removal,
-    /// neither context.
-    pub(super) fn apply_layout(&mut self, table: LayoutTable) {
+    /// neither context. Inline, the block shows its old lines, then its new
+    /// lines, and the line maps point there. The block's marks already fold
+    /// case, so no row in it is a case-only pair to show once.
+    pub(super) fn apply_layout(
+        &mut self,
+        table: LayoutTable,
+        old_line_to_inline_row: &mut LineToRowMap,
+        new_line_to_inline_row: &mut LineToRowMap,
+    ) {
         for block in &table.blocks {
+            for flag in self
+                .case_only
+                .split
+                .get_mut(block.split_rows.clone())
+                .into_iter()
+                .flatten()
+            {
+                *flag = false;
+            }
+            for flag in self
+                .case_only
+                .inline_removals
+                .get_mut(block.inline_rows.clone())
+                .into_iter()
+                .flatten()
+            {
+                *flag = false;
+            }
             for row in block.split_rows.clone() {
                 let Some(source) = self.split_row(row) else {
                     continue;
@@ -297,13 +350,17 @@ impl StreamedFileDiffSource {
                 };
             }
             for row in block.inline_rows.clone() {
-                let Some(source) = self.inline_row(row) else {
-                    continue;
-                };
-                self.inline_visual_kinds[row] = match (source.old_line, source.new_line) {
-                    (old @ Some(_), None) if block.marked(true, old) => DiffLineKind::Remove,
-                    (None, new @ Some(_)) if block.marked(false, new) => DiffLineKind::Add,
-                    _ => DiffLineKind::Context,
+                let (old, line_ix) = block.inline_side(row);
+                if old {
+                    old_line_to_inline_row.set(line_ix, row);
+                } else {
+                    new_line_to_inline_row.set(line_ix, row);
+                }
+                self.inline_visual_kinds[row] = match (old, block.marked(old, line_number(line_ix)))
+                {
+                    (true, true) => DiffLineKind::Remove,
+                    (false, true) => DiffLineKind::Add,
+                    (_, false) => DiffLineKind::Context,
                 };
             }
         }

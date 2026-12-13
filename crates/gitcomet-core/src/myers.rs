@@ -128,6 +128,11 @@ pub(crate) fn shortest_edit_script<T: PartialEq>(
         }
     }
 
+    Outcome::Script(backtrack(&trace, last_d, n, m))
+}
+
+/// The script the search's `trace` leads to, walked back from the end.
+fn backtrack(trace: &[u32], last_d: usize, n: isize, m: isize) -> Vec<Step> {
     let mut x = n;
     let mut y = m;
     let mut rev: Vec<Step> = Vec::with_capacity(last_d + (n + m) as usize);
@@ -139,15 +144,15 @@ pub(crate) fn shortest_edit_script<T: PartialEq>(
 
         let prev_k = if k == -d_isize
             || (k != d_isize
-                && compact_trace_get(&trace, prev_depth, k - 1)
-                    < compact_trace_get(&trace, prev_depth, k + 1))
+                && compact_trace_get(trace, prev_depth, k - 1)
+                    < compact_trace_get(trace, prev_depth, k + 1))
         {
             k + 1
         } else {
             k - 1
         };
 
-        let prev_x = compact_trace_get(&trace, prev_depth, prev_k) as isize;
+        let prev_x = compact_trace_get(trace, prev_depth, prev_k) as isize;
         let prev_y = prev_x - prev_k;
 
         while x > prev_x && y > prev_y {
@@ -186,7 +191,7 @@ pub(crate) fn shortest_edit_script<T: PartialEq>(
     }
 
     rev.reverse();
-    Outcome::Script(rev)
+    rev
 }
 
 /// Access diagonal `k` at `depth` in the compact trace buffer.
@@ -199,3 +204,6 @@ fn compact_trace_get(trace: &[u32], depth: usize, k: isize) -> u32 {
     let idx = ((k + d) / 2) as usize;
     trace[base + idx]
 }
+
+#[cfg(test)]
+mod tests;

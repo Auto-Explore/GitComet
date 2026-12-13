@@ -529,7 +529,7 @@ impl DiffRenderer {
                 let visual_kind = this.conflict_resolver.two_way_split_visual_kind_at(
                     row_ix,
                     &row,
-                    this.diff_whitespace_mode,
+                    this.diff_comparison.whitespace,
                 );
 
                 let (text_opt, line_no, document) = match side {
@@ -788,7 +788,7 @@ impl DiffRenderer {
         let show_ws = this.reveal_whitespace_chars;
         let query_text = this.conflict_diff_query_cache_query.clone();
         let query = query_text.as_ref();
-        let whitespace_mode = this.diff_whitespace_mode;
+        let whitespace_mode = this.diff_comparison.whitespace;
         let styling_enabled = this.conflict_row_styling_enabled();
 
         let column = match side {
@@ -1949,7 +1949,7 @@ impl DiffRenderer {
         let visual_kind = self.conflict_resolver.two_way_split_visual_kind_at(
             row_ix,
             &row,
-            self.diff_whitespace_mode,
+            self.diff_comparison.whitespace,
         );
 
         // Large streamed compare views should avoid retaining per-row styled

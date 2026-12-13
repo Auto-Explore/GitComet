@@ -124,7 +124,7 @@ fn diff_lens_visual_capture() {
     handle
         .update(&mut cx, |view, _, cx| {
             push_test_state(view, state, cx);
-            view.diff_renderer.update(cx, |pane, cx| {
+            view.diff_pane().update(cx, |pane, cx| {
                 pane.diff_view = DiffViewMode::Split;
                 // The diff of the Markdown source, not its rendered preview.
                 pane.rendered_preview_modes.set(
@@ -139,7 +139,7 @@ fn diff_lens_visual_capture() {
         cx.run_until_parked();
         let ready = handle
             .read_with(&cx, |view, app| {
-                let pane = view.diff_renderer.read(app);
+                let pane = view.diff_pane().read(app);
                 pane.file_diff_cache_target == Some(target.clone()) && pane.diff_visible_len() > 0
             })
             .unwrap();
@@ -153,7 +153,7 @@ fn diff_lens_visual_capture() {
     let rows_of = |cx: &mut gpui::HeadlessAppContext, kind: FileDiffRowKind| {
         handle
             .read_with(cx, |view, app| {
-                let pane = view.diff_renderer.read(app);
+                let pane = view.diff_pane().read(app);
                 (0..pane.diff_visible_len())
                     .filter(|&ix| {
                         pane.diff_mapped_ix_for_visible_ix(ix)
@@ -182,7 +182,7 @@ fn diff_lens_visual_capture() {
             handle
                 .update(&mut cx, |view, _, cx| {
                     view.set_theme(theme, cx);
-                    view.diff_renderer.update(cx, |pane, cx| {
+                    view.diff_pane().update(cx, |pane, cx| {
                         pane.diff_focused_change_block = None;
                         pane.diff_selection_anchor = None;
                         pane.diff_selection_range = None;

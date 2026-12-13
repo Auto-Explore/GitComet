@@ -526,6 +526,44 @@ fn streamed_diff_text_relative_prepared_highlights(
     )
 }
 
+/// Washes a streamed slice's changed words in the row's colours and its
+/// moved words (#883) in the modified ones. The same resolver the
+/// non-streamed builder uses, and both halves of what it returns: deriving the
+/// wash here instead gave a line past `STREAMED_DIFF_TEXT_MIN_BYTES` a
+/// different word-diff colour from its neighbours in the same diff, and
+/// dropping the foreground did the same to the text on light themes, which
+/// pin it under the wash.
+fn overlay_word_washes(
+    theme: AppTheme,
+    mut base: CachedDiffStyledText,
+    spec: &StreamedDiffTextPaintSpec,
+    slice_range: &Range<usize>,
+) -> CachedDiffStyledText {
+    let washes = [
+        (spec.word_ranges.as_ref(), spec.word_kind),
+        (
+            spec.moved_ranges.as_ref(),
+            Some(crate::theme::DiffColorKind::Modified),
+        ),
+    ];
+    for (ranges, kind) in washes {
+        let Some(kind) = kind.filter(|_| !ranges.is_empty()) else {
+            continue;
+        };
+        let clipped = clip_ranges_to_slice(ranges, slice_range);
+        if !clipped.is_empty() {
+            let (background, foreground) = diff_text::word_highlight_colors(theme, kind);
+            base = overlay_background_ranges_on_styled_text(
+                &base,
+                clipped.as_slice(),
+                background.into_color(),
+                foreground.map(IntoColor::into_color),
+            );
+        }
+    }
+    base
+}
+
 pub(super) fn build_streamed_diff_slice_styled_text(
     tab_width: usize,
     theme: AppTheme,
@@ -657,33 +695,7 @@ pub(super) fn build_streamed_diff_slice_styled_text(
         }
     };
 
-    // The same resolver the non-streamed builder uses, and both halves of
-    // what it returns. Deriving the wash here instead gave a line past
-    // `STREAMED_DIFF_TEXT_MIN_BYTES` a different word-diff colour from its
-    // neighbours in the same diff; dropping the foreground did the same to the
-    // text on light themes, which pin it under the wash.
-    let washes = [
-        (spec.word_ranges.as_ref(), spec.word_kind),
-        (
-            spec.moved_ranges.as_ref(),
-            Some(crate::theme::DiffColorKind::Modified),
-        ),
-    ];
-    for (ranges, kind) in washes {
-        let Some(kind) = kind.filter(|_| !ranges.is_empty()) else {
-            continue;
-        };
-        let clipped = clip_ranges_to_slice(ranges, &resolved_slice_range);
-        if !clipped.is_empty() {
-            let (background, foreground) = diff_text::word_highlight_colors(theme, kind);
-            base = overlay_background_ranges_on_styled_text(
-                &base,
-                clipped.as_slice(),
-                background.into_color(),
-                foreground.map(IntoColor::into_color),
-            );
-        }
-    }
+    base = overlay_word_washes(theme, base, spec, &resolved_slice_range);
 
     if let Some(matcher) = spec.query_matcher.as_deref()
         && should_apply_query_overlay_to_streamed_slice(

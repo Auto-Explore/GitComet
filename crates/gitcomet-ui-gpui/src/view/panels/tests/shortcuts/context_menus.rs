@@ -1848,7 +1848,7 @@ fn diff_action_menu_contains_whitespace_setting(cx: &mut gpui::TestAppContext) {
             let view = view.read(app);
             (
                 crate::view::test_support::diff_case_mode(view, app),
-                view.diff_renderer.read(app).diff_case_mode,
+                view.diff_pane().read(app).diff_comparison.case,
             )
         })
     };
@@ -1881,7 +1881,7 @@ fn diff_action_menu_contains_whitespace_setting(cx: &mut gpui::TestAppContext) {
             let view = view.read(app);
             (
                 crate::view::test_support::diff_lens(view, app),
-                view.diff_renderer.read(app).diff_lens,
+                view.diff_pane().read(app).diff_lens.enabled,
             )
         })
     };
@@ -1907,7 +1907,7 @@ fn diff_action_menu_contains_whitespace_setting(cx: &mut gpui::TestAppContext) {
 
     // Git's patch alone: the layout comparison needs the file texts.
     assert!(
-        cx.debug_bounds("context_menu_layout_comparison_needs_the_whole_file")
+        cx.debug_bounds("context_menu_layout_comparison_needs_full_text")
             .is_some(),
         "expected Ignore layout changes to say why a patch alone cannot offer it"
     );

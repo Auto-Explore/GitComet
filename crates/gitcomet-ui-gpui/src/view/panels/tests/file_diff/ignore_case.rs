@@ -48,7 +48,7 @@ fn open_diff<'a>(
         },
         |pane| {
             (
-                pane.diff_case_mode,
+                pane.diff_comparison.case,
                 pane.file_diff_row_len(),
                 pane.patch_diff_row_len(),
             )

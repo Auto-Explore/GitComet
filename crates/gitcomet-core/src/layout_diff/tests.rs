@@ -789,3 +789,77 @@ fn a_blank_line_at_a_code_blocks_edge_is_layout() {
         Some((lines(&[&[], &[]]), lines(&[&[]])))
     );
 }
+
+const R: LayoutRules = LayoutRules {
+    line_comment: None,
+    hash_comment: true,
+    single_quote: SingleQuoteRole::String,
+    line_breaks: LineBreaks::EndStatement {
+        joining: &[('(', ')'), ('[', ']')],
+        continuation: None,
+    },
+    ..JAVASCRIPT
+};
+
+/// A `{}` body nested in a call starts a count of its own: the effect's
+/// `return` split from its value now returns undefined.
+#[test]
+fn a_body_nested_in_a_call_still_ends_statements_at_a_break() {
+    assert_eq!(
+        marked(
+            "run(() => { return cleanup })",
+            "run(() => { return\ncleanup })",
+            &JAVASCRIPT
+        ),
+        Some((lines(&[&["~cleanup })"]]), lines(&[&[], &["~cleanup })"]])))
+    );
+    assert_eq!(
+        marked(
+            "lapply(xs, function(x) { y <- x + 1 })",
+            "lapply(xs, function(x) { y <- x\n+ 1 })",
+            &R
+        ),
+        Some((lines(&[&["~+ 1 })"]]), lines(&[&[], &["~+ 1 })"]])))
+    );
+}
+
+#[test]
+fn a_call_inside_a_body_still_joins_its_lines() {
+    assert_eq!(
+        marked(
+            "run(() => { go(a, b) })",
+            "run(() => { go(a,\nb) })",
+            &JAVASCRIPT
+        ),
+        Some((lines(&[&[]]), lines(&[&[], &[]])))
+    );
+}
+
+/// Whitespace changed inside code that was also commented out is part of
+/// the one changed mark, never a second mark inside it.
+#[test]
+fn commented_out_code_with_new_spacing_is_one_changed_mark() {
+    assert_eq!(
+        marked("x(); y ();", "x(); // y();", &C_LIKE),
+        Some((lines(&[&["y ();"]]), lines(&[&["// y();"]])))
+    );
+}
+
+#[test]
+fn a_join_onto_a_heading_is_moved() {
+    assert_eq!(
+        marked("# Title\ntext", "# Title text", &PROSE),
+        Some((lines(&[&[], &["~text"]]), lines(&[&["~text"]])))
+    );
+}
+
+/// The search's own check stops a long block mid-match, after the check
+/// `compare_block` makes before it starts.
+#[test]
+fn a_comparison_cancelled_mid_match_stops() {
+    let cancel = CancellationToken::new();
+    cancel.cancel();
+    let old: Vec<u32> = (0..200).collect();
+    let new: Vec<u32> = (1000..1200).collect();
+    assert!(matched_pairs(&old, &new, &cancel).is_err());
+}

@@ -30,11 +30,11 @@ pub(in crate::view) use build::PreparedDocumentByteRangeHighlights;
 pub(super) use build::build_cached_diff_styled_text_with_palette;
 pub(in crate::view::rows) use build::hash_rgba_bits;
 pub(in crate::view::rows) use build::hash_text_content;
-pub(in crate::view) use build::no_word_ranges;
 pub(in crate::view) use build::query_highlight_style;
 pub(in crate::view) use build::syntax_highlights_for_line;
 pub(in crate::view::rows) use build::syntax_theme_signature;
 pub(in crate::view::rows) use build::word_highlight_colors;
+pub(in crate::view) use build::{RowMarks, no_word_ranges};
 pub(super) use build::{
     build_cached_diff_query_overlay_styled_text, build_cached_diff_styled_text,
     build_cached_diff_styled_text_for_request,
@@ -903,6 +903,20 @@ pub(super) struct DiffTextBuildRequest<'a> {
     pub(super) query: &'a str,
     pub(super) syntax: DiffSyntaxConfig,
     pub(super) word_kind: Option<crate::theme::DiffColorKind>,
+}
+
+impl<'a> DiffTextBuildRequest<'a> {
+    /// A line with no marked words and no query.
+    pub(super) fn unmarked(text: &'a str, syntax: DiffSyntaxConfig) -> Self {
+        Self {
+            text,
+            word_ranges: &[],
+            moved_ranges: &[],
+            query: "",
+            syntax,
+            word_kind: None,
+        }
+    }
 }
 
 #[derive(Clone, Copy)]

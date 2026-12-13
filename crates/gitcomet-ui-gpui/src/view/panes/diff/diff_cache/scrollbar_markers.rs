@@ -109,7 +109,7 @@ impl DiffRenderer {
     }
 
     pub(super) fn refresh_file_diff_projection(&mut self) {
-        if self.diff_case_mode == DiffCaseMode::Ignore {
+        if self.diff_comparison.case == DiffCaseMode::Ignore {
             self.reset_collapsed_diff_projection(false);
             self.ensure_diff_visible_indices_for_search();
         } else if self.diff_visible_is_file_view && !self.is_collapsed_diff_projection_active() {
@@ -129,7 +129,7 @@ impl DiffRenderer {
         let is_file_view = self.is_file_diff_view_active();
         let collapsed_projection_active = self.is_collapsed_diff_projection_active();
         let projection_rev = if collapsed_projection_active
-            || (is_file_view && self.diff_case_mode == DiffCaseMode::Ignore)
+            || (is_file_view && self.diff_comparison.case == DiffCaseMode::Ignore)
         {
             self.diff_visible_projection_rev
         } else {

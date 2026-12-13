@@ -28,6 +28,59 @@ impl PopoverHost {
         cx.defer(move |cx| renderer.update(cx, update));
     }
 
+    /// One of the diff cog's view options, which keep the menu open: noted
+    /// here for the menu's checks, then applied to the pane.
+    fn set_diff_view_option(&mut self, action: ContextMenuAction, cx: &mut gpui::Context<Self>) {
+        match action {
+            ContextMenuAction::SetDiffWhitespaceMode { mode } => {
+                self.diff_whitespace_mode = mode;
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_whitespace_mode_and_persist(mode, cx);
+                });
+            }
+            ContextMenuAction::SetDiffCaseMode { mode } => {
+                self.diff_case_mode = mode;
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_case_mode_and_persist(mode, cx);
+                });
+            }
+            ContextMenuAction::SetDiffLayoutMode { mode } => {
+                self.diff_layout_mode = mode;
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_layout_mode_and_persist(mode, cx);
+                });
+            }
+            ContextMenuAction::SetDiffRevealWhitespaceChars { enabled } => {
+                self.diff_reveal_whitespace_chars = enabled;
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_reveal_whitespace_chars_and_persist(enabled, cx);
+                });
+            }
+            ContextMenuAction::SetDiffWordWrap { enabled } => {
+                self.diff_word_wrap = enabled;
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_word_wrap_and_persist(enabled, cx);
+                });
+            }
+            ContextMenuAction::SetDiffShowLineNumbers { enabled } => {
+                self.diff_show_line_numbers = enabled;
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_show_line_numbers_and_persist(enabled, cx);
+                });
+            }
+            ContextMenuAction::SetItalicComments { enabled } => {
+                crate::view::preference_sync::update_italic_comments(cx, move |_| enabled);
+            }
+            ContextMenuAction::SetDiffLens { enabled } => {
+                self.diff_lens = enabled;
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_lens_and_persist(enabled, cx);
+                });
+            }
+            _ => unreachable!("the caller passes only the diff cog's view options"),
+        }
+    }
+
     pub(in crate::view) fn context_menu_activate_action(
         &mut self,
         action: ContextMenuAction,
@@ -786,81 +839,23 @@ impl PopoverHost {
                     });
                 });
             }
-            ContextMenuAction::SetDiffWhitespaceMode { mode } => {
+            action @ (ContextMenuAction::SetDiffWhitespaceMode { .. }
+            | ContextMenuAction::SetDiffCaseMode { .. }
+            | ContextMenuAction::SetDiffLayoutMode { .. }
+            | ContextMenuAction::SetDiffRevealWhitespaceChars { .. }
+            | ContextMenuAction::SetDiffWordWrap { .. }
+            | ContextMenuAction::SetDiffShowLineNumbers { .. }
+            | ContextMenuAction::SetItalicComments { .. }
+            | ContextMenuAction::SetDiffLens { .. }) => {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
-                self.diff_whitespace_mode = mode;
-                let diff_renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    diff_renderer.update(cx, |pane, cx| {
-                        pane.set_diff_whitespace_mode_and_persist(mode, cx);
-                    });
-                });
-            }
-            ContextMenuAction::SetDiffCaseMode { mode } => {
-                close_after_action = false;
-                restore_diff_panel_focus_after_action = true;
-                self.diff_case_mode = mode;
-                let diff_renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    diff_renderer.update(cx, |pane, cx| {
-                        pane.set_diff_case_mode_and_persist(mode, cx);
-                    });
-                });
-            }
-            ContextMenuAction::SetDiffLayoutMode { mode } => {
-                close_after_action = false;
-                restore_diff_panel_focus_after_action = true;
-                self.diff_layout_mode = mode;
-                let diff_renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    diff_renderer.update(cx, |pane, cx| {
-                        pane.set_diff_layout_mode_and_persist(mode, cx);
-                    });
-                });
+                self.set_diff_view_option(action, cx);
             }
             ContextMenuAction::SetDiffEngineOverride { engine } => {
                 restore_diff_panel_focus_after_action = true;
                 let renderer = self.diff_renderer.clone();
                 cx.defer(move |cx| {
                     renderer.update(cx, |pane, cx| pane.set_diff_engine_override(engine, cx));
-                });
-            }
-            ContextMenuAction::SetDiffRevealWhitespaceChars { enabled } => {
-                close_after_action = false;
-                restore_diff_panel_focus_after_action = true;
-                self.diff_reveal_whitespace_chars = enabled;
-                self.defer_diff_update(cx, move |pane, cx| {
-                    pane.set_diff_reveal_whitespace_chars_and_persist(enabled, cx);
-                });
-            }
-            ContextMenuAction::SetDiffWordWrap { enabled } => {
-                close_after_action = false;
-                restore_diff_panel_focus_after_action = true;
-                self.diff_word_wrap = enabled;
-                self.defer_diff_update(cx, move |pane, cx| {
-                    pane.set_diff_word_wrap_and_persist(enabled, cx);
-                });
-            }
-            ContextMenuAction::SetDiffShowLineNumbers { enabled } => {
-                close_after_action = false;
-                restore_diff_panel_focus_after_action = true;
-                self.diff_show_line_numbers = enabled;
-                self.defer_diff_update(cx, move |pane, cx| {
-                    pane.set_diff_show_line_numbers_and_persist(enabled, cx);
-                });
-            }
-            ContextMenuAction::SetItalicComments { enabled } => {
-                close_after_action = false;
-                restore_diff_panel_focus_after_action = true;
-                crate::view::preference_sync::update_italic_comments(cx, move |_| enabled);
-            }
-            ContextMenuAction::SetDiffLens { enabled } => {
-                close_after_action = false;
-                restore_diff_panel_focus_after_action = true;
-                self.diff_lens = enabled;
-                self.defer_diff_update(cx, move |pane, cx| {
-                    pane.set_diff_lens_and_persist(enabled, cx);
                 });
             }
             ContextMenuAction::SetExplorerVisibility {

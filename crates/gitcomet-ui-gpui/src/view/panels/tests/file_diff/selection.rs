@@ -667,7 +667,7 @@ fn split_rows_mark_only_the_words_each_side_changed(cx: &mut gpui::TestAppContex
     );
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, cx| {
+            this.diff_pane().update(cx, |pane, cx| {
                 pane.diff_view = DiffViewMode::Split;
                 pane.clear_diff_text_style_caches();
                 cx.notify();
@@ -688,7 +688,7 @@ fn split_rows_mark_only_the_words_each_side_changed(cx: &mut gpui::TestAppContex
 
     let ranges = cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, _cx| {
+            this.diff_pane().update(cx, |pane, _cx| {
                 [
                     (0, DiffTextRegion::SplitLeft),
                     (0, DiffTextRegion::SplitRight),
@@ -699,7 +699,8 @@ fn split_rows_mark_only_the_words_each_side_changed(cx: &mut gpui::TestAppContex
             })
         })
     });
-    assert_eq!(ranges, [vec![8..11], vec![8..11], vec![0..8], vec![]]);
+    let span = |range: std::ops::Range<usize>| vec![range];
+    assert_eq!(ranges, [span(8..11), span(8..11), span(0..8), vec![]]);
 
     let left = draw_paint_record_for_visible_ix(cx, &view, 0, DiffTextRegion::SplitLeft);
     let row = left.row_bg.expect("a modified row has a fill");
@@ -791,7 +792,7 @@ fn collapsed_file_diff_click_lights_the_matching_json_braces(cx: &mut gpui::Test
     // Find the visible row showing the `"items"` context line and click its `[`.
     let (row_ix, col) = cx
         .update(|_window, app| {
-            let pane = view.read(app).diff_renderer.read(app);
+            let pane = view.read(app).diff_pane().read(app);
             (0..pane.diff_visible_len()).find_map(|ix| {
                 let text = pane.diff_text_line_for_region(ix, DiffTextRegion::SplitRight);
                 text.find('[').map(|col| (ix, col))

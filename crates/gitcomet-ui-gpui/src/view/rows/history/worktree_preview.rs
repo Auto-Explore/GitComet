@@ -217,17 +217,13 @@ impl DiffRenderer {
                             theme,
                             &highlight_palette,
                             PreparedDiffTextBuildRequest {
-                                build: DiffTextBuildRequest {
-                                    text: line,
-                                    word_ranges: &[],
-                                    moved_ranges: &[],
-                                    query: "",
-                                    syntax: DiffSyntaxConfig {
+                                build: DiffTextBuildRequest::unmarked(
+                                    line,
+                                    DiffSyntaxConfig {
                                         language,
                                         mode: syntax_mode,
                                     },
-                                    word_kind: None,
-                                },
+                                ),
                                 prepared_line: PreparedDiffSyntaxLine {
                                     document: syntax_document,
                                     line_ix: ix,

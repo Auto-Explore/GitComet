@@ -33,11 +33,12 @@ meets WCAG AA: 4.5:1 for all text (including placeholders, line numbers and
 text on selected or hovered rows), and 3:1 for the focus ring, the selection
 indicator and syntax on diff, selection and search highlights. Where a colour
 falls short, GitComet shifts its lightness, or fades a highlight, until it
-reaches that ratio. Every bundled theme's changed-word wash also stands out
-from the row it is painted over, plain or selected. The modified wash,
-`diff.modified.word_background`, also marks text a line break moved under
-[Ignore layout changes](diff-comparison.md#moved-text), over added and removed
-rows, and stands out from them too.
+reaches that ratio.
+
+Each changed-word wash stands out from the row it is painted over, plain or
+selected. `diff.modified.word_background` also marks text a line break moved
+under [Ignore layout changes](diff-comparison.md#moved-text), and stands out over
+added and removed rows.
 
 ## Theme File Location
 

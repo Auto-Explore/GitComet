@@ -5,17 +5,22 @@ use super::navigation::{
     activate_full_diff_nav_fixture, build_full_diff_multi_block_fixture_texts,
 };
 use super::*;
-use crate::view::panes::diff::lens::{DiffLensLine, DiffLensLines};
+use crate::view::rows::{DiffLensLine, DiffLensLines};
 use palette::IntoColor;
 
 /// A lens side as `(line number, text, changed spans)`.
 type LensSide = (Option<u32>, String, Vec<Range<usize>>);
 
+/// A side whose one changed span is `changed`.
+fn side(line: u32, text: &str, changed: Range<usize>) -> LensSide {
+    (Some(line), text.to_owned(), vec![changed])
+}
+
 fn lens_side(line: &DiffLensLine) -> LensSide {
     (
         line.line,
         line.text.as_ref().to_owned(),
-        line.changed.to_vec(),
+        line.marks.changed.to_vec(),
     )
 }
 
@@ -26,7 +31,7 @@ fn lens_sides(
 ) -> Option<(Option<LensSide>, Option<LensSide>)> {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, _cx| {
+            this.diff_pane().update(cx, |pane, _cx| {
                 pane.diff_lens().map(|lines| match lines {
                     DiffLensLines::Old(old) => (Some(lens_side(&old)), None),
                     DiffLensLines::New(new) => (None, Some(lens_side(&new))),
@@ -46,7 +51,7 @@ fn set_lens(
 ) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            this.diff_renderer
+            this.diff_pane()
                 .update(cx, |pane, cx| pane.set_diff_lens(enabled, cx));
         });
     });
@@ -60,7 +65,7 @@ fn land_on(
 ) {
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, cx| {
+            this.diff_pane().update(cx, |pane, cx| {
                 pane.handle_patch_row_click(visible_ix, DiffClickKind::Line, false);
                 cx.notify();
             });
@@ -92,7 +97,7 @@ fn the_diff_lens_shows_only_when_chosen_and_in_split(cx: &mut gpui::TestAppConte
     let row_height = cx.update(|_window, app| {
         let percent = crate::ui_scale::UiScale::current(app).percent();
         view.read(app)
-            .diff_renderer
+            .diff_pane()
             .read(app)
             .theme
             .editor_row_height(percent)
@@ -107,7 +112,7 @@ fn the_diff_lens_shows_only_when_chosen_and_in_split(cx: &mut gpui::TestAppConte
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, cx| {
+            this.diff_pane().update(cx, |pane, cx| {
                 pane.diff_view = DiffViewMode::Inline;
                 cx.notify();
             });
@@ -137,8 +142,8 @@ fn the_diff_lens_follows_change_navigation_and_clicks(cx: &mut gpui::TestAppCont
     );
     set_lens(cx, &view, true);
     let first_block = Some((
-        Some((Some(2), "old one".to_string(), vec![0..3])),
-        Some((Some(2), "new one".to_string(), vec![0..3])),
+        Some(side(2, "old one", 0..3)),
+        Some(side(2, "new one", 0..3)),
     ));
     assert_eq!(
         lens_sides(cx, &view),
@@ -156,12 +161,12 @@ fn the_diff_lens_follows_change_navigation_and_clicks(cx: &mut gpui::TestAppCont
     );
 
     let second_block = Some((
-        Some((Some(5), "old three".to_string(), vec![0..3])),
-        Some((Some(5), "new three".to_string(), vec![0..3])),
+        Some(side(5, "old three", 0..3)),
+        Some(side(5, "new three", 0..3)),
     ));
     let third_block = Some((
-        Some((Some(7), "old four".to_string(), vec![0..3])),
-        Some((Some(7), "new four".to_string(), vec![0..3])),
+        Some(side(7, "old four", 0..3)),
+        Some(side(7, "new four", 0..3)),
     ));
     for (keystroke, expected) in [
         ("f3", &second_block),
@@ -180,8 +185,8 @@ fn the_diff_lens_follows_change_navigation_and_clicks(cx: &mut gpui::TestAppCont
     assert_eq!(
         lens_sides(cx, &view),
         Some((
-            Some((Some(3), "old two".to_string(), vec![0..3])),
-            Some((Some(3), "new two".to_string(), vec![0..3])),
+            Some(side(3, "old two", 0..3)),
+            Some(side(3, "new two", 0..3)),
         ))
     );
 
@@ -247,7 +252,7 @@ fn the_diff_lens_maps_collapsed_rows(cx: &mut gpui::TestAppContext) {
     );
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, cx| {
+            this.diff_pane().update(cx, |pane, cx| {
                 pane.diff_view = DiffViewMode::Split;
                 cx.notify();
             });
@@ -272,14 +277,13 @@ fn the_diff_lens_maps_collapsed_rows(cx: &mut gpui::TestAppContext) {
         },
     );
     set_lens(cx, &view, true);
-    let stop =
-        cx.update(|_window, app| view.read(app).diff_renderer.read(app).diff_nav_entries()[0]);
+    let stop = cx.update(|_window, app| view.read(app).diff_pane().read(app).diff_nav_entries()[0]);
     land_on(cx, &view, stop);
     assert_eq!(
         lens_sides(cx, &view),
         Some((
-            Some((Some(35), "old value 35".to_string(), vec![0..3])),
-            Some((Some(35), "new value 35".to_string(), vec![0..3])),
+            Some(side(35, "old value 35", 0..3)),
+            Some(side(35, "new value 35", 0..3)),
         )),
         "the collapsed row maps back to its file row"
     );
@@ -331,7 +335,7 @@ index 1111111..2222222 100644
                 gitcomet_core::domain::Diff::from_unified(target, unified),
             ));
             push_test_state(this, app_state_with_repo(repo, repo_id), cx);
-            this.diff_renderer.update(cx, |pane, cx| {
+            this.diff_pane().update(cx, |pane, cx| {
                 pane.diff_view = DiffViewMode::Split;
                 cx.notify();
             });
@@ -361,7 +365,7 @@ index 1111111..2222222 100644
     set_lens(cx, &view, true);
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, cx| {
+            this.diff_pane().update(cx, |pane, cx| {
                 pane.ensure_diff_visible_indices();
                 cx.notify();
             });
@@ -369,7 +373,7 @@ index 1111111..2222222 100644
     });
     draw_and_drain_test_window(cx);
     let changed_row = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = view.read(app).diff_pane().read(app);
         (0..pane.diff_visible_len()).find(|&ix| {
             pane.diff_mapped_ix_for_visible_ix(ix)
                 .and_then(|row| pane.patch_diff_split_row(row))
@@ -383,8 +387,8 @@ index 1111111..2222222 100644
     assert_eq!(
         lens_sides(cx, &view),
         Some((
-            Some((Some(2), "old value".to_string(), vec![0..3])),
-            Some((Some(2), "new value".to_string(), vec![0..3])),
+            Some(side(2, "old value", 0..3)),
+            Some(side(2, "new value", 0..3)),
         )),
     );
     std::fs::remove_dir_all(&workdir).expect("cleanup the directory target");
@@ -447,7 +451,7 @@ index 1111111..2222222 100644
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, cx| {
+            this.diff_pane().update(cx, |pane, cx| {
                 pane.set_diff_case_mode(DiffCaseMode::Ignore, cx);
             });
         });
@@ -460,7 +464,7 @@ index 1111111..2222222 100644
         |pane| {
             pane.file_diff_cache_inflight.is_none() && pane.diff_nav_entries() == vec![mixed_row]
         },
-        |pane| (pane.diff_case_mode, pane.diff_nav_entries()),
+        |pane| (pane.diff_comparison.case, pane.diff_nav_entries()),
     );
     assert_eq!(
         lens_sides(cx, &view),
@@ -471,8 +475,8 @@ index 1111111..2222222 100644
     assert_eq!(
         lens_sides(cx, &view),
         Some((
-            Some((Some(4), "SELECT name FROM users".to_string(), vec![7..11])),
-            Some((Some(4), "select email FROM users".to_string(), vec![7..12])),
+            Some(side(4, "SELECT name FROM users", 7..11)),
+            Some(side(4, "select email FROM users", 7..12)),
         )),
         "SELECT's case change is not marked"
     );
@@ -526,7 +530,7 @@ index 1111111..2222222 100644
     });
     draw_and_drain_test_window(cx);
     let changed_visible_ix = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = view.read(app).diff_pane().read(app);
         pane.diff_wrap_visible_rows
             .iter()
             .enumerate()
@@ -544,8 +548,8 @@ index 1111111..2222222 100644
     assert_eq!(
         lens_sides(cx, &view),
         Some((
-            Some((Some(2), "old value".to_string(), vec![0..3])),
-            Some((Some(2), "new value".to_string(), vec![0..3])),
+            Some(side(2, "old value", 0..3)),
+            Some(side(2, "new value", 0..3)),
         )),
     );
 }
@@ -565,7 +569,7 @@ fn the_diff_lens_colours_lines_from_the_syntax_document(cx: &mut gpui::TestAppCo
         super::super::super::GitCometView::new(store, events, None, window, cx)
     });
     cx.update(|_, app| {
-        view.read(app).diff_renderer.clone().update(app, |pane, _| {
+        view.read(app).diff_pane().clone().update(app, |pane, _| {
             pane.set_full_document_syntax_budget_override_for_tests(rows::DiffSyntaxBudget {
                 foreground_parse: std::time::Duration::from_secs(1),
             });
@@ -610,33 +614,30 @@ fn the_diff_lens_colours_lines_from_the_syntax_document(cx: &mut gpui::TestAppCo
 
     let lens_colors_of_let = |cx: &mut gpui::VisualTestContext, anchor_stop: usize| {
         cx.update(|_, app| {
-            view.read(app)
-                .diff_renderer
-                .clone()
-                .update(app, |pane, cx| {
-                    pane.diff_view = DiffViewMode::Split;
-                    pane.set_diff_lens(true, cx);
-                    pane.diff_selection_anchor = Some(pane.diff_nav_entries()[anchor_stop]);
-                    pane.clear_diff_text_style_caches();
-                    let Some(DiffLensLines::Both { old, new }) = pane.diff_lens() else {
-                        panic!("a changed line on both sides");
-                    };
-                    [
-                        pane.diff_lens_styled_text(&old, crate::theme::DiffColorKind::Removed, cx),
-                        pane.diff_lens_styled_text(&new, crate::theme::DiffColorKind::Added, cx),
-                    ]
-                    .map(|styled| {
-                        let offset = styled.text.find("let").expect("the line's `let`");
-                        styled
-                            .highlights
-                            .iter()
-                            .find(|(range, _)| range.contains(&offset))
-                            .and_then(|(_, style)| style.color)
-                    })
+            view.read(app).diff_pane().clone().update(app, |pane, cx| {
+                pane.diff_view = DiffViewMode::Split;
+                pane.set_diff_lens(true, cx);
+                pane.diff_selection_anchor = Some(pane.diff_nav_entries()[anchor_stop]);
+                pane.clear_diff_text_style_caches();
+                let Some(DiffLensLines::Both { old, new }) = pane.diff_lens() else {
+                    panic!("a changed line on both sides");
+                };
+                [
+                    pane.diff_lens_styled_text(&old, crate::theme::DiffColorKind::Removed, cx),
+                    pane.diff_lens_styled_text(&new, crate::theme::DiffColorKind::Added, cx),
+                ]
+                .map(|styled| {
+                    let offset = styled.text.find("let").expect("the line's `let`");
+                    styled
+                        .highlights
+                        .iter()
+                        .find(|(range, _)| range.contains(&offset))
+                        .and_then(|(_, style)| style.color)
                 })
+            })
         })
     };
-    let syntax = cx.update(|_, app| view.read(app).diff_renderer.read(app).theme.syntax);
+    let syntax = cx.update(|_, app| view.read(app).diff_pane().read(app).theme.syntax);
     let keyword = Some(syntax.keyword.into_color());
     let comment = Some(syntax.comment.into_color());
     assert_eq!(lens_colors_of_let(cx, 0), [keyword, keyword], "code");
@@ -665,20 +666,17 @@ fn the_diff_lens_stays_out_of_image_diffs(cx: &mut gpui::TestAppContext) {
         Some(&image_diff_svg_fixture(20, 20, "#0000ff")),
     );
     cx.update(|_, app| {
-        view.read(app)
-            .diff_renderer
-            .clone()
-            .update(app, |pane, cx| {
-                pane.diff_view = DiffViewMode::Split;
-                pane.set_diff_lens(true, cx);
-                pane.ensure_file_image_diff_cache(cx);
-            });
+        view.read(app).diff_pane().clone().update(app, |pane, cx| {
+            pane.diff_view = DiffViewMode::Split;
+            pane.set_diff_lens(true, cx);
+            pane.ensure_file_image_diff_cache(cx);
+        });
     });
     draw_and_drain_test_window(cx);
     cx.update(|_, app| {
         assert!(
             view.read(app)
-                .diff_renderer
+                .diff_pane()
                 .read(app)
                 .is_file_image_diff_view_active()
         );
@@ -725,7 +723,7 @@ fn the_diff_lens_stays_out_of_markdown_previews(cx: &mut gpui::TestAppContext) {
     );
     cx.update(|_, app| {
         view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, cx| {
+            this.diff_pane().update(cx, |pane, cx| {
                 pane.diff_view = DiffViewMode::Split;
                 pane.set_diff_lens(true, cx);
                 pane.diff_markdown.cache_repo_id = Some(repo_id.into());
@@ -744,7 +742,7 @@ fn the_diff_lens_stays_out_of_markdown_previews(cx: &mut gpui::TestAppContext) {
     cx.update(|_, app| {
         assert!(
             view.read(app)
-                .diff_renderer
+                .diff_pane()
                 .read(app)
                 .is_markdown_preview_active()
         );
@@ -792,7 +790,7 @@ index 1111111..2222222 100644
     // frames the app itself schedules.
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            this.diff_renderer
+            this.diff_pane()
                 .update(cx, |pane, cx| pane.set_diff_lens(true, cx));
         });
     });
@@ -806,9 +804,10 @@ index 1111111..2222222 100644
     }
     let offset = cx.update(|_window, app| {
         view.read(app)
-            .diff_renderer
+            .diff_pane()
             .read(app)
-            .diff_lens_scroll
+            .diff_lens
+            .scroll
             .offset()
             .x
     });
@@ -817,4 +816,82 @@ index 1111111..2222222 100644
         offset < px(-1.0),
         "the far change scrolls into view: {offset:?}"
     );
+}
+
+/// The lens text starts where the rows' text does: past the line numbers
+/// when the rows show them, and past only the rows' inset when they do not.
+/// The inset sits outside the scroll, so a scrolled line keeps it.
+#[gpui::test]
+fn the_lens_text_starts_where_the_rows_text_does(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    activate_full_diff_nav_fixture(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(948),
+        "lens_text_start",
+        DiffViewMode::Split,
+        build_full_diff_multi_block_fixture_texts(),
+        3,
+    );
+    set_lens(cx, &view, true);
+    let text_start = |cx: &mut gpui::VisualTestContext| {
+        let strip = cx.debug_bounds("diff_lens").expect("the lens");
+        let text = cx
+            .debug_bounds("diff_lens_text")
+            .expect("the lens text area");
+        text.origin.x - strip.origin.x
+    };
+    let numbered = text_start(cx);
+
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            this.diff_pane()
+                .update(cx, |pane, cx| pane.set_diff_show_line_numbers(false, cx));
+        });
+    });
+    draw_and_drain_test_window(cx);
+    let unnumbered = text_start(cx);
+    assert!(
+        unnumbered > px(0.0),
+        "the rows' inset stays outside the scroll"
+    );
+    assert!(
+        numbered > unnumbered,
+        "the gutter goes with the rows' line numbers: {numbered:?} vs {unnumbered:?}"
+    );
+}
+
+/// The lens shows only under Split, so in Inline its cog entry says so.
+#[gpui::test]
+fn the_cog_says_the_lens_shows_in_split(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    activate_full_diff_nav_fixture(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(949),
+        "lens_cog_inline",
+        DiffViewMode::Inline,
+        build_full_diff_multi_block_fixture_texts(),
+        3,
+    );
+    cx.simulate_resize(gpui::size(px(1000.0), px(640.0)));
+    draw_and_drain_test_window(cx);
+    let menu = cx
+        .debug_bounds("diff_action_menu")
+        .expect("the diff action menu button");
+    focus_diff_panel(cx, &view);
+    cx.simulate_click(menu.center(), Modifiers::default());
+    draw_and_drain_test_window(cx);
+    assert!(
+        cx.debug_bounds("context_menu_diff_lens_shows_in_split_view")
+            .is_some(),
+        "the entry says why it does nothing in Inline"
+    );
+    assert!(cx.debug_bounds("context_menu_show_diff_lens").is_none());
 }

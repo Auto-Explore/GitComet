@@ -334,6 +334,10 @@ next file when the current one has no changes left" turns this off; the diff
 then stays on the file, or closes if you discarded the whole file. `Space` and
 the Stage/Unstage button move to the next file either way.
 
+With Ignore layout changes on, `S`, `U`, Discard and the gutter buttons take the
+whole compared block they touch; see
+[Staging a rewrapped block](diff-comparison.md#staging-a-rewrapped-block).
+
 Preview-mode note:
 - [Markdown previews](markdown-previews.md) also support text selection, link menus, and keyboard-operated disclosures in embedded descriptions.
 - Rendered markdown preview hides the raw diff navigation controls and ignores the raw-diff-only view toggles, whitespace toggle, and conflict navigation hotkeys until you return to source mode.

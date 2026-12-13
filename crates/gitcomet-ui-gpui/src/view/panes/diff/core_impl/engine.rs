@@ -40,7 +40,7 @@ impl DiffRenderer {
     pub(in crate::view) fn show_line_changes(&mut self, cx: &mut gpui::Context<Self>) {
         self.end_diff_engine_override(cx);
         self.diff_engine_override = Some(DiffEngineOverride {
-            restores_whitespace: Some(self.diff_whitespace_mode),
+            restores_whitespace: Some(self.diff_comparison.whitespace),
             ..DiffEngineOverride::new(DiffEngine::LineByLine)
         });
         self.set_diff_whitespace_mode(DiffWhitespaceMode::Show, cx);

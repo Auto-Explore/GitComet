@@ -1,16 +1,24 @@
 //! The Diff Lens strip under the split diff (#872): the active row's old line
 //! above its new line, each with the styled text and spans its row paints.
 
+use std::ops::Range;
+
+use gpui::prelude::FluentBuilder;
+use gpui::{
+    AnyElement, Div, InteractiveElement, IntoElement, ParentElement, Pixels, SharedString,
+    StatefulInteractiveElement, Styled, Window, div, point, px,
+};
+
 use super::super::canvas_text::diff_text_style;
 use super::super::diff_canvas;
 use super::super::diff_text::*;
-use super::super::*;
 use super::file_rows::{SplitSideStyle, cache_file_diff_split_styled_text};
 use super::patch_rows::{cache_patch_split_styled_text, cached_patch_split_styled_text};
-use crate::view::panes::diff::lens::{
-    DiffLensLine, DiffLensLines, DiffLensScrollPlacement, DiffLensSource,
-};
+use crate::theme::AppTheme;
+use crate::view::components::{Scrollbar, ScrollbarAxis};
+use crate::view::{CachedDiffStyledText, DiffRenderer, DiffTextRegion};
 use gitcomet_core::domain::DiffLineKind;
+use gitcomet_core::file_diff::FileDiffLineText;
 
 /// Bytes of a streamed (very long) line the lens shows around its first change.
 const LENS_STREAMED_WINDOW_BYTES: usize = 8 * 1024;
@@ -30,6 +38,181 @@ const LENS_TOP_BORDER_PX: f32 = 1.0;
 /// fits beside the sign.
 const LENS_SIGN_INSET_PX: f32 = 4.0;
 
+/// Where a lens line's styled text lives, so the strip colours it as its row.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(in crate::view) enum DiffLensSource {
+    FileSplit {
+        row_ix: usize,
+        region: DiffTextRegion,
+    },
+    Patch {
+        src_ix: usize,
+    },
+}
+
+/// The row the lens's horizontal scroll was last placed for.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(in crate::view) enum DiffLensScrollPlacement {
+    #[default]
+    Unplaced,
+    /// The strip had no width to place against yet; it waits one frame.
+    AwaitingWidth(Option<DiffLensSource>),
+    Placed(Option<DiffLensSource>),
+}
+
+/// The lens's preference and its horizontal scroll.
+#[derive(Default)]
+pub(in crate::view) struct DiffLensState {
+    pub(in crate::view) enabled: bool,
+    pub(in crate::view) scroll: gpui::ScrollHandle,
+    pub(in crate::view) placement: DiffLensScrollPlacement,
+}
+
+impl DiffLensState {
+    pub(in crate::view) fn new(enabled: bool) -> Self {
+        Self {
+            enabled,
+            ..Self::default()
+        }
+    }
+}
+
+/// One side of the active row.
+#[derive(Clone, Debug)]
+pub(in crate::view) struct DiffLensLine {
+    /// One-based, as the row's gutter shows it.
+    pub(in crate::view) line: Option<u32>,
+    pub(in crate::view) text: FileDiffLineText,
+    /// Exactly the words the row marks.
+    pub(in crate::view) marks: RowMarks,
+    pub(in crate::view) source: DiffLensSource,
+    /// A side the row shows without marks or fill: one that only moved by
+    /// layout, or the unchanged side of a Difftastic row.
+    pub(in crate::view) unmarked: bool,
+}
+
+/// The active row's sides; a pure insertion or deletion has one.
+#[derive(Clone, Debug)]
+pub(in crate::view) enum DiffLensLines {
+    Old(DiffLensLine),
+    New(DiffLensLine),
+    Both {
+        old: DiffLensLine,
+        new: DiffLensLine,
+    },
+}
+
+impl DiffLensLines {
+    pub(in crate::view) fn from_sides(
+        old: Option<DiffLensLine>,
+        new: Option<DiffLensLine>,
+    ) -> Option<Self> {
+        match (old, new) {
+            (Some(old), Some(new)) => Some(Self::Both { old, new }),
+            (Some(old), None) => Some(Self::Old(old)),
+            (None, Some(new)) => Some(Self::New(new)),
+            (None, None) => None,
+        }
+    }
+
+    fn into_sides(self) -> (Option<DiffLensLine>, Option<DiffLensLine>) {
+        match self {
+            Self::Old(old) => (Some(old), None),
+            Self::New(new) => (None, Some(new)),
+            Self::Both { old, new } => (Some(old), Some(new)),
+        }
+    }
+}
+
+/// The strip's measures at the current scale and settings.
+#[derive(Clone, Copy)]
+struct LensMetrics {
+    ui_scale_percent: u32,
+    row_height: Pixels,
+    padding: Pixels,
+    /// The rows' own inset before their text.
+    text_inset: Pixels,
+    /// The blame column, when the left rows show it, and the line numbers,
+    /// when the rows show them: the lens text starts where the row text does.
+    gutter_width: Pixels,
+    numbered: bool,
+}
+
+impl LensMetrics {
+    fn height(self) -> Pixels {
+        self.row_height * 2.0
+            + self.padding * 2.0
+            + px(LENS_TOP_BORDER_PX)
+            + Scrollbar::gutter(ScrollbarAxis::Horizontal)
+    }
+}
+
+/// One lens line's fill and the text over it.
+struct LensText {
+    fill: Div,
+    text: Div,
+}
+
+/// Builds one lens line's gutter cell and text, colored as its row: an
+/// unmarked side wears no fill.
+fn lens_cells(
+    theme: AppTheme,
+    metrics: LensMetrics,
+    (kind, sign): (DiffLineKind, &'static str),
+    line: Option<&DiffLensLine>,
+    styled: Option<CachedDiffStyledText>,
+) -> (Div, LensText) {
+    let kind = if line.is_some_and(|line| line.unmarked) {
+        DiffLineKind::Context
+    } else {
+        kind
+    };
+    let (background, foreground, number) = diff_line_colors(theme, kind);
+    let present = line.is_some();
+    let number_text: SharedString = line
+        .and_then(|line| line.line)
+        .map(|number| number.to_string().into())
+        .unwrap_or_default();
+    // The sign has its own slot at the left, so the number ends where the
+    // rows' numbers end.
+    let gutter = div()
+        .h(metrics.row_height)
+        .flex_none()
+        .w(metrics.gutter_width)
+        .flex()
+        .items_center()
+        .text_color(number)
+        .when(metrics.numbered, |cell| {
+            cell.pl(diff_canvas::diff_scaled_px(
+                LENS_SIGN_INSET_PX,
+                metrics.ui_scale_percent,
+            ))
+            .pr(metrics.text_inset)
+            .when(present, |cell| {
+                cell.bg(background).child(div().flex_none().child(sign))
+            })
+            .child(div().flex_1().flex().justify_end().child(number_text))
+        });
+    let fill = div()
+        .h(metrics.row_height)
+        .w_full()
+        .when(present, |cell| cell.bg(background));
+    let text = div()
+        .h(metrics.row_height)
+        .flex()
+        .items_center()
+        .pr(metrics.text_inset)
+        .whitespace_nowrap()
+        .text_color(foreground)
+        .when_some(styled, |cell, styled| {
+            cell.child(
+                gpui::StyledText::new(styled.text.clone())
+                    .with_highlights(styled.highlights.iter().cloned()),
+            )
+        });
+    (gutter, LensText { fill, text })
+}
+
 /// Where the lens's shared scroll puts a row whose first change starts at
 /// `change_x`, for a visible width of `viewport`.
 fn lens_scroll_offset(change_x: Option<Pixels>, viewport: Pixels) -> Pixels {
@@ -47,13 +230,13 @@ fn streamed_line_window(
     tab_width: usize,
     theme: AppTheme,
     text: &str,
-    changed: &[Range<usize>],
-    moved: &[Range<usize>],
+    marks: &RowMarks,
     kind: crate::theme::DiffColorKind,
 ) -> CachedDiffStyledText {
-    let first = changed
+    let first = marks
+        .changed
         .iter()
-        .chain(moved)
+        .chain(marks.moved.iter())
         .map(|range| range.start)
         .min()
         .unwrap_or(0);
@@ -84,8 +267,8 @@ fn streamed_line_window(
         theme,
         DiffTextBuildRequest {
             text: &window,
-            word_ranges: &shift(changed),
-            moved_ranges: &shift(moved),
+            word_ranges: &shift(&marks.changed),
+            moved_ranges: &shift(&marks.moved),
             query: "",
             syntax: DiffSyntaxConfig {
                 language: None,
@@ -119,8 +302,7 @@ impl DiffRenderer {
                 self.display_tab_width,
                 self.theme,
                 line.text.as_ref(),
-                &line.changed,
-                &line.moved,
+                &line.marks,
                 kind,
             );
         }
@@ -135,8 +317,7 @@ impl DiffRenderer {
                             key,
                             style,
                             &line.text,
-                            &line.changed,
-                            &line.moved,
+                            &line.marks,
                             Some(kind),
                             line.line,
                             cx,
@@ -150,7 +331,7 @@ impl DiffRenderer {
                     self,
                     src_ix,
                     Some(&line.text),
-                    &line.changed,
+                    &line.marks.changed,
                     Some(kind),
                 );
                 cached_patch_split_styled_text(self, src_ix).cloned()
@@ -162,8 +343,8 @@ impl DiffRenderer {
                 self.theme,
                 DiffTextBuildRequest {
                     text: line.text.as_ref(),
-                    word_ranges: &line.changed,
-                    moved_ranges: &line.moved,
+                    word_ranges: &line.marks.changed,
+                    moved_ranges: &line.marks.moved,
                     query: "",
                     syntax: DiffSyntaxConfig {
                         language: None,
@@ -173,6 +354,25 @@ impl DiffRenderer {
                 },
             )
         })
+    }
+
+    /// One lens line's text as the strip shows it: its row's styled text,
+    /// with whitespace revealed where the rows reveal it.
+    fn diff_lens_line_text(
+        &mut self,
+        line: &DiffLensLine,
+        kind: crate::theme::DiffColorKind,
+        cx: &mut gpui::Context<Self>,
+    ) -> CachedDiffStyledText {
+        let styled = self.diff_lens_styled_text(line, kind, cx);
+        if !self.reveal_whitespace_chars {
+            return styled;
+        }
+        whitespace_visible_line_styled_text_for_raw(
+            self.display_tab_width,
+            &styled,
+            line.text.as_ref(),
+        )
     }
 
     /// A new row scrolls its first change into view. A strip that has no
@@ -186,19 +386,19 @@ impl DiffRenderer {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.diff_lens_scroll_placement == DiffLensScrollPlacement::Placed(row) {
+        if self.diff_lens.placement == DiffLensScrollPlacement::Placed(row) {
             return;
         }
-        let viewport = self.diff_lens_scroll.bounds().size.width;
+        let viewport = self.diff_lens.scroll.bounds().size.width;
         if viewport <= px(0.0)
-            && self.diff_lens_scroll_placement != DiffLensScrollPlacement::AwaitingWidth(row)
+            && self.diff_lens.placement != DiffLensScrollPlacement::AwaitingWidth(row)
         {
-            self.diff_lens_scroll_placement = DiffLensScrollPlacement::AwaitingWidth(row);
+            self.diff_lens.placement = DiffLensScrollPlacement::AwaitingWidth(row);
             let view = cx.entity();
             window.on_next_frame(move |_, cx| view.update(cx, |_, cx| cx.notify()));
             return;
         }
-        self.diff_lens_scroll_placement = DiffLensScrollPlacement::Placed(row);
+        self.diff_lens.placement = DiffLensScrollPlacement::Placed(row);
         let mut style = diff_text_style(window);
         style.font_family = editor_font_family.clone();
         let change_x = lines
@@ -216,13 +416,25 @@ impl DiffRenderer {
                 )
             })
             .min();
-        self.diff_lens_scroll
+        self.diff_lens
+            .scroll
             .set_offset(point(-lens_scroll_offset(change_x, viewport), px(0.0)));
+    }
+
+    /// The lens under the split columns, when it shows.
+    pub(in crate::view) fn render_diff_lens(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<AnyElement> {
+        self.diff_lens_visible()
+            .then(|| self.render_diff_lens_strip(window, cx))
     }
 
     /// The strip itself: a gutter of signs and line numbers beside one
     /// horizontally scrolling text area that holds both lines, so they move
-    /// together. A row with no lines keeps the strip's height for a hint.
+    /// together over their fills, with the split columns' scrollbar under it.
+    /// A row with no lines keeps the strip's height for a hint.
     pub(in crate::view) fn render_diff_lens_strip(
         &mut self,
         window: &mut Window,
@@ -231,26 +443,37 @@ impl DiffRenderer {
         let theme = self.row_theme();
         let scale = crate::ui_scale::UiScale::current(cx);
         let ui_scale_percent = scale.percent();
-        let row_height = theme.editor_row_height(ui_scale_percent);
+        let annotation_width = if self.annotation_active() {
+            self.annotate_column_width_px(ui_scale_percent)
+        } else {
+            px(0.0)
+        };
+        let numbers_width = if self.diff_show_line_numbers {
+            diff_canvas::diff_gutter_total_width(scale)
+        } else {
+            px(0.0)
+        };
+        let metrics = LensMetrics {
+            ui_scale_percent,
+            row_height: theme.editor_row_height(ui_scale_percent),
+            padding: diff_canvas::diff_scaled_px(LENS_VERTICAL_PADDING_PX, ui_scale_percent),
+            text_inset: diff_canvas::diff_row_horizontal_padding(ui_scale_percent),
+            gutter_width: annotation_width + numbers_width,
+            numbered: self.diff_show_line_numbers,
+        };
         let font_size = theme.editor_font_size(ui_scale_percent);
-        let padding = diff_canvas::diff_scaled_px(LENS_VERTICAL_PADDING_PX, ui_scale_percent);
         let editor_font_family: SharedString =
             crate::font_preferences::current_editor_font_family(cx).into();
-        let tab_width = self.display_tab_width;
-        let reveal_whitespace_chars = self.reveal_whitespace_chars;
 
-        let (old, new) = match self.diff_lens() {
-            None => (None, None),
-            Some(DiffLensLines::Old(old)) => (Some(old), None),
-            Some(DiffLensLines::New(new)) => (None, Some(new)),
-            Some(DiffLensLines::Both { old, new }) => (Some(old), Some(new)),
-        };
+        let (old, new) = self
+            .diff_lens()
+            .map_or((None, None), DiffLensLines::into_sides);
         let old_styled = old
             .as_ref()
-            .map(|line| self.diff_lens_styled_text(line, crate::theme::DiffColorKind::Removed, cx));
+            .map(|line| self.diff_lens_line_text(line, crate::theme::DiffColorKind::Removed, cx));
         let new_styled = new
             .as_ref()
-            .map(|line| self.diff_lens_styled_text(line, crate::theme::DiffColorKind::Added, cx));
+            .map(|line| self.diff_lens_line_text(line, crate::theme::DiffColorKind::Added, cx));
         let row = old.as_ref().or(new.as_ref()).map(|line| line.source);
         self.sync_diff_lens_scroll(
             row,
@@ -261,25 +484,24 @@ impl DiffRenderer {
             cx,
         );
 
-        let top_border = px(LENS_TOP_BORDER_PX);
         let strip = div()
             .id("diff_lens")
             .debug_selector(|| "diff_lens".to_string())
             .flex_none()
             .w_full()
-            .h(row_height * 2.0 + padding * 2.0 + top_border)
-            .py(padding)
+            .h(metrics.height())
+            .py(metrics.padding)
             .flex()
-            .border_t(top_border)
+            .items_start()
+            .border_t(px(LENS_TOP_BORDER_PX))
             .border_color(theme.colors.stroke.subtle)
             .bg(theme.colors.editor.background);
         if old.is_none() && new.is_none() {
             return strip
-                .px(diff_canvas::diff_row_horizontal_padding(ui_scale_percent))
-                .items_start()
+                .px(metrics.text_inset)
                 .child(
                     div()
-                        .h(row_height)
+                        .h(metrics.row_height)
                         .flex()
                         .items_center()
                         .text_color(theme.colors.foreground.secondary)
@@ -288,94 +510,93 @@ impl DiffRenderer {
                 .into_any_element();
         }
 
-        let side = |kind: DiffLineKind,
-                    sign: &'static str,
-                    line: Option<&DiffLensLine>,
-                    styled: Option<CachedDiffStyledText>| {
-            let (background, foreground, number) = diff_line_colors(theme, kind);
-            let present = line.is_some();
-            let number_text: SharedString = line
-                .and_then(|line| line.line)
-                .map(|number| number.to_string().into())
-                .unwrap_or_default();
-            // The sign has its own slot at the left, so the number ends where
-            // the rows' numbers end.
-            let gutter = div()
-                .h(row_height)
-                .flex()
-                .items_center()
-                .pl(diff_canvas::diff_scaled_px(
-                    LENS_SIGN_INSET_PX,
-                    ui_scale_percent,
-                ))
-                .pr(diff_canvas::diff_row_horizontal_padding(ui_scale_percent))
-                .text_color(number)
-                .when(present, |cell| {
-                    cell.bg(background).child(div().flex_none().child(sign))
-                })
-                .child(div().flex_1().flex().justify_end().child(number_text));
-            let text = div()
-                .h(row_height)
-                .flex()
-                .items_center()
-                .px(diff_canvas::diff_row_horizontal_padding(ui_scale_percent))
-                .whitespace_nowrap()
-                .text_color(foreground)
-                .when(present, |cell| cell.bg(background))
-                .when_some(styled.zip(line), |cell, (styled, line)| {
-                    let styled = if reveal_whitespace_chars {
-                        whitespace_visible_line_styled_text_for_raw(
-                            tab_width,
-                            &styled,
-                            line.text.as_ref(),
-                        )
-                    } else {
-                        styled
-                    };
-                    cell.child(
-                        gpui::StyledText::new(styled.text.clone())
-                            .with_highlights(styled.highlights.iter().cloned()),
-                    )
-                });
-            (gutter, text)
-        };
-        let (old_gutter, old_text) = side(DiffLineKind::Remove, "−", old.as_ref(), old_styled);
-        let (new_gutter, new_text) = side(DiffLineKind::Add, "+", new.as_ref(), new_styled);
-
+        let (old_gutter, old) = lens_cells(
+            theme,
+            metrics,
+            (DiffLineKind::Remove, "−"),
+            old.as_ref(),
+            old_styled,
+        );
+        let (new_gutter, new) = lens_cells(
+            theme,
+            metrics,
+            (DiffLineKind::Add, "+"),
+            new.as_ref(),
+            new_styled,
+        );
         strip
             .font_family(editor_font_family)
             .text_size(font_size)
             .child(
                 div()
                     .flex_none()
-                    .w(diff_canvas::diff_gutter_total_width(scale))
                     .flex()
                     .flex_col()
                     .child(old_gutter)
                     .child(new_gutter),
             )
+            .child(self.lens_text_column(theme, metrics, [old, new]))
+            .into_any_element()
+    }
+
+    /// The two lines over their fills, scrolling together inside the rows'
+    /// inset, which stays put, with the scrollbar along the bottom.
+    fn lens_text_column(
+        &self,
+        theme: AppTheme,
+        metrics: LensMetrics,
+        [old, new]: [LensText; 2],
+    ) -> Div {
+        let fills = div()
+            .absolute()
+            .inset_0()
+            .flex()
+            .flex_col()
+            .child(old.fill)
+            .child(new.fill);
+        // A flex scroller, so its `flex_none` content takes the width of its
+        // longest line and gives the scroll room to move.
+        let scroller = div()
+            .id("diff_lens_text")
+            .debug_selector(|| "diff_lens_text".to_string())
+            .size_full()
+            .flex()
+            .overflow_x_scroll()
+            .track_scroll(&self.diff_lens.scroll)
             .child(
-                // A flex scroller, so its `flex_none` content takes the width
-                // of its longest line and gives the scroll room to move.
                 div()
-                    .id("diff_lens_text")
-                    .debug_selector(|| "diff_lens_text".to_string())
-                    .flex_1()
-                    .min_w(px(0.0))
+                    .flex_none()
+                    .min_w_full()
                     .flex()
-                    .overflow_x_scroll()
-                    .track_scroll(&self.diff_lens_scroll)
+                    .flex_col()
+                    .child(old.text)
+                    .child(new.text),
+            );
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .flex_col()
+            .child(
+                div()
+                    .relative()
+                    .h(metrics.row_height * 2.0)
+                    .child(fills)
+                    .child(div().size_full().pl(metrics.text_inset).child(scroller)),
+            )
+            .child(
+                div()
+                    .h(Scrollbar::gutter(ScrollbarAxis::Horizontal))
+                    .pl(metrics.text_inset)
                     .child(
-                        div()
-                            .flex_none()
-                            .min_w_full()
-                            .flex()
-                            .flex_col()
-                            .child(old_text)
-                            .child(new_text),
+                        Scrollbar::horizontal(
+                            "diff_lens_hscrollbar",
+                            self.diff_lens.scroll.clone(),
+                        )
+                        .always_visible()
+                        .render(theme),
                     ),
             )
-            .into_any_element()
     }
 }
 
@@ -400,13 +621,12 @@ mod tests {
     #[test]
     fn a_streamed_line_shows_a_window_around_its_first_change() {
         let text = format!("{}CHANGED{}", "a".repeat(40_000), "b".repeat(40_000));
-        let changed = [40_000..40_007];
+        let marks = RowMarks::changed(std::iter::once(40_000..40_007).collect());
         let styled = streamed_line_window(
             4,
             AppTheme::gitcomet_dark(),
             &text,
-            &changed,
-            &[],
+            &marks,
             crate::theme::DiffColorKind::Added,
         );
         assert!(styled.text.len() <= LENS_STREAMED_WINDOW_BYTES + 2 * LENS_ELLIPSIS.len());

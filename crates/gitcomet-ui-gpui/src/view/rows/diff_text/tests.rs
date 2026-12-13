@@ -2074,11 +2074,12 @@ fn diff_segments_keep_the_comment_style_under_word_and_search_washes() {
 fn moved_words_wear_the_modified_wash_beside_changed_words() {
     use crate::theme::DiffColorKind;
 
+    let (changed, moved) = (0..3, 4..9);
     for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
         let request = DiffTextBuildRequest {
             text: "new moved tail",
-            word_ranges: &[0..3],
-            moved_ranges: &[4..9],
+            word_ranges: std::slice::from_ref(&changed),
+            moved_ranges: std::slice::from_ref(&moved),
             query: "",
             syntax: DiffSyntaxConfig {
                 language: None,

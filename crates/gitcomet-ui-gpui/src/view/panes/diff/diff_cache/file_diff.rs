@@ -155,6 +155,18 @@ fn plan_line_to_inline_row_maps(
     (old_line_to_inline_row, new_line_to_inline_row)
 }
 
+/// The line an inline row draws, zero-based.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum InlineLine {
+    /// A context run's row, which stands for both sides' lines.
+    Context {
+        old_ix: usize,
+        new_ix: usize,
+    },
+    Old(usize),
+    New(usize),
+}
+
 fn line_number(line_ix: usize) -> Option<u32> {
     line_ix
         .checked_add(1)
@@ -971,53 +983,36 @@ impl StreamedFileDiffSource {
         Some(row)
     }
 
-    fn inline_row(&self, inline_ix: usize) -> Option<AnnotatedDiffLine> {
+    /// The line inline row `inline_ix` draws. A block layout comparison
+    /// judged shows its old lines, then its new lines (#883); elsewhere a
+    /// modification's rows pair each old line with its new one.
+    fn inline_line(&self, inline_ix: usize) -> Option<InlineLine> {
+        if let Some(line) = self
+            .layout
+            .as_ref()
+            .and_then(|layout| layout.inline_line(inline_ix))
+        {
+            return Some(line);
+        }
         let (run_ix, local_ix) = Self::locate_run(
             self.inline_run_starts(),
             self.plan.inline_row_count,
             inline_ix,
         )?;
-        let run = self.plan.runs.get(run_ix)?;
-        match run {
+        Some(match *self.plan.runs.get(run_ix)? {
             gitcomet_core::file_diff::FileDiffPlanRun::Context {
                 old_start,
                 new_start,
                 ..
-            } => {
-                let old_ix = old_start.saturating_add(local_ix);
-                let new_ix = new_start.saturating_add(local_ix);
-                let (kind, text) = self.context_inline_side(old_ix, new_ix);
-                let prefix = match kind {
-                    gitcomet_core::domain::DiffLineKind::Remove => '-',
-                    gitcomet_core::domain::DiffLineKind::Add => '+',
-                    _ => ' ',
-                };
-                Some(AnnotatedDiffLine {
-                    kind,
-                    text: prefixed_inline_text(prefix, text.as_ref()),
-                    old_line: line_number(old_ix),
-                    new_line: line_number(new_ix),
-                })
-            }
+            } => InlineLine::Context {
+                old_ix: old_start.saturating_add(local_ix),
+                new_ix: new_start.saturating_add(local_ix),
+            },
             gitcomet_core::file_diff::FileDiffPlanRun::Remove { old_start, .. } => {
-                let old_ix = old_start.saturating_add(local_ix);
-                let text = self.old_line_shared_text(old_ix);
-                Some(AnnotatedDiffLine {
-                    kind: gitcomet_core::domain::DiffLineKind::Remove,
-                    text: prefixed_inline_text('-', text.as_ref()),
-                    old_line: line_number(old_ix),
-                    new_line: None,
-                })
+                InlineLine::Old(old_start.saturating_add(local_ix))
             }
             gitcomet_core::file_diff::FileDiffPlanRun::Add { new_start, .. } => {
-                let new_ix = new_start.saturating_add(local_ix);
-                let text = self.new_line_shared_text(new_ix);
-                Some(AnnotatedDiffLine {
-                    kind: gitcomet_core::domain::DiffLineKind::Add,
-                    text: prefixed_inline_text('+', text.as_ref()),
-                    old_line: None,
-                    new_line: line_number(new_ix),
-                })
+                InlineLine::New(new_start.saturating_add(local_ix))
             }
             gitcomet_core::file_diff::FileDiffPlanRun::Modify {
                 old_start,
@@ -1025,27 +1020,28 @@ impl StreamedFileDiffSource {
                 ..
             } => {
                 let pair_ix = local_ix / 2;
-                let old_ix = old_start.saturating_add(pair_ix);
-                let new_ix = new_start.saturating_add(pair_ix);
                 if local_ix % 2 == 0 {
-                    let text = self.old_line_shared_text(old_ix);
-                    Some(AnnotatedDiffLine {
-                        kind: gitcomet_core::domain::DiffLineKind::Remove,
-                        text: prefixed_inline_text('-', text.as_ref()),
-                        old_line: line_number(old_ix),
-                        new_line: None,
-                    })
+                    InlineLine::Old(old_start.saturating_add(pair_ix))
                 } else {
-                    let text = self.new_line_shared_text(new_ix);
-                    Some(AnnotatedDiffLine {
-                        kind: gitcomet_core::domain::DiffLineKind::Add,
-                        text: prefixed_inline_text('+', text.as_ref()),
-                        old_line: None,
-                        new_line: line_number(new_ix),
-                    })
+                    InlineLine::New(new_start.saturating_add(pair_ix))
                 }
             }
-        }
+        })
+    }
+
+    fn inline_row(&self, inline_ix: usize) -> Option<AnnotatedDiffLine> {
+        let row = self.inline_line_data(inline_ix, false)?;
+        let prefix = match row.kind {
+            gitcomet_core::domain::DiffLineKind::Remove => '-',
+            gitcomet_core::domain::DiffLineKind::Add => '+',
+            _ => ' ',
+        };
+        Some(AnnotatedDiffLine {
+            kind: row.kind,
+            text: prefixed_inline_text(prefix, row.text.as_ref()),
+            old_line: row.old_line,
+            new_line: row.new_line,
+        })
     }
 
     fn inline_row_render_data(
@@ -1053,79 +1049,61 @@ impl StreamedFileDiffSource {
         inline_ix: usize,
         mode: DiffContentMode,
     ) -> Option<InlineFileDiffRowRenderData> {
-        let (run_ix, local_ix) = Self::locate_run(
-            self.inline_run_starts(),
-            self.plan.inline_row_count,
-            inline_ix,
-        )?;
-        let run = self.plan.runs.get(run_ix)?;
-        match run {
-            gitcomet_core::file_diff::FileDiffPlanRun::Context {
-                old_start,
-                new_start,
-                ..
-            } => {
-                let old_ix = old_start.saturating_add(local_ix);
-                let new_ix = new_start.saturating_add(local_ix);
+        self.inline_line_data(inline_ix, mode == DiffContentMode::Full)
+    }
+
+    /// An inline row's kind, line numbers and text. With `case_only_once`, as
+    /// Full Inline draws under Ignore case, a case-only pair's new line stands
+    /// for both: the visible map hides its old line.
+    fn inline_line_data(
+        &self,
+        inline_ix: usize,
+        case_only_once: bool,
+    ) -> Option<InlineFileDiffRowRenderData> {
+        Some(match self.inline_line(inline_ix)? {
+            InlineLine::Context { old_ix, new_ix } => {
                 let (kind, text) = self.context_inline_side(old_ix, new_ix);
-                Some(InlineFileDiffRowRenderData {
+                InlineFileDiffRowRenderData {
                     kind,
                     old_line: line_number(old_ix),
                     new_line: line_number(new_ix),
                     text,
-                })
-            }
-            gitcomet_core::file_diff::FileDiffPlanRun::Remove { old_start, .. } => {
-                let old_ix = old_start.saturating_add(local_ix);
-                Some(InlineFileDiffRowRenderData {
-                    kind: gitcomet_core::domain::DiffLineKind::Remove,
-                    old_line: line_number(old_ix),
-                    new_line: None,
-                    text: self.old_line_shared_text(old_ix),
-                })
-            }
-            gitcomet_core::file_diff::FileDiffPlanRun::Add { new_start, .. } => {
-                let new_ix = new_start.saturating_add(local_ix);
-                Some(InlineFileDiffRowRenderData {
-                    kind: gitcomet_core::domain::DiffLineKind::Add,
-                    old_line: None,
-                    new_line: line_number(new_ix),
-                    text: self.new_line_shared_text(new_ix),
-                })
-            }
-            gitcomet_core::file_diff::FileDiffPlanRun::Modify {
-                old_start,
-                new_start,
-                ..
-            } => {
-                let pair_ix = local_ix / 2;
-                let old_ix = old_start.saturating_add(pair_ix);
-                let new_ix = new_start.saturating_add(pair_ix);
-                if local_ix % 2 == 0 {
-                    Some(InlineFileDiffRowRenderData {
-                        kind: gitcomet_core::domain::DiffLineKind::Remove,
-                        old_line: line_number(old_ix),
-                        new_line: None,
-                        text: self.old_line_shared_text(old_ix),
-                    })
-                } else if mode == DiffContentMode::Full
-                    && self.case_only.inline_removals.get(inline_ix - 1) == Some(&true)
-                {
-                    Some(InlineFileDiffRowRenderData {
-                        kind: gitcomet_core::domain::DiffLineKind::Context,
-                        old_line: line_number(old_ix),
-                        new_line: line_number(new_ix),
-                        text: self.new_line_shared_text(new_ix),
-                    })
-                } else {
-                    Some(InlineFileDiffRowRenderData {
-                        kind: gitcomet_core::domain::DiffLineKind::Add,
-                        old_line: None,
-                        new_line: line_number(new_ix),
-                        text: self.new_line_shared_text(new_ix),
-                    })
                 }
             }
+            InlineLine::Old(old_ix) => InlineFileDiffRowRenderData {
+                kind: gitcomet_core::domain::DiffLineKind::Remove,
+                old_line: line_number(old_ix),
+                new_line: None,
+                text: self.old_line_shared_text(old_ix),
+            },
+            InlineLine::New(new_ix) => {
+                let case_only_old = case_only_once
+                    .then(|| self.case_only_pair_old(inline_ix))
+                    .flatten();
+                InlineFileDiffRowRenderData {
+                    kind: if case_only_old.is_some() {
+                        gitcomet_core::domain::DiffLineKind::Context
+                    } else {
+                        gitcomet_core::domain::DiffLineKind::Add
+                    },
+                    old_line: case_only_old.and_then(line_number),
+                    new_line: line_number(new_ix),
+                    text: self.new_line_shared_text(new_ix),
+                }
+            }
+        })
+    }
+
+    /// The old line of the case-only pair whose new line inline row
+    /// `inline_ix` draws: the row before it, marked a case-only removal.
+    fn case_only_pair_old(&self, inline_ix: usize) -> Option<usize> {
+        let prev = inline_ix.checked_sub(1)?;
+        if self.case_only.inline_removals.get(prev) != Some(&true) {
+            return None;
+        }
+        match self.inline_line(prev)? {
+            InlineLine::Old(old_ix) => Some(old_ix),
+            _ => None,
         }
     }
 
@@ -1208,6 +1186,14 @@ impl StreamedFileDiffSource {
         gitcomet_core::file_diff::FileDiffLineText,
         gitcomet_core::domain::DiffLineKind,
     )> {
+        // A judged block's rows are not paired: its table marks them.
+        if self
+            .layout
+            .as_ref()
+            .is_some_and(|layout| layout.inline_line(inline_ix).is_some())
+        {
+            return None;
+        }
         let (run_ix, local_ix) = Self::locate_run(
             self.inline_run_starts(),
             self.plan.inline_row_count,
@@ -2153,7 +2139,7 @@ pub(in crate::view) fn build_file_diff_cache_with_engine(
     });
     let (old_line_to_row, new_line_to_row) =
         LineToRowMap::for_plan(plan.as_ref(), old_line_count, new_line_count);
-    let (old_line_to_inline_row, new_line_to_inline_row) =
+    let (mut old_line_to_inline_row, mut new_line_to_inline_row) =
         plan_line_to_inline_row_maps(plan.as_ref(), old_line_count, new_line_count);
     let file_path = Some(if file.path.is_absolute() {
         file.path.to_path_buf()
@@ -2187,7 +2173,11 @@ pub(in crate::view) fn build_file_diff_cache_with_engine(
             request.token(),
         )?
     {
-        source.apply_layout(table);
+        source.apply_layout(
+            table,
+            &mut old_line_to_inline_row,
+            &mut new_line_to_inline_row,
+        );
     }
     let source = Arc::new(source);
     let row_provider = Arc::new(PagedFileDiffRows::new(

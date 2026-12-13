@@ -769,7 +769,7 @@ fn diff_case_mode_setting_reaches_the_main_window(cx: &mut gpui::TestAppContext)
                     .read_with(app, |settings, _cx| settings.diff_case_mode)
                     .expect("settings window should be readable"),
                 crate::view::test_support::diff_case_mode(view, app),
-                view.diff_renderer.read(app).diff_case_mode,
+                view.diff_pane().read(app).diff_comparison.case,
             )
         })
     };
@@ -826,7 +826,7 @@ fn diff_layout_mode_setting_reaches_the_main_window(cx: &mut gpui::TestAppContex
                     .read_with(app, |settings, _cx| settings.diff_layout_mode)
                     .expect("settings window should be readable"),
                 crate::view::test_support::diff_layout_mode(view, app),
-                view.diff_renderer.read(app).diff_layout_mode,
+                view.diff_pane().read(app).diff_comparison.layout,
             )
         })
     };
@@ -883,7 +883,7 @@ fn diff_lens_setting_reaches_the_main_window(cx: &mut gpui::TestAppContext) {
                     .read_with(app, |settings, _cx| settings.diff_lens)
                     .expect("settings window should be readable"),
                 crate::view::test_support::diff_lens(view, app),
-                view.diff_renderer.read(app).diff_lens,
+                view.diff_pane().read(app).diff_lens.enabled,
             )
         })
     };

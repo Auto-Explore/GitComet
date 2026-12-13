@@ -601,13 +601,8 @@ pub(crate) struct DiffRenderer {
         Option<(RepoId, DiffTarget, gitcomet_diagrams::DiagramKind)>,
     pub(in crate::view) remote_markdown_images: RemoteMarkdownImages,
     pub(in crate::view) diff_word_wrap: bool,
-    /// Shows the strip under the split diff that stacks the active row's lines.
-    pub(in crate::view) diff_lens: bool,
-    /// The lens's shared horizontal scroll, and the row it was last placed
-    /// for: a new row brings its first change into view.
-    pub(in crate::view) diff_lens_scroll: gpui::ScrollHandle,
-    pub(in crate::view) diff_lens_scroll_placement:
-        crate::view::panes::diff::lens::DiffLensScrollPlacement,
+    /// The strip under the split diff that stacks the active row's lines.
+    pub(in crate::view) diff_lens: crate::view::rows::DiffLensState,
     /// The settings' tab size; a file's attributes or the user's choice win.
     pub(in crate::view) default_tab_size: u8,
     /// Width used by this pane's current layout and selection geometry.
@@ -615,9 +610,8 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) diff_show_line_numbers: bool,
     pub(in crate::view) diff_scroll_sync: DiffScrollSync,
     pub(in crate::view) diff_content_mode: DiffContentMode,
-    pub(in crate::view) diff_whitespace_mode: DiffWhitespaceMode,
-    pub(in crate::view) diff_case_mode: DiffCaseMode,
-    pub(in crate::view) diff_layout_mode: DiffLayoutMode,
+    /// What the diff counts as changed: whitespace, case and layout.
+    pub(in crate::view) diff_comparison: DiffComparison,
     pub(in crate::view) diff_split_ratio: f32,
     pub(in crate::view) diff_engine_default: DiffEngine,
     pub(in crate::view) diff_engine_override: Option<DiffEngineOverride>,

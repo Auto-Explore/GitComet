@@ -11,6 +11,7 @@ use blame_presentation::BlameRenderCtx;
 pub(super) mod blame_presentation;
 mod file_rows;
 mod lens;
+pub(in crate::view) use lens::{DiffLensLine, DiffLensLines, DiffLensSource, DiffLensState};
 mod patch_rows;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

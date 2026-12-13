@@ -42,8 +42,7 @@ fn streamed_diff_text_spec_with_syntax(
     query: &SharedString,
     query_options: DiffSearchOptions,
     query_matcher: Option<Arc<DiffSearchMatcher>>,
-    word_ranges: Arc<[Range<usize>]>,
-    moved_ranges: Arc<[Range<usize>]>,
+    marks: rows::RowMarks,
     word_kind: Option<crate::theme::DiffColorKind>,
     syntax: diff_canvas::StreamedDiffTextSyntaxSource,
 ) -> Option<diff_canvas::StreamedDiffTextPaintSpec> {
@@ -54,8 +53,8 @@ fn streamed_diff_text_spec_with_syntax(
             query_options,
             query_matcher,
             query_emphasis: DiffSearchMatchEmphasis::Other,
-            word_ranges,
-            moved_ranges,
+            word_ranges: marks.changed,
+            moved_ranges: marks.moved,
             word_kind,
             syntax,
         }
@@ -81,8 +80,7 @@ pub(super) fn heuristic_streamed_diff_text_spec(
         query,
         query_options,
         query_matcher,
-        word_ranges,
-        rows::no_word_ranges(),
+        rows::RowMarks::changed(word_ranges),
         word_kind,
         syntax,
     )
@@ -94,8 +92,7 @@ pub(super) fn prepared_streamed_diff_text_spec(
     query: &SharedString,
     query_options: DiffSearchOptions,
     query_matcher: Option<Arc<DiffSearchMatcher>>,
-    word_ranges: Arc<[Range<usize>]>,
-    moved_ranges: Arc<[Range<usize>]>,
+    marks: rows::RowMarks,
     word_kind: Option<crate::theme::DiffColorKind>,
     language: Option<rows::DiffSyntaxLanguage>,
     fallback_mode: rows::DiffSyntaxMode,
@@ -123,8 +120,7 @@ pub(super) fn prepared_streamed_diff_text_spec(
         query,
         query_options,
         query_matcher,
-        word_ranges,
-        moved_ranges,
+        marks,
         word_kind,
         syntax,
     )
@@ -171,8 +167,7 @@ pub(super) fn build_file_diff_cached_styled_text_for_prepared_line_nonblocking(
     tab_width: usize,
     theme: AppTheme,
     raw_text: &gitcomet_core::file_diff::FileDiffLineText,
-    word_ranges: &[Range<usize>],
-    moved_ranges: &[Range<usize>],
+    marks: &rows::RowMarks,
     context_prefix: &str,
     syntax: DiffSyntaxConfig,
     word_kind: Option<crate::theme::DiffColorKind>,
@@ -201,13 +196,41 @@ pub(super) fn build_file_diff_cached_styled_text_for_prepared_line_nonblocking(
         PreparedDiffTextBuildRequest {
             build: DiffTextBuildRequest {
                 text: raw_text.as_ref(),
-                word_ranges,
-                moved_ranges,
+                word_ranges: &marks.changed,
+                moved_ranges: &marks.moved,
                 query: context_prefix,
                 syntax,
                 word_kind,
             },
             prepared_line: projected,
+        },
+    )
+    .into_parts()
+}
+
+/// A row read from the inline cache's own lines, styled with its marks.
+fn build_annotated_line_styled_text(
+    tab_width: usize,
+    theme: AppTheme,
+    text: &str,
+    marks: &rows::RowMarks,
+    syntax: DiffSyntaxConfig,
+    word_kind: Option<crate::theme::DiffColorKind>,
+    prepared_line: rows::PreparedDiffSyntaxLine,
+) -> (CachedDiffStyledText, bool) {
+    build_cached_diff_styled_text_for_prepared_request_nonblocking(
+        tab_width,
+        theme,
+        PreparedDiffTextBuildRequest {
+            build: DiffTextBuildRequest {
+                text,
+                word_ranges: &marks.changed,
+                moved_ranges: &marks.moved,
+                query: "",
+                syntax,
+                word_kind,
+            },
+            prepared_line,
         },
     )
     .into_parts()
@@ -239,8 +262,7 @@ pub(super) fn cache_file_diff_split_styled_text(
     key: usize,
     style: SplitSideStyle,
     raw_text: &gitcomet_core::file_diff::FileDiffLineText,
-    word_ranges: &[Range<usize>],
-    moved_ranges: &[Range<usize>],
+    marks: &rows::RowMarks,
     word_kind: Option<crate::theme::DiffColorKind>,
     line: Option<u32>,
     cx: &mut gpui::Context<DiffRenderer>,
@@ -255,8 +277,7 @@ pub(super) fn cache_file_diff_split_styled_text(
         this.display_tab_width,
         this.theme,
         raw_text,
-        word_ranges,
-        moved_ranges,
+        marks,
         "",
         DiffSyntaxConfig {
             language: this.file_diff_cache_language,
@@ -382,8 +403,7 @@ pub(super) fn render_collapsed_diff_rows(
                     )
                 }
                 CollapsedDiffVisibleRow::FileRow { row_ix } => {
-                    let row_word_ranges = this.file_diff_inline_word_ranges(row_ix);
-                    let row_moved_ranges = this.file_diff_inline_moved_ranges(row_ix);
+                    let row_marks = this.file_diff_inline_marks(row_ix);
                     let Some(row) = this.file_diff_inline_render_data(row_ix) else {
                         return diff_placeholder_row(
                             ("collapsed_diff_oob", visible_ix),
@@ -444,8 +464,7 @@ pub(super) fn render_collapsed_diff_rows(
                             &query,
                             query_options,
                             query_matcher.clone(),
-                            row_word_ranges.clone(),
-                            row_moved_ranges.clone(),
+                            row_marks.clone(),
                             word_kind,
                             line_language,
                             syntax_mode,
@@ -477,8 +496,7 @@ pub(super) fn render_collapsed_diff_rows(
                                     tab_width,
                                     theme,
                                     &row.text,
-                                    &row_word_ranges,
-                                    &row_moved_ranges,
+                                    &row_marks,
                                     "",
                                     DiffSyntaxConfig {
                                         language: line_language,
@@ -629,10 +647,7 @@ pub(super) fn render_file_diff_rows(
             ) {
                 continue;
             }
-            // A row with marked words is styled on its own, with them.
-            if !this.file_diff_inline_word_ranges(inline_ix).is_empty()
-                || !this.file_diff_inline_moved_ranges(inline_ix).is_empty()
-            {
+            if !this.file_diff_inline_marks(inline_ix).is_empty() {
                 continue;
             }
             syntax_only_rows.push(SyntaxOnlyBatchRow {
@@ -691,8 +706,7 @@ pub(super) fn render_file_diff_rows(
             let Some(inline_ix) = this.diff_mapped_ix_for_visible_ix(visible_ix) else {
                 return diff_placeholder_row(("diff_missing", visible_ix), theme, ui_scale_percent);
             };
-            let row_word_ranges = this.file_diff_inline_word_ranges(inline_ix);
-            let row_moved_ranges = this.file_diff_inline_moved_ranges(inline_ix);
+            let row_marks = this.file_diff_inline_marks(inline_ix);
             let visual_kind = this.file_diff_inline_visual_kind(inline_ix);
             let render_data = this.file_diff_inline_render_data(inline_ix);
             let streamed_spec = render_data.as_ref().and_then(|row| {
@@ -737,8 +751,7 @@ pub(super) fn render_file_diff_rows(
                     &query,
                     query_options,
                     query_matcher.clone(),
-                    row_word_ranges.clone(),
-                    row_moved_ranges.clone(),
+                    row_marks.clone(),
                     word_kind,
                     line_language,
                     syntax_mode,
@@ -775,8 +788,7 @@ pub(super) fn render_file_diff_rows(
                             tab_width,
                             theme,
                             &row.text,
-                            &row_word_ranges,
-                            &row_moved_ranges,
+                            &row_marks,
                             "",
                             DiffSyntaxConfig {
                                 language: line_language,
@@ -822,26 +834,18 @@ pub(super) fn render_file_diff_rows(
                     let line_language = is_content_line.then_some(language).flatten();
                     let projected = this.file_diff_inline_projected_syntax(&line);
                     let syntax_mode = DiffSyntaxMode::Auto;
-                    let (styled, is_pending) =
-                        build_cached_diff_styled_text_for_prepared_request_nonblocking(
-                            tab_width,
-                            theme,
-                            PreparedDiffTextBuildRequest {
-                                build: DiffTextBuildRequest {
-                                    text: diff_content_text(&line),
-                                    word_ranges: &row_word_ranges,
-                                    moved_ranges: &row_moved_ranges,
-                                    query: "",
-                                    syntax: DiffSyntaxConfig {
-                                        language: line_language,
-                                        mode: syntax_mode,
-                                    },
-                                    word_kind,
-                                },
-                                prepared_line: projected,
-                            },
-                        )
-                        .into_parts();
+                    let (styled, is_pending) = build_annotated_line_styled_text(
+                        tab_width,
+                        theme,
+                        diff_content_text(&line),
+                        &row_marks,
+                        DiffSyntaxConfig {
+                            language: line_language,
+                            mode: syntax_mode,
+                        },
+                        word_kind,
+                        projected,
+                    );
                     if is_pending {
                         this.ensure_prepared_syntax_chunk_poll(cx);
                     }
@@ -1021,8 +1025,7 @@ pub(super) fn render_collapsed_diff_split_rows(
                         return diff_placeholder_row((id_oob, visible_ix), theme, ui_scale_percent);
                     };
                     let visual_kind = this.file_diff_split_visual_kind(row_ix);
-                    let row_word_ranges = this.file_diff_split_word_ranges(row_ix, region);
-                    let row_moved_ranges = this.file_diff_split_moved_ranges(row_ix, region);
+                    let row_marks = this.file_diff_split_marks(row_ix, region);
                     let row_word_kind = file_diff_split_word_kind(column, visual_kind);
                     let streamed_spec =
                         file_diff_split_side_text_owned(&row, is_left).and_then(|raw_text| {
@@ -1031,8 +1034,7 @@ pub(super) fn render_collapsed_diff_split_rows(
                                 &query,
                                 query_options,
                                 query_matcher.clone(),
-                                row_word_ranges.clone(),
-                                row_moved_ranges.clone(),
+                                row_marks.clone(),
                                 row_word_kind,
                                 language,
                                 syntax_mode,
@@ -1054,8 +1056,7 @@ pub(super) fn render_collapsed_diff_split_rows(
                             key,
                             side_style,
                             raw_text,
-                            &row_word_ranges,
-                            &row_moved_ranges,
+                            &row_marks,
                             row_word_kind,
                             file_diff_split_side_line(&row, is_left),
                             cx,
@@ -1197,8 +1198,7 @@ pub(super) fn render_file_diff_split_rows(
                 return diff_placeholder_row((id_oob, visible_ix), theme, ui_scale_percent);
             };
             let visual_kind = this.file_diff_split_visual_kind(row_ix);
-            let row_word_ranges = this.file_diff_split_word_ranges(row_ix, region);
-            let row_moved_ranges = this.file_diff_split_moved_ranges(row_ix, region);
+            let row_marks = this.file_diff_split_marks(row_ix, region);
             let row_word_kind = file_diff_split_word_kind(column, visual_kind);
             let streamed_spec =
                 file_diff_split_side_text_owned(&row, is_left).and_then(|raw_text| {
@@ -1207,8 +1207,7 @@ pub(super) fn render_file_diff_split_rows(
                         &query,
                         query_options,
                         query_matcher.clone(),
-                        row_word_ranges.clone(),
-                        row_moved_ranges.clone(),
+                        row_marks.clone(),
                         row_word_kind,
                         language,
                         syntax_mode,
@@ -1230,8 +1229,7 @@ pub(super) fn render_file_diff_split_rows(
                     key,
                     side_style,
                     raw_text,
-                    &row_word_ranges,
-                    &row_moved_ranges,
+                    &row_marks,
                     row_word_kind,
                     file_diff_split_side_line(&row, is_left),
                     cx,

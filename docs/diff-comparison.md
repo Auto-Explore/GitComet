@@ -26,7 +26,7 @@ The mode compares each change block token by token. Words, brackets and other ru
 
 Tokens never merge: `foo bar` against `foobar` is a change. While **Show whitespace changes** is on, whitespace still counts where both sides keep the same layout. That covers indentation and trailing spaces on lines that break on both sides, and the spacing between tokens on one line.
 
-Rows that differ only by layout show as context, without a fill. Inline still shows the old lines, then the new ones.
+Rows that differ only by layout show as context, without a fill. In Inline, each change block the mode compares shows all its old lines, then all its new lines, so each side reads whole.
 
 ### Moved text
 
@@ -47,7 +47,7 @@ Rows with moved text count as changed: navigation stops at them, and the Diff Le
 
 In every language, a comment's words rewrap freely, and a line comment may move to a line of its own. Text a break moves into or out of a comment is moved text.
 
-Brackets are counted from the start of the change block. A break inside brackets opened above the changed lines reads as moved, so a misread bracket can never hide one.
+Brackets are counted from the start of the change block, so a bracket misread above the changed lines can never hide a break. A break inside brackets opened above the changed lines reads as moved. A `{}` body starts a count of its own where braces do not join lines, so a statement in a function nested in a call still ends at a break.
 
 Blank lines are layout in code. A blank line added inside text the mode does not read as a string, such as a heredoc or a YAML block scalar, reads as layout too.
 
@@ -57,6 +57,7 @@ Markdown, LaTeX, Git commit messages and files with no language read as prose. A
 
 - Adding or removing a blank line between paragraphs.
 - A break before a line that starts a heading, a list item, a quote, a table row, a heading underline or a code fence.
+- A break after a `#` heading or a table row, which end at their line's end.
 - A break after a hard line break: two trailing spaces, or a trailing `\`.
 
 LaTeX's `%` comments read as comments.
@@ -73,7 +74,7 @@ The ordinary comparison stays for a change block the mode cannot judge:
 
 The cog says why when the option is unavailable:
 
-- **Layout comparison needs the whole file**: a view with only Git's hunks, such as a directory's diff.
+- **Layout comparison needs full text**: a view with only Git's hunks, such as a directory's diff.
 - **Layout comparison is syntax-based**: under Difftastic; see [Difftastic](difftastic.md).
 
 ### Staging a rewrapped block

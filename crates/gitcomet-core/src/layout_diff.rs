@@ -57,9 +57,10 @@ pub enum LineBreaks {
         joining: &'static [(char, char)],
         continuation: Option<char>,
     },
-    /// Prose: a break inside a paragraph is layout; one that starts or ends
-    /// a paragraph, a list item or a heading, or follows a hard break, is not.
-    /// A fenced code block is like a string.
+    /// Prose: a break inside a paragraph is layout. One that starts a
+    /// paragraph or a block (a heading, list item, quote, table row or fence),
+    /// ends a heading or a table row, or follows a hard break, is not. A
+    /// fenced code block is like a string.
     Prose,
 }
 
@@ -225,7 +226,7 @@ pub fn compare_block(
     mark_runs(&old_side, &moved.old, SpanKind::Moved, &mut marks.old);
     mark_runs(&new_side, &moved.new, SpanKind::Moved, &mut marks.new);
     if !options.ignore_whitespace {
-        mark_whitespace(&old_side, &new_side, &pairs, &moved, &mut marks);
+        mark_whitespace(&old_side, &new_side, &pairs, &changed, &moved, &mut marks);
     }
     Ok(Some(marks.finish()))
 }
@@ -264,9 +265,10 @@ struct Atom {
     line: usize,
     range: Range<usize>,
     context: Context,
-    /// Joining brackets opened since the block's start and open before it.
-    /// Counting from the block's start, not the file's, keeps a bracket the
-    /// lexer misreads above the block (one in a regex) from hiding a break.
+    /// Joining brackets open before it, counted from the block's start, or
+    /// from the innermost `{}` body that does not join lines. Counting from
+    /// the block's start, not the file's, keeps a bracket the lexer misreads
+    /// above the block (one in a regex) from hiding a break.
     depth: u32,
 }
 
@@ -301,18 +303,19 @@ impl<'a> Side<'a> {
         }
         let mut state = start;
         let mut atoms = Vec::new();
-        let mut depth = 0;
+        let mut depth = JoiningDepth::default();
         for (line, text) in lines.iter().enumerate() {
             let open_string = lex_line(rules, text, &mut state, |range, context| {
-                let before = depth;
-                if context == Context::Code {
-                    depth = joining_depth(rules, &text[range.clone()], depth);
-                }
+                let depth = if context == Context::Code {
+                    depth.step(rules, &text[range.clone()])
+                } else {
+                    depth.current
+                };
                 atoms.push(Atom {
                     line,
                     range,
                     context,
-                    depth: before,
+                    depth,
                 })
             });
             if open_string {
@@ -636,10 +639,17 @@ fn break_is_risky(
         LineBreaks::Prose => {
             side.blank_line_after(ix)
                 || starts_prose_block(side.lines[after.line])
+                || ends_at_line_end(before_line)
                 || before_line.ends_with("  ")
                 || before_line.trim_end().ends_with('\\')
         }
     }
+}
+
+/// Whether a prose line is a block that its line's end closes: a `#` heading
+/// or a table row.
+fn ends_at_line_end(line: &str) -> bool {
+    matches!(line.trim_start().chars().next(), Some('#' | '|'))
 }
 
 /// Whether a prose line starts a block of its own: a heading, a list item, a
@@ -655,11 +665,12 @@ fn starts_prose_block(line: &str) -> bool {
 
 /// Marks whitespace that differs where both sides keep the same layout: on
 /// one line on both sides, or broken on both. A break on one side only is
-/// layout.
+/// layout, and whitespace inside a changed or moved run is already marked.
 fn mark_whitespace(
     old: &Side<'_>,
     new: &Side<'_>,
     pairs: &[(usize, usize)],
+    changed: &Chosen,
     moved: &Chosen,
     marks: &mut Marks,
 ) {
@@ -676,7 +687,13 @@ fn mark_whitespace(
     }
     for window in pairs.windows(2) {
         let ((i, j), (next_i, next_j)) = (window[0], window[1]);
-        if next_i != i + 1 || next_j != j + 1 || moved.old[next_i] || moved.new[next_j] {
+        if next_i != i + 1 || next_j != j + 1 {
+            continue;
+        }
+        // A pair's changed flag is the same on both sides, so one side says
+        // whether the separator lies inside a changed run.
+        let inside_changed = changed.old[i] && changed.old[next_i];
+        if inside_changed || moved.old[next_i] || moved.new[next_j] {
             continue;
         }
         match (old.separator_after(i), new.separator_after(j)) {
@@ -870,22 +887,38 @@ fn lex_line(
     matches!(state.open, Open::String(_))
 }
 
-/// The joining depth after a code atom: an opening joining bracket adds one,
-/// a closing one takes one away.
-fn joining_depth(rules: &LayoutRules, atom: &str, depth: u32) -> u32 {
-    let LineBreaks::EndStatement { joining, .. } = rules.line_breaks else {
-        return depth;
-    };
-    let mut chars = atom.chars();
-    let (Some(c), None) = (chars.next(), chars.next()) else {
-        return depth;
-    };
-    if joining.iter().any(|&(open, _)| open == c) {
-        depth.saturating_add(1)
-    } else if joining.iter().any(|&(_, close)| close == c) {
-        depth.saturating_sub(1)
-    } else {
-        depth
+/// Joining brackets open at each atom of a block, counted from its start. A
+/// `{}` body that does not join lines (JavaScript's, R's) starts a count of
+/// its own, so a statement in one nested in a call still ends at a break.
+#[derive(Default)]
+struct JoiningDepth {
+    current: u32,
+    /// The counts outside each open `{}` body.
+    outer: Vec<u32>,
+}
+
+impl JoiningDepth {
+    /// The depth before `atom`, a code atom, then the count moved past it.
+    fn step(&mut self, rules: &LayoutRules, atom: &str) -> u32 {
+        let before = self.current;
+        let LineBreaks::EndStatement { joining, .. } = rules.line_breaks else {
+            return before;
+        };
+        let mut chars = atom.chars();
+        let (Some(c), None) = (chars.next(), chars.next()) else {
+            return before;
+        };
+        if joining.iter().any(|&(open, _)| open == c) {
+            self.current = self.current.saturating_add(1);
+        } else if joining.iter().any(|&(_, close)| close == c) {
+            self.current = self.current.saturating_sub(1);
+        } else if c == '{' {
+            self.outer.push(self.current);
+            self.current = 0;
+        } else if c == '}' {
+            self.current = self.outer.pop().unwrap_or(0);
+        }
+        before
     }
 }
 

@@ -114,7 +114,7 @@ fn wait_for_pane(
         })
         .unwrap();
         let done = handle
-            .read_with(cx, |view, app| ready(view.diff_renderer.read(app)))
+            .read_with(cx, |view, app| ready(view.diff_pane().read(app)))
             .unwrap();
         if done {
             return;
@@ -189,7 +189,7 @@ fn diff_word_wash_visual_capture() {
     handle
         .update(&mut cx, |view, _, cx| {
             push_test_state(view, state, cx);
-            view.diff_renderer.update(cx, |pane, cx| {
+            view.diff_pane().update(cx, |pane, cx| {
                 pane.diff_view = DiffViewMode::Split;
                 cx.notify();
             });
@@ -200,7 +200,7 @@ fn diff_word_wash_visual_capture() {
     });
     let first_change = handle
         .read_with(&cx, |view, app| {
-            let pane = view.diff_renderer.read(app);
+            let pane = view.diff_pane().read(app);
             (0..pane.diff_visible_len()).find(|&ix| {
                 pane.diff_mapped_ix_for_visible_ix(ix).is_some_and(|row| {
                     pane.file_diff_split_visual_kind(row)
@@ -215,7 +215,7 @@ fn diff_word_wash_visual_capture() {
             handle
                 .update(&mut cx, |view, _, cx| {
                     view.set_theme(theme, cx);
-                    view.diff_renderer.update(cx, |pane, cx| {
+                    view.diff_pane().update(cx, |pane, cx| {
                         pane.diff_selection_anchor = selected;
                         pane.diff_selection_range = selected.map(|ix| (ix, ix));
                         pane.clear_diff_text_style_caches();
@@ -264,7 +264,7 @@ fn diff_word_wash_visual_capture() {
     });
     handle
         .update(&mut cx, |view, _, cx| {
-            view.diff_renderer.update(cx, |pane, cx| {
+            view.diff_pane().update(cx, |pane, cx| {
                 pane.conflict_resolver_set_view_mode(ConflictResolverViewMode::ThreeWay, cx);
             });
         })

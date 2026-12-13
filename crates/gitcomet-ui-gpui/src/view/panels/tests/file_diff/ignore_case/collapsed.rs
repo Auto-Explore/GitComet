@@ -107,7 +107,7 @@ fn collapsed_case_only_notice_reveals_both_spellings_locally(cx: &mut gpui::Test
         cx.update(|_, app| {
             renderer.update(app, |pane, _| {
                 assert!(pane.zero_row_notice().is_none());
-                assert_eq!(pane.diff_case_mode, DiffCaseMode::Ignore);
+                assert_eq!(pane.diff_comparison.case, DiffCaseMode::Ignore);
                 assert_eq!(
                     pane.effective_diff_content_mode(),
                     DiffContentMode::Collapsed
@@ -164,7 +164,7 @@ fn collapsed_case_only_notice_reveals_both_spellings_locally(cx: &mut gpui::Test
             assert!(pane.diff_selection_range.is_none());
             assert!(pane.diff_search_matches.is_empty());
             assert!(pane.diff_nav_entries().is_empty());
-            assert_eq!(pane.diff_case_mode, DiffCaseMode::Ignore);
+            assert_eq!(pane.diff_comparison.case, DiffCaseMode::Ignore);
         });
     }
 }
@@ -227,7 +227,7 @@ fn collapsed_case_hunks_can_be_shown_independently_across_context_and_layout_cha
     cx.update(|_, app| {
         let pane = renderer.read(app);
         assert_eq!(pane.diff_nav_entries().len(), 1);
-        assert_eq!(pane.diff_case_mode, DiffCaseMode::Ignore);
+        assert_eq!(pane.diff_comparison.case, DiffCaseMode::Ignore);
         assert!(
             !(0..pane.diff_visible_len())
                 .any(|i| matches!(pane.hosted_line_numbers(i).1, Some(5 | 16)))

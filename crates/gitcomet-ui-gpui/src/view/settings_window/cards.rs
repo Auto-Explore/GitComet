@@ -10,6 +10,18 @@ const HIDDEN_REFS_TOOLTIP: &str = "Refs that coding agents, review systems and G
      write next to your branches.\nHiding them keeps All branches readable, and new ones no longer \
      rebuild the history index.";
 
+/// The Diff card's toggle rows, each flipping one preference.
+struct DiffToggleRows {
+    whitespace: Stateful<gpui::Div>,
+    case: Stateful<gpui::Div>,
+    layout: Stateful<gpui::Div>,
+    reveal_whitespace: Stateful<gpui::Div>,
+    word_wrap: Stateful<gpui::Div>,
+    line_numbers: Stateful<gpui::Div>,
+    italic_comments: Stateful<gpui::Div>,
+    lens: Stateful<gpui::Div>,
+}
+
 impl SettingsWindowView {
     pub(super) fn category_card(
         &mut self,
@@ -1062,6 +1074,72 @@ impl SettingsWindowView {
             )
     }
 
+    /// The Diff card's toggle rows, in the order the card shows them.
+    fn diff_toggle_rows(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> DiffToggleRows {
+        let toggle = |id: &'static str,
+                      label: &'static str,
+                      enabled: bool,
+                      action: fn(&mut Self, &mut gpui::Context<Self>)| {
+            self.toggle_row(id, label, enabled, theme).on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(move |this, _e: &ClickEvent, _window, cx| action(this, cx)),
+            )
+        };
+        DiffToggleRows {
+            whitespace: toggle(
+                "settings_window_diff_whitespace_mode",
+                "Show whitespace changes",
+                self.diff_whitespace_mode == DiffWhitespaceMode::Show,
+                |this, cx| this.set_diff_whitespace_mode(this.diff_whitespace_mode.toggled(), cx),
+            ),
+            case: toggle(
+                "settings_window_diff_case_mode",
+                "Ignore case",
+                self.diff_case_mode == DiffCaseMode::Ignore,
+                |this, cx| this.set_diff_case_mode(this.diff_case_mode.toggled(), cx),
+            ),
+            layout: toggle(
+                "settings_window_diff_layout_mode",
+                "Ignore layout changes",
+                self.diff_layout_mode == DiffLayoutMode::Ignore,
+                |this, cx| this.set_diff_layout_mode(this.diff_layout_mode.toggled(), cx),
+            ),
+            reveal_whitespace: toggle(
+                "settings_window_diff_reveal_whitespace_chars",
+                "Reveal whitespace characters",
+                self.diff_reveal_whitespace_chars,
+                |this, cx| {
+                    this.set_diff_reveal_whitespace_chars(!this.diff_reveal_whitespace_chars, cx)
+                },
+            ),
+            word_wrap: toggle(
+                "settings_window_diff_word_wrap",
+                "Word wrap",
+                self.diff_word_wrap,
+                |this, cx| this.set_diff_word_wrap(!this.diff_word_wrap, cx),
+            ),
+            line_numbers: toggle(
+                "settings_window_diff_show_line_numbers",
+                "Show line numbers",
+                self.diff_show_line_numbers,
+                |this, cx| this.set_diff_show_line_numbers(!this.diff_show_line_numbers, cx),
+            ),
+            italic_comments: toggle(
+                "settings_window_diff_italic_comments",
+                "Render comments as italic",
+                self.appearance_metrics.italic_comments,
+                |this, cx| this.set_italic_comments(!this.appearance_metrics.italic_comments, cx),
+            ),
+            lens: toggle(
+                "settings_window_diff_lens",
+                "Show Diff Lens",
+                self.diff_lens,
+                |this, cx| this.set_diff_lens(!this.diff_lens, cx),
+            ),
+        }
+    }
+
     fn diff_card(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {
         let no_separator = gpui::rgba(0x00000000);
         let diff_scroll_sync_row = self
@@ -1097,68 +1175,7 @@ impl SettingsWindowView {
                 }),
             );
 
-        let toggle = |id: &'static str,
-                      label: &'static str,
-                      enabled: bool,
-                      action: fn(&mut Self, &mut gpui::Context<Self>)| {
-            self.toggle_row(id, label, enabled, theme).on_activate(
-                false,
-                controls::ControlActivation::Action,
-                cx.listener(move |this, _e: &ClickEvent, _window, cx| action(this, cx)),
-            )
-        };
-        let diff_whitespace_mode_row = toggle(
-            "settings_window_diff_whitespace_mode",
-            "Show whitespace changes",
-            self.diff_whitespace_mode == DiffWhitespaceMode::Show,
-            |this, cx| this.set_diff_whitespace_mode(this.diff_whitespace_mode.toggled(), cx),
-        );
-
-        let diff_case_mode_row = toggle(
-            "settings_window_diff_case_mode",
-            "Ignore case",
-            self.diff_case_mode == DiffCaseMode::Ignore,
-            |this, cx| this.set_diff_case_mode(this.diff_case_mode.toggled(), cx),
-        );
-
-        let diff_layout_mode_row = toggle(
-            "settings_window_diff_layout_mode",
-            "Ignore layout changes",
-            self.diff_layout_mode == DiffLayoutMode::Ignore,
-            |this, cx| this.set_diff_layout_mode(this.diff_layout_mode.toggled(), cx),
-        );
-
-        let diff_reveal_whitespace_chars_row = toggle(
-            "settings_window_diff_reveal_whitespace_chars",
-            "Reveal whitespace characters",
-            self.diff_reveal_whitespace_chars,
-            |this, cx| {
-                this.set_diff_reveal_whitespace_chars(!this.diff_reveal_whitespace_chars, cx)
-            },
-        );
-
-        let diff_word_wrap_row = toggle(
-            "settings_window_diff_word_wrap",
-            "Word wrap",
-            self.diff_word_wrap,
-            |this, cx| this.set_diff_word_wrap(!this.diff_word_wrap, cx),
-        );
-
-        let diff_lens_row = self
-            .toggle_row(
-                "settings_window_diff_lens",
-                "Show Diff Lens",
-                self.diff_lens,
-                theme,
-            )
-            .on_activate(
-                false,
-                controls::ControlActivation::Action,
-                cx.listener(|this, _e: &ClickEvent, _window, cx| {
-                    this.set_diff_lens(!this.diff_lens, cx);
-                }),
-            );
-
+        let rows = self.diff_toggle_rows(theme, cx);
         let diff_tab_size_row = self
             .summary_row(
                 "settings_window_diff_tab_size",
@@ -1174,20 +1191,6 @@ impl SettingsWindowView {
                     this.toggle_section(SettingsSection::DiffTabSize, cx);
                 }),
             );
-
-        let diff_show_line_numbers_row = toggle(
-            "settings_window_diff_show_line_numbers",
-            "Show line numbers",
-            self.diff_show_line_numbers,
-            |this, cx| this.set_diff_show_line_numbers(!this.diff_show_line_numbers, cx),
-        );
-
-        let diff_italic_comments_row = toggle(
-            "settings_window_diff_italic_comments",
-            "Render comments as italic",
-            self.appearance_metrics.italic_comments,
-            |this, cx| this.set_italic_comments(!this.appearance_metrics.italic_comments, cx),
-        );
 
         let mut diff_card = self.card("settings_window_diff_card", "Diff", theme).child(
             self.summary_row(
@@ -1314,12 +1317,11 @@ impl SettingsWindowView {
         }
 
         diff_card = diff_card
-            .child(diff_whitespace_mode_row)
-            .child(diff_case_mode_row)
-            .child(diff_layout_mode_row)
-            .child(diff_reveal_whitespace_chars_row)
-            .child(diff_word_wrap_row)
-            .child(diff_lens_row)
+            .child(rows.whitespace)
+            .child(rows.case)
+            .child(rows.layout)
+            .child(rows.reveal_whitespace)
+            .child(rows.word_wrap)
             .child(diff_tab_size_row);
 
         if self.expanded_section == Some(SettingsSection::DiffTabSize) {
@@ -1355,10 +1357,10 @@ impl SettingsWindowView {
         }
 
         diff_card = diff_card
-            .child(diff_show_line_numbers_row)
-            .child(diff_italic_comments_row);
-
-        diff_card = diff_card.child(diff_scroll_sync_row);
+            .child(rows.line_numbers)
+            .child(rows.italic_comments)
+            .child(rows.lens)
+            .child(diff_scroll_sync_row);
 
         if self.expanded_section == Some(SettingsSection::Diff) {
             let list = uniform_list(

@@ -368,6 +368,11 @@ pub(super) struct UiPreferences {
     pub(super) large_files: gitcomet_state::model::LargeFileSettings,
 }
 
+/// A saved key's value, or the default when it is missing or unknown.
+fn keyed<T: Default>(key: &Option<String>, from_key: impl Fn(&str) -> Option<T>) -> T {
+    key.as_deref().and_then(from_key).unwrap_or_default()
+}
+
 impl UiPreferences {
     pub(super) fn from_session(session: &session::UiSession) -> Self {
         Self {
@@ -426,36 +431,12 @@ impl UiPreferences {
                     .unwrap_or_default(),
             },
             diff: DiffPreferences {
-                scroll_sync: session
-                    .diff_scroll_sync
-                    .as_deref()
-                    .and_then(DiffScrollSync::from_key)
-                    .unwrap_or_default(),
-                content_mode: session
-                    .diff_content_mode
-                    .as_deref()
-                    .and_then(DiffContentMode::from_key)
-                    .unwrap_or_default(),
-                whitespace_mode: session
-                    .diff_whitespace_mode
-                    .as_deref()
-                    .and_then(DiffWhitespaceMode::from_key)
-                    .unwrap_or_default(),
-                case_mode: session
-                    .diff_case_mode
-                    .as_deref()
-                    .and_then(DiffCaseMode::from_key)
-                    .unwrap_or_default(),
-                layout_mode: session
-                    .diff_layout_mode
-                    .as_deref()
-                    .and_then(DiffLayoutMode::from_key)
-                    .unwrap_or_default(),
-                engine: session
-                    .diff_engine
-                    .as_deref()
-                    .and_then(DiffEngine::from_key)
-                    .unwrap_or_default(),
+                scroll_sync: keyed(&session.diff_scroll_sync, DiffScrollSync::from_key),
+                content_mode: keyed(&session.diff_content_mode, DiffContentMode::from_key),
+                whitespace_mode: keyed(&session.diff_whitespace_mode, DiffWhitespaceMode::from_key),
+                case_mode: keyed(&session.diff_case_mode, DiffCaseMode::from_key),
+                layout_mode: keyed(&session.diff_layout_mode, DiffLayoutMode::from_key),
+                engine: keyed(&session.diff_engine, DiffEngine::from_key),
                 view_mode: session
                     .diff_view_mode
                     .as_deref()

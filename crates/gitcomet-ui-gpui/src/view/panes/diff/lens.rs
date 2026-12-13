@@ -1,57 +1,14 @@
 //! The row the Diff Lens shows and its old and new line (#872).
 
-use super::*;
+use std::sync::Arc;
+
+use crate::view::rows::{self, DiffLensLine, DiffLensLines, DiffLensSource};
+use crate::view::{DiffRenderer, DiffTextRegion, DiffViewMode, PatchSplitRow};
 use gitcomet_core::file_diff::{FileDiffLineText, FileDiffRowKind};
-
-/// Where a lens line's styled text lives, so the strip colours it as its row.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
-pub(in crate::view) enum DiffLensSource {
-    FileSplit {
-        row_ix: usize,
-        region: DiffTextRegion,
-    },
-    Patch {
-        src_ix: usize,
-    },
-}
-
-/// The row the lens's horizontal scroll was last placed for.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
-pub(in crate::view) enum DiffLensScrollPlacement {
-    #[default]
-    Unplaced,
-    /// The strip had no width to place against yet; it waits one frame.
-    AwaitingWidth(Option<DiffLensSource>),
-    Placed(Option<DiffLensSource>),
-}
-
-/// One side of the active row.
-#[derive(Clone, Debug)]
-pub(in crate::view) struct DiffLensLine {
-    /// One-based, as the row's gutter shows it.
-    pub(in crate::view) line: Option<u32>,
-    pub(in crate::view) text: FileDiffLineText,
-    /// Exactly the spans the row marks.
-    pub(in crate::view) changed: Arc<[Range<usize>]>,
-    /// Exactly the text the row marks as moved by a line break (#883).
-    pub(in crate::view) moved: Arc<[Range<usize>]>,
-    pub(in crate::view) source: DiffLensSource,
-}
-
-/// The active row's sides; a pure insertion or deletion has one.
-#[derive(Clone, Debug)]
-pub(in crate::view) enum DiffLensLines {
-    Old(DiffLensLine),
-    New(DiffLensLine),
-    Both {
-        old: DiffLensLine,
-        new: DiffLensLine,
-    },
-}
 
 impl DiffRenderer {
     pub(in crate::view) fn diff_lens_visible(&self) -> bool {
-        self.diff_lens && self.diff_view == DiffViewMode::Split
+        self.diff_lens.enabled && self.diff_view == DiffViewMode::Split
     }
 
     /// The row the lens follows: the selection anchor, or before anything set
@@ -75,10 +32,14 @@ impl DiffRenderer {
         }
     }
 
+    /// Every side the row shows text on. A removal or an addition can still
+    /// show its other side, unmarked: under Ignore layout changes a side that
+    /// only moved by layout (#883), under Difftastic a side with no changed
+    /// tokens.
     fn file_diff_lens(&mut self, row_ix: usize) -> Option<DiffLensLines> {
         let row = self.file_diff_split_render_data(row_ix)?;
         let kind = self.file_diff_split_visual_kind(row_ix);
-        let side = |this: &mut Self, region: DiffTextRegion| {
+        let side = |this: &mut Self, region: DiffTextRegion, unmarked: bool| {
             let (text, line) = match region {
                 DiffTextRegion::SplitLeft => (row.old.clone()?, row.old_line),
                 DiffTextRegion::SplitRight => (row.new.clone()?, row.new_line),
@@ -87,21 +48,20 @@ impl DiffRenderer {
             Some(DiffLensLine {
                 line,
                 text,
-                changed: this.file_diff_split_word_ranges(row_ix, region),
-                moved: this.file_diff_split_moved_ranges(row_ix, region),
+                marks: this.file_diff_split_marks(row_ix, region),
                 source: DiffLensSource::FileSplit { row_ix, region },
+                unmarked,
             })
         };
-        let lines = match kind {
+        let (old_unmarked, new_unmarked) = match kind {
             FileDiffRowKind::Context => return None,
-            FileDiffRowKind::Remove => DiffLensLines::Old(side(self, DiffTextRegion::SplitLeft)?),
-            FileDiffRowKind::Add => DiffLensLines::New(side(self, DiffTextRegion::SplitRight)?),
-            FileDiffRowKind::Modify => DiffLensLines::Both {
-                old: side(self, DiffTextRegion::SplitLeft)?,
-                new: side(self, DiffTextRegion::SplitRight)?,
-            },
+            FileDiffRowKind::Remove => (false, true),
+            FileDiffRowKind::Add => (true, false),
+            FileDiffRowKind::Modify => (false, false),
         };
-        Some(lines)
+        let old = side(self, DiffTextRegion::SplitLeft, old_unmarked);
+        let new = side(self, DiffTextRegion::SplitRight, new_unmarked);
+        DiffLensLines::from_sides(old, new)
     }
 
     fn patch_diff_lens(&mut self, row_ix: usize) -> Option<DiffLensLines> {
@@ -130,9 +90,9 @@ impl DiffRenderer {
             Some(DiffLensLine {
                 line,
                 text,
-                changed,
-                moved: rows::no_word_ranges(),
+                marks: rows::RowMarks::changed(changed),
                 source: DiffLensSource::Patch { src_ix },
+                unmarked: false,
             })
         };
         let lines = match kind {

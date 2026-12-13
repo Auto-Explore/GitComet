@@ -1,3 +1,4 @@
+use super::panes::diff::services::DiffPreference;
 use super::preference_change::PreferenceChange;
 use super::*;
 
@@ -674,6 +675,33 @@ impl GitCometView {
             .update(cx, |host, cx| host.sync_diff_case_mode(next, cx));
         self.schedule_ui_settings_persist(cx);
         true
+    }
+
+    /// Takes a diff preference the pane changed into the window's
+    /// preferences, the popover and the session.
+    pub(in crate::view) fn sync_diff_preference_from_pane(
+        &mut self,
+        preference: DiffPreference,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        match preference {
+            DiffPreference::Content(value) => self.sync_diff_content_mode_from_pane(value, cx),
+            DiffPreference::Whitespace(value) => {
+                self.sync_diff_whitespace_mode_from_pane(value, cx)
+            }
+            DiffPreference::Case(value) => self.sync_diff_case_mode_from_pane(value, cx),
+            DiffPreference::LayoutMode(value) => self.sync_diff_layout_mode_from_pane(value, cx),
+            DiffPreference::RevealWhitespace(value) => {
+                self.sync_diff_reveal_whitespace_chars_from_pane(value, cx)
+            }
+            DiffPreference::Wrap(value) => self.sync_diff_word_wrap_from_pane(value, cx),
+            DiffPreference::Lens(value) => self.sync_diff_lens_from_pane(value, cx),
+            DiffPreference::LineNumbers(value) => {
+                self.sync_diff_show_line_numbers_from_pane(value, cx)
+            }
+            DiffPreference::Layout(value) => self.set_diff_view_mode(value, cx),
+            DiffPreference::Annotate(value) => self.set_annotate_enabled(value, cx),
+        }
     }
 
     pub(in crate::view) fn sync_diff_case_mode_from_pane(

@@ -8,7 +8,9 @@ impl DiffRenderer {
         old: &gitcomet_core::file_diff::FileDiffLineText,
         new: &gitcomet_core::file_diff::FileDiffLineText,
     ) -> (Vec<Range<usize>>, Vec<Range<usize>>) {
-        if self.diff_case_mode == DiffCaseMode::Ignore && !self.case_changes_revealed_at(row_ix) {
+        if self.diff_comparison.case == DiffCaseMode::Ignore
+            && !self.case_changes_revealed_at(row_ix)
+        {
             capped_word_diff_ranges_for_file_diff_texts_ignoring_case(old, new)
         } else {
             capped_word_diff_ranges_for_file_diff_texts(old, new)
@@ -155,5 +157,25 @@ impl DiffRenderer {
             .map_or_else(rows::no_word_ranges, |provider| {
                 provider.layout_moved_ranges(row_ix, is_left)
             })
+    }
+
+    /// An inline row's marked words: changed and moved.
+    pub(in crate::view) fn file_diff_inline_marks(&mut self, inline_ix: usize) -> rows::RowMarks {
+        rows::RowMarks {
+            changed: self.file_diff_inline_word_ranges(inline_ix),
+            moved: self.file_diff_inline_moved_ranges(inline_ix),
+        }
+    }
+
+    /// One side of a split row's marked words: changed and moved.
+    pub(in crate::view) fn file_diff_split_marks(
+        &mut self,
+        row_ix: usize,
+        region: DiffTextRegion,
+    ) -> rows::RowMarks {
+        rows::RowMarks {
+            changed: self.file_diff_split_word_ranges(row_ix, region),
+            moved: self.file_diff_split_moved_ranges(row_ix, region),
+        }
     }
 }

@@ -1428,6 +1428,13 @@ pub(super) const DEFAULT_MAIN_PANE_WAIT_TIMEOUT: std::time::Duration =
 pub(super) const BACKGROUND_SYNTAX_MAIN_PANE_WAIT_TIMEOUT: std::time::Duration =
     std::time::Duration::from_secs(20);
 
+impl super::super::GitCometView {
+    /// The window's diff pane: the typed way tests reach it.
+    pub(in crate::view) fn diff_pane(&self) -> &gpui::Entity<DiffRenderer> {
+        &self.diff_renderer
+    }
+}
+
 pub(super) fn wait_for_main_pane_condition<T, Ready, Snapshot>(
     cx: &mut gpui::VisualTestContext,
     view: &gpui::Entity<super::super::GitCometView>,

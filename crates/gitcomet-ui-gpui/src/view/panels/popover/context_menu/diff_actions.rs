@@ -52,7 +52,22 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
                 && matches!(action.as_ref(), ContextMenuAction::SetDiffLayoutMode { .. })
             {
                 *disabled = true;
-                *label = "Layout comparison needs the whole file".into();
+                *label = "Layout comparison needs full text".into();
+            }
+        }
+    }
+    if pane.diff_view != DiffViewMode::Split {
+        for item in &mut model.items {
+            if let ContextMenuItem::Entry {
+                action,
+                label,
+                disabled,
+                ..
+            } = item
+                && matches!(action.as_ref(), ContextMenuAction::SetDiffLens { .. })
+            {
+                *disabled = true;
+                *label = "Diff Lens shows in Split view".into();
             }
         }
     }

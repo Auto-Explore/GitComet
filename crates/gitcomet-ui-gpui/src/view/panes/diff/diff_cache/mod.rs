@@ -4,8 +4,8 @@ use crate::view::markdown_preview;
 use crate::view::perf::{self, ViewPerfSpan};
 use crate::view::rows;
 use gitcomet_core::domain::DiffRowProvider;
-use rustc_hash::FxHasher;
-use std::hash::{Hash, Hasher};
+use rustc_hash::{FxBuildHasher, FxHasher};
+use std::hash::BuildHasher;
 
 mod file_diff;
 mod image_cache;
@@ -396,15 +396,13 @@ impl DiffRenderer {
             if let Some(patch_signature) = patch_signature {
                 signature ^= patch_signature.rotate_left(1);
             }
-            let mut comparison = FxHasher::default();
-            self.diff_comparison().hash(&mut comparison);
-            signature ^= comparison.finish().rotate_left(7);
+            signature ^= FxBuildHasher.hash_one(self.diff_comparison).rotate_left(7);
             signature
         });
         let same_request = self.file_diff_cache_repo_id == Some(repo_id)
             && self.file_diff_cache_target == Some(diff_target.clone())
             && self.file_diff_cache_engine == engine
-            && self.file_diff_cache_comparison == self.diff_comparison();
+            && self.file_diff_cache_comparison == self.diff_comparison;
         // The path is recorded when a build lands, so this also means rows exist.
         let same_repo_and_target =
             same_request && self.file_diff_cache_path.as_ref() == Some(&expected_abs_path);
@@ -429,7 +427,7 @@ impl DiffRenderer {
             } else {
                 self.file_diff_cache_repo_id = Some(repo_id);
                 self.file_diff_cache_rev = diff_file_rev;
-                self.file_diff_cache_comparison = self.diff_comparison();
+                self.file_diff_cache_comparison = self.diff_comparison;
                 self.file_diff_cache_engine = engine;
                 self.file_diff_cache_target = Some(diff_target);
                 self.reset_file_diff_cache_data();
@@ -487,7 +485,7 @@ impl DiffRenderer {
 
         self.file_diff_cache_repo_id = Some(repo_id);
         self.file_diff_cache_rev = diff_file_rev;
-        self.file_diff_cache_comparison = self.diff_comparison();
+        self.file_diff_cache_comparison = self.diff_comparison;
         self.file_diff_cache_engine = engine;
         self.file_diff_cache_target = Some(diff_target);
 
@@ -518,7 +516,7 @@ impl DiffRenderer {
         let seq = self.file_diff_cache_seq;
         self.file_diff_cache_inflight = Some(seq);
         self.file_diff_cache_inflight_signature = content_signature;
-        let comparison = self.diff_comparison();
+        let comparison = self.diff_comparison;
         let shared_file = self.hosted_decor.as_mut().map(|decor| {
             SharedFileDiffCache::get_or_replace(
                 &mut decor.file_cache,

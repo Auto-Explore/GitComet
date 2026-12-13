@@ -670,6 +670,28 @@ pub(in crate::view) fn no_word_ranges() -> Arc<[Range<usize>]> {
     Arc::clone(EMPTY.get_or_init(|| Arc::from(Vec::new())))
 }
 
+/// A row side's marked words: changed words, and words a line break moved
+/// (#883), which wear the modified wash.
+#[derive(Clone, Debug)]
+pub(in crate::view) struct RowMarks {
+    pub(in crate::view) changed: Arc<[Range<usize>]>,
+    pub(in crate::view) moved: Arc<[Range<usize>]>,
+}
+
+impl RowMarks {
+    /// Changed words alone, as every view but the file diff marks them.
+    pub(in crate::view) fn changed(changed: Arc<[Range<usize>]>) -> Self {
+        Self {
+            changed,
+            moved: no_word_ranges(),
+        }
+    }
+
+    pub(in crate::view) fn is_empty(&self) -> bool {
+        self.changed.is_empty() && self.moved.is_empty()
+    }
+}
+
 pub(in super::super) fn build_cached_diff_styled_text_with_source_identity(
     tab_width: usize,
     theme: AppTheme,

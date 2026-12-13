@@ -108,7 +108,7 @@ fn structural_selection_maps_collapsed_rows_and_never_expands_a_block(
             pane.file_diff_cache_target = Some(target);
             pane.file_diff_cache_path = Some(workdir.join("file.rs"));
             pane.file_diff_cache_engine = pane.effective_diff_engine();
-            pane.file_diff_cache_comparison = pane.diff_comparison();
+            pane.file_diff_cache_comparison = pane.diff_comparison;
             pane.diff_content_mode = DiffContentMode::Collapsed;
             pane.diff_surface_frame = pane.diff_surface_frame.wrapping_add(1);
             pane.collapsed_diff_visible_rows = Arc::from([
@@ -615,7 +615,7 @@ fn show_structural_rows(pane: &mut DiffRenderer, old: &str, new: &str, diff: Str
     pane.file_diff_cache_target = Some(target);
     pane.file_diff_cache_path = Some(workdir.join("file.js"));
     pane.file_diff_cache_engine = pane.effective_diff_engine();
-    pane.file_diff_cache_comparison = pane.diff_comparison();
+    pane.file_diff_cache_comparison = pane.diff_comparison;
     pane.diff_content_mode = DiffContentMode::Full;
     assert!(pane.is_file_diff_view_active());
 }
