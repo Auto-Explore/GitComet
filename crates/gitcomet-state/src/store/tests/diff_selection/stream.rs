@@ -593,15 +593,17 @@ fn a_late_viewed_report_is_refused_once_the_stream_is_dismissed_or_elsewhere() {
 /// with it, or it keeps the main pane and selects a file again.
 #[test]
 fn an_operation_that_closes_the_diff_ends_the_stream() {
-    let finished: [(&str, fn() -> Msg); 2] = [
-        ("merge abort", || {
+    let finished = [
+        (
+            "merge abort",
             Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
                 repo_id: REPO,
                 command: RepoCommandKind::MergeAbort,
                 result: Ok(gitcomet_core::services::CommandOutput::default()),
-            })
-        }),
-        ("commit", || {
+            }),
+        ),
+        (
+            "commit",
             Msg::Internal(crate::msg::InternalMsg::CommitFinished {
                 repo_id: REPO,
                 request: crate::model::CommitRequest {
@@ -611,15 +613,15 @@ fn an_operation_that_closes_the_diff_ends_the_stream() {
                     hooks: gitcomet_core::services::GitHooks::Run,
                 },
                 result: Ok(gitcomet_core::services::CommitOperationOutcome::default()),
-            })
-        }),
+            }),
+        ),
     ];
     for (name, msg) in finished {
         let mut state = stream_state(DiffSelectionMode::Stream);
         select(&mut state, unstaged("a.rs"));
         assert!(repo(&state).diff_state.stream_scope.is_some());
 
-        dispatch(&mut state, msg());
+        dispatch(&mut state, msg);
 
         assert_eq!(repo(&state).diff_state.diff_target, None, "{name}");
         assert_eq!(repo(&state).diff_state.stream_scope, None, "{name}");
@@ -908,6 +910,94 @@ fn reselecting_a_file_takes_back_the_override_its_section_reads_with() {
         repo(&state).diff_state.text_override_for(Path::new("a.rs")),
         Some(koi8())
     );
+}
+
+/// An extension-hosted diff pane's session for `path`, as its pane opens it.
+fn open_pane_session(
+    state: &mut AppState,
+    path: &str,
+) -> (crate::diff_session::DiffViewId, Vec<Effect>) {
+    let view = crate::diff_session::DiffViewId::next();
+    let lifetime = repo(state).lifetime();
+    let effects = dispatch(
+        state,
+        Msg::DiffSession(crate::diff_session::DiffSessionMsg::Open {
+            repo_id: REPO,
+            lifetime,
+            view,
+            target: unstaged(path),
+            request: Some(1),
+        }),
+    );
+    (view, effects)
+}
+
+/// A hosted pane's own encoding for a file is not the stream's: selecting
+/// that file in the stream leaves the selection on its defaults.
+#[test]
+fn reselecting_a_file_ignores_a_hosted_panes_override_for_it() {
+    let mut state = stream_state(DiffSelectionMode::Stream);
+    select(&mut state, unstaged("b.rs"));
+    let (pane, _) = open_pane_session(&mut state, "a.rs");
+    let lifetime = repo(&state).lifetime();
+    dispatch(
+        &mut state,
+        Msg::DiffSession(crate::diff_session::DiffSessionMsg::SetTextOverride {
+            repo_id: REPO,
+            lifetime,
+            view: pane,
+            path: PathBuf::from("a.rs"),
+            value: koi8(),
+        }),
+    );
+
+    report_viewed(&mut state, unstaged("a.rs"));
+
+    assert_eq!(repo(&state).diff_state.text_override, None);
+}
+
+/// An encoding set on the stream's selected file reaches the stream's own
+/// sections only; a hosted pane showing the same file keeps reading its way.
+#[test]
+fn an_encoding_override_leaves_a_hosted_panes_session_alone() {
+    let mut state = stream_state(DiffSelectionMode::Stream);
+    select(&mut state, unstaged("a.rs"));
+    let (section, _) = open_section(&mut state, "a.rs");
+    let (pane, _) = open_pane_session(&mut state, "a.rs");
+
+    let effects = dispatch(
+        &mut state,
+        Msg::SetTextOverride {
+            repo_id: REPO,
+            path: PathBuf::from("a.rs"),
+            value: koi8(),
+        },
+    );
+
+    assert_eq!(session_encodings(&effects, section), vec![koi8().encoding]);
+    assert_eq!(session_encodings(&effects, pane), Vec::new());
+    assert_eq!(repo(&state).diff_sessions[&pane].text_override, None);
+}
+
+/// A hosted pane opening the stream's selected file reads it with its own
+/// defaults, not with the stream's override.
+#[test]
+fn a_hosted_pane_opening_the_selected_file_reads_with_its_defaults() {
+    let mut state = stream_state(DiffSelectionMode::Stream);
+    select(&mut state, unstaged("a.rs"));
+    dispatch(
+        &mut state,
+        Msg::SetTextOverride {
+            repo_id: REPO,
+            path: PathBuf::from("a.rs"),
+            value: koi8(),
+        },
+    );
+
+    let (pane, effects) = open_pane_session(&mut state, "a.rs");
+
+    assert_eq!(session_encodings(&effects, pane), vec![None]);
+    assert_eq!(repo(&state).diff_sessions[&pane].text_override, None);
 }
 
 /// An index change can rewrite a diff while its status entry and line

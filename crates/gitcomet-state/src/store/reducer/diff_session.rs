@@ -36,8 +36,9 @@ pub(super) fn reduce_window(
         request: None,
     });
     closes
-        .chain(opens)
-        .flat_map(|event| reduce(inputs, repos, state, event))
+        .map(|event| (event, false))
+        .chain(opens.map(|event| (event, true)))
+        .flat_map(|(event, in_stream)| reduce_from(inputs, repos, state, event, in_stream))
         .collect()
 }
 
@@ -46,6 +47,17 @@ pub(super) fn reduce(
     repos: &RepositoryRuntimes,
     state: &mut AppState,
     event: Event,
+) -> Vec<Effect> {
+    reduce_from(inputs, repos, state, event, false)
+}
+
+/// `in_stream`: an `Open` comes from the diff stream's window.
+fn reduce_from(
+    inputs: &ReducerInputs,
+    repos: &RepositoryRuntimes,
+    state: &mut AppState,
+    event: Event,
+    in_stream: bool,
 ) -> Vec<Effect> {
     let explicit = match &event {
         Event::Open {
@@ -105,7 +117,7 @@ pub(super) fn reduce(
         | Event::Loaded { .. }
         | Event::ChangesLoaded { .. } => None,
     };
-    let mut effects = reduce_event(state, event);
+    let mut effects = reduce_event(state, event, in_stream);
     if let Some((repo_id, lifetime, view, list)) = explicit
         && let Some(repo) = state.repos.iter_mut().find(|repo| {
             repo.id == repo_id
@@ -226,7 +238,7 @@ pub(super) fn settle_awaiting_backend(
     }
     replies
         .into_iter()
-        .flat_map(|reply| reduce_event(state, reply))
+        .flat_map(|reply| reduce_event(state, reply, false))
         .collect()
 }
 
@@ -253,7 +265,7 @@ fn pending_failures(pending: &DiffSessionLoads, error: &Error) -> Vec<DiffSessio
     contents
 }
 
-fn reduce_event(state: &mut AppState, event: Event) -> Vec<Effect> {
+fn reduce_event(state: &mut AppState, event: Event, in_stream: bool) -> Vec<Effect> {
     let requires_worktree = match &event {
         Event::Open {
             target:
@@ -323,7 +335,7 @@ fn reduce_event(state: &mut AppState, event: Event) -> Vec<Effect> {
             // Opening clears content preview, so the side is known up front
             // and the first load already reads it.
             let side = session_side(repo, &target, false);
-            let selected_override = stream_file_override(repo, &target);
+            let selected_override = stream_file_override(repo, &target).filter(|_| in_stream);
             let sessions = Arc::make_mut(&mut repo.diff_sessions);
             let session = sessions
                 .entry(view)
@@ -341,9 +353,11 @@ fn reduce_event(state: &mut AppState, event: Event) -> Vec<Effect> {
                     session.diff_state.diff_target_rev =
                         session.diff_state.diff_target_rev.wrapping_add(1);
                     session.blame = Loadable::NotLoaded;
+                    session.in_stream = in_stream;
                 })
                 .or_insert_with(|| {
                     let mut session = DiffSession::new(target);
+                    session.in_stream = in_stream;
                     if let Some(open) = selected_override {
                         session.encoding = open.value.encoding;
                         session.diff_state.text_override = Some(open);
@@ -682,7 +696,8 @@ pub(super) fn set_stream_text_override(
         .diff_sessions
         .iter()
         .filter(|(_, session)| {
-            session.target.file_path() == Some(path)
+            session.in_stream
+                && session.target.file_path() == Some(path)
                 && repo.stream_scope(&session.target).as_ref() == Some(scope)
         })
         .map(|(view, _)| *view)

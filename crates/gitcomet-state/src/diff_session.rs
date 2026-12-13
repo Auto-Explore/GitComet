@@ -49,6 +49,9 @@ pub struct DiffSession {
     /// The complete diff state, shared with the built-in pane.
     pub diff_state: crate::model::DiffState,
     pub(crate) patch_side: Option<DiffPreviewTextSide>,
+    /// Opened by the diff stream's window, not by a hosted pane: only these
+    /// share the stream's encoding override.
+    pub(crate) in_stream: bool,
     /// Once requested, blame follows subsequent reloads and retargets.
     pub(crate) blame_requested: bool,
     /// An external change during a load requests one more load on completion.
@@ -84,6 +87,7 @@ impl DiffSession {
                 ..Default::default()
             },
             patch_side: None,
+            in_stream: false,
             blame_requested: false,
             refresh_queued: false,
             pending: DiffSessionLoads::default(),

@@ -490,3 +490,63 @@ fn a_reloading_stream_file_is_not_counted_from_its_old_rows(cx: &mut gpui::TestA
     publish(cx, &view, store.snapshot());
     assert_eq!(ask(cx), Some(2), "the reload landed");
 }
+
+/// Escape in a focused section closes the pane's search over the stream. Run
+/// on the section it cleared only that section's search, which the open bar
+/// turned on again.
+#[gpui::test]
+fn escape_in_a_focused_file_closes_the_streams_search(cx: &mut gpui::TestAppContext) {
+    let (_dir, store, view, cx) = open_repository_in(
+        cx,
+        Arc::new(gitcomet_git_gix::GixBackend),
+        repository_with_needles(),
+    );
+    stream_unstaged(cx, &view, &store, &["a.rs", "b.rs", "c.rs"]);
+    search_for(cx, &view, "needle");
+    settle(cx, &view, &store, "the search to count", |cx| {
+        stream_label(cx, &view) == "3 in 2 files"
+    });
+    let focused = cx.update(|window, app| {
+        let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+        let first = stream
+            .loaded_renderers()
+            .first()
+            .cloned()
+            .expect("a.rs is live");
+        let focus = first.read(app).diff_panel_focus_handle.clone();
+        window.focus(&focus, app);
+        focus
+    });
+    cx.run_until_parked();
+    assert!(
+        cx.update(|window, _| focused.is_focused(window)),
+        "a.rs holds the focus"
+    );
+    let searching = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let pane = view.read(app).diff_renderer.read(app).diff_search_active;
+            let stream = view.read(app).main_pane.read(app).diff_stream.read(app);
+            let sections = stream
+                .loaded_renderers()
+                .iter()
+                .filter(|renderer| renderer.read(app).diff_search_active)
+                .count();
+            (pane, sections)
+        })
+    };
+    let (pane, sections) = searching(cx);
+    assert!(
+        pane && sections > 0,
+        "the stream is searched: {pane} {sections}"
+    );
+
+    cx.simulate_keystrokes("escape");
+
+    settle(
+        cx,
+        &view,
+        &store,
+        "the pane's and every section's search to close",
+        |cx| searching(cx) == (false, 0),
+    );
+}

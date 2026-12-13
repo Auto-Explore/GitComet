@@ -235,7 +235,8 @@ pub struct RepoState {
     /// Bumped when the watcher (or the window-focus full refresh) reports a
     /// working-tree write. The view stats the open file when this moves.
     pub worktree_change_rev: u64,
-    /// Hosted diff panes' sessions, apart from History's selected diff.
+    /// Hosted diff panes' and the diff stream's sessions, apart from History's
+    /// selected diff.
     pub diff_sessions:
         Arc<FxHashMap<crate::diff_session::DiffViewId, crate::diff_session::DiffSession>>,
     /// Hosted file lists' changes.

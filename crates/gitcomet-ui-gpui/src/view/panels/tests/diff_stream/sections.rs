@@ -174,6 +174,99 @@ fn the_stage_chord_in_a_focused_file_does_not_retarget_its_section(cx: &mut gpui
     );
 }
 
+/// Escape in a focused section with no search open moves the focus to the
+/// file list, as it does from the single-file diff, and keeps the stream.
+#[gpui::test]
+fn escape_in_a_focused_file_moves_to_the_file_list(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+    let pressed = focus_second_file(cx, &view);
+
+    press_key(cx, "escape");
+    sync_store_snapshot(cx, &view);
+
+    let diff_state =
+        cx.update(|_, app| view.read(app).store.snapshot().repos[0].diff_state.clone());
+    assert!(diff_state.stream_scope.is_some(), "the stream stays");
+    assert_eq!(
+        diff_state.diff_target,
+        Some(pressed),
+        "the file stays selected"
+    );
+    let diff_focused = cx.update(|window, app| {
+        view.read(app)
+            .diff_renderer
+            .read(app)
+            .diff_panel_focus_handle
+            .contains_focused(window, app)
+    });
+    assert!(!diff_focused, "the focus left the diff for the file list");
+}
+
+/// Alt+S/Alt+I and Alt+B in a focused section are the pane's: run on the
+/// section they changed only that section, and the pane put it back.
+#[gpui::test]
+fn the_layout_and_blame_chords_in_a_focused_file_reach_every_file(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+    focus_second_file(cx, &view);
+    // The pane's setting, then every live section's.
+    let layouts = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let pane = view.read(app).diff_renderer.read(app).diff_view;
+            let sections: Vec<_> = renderers_of(&view, app)
+                .iter()
+                .map(|renderer| renderer.read(app).diff_view)
+                .collect();
+            (pane, sections)
+        })
+    };
+    let blame = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let pane = view.read(app).diff_renderer.read(app).annotate_enabled;
+            let sections: Vec<_> = renderers_of(&view, app)
+                .iter()
+                .map(|renderer| renderer.read(app).annotate_enabled)
+                .collect();
+            (pane, sections)
+        })
+    };
+
+    let (start, _) = layouts(cx);
+    let (key, mode) = if start == DiffViewMode::Split {
+        ("alt-i", DiffViewMode::Inline)
+    } else {
+        ("alt-s", DiffViewMode::Split)
+    };
+    press_key(cx, key);
+    draw_and_drain_test_window(cx);
+    let (pane, sections) = layouts(cx);
+    assert!(
+        pane == mode && !sections.is_empty() && sections.iter().all(|layout| *layout == mode),
+        "{key} lays out the pane and every live file {mode:?}: {pane:?} {sections:?}"
+    );
+
+    let (was, _) = blame(cx);
+    press_key(cx, "alt-b");
+    draw_and_drain_test_window(cx);
+    let (pane, sections) = blame(cx);
+    assert!(
+        pane != was && !sections.is_empty() && sections.iter().all(|on| *on == pane),
+        "Alt+B turns blame {} in the pane and every live file: {pane} {sections:?}",
+        if was { "off" } else { "on" }
+    );
+}
+
 /// Alt+E in a focused section opens the pane's editor on the viewed file. A
 /// section's own editor would unload as it scrolls away.
 #[gpui::test]

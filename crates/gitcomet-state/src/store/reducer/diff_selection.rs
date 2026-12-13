@@ -828,7 +828,7 @@ fn adopt_section_text_override(repo_state: &mut RepoState) {
     let Some(open) = repo_state
         .diff_sessions
         .values()
-        .filter(|session| session.target.file_path() == Some(path))
+        .filter(|session| session.in_stream && session.target.file_path() == Some(path))
         .find_map(|session| session.text_override.clone())
     else {
         return;

@@ -81,22 +81,27 @@ impl Focusable for DiffRenderer {
 
 /// The keys a stream section leaves to the pane around it: the file keys,
 /// the change keys and the scroll keys `handle_diff_shortcut` matches below,
-/// and the chords that act on the viewed file as a whole.
+/// and the chords that act on the viewed file or the whole stream.
 fn is_stream_pane_key(keystroke: &gpui::Keystroke) -> bool {
     let key = keystroke.key.as_str();
     let mods = keystroke.modifiers;
+    let alt_only = mods.alt && !mods.control && !mods.platform;
     // Stage, unstage and discard (Ctrl/Cmd+S, Ctrl/Cmd+U) and the editor
     // (Alt+E) belong to the file the pane's bar acts on. A section running
     // them on its own session would select the next file into it, or open
-    // an editor in a section that unloads as it scrolls away.
-    let file_chord = !mods.shift
+    // an editor in a section that unloads as it scrolls away. Layout
+    // (Alt+I, Alt+S), blame (Alt+B) and Escape, which closes the search, are
+    // the pane's settings: on a section they would change that section only.
+    let pane_chord = !mods.shift
         && !mods.function
         && match key {
-            "s" | "u" => (mods.control || mods.platform) && !mods.alt,
-            "e" => mods.alt && !mods.control && !mods.platform,
+            "s" => ((mods.control || mods.platform) && !mods.alt) || alt_only,
+            "u" => (mods.control || mods.platform) && !mods.alt,
+            "e" | "i" | "b" => alt_only,
+            "escape" => !mods.alt && !mods.control && !mods.platform,
             _ => false,
         };
-    file_chord
+    pane_chord
         || matches!(
             key,
             "f1" | "f2"
@@ -489,7 +494,7 @@ impl DiffRenderer {
                 handled = true;
             }
             if !handled
-                && self.diff_panel_focus_handle.is_focused(window)
+                && review_keys_focused
                 && self
                     .commands
                     .navigation
