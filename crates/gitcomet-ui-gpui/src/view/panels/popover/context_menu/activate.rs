@@ -33,6 +33,12 @@ impl PopoverHost {
             return;
         };
         let lifetime = repo.lifetime();
+        let status = match &target {
+            DiffTarget::WorkingTree { path, area, .. } => repo
+                .status_entry_for_path(*area, path)
+                .map(|entry| entry.kind),
+            _ => None,
+        };
         let tool = CommandSetting::current(cx)
             .ok_or("Set an external diff command in Settings → Diff.")
             .and_then(Tool::parse);
@@ -55,7 +61,7 @@ impl PopoverHost {
                 let repo = store
                     .repository(repo_id, lifetime)
                     .ok_or_else(|| anyhow::anyhow!("The repository was closed."))?;
-                tool.run(repo.as_ref(), &target)
+                tool.run(repo.as_ref(), &target, status)
             })
             .await;
             if let Err(error) = result {

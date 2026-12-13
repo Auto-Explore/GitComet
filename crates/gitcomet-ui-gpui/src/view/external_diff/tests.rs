@@ -1,6 +1,6 @@
 use super::{Snapshots, Tool};
 use crate::test_support::git;
-use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget};
+use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, FileStatusKind};
 use gitcomet_core::services::GitBackend as _;
 use std::fs;
 use std::path::Path;
@@ -67,6 +67,7 @@ printf edited > "$2"
     tool.run(
         repo.as_ref(),
         &DiffTarget::working_tree(path.into(), DiffArea::Unstaged),
+        None,
     )
     .unwrap();
     assert_eq!(
@@ -121,7 +122,7 @@ fn snapshots_follow_the_clicked_versions_and_isolate_tool_edits() {
     fs::write(root.join(path), b"work\0tree").unwrap();
     let repo = gitcomet_git_gix::GixBackend.open(root).unwrap();
     let check = |target, before: &[u8], after: &[u8]| {
-        let files = Snapshots::load(repo.as_ref(), &target).unwrap();
+        let files = Snapshots::load(repo.as_ref(), &target, None).unwrap();
         assert_eq!(fs::read(&files.old).unwrap(), before);
         assert_eq!(fs::read(&files.new).unwrap(), after);
         assert_eq!(
@@ -155,4 +156,25 @@ fn snapshots_follow_the_clicked_versions_and_isolate_tool_edits() {
     assert_eq!(fs::read(root.join(path)).unwrap(), b"work\0tree");
     fs::remove_file(root.join(path)).unwrap();
     check(unstaged, b"index", b"");
+}
+
+#[test]
+fn staged_rename_uses_the_source_in_head_and_the_destination_in_the_index() {
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    git(root, &["init", "-q"]);
+    git(root, &["config", "user.name", "T"]);
+    git(root, &["config", "user.email", "t@example.com"]);
+    fs::write(root.join("old.txt"), "original").unwrap();
+    git(root, &["add", "."]);
+    git(root, &["commit", "-qm", "original"]);
+    git(root, &["mv", "old.txt", "new.txt"]);
+    fs::write(root.join("new.txt"), "unstaged").unwrap();
+    let repo = gitcomet_git_gix::GixBackend.open(root).unwrap();
+    let target = DiffTarget::working_tree("new.txt".into(), DiffArea::Staged);
+    let files = Snapshots::load(repo.as_ref(), &target, Some(FileStatusKind::Renamed)).unwrap();
+    assert!(files.old.ends_with("old.txt"));
+    assert_eq!(fs::read(files.old).unwrap(), b"original");
+    assert!(files.new.ends_with("new.txt"));
+    assert_eq!(fs::read(files.new).unwrap(), b"original");
 }

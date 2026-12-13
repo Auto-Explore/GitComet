@@ -2,7 +2,7 @@
     clippy::disallowed_methods,
     reason = "copies both sides into private temporary files on a blocking worker"
 )]
-use gitcomet_core::domain::{DiffPreviewTextSide, DiffTarget};
+use gitcomet_core::domain::{DiffArea, DiffPreviewTextSide, DiffTarget, FileStatusKind};
 use gitcomet_core::process::background_command;
 use gitcomet_core::services::{CancellationToken, GitRepository};
 use std::ffi::OsString;
@@ -80,8 +80,13 @@ impl Tool {
         command
     }
 
-    pub(super) fn run(&self, repo: &dyn GitRepository, target: &DiffTarget) -> anyhow::Result<()> {
-        let files = Snapshots::load(repo, target)?;
+    pub(super) fn run(
+        &self,
+        repo: &dyn GitRepository,
+        target: &DiffTarget,
+        status: Option<FileStatusKind>,
+    ) -> anyhow::Result<()> {
+        let files = Snapshots::load(repo, target, status)?;
         let status = self
             .command(&files.old, &files.new)
             .stdin(Stdio::null())
@@ -99,12 +104,41 @@ struct Snapshots {
 }
 
 impl Snapshots {
-    fn load(repo: &dyn GitRepository, target: &DiffTarget) -> anyhow::Result<Self> {
+    fn load(
+        repo: &dyn GitRepository,
+        target: &DiffTarget,
+        status: Option<FileStatusKind>,
+    ) -> anyhow::Result<Self> {
         let path = target
             .file_path()
             .ok_or_else(|| anyhow::anyhow!("Select one file to compare."))?;
         let token = CancellationToken::new();
-        let old = repo.diff_preview_text_file(target, DiffPreviewTextSide::Old, &token)?;
+        let staged_source = if matches!(
+            target,
+            DiffTarget::WorkingTree {
+                area: DiffArea::Staged,
+                ..
+            }
+        ) && status == Some(FileStatusKind::Renamed)
+        {
+            let head = repo
+                .head_commit_id()?
+                .ok_or_else(|| anyhow::anyhow!("No HEAD for staged rename."))?;
+            let original = repo
+                .resolve_file_path_at_commit(path, &head)?
+                .ok_or_else(|| {
+                    anyhow::anyhow!("Could not find the original name of {}.", path.display())
+                })?;
+            Some(DiffTarget::working_tree(original, DiffArea::Staged))
+        } else {
+            None
+        };
+        let old_target = staged_source.as_ref().unwrap_or(target);
+        let old_path = old_target
+            .old_file_path()
+            .or_else(|| old_target.file_path())
+            .unwrap_or(path);
+        let old = repo.diff_preview_text_file(old_target, DiffPreviewTextSide::Old, &token)?;
         let new = repo.diff_preview_text_file(target, DiffPreviewTextSide::New, &token)?;
         anyhow::ensure!(
             old.is_some() || new.is_some(),
@@ -134,7 +168,7 @@ impl Snapshots {
         Ok(Self {
             old: copy(
                 "old",
-                target.old_file_path().unwrap_or(path),
+                old_path,
                 old.as_ref().map(|file| file.path.as_path()),
             )?,
             new: copy("new", path, new.as_ref().map(|file| file.path.as_path()))?,
