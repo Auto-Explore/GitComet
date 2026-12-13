@@ -150,6 +150,16 @@ fn latex_change_marks_the_edited_words() {
 }
 
 #[test]
+fn python_lazy_import_marks_only_the_new_keyword() {
+    for statement in ["import shutil\n", "from shutil import which\n"] {
+        assert_eq!(
+            compare_texts("main.py", statement, &format!("lazy {statement}")),
+            "Python | 0:0 | L0[] R0[0-4]"
+        );
+    }
+}
+
+#[test]
 fn removed_last_line_is_an_old_only_row() {
     assert_eq!(
         compare_texts("a.py", "x = 1\ny = 2\n", "x = 1\n"),

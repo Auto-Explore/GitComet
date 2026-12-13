@@ -1288,7 +1288,7 @@ fn vendored_json_query_compiles() {
 
 #[test]
 fn vendored_python_query_compiles() {
-    let lang: tree_sitter::Language = tree_sitter_python::LANGUAGE.into();
+    let lang: tree_sitter::Language = tree_sitter_python_orchard::LANGUAGE.into();
     tree_sitter::Query::new(&lang, PYTHON_HIGHLIGHTS_QUERY)
         .expect("vendored Python highlights.scm should compile");
 }
