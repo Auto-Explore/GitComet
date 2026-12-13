@@ -518,7 +518,7 @@ impl SettingsCategory {
             }
             Self::Diff => {
                 "diff engine difftastic structural line by line mode scroll sync show whitespace changes reveal whitespace characters \
-                 word wrap show line numbers unified split"
+                 word wrap show line numbers unified split render comments as italic font style"
             }
             Self::FileEditing => {
                 "file editing edit file auto save autosave save automatically editor"

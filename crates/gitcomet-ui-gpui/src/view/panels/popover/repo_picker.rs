@@ -130,7 +130,7 @@ pub(super) fn sort_from_session(session: &session::UiSession) -> RepoPickerSort 
 }
 
 pub(super) fn persist_sort(sort: RepoPickerSort) {
-    let _ = session::persist_ui_settings(session::UiSettings {
+    let _ = crate::session_writes::persist_ui_settings(session::UiSettings {
         repo_picker_sort: Some(sort.storage_key().to_owned()),
         ..Default::default()
     });
@@ -180,7 +180,7 @@ pub(super) fn toggle_section(
     // Rows above the selection come and go, so a kept index would highlight a
     // different repository than the one it was on.
     this.repo_picker_selected_index = None;
-    let _ = session::persist_ui_settings(session::UiSettings {
+    let _ = crate::session_writes::persist_ui_settings(session::UiSettings {
         repo_picker_collapsed_sections: Some(this.cached_collapsed_picker_sections.clone()),
         ..Default::default()
     });
@@ -727,7 +727,7 @@ pub(super) fn forget(
     if this.cached_pinned_repos.iter().any(|pin| pin == path) {
         return;
     }
-    let _ = session::remove_recent_repo(path);
+    let _ = crate::session_writes::remove_recent_repo(path);
     this.cached_recent_repos.retain(|recent| recent != path);
     // The rows below the removed one shift up, so a stale selection would
     // point at a different repository than the one it highlighted.

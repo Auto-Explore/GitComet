@@ -366,6 +366,19 @@ impl DiffPaneView {
         }
     }
 
+    fn prepare_rows(&self, theme: AppTheme, window: &mut Window, cx: &mut App) {
+        let Some(renderer) = &self.renderer else {
+            return;
+        };
+        renderer.update(cx, |pane, cx| {
+            if pane.theme != theme {
+                pane.set_theme(theme, cx);
+            }
+            pane.sync_hosted_row_height(window, cx);
+        });
+        crate::view::panes::diff::measure_hosted_views(renderer, window, cx);
+    }
+
     fn notify_loaded(&mut self, cx: &mut gpui::Context<Self>) {
         if self.loading || self.raw_task.is_some() || self.loaded_revision == Some(self.revision) {
             return;
@@ -907,13 +920,8 @@ impl DiffPaneView {
 impl Render for DiffPaneView {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         self.prepare_renderer(window, cx);
-        if let Some(renderer) = self.renderer.clone() {
-            renderer.update(cx, |pane, cx| pane.sync_hosted_row_height(window, cx));
-            // Before the renderer counts its rows, which follow the views'
-            // heights in this frame.
-            crate::view::panes::diff::measure_hosted_views(&renderer, window, cx);
-        }
         let theme = self.host.theme(cx);
+        self.prepare_rows(theme, window, cx);
         let ui_scale = ui_scale::UiScale::current(cx);
         let pane_id = self.view_id.0;
         // The renderer shows its own loading, empty and file error states.
