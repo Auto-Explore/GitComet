@@ -1555,6 +1555,8 @@ impl GitCometView {
     }
 
     fn show_documents_canvas(&mut self, cx: &mut gpui::Context<Self>) {
+        self.cancel_navigation();
+        self.sync_timeline_navigation(cx);
         self.documents_active = true;
         // A document takes the main slot from an overlay too.
         self.hide_active_canvas_overlay(cx);

@@ -7,6 +7,7 @@
 use super::canvas_overlays::{announce, leave_later};
 use super::command_palette::{CommandEntry, Needs};
 use super::extension_panels::handle_key;
+use super::nav_timeline_host::history_visit_data::SharedHistoryVisits;
 use super::*;
 use crate::kit::components::Shortcut;
 use gitcomet_extension_api::{
@@ -306,6 +307,17 @@ pub(in crate::view) fn repository_handle(window: WindowId, repo: &RepoState) -> 
     RepositoryHandle::new(window, repo.id, repo.lifetime(), repo.spec.workdir.clone())
 }
 
+/// The repository `repository` names in `state`, while it is still the one it named.
+pub(in crate::view) fn repo_for<'a>(
+    state: &'a AppState,
+    repository: &RepositoryHandle,
+) -> Option<&'a RepoState> {
+    state
+        .repos
+        .iter()
+        .find(|repo| repo.id == repository.repo_id() && repo.lifetime() == repository.lifetime())
+}
+
 /// The weak host behind one main window. It never reads the view entity:
 /// state comes from a snapshot the view publishes, so extension code may use
 /// its handles from inside the host's own updates (close guards, gates).
@@ -324,6 +336,8 @@ struct HostWindow {
     observers: Rc<StateObservers>,
     bottom_panels: super::extension_panels::SharedBottomPanels,
     canvas_overlays: super::canvas_overlays::SharedCanvasOverlays,
+    /// What extensions keep with History visits, shared with the window's navigation.
+    history_visits: SharedHistoryVisits,
     diff_panes: SharedDiffPanes,
     diff_environment: super::hosted::environment::DiffPaneEnvironment,
     external_editor:
@@ -389,6 +403,33 @@ impl StateObservers {
 }
 
 impl HostWindow {
+    fn report_places(
+        &self,
+        repository: &RepositoryHandle,
+        view: &gitcomet_extension_api::ContributionId,
+        change: super::nav_timeline_host::PlaceChange,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.live()?;
+        if !registry(cx).is_some_and(|registry| {
+            registry
+                .repository_views()
+                .iter()
+                .any(|(id, descriptor)| id == view && descriptor.places.is_some())
+        }) {
+            return Err(HostError::Unsupported);
+        }
+        let root = self.view.clone();
+        let repository = repository.clone();
+        let view = view.clone();
+        cx.defer(move |cx| {
+            let _ = root.update(cx, |root, cx| {
+                root.apply_place_change(&repository, view, change, cx);
+            });
+        });
+        Ok(())
+    }
+
     /// Opens a hosted menu once this update ends; `on_closed`, if any, goes
     /// with it and runs once it is gone.
     fn open_menu_watched(
@@ -574,9 +615,20 @@ impl WindowHostImpl for HostWindow {
         &self,
         repository: &RepositoryHandle,
         target: gitcomet_extension_api::ViewTarget,
+        place: Option<gitcomet_extension_api::Place>,
         cx: &mut App,
     ) -> Result<(), HostError> {
         self.live()?;
+        match &target {
+            gitcomet_extension_api::ViewTarget::History if place.is_none() => {}
+            gitcomet_extension_api::ViewTarget::Extension(id)
+                if registry(cx).is_some_and(|registry| {
+                    registry.repository_views().iter().any(|(candidate, view)| {
+                        candidate == id && (place.is_none() || view.places.is_some())
+                    })
+                }) => {}
+            _ => return Err(HostError::Unsupported),
+        }
         let view = self.view.clone();
         let handle = self.window_handle;
         let repository = repository.clone();
@@ -596,10 +648,87 @@ impl WindowHostImpl for HostWindow {
                         }
                         _ => return,
                     };
-                    root.select_repository_view(&repository, index, window, cx);
+                    root.navigate_to_view(&repository, index, place, window, cx);
                 });
             });
         });
+        Ok(())
+    }
+
+    fn record_place(
+        &self,
+        repository: &RepositoryHandle,
+        view: &gitcomet_extension_api::ContributionId,
+        place: gitcomet_extension_api::Place,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.report_places(
+            repository,
+            view,
+            super::nav_timeline_host::PlaceChange::Visit(place),
+            cx,
+        )
+    }
+
+    fn update_place(
+        &self,
+        repository: &RepositoryHandle,
+        view: &gitcomet_extension_api::ContributionId,
+        place: gitcomet_extension_api::Place,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.report_places(
+            repository,
+            view,
+            super::nav_timeline_host::PlaceChange::Update(place),
+            cx,
+        )
+    }
+
+    fn places_changed(
+        &self,
+        repository: &RepositoryHandle,
+        view: &gitcomet_extension_api::ContributionId,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.report_places(
+            repository,
+            view,
+            super::nav_timeline_host::PlaceChange::Availability,
+            cx,
+        )
+    }
+
+    /// Recorded at once, against the History entry the store is on now, so a
+    /// click the window has not drawn yet still counts.
+    fn update_history_visit(
+        &self,
+        repository: &RepositoryHandle,
+        contribution: &gitcomet_extension_api::ContributionId,
+        data: Rc<dyn std::any::Any>,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.live()?;
+        if !registry(cx).is_some_and(|registry| {
+            registry
+                .history_visit_handlers()
+                .iter()
+                .any(|(id, _)| id == contribution)
+        }) {
+            return Err(HostError::Unsupported);
+        }
+        let shown = Arc::clone(&self.state.borrow());
+        let state = match self.store.upgrade() {
+            Some(store) => super::nav_timeline_host::newest_navigation_snapshot(&store, &shown),
+            None => shown,
+        };
+        let repo = repo_for(&state, repository).ok_or(HostError::RepositoryClosed)?;
+        self.history_visits.borrow_mut().keep(
+            super::extension_panels::repo_key(repo),
+            repo.navigation.history_entry(),
+            contribution.clone(),
+            data,
+        );
         Ok(())
     }
 
@@ -974,10 +1103,7 @@ impl WindowHostImpl for HostWindow {
     }
 
     fn is_current(&self, repository: &RepositoryHandle, _cx: &App) -> bool {
-        self.live().is_ok()
-            && self.state.borrow().repos.iter().any(|repo| {
-                repo.id == repository.repo_id() && repo.lifetime() == repository.lifetime()
-            })
+        self.live().is_ok() && repo_for(&self.state.borrow(), repository).is_some()
     }
 
     fn open_workspace(
@@ -1167,18 +1293,7 @@ impl WindowHostImpl for HostWindow {
         cx.defer(move |cx| {
             let _ = handle.update(cx, |_, window, cx| {
                 let _ = view.update(cx, |root, cx| {
-                    if root.repository_state(&repository).is_none() {
-                        return;
-                    }
-                    root.select_repository_view(&repository, None, window, cx);
-                    root.main_pane.update(cx, |pane, cx| {
-                        pane.reveal_history_commit(
-                            repository.repo_id(),
-                            commit,
-                            Some(gitcomet_core::domain::LogScope::AllBranches),
-                            cx,
-                        );
-                    });
+                    root.reveal_repository_commit(&repository, commit, window, cx);
                 });
             });
         });
@@ -1456,6 +1571,7 @@ impl ExtensionWindow {
         theme: AppTheme,
         diff_environment: super::hosted::environment::DiffPaneEnvironment,
         kind: gitcomet_core::identity::WindowKind,
+        history_visits: SharedHistoryVisits,
         cx: &mut gpui::Context<GitCometView>,
     ) -> Option<Self> {
         // The focused difftool hosts its own pane, so it has a host even
@@ -1516,6 +1632,7 @@ impl ExtensionWindow {
             observers: Rc::clone(&observers),
             bottom_panels: Rc::clone(&bottom_panels),
             canvas_overlays: Rc::clone(&canvas_overlays),
+            history_visits,
             diff_panes: Rc::clone(&diff_panes),
             diff_environment,
             external_editor: Rc::clone(&external_editor),
@@ -1544,6 +1661,7 @@ impl ExtensionWindow {
                 host.observers.observers.borrow_mut().clear();
                 *host.bottom_panels.borrow_mut() = Default::default();
                 *host.canvas_overlays.borrow_mut() = Default::default();
+                *host.history_visits.borrow_mut() = Default::default();
                 host.diff_panes.borrow_mut().clear();
                 host.terminals.borrow_mut().clear();
             }

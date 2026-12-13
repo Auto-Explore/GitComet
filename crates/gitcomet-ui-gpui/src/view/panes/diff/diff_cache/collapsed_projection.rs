@@ -130,7 +130,7 @@ impl DiffRenderer {
             return;
         }
 
-        if self.has_large_file_text_diff() || self.structural_diff_active() {
+        if self.displays_converted_payload() || self.structural_diff_active() {
             // The Git patch addresses pointer lines. Build payload hunks from
             // the content diff, with the usual three lines of context.
             let blocks = match self.diff_view {
@@ -608,7 +608,7 @@ impl DiffRenderer {
                 .min(total_rows.saturating_sub(hunk.base_row_end_exclusive))
                 > 0
         };
-        let managed = self.has_large_file_text_diff();
+        let managed = self.displays_converted_payload();
         if !managed && !has_revealed_above && !has_revealed_below {
             return None;
         }

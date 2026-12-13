@@ -428,6 +428,52 @@ impl SidebarPaneView {
         );
     }
 
+    /// Whether every row the branch search covers has loaded, so no more
+    /// matches can arrive.
+    fn branch_search_rows_loaded(&self) -> bool {
+        self.active_repo()
+            .is_some_and(|repo| match &self.collapsed_popover_section {
+                // An extension's rows are whole when it hands them over.
+                Some(CollapsedSidebarSection::Contributed(_)) => true,
+                Some(CollapsedSidebarSection::Local) => {
+                    matches!(repo.branches, Loadable::Ready(_) | Loadable::Error(_))
+                }
+                Some(CollapsedSidebarSection::Remote) => {
+                    matches!(
+                        repo.remote_branches,
+                        Loadable::Ready(_) | Loadable::Error(_)
+                    )
+                }
+                Some(CollapsedSidebarSection::Worktrees) => {
+                    matches!(repo.worktrees, Loadable::Ready(_) | Loadable::Error(_))
+                }
+                Some(CollapsedSidebarSection::Submodules) => {
+                    matches!(repo.submodules, Loadable::Ready(_) | Loadable::Error(_))
+                }
+                Some(CollapsedSidebarSection::Stashes) => {
+                    matches!(repo.stashes, Loadable::Ready(_) | Loadable::Error(_))
+                }
+                Some(CollapsedSidebarSection::Tags) => {
+                    matches!(repo.tags, Loadable::Ready(_) | Loadable::Error(_))
+                }
+                Some(CollapsedSidebarSection::Annex) => matches!(
+                    repo.large_file_support,
+                    Loadable::Ready(_) | Loadable::Error(_)
+                ),
+                _ => {
+                    matches!(repo.branches, Loadable::Ready(_) | Loadable::Error(_))
+                        && matches!(
+                            repo.remote_branches,
+                            Loadable::Ready(_) | Loadable::Error(_)
+                        )
+                        && matches!(repo.worktrees, Loadable::Ready(_) | Loadable::Error(_))
+                        && matches!(repo.submodules, Loadable::Ready(_) | Loadable::Error(_))
+                        && matches!(repo.stashes, Loadable::Ready(_) | Loadable::Error(_))
+                        && matches!(repo.tags, Loadable::Ready(_) | Loadable::Error(_))
+                }
+            })
+    }
+
     pub(super) fn render_sidebar_search(
         &mut self,
         files: bool,
@@ -451,52 +497,7 @@ impl SidebarPaneView {
             )
         } else {
             let presentation = self.branch_sidebar_presentation_cached();
-            let complete =
-                self.active_repo()
-                    .is_some_and(|repo| match &self.collapsed_popover_section {
-                        // An extension's rows are whole when it hands them over.
-                        Some(CollapsedSidebarSection::Contributed(_)) => true,
-                        Some(CollapsedSidebarSection::Local) => {
-                            matches!(repo.branches, Loadable::Ready(_) | Loadable::Error(_))
-                        }
-                        Some(CollapsedSidebarSection::Remote) => matches!(
-                            repo.remote_branches,
-                            Loadable::Ready(_) | Loadable::Error(_)
-                        ),
-                        Some(CollapsedSidebarSection::Worktrees) => {
-                            matches!(repo.worktrees, Loadable::Ready(_) | Loadable::Error(_))
-                        }
-                        Some(CollapsedSidebarSection::Submodules) => {
-                            matches!(repo.submodules, Loadable::Ready(_) | Loadable::Error(_))
-                        }
-                        Some(CollapsedSidebarSection::Stashes) => {
-                            matches!(repo.stashes, Loadable::Ready(_) | Loadable::Error(_))
-                        }
-                        Some(CollapsedSidebarSection::Tags) => {
-                            matches!(repo.tags, Loadable::Ready(_) | Loadable::Error(_))
-                        }
-                        Some(CollapsedSidebarSection::Annex) => matches!(
-                            repo.large_file_support,
-                            Loadable::Ready(_) | Loadable::Error(_)
-                        ),
-                        _ => {
-                            (matches!(repo.branches, Loadable::Ready(_) | Loadable::Error(_))
-                                && matches!(
-                                    repo.remote_branches,
-                                    Loadable::Ready(_) | Loadable::Error(_)
-                                )
-                                && matches!(
-                                    repo.worktrees,
-                                    Loadable::Ready(_) | Loadable::Error(_)
-                                )
-                                && matches!(
-                                    repo.submodules,
-                                    Loadable::Ready(_) | Loadable::Error(_)
-                                )
-                                && matches!(repo.stashes, Loadable::Ready(_) | Loadable::Error(_))
-                                && matches!(repo.tags, Loadable::Ready(_) | Loadable::Error(_)))
-                        }
-                    });
+            let complete = self.branch_search_rows_loaded();
             presentation.map_or((true, false, 0, complete), |p| {
                 (
                     p.search.matcher.is_empty(),

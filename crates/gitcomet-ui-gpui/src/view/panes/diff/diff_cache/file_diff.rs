@@ -2113,8 +2113,7 @@ pub(in crate::view) fn build_file_diff_cache_with_engine(
     // so the decoded sides are diffed directly. Neither does a patch of a
     // stored pointer: these sources contain the resolved payload.
     let patch_diff = patch_diff.filter(|patch| {
-        file.old_large.is_none()
-            && file.new_large.is_none()
+        !file.displays_converted_payload()
             && patch
                 .lines
                 .iter()

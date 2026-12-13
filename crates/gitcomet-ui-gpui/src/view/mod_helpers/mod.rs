@@ -969,6 +969,7 @@ pub(super) struct FocusedDiffPane {
 }
 
 pub(super) struct WindowRepositories {
+    pub(super) navigation: super::nav_timeline_host::WindowNavigation,
     pub(super) active: ActiveRepoIndex,
     pub(super) registered_workdirs: Arc<[std::path::PathBuf]>,
 }

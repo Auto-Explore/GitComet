@@ -340,6 +340,7 @@ impl Filesystem {
                     outcome: ItemOutcome::Failed(error.to_string()),
                 }],
                 changes: Vec::new(),
+                journal: None,
                 undo_available: !self.undo.is_empty(),
                 redo_available: !self.redo.is_empty(),
             };
@@ -484,39 +485,7 @@ impl Filesystem {
             source_removed,
         } = &request.operation
         {
-            let mut result = OperationResult {
-                moved_versions: BTreeMap::new(),
-                id: request.id,
-                saved_version: None,
-                items: vec![],
-                changes: vec![],
-                undo_available: !self.undo.is_empty(),
-                redo_available: !self.redo.is_empty(),
-            };
-            for (path, version) in receipt.paths.iter().zip(&receipt.versions) {
-                let outcome = if *intent != Some(TransferIntent::Move) {
-                    Ok(ItemOutcome::Skipped)
-                } else if *source_removed || !exists(path).unwrap_or(true) {
-                    Ok(ItemOutcome::Completed)
-                } else {
-                    complete_outbound_move(path, version, &request.cancellation, &self.storage)
-                        .map(|_| ItemOutcome::Completed)
-                };
-                let outcome = outcome.unwrap_or_else(|e| ItemOutcome::Failed(e.to_string()));
-                if matches!(outcome, ItemOutcome::Completed) && !exists(path).unwrap_or(true) {
-                    result.changes.push(PathChange {
-                        old: Some(path.clone()),
-                        new: None,
-                    });
-                }
-                result.items.push(ItemResult {
-                    source: path.clone(),
-                    destination: None,
-                    outcome,
-                });
-            }
-            self.publish(&result.changes);
-            return result;
+            return self.complete_outbound(&request, receipt, *intent, *source_removed);
         }
         if let Operation::Save {
             path,
@@ -577,6 +546,7 @@ impl Filesystem {
                     destination: Some(target),
                     outcome,
                 }],
+                journal: None,
                 undo_available: !self.undo.is_empty(),
                 redo_available: !self.redo.is_empty(),
             };
@@ -588,6 +558,7 @@ impl Filesystem {
             id: request.id,
             items: vec![],
             changes: vec![],
+            journal: None,
             undo_available: false,
             redo_available: false,
         };
@@ -655,6 +626,7 @@ impl Filesystem {
         });
         if !entry.steps.is_empty() && !request.native_source_move {
             self.redo.clear();
+            result.journal = Some(JournalMove::Applied(request.logical_id));
             if let Some(index) = self
                 .undo
                 .iter()
@@ -675,6 +647,49 @@ impl Filesystem {
         self.publish(&result.changes);
         result.undo_available = !self.undo.is_empty();
         result.redo_available = !self.redo.is_empty();
+        result
+    }
+
+    fn complete_outbound(
+        &mut self,
+        request: &Request,
+        receipt: &OutboundReceipt,
+        intent: Option<TransferIntent>,
+        source_removed: bool,
+    ) -> OperationResult {
+        let mut result = OperationResult {
+            moved_versions: BTreeMap::new(),
+            id: request.id,
+            saved_version: None,
+            items: vec![],
+            changes: vec![],
+            journal: None,
+            undo_available: !self.undo.is_empty(),
+            redo_available: !self.redo.is_empty(),
+        };
+        for (path, version) in receipt.paths.iter().zip(&receipt.versions) {
+            let outcome = if intent != Some(TransferIntent::Move) {
+                Ok(ItemOutcome::Skipped)
+            } else if source_removed || !exists(path).unwrap_or(true) {
+                Ok(ItemOutcome::Completed)
+            } else {
+                complete_outbound_move(path, version, &request.cancellation, &self.storage)
+                    .map(|_| ItemOutcome::Completed)
+            };
+            let outcome = outcome.unwrap_or_else(|e| ItemOutcome::Failed(e.to_string()));
+            if matches!(outcome, ItemOutcome::Completed) && !exists(path).unwrap_or(true) {
+                result.changes.push(PathChange {
+                    old: Some(path.clone()),
+                    new: None,
+                });
+            }
+            result.items.push(ItemResult {
+                source: path.clone(),
+                destination: None,
+                outcome,
+            });
+        }
+        self.publish(&result.changes);
         result
     }
 
@@ -761,6 +776,13 @@ impl Filesystem {
             id: request.id,
             items: vec![],
             changes: vec![],
+            journal: entry.as_ref().and_then(|entry| entry.logical_id).map(|id| {
+                if redo {
+                    JournalMove::Applied(id)
+                } else {
+                    JournalMove::Undone(id)
+                }
+            }),
             undo_available: false,
             redo_available: false,
         };

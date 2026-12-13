@@ -688,17 +688,10 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) diff_text_selecting: bool,
     pub(in crate::view) diff_text_anchor: Option<DiffTextPos>,
     pub(in crate::view) diff_text_head: Option<DiffTextPos>,
-    /// The word or line a double or triple click picked, while its press is
-    /// still held: the drag keeps it selected and grows by that unit. `None`
-    /// for a plain drag, whose fixed end is `diff_text_anchor`.
-    pub(in crate::view::panes::diff) diff_text_drag_unit:
-        Option<crate::text_selection::UnitAnchor<DiffTextPos>>,
     /// Which window's text selection the diff/preview character selection owns.
     /// See [`crate::text_selection_owner`].
     pub(in crate::view) diff_text_selection_owner: crate::text_selection_owner::SelectionOwnerToken,
-    pub(in crate::view::panes::diff) diff_text_autoscroll_seq: u64,
-    pub(in crate::view::panes::diff) diff_text_autoscroll_target: Option<DiffTextAutoscrollTarget>,
-    pub(in crate::view::panes::diff) diff_text_last_mouse_pos: Point<Pixels>,
+    pub(in crate::view::panes::diff) diff_text_drag: DiffTextDrag,
     pub(in crate::view) diff_suppress_clicks_remaining: u8,
     /// The delimiter pair the last click selected, already projected onto rows.
     ///
@@ -1194,6 +1187,18 @@ pub(crate) struct DiffRenderer {
     // Path display cache and per-repo interactive rebase state.
     pub(in crate::view::panes::diff) path_display_cache:
         std::cell::RefCell<path_display::PathDisplayCache>,
+}
+
+/// How a held text-selection press grows the selection and autoscrolls.
+#[derive(Default)]
+pub(in crate::view::panes::diff) struct DiffTextDrag {
+    /// The word or line a double or triple click picked: the drag keeps it
+    /// selected and grows by that unit. `None` for a plain drag, whose fixed
+    /// end is `diff_text_anchor`.
+    pub(in crate::view::panes::diff) unit: Option<crate::text_selection::UnitAnchor<DiffTextPos>>,
+    pub(in crate::view::panes::diff) autoscroll_seq: u64,
+    pub(in crate::view::panes::diff) autoscroll_target: Option<DiffTextAutoscrollTarget>,
+    pub(in crate::view::panes::diff) last_mouse_pos: Point<Pixels>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

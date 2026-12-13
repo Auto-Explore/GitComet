@@ -5,7 +5,7 @@
 )]
 
 use super::{
-    ConflictResolverViewMode, ContextMenuAction, ContextMenuItem, ContextMenuModel, DiffArea,
+    ConflictResolverViewMode, ContextMenuAction, ContextMenuModel, DiffArea,
     InteractiveRebaseAction, Msg, PopoverHost, PopoverKind, PushRequest, Window, add_repo_menu,
     app_menu, branch_group, components, context_menu_entry_action_at, push_request, repo_picker,
     resolve_checkout_file_path, session,
@@ -60,19 +60,15 @@ impl PopoverHost {
                 }
             }
             ContextMenuAction::Hosted(action) => action.invoke(cx),
+            ContextMenuAction::NavigateTo { forward, row } => {
+                let root = self.root_view.clone();
+                window.defer(cx, move |window, cx| {
+                    let _ =
+                        root.request(RootRequest::NavigateTo { forward, row }, Some(window), cx);
+                });
+            }
             ContextMenuAction::ToggleHistoryRefGroup { target } => {
-                self.expanded_history_ref = if self.expanded_history_ref.as_ref() == Some(&target) {
-                    None
-                } else {
-                    Some(target.clone())
-                };
-                if let Some(kind) = self.popover.as_ref()
-                    && let Some(model) = self.context_menu_model(kind, cx)
-                {
-                    self.context_menu_selected_ix = model.items.iter().position(|item| matches!(item,
-                        ContextMenuItem::Entry { action, .. } if matches!(action.as_ref(), ContextMenuAction::ToggleHistoryRefGroup { target: candidate } if candidate == &target)));
-                }
-                cx.notify();
+                self.toggle_history_ref_group(target, cx);
                 return;
             }
             ContextMenuAction::AppMenu(action) => {

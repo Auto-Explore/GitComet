@@ -158,6 +158,7 @@ GitComet started from frustration with existing tools on huge codebases like Chr
   - Built-in editor, embedded terminal, and custom themes
   - Git LFS: file status, content downloads, locks and tracking ([docs](docs/git-lfs.md))
   - git-annex: content get/drop/copy/move, special remotes, adjusted branches ([docs](docs/git-annex.md))
+  - Readable diffs of encrypted and filtered files through Git's textconv, for git-crypt and transcrypt ([docs](docs/filtered-files.md))
 
 #### GitComet Pro
 

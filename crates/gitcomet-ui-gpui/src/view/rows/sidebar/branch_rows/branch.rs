@@ -383,30 +383,15 @@ impl SidebarPaneView {
                             this.retain_sidebar_click_target(ix, surface, e);
                         }
                         controls::RowClick::Double => match section {
-                            BranchSection::Local => {
-                                match local_branch_double_click_action(
+                            BranchSection::Local => this.run_local_branch_double_click(
+                                repo_id,
+                                local_branch_double_click_action(
                                     full_name_for_checkout.as_ref(),
                                     badge_worktree_path.as_deref(),
-                                ) {
-                                    LocalBranchDoubleClickAction::CheckoutBranch { name } => {
-                                        if this.active_repo().is_some_and(RepoState::is_bare) {
-                                            this.explain_working_tree_required(cx);
-                                            return;
-                                        }
-                                        this.store.dispatch(Msg::CheckoutBranch { repo_id, name });
-                                        this.rebuild_diff_cache(cx);
-                                        cx.notify();
-                                    }
-                                    LocalBranchDoubleClickAction::OpenWorktree { path } => {
-                                        crate::app::open_repository_from_view(
-                                            cx,
-                                            window.window_handle().window_id(),
-                                            path,
-                                        );
-                                        cx.notify();
-                                    }
-                                }
-                            }
+                                ),
+                                window,
+                                cx,
+                            ),
                             BranchSection::Remote => {
                                 if let Some((remote, branch)) = target_for_checkout.remote_parts() {
                                     this.open_popover_at(
@@ -445,6 +430,29 @@ impl SidebarPaneView {
             .gitcomet_rich_tooltip(theme, tooltip);
 
         row.into_any_element()
+    }
+
+    fn run_local_branch_double_click(
+        &mut self,
+        repo_id: RepoId,
+        action: LocalBranchDoubleClickAction,
+        window: &Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        match action {
+            LocalBranchDoubleClickAction::CheckoutBranch { name } => {
+                if self.active_repo().is_some_and(RepoState::is_bare) {
+                    self.explain_working_tree_required(cx);
+                    return;
+                }
+                self.store.dispatch(Msg::CheckoutBranch { repo_id, name });
+                self.rebuild_diff_cache(cx);
+            }
+            LocalBranchDoubleClickAction::OpenWorktree { path } => {
+                crate::app::open_repository_from_view(cx, window.window_handle().window_id(), path);
+            }
+        }
+        cx.notify();
     }
 
     /// The pill naming the worktree a local branch is checked out in.

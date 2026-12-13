@@ -469,7 +469,7 @@ fn parked_tab_reopens_without_resetting_its_lifetime_or_navigation() {
         Some("keep this draft")
     );
     assert_eq!(repo.file_browser.search_query, "needle");
-    assert!(!repo.navigation.main_history.entries.is_empty());
+    assert!(!repo.navigation.main_history.is_empty());
     assert!(
         effects
             .iter()

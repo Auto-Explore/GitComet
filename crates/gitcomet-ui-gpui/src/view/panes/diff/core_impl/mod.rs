@@ -967,6 +967,8 @@ impl DiffRenderer {
                 .rendered_diff_target()
                 .and_then(blame_path_rev_for_target)
                 .is_some()
+            // Blame annotates stored lines, not the rows of a converted view.
+            && !self.displays_converted_payload()
     }
 
     /// Whether the loaded (or retained) blame describes the diff target being
@@ -1000,6 +1002,9 @@ impl DiffRenderer {
         let Some(repo_id) = self.active_repo_id() else {
             return;
         };
+        if self.displays_converted_payload() {
+            return;
+        }
         let Some((path, source)) = self
             .rendered_diff_target()
             .and_then(blame_path_rev_for_target)

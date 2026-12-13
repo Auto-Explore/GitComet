@@ -93,7 +93,7 @@ pub(super) fn msg_repo_id(msg: &Msg) -> Option<RepoId> {
     match msg {
         Msg::CloseRepo { repo_id }
         | Msg::MoveRepoOut { repo_id }
-        | Msg::SetActiveRepo { repo_id }
+        | Msg::SetActiveRepo { repo_id, .. }
         | Msg::ReorderRepoTabs { repo_id, .. }
         | Msg::ReloadRepo { repo_id }
         | Msg::RepoActivated { repo_id }

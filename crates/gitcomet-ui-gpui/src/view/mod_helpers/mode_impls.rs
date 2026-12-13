@@ -523,6 +523,11 @@ pub(crate) enum PopoverKind {
     BrowseHistoryMenu {
         repo_id: RepoId,
     },
+    /// The places Back or Forward leads to, as they were when it opened.
+    NavigationMenu {
+        forward: bool,
+        rows: std::sync::Arc<[super::nav_timeline::NavigationRow]>,
+    },
     SubmoduleInnerDiffMenu {
         repo_id: RepoId,
         submodule_repo_path: std::path::PathBuf,

@@ -505,6 +505,43 @@ fn is_activation_key(stroke: &gpui::Keystroke) -> bool {
     !stroke.modifiers.modified() && matches!(stroke.key.as_str(), "enter" | "space")
 }
 
+impl<E: gpui::Element + InteractiveElement> crate::hold::HoldExt for Stateful<E> {
+    fn on_hold(
+        mut self,
+        gesture: &crate::hold::HoldGesture,
+        handler: impl Fn(gpui::Point<gpui::Pixels>, &mut gpui::Window, &mut gpui::App) + 'static,
+    ) -> impl IntoElement<Element = Self::Element> {
+        // GPUI advertises Click only while the finished control accepts it.
+        // Omitting the binding on a disabled frame retires an earlier press.
+        let mut node = gpui::accesskit::Node::new(gpui::Role::GenericContainer);
+        self.write_a11y_info(&mut node);
+        if !node.supports_action(gpui::AccessibleAction::Click) {
+            return self;
+        }
+        let action = std::rc::Rc::new(crate::hold::HoldAction::new(gesture, handler));
+        let rendered = action.clone();
+        self.interactivity().on_prepaint(move |layout, window, _| {
+            rendered.bind(layout.bounds, window);
+        });
+        let pressed = action.clone();
+        self.on_mouse_down_all(move |event, phase, hitbox, window, cx| {
+            if phase == gpui::DispatchPhase::Capture
+                && event.button == gpui::MouseButton::Left
+                && hitbox.is_hovered(window)
+            {
+                pressed.on_press_capture(cx);
+            }
+        })
+        .on_mouse_move_all(move |event, phase, hitbox, window, cx| {
+            if phase == gpui::DispatchPhase::Capture
+                && (!hitbox.is_hovered(window) || !hitbox.bounds.contains(&event.position))
+            {
+                crate::click::HoldPress::leave(&action, window, cx);
+            }
+        })
+    }
+}
+
 #[cfg(test)]
 #[path = "interaction_tests.rs"]
 mod tests;

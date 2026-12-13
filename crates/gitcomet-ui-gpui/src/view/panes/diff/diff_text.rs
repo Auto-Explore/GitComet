@@ -84,10 +84,10 @@ impl DiffRenderer {
     /// invalidate the rows they are projected onto.
     pub(in crate::view) fn clear_diff_text_selection_span(&mut self) {
         self.diff_text_selecting = false;
-        self.diff_text_drag_unit = None;
+        self.diff_text_drag.unit = None;
         self.diff_text_anchor = None;
         self.diff_text_head = None;
-        self.diff_text_autoscroll_target = None;
+        self.diff_text_drag.autoscroll_target = None;
     }
 
     /// Places the text selection span. It drops the selected rows, so rows
@@ -691,7 +691,7 @@ impl DiffRenderer {
         let (start, end) = self.diff_text_unit_at(unit, pos);
         self.set_diff_text_selection(start, end, 1);
         self.diff_text_selecting = true;
-        self.diff_text_drag_unit = Some(UnitAnchor { unit, start, end });
+        self.diff_text_drag.unit = Some(UnitAnchor { unit, start, end });
         self.begin_diff_text_scroll_tracking(position, cx);
     }
 
@@ -964,12 +964,12 @@ impl DiffRenderer {
         self.diff_text_occurrences.clear();
         self.diff_text_pending_syntax_click = None;
         self.diff_text_selecting = true;
-        self.diff_text_drag_unit = None;
+        self.diff_text_drag.unit = None;
         self.diff_focused_change_block = None;
         self.diff_stage_advance = None;
         self.set_diff_text_span(pos, pos);
         self.diff_selection_anchor = None;
-        self.diff_text_last_mouse_pos = position;
+        self.diff_text_drag.last_mouse_pos = position;
         self.diff_suppress_clicks_remaining = 0;
         self.begin_diff_text_scroll_tracking(position, cx);
     }
@@ -989,11 +989,11 @@ impl DiffRenderer {
         };
         let pos = hit.pos;
         self.diff_text_selecting = true;
-        self.diff_text_drag_unit = None;
+        self.diff_text_drag.unit = None;
         self.diff_focused_change_block = None;
         self.diff_stage_advance = None;
         self.set_diff_text_span(pos, pos);
-        self.diff_text_last_mouse_pos = position;
+        self.diff_text_drag.last_mouse_pos = position;
         self.diff_suppress_clicks_remaining = 0;
         if let Some(document_region) =
             self.set_diff_text_click_highlights(&pos, hit.past_painted_text)
@@ -1017,12 +1017,12 @@ impl DiffRenderer {
             return;
         }
 
-        self.diff_text_last_mouse_pos = position;
-        self.diff_text_autoscroll_target =
+        self.diff_text_drag.last_mouse_pos = position;
+        self.diff_text_drag.autoscroll_target =
             Some(self.diff_text_autoscroll_target_for_position(position));
-        self.diff_text_autoscroll_seq = self.diff_text_autoscroll_seq.wrapping_add(1);
+        self.diff_text_drag.autoscroll_seq = self.diff_text_drag.autoscroll_seq.wrapping_add(1);
 
-        let autoscroll_seq = self.diff_text_autoscroll_seq;
+        let autoscroll_seq = self.diff_text_drag.autoscroll_seq;
         cx.spawn(
             async move |view: WeakEntity<DiffRenderer>, cx: &mut gpui::AsyncApp| loop {
                 cx.background_executor().timer(DRAG_AUTOSCROLL_TICK).await;
@@ -1031,7 +1031,7 @@ impl DiffRenderer {
                     if !this.diff_text_selecting {
                         return;
                     }
-                    if this.diff_text_autoscroll_seq != autoscroll_seq {
+                    if this.diff_text_drag.autoscroll_seq != autoscroll_seq {
                         return;
                     }
 
@@ -1059,11 +1059,11 @@ impl DiffRenderer {
         if !self.diff_text_selecting {
             return false;
         }
-        self.diff_text_last_mouse_pos = position;
+        self.diff_text_drag.last_mouse_pos = position;
         let Some(pos) = self.diff_text_pos_for_mouse(position) else {
             return false;
         };
-        let span = match self.diff_text_drag_unit {
+        let span = match self.diff_text_drag.unit {
             Some(picked) => Some(picked.extend(self.diff_text_unit_at(picked.unit, pos))),
             None => self.diff_text_anchor.map(|anchor| (anchor, pos)),
         };
@@ -1091,8 +1091,8 @@ impl DiffRenderer {
 
     pub(in super::super::super) fn end_diff_text_selection(&mut self) {
         self.diff_text_selecting = false;
-        self.diff_text_drag_unit = None;
-        self.diff_text_autoscroll_target = None;
+        self.diff_text_drag.unit = None;
+        self.diff_text_drag.autoscroll_target = None;
     }
 
     pub(in super::super::super) fn diff_text_has_selection(&self) -> bool {
@@ -2564,13 +2564,13 @@ impl DiffRenderer {
 }
 
 impl DiffRenderer {
-    /// The pointer is `diff_text_last_mouse_pos`, which the window-wide
+    /// The pointer is `diff_text_drag.last_mouse_pos`, which the window-wide
     /// `DiffTextSelectionTracker` keeps even past the window edge; the root
     /// view's own position stops at it.
     fn tick_diff_text_selection_autoscroll(&mut self) -> bool {
-        let Some(target) = self.diff_text_autoscroll_target else {
+        let Some(target) = self.diff_text_drag.autoscroll_target else {
             // Still update selection periodically so it can expand while the user scrolls.
-            return self.update_diff_text_selection_from_mouse(self.diff_text_last_mouse_pos);
+            return self.update_diff_text_selection_from_mouse(self.diff_text_drag.last_mouse_pos);
         };
 
         let handle = self.scroll_handle_for_diff_text_autoscroll_target(target);
@@ -2581,7 +2581,7 @@ impl DiffRenderer {
 
         let max_offset = handle.max_offset();
         let old_offset = handle.offset();
-        let mouse = self.diff_text_last_mouse_pos;
+        let mouse = self.diff_text_drag.last_mouse_pos;
 
         let delta_x = drag_autoscroll_step(mouse.x, bounds.left(), bounds.right());
         let delta_y = drag_autoscroll_step(mouse.y, bounds.top(), bounds.bottom());
