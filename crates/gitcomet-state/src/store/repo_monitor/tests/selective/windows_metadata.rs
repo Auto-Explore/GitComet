@@ -188,15 +188,17 @@ fn windows_metadata_skipping_does_not_hide_registration_or_discovery_failures() 
     rules.state.inputs.info.git_dirs.push(missing.clone());
     let (watcher, outcome, _rx) = rules.start_watcher(&root);
     assert!(matches!(outcome, WatchSetupOutcome::Watching { failed_dirs } if failed_dirs > 0));
-    assert!(watch_degraded_reason(outcome).is_some());
+    assert!(matches!(outcome.coverage(), RepoWatchCoverage::Partial(_)));
     assert!(!watcher.watched.contains(&missing));
     drop(watcher);
 
     let mut rules = load_gitignore_rules(&root);
     rules.state.inputs.info.discovery_incomplete = true;
     let (_watcher, outcome, _rx) = rules.start_watcher(&root);
-    assert_eq!(outcome, WatchSetupOutcome::Watching { failed_dirs: 1 });
-    assert!(watch_degraded_reason(outcome).is_some());
+    assert_eq!(
+        outcome.coverage(),
+        RepoWatchCoverage::Partial(RepoWatchDegradedReason::DiscoveryIncomplete)
+    );
 }
 
 #[test]

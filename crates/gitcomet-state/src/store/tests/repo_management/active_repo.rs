@@ -1,6 +1,8 @@
 use super::*;
-use crate::model::LoadKind;
+use crate::model::{LoadKind, NavRequestId, NavigationOutcome, NavigationResult};
+use crate::msg::NavigationMsg;
 use crate::msg::{PersistenceEffect, ReferenceEffect, StatusEffect};
+use crate::store::reducer::test_support::seek_entry;
 use crate::store::repository_runtime::RepositoryRuntimes;
 
 #[test]
@@ -1398,33 +1400,61 @@ fn set_active_repo_inline_retires_the_activated_worktrees_orphaned_diff() {
     );
 }
 
-#[test]
-fn set_active_repo_inline_folds_the_reset_selection_into_navigation_tail() {
-    let mut repos: RepositoryRuntimes = Default::default();
-    let id_alloc = AtomicU64::new(1);
-    let mut state = AppState::test_default();
-
-    let target_repo = open_repo_ready(&mut repos, &id_alloc, &mut state, "/tmp/repo1");
-    open_repo_ready(&mut repos, &id_alloc, &mut state, "/tmp/repo2");
-
-    let older_commit = CommitId("older".into());
-    let stale_commit = CommitId("stale".into());
+/// Two ready repositories, the second active, and the first left on
+/// `left` with `older` behind it in its global history.
+fn left_tab(
+    repos: &mut RepositoryRuntimes,
+    id_alloc: &AtomicU64,
+    state: &mut AppState,
+    older: &CommitId,
+    left: &CommitId,
+) -> RepoId {
+    let target_repo = open_repo_ready(repos, id_alloc, state, "/tmp/repo1");
+    open_repo_ready(repos, id_alloc, state, "/tmp/repo2");
     let snapshot = crate::store::tests::snapshot_with_commit;
-    let target = state
-        .repos
-        .iter_mut()
-        .find(|repo| repo.id == target_repo)
-        .expect("target repo exists");
-    target.history_state.selected_commit = Some(stale_commit.clone());
+    let target = repo_mut(state, target_repo);
+    target.history_state.selected_commit = Some(left.clone());
     target.navigation.main_history.clear();
     target
         .navigation
         .main_history
-        .record(snapshot(Some(older_commit.clone())));
+        .record(snapshot(Some(older.clone())));
     target
         .navigation
         .main_history
-        .record(snapshot(Some(stale_commit.clone())));
+        .record(snapshot(Some(left.clone())));
+    target_repo
+}
+
+fn repo_mut(state: &mut AppState, repo_id: RepoId) -> &mut RepoState {
+    state
+        .repos
+        .iter_mut()
+        .find(|repo| repo.id == repo_id)
+        .expect("repo exists")
+}
+
+fn repo_ref(state: &AppState, repo_id: RepoId) -> &RepoState {
+    state
+        .repos
+        .iter()
+        .find(|repo| repo.id == repo_id)
+        .expect("repo exists")
+}
+
+#[test]
+fn entering_a_tab_records_its_tip_and_keeps_the_entry_it_was_left_on() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let (older, left) = (CommitId("older".into()), CommitId("left".into()));
+    let target_repo = left_tab(&mut repos, &id_alloc, &mut state, &older, &left);
+    let snapshot = crate::store::tests::snapshot_with_commit;
+    let left_entry = repo_ref(&state, target_repo)
+        .navigation
+        .main_history
+        .current_id();
+    let visits = state.nav_visit_seq;
 
     let mut effects = crate::store::reducer::SetActiveRepoEffects::new();
     crate::store::tests::fill_set_active_repo_inline(
@@ -1435,158 +1465,357 @@ fn set_active_repo_inline_folds_the_reset_selection_into_navigation_tail() {
         &mut effects,
     );
 
-    let target = state
-        .repos
-        .iter()
-        .find(|repo| repo.id == target_repo)
-        .expect("target repo exists");
+    let target = repo_ref(&state, target_repo);
     assert!(target.history_state.selected_commit.is_none());
-    assert_eq!(target.navigation.main_history.cursor, 1);
     assert_eq!(
-        target.navigation.main_history.entries.get(1),
-        Some(&snapshot(None)),
-        "activation must replace the stale live tail with the reset workspace view"
+        target.navigation.main_history.entries().collect::<Vec<_>>(),
+        [
+            &snapshot(Some(older.clone())),
+            &snapshot(Some(left.clone())),
+            &snapshot(None)
+        ],
+        "the tip is a new entry after the one the tab was left on"
     );
+    assert_eq!(target.navigation.main_history.cursor, 2);
+    assert_ne!(target.navigation.main_history.current_id(), left_entry);
+    assert_eq!(state.nav_visit_seq, visits + 1, "entering is a step");
 
-    reduce(
+    reducer::test_support::reduce_global_nav_step(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::GlobalNavBack {
-            repo_id: target_repo,
-        },
+        target_repo,
+        crate::model::ViewNavDir::Back,
     );
-    let target = state
-        .repos
-        .iter()
-        .find(|repo| repo.id == target_repo)
-        .expect("target repo exists");
+    let target = repo_ref(&state, target_repo);
     assert_eq!(
         target.history_state.selected_commit.as_ref(),
-        Some(&older_commit),
-        "Back immediately after activation must reach the preceding view"
+        Some(&left),
+        "Back reaches the entry the tab was left on"
     );
+    assert_eq!(target.navigation.main_history.current_id(), left_entry);
+    assert_eq!(state.nav_visit_seq, visits + 1, "a seek is no step");
 
-    reduce(
+    reducer::test_support::reduce_global_nav_step(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::GlobalNavForward {
-            repo_id: target_repo,
-        },
+        target_repo,
+        crate::model::ViewNavDir::Forward,
     );
-    let target = state
-        .repos
-        .iter()
-        .find(|repo| repo.id == target_repo)
-        .expect("target repo exists");
     assert!(
-        target.history_state.selected_commit.is_none(),
-        "Forward must return to the reset workspace view, not resurrect the stale selection"
-    );
-    assert_ne!(
-        target.history_state.selected_commit.as_ref(),
-        Some(&stale_commit)
+        repo_ref(&state, target_repo)
+            .history_state
+            .selected_commit
+            .is_none(),
+        "Forward returns to the tip the tab was entered at"
     );
 }
 
 #[test]
-fn set_active_repo_inline_realigns_a_mid_stack_reset_before_new_navigation() {
+fn entering_a_tab_already_at_its_tip_adds_no_entry() {
     let mut repos: RepositoryRuntimes = Default::default();
     let id_alloc = AtomicU64::new(1);
     let mut state = AppState::test_default();
-
     let target_repo = open_repo_ready(&mut repos, &id_alloc, &mut state, "/tmp/repo1");
     open_repo_ready(&mut repos, &id_alloc, &mut state, "/tmp/repo2");
+    let tip = repo_ref(&state, target_repo)
+        .navigation
+        .main_history
+        .current_id();
+    let visits = state.nav_visit_seq;
+    assert!(tip.is_some(), "the tab was shown once");
 
-    let older_commit = CommitId("older".into());
-    let stale_commit = CommitId("stale".into());
-    let forward_commit = CommitId("forward".into());
-    let new_commit = CommitId("new".into());
-    let snapshot = crate::store::tests::snapshot_with_commit;
-    let target = state
-        .repos
-        .iter_mut()
-        .find(|repo| repo.id == target_repo)
-        .expect("target repo exists");
-    target.history_state.selected_commit = Some(stale_commit.clone());
-    target.navigation.main_history.clear();
-    target
-        .navigation
-        .main_history
-        .record(snapshot(Some(older_commit.clone())));
-    target
-        .navigation
-        .main_history
-        .record(snapshot(Some(stale_commit.clone())));
-    target
-        .navigation
-        .main_history
-        .record(snapshot(Some(forward_commit.clone())));
-    assert_eq!(
-        target.navigation.main_history.step(ViewNavDir::Back),
-        Some(snapshot(Some(stale_commit.clone())))
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::SetActiveRepo {
+            repo_id: target_repo,
+        },
     );
 
-    let mut effects = crate::store::reducer::SetActiveRepoEffects::new();
-    crate::store::tests::fill_set_active_repo_inline(
-        &repos,
-        &mut state,
+    let target = repo_ref(&state, target_repo);
+    assert_eq!(target.navigation.main_history.current_id(), tip);
+    assert_eq!(state.nav_visit_seq, visits + 1);
+}
+
+#[test]
+fn entering_a_tab_at_an_entry_restores_it_in_place_of_the_tip() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let (older, left) = (CommitId("older".into()), CommitId("left".into()));
+    let target_repo = left_tab(&mut repos, &id_alloc, &mut state, &older, &left);
+    let left_entry = repo_ref(&state, target_repo)
+        .navigation
+        .main_history
+        .current_id();
+    let older_entry = reducer::test_support::global_nav_neighbour(
+        &state,
         target_repo,
-        false,
-        &mut effects,
+        crate::model::ViewNavDir::Back,
     );
+    let visits = state.nav_visit_seq;
+    let lifetime = repo_ref(&state, target_repo).lifetime();
 
-    let target = state
-        .repos
-        .iter()
-        .find(|repo| repo.id == target_repo)
-        .expect("target repo exists");
-    assert!(target.history_state.selected_commit.is_none());
-    assert_eq!(target.navigation.main_history.cursor, 1);
-    assert_eq!(
-        target.navigation.main_history.entries.get(1),
-        Some(&snapshot(None))
-    );
-    assert_eq!(
-        target.navigation.main_history.entries.get(2),
-        Some(&snapshot(Some(forward_commit))),
-        "activation must preserve forward history while replacing the stale current entry"
-    );
-
-    reduce(
+    let effects = reduce(
         &mut repos,
         &id_alloc,
         &mut state,
-        Msg::SelectCommit {
-            request_id: None,
-            repo_id: target_repo,
-            commit_id: new_commit,
-        },
-    );
-    reduce(
-        &mut repos,
-        &id_alloc,
-        &mut state,
-        Msg::GlobalNavBack {
-            repo_id: target_repo,
-        },
+        seek_entry(target_repo, lifetime, older_entry.unwrap()),
     );
 
-    let target = state
-        .repos
-        .iter()
-        .find(|repo| repo.id == target_repo)
-        .expect("target repo exists");
+    assert_eq!(state.active_repo, Some(target_repo));
+    let target = repo_ref(&state, target_repo);
+    assert_eq!(target.history_state.selected_commit.as_ref(), Some(&older));
+    assert_eq!(target.navigation.main_history.current_id(), older_entry);
+    assert_eq!(
+        target.navigation.main_history.len(),
+        2,
+        "no entry is added, and the one ahead stays"
+    );
+    assert_eq!(state.nav_visit_seq, visits, "a restore is no step");
+    assert_eq!(
+        state.nav_result,
+        Some(NavigationResult {
+            request: NavRequestId(1),
+            outcome: NavigationOutcome::Applied,
+            through_visit: visits,
+        })
+    );
     assert!(
-        target.history_state.selected_commit.is_none(),
-        "Back after a new destination must return to the reset activation view"
+        effects.iter().any(|effect| matches!(
+            effect,
+            Effect::LoadCommitDetails { repo_id, commit_id }
+                if *repo_id == target_repo && *commit_id == older
+        )),
+        "the restored commit's details load: {effects:?}"
     );
-    assert_ne!(
-        target.history_state.selected_commit.as_ref(),
-        Some(&stale_commit),
-        "the stale mid-stack selection must not survive as the Back origin"
+
+    // The entry the tab was left on restores too, with its details loaded
+    // again: leaving cancelled whatever was loading.
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::SetActiveRepo { repo_id: RepoId(2) },
     );
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        seek_entry(target_repo, lifetime, left_entry.unwrap()),
+    );
+    let target = repo_ref(&state, target_repo);
+    assert_eq!(target.history_state.selected_commit.as_ref(), Some(&left));
+    assert_eq!(target.navigation.main_history.current_id(), left_entry);
+    assert!(effects.iter().any(|effect| matches!(
+        effect,
+        Effect::LoadCommitDetails { commit_id, .. } if *commit_id == left
+    )));
+}
+
+#[test]
+fn targeting_a_tab_at_a_dropped_entry_leaves_both_tabs_alone() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let (older, left) = (CommitId("older".into()), CommitId("left".into()));
+    let target_repo = left_tab(&mut repos, &id_alloc, &mut state, &older, &left);
+    let dropped = repo_ref(&state, target_repo)
+        .navigation
+        .main_history
+        .current_id();
+    let history = &mut repo_mut(&mut state, target_repo).navigation.main_history;
+    history.step(ViewNavDir::Back);
+    history.record(crate::store::tests::snapshot_with_commit(Some(
+        left.clone(),
+    )));
+    assert_ne!(history.current_id(), dropped);
+
+    let active = state.active_repo;
+    let lifetime = repo_ref(&state, target_repo).lifetime();
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        seek_entry(target_repo, lifetime, dropped.unwrap()),
+    );
+
+    assert!(effects.is_empty());
+    assert_eq!(
+        state.nav_result,
+        Some(NavigationResult {
+            request: NavRequestId(1),
+            outcome: NavigationOutcome::Declined,
+            through_visit: state.nav_visit_seq,
+        })
+    );
+    assert_eq!(state.active_repo, active);
+    let target = repo_ref(&state, target_repo);
+    assert_eq!(target.history_state.selected_commit.as_ref(), Some(&left));
+    assert_eq!(target.navigation.main_history.len(), 2);
+}
+
+#[test]
+fn entering_a_parked_tab_at_an_entry_selects_it_and_leaves_the_loads_to_the_reopen() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let (older, left) = (CommitId("older".into()), CommitId("left".into()));
+    let target_repo = left_tab(&mut repos, &id_alloc, &mut state, &older, &left);
+    let older_entry = reducer::test_support::global_nav_neighbour(
+        &state,
+        target_repo,
+        crate::model::ViewNavDir::Back,
+    );
+    let target = repo_mut(&mut state, target_repo);
+    let lifetime = target.lifetime();
+    target.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
+    reducer::park_repository(target, &mut repos);
+    repos.release_retired();
+
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        seek_entry(target_repo, lifetime, older_entry.unwrap()),
+    );
+
+    let target = repo_ref(&state, target_repo);
+    assert_eq!(target.history_state.selected_commit.as_ref(), Some(&older));
+    assert_eq!(target.navigation.main_history.current_id(), older_entry);
+    assert!(
+        matches!(target.history_state.commit_details, Loadable::NotLoaded),
+        "the reopen loads the details of the commit it finds selected"
+    );
+    assert!(
+        effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::OpenRepo { .. })),
+        "{effects:?}"
+    );
+    assert!(
+        !effects
+            .iter()
+            .any(|effect| matches!(effect, Effect::LoadCommitDetails { .. })),
+        "nothing loads before the backend reopens: {effects:?}"
+    );
+    let spec = target.spec.clone();
+    let effects = reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::Internal(crate::msg::InternalMsg::RepoOpenedOk {
+            repo_id: target_repo,
+            repo: Arc::new(DummyRepo::new(&spec.workdir)),
+            spec,
+            preferences: None,
+            repository_mode: gitcomet_core::domain::RepositoryMode::WorkingTree,
+            head_commit: None,
+        }),
+    );
+    let target = repo_ref(&state, target_repo);
+    assert_eq!(target.lifetime(), lifetime);
+    assert_eq!(target.navigation.history_entry(), older_entry);
+    assert_eq!(target.history_state.selected_commit.as_ref(), Some(&older));
+    assert!(effects.iter().any(|effect| matches!(effect, Effect::LoadCommitDetails { repo_id, commit_id } if *repo_id == target_repo && *commit_id == older)));
+    let (seq, scope) = effects
+        .iter()
+        .find_map(|effect| match effect {
+            Effect::LoadLog { seq, walk, .. } => Some((*seq, walk.mode())),
+            _ => None,
+        })
+        .unwrap();
+    let page = LogPage {
+        commits: Vec::new(),
+        next_cursor: Some(LogCursor {
+            last_seen: left,
+            resume_from: None,
+            resume_token: None,
+        }),
+    };
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        crate::msg::InternalMsg::LogLoaded {
+            repo_id: target_repo,
+            seq,
+            scope,
+            cursor: None,
+            result: Ok(page.into()),
+        }
+        .into(),
+    );
+    let target = repo_ref(&state, target_repo);
+    assert_eq!(target.history_state.selected_commit.as_ref(), Some(&older));
+    assert_eq!(target.navigation.history_entry(), older_entry);
+}
+
+#[test]
+fn seeking_the_active_tabs_history_restores_the_entry_and_ignores_a_dropped_one() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let repo_id = open_repo_ready(&mut repos, &id_alloc, &mut state, "/tmp/repo1");
+    let before = state.nav_visit_seq;
+    let lifetime = repo_ref(&state, repo_id).lifetime();
+    let select = |commit: &str| Msg::SelectCommit {
+        request_id: None,
+        repo_id,
+        commit_id: CommitId(commit.into()),
+    };
+    reduce(&mut repos, &id_alloc, &mut state, select("first"));
+    let first = repo_ref(&state, repo_id)
+        .navigation
+        .main_history
+        .current_id();
+    reduce(&mut repos, &id_alloc, &mut state, select("second"));
+    let second = repo_ref(&state, repo_id)
+        .navigation
+        .main_history
+        .current_id();
+    reduce(&mut repos, &id_alloc, &mut state, select("third"));
+    assert_eq!(state.nav_visit_seq, before + 3);
+    let seek =
+        |entry: Option<crate::model::NavEntryId>| seek_entry(repo_id, lifetime, entry.unwrap());
+    reduce(&mut repos, &id_alloc, &mut state, seek(first));
+    let repo = repo_ref(&state, repo_id);
+    assert_eq!(
+        repo.history_state.selected_commit,
+        Some(CommitId("first".into())),
+        "a seek crosses the entries between"
+    );
+    assert_eq!(repo.navigation.main_history.current_id(), first);
+    assert_eq!(state.nav_visit_seq, before + 3);
+
+    // A new step from here drops `second`.
+    reduce(&mut repos, &id_alloc, &mut state, select("fourth"));
+    let effects = reduce(&mut repos, &id_alloc, &mut state, seek(second));
+    assert!(effects.is_empty(), "{effects:?}");
+    assert_eq!(
+        repo_ref(&state, repo_id).history_state.selected_commit,
+        Some(CommitId("fourth".into()))
+    );
+}
+
+#[test]
+fn acknowledging_navigation_publishes_the_request() {
+    let mut repos: RepositoryRuntimes = Default::default();
+    let id_alloc = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    assert_eq!(state.nav_ack, None);
+    for request in [crate::model::NavRequestId(1), crate::model::NavRequestId(4)] {
+        reduce(
+            &mut repos,
+            &id_alloc,
+            &mut state,
+            Msg::Navigation(NavigationMsg::Acknowledge { request }),
+        );
+        assert_eq!(state.nav_ack, Some(request));
+    }
 }
 
 #[test]
@@ -2417,6 +2646,44 @@ fn switching_to_a_tab_whose_monitor_saw_no_change_reuses_its_state() {
     assert!(
         switch_reloads(&effects).is_empty(),
         "an unchanged, fully loaded tab needs no reloads: {effects:?}"
+    );
+}
+
+#[test]
+fn exact_cross_tab_replay_consults_the_monitor_only_on_an_admitted_switch() {
+    let mut repos = RepositoryRuntimes::default();
+    let ids = AtomicU64::new(1);
+    let mut state = AppState::test_default();
+    let target = open_repo_ready(&mut repos, &ids, &mut state, "/tmp/repo1");
+    let other = open_repo_ready(&mut repos, &ids, &mut state, "/tmp/repo2");
+    mark_switch_state_complete(&mut state, target);
+    let request = NavigationMsg::Restore {
+        request: NavRequestId(5),
+        repo_id: target,
+        lifetime: repo_ref(&state, target).lifetime(),
+        target: crate::model::NavigationTarget::KeepHistory,
+        cancellation: CancellationToken::new(),
+    };
+    let inputs = reducer::test_inputs::for_message(&state, &repos, request.clone().into());
+    let before = state.nav_visit_seq;
+    let effects =
+        reducer::navigation::reduce(&inputs, &mut state, request.clone(), |prev, next| {
+            assert_eq!((prev, next), (Some(other), target));
+            true
+        });
+    assert_eq!(state.active_repo, Some(target));
+    assert!(switch_reloads(&effects).is_empty());
+    let NavigationMsg::Restore { cancellation, .. } = &request else {
+        unreachable!()
+    };
+    cancellation.cancel();
+    reducer::navigation::reduce(&inputs, &mut state, request, |_, _| {
+        panic!("cancelled replay touched the monitor")
+    });
+    assert_eq!(state.nav_visit_seq, before);
+    assert_eq!(
+        state.nav_result.unwrap().outcome,
+        NavigationOutcome::Declined
     );
 }
 

@@ -641,7 +641,7 @@ pub(super) fn tree_sitter_grammar(
             TreesitterQueryAsset::with_injections(RUST_HIGHLIGHTS_QUERY, RUST_INJECTIONS_QUERY),
         )),
         DiffSyntaxLanguage::Python => Some((
-            tree_sitter_python::LANGUAGE.into(),
+            tree_sitter_python_orchard::LANGUAGE.into(),
             TreesitterQueryAsset::highlights(PYTHON_HIGHLIGHTS_QUERY),
         )),
         DiffSyntaxLanguage::Go => Some((

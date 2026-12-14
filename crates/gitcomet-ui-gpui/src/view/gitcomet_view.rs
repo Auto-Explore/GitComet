@@ -11,6 +11,30 @@ type ExtensionWindowAction =
     std::rc::Rc<dyn Fn(gitcomet_extension_api::WindowHost, &mut Window, &mut App)>;
 
 impl GitCometView {
+    fn observe_ui_model(
+        model: &Entity<AppUiModel>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Subscription {
+        cx.observe_in(model, window, |this, model, window, cx| {
+            let next = Arc::clone(&model.read(cx).state);
+            let previous = Arc::clone(&this.state);
+            let should_quit = crate::startup_probe::observe_app_state(next.as_ref());
+            let should_notify = this.apply_state_snapshot(next, cx);
+            this.observe_published_place(&previous, window, cx);
+            this.run_ordered_navigation(window, cx);
+            this.sync_timeline_navigation(cx);
+            this.process_filesystem_results(cx);
+            if should_notify {
+                cx.notify();
+            }
+            if should_quit {
+                crate::app::mark_clean_shutdown_from_view(cx);
+                cx.quit();
+            }
+        })
+    }
+
     fn hook_activity_workflow_repo(kind: &PopoverKind) -> Option<RepoId> {
         match kind {
             PopoverKind::HookActivity { repo_id, .. } => Some(*repo_id),
@@ -713,6 +737,8 @@ impl GitCometView {
             preferences: super::hosted::environment::DiffPreferences::Window(ui_model.downgrade()),
             window: window.window_handle(),
         };
+        let history_visits =
+            super::nav_timeline_host::history_visit_data::SharedHistoryVisits::default();
         let extension_window = super::extension_host::ExtensionWindow::new(
             window,
             &store,
@@ -726,6 +752,7 @@ impl GitCometView {
             } else {
                 gitcomet_core::identity::WindowKind::Main
             },
+            std::rc::Rc::clone(&history_visits),
             cx,
         );
         let focused_diff_pane = focused_diff.and_then(|config| {
@@ -772,19 +799,7 @@ impl GitCometView {
             startup_repo_bootstrap_pending = false;
         }
 
-        let ui_model_subscription = cx.observe(&ui_model, |this, model, cx| {
-            let next = Arc::clone(&model.read(cx).state);
-            let should_quit = crate::startup_probe::observe_app_state(next.as_ref());
-            let should_notify = this.apply_state_snapshot(next, cx);
-            this.process_filesystem_results(cx);
-            if should_notify {
-                cx.notify();
-            }
-            if should_quit {
-                crate::app::mark_clean_shutdown_from_view(cx);
-                cx.quit();
-            }
-        });
+        let ui_model_subscription = Self::observe_ui_model(&ui_model, window, cx);
 
         let weak_view = cx.weak_entity();
         // The receiver retains a coalesced StateChanged even if repository loading
@@ -1011,13 +1026,9 @@ impl GitCometView {
             if !git_available {
                 return;
             }
-            if let Some(msg) =
-                repo_activation_msg(&this.state, &mut this.last_repo_activation_dispatch_at, now)
-            {
-                // The full refresh already requests the other worktrees' scan.
-                // Requesting it here too schedules a redundant trailing scan.
-                this.store.dispatch(msg);
-            }
+            // The full refresh already requests the other worktrees' scan.
+            // Requesting it here too schedules a redundant trailing scan.
+            this.refresh_active_repo(now, REPO_ACTIVATION_THROTTLE);
         });
 
         let window_bounds_subscription = cx.observe_window_bounds(window, |this, window, cx| {
@@ -1192,6 +1203,10 @@ impl GitCometView {
         let mut view = Self {
             state: Arc::clone(&initial_state),
             repositories: WindowRepositories {
+                navigation: super::nav_timeline_host::WindowNavigation::new(
+                    initial_state.nav_visit_seq,
+                    history_visits,
+                ),
                 active: ui_model.read(cx).active_repo_index.clone(),
                 registered_workdirs: Default::default(),
             },
@@ -1379,6 +1394,7 @@ impl GitCometView {
             active_context_menu_invoker: None,
         };
 
+        view.record_shown_place(None);
         view.set_theme(initial_theme, cx);
         view.sync_terminal_button_target(cx);
         view.consume_initial_store_feedback(cx);
@@ -1396,6 +1412,9 @@ impl GitCometView {
         view.schedule_after_initial_frame(window, cx);
 
         view.sync_workspace_and_registry(cx);
+        if view.repository_views.is_some() && view.active_repo().is_some() {
+            view.sync_extension_navigation(cx);
+        }
         if view.is_home_screen_active() {
             let focus = view.home.read(cx).search_focus_handle(cx);
             window.focus(&focus, cx);
@@ -1705,6 +1724,7 @@ impl GitCometView {
         self.sidebar_pane.update(cx, |pane, cx| {
             pane.set_expanded_branches_visible(!collapsed, cx)
         });
+        self.refresh_collapsed_rail(cx);
         // The cached bottom bar draws this toggle's icon. Notified by id: its own
         // toggle calls this from inside the bar's update.
         gpui::AppContext::notify(cx, self.bottom_status_bar.entity_id());
@@ -1756,11 +1776,44 @@ impl GitCometView {
         section: CollapsedSidebarSection,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.sidebar_collapsed_popover == Some(section) {
+        if self.sidebar_collapsed_popover.as_ref() == Some(&section) {
             self.close_sidebar_collapsed_popover(cx);
         } else {
             self.open_sidebar_collapsed_popover(section, cx);
         }
+    }
+
+    /// Asks the extensions for their sidebar sections on the rail's behalf:
+    /// nothing draws the sidebar pane while it is collapsed, so nothing else
+    /// would. Deferred, because the pane reads this view for its host.
+    pub(in crate::view) fn refresh_collapsed_rail(&mut self, cx: &mut gpui::Context<Self>) {
+        if !self.sidebar_collapsed {
+            return;
+        }
+        let pane = self.sidebar_pane.clone();
+        let root = cx.weak_entity();
+        cx.defer(move |cx| {
+            if pane.update(cx, |pane, cx| pane.sync_contributed_rows(cx)) {
+                let _ = root.update(cx, |root, cx| root.collapsed_rail_changed(cx));
+            }
+        });
+    }
+
+    /// The rail's sections changed: draw them, and close the popover of a
+    /// section that is no longer one.
+    fn collapsed_rail_changed(&mut self, cx: &mut gpui::Context<Self>) {
+        if let Some(open) = &self.sidebar_collapsed_popover
+            && !self
+                .sidebar_pane
+                .read(cx)
+                .collapsed_sidebar_items()
+                .iter()
+                .any(|item| item.section == *open)
+        {
+            self.close_sidebar_collapsed_popover(cx);
+        }
+        self.sidebar_pane.update(cx, |_, cx| cx.notify());
+        cx.notify();
     }
 
     pub(super) fn open_sidebar_collapsed_popover(
@@ -1769,12 +1822,12 @@ impl GitCometView {
         cx: &mut gpui::Context<Self>,
     ) {
         self.dismiss_hover_popovers(cx);
-        self.sidebar_collapsed_popover = Some(section);
+        self.sidebar_collapsed_popover = Some(section.clone());
         self.sidebar_collapsed_popover_closing = None;
         self.sidebar_collapsed_popover_anim_seq =
             self.sidebar_collapsed_popover_anim_seq.wrapping_add(1);
         self.sidebar_pane.update(cx, |pane, cx| {
-            pane.ensure_collapsed_section_data(section, cx);
+            pane.ensure_collapsed_section_data(&section, cx);
         });
         cx.notify();
     }
@@ -2131,6 +2184,19 @@ impl GitCometView {
         match previous {
             Some(focus) => window.focus(&focus, cx),
             None => window.blur(cx),
+        }
+    }
+
+    /// Refreshes the active repository unless this window refreshed it within
+    /// `throttle`.
+    pub(super) fn refresh_active_repo(&mut self, now: Instant, throttle: Duration) {
+        if let Some(msg) = repo_activation_msg(
+            &self.state,
+            &mut self.last_repo_activation_dispatch_at,
+            now,
+            throttle,
+        ) {
+            self.store.dispatch(msg);
         }
     }
 
@@ -2640,37 +2706,26 @@ impl GitCometView {
         });
     }
 
-    /// Mouse back/forward side buttons: step the active repo's global navigation
-    /// history (diffs, file content, commit selections). Active anywhere in the
+    /// Back and Forward, from the action bar, the commands and the mouse side
+    /// buttons: step the window's timeline of places. Active anywhere in the
     /// window.
     pub(super) fn dispatch_global_nav(&self, forward: bool, cx: &mut gpui::Context<Self>) {
         if !self.shell_action_allowed(super::shell_policy::ShellAction::Repository) {
             return;
         }
-        // Over a canvas overlay, Back uncovers the view behind and Forward
-        // waits: neither moves a view the user cannot see.
-        match self.main_slot() {
-            MainSlot::Overlay(_) => {
-                if !forward {
-                    self.hide_active_canvas_overlay(cx);
-                }
-                return;
-            }
-            MainSlot::Document | MainSlot::View(_) | MainSlot::History => {}
-        }
-        if self.route_extension_navigation(forward, cx) {
-            return;
-        }
-        let Some(repo_id) = self.diff_renderer.read(cx).active_repo_id() else {
-            return;
-        };
-        let msg = if forward {
-            Msg::GlobalNavForward { repo_id }
+        let dir = if forward {
+            gitcomet_state::model::ViewNavDir::Forward
         } else {
-            Msg::GlobalNavBack { repo_id }
+            gitcomet_state::model::ViewNavDir::Back
         };
-        self.store.dispatch(msg);
-        cx.notify();
+        // Showing a view takes the window, which a command does not carry.
+        let root = cx.weak_entity();
+        let window = self.window_handle;
+        cx.defer(move |cx| {
+            let _ = window.update(cx, |_, window, cx| {
+                let _ = root.update(cx, |root, cx| root.step_timeline(dir, window, cx));
+            });
+        });
     }
 
     #[cfg(test)]

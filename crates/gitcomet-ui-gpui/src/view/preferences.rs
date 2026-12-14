@@ -82,6 +82,7 @@ pub(super) struct DiffPreferences {
     /// Every file of the list stacked in one stream, not one at a time.
     pub(super) stream: bool,
     pub(super) whitespace_mode: DiffWhitespaceMode,
+    pub(super) case_mode: DiffCaseMode,
     pub(super) engine: DiffEngine,
     pub(super) view_mode: DiffViewMode,
     pub(super) annotate_enabled: bool,
@@ -99,6 +100,7 @@ impl Default for DiffPreferences {
             content_mode: DiffContentMode::default(),
             stream: false,
             whitespace_mode: DiffWhitespaceMode::default(),
+            case_mode: DiffCaseMode::default(),
             engine: DiffEngine::default(),
             view_mode: DiffViewMode::Split,
             annotate_enabled: false,
@@ -437,6 +439,11 @@ impl UiPreferences {
                     .diff_whitespace_mode
                     .as_deref()
                     .and_then(DiffWhitespaceMode::from_key)
+                    .unwrap_or_default(),
+                case_mode: session
+                    .diff_case_mode
+                    .as_deref()
+                    .and_then(DiffCaseMode::from_key)
                     .unwrap_or_default(),
                 engine: session
                     .diff_engine

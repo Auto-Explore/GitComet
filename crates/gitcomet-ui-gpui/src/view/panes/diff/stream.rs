@@ -245,6 +245,7 @@ impl DiffStreamView {
         pane.set_diff_engine_default(preferences.engine, cx);
         pane.set_annotate_enabled(preferences.annotate_enabled, cx);
         pane.set_diff_whitespace_mode(preferences.whitespace_mode, cx);
+        pane.set_diff_case_mode(preferences.case_mode, cx);
         pane.set_diff_reveal_whitespace_chars(preferences.reveal_whitespace_chars, cx);
         pane.set_default_tab_size(preferences.tab_size, cx);
     }
@@ -906,6 +907,7 @@ impl DiffStreamView {
             content_mode: preferences.content_mode,
             word_wrap: preferences.word_wrap,
             whitespace_mode: preferences.whitespace_mode,
+            case_mode: preferences.case_mode,
             engine: preferences.engine,
         };
         if search.counted_under.replace(display) != Some(display) {
@@ -1271,6 +1273,7 @@ struct SearchDisplay {
     content_mode: DiffContentMode,
     word_wrap: bool,
     whitespace_mode: DiffWhitespaceMode,
+    case_mode: DiffCaseMode,
     engine: DiffEngine,
 }
 

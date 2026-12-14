@@ -1,4 +1,5 @@
 use super::*;
+use crate::text_selection::{SelectionUnit, UnitAnchor};
 
 #[gpui::test]
 fn window_blur_stops_text_input_until_deliberately_refocused(cx: &mut gpui::TestAppContext) {
@@ -41,9 +42,11 @@ fn window_blur_stops_text_input_until_deliberately_refocused(cx: &mut gpui::Test
                     );
                     input.set_selected_range(1..4, false, window, cx);
                     input.interaction.is_selecting = true;
-                    input.interaction.mouse_selection_anchor = Some(1);
-                    input.interaction.pending_mouse_selection_anchor =
-                        Some(point(px(4.0), px(4.0)));
+                    input.interaction.mouse_selection_anchor = Some(UnitAnchor::caret(1));
+                    input.interaction.pending_mouse_selection_anchor = Some(PendingMouseAnchor {
+                        position: point(px(4.0), px(4.0)),
+                        unit: SelectionUnit::Char,
+                    });
                 });
             });
             let undo_len = cx.update(|_, app| input.read(app).selection.undo_stack.len());
@@ -162,7 +165,7 @@ fn control_blur_cancels_caret_and_drag_without_losing_selection(cx: &mut gpui::T
     cx.update(|window, app| {
         input.update(app, |input, _| {
             input.interaction.is_selecting = true;
-            input.interaction.mouse_selection_anchor = Some(2);
+            input.interaction.mouse_selection_anchor = Some(UnitAnchor::caret(2));
         });
         window.blur(app);
         let _ = window.draw(app);

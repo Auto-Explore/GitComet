@@ -567,6 +567,68 @@ fn spliced_tree_cached(
     (rows, shown_pins)
 }
 
+/// Whether the sidebar draws a contributed section at all: one with rows or
+/// groups, or with a caption to show for having neither.
+fn section_shows(data: &SidebarSectionRows) -> bool {
+    !data.rows.is_empty() || !data.groups.is_empty() || data.empty_caption.is_some()
+}
+
+/// One section of the branch list, as the collapsed rail lists them.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum RailSection {
+    Builtin(BuiltinSection),
+    /// A contributed section, by its index in [`ContributedSections::sections`].
+    Contributed(usize),
+}
+
+/// The sections the branch list shows, in its order: `builtins`, the ones
+/// this repository has, less those an extension hid or replaced, and each
+/// contributed section where [`splice_contributed`] puts its rows.
+pub(super) fn rail_sections(
+    builtins: &[BuiltinSection],
+    contributed: ContributedSections<'_>,
+) -> Vec<RailSection> {
+    let sections = contributed.sections;
+    let slot_of = |wanted: BuiltinSection| builtins.iter().position(|builtin| *builtin == wanted);
+    // `inserts[ix]` goes before `builtins[ix]`; the last entry is the end.
+    let mut inserts: Vec<Vec<usize>> = vec![Vec::new(); builtins.len() + 1];
+    for (section, data) in sections.iter().enumerate() {
+        let replaces = contributed.replacing.iter().any(|(_, ix)| *ix == section);
+        if !section_shows(data) || replaces {
+            continue;
+        }
+        let at = match data.placement {
+            SidebarPlacement::Before(builtin) => slot_of(builtin),
+            SidebarPlacement::After(builtin) => slot_of(builtin).map(|at| at + 1),
+            _ => None,
+        }
+        .unwrap_or(builtins.len());
+        inserts[at].push(section);
+    }
+    let mut listed = Vec::with_capacity(builtins.len() + sections.len());
+    for (builtin, before) in builtins.iter().zip(&inserts) {
+        listed.extend(before.iter().copied().map(RailSection::Contributed));
+        if let Some((_, replacement)) = contributed
+            .replacing
+            .iter()
+            .find(|(replaced, _)| replaced == builtin)
+            && section_shows(&sections[*replacement])
+        {
+            listed.push(RailSection::Contributed(*replacement));
+        }
+        if !contributed.overrides.sections.contains_key(builtin) {
+            listed.push(RailSection::Builtin(*builtin));
+        }
+    }
+    listed.extend(
+        inserts[builtins.len()]
+            .iter()
+            .copied()
+            .map(RailSection::Contributed),
+    );
+    listed
+}
+
 /// Places each contributed section among the built-in ones, so search, the
 /// rail, spacers, keys and sticky headers treat its rows like their own.
 fn splice_contributed(
@@ -599,16 +661,12 @@ fn splice_contributed(
             .collect::<Vec<_>>()
     };
     let section_rows = |section: usize, data: &SidebarSectionRows| {
-        let collapsed = branch_sidebar::is_collapsed(collapsed_items, &data.id);
+        // A section stays open like the built-in ones; only its groups fold.
         let mut rows = vec![BranchSidebarRow::ContributionHeader {
             section,
             title: data.title.clone(),
-            collapsed,
             collapse_key: data.id.clone(),
         }];
-        if collapsed {
-            return rows;
-        }
         rows.extend(items(section, None, &data.id, &data.rows));
         for (group, data_group) in data.groups.iter().enumerate() {
             // Not a section key, so a group never stacks as a section does.
@@ -640,9 +698,7 @@ fn splice_contributed(
         }
         rows
     };
-    let shows = |data: &SidebarSectionRows| {
-        !data.rows.is_empty() || !data.groups.is_empty() || data.empty_caption.is_some()
-    };
+    let shows = section_shows;
     // `inserts[ix]` goes before `tree[ix]`; the last entry is the end.
     let mut inserts: Vec<Vec<BranchSidebarRow>> = vec![Vec::new(); tree.len() + 1];
     for (section, data) in sections.iter().enumerate() {

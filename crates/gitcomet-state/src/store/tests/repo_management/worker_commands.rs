@@ -1,4 +1,5 @@
 use super::*;
+use crate::msg::NavigationMsg;
 
 #[test]
 fn worker_command_prioritizes_cancel_git_operation_over_queued_hook_output() {
@@ -604,4 +605,62 @@ fn shutdown_releases_linked_worktree_handles() {
         handle.upgrade().is_none(),
         "shutdown releases the store's cached linked-worktree handles"
     );
+}
+
+fn next_msg(
+    rx: &std::sync::mpsc::Receiver<StoreWorkerCommand>,
+    deferred: &mut std::collections::VecDeque<StoreWorkerCommand>,
+) -> Msg {
+    match recv_next_worker_command(rx, deferred).expect("next command") {
+        StoreWorkerCommand::Msg(msg) => *msg,
+        _ => panic!("expected a message"),
+    }
+}
+
+#[test]
+fn a_navigation_acknowledgement_never_overtakes_the_message_sent_before_it() {
+    let repo_id = RepoId(7);
+    let request = crate::model::NavRequestId(3);
+    let (tx, rx) = std::sync::mpsc::channel();
+    for msg in [
+        Msg::Internal(crate::msg::InternalMsg::TagsLoaded {
+            repo_id,
+            result: Ok(Vec::new()),
+        }),
+        Msg::SetActiveRepo { repo_id },
+        Msg::Navigation(NavigationMsg::Acknowledge { request }),
+    ] {
+        tx.send(StoreWorkerCommand::Msg(Box::new(msg)))
+            .expect("send");
+    }
+
+    let mut deferred = std::collections::VecDeque::new();
+    assert!(matches!(
+        next_msg(&rx, &mut deferred),
+        Msg::SetActiveRepo { .. }
+    ));
+    assert!(matches!(
+        next_msg(&rx, &mut deferred),
+        Msg::Internal(crate::msg::InternalMsg::TagsLoaded { .. })
+    ));
+    assert!(matches!(
+        next_msg(&rx, &mut deferred),
+        Msg::Navigation(NavigationMsg::Acknowledge { request: got }) if got == request
+    ));
+}
+
+#[test]
+fn the_store_acknowledges_navigation_after_a_message_it_dropped() {
+    let (store, _events) = AppStore::new_test(Arc::new(FailingBackend));
+    let request = crate::model::NavRequestId(1);
+    // No repository is open: the switch and the seek both change nothing.
+    store.dispatch(Msg::SetActiveRepo { repo_id: RepoId(9) });
+    store.dispatch(Msg::Navigation(NavigationMsg::Acknowledge { request }));
+    store
+        .barrier_for_test()
+        .recv_timeout(Duration::from_secs(10))
+        .expect("the store handled both messages");
+    let state = store.snapshot();
+    assert_eq!(state.active_repo, None);
+    assert_eq!(state.nav_ack, Some(request));
 }

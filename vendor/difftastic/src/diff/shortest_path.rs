@@ -47,7 +47,7 @@ use bumpalo::Bump;
 use radix_heap::RadixHeapMap;
 
 use crate::diff::changes::ChangeMap;
-use crate::diff::graph::{allocate_if_new, populate_change_map, visit_neighbours, Edge, Vertex};
+use crate::diff::graph::{for_each_neighbour, populate_change_map, Edge, Vertex};
 use crate::hash::DftHashMap;
 use crate::parse::syntax::Syntax;
 
@@ -93,28 +93,34 @@ fn shortest_path<'s, 'v>(
                 if current
                     .predecessor
                     .get()
-                    .is_some_and(|(best, _)| best < distance)
+                    .is_some_and(|(best, _, _)| best < distance)
                 {
                     continue;
                 }
-                visit_neighbours(current, vertex_arena, should_stop, |edge, candidate| {
-                    let next = allocate_if_new(candidate, vertex_arena, &mut seen);
-                    let distance_to_next = distance + edge.cost();
-                    if next
-                        .predecessor
-                        .get()
-                        .is_none_or(|(best, _)| distance_to_next < best)
-                    {
-                        next.predecessor.set(Some((distance_to_next, current)));
-                        heap.push(Reverse(distance_to_next), next);
-                    }
-                })
+                for_each_neighbour(
+                    current,
+                    vertex_arena,
+                    &mut seen,
+                    should_stop,
+                    |edge, next| {
+                        let distance_to_next = distance + edge.cost();
+                        if next
+                            .predecessor
+                            .get()
+                            .is_none_or(|(best, _, _)| distance_to_next < best)
+                        {
+                            next.predecessor
+                                .set(Some((distance_to_next, edge, current)));
+                            heap.push(Reverse(distance_to_next), next);
+                        }
+                    },
+                )
                 .map_err(|_| SearchStop::Interrupted)?;
 
                 if seen.len() > graph_limit {
                     info!(
-                        "Reached graph limit, arena consumed {}",
-                        humansize::format_size(vertex_arena.allocated_bytes(), humansize::BINARY),
+                        "Reached graph limit, arena consumed {} bytes",
+                        vertex_arena.allocated_bytes(),
                     );
                     return Err(SearchStop::GraphLimit);
                 }
@@ -124,45 +130,30 @@ fn shortest_path<'s, 'v>(
     };
 
     info!(
-        "Saw {} vertices (a Vertex is {} bytes), arena consumed {}, with {} vertices left on heap.",
+        "Saw {} vertices (a Vertex is {} bytes), arena consumed {} bytes, with {} vertices left on heap.",
         seen.len(),
         std::mem::size_of::<Vertex>(),
-        humansize::format_size(vertex_arena.allocated_bytes(), humansize::BINARY),
+        vertex_arena.allocated_bytes(),
         heap.len(),
     );
 
     let mut current = end;
     let mut route = Vec::new();
-    let mut scratch = Bump::new();
-    while let Some((_, previous)) = current.predecessor.get() {
+    while let Some((_, edge, previous)) = current.predecessor.get() {
         if route.len().is_multiple_of(STOP_CHECK_INTERVAL) && should_stop() {
             return Err(SearchStop::Interrupted);
         }
-        let edge = route_edge(previous, current, &scratch, should_stop)?;
         route.push((edge, previous));
-        scratch.reset();
         current = previous;
     }
     route.reverse();
-    Ok(route)
-}
 
-// Distinct parent stacks can compare equal as vertices. Recover the first
-// cheapest edge to the selected position, replaying only the winning route.
-fn route_edge<'s>(
-    from: &Vertex<'s, '_>,
-    to: &Vertex<'s, '_>,
-    arena: &Bump,
-    should_stop: &dyn Fn() -> bool,
-) -> Result<Edge, SearchStop> {
-    let mut cheapest: Option<Edge> = None;
-    visit_neighbours(from, arena, should_stop, |edge, next| {
-        if &next == to && cheapest.is_none_or(|best| edge.cost() < best.cost()) {
-            cheapest = Some(edge);
-        }
-    })
-    .map_err(|_| SearchStop::Interrupted)?;
-    Ok(cheapest.expect("the predecessor has an edge to its successor"))
+    debug!(
+        "Found a path of {} with cost {}.",
+        route.len() + 1,
+        route.iter().map(|(edge, _)| edge.cost()).sum::<u32>()
+    );
+    Ok(route)
 }
 
 /// What is the total number of AST nodes?
@@ -268,37 +259,47 @@ mod tests {
         let list = || Syntax::new_list(&syntax, "(", pos_helper(0), vec![], ")", pos_helper(0));
         let (lhs, rhs) = (list(), list());
         init_all_info(&[lhs], &[rhs]);
-        let from = Vertex::new(Some(lhs), Some(rhs));
-        let to = Vertex::new(None, None);
+        let start = Vertex::new(Some(lhs), Some(rhs));
+        let vertex_arena = Bump::new();
+        let route =
+            shortest_path(start, &vertex_arena, 0, DEFAULT_GRAPH_LIMIT, &never_stop).unwrap();
+        let actions = route.iter().map(|(action, _)| *action).collect::<Vec<_>>();
         assert_eq!(
-            route_edge(&from, &to, &Bump::new(), &never_stop).unwrap(),
-            UnchangedNode {
+            actions,
+            vec![UnchangedNode {
                 depth_difference: 0,
                 probably_punctuation: false
-            },
+            }],
         );
     }
 
     #[test]
-    fn replay_reuses_the_similarity_from_the_search() {
+    fn shorter_route_replaces_the_previous_string_match() {
         let syntax = Arena::new();
-        let comment = |text: &str| {
-            Syntax::new_atom(&syntax, pos_helper(0), text.to_owned(), AtomKind::Comment)
+        let string = |line, text: &str| {
+            Syntax::new_atom(
+                &syntax,
+                pos_helper(line),
+                text.to_owned(),
+                AtomKind::String(StringKind::StringLiteral),
+            )
         };
-        let (lhs, rhs) = (comment("hello"), comment("hallo"));
-        init_all_info(&[lhs], &[rhs]);
-        let from = Vertex::new(Some(lhs), Some(rhs));
-        let to = Vertex::new(None, None);
-        let scratch = Bump::new();
-        visit_neighbours(&from, &scratch, &never_stop, |_, _| {}).unwrap();
-        let edge = route_edge(&from, &to, &scratch, &|| {
-            panic!("rescored a visited comment")
-        });
+        let lhs = [string(0, "hello"), string(1, "world")];
+        let rhs = [string(0, "hallo")];
+        init_all_info(&lhs, &rhs);
+        let start = Vertex::new(Some(lhs[0]), Some(rhs[0]));
+        let vertex_arena = Bump::new();
+        let route =
+            shortest_path(start, &vertex_arena, 0, DEFAULT_GRAPH_LIMIT, &never_stop).unwrap();
+        let actions = route.iter().map(|(action, _)| *action).collect::<Vec<_>>();
         assert_eq!(
-            edge.unwrap(),
-            ReplacedComment {
-                levenshtein_pct: 80
-            }
+            actions,
+            vec![
+                ReplacedString {
+                    levenshtein_pct: 80
+                },
+                NovelAtomLHS {},
+            ]
         );
     }
 

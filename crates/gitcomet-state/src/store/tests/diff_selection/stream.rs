@@ -166,7 +166,7 @@ fn a_click_requests_a_scroll_and_the_viewed_report_does_not() {
     let mut state = stream_state(DiffSelectionMode::Stream);
     select(&mut state, unstaged("a.rs"));
     let requested = repo(&state).diff_state.selection_request_rev;
-    let history = repo(&state).navigation.main_history.entries.len();
+    let history = repo(&state).navigation.main_history.entries().len();
 
     let effects = report_viewed(&mut state, unstaged("b.rs"));
 
@@ -174,7 +174,7 @@ fn a_click_requests_a_scroll_and_the_viewed_report_does_not() {
     let repo = repo(&state);
     assert_eq!(repo.diff_state.diff_target, Some(unstaged("b.rs")));
     assert_eq!(repo.diff_state.selection_request_rev, requested);
-    assert_eq!(repo.navigation.main_history.entries.len(), history);
+    assert_eq!(repo.navigation.main_history.entries().len(), history);
 
     let mut clicked = state.clone();
     select(&mut clicked, unstaged("a.rs"));

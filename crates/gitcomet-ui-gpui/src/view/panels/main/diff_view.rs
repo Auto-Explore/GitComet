@@ -4,7 +4,7 @@ use crate::kit::interaction as controls;
 use crate::view::components::{ControlInteractionExt, InteractionState, InteractionStyle};
 use crate::view::panes::diff::diff_search::DiffSearchOptions;
 use crate::view::panes::diff::services::{DiffCommand, DiffPreference};
-use crate::view::panes::diff::{DiffBody, DiskSurface, EngineNotice};
+use crate::view::panes::diff::{DiffBody, DiskSurface, EngineNotice, FileList};
 use gpui::Focusable;
 
 /// The search input's line height; it grows to three lines as newlines are
@@ -1202,8 +1202,15 @@ impl DiffRenderer {
                     .map(|repo| &self.bound_diff_state(repo).blame)
             })
             .flatten();
+        // Blame annotates stored lines. Like the Edit toggle beside it, the
+        // control says so itself instead of leaving an empty column.
+        let unavailable = self.displays_converted_payload();
         let mut shortcuts: Vec<SharedString> = Vec::new();
         let (tooltip, errored): (SharedString, bool) = match blame_status {
+            _ if unavailable => (
+                "No blame: the lines shown are not the lines Git stores".into(),
+                false,
+            ),
             Some(Loadable::Loading) => ("Loading blame…".into(), false),
             Some(Loadable::Error(message)) => (
                 format!("Blame failed: {message}\nToggle off and on to retry").into(),
@@ -1225,7 +1232,8 @@ impl DiffRenderer {
         components::Button::new("diff_annotate", "Blame")
             .borderless()
             .style(components::ButtonStyle::Subtle)
-            .selected(self.annotate_enabled)
+            .disabled(unavailable)
+            .selected(self.annotate_enabled && !unavailable)
             .selected_bg(selected_bg)
             .on_click(theme, cx, |this, _e, window, cx| {
                 let next = !this.annotate_enabled;
@@ -1478,10 +1486,13 @@ impl DiffRenderer {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        // Discarding blanks the buffer, and with it the place it was at.
+        let leaving = self.editor_place();
         self.discard_file_editor_buffer(cx);
         let Some(repo_id) = self.active_repo_id() else {
             return;
         };
+        self.file_editor_leaving_place = leaving;
         self.store.dispatch(Msg::ExitDiffEditMode { repo_id });
         self.restore_diff_panel_focus_after_toolbar_action(window, cx);
         cx.notify();
@@ -1798,6 +1809,7 @@ impl DiffRenderer {
         self.ensure_diagram_search_source(cx);
         // What the pane shows, as every other question about it answers it.
         let surface = self.diff_surface();
+        self.settle_held_place();
         let stream = (surface.body == DiffBody::Stream)
             .then(|| self.stream_body().cloned())
             .flatten();
@@ -2518,6 +2530,9 @@ impl DiffRenderer {
                                 .worktree_preview_visible_len()
                                 .unwrap_or(line_count)
                                 .max(1);
+                            self.worktree_preview_list_built =
+                                self.list_built_now(row_count, window, cx);
+                            self.apply_held_list_place(FileList::Preview, row_count);
                             let wrapped = self.worktree_preview_wrap_active();
                             let list = uniform_list(
                                 "worktree_preview_list",

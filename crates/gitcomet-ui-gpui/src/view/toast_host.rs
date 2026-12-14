@@ -671,7 +671,7 @@ impl ToastHost {
                 survey_name,
                 postpone_seconds,
             } => {
-                if let Err(err) = gitcomet_state::session::persist_survey_prompt_postponed(
+                if let Err(err) = crate::session_writes::persist_survey_prompt_postponed(
                     &survey_id,
                     postpone_seconds,
                 ) {
@@ -723,8 +723,7 @@ impl ToastHost {
                 url,
                 ..
             } => {
-                if let Err(err) = gitcomet_state::session::persist_survey_prompt_opened(&survey_id)
-                {
+                if let Err(err) = crate::session_writes::persist_survey_prompt_opened(&survey_id) {
                     self.push_toast(
                         components::ToastKind::Error,
                         format!("Failed to save {survey_name} preference: {err}"),

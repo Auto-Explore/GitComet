@@ -261,12 +261,15 @@ fn a_linked_worktree_list_reloads_when_its_worktree_changes(cx: &mut gpui::TestA
     use gitcomet_core::domain::DiffArea;
     let (dir, store, view, cx) = open_repository_with(cx, Arc::new(gitcomet_git_gix::GixBackend));
     let (_linked_dir, linked) = add_linked_worktree(dir.path());
+    // The dirty scan returns canonical paths. A temporary directory can be
+    // reached through a junction on Windows or /var on macOS.
+    let linked = canonicalize_or_original(linked);
     let (host, repository) = cx.update(|_window, app| {
         let host = view.read(app).extension_window.as_ref().unwrap().host();
         let repository = host.active_repository(app).unwrap().unwrap();
         (host, repository)
     });
-    let (list, _watch) = cx.update(|_window, app| {
+    let (list, watch) = cx.update(|_window, app| {
         let list = host
             .create_file_list(
                 &repository,
@@ -302,6 +305,50 @@ fn a_linked_worktree_list_reloads_when_its_worktree_changes(cx: &mut gpui::TestA
     settle(cx, &view, &store, "the reload", |cx| {
         listed(cx) == ["a.rs", "b.rs"]
     });
+
+    std::fs::write(linked.join("new.txt"), "created while unfocused").unwrap();
+    store.dispatch(Msg::RepoActivated {
+        repo_id: repository.repo_id(),
+    });
+    settle(
+        cx,
+        &view,
+        &store,
+        "focus refresh of the leased checkout without a watcher",
+        |cx| listed(cx).iter().any(|file| file == "new.txt"),
+    );
+    drop(watch);
+    store.dispatch(Msg::SelectWorktreeUncommitted {
+        request_id: None,
+        repo_id: repository.repo_id(),
+        path: linked.clone(),
+    });
+    settle(cx, &view, &store, "selection without a watch lease", |_| {
+        let state = store.snapshot();
+        let repo = &state.repos[0];
+        state.worktree_watch_leases.is_empty()
+            && repo.history_state.worktree_selection.as_ref() == Some(&linked)
+            && repo.worktree_dirty.ready().is_some_and(|summaries| {
+                summaries.iter().any(|summary| {
+                    summary.path == linked
+                        && summary
+                            .unstaged
+                            .iter()
+                            .any(|file| file.path == Path::new("new.txt"))
+                })
+            })
+    });
+    std::fs::remove_file(linked.join("new.txt")).unwrap();
+    store.dispatch(Msg::RepoActivated {
+        repo_id: repository.repo_id(),
+    });
+    settle(
+        cx,
+        &view,
+        &store,
+        "focus refresh of the selected checkout",
+        |cx| listed(cx) == ["a.rs", "b.rs"],
+    );
 }
 
 /// The example's Changes view lists a linked worktree on request: its own

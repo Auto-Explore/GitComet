@@ -1,5 +1,5 @@
 use crate::model::{AppState, RepoId};
-use crate::msg::{Msg, RepoExternalChange, StoreEvent};
+use crate::msg::{Msg, RepoExternalChange, StoreEvent, WatchReport};
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::{GitBackend, GitRepository};
 use rustc_hash::FxHashMap;
@@ -18,6 +18,7 @@ mod bare_conversion;
 mod effects;
 mod executor;
 mod mutation_gate;
+mod navigation_input;
 mod reducer;
 mod reducer_diagnostics;
 mod repo_load_trace;
@@ -143,6 +144,55 @@ fn canonicalize_path(path: PathBuf) -> PathBuf {
     canonicalize_or_original(path)
 }
 
+fn wanted_worktree_monitors(
+    state: &AppState,
+    repos: &RepositoryRuntimes,
+) -> Vec<(RepoId, u64, PathBuf)> {
+    let mut wanted: Vec<_> = state
+        .worktree_watch_leases
+        .keys()
+        .filter(|(id, lifetime, _)| {
+            repos.has_repository(id)
+                && state
+                    .repos
+                    .iter()
+                    .any(|repo| repo.id == *id && repo.lifetime() == *lifetime)
+        })
+        .cloned()
+        .collect();
+    if let Some(repo) = state
+        .repos
+        .iter()
+        .find(|repo| state.active_repo == Some(repo.id))
+        && repos.has_repository(&repo.id)
+        && let Some(path) = &repo.history_state.worktree_selection
+        && path != &repo.spec.workdir
+    {
+        let selected = (repo.id, repo.lifetime(), path.clone());
+        if !wanted.contains(&selected) {
+            wanted.push(selected);
+        }
+    }
+    wanted
+}
+
+fn watch_report_msg(
+    state: &AppState,
+    repo_id: RepoId,
+    lifetime: u64,
+    report: WatchReport,
+) -> Option<Msg> {
+    let repo = state
+        .repos
+        .iter()
+        .find(|repo| repo.id == repo_id && repo.lifetime() == lifetime)?;
+    let repeated = match report {
+        WatchReport::Coverage(coverage) => coverage == repo.watch_coverage,
+        WatchReport::Degraded(_) => false,
+    };
+    (!repeated).then_some(Msg::RepoWatchReport { repo_id, report })
+}
+
 fn make_mut_state_with_diagnostics(state: &mut Arc<AppState>) -> &mut AppState {
     let shared_state_handles = Arc::strong_count(state).saturating_sub(1);
     if shared_state_handles > 0 {
@@ -165,17 +215,21 @@ fn is_control_msg(msg: &Msg) -> bool {
 
 fn is_control_command(command: &StoreWorkerCommand) -> bool {
     match command {
-        StoreWorkerCommand::Msg(msg) | StoreWorkerCommand::Traced(msg, _) => is_control_msg(msg),
+        StoreWorkerCommand::Msg(msg)
+        | StoreWorkerCommand::Traced(msg, _)
+        | StoreWorkerCommand::Input { msg, .. } => is_control_msg(msg),
         StoreWorkerCommand::Shutdown => true,
         StoreWorkerCommand::SetAutoFetchAllowed(_) => true,
         StoreWorkerCommand::Repository { .. } => true,
-        StoreWorkerCommand::ActivationRefresh(_) => false,
+        StoreWorkerCommand::ActivationRefresh(_) | StoreWorkerCommand::WatchCoverage { .. } => {
+            false
+        }
         #[cfg(any(test, feature = "test-support"))]
         StoreWorkerCommand::InsertRepoForTest { .. } => true,
         #[cfg(any(test, feature = "test-support"))]
         StoreWorkerCommand::DisableRepoMonitorsForTest => true,
         #[cfg(any(test, feature = "test-support"))]
-        StoreWorkerCommand::BarrierForTest(_) => false,
+        StoreWorkerCommand::BarrierForTest(_) | StoreWorkerCommand::PauseForTest { .. } => false,
         #[cfg(test)]
         StoreWorkerCommand::RepoMonitorBarrierForTest { .. } => false,
     }
@@ -183,7 +237,10 @@ fn is_control_command(command: &StoreWorkerCommand) -> bool {
 
 fn can_control_command_overtake(command: &StoreWorkerCommand) -> bool {
     command.msg().is_some_and(|msg| msg.class().completion)
-        || matches!(command, StoreWorkerCommand::ActivationRefresh(_))
+        || matches!(
+            command,
+            StoreWorkerCommand::ActivationRefresh(_) | StoreWorkerCommand::WatchCoverage { .. }
+        )
 }
 
 fn first_control_command_before_order_barrier(
@@ -268,6 +325,7 @@ static EMPTY_TEST_COMMIT_IDENTITY: std::sync::LazyLock<
 > = std::sync::LazyLock::new(|| Arc::new(RwLock::new(None)));
 
 struct WorkerLoopContext<'a> {
+    dispatch_epoch: Option<u64>,
     commit_identity:
         &'a Arc<RwLock<Option<gitcomet_core::commit_identity::CommitIdentityResolver>>>,
     thread_state: &'a Arc<RwLock<Arc<AppState>>>,
@@ -341,6 +399,66 @@ impl WorkerLoopContext<'_> {
             .sync_auto_fetch(registrations, settings, sign_in_open, self.backend);
     }
 
+    /// Native notifications can be lost (including across sandbox mounts).
+    /// Always check working changes, but compare Git metadata before making
+    /// every focus event reload the same history and reference lists.
+    fn refresh_activated_repo(
+        &mut self,
+        repos: &mut RepositoryRuntimes,
+        id_alloc: &AtomicU64,
+        repo_id: RepoId,
+    ) {
+        let (context, unwatched_linked) = {
+            let state = self.thread_state.read().unwrap_or_else(|e| e.into_inner());
+            let unwatched_linked: Vec<_> = wanted_worktree_monitors(&state, repos)
+                .into_iter()
+                .filter(|key| key.0 == repo_id && self.repo_monitors.linked_needs_activation(key))
+                .collect();
+            let context = state
+                .repos
+                .iter()
+                .find(|repo| repo.id == repo_id)
+                .map(repo_monitor::ActivationContext::for_repo);
+            (context, unwatched_linked)
+        };
+        let refresh_message = if context
+            .is_some_and(|context| self.repo_monitors.refresh_on_activation(repo_id, context))
+        {
+            // The monitor will report the checked change.
+            Msg::RepoActivated { repo_id }
+        } else {
+            Msg::RepoExternallyChanged {
+                repo_id,
+                change: RepoExternalChange::all(),
+            }
+        };
+        let (message, inputs) =
+            PreparedReduction::for_worker(refresh_message, self.thread_state, repos).into_parts();
+        self.reduce_and_handle(repos, id_alloc, |app_state, repos, _| {
+            let mut effects = reduce_prepared(&inputs, repos, id_alloc, app_state, message);
+            // The activation's own scan of every checkout covers their dirty
+            // state and reloads an open diff of theirs when it lands.
+            for (_, lifetime, path) in &unwatched_linked {
+                effects.extend(reducer::repo_watch::reload_linked_worktree_sessions(
+                    app_state,
+                    repo_id,
+                    *lifetime,
+                    path,
+                    &RepoExternalChange::all(),
+                ));
+            }
+            effects.push(crate::msg::Effect::Control(
+                crate::msg::ControlEffect::RefreshRepositoryMode { repo_id },
+            ));
+            // A day-long session gets its daily check on focus; the reducer
+            // throttles it hourly.
+            effects.extend(reducer::maintenance::request_check(
+                &inputs, app_state, repo_id,
+            ));
+            effects
+        });
+    }
+
     /// Runs one reducer under the write lock, records its pass, and dispatches
     /// its effects.
     ///
@@ -352,7 +470,7 @@ impl WorkerLoopContext<'_> {
         &mut self,
         repos: &mut RepositoryRuntimes,
         id_alloc: &AtomicU64,
-        reduce_with: impl FnOnce(&mut AppState, &mut RepositoryRuntimes, &AtomicU64) -> I,
+        reduce_with: impl FnOnce(&mut AppState, &mut RepositoryRuntimes, &mut RepoMonitorManager) -> I,
     ) where
         I: IntoIterator<Item = crate::msg::Effect>,
     {
@@ -363,7 +481,10 @@ impl WorkerLoopContext<'_> {
             for (acknowledgement, inputs) in self.deferred_acknowledgements.drain(..) {
                 reduce_prepared(&inputs, repos, id_alloc, mutable, acknowledgement);
             }
-            let effects = reduce_with(mutable, repos, id_alloc);
+            let effects = reduce_with(mutable, repos, self.repo_monitors);
+            if let Some(epoch) = self.dispatch_epoch {
+                mutable.nav_dispatch_ack = epoch;
+            }
             repository_registry::update_repositories(
                 self.thread_msg_tx.store_id().get(),
                 mutable,
@@ -426,6 +547,20 @@ impl WorkerLoopContext<'_> {
         self.park_cold_repositories(repos);
     }
 
+    fn reduce_message(&mut self, repos: &mut RepositoryRuntimes, id_alloc: &AtomicU64, msg: Msg) {
+        let (msg, inputs) =
+            PreparedReduction::for_worker(msg, self.thread_state, repos).into_parts();
+        let active = self.active_repo_id;
+        self.reduce_and_handle(repos, id_alloc, |state, repos, monitors| match msg {
+            Msg::Navigation(message) => {
+                reducer::navigation::reduce(&inputs, state, message, |previous, next| {
+                    monitors.enter_repository(active, previous, next)
+                })
+            }
+            message => reduce_prepared(&inputs, repos, id_alloc, state, message),
+        });
+    }
+
     /// Runs once the pass's effects hold their backends: parking then
     /// cancels that work instead of failing it on a missing handle.
     fn park_cold_repositories(&mut self, repos: &mut RepositoryRuntimes) {
@@ -478,7 +613,7 @@ impl WorkerLoopContext<'_> {
         // sessions. Where watching is cheap, the most recently active tabs stay
         // watched too: switching back then needs neither a watcher rebuild nor
         // a refresh when nothing changed (`unchanged_since_inactive`).
-        let (active_repo, watched): (Option<RepoId>, Vec<(RepoId, std::path::PathBuf, bool)>) = {
+        let (active_repo, watched) = {
             let state = self.thread_state.read().unwrap_or_else(|e| e.into_inner());
             let warm = warm_inactive_repos(
                 &state,
@@ -497,9 +632,9 @@ impl WorkerLoopContext<'_> {
                 })
                 .map(|repo| {
                     let leased = state.watch_leases.contains_key(&repo.id);
-                    (repo.id, repo.spec.workdir.clone(), leased)
+                    (repo.id, repo.lifetime(), repo.spec.workdir.clone(), leased)
                 })
-                .collect();
+                .collect::<Vec<_>>();
             (state.active_repo, watched)
         };
 
@@ -507,16 +642,17 @@ impl WorkerLoopContext<'_> {
             if !repos.has_repository(&repo_id)
                 || !watched
                     .iter()
-                    .any(|(watched_id, _, _)| *watched_id == repo_id)
+                    .any(|(watched_id, ..)| *watched_id == repo_id)
             {
                 self.repo_monitors.stop(repo_id);
             }
         }
 
-        for (repo_id, workdir, leased) in watched {
+        for (repo_id, lifetime, workdir, leased) in watched {
             if repos.has_repository(&repo_id) {
                 self.repo_monitors.start(
                     repo_id,
+                    lifetime,
                     workdir,
                     self.thread_msg_tx.clone(),
                     Arc::clone(self.active_repo_id),
@@ -531,32 +667,7 @@ impl WorkerLoopContext<'_> {
                 .thread_state
                 .read()
                 .unwrap_or_else(|error| error.into_inner());
-            let mut wanted: Vec<_> = state
-                .worktree_watch_leases
-                .keys()
-                .filter(|(id, lifetime, _)| {
-                    repos.has_repository(id)
-                        && state
-                            .repos
-                            .iter()
-                            .any(|repo| repo.id == *id && repo.lifetime() == *lifetime)
-                })
-                .cloned()
-                .collect();
-            if let Some(repo) = state
-                .repos
-                .iter()
-                .find(|repo| state.active_repo == Some(repo.id))
-                && repos.has_repository(&repo.id)
-                && let Some(path) = &repo.history_state.worktree_selection
-                && path != &repo.spec.workdir
-            {
-                let selected = (repo.id, repo.lifetime(), path.clone());
-                if !wanted.contains(&selected) {
-                    wanted.push(selected);
-                }
-            }
-            wanted
+            wanted_worktree_monitors(&state, repos)
         };
         self.repo_monitors.reconcile_worktrees(
             worktrees,
@@ -689,16 +800,23 @@ pub struct AppStore {
 
 struct StorePublicLifetime {
     msg_tx: StoreWorkerSender,
+    navigation_input: std::sync::Mutex<navigation_input::NavigationInput>,
     #[cfg(any(test, feature = "test-support"))]
     history_find_dispatches: AtomicU64,
+    /// Lets a test's state hold go; see [`AppStore::hold_state_for_test`].
+    #[cfg(any(test, feature = "test-support"))]
+    state_hold: std::sync::Mutex<Option<std::sync::mpsc::Sender<()>>>,
 }
 
 impl StorePublicLifetime {
     fn new(msg_tx: StoreWorkerSender) -> Self {
         Self {
             msg_tx,
+            navigation_input: Default::default(),
             #[cfg(any(test, feature = "test-support"))]
             history_find_dispatches: AtomicU64::new(0),
+            #[cfg(any(test, feature = "test-support"))]
+            state_hold: Default::default(),
         }
     }
 }
@@ -824,7 +942,12 @@ impl AppStore {
             let mut auto_fetch_inputs = None;
 
             while let Ok(command) = recv_next_worker_command(&command_rx, &mut deferred_commands) {
+                let mut dispatch_epoch = None;
                 let (mut msg, stamp) = match command {
+                    StoreWorkerCommand::Input { msg, epoch, stamp } => {
+                        dispatch_epoch = Some(epoch);
+                        (*msg, stamp)
+                    }
                     StoreWorkerCommand::Msg(msg) => (*msg, None),
                     StoreWorkerCommand::SetAutoFetchAllowed(allowed) => {
                         thread_msg_tx.auto_fetch_allowed.store(allowed, Ordering::Release);
@@ -832,6 +955,16 @@ impl AppStore {
                         (Msg::SetRemoteSettings(settings), None)
                     }
                     StoreWorkerCommand::Traced(msg, stamp) => (*msg, Some(stamp)),
+                    StoreWorkerCommand::WatchCoverage { repo_id, lifetime, enabled, report } => {
+                        if !enabled.load(Ordering::Acquire) {
+                            continue;
+                        }
+                        let state = thread_state.read().unwrap_or_else(|e| e.into_inner());
+                        let Some(msg) = watch_report_msg(&state, repo_id, lifetime, report) else {
+                            continue;
+                        };
+                        (msg, None)
+                    }
                     StoreWorkerCommand::ActivationRefresh(refresh) => {
                         let state = thread_state.read().unwrap_or_else(|e| e.into_inner());
                         let repo_id = refresh.repo_id;
@@ -882,6 +1015,12 @@ impl AppStore {
                     #[cfg(any(test, feature = "test-support"))]
                     StoreWorkerCommand::BarrierForTest(reply) => {
                         let _ = reply.send(thread_publication.load(Ordering::Acquire));
+                        continue;
+                    }
+                    #[cfg(any(test, feature = "test-support"))]
+                    StoreWorkerCommand::PauseForTest { parked, release } => {
+                        let _ = parked.send(());
+                        let _ = release.recv();
                         continue;
                     }
                     #[cfg(test)]
@@ -999,6 +1138,7 @@ impl AppStore {
                 }
 
                 let mut worker_ctx = WorkerLoopContext {
+                    dispatch_epoch,
                     commit_identity: &thread_commit_identity,
                     thread_state: &thread_state,
                     active_repo_id: &active_repo_id,
@@ -1032,17 +1172,7 @@ impl AppStore {
                             let known = state.repos.iter().any(|repo| repo.id == repo_id);
                             (state.active_repo, known && state.active_repo != Some(repo_id))
                         };
-                        if switching {
-                            if let Some(previous) = previous {
-                                worker_ctx.repo_monitors.mark_inactive(previous);
-                            }
-                            // Publish before reading the generation: a flush
-                            // racing this switch has either moved it already
-                            // or sees `repo_id` active and delivers.
-                            worker_ctx.active_repo_id.store(repo_id.0, Ordering::SeqCst);
-                        }
-                        let unchanged = switching
-                            && worker_ctx.repo_monitors.unchanged_since_inactive(repo_id);
+                        let unchanged = switching && worker_ctx.repo_monitors.enter_repository(&active_repo_id, previous, repo_id);
                         let (_, inputs) = PreparedReduction::for_repo_switch(
                             repo_id, worker_ctx.thread_state, &repos, unchanged,
                         ).into_parts();
@@ -1133,45 +1263,9 @@ impl AppStore {
                         });
                     }
                     Msg::RepoActivated { repo_id } => {
-                        // Native notifications can be lost (including across sandbox mounts).
-                        // Always check working changes, but compare Git metadata before making
-                        // every focus event reload the same history and reference lists.
-                        let context = worker_ctx.thread_state.read().unwrap_or_else(|e| e.into_inner())
-                            .repos.iter().find(|repo| repo.id == repo_id)
-                            .map(repo_monitor::ActivationContext::for_repo);
-                        let refresh_message = if context.is_some_and(|context| worker_ctx.repo_monitors.refresh_on_activation(repo_id, context)) {
-                            // The monitor will report the checked change. Retain
-                            // the cheap periodic maintenance request below.
-                            Msg::RepoActivated { repo_id }
-                        } else {
-                            Msg::RepoExternallyChanged { repo_id, change: RepoExternalChange::all() }
-                        };
-                        let (message, inputs) = PreparedReduction::for_worker(
-                            refresh_message, worker_ctx.thread_state, &repos,
-                        ).into_parts();
-                        worker_ctx.reduce_and_handle(
-                            &mut repos,
-                            &id_alloc,
-                            |app_state, repos, id| {
-                                let mut effects = reduce_prepared(&inputs, repos, id, app_state, message);
-                                effects.push(crate::msg::Effect::Control(crate::msg::ControlEffect::RefreshRepositoryMode { repo_id }));
-                                // A day-long session gets its daily check on
-                                // focus; the reducer throttles it hourly.
-                                effects.extend(reducer::maintenance::request_check(
-                                    &inputs, app_state, repo_id,
-                                ));
-                                effects
-                            },
-                        );
+                        worker_ctx.refresh_activated_repo(&mut repos, &id_alloc, repo_id);
                     }
-                    msg => {
-                        let (msg, inputs) = PreparedReduction::for_worker(msg, worker_ctx.thread_state, &repos).into_parts();
-                        worker_ctx.reduce_and_handle(
-                            &mut repos,
-                            &id_alloc,
-                            |app_state, repos, id| reduce_prepared(&inputs, repos, id, app_state, msg),
-                        );
-                    }
+                    msg => worker_ctx.reduce_message(&mut repos, &id_alloc, msg),
                 }
             }
 
@@ -1241,7 +1335,7 @@ impl AppStore {
                 .history_find_dispatches
                 .fetch_add(1, Ordering::Relaxed);
         }
-        self.msg_tx.dispatch(msg);
+        self.dispatch_navigation_input(msg);
     }
 
     /// Probe the closest repository boundary, including nested repos and .git
@@ -1311,6 +1405,8 @@ impl AppStore {
     }
 
     pub fn snapshot(&self) -> Arc<AppState> {
+        #[cfg(any(test, feature = "test-support"))]
+        self.release_state_hold_for_test();
         let state = self.state.read().unwrap_or_else(|e| e.into_inner());
         Arc::clone(&state)
     }

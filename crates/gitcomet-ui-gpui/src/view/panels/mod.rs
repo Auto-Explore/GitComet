@@ -76,6 +76,11 @@ impl CommitMenuRefs {
 
 #[derive(Clone, PartialEq)]
 pub(in crate::view) enum ContextMenuAction {
+    /// Go to a place Back (or Forward) leads to.
+    NavigateTo {
+        forward: bool,
+        row: crate::view::nav_timeline::NavigationRow,
+    },
     PreviewDisableBareMode {
         repo_id: RepoId,
     },
@@ -432,6 +437,9 @@ pub(in crate::view) enum ContextMenuAction {
     SetDiffWhitespaceMode {
         mode: DiffWhitespaceMode,
     },
+    SetDiffCaseMode {
+        mode: DiffCaseMode,
+    },
     SetDiffEngineOverride {
         engine: Option<DiffEngine>,
     },
@@ -442,6 +450,9 @@ pub(in crate::view) enum ContextMenuAction {
         enabled: bool,
     },
     SetDiffShowLineNumbers {
+        enabled: bool,
+    },
+    SetItalicComments {
         enabled: bool,
     },
     SetExplorerVisibility {
@@ -760,16 +771,37 @@ struct ContextMenuModel {
     /// Optional hover tooltip per entry index (e.g. the full commit message in the
     /// browse-history menu). Sparse — most menus leave this empty.
     entry_tooltips: FxHashMap<usize, SharedString>,
+    /// Optional muted second line per entry index, under its label. Sparse.
+    entry_details: FxHashMap<usize, SharedString>,
     /// Stable debug selectors for menus whose entries predate the shared context-menu
     /// renderer. Sparse so ordinary menus continue deriving selectors from labels.
     entry_debug_selectors: FxHashMap<usize, SharedString>,
+    /// Colour per entry index for the rare entry that should not take the
+    /// colour its icon and action imply (`menu_presentation`). Sparse.
+    entry_tones: FxHashMap<usize, components::ContextMenuTone>,
     /// Item ranges painted as one tinted block: an inline submenu's header
     /// plus the rows it expands to. Sparse and ordered.
     groups: Vec<std::ops::Range<usize>>,
+    /// The item an extension's entries go before, so a menu's destructive
+    /// tail stays last. `None` is the end of the menu.
+    extension_slot: Option<usize>,
 }
 
 #[cfg(test)]
 impl ContextMenuModel {
+    /// The labels of the entries once an extension adds one called `label`.
+    fn entry_labels_with_extension_entry(self, label: &'static str) -> Vec<String> {
+        use gitcomet_extension_api::{HostedAction, HostedMenuItem};
+        self.with_extension_entries(vec![HostedMenuItem::action(HostedAction::new(
+            label,
+            |_| {},
+        ))])
+        .entry_labels()
+        .into_iter()
+        .map(ToOwned::to_owned)
+        .collect()
+    }
+
     /// The labels of the model's entries, in order.
     fn entry_labels(&self) -> Vec<&str> {
         self.items
@@ -788,9 +820,55 @@ impl ContextMenuModel {
             items,
             shortcut_keycaps: false,
             entry_tooltips: FxHashMap::default(),
+            entry_details: FxHashMap::default(),
             entry_debug_selectors: FxHashMap::default(),
+            entry_tones: FxHashMap::default(),
             groups: Vec::new(),
+            extension_slot: None,
         }
+    }
+
+    fn with_extension_slot(mut self, index: usize) -> Self {
+        self.extension_slot = Some(index);
+        self
+    }
+
+    /// Adds an extension's entries under a separator, at the menu's slot for
+    /// them. What the menu keys by item index moves with its items.
+    fn with_extension_entries(
+        mut self,
+        items: Vec<gitcomet_extension_api::HostedMenuItem>,
+    ) -> Self {
+        if items.is_empty() {
+            return self;
+        }
+        let at = self
+            .extension_slot
+            .map_or(self.items.len(), |slot| slot.min(self.items.len()));
+        let (entries, tooltips) = popover::hosted_menu_entries(items, at + 1);
+        let added = entries.len() + 1;
+        let moved = |index: usize| if index >= at { index + added } else { index };
+        self.entry_tooltips = std::mem::take(&mut self.entry_tooltips)
+            .into_iter()
+            .map(|(index, tooltip)| (moved(index), tooltip))
+            .collect();
+        self.entry_details = std::mem::take(&mut self.entry_details)
+            .into_iter()
+            .map(|(index, detail)| (moved(index), detail))
+            .collect();
+        self.entry_debug_selectors = std::mem::take(&mut self.entry_debug_selectors)
+            .into_iter()
+            .map(|(index, selector)| (moved(index), selector))
+            .collect();
+        for group in &mut self.groups {
+            *group = moved(group.start)..moved(group.end);
+        }
+        self.items.splice(
+            at..at,
+            std::iter::once(ContextMenuItem::Separator).chain(entries),
+        );
+        self.entry_tooltips.extend(tooltips);
+        self
     }
 
     fn with_shortcut_keycaps(mut self) -> Self {
@@ -803,11 +881,21 @@ impl ContextMenuModel {
         self
     }
 
+    fn with_entry_details(mut self, entry_details: FxHashMap<usize, SharedString>) -> Self {
+        self.entry_details = entry_details;
+        self
+    }
+
     fn with_entry_debug_selectors(
         mut self,
         entry_debug_selectors: FxHashMap<usize, SharedString>,
     ) -> Self {
         self.entry_debug_selectors = entry_debug_selectors;
+        self
+    }
+
+    fn with_entry_tone(mut self, ix: usize, tone: components::ContextMenuTone) -> Self {
+        self.entry_tones.insert(ix, tone);
         self
     }
 

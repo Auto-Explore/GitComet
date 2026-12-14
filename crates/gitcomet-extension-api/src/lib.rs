@@ -35,7 +35,11 @@ pub use gitcomet_core::startup_exit::{
 pub mod id;
 pub mod lifecycle;
 pub mod markdown;
+pub mod navigation;
 pub use markdown::{MarkdownTextStyle, MarkdownView, MarkdownViewImpl};
+pub use navigation::{
+    HistoryVisitHandler, Place, PlaceDecision, PlaceHandler, PlaceRestore, ShowPlace,
+};
 pub mod panes;
 pub mod presentation;
 pub use presentation::{HostedAction, HostedMenuItem, NotificationKind};
@@ -50,13 +54,12 @@ pub use contributions::{
     BottomPanelDescriptor, CanvasOverlayDescriptor, CanvasOverlayObserver, CanvasOverlayVisibility,
     ChromeDescriptor, CloseDecision, CloseGuard, CloseRequest, CloseScope, CommandContext,
     CommandDescriptor, CommandHandler, CommitBoxItemDescriptor, CrashReportAction,
-    CrashReportDismiss, DetailsTabDescriptor, EntryOrigin, GateDecision, MenuLocation, Navigate,
-    NavigationAvailability, PanelArea, PanelContentPolicy, PanelTabDescriptor, RefMenuContext,
-    RefMenuHandler, RefMenuItemDescriptor, RefMenuTarget, RepositoryEntryGate,
-    RepositoryEntryRequest, RepositoryViewContext, RepositoryViewDescriptor, SettingsPageContext,
-    SettingsPageDescriptor, SettingsTarget, SidebarTabDescriptor, StatusItemDescriptor,
-    UpdateCheckAction, ViewBuilder, ViewFocus, ViewNavigation, ViewTarget, WindowGateDescriptor,
-    WindowGatePredicate,
+    CrashReportDismiss, DetailsTabDescriptor, EntryOrigin, GateDecision, MenuLocation, PanelArea,
+    PanelContentPolicy, PanelTabDescriptor, RefMenuContext, RefMenuHandler, RefMenuItemDescriptor,
+    RefMenuTarget, RepositoryEntryGate, RepositoryEntryRequest, RepositoryViewContext,
+    RepositoryViewDescriptor, SettingsPageContext, SettingsPageDescriptor, SettingsTarget,
+    SidebarTabDescriptor, StatusItemDescriptor, UpdateCheckAction, ViewBuilder, ViewFocus,
+    ViewTarget, WindowGateDescriptor, WindowGatePredicate,
 };
 /// Revision-pinned state types hosted panes take.
 pub use gitcomet_state::diff_session::ChangeSource;

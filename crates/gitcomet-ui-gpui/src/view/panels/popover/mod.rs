@@ -33,6 +33,7 @@ mod discard_folder_changes_confirm;
 mod error_details;
 mod extension_dialog;
 pub(in crate::view) use extension_dialog::OnClosed;
+pub(super) use extension_dialog::hosted_menu_entries;
 mod file_history_file_picker;
 mod filesystem_conflict_prompt;
 mod filesystem_unsaved_edits_confirm;
@@ -198,6 +199,7 @@ pub(in super::super) struct PopoverHost {
     change_tracking_view: ChangeTrackingView,
     diff_content_mode: DiffContentMode,
     diff_whitespace_mode: DiffWhitespaceMode,
+    diff_case_mode: DiffCaseMode,
     diff_reveal_whitespace_chars: bool,
     diff_word_wrap: bool,
     diff_show_line_numbers: bool,
@@ -266,7 +268,7 @@ pub(in super::super) struct PopoverHost {
     menu_invoker_focus: Option<FocusHandle>,
     focus_return: Option<FocusHandle>,
     markdown_image_approval: Option<crate::view::markdown_interaction::MarkdownInteraction>,
-    /// An extension's entries for the open menu, after its own.
+    /// An extension's entries for the open menu.
     extension_menu_items: Vec<gitcomet_extension_api::HostedMenuItem>,
     active_invoker: Option<SharedString>,
     /// Whether the open popover was invoked from inside the diff panel.
@@ -602,29 +604,57 @@ pub(super) fn checkbox_row(
         gpui::rgba(0x00000000)
     };
 
+    // The label's line box: GPUI's default for 14 px text (φ × 14 px), set
+    // explicitly so the box's slot can match it and a one-line row keeps its
+    // height.
+    let line_height = theme.ui_text(14.0 * 1.618);
+
+    // A long label (the branch name in "Also delete local branch '…'") is
+    // wider than the dialog. The box must not shrink to make room, or it
+    // collapses to a sliver; the label takes the rest of the row and wraps,
+    // with the box on its first line.
     focusable_toggle_row(id, debug_selector, theme, focus_handle, cx)
         .flex()
         .gap_2()
         .justify_start()
+        .items_start()
         .child(
             div()
-                .size(scaled_px(16.0))
+                .h(line_height)
+                .min_h(scaled_px(16.0))
+                .flex_none()
                 .flex()
                 .items_center()
-                .justify_center()
-                .border_1()
-                .border_color(border)
-                .rounded(scaled_px(theme.radii.control * 0.5))
-                .bg(background)
-                .when(checked, |this| {
-                    this.child(crate::view::icons::svg_icon(
-                        "icons/check.svg",
-                        theme.colors.status.success.foreground,
-                        scaled_px(10.0),
-                    ))
-                }),
+                .child(
+                    div()
+                        .debug_selector(move || format!("{debug_selector}_box"))
+                        .size(scaled_px(16.0))
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .justify_center()
+                        .border_1()
+                        .border_color(border)
+                        .rounded(scaled_px(theme.radii.control * 0.5))
+                        .bg(background)
+                        .when(checked, |this| {
+                            this.child(crate::view::icons::svg_icon(
+                                "icons/check.svg",
+                                theme.colors.status.success.foreground,
+                                scaled_px(10.0),
+                            ))
+                        }),
+                ),
         )
-        .child(div().text_size(theme.ui_text(14.0)).child(label.into()))
+        .child(
+            div()
+                .debug_selector(move || format!("{debug_selector}_label"))
+                .flex_1()
+                .min_w(px(0.0))
+                .text_size(theme.ui_text(14.0))
+                .line_height(line_height)
+                .child(label.into()),
+        )
 }
 
 fn popover_is_context_menu(kind: &PopoverKind) -> bool {
@@ -710,6 +740,7 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
             | PopoverKind::SidebarPinnedOverflow { .. }
             | PopoverKind::SidebarAncestorMenu { .. }
             | PopoverKind::BrowseHistoryMenu { .. }
+            | PopoverKind::NavigationMenu { .. }
     )
 }
 
@@ -1233,11 +1264,10 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::LocalFileLinkMenu { .. }
         | PopoverKind::DiffActionMenu
         | PopoverKind::ExplorerSettingsMenu { .. } => Some(DIFF_ACTION_MENU_WIDTH),
-        // SHA-link and commit menus share their width to keep navigation
-        // and file-browsing actions consistent.
-        PopoverKind::CommitShaLinkMenu { .. } => Some(PopoverWidthSpec::range(300.0, 220.0, 400.0)),
-        // Keep room for the longer commit actions.
-        PopoverKind::CommitMenu { .. } => Some(PopoverWidthSpec::range(300.0, 220.0, 400.0)),
+        // Both menus need room for the longer commit actions.
+        PopoverKind::CommitShaLinkMenu { .. } | PopoverKind::CommitMenu { .. } => {
+            Some(PopoverWidthSpec::range(300.0, 220.0, 400.0))
+        }
         // Resolver settings have substantially longer labels than diff actions.
         // A dedicated preferred width also feeds the shared anchor-side chooser,
         // allowing the menu to flip toward the side where the full label fits.
@@ -1291,7 +1321,8 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::ReflogEntryMenu { .. }
         | PopoverKind::FileHistoryCommitMenu { .. }
         | PopoverKind::FileListFolderMenu { .. }
-        | PopoverKind::BrowseHistoryMenu { .. } => Some(DEFAULT_CONTEXT_MENU_WIDTH),
+        | PopoverKind::BrowseHistoryMenu { .. }
+        | PopoverKind::NavigationMenu { .. } => Some(DEFAULT_CONTEXT_MENU_WIDTH),
         PopoverKind::RepoTabMenu { .. } => Some(REPO_TAB_MENU_WIDTH),
         PopoverKind::Repo {
             kind: RepoPopoverKind::Remote(RemotePopoverKind::OpenInBrowserMenu),

@@ -308,6 +308,9 @@ pub fn context_menu_group(theme: AppTheme, ui_scale: impl Into<UiScale>, spaced:
 pub struct ContextMenuEntry {
     id: ElementId,
     label: ContextMenuText,
+    /// A muted second line under the label. A row with one cuts both lines
+    /// to one line each.
+    detail: Option<SharedString>,
     icon: ContextMenuIconSlot,
     tone: ContextMenuTone,
     shortcut: Option<SharedString>,
@@ -322,6 +325,7 @@ impl ContextMenuEntry {
         Self {
             id: id.into(),
             label: label.into(),
+            detail: None,
             icon: ContextMenuIconSlot::None,
             tone: ContextMenuTone::Accent,
             shortcut: None,
@@ -330,6 +334,11 @@ impl ContextMenuEntry {
             disabled: false,
             tooltip_host: None,
         }
+    }
+
+    pub fn detail(mut self, detail: Option<SharedString>) -> Self {
+        self.detail = detail;
+        self
     }
 
     pub fn icon(mut self, icon: ContextMenuIconSlot) -> Self {
@@ -401,6 +410,7 @@ fn context_menu_entry<V: 'static>(
     let ContextMenuEntry {
         id,
         label,
+        detail,
         icon,
         tone,
         shortcut,
@@ -418,6 +428,44 @@ fn context_menu_entry<V: 'static>(
         ContextMenuIconSlot::Reserved | ContextMenuIconSlot::None => None,
     };
     let text_color = context_menu_entry_text_color(theme, disabled, tone);
+    let label_text = label.text.clone();
+    let primary_text = div()
+        .text_size(theme.ui_text(MENU_PRIMARY_REMS * 16.0))
+        .line_height(ui_scale.ui_text(18.0))
+        .text_color(text_color);
+    // Both lines are plain text: `TruncatedText` measures at the window's
+    // line height, which stacks two lines taller than their own.
+    let text = match detail {
+        Some(detail) => {
+            let detail_label = label_text.clone();
+            div()
+                .flex()
+                .flex_col()
+                .child(primary_text.truncate().child(label.text))
+                .child(
+                    div()
+                        .debug_selector(move || format!("context_menu_entry_detail_{detail_label}"))
+                        .text_size(theme.ui_text(MENU_SECONDARY_REMS * 16.0))
+                        .line_height(ui_scale.ui_text(14.0))
+                        .text_color(theme.colors.foreground.secondary)
+                        .truncate()
+                        .child(detail),
+                )
+        }
+        None => primary_text
+            .when(max_lines == 1, |s| s.whitespace_nowrap().overflow_hidden())
+            .when(max_lines > 1, |s| s.line_clamp(max_lines))
+            .child(context_menu_text_content(
+                theme,
+                label,
+                tooltip_host,
+                cx,
+                max_lines,
+                text_color,
+                theme.ui_text(MENU_PRIMARY_REMS * 16.0),
+                None,
+            )),
+    };
     let mut row = crate::menu::menu_item(id, theme, ui_scale, selected, disabled)
         .text_color(text_color)
         .child(
@@ -436,7 +484,7 @@ fn context_menu_entry<V: 'static>(
                             .items_center()
                             .justify_center()
                             .when_some(drawn_icon, |this, path| {
-                                let icon_label = label.text.clone();
+                                let icon_label = label_text.clone();
                                 this.child(
                                     crate::icons::svg_icon(path, icon_color, scaled_px(13.0))
                                         .debug_selector(move || {
@@ -446,26 +494,7 @@ fn context_menu_entry<V: 'static>(
                             }),
                     )
                 })
-                .child(
-                    div()
-                        .flex_1()
-                        .min_w(px(0.0))
-                        .text_size(theme.ui_text(MENU_PRIMARY_REMS * 16.0))
-                        .line_height(ui_scale.ui_text(18.0))
-                        .text_color(text_color)
-                        .when(max_lines == 1, |s| s.whitespace_nowrap().overflow_hidden())
-                        .when(max_lines > 1, |s| s.line_clamp(max_lines))
-                        .child(context_menu_text_content(
-                            theme,
-                            label,
-                            tooltip_host,
-                            cx,
-                            max_lines,
-                            text_color,
-                            theme.ui_text(MENU_PRIMARY_REMS * 16.0),
-                            None,
-                        )),
-                ),
+                .child(text.flex_1().min_w(px(0.0))),
         );
 
     let mut end = div()

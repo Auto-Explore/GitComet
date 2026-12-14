@@ -129,6 +129,14 @@ impl DiffRenderer {
         &self,
         row_ix: usize,
     ) -> gitcomet_core::file_diff::FileDiffRowKind {
+        if self
+            .file_diff_row_provider
+            .as_ref()
+            .is_some_and(|provider| provider.case_only(row_ix))
+            && self.case_changes_revealed_at(row_ix)
+        {
+            return gitcomet_core::file_diff::FileDiffRowKind::Modify;
+        }
         self.file_diff_row_provider
             .as_ref()
             .and_then(|provider| provider.visual_kind(row_ix))
@@ -159,7 +167,7 @@ impl DiffRenderer {
         inline_ix: usize,
     ) -> Option<self::file_diff::InlineFileDiffRowRenderData> {
         if let Some(provider) = self.file_diff_inline_row_provider.as_ref() {
-            provider.render_data(inline_ix)
+            provider.render_data(inline_ix, self.effective_diff_content_mode())
         } else {
             let line = self.file_diff_inline_cache.get(inline_ix)?.clone();
             Some(self::file_diff::InlineFileDiffRowRenderData {
@@ -175,6 +183,14 @@ impl DiffRenderer {
         &self,
         inline_ix: usize,
     ) -> gitcomet_core::domain::DiffLineKind {
+        if let Some(kind) = self
+            .file_diff_inline_row_provider
+            .as_ref()
+            .and_then(|provider| provider.case_only_kind(inline_ix))
+            && self.case_changes_revealed_at(inline_ix)
+        {
+            return kind;
+        }
         self.file_diff_inline_row_provider
             .as_ref()
             .and_then(|provider| provider.visual_kind(inline_ix))
@@ -230,10 +246,11 @@ impl DiffRenderer {
         &self,
         src_ix: usize,
     ) -> gitcomet_core::domain::DiffLineKind {
-        self.diff_visual_line_kind_for_src_ix
+        self.patch_line_kinds
+            .visual
             .get(src_ix)
             .copied()
-            .or_else(|| self.diff_line_kind_for_src_ix.get(src_ix).copied())
+            .or_else(|| self.patch_line_kinds.original.get(src_ix).copied())
             .or_else(|| self.patch_diff_row(src_ix).map(|line| line.kind))
             .unwrap_or(gitcomet_core::domain::DiffLineKind::Context)
     }
@@ -379,12 +396,13 @@ impl DiffRenderer {
                 signature ^= patch_signature.rotate_left(1);
             }
             signature ^= (self.diff_whitespace_mode.key().len() as u64).rotate_left(7);
+            signature ^= (self.diff_case_mode.key().len() as u64).rotate_left(11);
             signature
         });
         let same_request = self.file_diff_cache_repo_id == Some(repo_id)
             && self.file_diff_cache_target == Some(diff_target.clone())
             && self.file_diff_cache_engine == engine
-            && self.file_diff_cache_whitespace_mode == self.diff_whitespace_mode;
+            && self.file_diff_cache_comparison == self.diff_comparison();
         // The path is recorded when a build lands, so this also means rows exist.
         let same_repo_and_target =
             same_request && self.file_diff_cache_path.as_ref() == Some(&expected_abs_path);
@@ -409,7 +427,7 @@ impl DiffRenderer {
             } else {
                 self.file_diff_cache_repo_id = Some(repo_id);
                 self.file_diff_cache_rev = diff_file_rev;
-                self.file_diff_cache_whitespace_mode = self.diff_whitespace_mode;
+                self.file_diff_cache_comparison = self.diff_comparison();
                 self.file_diff_cache_engine = engine;
                 self.file_diff_cache_target = Some(diff_target);
                 self.reset_file_diff_cache_data();
@@ -467,7 +485,7 @@ impl DiffRenderer {
 
         self.file_diff_cache_repo_id = Some(repo_id);
         self.file_diff_cache_rev = diff_file_rev;
-        self.file_diff_cache_whitespace_mode = self.diff_whitespace_mode;
+        self.file_diff_cache_comparison = self.diff_comparison();
         self.file_diff_cache_engine = engine;
         self.file_diff_cache_target = Some(diff_target);
 
@@ -498,7 +516,7 @@ impl DiffRenderer {
         let seq = self.file_diff_cache_seq;
         self.file_diff_cache_inflight = Some(seq);
         self.file_diff_cache_inflight_signature = content_signature;
-        let whitespace_mode = self.diff_whitespace_mode;
+        let comparison = self.diff_comparison();
         let shared_file = self.hosted_decor.as_mut().map(|decor| {
             SharedFileDiffCache::get_or_replace(
                 &mut decor.file_cache,
@@ -506,7 +524,7 @@ impl DiffRenderer {
                 patch_diff.as_ref(),
                 &workdir,
                 engine,
-                whitespace_mode,
+                comparison,
             )
         });
 
@@ -520,7 +538,7 @@ impl DiffRenderer {
                         file.as_ref(),
                         &workdir,
                         patch_diff.as_deref(),
-                        whitespace_mode,
+                        comparison,
                         engine,
                         gitcomet_difftastic::Request::Visible(&cancellation),
                     )
@@ -544,7 +562,7 @@ impl DiffRenderer {
                     if this.file_diff_cache_repo_id != Some(repo_id)
                         || this.file_diff_cache_rev != diff_file_rev
                         || this.effective_diff_engine() != engine
-                        || this.file_diff_cache_whitespace_mode != whitespace_mode
+                        || this.file_diff_cache_comparison != comparison
                         || this.file_diff_cache_target != Some(diff_target_for_task.clone())
                     {
                         return;
@@ -566,7 +584,7 @@ impl DiffRenderer {
                             this.reset_file_diff_cache_data();
                             this.file_diff_cache_repo_id = Some(repo_id);
                             this.file_diff_cache_rev = diff_file_rev;
-                            this.file_diff_cache_whitespace_mode = whitespace_mode;
+                            this.file_diff_cache_comparison = comparison;
                             this.file_diff_cache_target = Some(diff_target_for_task.clone());
                             this.file_diff_cache_path = Some(expected_abs_path.clone());
                             this.file_diff_cache_content_signature = Some(content_signature);
@@ -623,14 +641,7 @@ impl DiffRenderer {
                     this.file_diff_inline_row_provider = Some(rebuild.inline_row_provider);
                     this.file_diff_inline_text = rebuild.inline_text;
                     this.file_diff_cache_content_signature = Some(content_signature);
-                    // Rows swapped in place keep every key the visible-rows pass
-                    // checks when a line changed without adding one (a modify
-                    // row), so its scrollbar markers would keep marking the old
-                    // rows. Recompute them against the new ones.
-                    if this.diff_visible_is_file_view && !this.is_collapsed_diff_projection_active()
-                    {
-                        this.diff_scrollbar_markers_cache = this.compute_diff_scrollbar_markers();
-                    }
+                    this.refresh_file_diff_projection();
                     this.clear_diff_text_projected_highlights();
                     // The rows just changed under their own indices. On the
                     // clearing path `reset_file_diff_cache_data` already did
@@ -938,8 +949,7 @@ impl DiffRenderer {
         self.diff_language_for_src_ix.clear();
         self.diff_yaml_block_scalar_for_src_ix.clear();
         self.diff_click_kinds.clear();
-        self.diff_line_kind_for_src_ix.clear();
-        self.diff_visual_line_kind_for_src_ix.clear();
+        self.patch_line_kinds = Default::default();
         self.diff_hide_unified_header_for_src_ix.clear();
         self.diff_header_display_cache.clear();
         self.diff_split_cache = Arc::from([]);
@@ -982,7 +992,7 @@ impl DiffRenderer {
         self.diff_row_provider = Some(row_provider);
 
         self.diff_file_for_src_ix = compute_diff_file_for_src_ix(diff.lines.as_slice());
-        self.diff_line_kind_for_src_ix = diff
+        self.patch_line_kinds.original = diff
             .lines
             .iter()
             .map(|line| {
@@ -1110,8 +1120,7 @@ impl DiffRenderer {
                 preview.source_len,
                 cx,
             );
-            self.worktree_preview_scroll
-                .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+            self.scroll_preview_to_top();
         }
     }
 }

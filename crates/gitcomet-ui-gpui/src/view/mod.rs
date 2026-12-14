@@ -59,7 +59,8 @@ pub(in crate::view) struct PopoverRequest {
     focus_return: Option<FocusHandle>,
     new_source: bool,
     markdown_image_approval: Option<markdown_interaction::MarkdownInteraction>,
-    /// An extension's entries after the menu's own.
+    /// An extension's entries, after the menu's own and above a destructive
+    /// last entry.
     extension_items: Vec<gitcomet_extension_api::HostedMenuItem>,
 }
 
@@ -82,7 +83,7 @@ impl PopoverRequest {
         self
     }
 
-    /// Adds an extension's entries after the menu's own, e.g. a sidebar
+    /// Adds an extension's entries to the menu's own, e.g. a sidebar
     /// decorator's for the row the menu is on.
     pub(in crate::view) fn with_extension_items(
         mut self,
@@ -107,6 +108,9 @@ impl PopoverKind {
 }
 
 const REPO_ACTIVATION_THROTTLE: Duration = Duration::from_secs(5);
+/// Clicking Refresh in an unfocused window activates it first, and that
+/// activation's refresh already answers the click.
+const REFRESH_CLICK_THROTTLE: Duration = Duration::from_secs(1);
 
 /// How long after requesting an interactive move/resize grab a deactivation is
 /// still attributed to that grab. Compositors hand over focus within a frame;
@@ -209,6 +213,7 @@ fn repo_activation_msg(
     state: &AppState,
     last_activation_dispatch: &mut FxHashMap<RepoId, Instant>,
     now: Instant,
+    throttle: Duration,
 ) -> Option<Msg> {
     let repo_id = state.active_repo?;
     let repo = state.repos.iter().find(|repo| repo.id == repo_id)?;
@@ -217,7 +222,7 @@ fn repo_activation_msg(
     }
     if last_activation_dispatch
         .get(&repo_id)
-        .is_some_and(|last| now.saturating_duration_since(*last) < REPO_ACTIVATION_THROTTLE)
+        .is_some_and(|last| now.saturating_duration_since(*last) < throttle)
     {
         return None;
     }
@@ -355,6 +360,8 @@ pub(crate) mod window_bootstrap;
 mod window_gates;
 use gitcomet_ui_kit::zoom_wheel;
 pub(crate) use gitcomet_ui_kit::{file_icons, icons, tooltip, tooltip_host};
+mod nav_timeline;
+mod nav_timeline_host;
 mod update_check;
 mod workspace_picker;
 pub(crate) use update_check::{
@@ -389,7 +396,11 @@ pub(in crate::view) use terminal_preferences::{
     parse_terminal_args_multiline, resolve_embedded_shell_program,
     resolve_external_terminal_launch_spec,
 };
-use word_diff::{capped_word_diff_ranges, capped_word_diff_ranges_for_file_diff_texts};
+use word_diff::{
+    capped_word_diff_ranges, capped_word_diff_ranges_for_file_diff_texts,
+    capped_word_diff_ranges_for_file_diff_texts_ignoring_case,
+    capped_word_diff_ranges_ignoring_case,
+};
 
 use commit_message_hover::{CommitMessageHoverHost, CommitMessageHoverState};
 use diff_text_model::CachedDiffStyledText;

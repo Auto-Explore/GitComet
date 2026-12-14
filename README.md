@@ -17,7 +17,7 @@ Available for Linux, Windows, and macOS on x86-64 and ARM64. Linux supports Wayl
 
 [Documentation](https://docs.gitcomet.dev/) · [Features](https://gitcomet.dev/features/) · [GitComet Pro](https://gitcomet.dev/pro/)
 
-<video src="https://github.com/user-attachments/assets/1fc93e58-a04a-4cee-98ed-7b8e14f7a9da" controls></video>
+![GitComet 0.3.6: create a branch, review each change, stage it and commit](assets/gitcomet-0.3.6.gif)
 
 ### Download
 
@@ -158,6 +158,7 @@ GitComet started from frustration with existing tools on huge codebases like Chr
   - Built-in editor, embedded terminal, and custom themes
   - Git LFS: file status, content downloads, locks and tracking ([docs](docs/git-lfs.md))
   - git-annex: content get/drop/copy/move, special remotes, adjusted branches ([docs](docs/git-annex.md))
+  - Readable diffs of encrypted and filtered files through Git's textconv, for git-crypt and transcrypt ([docs](docs/filtered-files.md))
 
 #### GitComet Pro
 

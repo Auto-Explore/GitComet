@@ -20,8 +20,6 @@ const DEADLINE: Duration = Duration::from_secs(5);
 // difftastic's dev opt-level; STACK_SIZE leaves over 3x of margin.
 const NESTING_LIMIT: usize = 1000;
 const STACK_SIZE: usize = 4 << 20;
-// One comparison can peak at ~0.9 GB (the graph-limit case), so they run one
-// at a time; a cancelled one frees its slot within ~0.5 s.
 const QUEUE_POLL: Duration = Duration::from_millis(5);
 static NEXT_OPERATION: AtomicU64 = AtomicU64::new(1);
 static WORKER: LazyLock<WorkerSlot> = LazyLock::new(WorkerSlot::default);

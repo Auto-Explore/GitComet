@@ -938,7 +938,7 @@ fn branch_tooltips_say_the_rows_marks_in_words() {
             }
         ),
         "main · current branch\n3 days ago · 0123456\nTracks origin/main\n2 commits to push\n\
-         1 commit to pull\nChecked out in /work/repo\nThis directory does not exist on disk.\n\
+         1 commit to pull\nChecked out in /work/repo\nThis directory is missing or is no longer a Git worktree.\n\
          Remove the worktree to clear it from Git.\n2 modified  1 added"
     );
     let never_pushed = Branch {

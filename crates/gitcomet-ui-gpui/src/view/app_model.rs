@@ -62,7 +62,19 @@ impl AppUiModel {
         }
     }
 
+    #[cfg(test)]
     pub(super) fn set_state(&mut self, state: Arc<AppState>, cx: &mut gpui::Context<Self>) {
+        self.try_set_state(state, cx);
+    }
+
+    pub(super) fn try_set_state(
+        &mut self,
+        state: Arc<AppState>,
+        cx: &mut gpui::Context<Self>,
+    ) -> bool {
+        if state.navigation_publication_cancelled() {
+            return false;
+        }
         self.active_repo_index.update(&state);
         if !state.filesystem.completed.is_empty() {
             let owner = self.documents.clone();
@@ -71,6 +83,7 @@ impl AppUiModel {
         }
         self.state = state;
         cx.notify();
+        true
     }
 
     pub(super) fn update_preferences(&mut self, update: impl FnOnce(&mut UiPreferences)) {

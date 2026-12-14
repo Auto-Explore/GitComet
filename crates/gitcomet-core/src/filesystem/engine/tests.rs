@@ -83,6 +83,43 @@ fn public_filesystem_paths_match_repository_identities_through_save_move_and_und
     assert!(created.is_file());
 }
 
+#[test]
+fn undo_and_redo_name_the_operation_whose_journal_entry_they_move() {
+    let directory = tempfile::tempdir().unwrap();
+    let root = canonical_path(directory.path()).unwrap();
+    let source = root.join("note.txt");
+    fs::write(&source, b"contents").unwrap();
+    fs::create_dir(root.join("folder")).unwrap();
+    let mut service = Filesystem::default();
+    let saved = run(
+        &mut service,
+        Operation::Save {
+            path: source.clone(),
+            worktree: None,
+            contents: Arc::from(&b"saved"[..]),
+            expected: None,
+            overwrite: true,
+        },
+    );
+    success(&saved);
+    assert_eq!(saved.journal, None);
+    let request = Request::new(Operation::Transfer {
+        sources: vec![source],
+        destination: root.join("folder"),
+        intent: TransferIntent::Move,
+    });
+    let id = request.logical_id;
+    let moved = service.execute(request, |_| {});
+    success(&moved);
+    assert_eq!(moved.journal, Some(JournalMove::Applied(id)));
+    let undone = run(&mut service, Operation::Undo);
+    success(&undone);
+    assert_eq!(undone.journal, Some(JournalMove::Undone(id)));
+    let redone = run(&mut service, Operation::Redo);
+    success(&redone);
+    assert_eq!(redone.journal, Some(JournalMove::Applied(id)));
+}
+
 #[cfg(unix)]
 #[test]
 fn symlinked_trash_ancestors_preserve_receipts_through_undo_and_redo() {

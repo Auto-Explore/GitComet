@@ -557,3 +557,35 @@ fn horizontal_scrollbars_follow_the_visible_part_of_a_long_diff(cx: &mut gpui::T
     assert!(cx.debug_bounds("diff_split_left_hscrollbar").is_none());
     assert!(cx.debug_bounds("diff_split_right_hscrollbar").is_none());
 }
+
+/// Ignore case in the header is every live file's comparison.
+#[gpui::test]
+fn ignore_case_applies_to_every_live_file(cx: &mut gpui::TestAppContext) {
+    use crate::view::DiffCaseMode;
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..4).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
+    draw_and_drain_test_window(cx);
+
+    cx.update(|_, app| {
+        view.update(app, |this, cx| {
+            this.set_diff_case_mode(DiffCaseMode::Ignore, cx)
+        })
+    });
+    draw_and_drain_test_window(cx);
+
+    let modes = cx.update(|_, app| {
+        renderers_of(&view, app)
+            .iter()
+            .map(|renderer| renderer.read(app).diff_case_mode)
+            .collect::<Vec<_>>()
+    });
+    assert!(
+        !modes.is_empty() && modes.iter().all(|mode| *mode == DiffCaseMode::Ignore),
+        "every live file ignores case: {modes:?}"
+    );
+}

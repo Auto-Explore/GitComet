@@ -708,6 +708,170 @@ fn text_input_double_click_selects_word(cx: &mut gpui::TestAppContext) {
     assert_eq!(selection, Some("alpha".into()));
 }
 
+/// A multiline input holding `text`, drawn once so it can be hit-tested.
+fn multiline_input_with_text<'a>(
+    cx: &'a mut gpui::TestAppContext,
+    text: &str,
+) -> (
+    gpui::Entity<TextInputCursorScrollView>,
+    &'a mut gpui::VisualTestContext,
+) {
+    let (view, cx) = cx.add_window_view(TextInputCursorScrollView::new);
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.input.update(cx, |input, cx| input.set_text(text, cx));
+        });
+        let _ = window.draw(app);
+    });
+    (view, cx)
+}
+
+/// A window point over `word`. Points above and below the text resolve to
+/// its first and last line, so `word` has to sit on a line between them.
+fn point_inside(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<TextInputCursorScrollView>,
+    word: &str,
+) -> gpui::Point<Pixels> {
+    let surface = cx
+        .debug_bounds("cursor_scroll_surface")
+        .expect("expected the input's scroll surface bounds");
+    cx.update(|_window, app| {
+        let input = view.read(app).input.read(app);
+        let start = input
+            .text()
+            .find(word)
+            .unwrap_or_else(|| panic!("expected `{word}` in the input"));
+        let inside = start + 1..start + word.len();
+        (1..100usize)
+            .flat_map(|y| (1..280usize).map(move |x| (x, y)))
+            .map(|(x, y)| surface.origin + gpui::point(px(x as f32), px(y as f32)))
+            .find(|pos| inside.contains(&input.offset_for_position(*pos)))
+            .unwrap_or_else(|| panic!("expected a point over `{word}`"))
+    })
+}
+
+fn press_left(cx: &mut gpui::VisualTestContext, position: gpui::Point<Pixels>, click_count: usize) {
+    cx.simulate_event(MouseDownEvent {
+        position,
+        modifiers: Modifiers::default(),
+        button: MouseButton::Left,
+        click_count,
+        first_mouse: false,
+    });
+}
+
+fn release_left(
+    cx: &mut gpui::VisualTestContext,
+    position: gpui::Point<Pixels>,
+    click_count: usize,
+) {
+    cx.simulate_event(MouseUpEvent {
+        position,
+        modifiers: Modifiers::default(),
+        button: MouseButton::Left,
+        click_count,
+    });
+}
+
+/// Clicks `click_count` times at `position`, leaving the last press held.
+fn multi_click_and_hold(
+    cx: &mut gpui::VisualTestContext,
+    position: gpui::Point<Pixels>,
+    click_count: usize,
+) {
+    cx.simulate_mouse_move(position, None, Modifiers::default());
+    for count in 1..click_count {
+        press_left(cx, position, count);
+        release_left(cx, position, count);
+    }
+    press_left(cx, position, click_count);
+}
+
+fn drag_to(cx: &mut gpui::VisualTestContext, position: gpui::Point<Pixels>) {
+    cx.simulate_mouse_move(position, Some(MouseButton::Left), Modifiers::default());
+}
+
+fn selected_text(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<TextInputCursorScrollView>,
+) -> Option<String> {
+    cx.update(|_window, app| view.read(app).input.read(app).selected_text())
+}
+
+#[gpui::test]
+fn text_input_triple_click_selects_the_line(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = multiline_input_with_text(cx, "first line\nalpha beta gamma\nlast line");
+    let click = point_inside(cx, &view, "beta");
+
+    multi_click_and_hold(cx, click, 2);
+    release_left(cx, click, 2);
+    assert_eq!(selected_text(cx, &view).as_deref(), Some("beta"));
+
+    press_left(cx, click, 3);
+    release_left(cx, click, 3);
+    assert_eq!(
+        selected_text(cx, &view).as_deref(),
+        Some("alpha beta gamma")
+    );
+}
+
+/// A drag held after a double click grows the selection a word at a time, and
+/// keeps the clicked word whichever way it goes.
+#[gpui::test]
+fn text_input_double_click_drag_extends_by_word(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = multiline_input_with_text(cx, "top\nalpha beta gamma delta\nbottom");
+    let beta = point_inside(cx, &view, "beta");
+    let delta = point_inside(cx, &view, "delta");
+    let alpha = point_inside(cx, &view, "alpha");
+
+    multi_click_and_hold(cx, beta, 2);
+    assert_eq!(selected_text(cx, &view).as_deref(), Some("beta"));
+
+    drag_to(cx, delta);
+    assert_eq!(
+        selected_text(cx, &view).as_deref(),
+        Some("beta gamma delta")
+    );
+
+    drag_to(cx, alpha);
+    assert_eq!(selected_text(cx, &view).as_deref(), Some("alpha beta"));
+
+    drag_to(cx, beta);
+    assert_eq!(selected_text(cx, &view).as_deref(), Some("beta"));
+
+    release_left(cx, beta, 2);
+    cx.simulate_mouse_move(delta, None, Modifiers::default());
+    assert_eq!(
+        selected_text(cx, &view).as_deref(),
+        Some("beta"),
+        "a move after the release is no drag"
+    );
+}
+
+#[gpui::test]
+fn text_input_triple_click_drag_extends_by_line(cx: &mut gpui::TestAppContext) {
+    let (view, cx) = multiline_input_with_text(cx, "top\none uno\ntwo dos\nthree tres\nbottom");
+    let two = point_inside(cx, &view, "two");
+    let tres = point_inside(cx, &view, "tres");
+    let uno = point_inside(cx, &view, "uno");
+
+    multi_click_and_hold(cx, two, 3);
+    assert_eq!(selected_text(cx, &view).as_deref(), Some("two dos"));
+
+    drag_to(cx, tres);
+    assert_eq!(
+        selected_text(cx, &view).as_deref(),
+        Some("two dos\nthree tres")
+    );
+
+    drag_to(cx, uno);
+    assert_eq!(
+        selected_text(cx, &view).as_deref(),
+        Some("one uno\ntwo dos")
+    );
+}
+
 #[gpui::test]
 fn text_input_supports_shift_home_end_row_selection(cx: &mut gpui::TestAppContext) {
     let (view, cx) = cx.add_window_view(SmokeView::new);
@@ -1028,6 +1192,7 @@ impl gpui::Render for TextInputCursorScrollView {
             .child(
                 div()
                     .id("cursor_scroll_surface")
+                    .debug_selector(|| "cursor_scroll_surface".to_string())
                     .relative()
                     .w(px(280.0))
                     .h(px(100.0))

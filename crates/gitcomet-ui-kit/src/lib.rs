@@ -31,6 +31,7 @@ pub mod file_icons;
 pub mod flow_uniform_list;
 pub mod focus_order;
 pub mod font_preferences;
+pub mod hold;
 pub mod icons;
 pub mod interaction;
 pub mod interaction_paint;
@@ -85,6 +86,7 @@ pub use text_input::{
     benchmark_text_input_runs_streamed_visible_window, benchmark_text_input_shaping_slice,
     benchmark_text_input_wrap_rows_for_line,
 };
+pub use text_input::{past_within_line, scrolled_since};
 
 #[cfg(target_os = "macos")]
 pub use text_input::ShowCharacterPalette;

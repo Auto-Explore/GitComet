@@ -285,6 +285,10 @@ mod tests {
             ("view/panels/main/diff_view.rs", 4),
             ("view/rows/diff/file_rows.rs", 6),
             ("view/panes/diff/hosted_views.rs", 3),
+            ("view/panes/diff/stream/scrollbars.rs", 2),
+            // The place kept across edit mode and a preview re-read: reads of
+            // the list's column, and a split's other column set to it.
+            ("view/panes/diff/file_place.rs", 3),
             // Vertical writes outside scroll.rs: split columns kept in sync,
             // drag-select autoscroll, and the hosted projection's anchor
             // (only with insets or views).

@@ -52,6 +52,7 @@ pub struct UiSession {
     pub editor_font_family: Option<String>,
     pub font_fallback_families: Vec<String>,
     pub use_font_ligatures: Option<bool>,
+    pub italic_comments: Option<bool>,
     pub date_time_format: Option<String>,
     pub timezone: Option<String>,
     pub show_timezone: Option<bool>,
@@ -64,6 +65,7 @@ pub struct UiSession {
     /// Whether the diff shows every file of its list as one stream.
     pub diff_stream: Option<bool>,
     pub diff_whitespace_mode: Option<String>,
+    pub diff_case_mode: Option<String>,
     pub diff_engine: Option<String>,
     pub diff_view_mode: Option<String>,
     pub annotate_enabled: Option<bool>,
@@ -227,6 +229,8 @@ pub(crate) struct UiSessionFile {
     #[serde(default, deserialize_with = "lenient")]
     use_font_ligatures: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
+    italic_comments: Option<bool>,
+    #[serde(default, deserialize_with = "lenient")]
     date_time_format: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     timezone: Option<String>,
@@ -248,6 +252,8 @@ pub(crate) struct UiSessionFile {
     diff_stream: Option<bool>,
     #[serde(default, deserialize_with = "lenient")]
     diff_whitespace_mode: Option<String>,
+    #[serde(default, deserialize_with = "lenient")]
+    diff_case_mode: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     diff_engine: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
@@ -481,8 +487,6 @@ pub fn load_from_path(path: &Path) -> UiSession {
         .mergetool_window_width
         .zip(file.mergetool_window_height)
         .or(file.window_width.zip(file.window_height));
-    let recent_repos = parse_path_list(file.recent_repos.unwrap_or_default());
-    let pinned_repos = parse_path_list(file.pinned_repos.unwrap_or_default());
     let repo_sidebar_collapsed_items =
         parse_path_keyed_string_sets(file.repo_sidebar_collapsed_items.unwrap_or_default());
     let repo_sidebar_pinned_branches =
@@ -491,13 +495,13 @@ pub fn load_from_path(path: &Path) -> UiSession {
         workspaces,
         open_repos,
         active_repo,
-        recent_repos,
+        recent_repos: parse_path_list(file.recent_repos.unwrap_or_default()),
         recent_documents: parse_path_list(file.recent_documents.unwrap_or_default())
             .into_iter()
             .filter(|p| p.is_absolute())
             .take(50)
             .collect(),
-        pinned_repos,
+        pinned_repos: parse_path_list(file.pinned_repos.unwrap_or_default()),
         repo_picker_sort: file.repo_picker_sort,
         repo_picker_collapsed_sections: file.repo_picker_collapsed_sections.unwrap_or_default(),
         repo_sidebar_collapsed_items,
@@ -537,6 +541,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
         editor_font_family: file.editor_font_family,
         font_fallback_families: file.font_fallback_families.unwrap_or_default(),
         use_font_ligatures: file.use_font_ligatures,
+        italic_comments: file.italic_comments,
         date_time_format: file.date_time_format,
         timezone: file.timezone,
         show_timezone: file.show_timezone,
@@ -548,6 +553,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
         diff_content_mode: file.diff_content_mode,
         diff_stream: file.diff_stream,
         diff_whitespace_mode: file.diff_whitespace_mode,
+        diff_case_mode: file.diff_case_mode,
         diff_engine: file.diff_engine,
         diff_view_mode: file.diff_view_mode,
         annotate_enabled: file.annotate_enabled,
