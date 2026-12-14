@@ -39,7 +39,7 @@ mod nav_history_tests;
 pub(super) mod navigation;
 pub(super) mod prepared;
 mod repo_management;
-mod repo_watch;
+pub(super) mod repo_watch;
 mod repository_preferences;
 mod reword;
 mod settings;
@@ -948,8 +948,8 @@ fn reduce_inner(
         Msg::RepoExternallyChanged { repo_id, change } => {
             external_and_history::repo_externally_changed(inputs, state, repo_id, change)
         }
-        Msg::RepoWatchDegraded { repo_id: _, reason } => {
-            repo_watch::watch_degraded(inputs, state, reason)
+        Msg::RepoWatchReport { repo_id, report } => {
+            repo_watch::watch_reported(inputs, state, repo_id, report)
         }
         Msg::UpdateRepositoryPreference { repo_id, update } => {
             repository_preferences::update(state, repo_id, update)
