@@ -1124,11 +1124,15 @@ fn right_clicking_a_comparison_file_opens_its_file_menu(cx: &mut gpui::TestAppCo
 
     assert_eq!(
         open_popover(cx, &view),
-        Some(PopoverKind::CommitRangeFileMenu {
+        Some(PopoverKind::ChangeFileMenu {
             repo_id,
-            from_commit_id: CommitId(sha(1).into()),
-            to_commit_id: Some(CommitId(sha(0).into())),
-            path: std::path::PathBuf::from("src/file_1.rs"),
+            target: gitcomet_core::domain::DiffTarget::commit_range(
+                CommitId(sha(1).into()),
+                Some(CommitId(sha(0).into())),
+                Some(std::path::PathBuf::from("src/file_1.rs"))
+            ),
+            kind: FileStatusKind::Modified,
+            is_submodule: false,
         })
     );
 }
@@ -1140,11 +1144,15 @@ fn right_clicking_a_comparison_file_opens_its_file_menu(cx: &mut gpui::TestAppCo
 fn comparison_file_menu_offers_apply_change_only_between_commits(cx: &mut gpui::TestAppContext) {
     let repo_id = RepoId(121);
     let (view, cx) = draw_comparison_view(cx, repo_id, 2, 0, Files::Loaded(1));
-    let menu = |to: Option<CommitId>| PopoverKind::CommitRangeFileMenu {
+    let menu = |to: Option<CommitId>| PopoverKind::ChangeFileMenu {
         repo_id,
-        from_commit_id: CommitId(sha(1).into()),
-        to_commit_id: to,
-        path: std::path::PathBuf::from("src/file_0.rs"),
+        target: gitcomet_core::domain::DiffTarget::commit_range(
+            CommitId(sha(1).into()),
+            to,
+            Some(std::path::PathBuf::from("src/file_0.rs")),
+        ),
+        kind: FileStatusKind::Modified,
+        is_submodule: false,
     };
 
     let between_commits = entry_labels(cx, &view, menu(Some(CommitId(sha(0).into()))));
@@ -1265,11 +1273,15 @@ fn comparison_file_menu_applies_the_selection_it_was_opened_in(cx: &mut gpui::Te
     let (view, cx) = draw_comparison_view(cx, repo_id, 2, 0, Files::Loaded(4));
     click_with(cx, "range_file_123_0", gpui::Modifiers::default());
     click_with(cx, "range_file_123_2", ctrl());
-    let menu = |path: &str| PopoverKind::CommitRangeFileMenu {
+    let menu = |path: &str| PopoverKind::ChangeFileMenu {
         repo_id,
-        from_commit_id: CommitId(sha(1).into()),
-        to_commit_id: Some(CommitId(sha(0).into())),
-        path: std::path::PathBuf::from(path),
+        target: gitcomet_core::domain::DiffTarget::commit_range(
+            CommitId(sha(1).into()),
+            Some(CommitId(sha(0).into())),
+            Some(std::path::PathBuf::from(path)),
+        ),
+        kind: FileStatusKind::Modified,
+        is_submodule: false,
     };
 
     let inside = entry_labels(cx, &view, menu("src/file_2.rs"));

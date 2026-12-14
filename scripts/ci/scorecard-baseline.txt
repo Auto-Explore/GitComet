@@ -138,7 +138,6 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/prompt_actions.rs::popo
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/push_set_upstream_prompt.rs::panel 208 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/repo_picker.rs::panel 176 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/repository_requirements.rs::bare_action_reason 218 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/repository_requirements.rs::working_tree_repository 151 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/squash_prompt.rs::panel 151 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/submodule_trust_confirm.rs::panel 216 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/upstream_picker.rs::panel 175 -

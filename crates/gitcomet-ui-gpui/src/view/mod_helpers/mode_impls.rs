@@ -490,23 +490,16 @@ pub(crate) enum PopoverKind {
         group_label: String,
         names: Vec<String>,
     },
-    CommitFileMenu {
+    ChangeFileMenu {
         repo_id: RepoId,
-        commit_id: CommitId,
-        path: std::path::PathBuf,
+        target: DiffTarget,
+        kind: gitcomet_core::domain::FileStatusKind,
+        is_submodule: bool,
     },
     WorktreeFileMenu {
         repo_id: RepoId,
         worktree_path: std::path::PathBuf,
         target: DiffTarget,
-    },
-    /// A file row of the comparison view; `to_commit_id` is `None` when the
-    /// comparison runs to the working tree.
-    CommitRangeFileMenu {
-        repo_id: RepoId,
-        from_commit_id: CommitId,
-        to_commit_id: Option<CommitId>,
-        path: std::path::PathBuf,
     },
     FileBrowserFileMenu {
         repo_id: RepoId,

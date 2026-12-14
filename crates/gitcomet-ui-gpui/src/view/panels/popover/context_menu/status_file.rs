@@ -13,6 +13,7 @@ pub(super) fn model(
     repo_id: RepoId,
     area: DiffArea,
     path: &std::path::Path,
+    row_kind: Option<FileStatusKind>,
     cx: &gpui::Context<PopoverHost>,
 ) -> ContextMenuModel {
     let (use_selection, selected_count) = {
@@ -29,29 +30,31 @@ pub(super) fn model(
     };
 
     let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
-    let kind = |area| {
-        repo.and_then(|repo| repo.status_entry_for_path(area, path))
+    let kind = |requested| {
+        if requested == area && row_kind.is_some() {
+            return row_kind;
+        }
+        repo.and_then(|repo| repo.status_entry_for_path(requested, path))
             .map(|entry| entry.kind)
     };
-    let is_deleted = kind(area) == Some(FileStatusKind::Deleted);
-    let is_unstaged_conflicted = kind(DiffArea::Unstaged) == Some(FileStatusKind::Conflicted);
-    let is_conflicted =
-        is_unstaged_conflicted || kind(DiffArea::Staged) == Some(FileStatusKind::Conflicted);
+    let unstaged = kind(DiffArea::Unstaged);
+    let staged = kind(DiffArea::Staged);
+    let change = match area {
+        DiffArea::Staged => staged,
+        DiffArea::Unstaged => unstaged,
+    };
+    let is_deleted = change == Some(FileStatusKind::Deleted);
+    let is_unstaged_conflicted = unstaged == Some(FileStatusKind::Conflicted);
+    let is_conflicted = is_unstaged_conflicted || staged == Some(FileStatusKind::Conflicted);
 
     let submodule_menu_state = repo.and_then(|repo| {
-        let status_entry = repo.status_entry_for_path(area, path)?;
-        if status_entry.kind == FileStatusKind::Untracked {
+        if change? == FileStatusKind::Untracked {
             return None;
         }
 
         let menu_state = submodule::menu_state(this, repo_id, path);
         if menu_state.status.is_some()
-            || repo
-                .spec
-                .workdir
-                .join(path)
-                .symlink_metadata()
-                .is_ok_and(|metadata| metadata.is_dir())
+            || (area == DiffArea::Unstaged && !is_deleted && is_directory(repo, path))
         {
             Some(menu_state)
         } else {
@@ -165,10 +168,11 @@ pub(super) fn model(
             }),
         });
     }
-    if !is_conflicted {
+    if !is_conflicted && let Some(kind) = change {
         items.push(external_diff_entry(
             repo_id,
             DiffTarget::working_tree(path.to_path_buf(), area),
+            kind,
         ));
     }
     items.push(ContextMenuItem::Entry {
@@ -266,7 +270,7 @@ pub(super) fn model(
         } else {
             vec![path.to_path_buf()]
         };
-        let is_untracked = kind(area) == Some(FileStatusKind::Untracked);
+        let is_untracked = change == Some(FileStatusKind::Untracked);
         items.extend(super::large_file::status_file_items(
             &this.state,
             repo,
@@ -357,17 +361,17 @@ pub(super) fn conflict_model(
     cx: &gpui::Context<PopoverHost>,
 ) -> ContextMenuModel {
     let Some(repo) = this.state.repos.iter().find(|r| r.id == repo_id) else {
-        return model(this, repo_id, area, path, cx);
+        return model(this, repo_id, area, path, None, cx);
     };
     let is_unstaged_conflicted = matches!(
         repo.status_entry_for_path(DiffArea::Unstaged, path)
             .map(|status| status.kind),
         Some(gitcomet_core::domain::FileStatusKind::Conflicted)
     );
-    let is_submodule = submodule::menu_state(this, repo_id, path).status.is_some()
-        || repo.spec.workdir.join(path).is_dir();
+    let is_submodule =
+        submodule::menu_state(this, repo_id, path).status.is_some() || is_directory(repo, path);
     if !is_unstaged_conflicted || is_submodule {
-        return model(this, repo_id, area, path, cx);
+        return model(this, repo_id, area, path, None, cx);
     }
 
     let selection_len = {
@@ -409,6 +413,17 @@ pub(super) fn conflict_model(
     ContextMenuModel::new(items)
 }
 
+/// A real directory, never a link to one: Git tracks the link as a file.
+fn is_directory(repo: &RepoState, path: &std::path::Path) -> bool {
+    repo.spec
+        .workdir
+        .join(path)
+        .symlink_metadata()
+        .is_ok_and(|metadata| metadata.is_dir())
+}
+
+/// Ours and theirs, shared by the row menu and the "Resolve…" menu. Opening
+/// the resolver is the row's left click, so this does not offer it.
 fn push_conflict_resolve_entries(
     items: &mut Vec<ContextMenuItem>,
     repo_id: RepoId,
@@ -459,9 +474,9 @@ fn external_merge_entry(
 ) -> ContextMenuItem {
     ContextMenuItem::Entry {
         label: if use_selection {
-            "Open in external merge tool (select 1 file)".into()
+            format!("{EXTERNAL_MERGE_LABEL} (select 1 file)").into()
         } else {
-            "Open in external merge tool".into()
+            EXTERNAL_MERGE_LABEL.into()
         },
         icon: Some("icons/open_external.svg".into()),
         shortcut: None,

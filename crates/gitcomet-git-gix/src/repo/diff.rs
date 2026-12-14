@@ -26,6 +26,7 @@ use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::Arc;
 
+mod external;
 pub(super) mod text_conversion;
 
 #[cfg(not(test))]
@@ -872,16 +873,6 @@ impl GixRepo {
             DiffPreviewTextSide::New => logical_path,
         };
         let path = to_repo_path(path, &self.spec.workdir)?;
-        if matches!(target, DiffTarget::WorkingTree { .. })
-            && self
-                .spec
-                .workdir
-                .join(&path)
-                .symlink_metadata()
-                .is_ok_and(|metadata| metadata.is_dir())
-        {
-            return Ok(None);
-        }
         let repo = self.repo_with_current_config()?;
         let attrs = super::text_attributes::resolve_text_attributes(&repo, &path);
         let conversion = attrs.textconv.as_ref();
@@ -898,10 +889,21 @@ impl GixRepo {
                     to_commit_id: None, ..
                 },
                 DiffPreviewTextSide::New,
-            ) => (
-                self.worktree_preview_source(&repo, &path, conversion, cancellation)?,
-                true,
-            ),
+            ) => {
+                if self
+                    .spec
+                    .workdir
+                    .join(&path)
+                    .symlink_metadata()
+                    .is_ok_and(|m| m.is_dir())
+                {
+                    return Ok(None);
+                }
+                (
+                    self.worktree_preview_source(&repo, &path, conversion, cancellation)?,
+                    true,
+                )
+            }
             (
                 DiffTarget::WorkingTree {
                     area: DiffArea::Staged,

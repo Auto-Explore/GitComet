@@ -795,6 +795,45 @@ fn lfs_text_diff_reports_missing_content() {
 }
 
 #[test]
+fn external_diff_uses_local_lfs_content_above_the_text_preview_limit() {
+    if !git_lfs_available() {
+        return;
+    }
+    let repo = tempfile::tempdir().unwrap();
+    let root = repo.path();
+    init_lfs_repo(root);
+    let payload = vec![0x5a; 17 * 1024 * 1024];
+    fs::write(root.join("a.bin"), &payload).unwrap();
+    run_git(root, &["add", "a.bin"]);
+    let pointer = git_stdout_raw(root, &["cat-file", "blob", ":a.bin"]);
+    assert!(pointer.starts_with("version https://git-lfs"));
+    fs::write(root.join("a.bin"), b"new payload").unwrap();
+    let opened = GixBackend.open(root).unwrap();
+    let compare = |directory: &Path| {
+        opened.write_external_diff(
+            &unstaged("a.bin"),
+            FileStatusKind::Modified,
+            directory,
+            &CancellationToken::new(),
+        )
+    };
+    let snapshots = tempfile::tempdir().unwrap();
+    let files = compare(snapshots.path()).unwrap();
+    assert!(fs::read(files.old).unwrap() == payload);
+    assert_eq!(fs::read(files.new).unwrap(), b"new payload");
+
+    fs::write(root.join("a.bin"), pointer).unwrap();
+    let snapshots = tempfile::tempdir().unwrap();
+    let files = compare(snapshots.path()).unwrap();
+    assert!(fs::read(files.new).unwrap() == payload);
+
+    fs::remove_dir_all(root.join(".git/lfs/objects")).unwrap();
+    let snapshots = tempfile::tempdir().unwrap();
+    let error = compare(snapshots.path()).unwrap_err();
+    assert!(error.to_string().contains("unavailable"), "{error}");
+}
+
+#[test]
 fn lfs_image_diff_decodes_both_sides_from_the_store() {
     if !git_lfs_available() {
         return;

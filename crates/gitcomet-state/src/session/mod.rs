@@ -487,7 +487,6 @@ pub fn load_from_path(path: &Path) -> UiSession {
         parse_path_keyed_string_sets(file.repo_sidebar_collapsed_items.unwrap_or_default());
     let repo_sidebar_pinned_branches =
         parse_path_keyed_string_sets(file.repo_sidebar_pinned_branches.unwrap_or_default());
-    let git_executable_path = file.git_executable_path.as_deref();
     UiSession {
         workspaces,
         open_repos,
@@ -604,7 +603,9 @@ pub fn load_from_path(path: &Path) -> UiSession {
         auto_fetch_enabled: file.auto_fetch_enabled,
         auto_fetch_interval_minutes: file.auto_fetch_interval_minutes,
         recommend_repo_maintenance: file.recommend_repo_maintenance,
-        git_executable_path: git_executable_path.map(path_from_storage_key),
+        git_executable_path: file
+            .git_executable_path
+            .map(|key| path_from_storage_key(&key)),
         external_code_editor: external_code_editor_from_file(file.external_code_editor),
         external_diff_command: file.external_diff_command,
     }

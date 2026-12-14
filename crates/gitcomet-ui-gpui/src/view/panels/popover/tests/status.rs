@@ -650,7 +650,7 @@ fn status_menu_for(
     selection: &[&str],
     clicked: &str,
 ) -> ContextMenuModel {
-    status_menu_kind_for(cx, entries, selection, clicked, |repo_id, path| {
+    status_menu_kind_for(cx, entries, selection, clicked, |repo_id, path, _| {
         PopoverKind::StatusFileMenu {
             repo_id,
             area: DiffArea::Unstaged,
@@ -666,7 +666,7 @@ fn status_conflict_menu_for(
     selection: &[&str],
     clicked: &str,
 ) -> ContextMenuModel {
-    status_menu_kind_for(cx, entries, selection, clicked, |repo_id, path| {
+    status_menu_kind_for(cx, entries, selection, clicked, |repo_id, path, _| {
         PopoverKind::StatusConflictMenu {
             repo_id,
             area: DiffArea::Unstaged,
@@ -680,16 +680,15 @@ fn status_menu_kind_for(
     entries: &[(&str, gitcomet_core::domain::FileStatusKind)],
     selection: &[&str],
     clicked: &str,
-    kind: impl FnOnce(RepoId, std::path::PathBuf) -> PopoverKind,
+    kind: impl FnOnce(RepoId, std::path::PathBuf, &std::path::Path) -> PopoverKind,
 ) -> ContextMenuModel {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let repo_id = RepoId(7);
-    let workdir = std::env::temp_dir().join(format!(
-        "gitcomet_ui_test_{}_gitignore_menu",
-        std::process::id()
-    ));
+    let dir = tempfile::tempdir().unwrap();
+    let workdir = dir.path().to_path_buf();
+    let menu = kind(repo_id, clicked.into(), dir.path());
 
     let unstaged: Vec<_> = entries
         .iter()
@@ -755,9 +754,8 @@ fn status_menu_kind_for(
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            this.popover_host.update(cx, |host, cx| {
-                host.context_menu_model(&kind(repo_id, std::path::PathBuf::from(clicked)), cx)
-            })
+            this.popover_host
+                .update(cx, |host, cx| host.context_menu_model(&menu, cx))
         })
         .expect("expected status file context menu model")
     })
@@ -813,6 +811,39 @@ fn status_conflict_menu_offers_only_resolve_actions(cx: &mut gpui::TestAppContex
                     } if path.as_path() == std::path::Path::new("conflict.txt")
                 )
     )));
+}
+
+/// Git tracks a link to a directory as a file, so its "Resolve…" menu is the
+/// conflict menu, as its row menu is; following the link sent it to the row menu.
+#[cfg(unix)]
+#[gpui::test]
+fn status_conflict_menu_treats_a_directory_link_as_a_file(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::FileStatusKind;
+
+    let model = status_menu_kind_for(
+        cx,
+        &[("link", FileStatusKind::Conflicted)],
+        &[],
+        "link",
+        |repo_id, path, root| {
+            std::os::unix::fs::symlink(".", root.join(&path)).unwrap();
+            PopoverKind::StatusConflictMenu {
+                repo_id,
+                area: DiffArea::Unstaged,
+                path,
+            }
+        },
+    );
+
+    assert_eq!(
+        model.entry_labels(),
+        [
+            "Resolve using ours",
+            "Resolve using theirs",
+            "Open in external merge tool",
+            "Discard changes",
+        ]
+    );
 }
 
 #[gpui::test]

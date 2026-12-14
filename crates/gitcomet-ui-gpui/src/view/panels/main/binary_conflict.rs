@@ -189,7 +189,7 @@ impl DiffRenderer {
                         .bg(theme.colors.stroke.default),
                 )
                 .child(
-                    components::Button::new("binary_launch_mergetool", "External Mergetool")
+                    components::Button::new("binary_launch_mergetool", EXTERNAL_MERGE_LABEL)
                         .style(components::ButtonStyle::Outlined)
                         .on_click(theme, cx, move |this, _e, _w, _cx| {
                             this.store.dispatch(Msg::LaunchMergetool {

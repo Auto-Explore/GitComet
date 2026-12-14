@@ -492,25 +492,7 @@ fn commit_file_menu_has_open_file_entries(cx: &mut gpui::TestAppContext) {
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            let mut repo = commit_menu_test_repo(repo_id, &commit_id);
-            repo.history_state.commit_details =
-                Loadable::Ready(Arc::new(gitcomet_core::domain::CommitDetails {
-                    id: commit_id.clone(),
-                    message: "Rename".into(),
-                    author_name: String::new(),
-                    author_email: String::new(),
-                    authored_at_unix: 0,
-                    committed_at: String::new(),
-                    committed_at_unix: 0,
-                    parent_ids: Vec::new(),
-                    files: vec![
-                        gitcomet_core::domain::CommitFileChange::new(
-                            path.clone(),
-                            gitcomet_core::domain::FileStatusKind::Renamed,
-                        )
-                        .with_old_path(Some(old_path.clone())),
-                    ],
-                }));
+            let repo = commit_menu_test_repo(repo_id, &commit_id);
             push_test_state(this, app_state_with_repo(repo, repo_id), cx);
         });
     });
@@ -520,10 +502,15 @@ fn commit_file_menu_has_open_file_entries(cx: &mut gpui::TestAppContext) {
             .update(app, |this, cx| {
                 this.popover_host.update(cx, |host, cx| {
                     host.context_menu_model(
-                        &PopoverKind::CommitFileMenu {
+                        &PopoverKind::ChangeFileMenu {
                             repo_id,
-                            commit_id: commit_id.clone(),
-                            path: path.clone(),
+                            target: gitcomet_core::domain::DiffTarget::commit(
+                                commit_id.clone(),
+                                path.clone(),
+                            )
+                            .with_old_path(Some(old_path.clone())),
+                            kind: gitcomet_core::domain::FileStatusKind::Renamed,
+                            is_submodule: false,
                         },
                         cx,
                     )
@@ -538,6 +525,7 @@ fn commit_file_menu_has_open_file_entries(cx: &mut gpui::TestAppContext) {
         let ContextMenuAction::LaunchDifftool {
             repo_id: id,
             target,
+            kind: gitcomet_core::domain::FileStatusKind::Renamed,
         } = context_menu_action_for(&model, "View diff in external tool")
         else {
             panic!("expected an external diff action");
@@ -606,30 +594,15 @@ fn status_file_menu_has_open_file_entries(cx: &mut gpui::TestAppContext) {
     let path = std::path::PathBuf::from("a.txt");
 
     cx.update(|_window, app| {
-        view.update(app, |this, _cx| {
-            let mut repo = RepoState::new_opening(
-                repo_id,
-                gitcomet_core::domain::RepoSpec {
-                    workdir: workdir.clone(),
-                },
+        view.update(app, |this, cx| {
+            let mut repo = opening_repo_state(repo_id, &workdir);
+            set_test_file_status(
+                &mut repo,
+                path.clone(),
+                gitcomet_core::domain::FileStatusKind::Modified,
+                DiffArea::Unstaged,
             );
-            repo.status = Loadable::Ready(
-                gitcomet_core::domain::RepoStatus {
-                    staged: std::sync::Arc::new(vec![]),
-                    unstaged: std::sync::Arc::new(vec![gitcomet_core::domain::FileStatus {
-                        path: path.clone(),
-                        kind: gitcomet_core::domain::FileStatusKind::Modified,
-                        conflict: None,
-                    }]),
-                }
-                .into(),
-            );
-
-            this.state = Arc::new(AppState {
-                repos: vec![repo],
-                active_repo: Some(repo_id),
-                ..AppState::test_default()
-            });
+            push_test_state(this, app_state_with_repo(repo, repo_id), cx);
         });
     });
 
@@ -652,7 +625,7 @@ fn status_file_menu_has_open_file_entries(cx: &mut gpui::TestAppContext) {
         assert!(!context_menu_entry_disabled(&model, "View diff in external tool"));
         assert!(matches!(
             context_menu_action_for(&model, "View diff in external tool"),
-            ContextMenuAction::LaunchDifftool { repo_id: id, target }
+            ContextMenuAction::LaunchDifftool { repo_id: id, target, kind: gitcomet_core::domain::FileStatusKind::Modified }
                 if id == repo_id && target == DiffTarget::working_tree(path.clone(), DiffArea::Unstaged)
         ));
 
@@ -773,10 +746,14 @@ fn unopened_submodule_menus_disable_open_in_code_editor(cx: &mut gpui::TestAppCo
             .update(app, |this, cx| {
                 this.popover_host.update(cx, |host, cx| {
                     host.context_menu_model(
-                        &PopoverKind::CommitFileMenu {
+                        &PopoverKind::ChangeFileMenu {
                             repo_id,
-                            commit_id: commit_id.clone(),
-                            path: path.clone(),
+                            target: gitcomet_core::domain::DiffTarget::commit(
+                                commit_id.clone(),
+                                path.clone(),
+                            ),
+                            kind: gitcomet_core::domain::FileStatusKind::Modified,
+                            is_submodule: true,
                         },
                         cx,
                     )
@@ -941,10 +918,14 @@ fn commit_file_menu_copy_path_uses_os_native_separators(cx: &mut gpui::TestAppCo
             .update(app, |this, cx| {
                 this.popover_host.update(cx, |host, cx| {
                     host.context_menu_model(
-                        &PopoverKind::CommitFileMenu {
+                        &PopoverKind::ChangeFileMenu {
                             repo_id,
-                            commit_id: commit_id.clone(),
-                            path: path.clone(),
+                            target: gitcomet_core::domain::DiffTarget::commit(
+                                commit_id.clone(),
+                                path.clone(),
+                            ),
+                            kind: gitcomet_core::domain::FileStatusKind::Modified,
+                            is_submodule: false,
                         },
                         cx,
                     )
@@ -1022,10 +1003,14 @@ fn commit_file_menu_copy_path_requires_a_completed_right_click(cx: &mut gpui::Te
         view.update(app, |this, cx| {
             this.popover_host.update(cx, |host, cx| {
                 host.open_popover_at(
-                    PopoverKind::CommitFileMenu {
+                    PopoverKind::ChangeFileMenu {
                         repo_id,
-                        commit_id: commit_id.clone(),
-                        path: path.clone(),
+                        target: gitcomet_core::domain::DiffTarget::commit(
+                            commit_id.clone(),
+                            path.clone(),
+                        ),
+                        kind: gitcomet_core::domain::FileStatusKind::Modified,
+                        is_submodule: false,
                     },
                     gpui::point(gpui::px(120.0), gpui::px(72.0)),
                     window,
@@ -1427,7 +1412,7 @@ fn file_preview_context_menu_matches_diff_editor_actions(cx: &mut gpui::TestAppC
     });
 }
 
-fn context_menu_action_for(model: &ContextMenuModel, label: &str) -> ContextMenuAction {
+pub(super) fn context_menu_action_for(model: &ContextMenuModel, label: &str) -> ContextMenuAction {
     model
         .items
         .iter()
@@ -2013,10 +1998,14 @@ fn copy_path_mnemonic_selects_the_relative_entry_in_every_menu(cx: &mut gpui::Te
 
                 let commit = host
                     .context_menu_model(
-                        &PopoverKind::CommitFileMenu {
+                        &PopoverKind::ChangeFileMenu {
                             repo_id,
-                            commit_id: commit_id.clone(),
-                            path: path.clone(),
+                            target: gitcomet_core::domain::DiffTarget::commit(
+                                commit_id.clone(),
+                                path.clone(),
+                            ),
+                            kind: gitcomet_core::domain::FileStatusKind::Modified,
+                            is_submodule: false,
                         },
                         cx,
                     )

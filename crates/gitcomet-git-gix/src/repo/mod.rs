@@ -3,10 +3,10 @@ use crate::util::git_workdir_cmd_for as util_git_workdir_cmd_for;
 use gitcomet_core::conflict_session::ConflictSession;
 use gitcomet_core::domain::{
     Branch, Commit, CommitDetails, CommitId, CommitSignature, Diff, DiffArea, DiffPreviewTextFile,
-    DiffPreviewTextSide, DiffTarget, FileDiffImage, FileDiffText, FileEntry, HistoryFocusSet,
-    HistoryMode, LogCursor, LogPage, RecentCommitMessage, RefMetadata, ReflogEntry, Remote,
-    RemoteBranch, RemoteTag, RepoSpec, RepoStatus, StashEntry, Submodule, SubmoduleDiffSummary,
-    Tag, Upstream, UpstreamDivergence, Worktree,
+    DiffPreviewTextSide, DiffTarget, ExternalDiffFiles, FileDiffImage, FileDiffText, FileEntry,
+    FileStatusKind, HistoryFocusSet, HistoryMode, LogCursor, LogPage, RecentCommitMessage,
+    RefMetadata, ReflogEntry, Remote, RemoteBranch, RemoteTag, RepoSpec, RepoStatus, StashEntry,
+    Submodule, SubmoduleDiffSummary, Tag, Upstream, UpstreamDivergence, Worktree,
 };
 use gitcomet_core::git_ops_trace::{self, GitOpTraceKind};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
@@ -1337,6 +1337,20 @@ impl GitRepository for GixRepo {
         let result = self.diff_file_image_impl_cancellable(target, cancellation);
         cancellation.check_cancelled()?;
         result
+    }
+
+    fn write_external_diff(
+        &self,
+        target: &DiffTarget,
+        kind: FileStatusKind,
+        directory: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<ExternalDiffFiles> {
+        let _operation = self.operation_lease()?;
+        self.require_diff_target(target)?;
+        let files = self.write_external_diff_impl(target, kind, directory, cancellation)?;
+        cancellation.check_cancelled()?;
+        Ok(files)
     }
 
     fn diff_preview_text_file(

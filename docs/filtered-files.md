@@ -22,6 +22,7 @@ A locked git-crypt repository has no textconv configured, so its encrypted files
 | --- | --- |
 | Diff pane | Both sides as textconv reads them, the text `git diff` prints. Stored versions pass through the smudge filter first. |
 | Markdown and file previews | The same converted text. |
+| External diff tool | Copies in checkout form, with Git's line endings and smudge filters. The viewer receives the file bytes without textconv. |
 | Exported patches | The bytes Git stores, so the patch still applies. |
 
 ## What is unavailable

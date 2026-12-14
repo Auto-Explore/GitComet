@@ -21,7 +21,6 @@ fn external_diff_settings_apply_immediately_and_can_be_cleared(cx: &mut gpui::Te
                 settings
                     .external_diff_input
                     .update(cx, |input, cx| input.set_text(text, cx));
-                assert_eq!(settings.preference_settings().external_diff_command, None);
             });
         });
         cx.run_until_parked();

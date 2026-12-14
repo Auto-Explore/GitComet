@@ -11,9 +11,9 @@ use super::{
     resolve_checkout_file_path, session,
 };
 use crate::view::WorktreePopoverKind;
-use crate::view::external_diff::{CommandSetting, Tool};
+use crate::view::external_diff::{CommandSetting, Snapshots, Tool};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
-use gitcomet_core::domain::DiffTarget;
+use gitcomet_core::domain::{DiffTarget, FileStatusKind};
 use gitcomet_state::history_filter::HistoryFilterMsg;
 use gitcomet_state::model::RepoId;
 
@@ -26,6 +26,7 @@ impl PopoverHost {
         &mut self,
         repo_id: RepoId,
         target: DiffTarget,
+        kind: FileStatusKind,
         cx: &mut gpui::Context<Self>,
     ) {
         let Some(repo) = self.state.repos.iter().find(|repo| repo.id == repo_id) else {
@@ -33,12 +34,6 @@ impl PopoverHost {
             return;
         };
         let lifetime = repo.lifetime();
-        let status = match &target {
-            DiffTarget::WorkingTree { path, area, .. } => repo
-                .status_entry_for_path(*area, path)
-                .map(|entry| entry.kind),
-            _ => None,
-        };
         let tool = CommandSetting::current(cx)
             .ok_or("Set an external diff command in Settings → Diff.")
             .and_then(Tool::parse);
@@ -56,14 +51,20 @@ impl PopoverHost {
             }
         };
         let store = self.store.clone();
+        let (snapshots, cleanup) = Snapshots::for_app(cx);
         cx.spawn(async move |host, cx| {
-            let result = smol::unblock(move || {
+            let run = move || {
                 let repo = store
                     .repository(repo_id, lifetime)
                     .ok_or_else(|| anyhow::anyhow!("The repository was closed."))?;
-                tool.run(repo.as_ref(), &target, status)
-            })
-            .await;
+                tool.run(repo.as_ref(), &target, kind, snapshots)
+            };
+            let result = if crate::ui_runtime::current().uses_background_compute() {
+                smol::unblock(run).await
+            } else {
+                run()
+            };
+            drop(cleanup);
             if let Err(error) = result {
                 let _ = host.update(cx, |host, cx| {
                     host.push_toast(
@@ -217,9 +218,11 @@ impl PopoverHost {
             ContextMenuAction::SelectDiff { repo_id, target } => {
                 self.store.dispatch(Msg::SelectDiff { repo_id, target });
             }
-            ContextMenuAction::LaunchDifftool { repo_id, target } => {
-                self.launch_difftool(repo_id, target, cx);
-            }
+            ContextMenuAction::LaunchDifftool {
+                repo_id,
+                target,
+                kind,
+            } => self.launch_difftool(repo_id, target, kind, cx),
             ContextMenuAction::OpenFileContent {
                 repo_id,
                 source,

@@ -1290,6 +1290,20 @@ pub trait GitRepository: Send + Sync {
     fn text_attributes(&self, _path: &Path) -> Result<TextAttributes> {
         Ok(TextAttributes::default())
     }
+
+    fn write_external_diff(
+        &self,
+        _target: &DiffTarget,
+        _kind: FileStatusKind,
+        _directory: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<ExternalDiffFiles> {
+        cancellation.check_cancelled()?;
+        Err(Error::new(ErrorKind::Unsupported(
+            "external diff snapshots are not available for this backend",
+        )))
+    }
+
     fn diff_preview_text_file(
         &self,
         _target: &DiffTarget,
