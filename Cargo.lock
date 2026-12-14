@@ -692,7 +692,7 @@ dependencies = [
  "regex",
  "rustc-hash 2.1.4",
  "shlex",
- "syn 3.0.10",
+ "syn 2.0.119",
 ]
 
 [[package]]
@@ -8264,7 +8264,7 @@ source = "registry+https://github.com/rust-lang/crates.io-index"
 checksum = "32497e9a4c7b38532efcdebeef879707aa9f794296a4f0244f6f69e9bc8574bd"
 dependencies = [
  "fastrand",
- "getrandom 0.4.4",
+ "getrandom 0.3.4",
  "once_cell",
  "rustix",
  "windows-sys 0.52.0",
@@ -9205,9 +9205,9 @@ dependencies = [
 
 [[package]]
 name = "tree-sitter-python-orchard"
-version = "0.6.0"
+version = "0.6.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71bb020b95776c71a7af7dfd62d7bab61b86dbf6c67f988b3f73a58e54e0aee9"
+checksum = "0a04343db5064cef7e75216d8947d01df23799231728bb5ee5bcc7e51e9071a9"
 dependencies = [
  "cc",
  "tree-sitter-language",
