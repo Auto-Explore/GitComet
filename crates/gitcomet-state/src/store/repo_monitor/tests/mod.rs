@@ -926,6 +926,36 @@ fn watch_warnings_show_once_per_episode() {
 }
 
 #[test]
+fn linked_panes_refresh_on_activation_until_coverage_is_full() {
+    let mut monitors = RepoMonitorManager::new();
+    let id = RepoId(1);
+    let key = (id, 0, PathBuf::from("linked"));
+    let (release, wait) = mpsc::channel();
+    let (exited, done) = mpsc::channel();
+    let enabled = monitors.insert_blocked_monitor_for_test(id, wait, exited);
+    let handle = monitors.handles.remove(&id).unwrap();
+    let coverage = handle.coverage.clone();
+    monitors.worktree_handles.insert(key.clone(), handle);
+
+    for incomplete in [
+        RepoWatchCoverage::Unknown,
+        RepoWatchCoverage::Partial(RepoWatchDegradedReason::DiscoveryIncomplete),
+        RepoWatchCoverage::Disabled(WatchDisabledReason::NativeUnavailable),
+    ] {
+        coverage.replace(incomplete);
+        assert!(monitors.linked_needs_activation(&key));
+        coverage.replace(RepoWatchCoverage::Full);
+        assert!(!monitors.linked_needs_activation(&key));
+    }
+    enabled.store(false, Ordering::Relaxed);
+    assert!(monitors.linked_needs_activation(&key));
+    monitors.stop_all();
+    release.send(()).unwrap();
+    done.recv().unwrap();
+    assert!(monitors.linked_needs_activation(&key));
+}
+
+#[test]
 fn an_unavailable_linked_watcher_warns_once_per_failure() {
     let id = RepoId(1);
     let mut repo = crate::model::RepoState::new_opening(

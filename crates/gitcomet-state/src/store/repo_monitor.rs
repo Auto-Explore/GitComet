@@ -432,10 +432,7 @@ impl RepoMonitorManager {
     /// active, makes [`Self::unchanged_since_inactive`] false.
     pub(super) fn mark_inactive(&mut self, repo_id: RepoId) {
         match self.handles.get(&repo_id) {
-            Some(handle)
-                if handle.coverage.get() == RepoWatchCoverage::Full
-                    && handle.monitor_enabled.load(Ordering::Relaxed) =>
-            {
+            Some(handle) if handle.has_full_coverage() => {
                 self.inactive_marks
                     .insert(repo_id, handle.change_generation.load(Ordering::SeqCst));
             }
@@ -466,11 +463,7 @@ impl RepoMonitorManager {
             return false;
         };
         self.handles.get(&repo_id).is_some_and(|handle| {
-            handle.monitor_enabled.load(Ordering::Relaxed)
-                // A panicked monitor flushes nothing.
-                && !handle.join.is_finished()
-                && handle.coverage.get() == RepoWatchCoverage::Full
-                && handle.change_generation.load(Ordering::SeqCst) == mark
+            handle.has_full_coverage() && handle.change_generation.load(Ordering::SeqCst) == mark
         })
     }
 
@@ -625,9 +618,12 @@ impl RepoMonitorManager {
     }
 
     pub(super) fn linked_needs_activation(&self, key: &(RepoId, u64, PathBuf)) -> bool {
-        self.worktree_handles.get(key).is_none_or(|handle| {
-            handle.coverage.get().disabled_reason().is_some() || handle.join.is_finished()
-        })
+        // A partial watch can miss edits to an open linked pane even when
+        // the checkout's dirty counts haven't changed.
+        !self
+            .worktree_handles
+            .get(key)
+            .is_some_and(RepoMonitorHandle::has_full_coverage)
     }
 
     #[cfg(test)]
@@ -704,6 +700,14 @@ struct RepoMonitorHandle {
     leased: Arc<AtomicBool>,
     change_generation: Arc<AtomicU64>,
     coverage: Arc<MonitorCoverage>,
+}
+
+impl RepoMonitorHandle {
+    fn has_full_coverage(&self) -> bool {
+        self.monitor_enabled.load(Ordering::Relaxed)
+            && !self.join.is_finished()
+            && self.coverage.get() == RepoWatchCoverage::Full
+    }
 }
 
 #[derive(Default)]
