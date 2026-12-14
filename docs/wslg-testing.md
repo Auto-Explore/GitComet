@@ -55,6 +55,12 @@ When GitComet opens a repository through `\\wsl.localhost\<distro>` or `\\wsl$\<
    wslpath -w "$watch_repo"
    ```
 
+   In Windows PowerShell, check the printed path with `git -C '<printed path>' status` before opening GitComet.
+   If Git reports dubious ownership, verify that this is the disposable checkout you just created.
+   Trust only that checkout using the exact `safe.directory` value Git prints, including any `%(prefix)` portion.
+   If you added a global entry for this test, remove it afterwards with
+   `git config --global --fixed-value --unset-all safe.directory '<same value>'`.
+
 2. Open the printed path in the Windows build. The empty **Unstaged** list (**Untracked** in split view) should have a crossed-out eye and a **Refresh** button. Hover over the eye and check that the tooltip explains the WSL limitation.
 3. In the same shell, schedule a file creation and return to GitComet before it runs.
 
