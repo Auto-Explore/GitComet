@@ -690,7 +690,7 @@ fn status_menu_kind_for(
     let workdir = dir.path().to_path_buf();
     let menu = kind(repo_id, clicked.into(), dir.path());
 
-    let unstaged: Vec<_> = entries
+    let rows: Vec<_> = entries
         .iter()
         .map(|(path, kind)| gitcomet_core::domain::FileStatus {
             path: std::path::PathBuf::from(path),
@@ -698,6 +698,13 @@ fn status_menu_kind_for(
             conflict: None,
         })
         .collect();
+    let (staged, unstaged) = match menu {
+        PopoverKind::StatusFileMenu {
+            area: DiffArea::Staged,
+            ..
+        } => (rows, vec![]),
+        _ => (vec![], rows),
+    };
     let selection: Vec<std::path::PathBuf> =
         selection.iter().map(std::path::PathBuf::from).collect();
 
@@ -711,7 +718,7 @@ fn status_menu_kind_for(
             );
             repo.status = Loadable::Ready(
                 gitcomet_core::domain::RepoStatus {
-                    staged: std::sync::Arc::new(vec![]),
+                    staged: std::sync::Arc::new(staged),
                     unstaged: std::sync::Arc::new(unstaged),
                 }
                 .into(),
@@ -813,8 +820,47 @@ fn status_conflict_menu_offers_only_resolve_actions(cx: &mut gpui::TestAppContex
     )));
 }
 
-/// Git tracks a link to a directory as a file, so its "Resolve…" menu is the
-/// conflict menu, as its row menu is; following the link sent it to the row menu.
+#[gpui::test]
+fn staged_submodule_keeps_its_menu_before_the_sidebar_loads(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::FileStatusKind;
+    for initialized in [false, true] {
+        let model = status_menu_kind_for(
+            cx,
+            &[("lib", FileStatusKind::Modified)],
+            &[],
+            "lib",
+            |repo_id, path, root| {
+                std::fs::create_dir(root.join(&path)).unwrap();
+                if initialized {
+                    std::fs::write(
+                        root.join(&path).join(".git"),
+                        "gitdir: ../.git/modules/lib\n",
+                    )
+                    .unwrap();
+                }
+                PopoverKind::StatusFileMenu {
+                    repo_id,
+                    area: DiffArea::Staged,
+                    path,
+                }
+            },
+        );
+        let entries = menu_entries(&model);
+        assert_eq!(
+            entries.contains(&("Open submodule".into(), true)),
+            initialized
+        );
+        assert_eq!(
+            entries.contains(&("Change pointer…".into(), true)),
+            initialized
+        );
+        assert_eq!(
+            entries.contains(&("View diff in external tool".into(), true)),
+            !initialized
+        );
+    }
+}
+
 #[cfg(unix)]
 #[gpui::test]
 fn status_conflict_menu_treats_a_directory_link_as_a_file(cx: &mut gpui::TestAppContext) {
@@ -836,14 +882,39 @@ fn status_conflict_menu_treats_a_directory_link_as_a_file(cx: &mut gpui::TestApp
     );
 
     assert_eq!(
-        model.entry_labels(),
+        menu_entries(&model),
         [
-            "Resolve using ours",
-            "Resolve using theirs",
-            "Open in external merge tool",
-            "Discard changes",
+            ("Resolve using ours".into(), true),
+            ("Resolve using theirs".into(), true),
+            ("Open in external merge tool".into(), false),
+            ("Discard changes".into(), true),
         ]
     );
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn status_file_menu_disables_external_merge_for_a_dangling_symlink(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::FileStatusKind;
+
+    let model = status_menu_kind_for(
+        cx,
+        &[("link", FileStatusKind::Conflicted)],
+        &[],
+        "link",
+        |repo_id, path, root| {
+            std::os::unix::fs::symlink("missing", root.join(&path)).unwrap();
+            PopoverKind::StatusFileMenu {
+                repo_id,
+                area: DiffArea::Unstaged,
+                path,
+            }
+        },
+    );
+    let entries = menu_entries(&model);
+    assert!(entries.contains(&("Open in external merge tool".into(), false)));
+    assert!(entries.contains(&("Resolve using ours".into(), true)));
+    assert!(entries.contains(&("Resolve using theirs".into(), true)));
 }
 
 #[gpui::test]

@@ -710,13 +710,14 @@ impl super::GixRepo {
         logical_path: &Path,
     ) -> Result<()> {
         snapshot.rewind()?;
-        let Some(classified) =
-            pointer_candidate(snapshot)?.and_then(|bytes| classify_git_form(&bytes))
-        else {
+        let Some(pointer) = pointer_candidate(snapshot)?.and_then(|bytes| {
+            lfs::parse_pointer_like_git_lfs(&bytes)
+                .map(LargeFilePointer::Lfs)
+                .or_else(|| classify_git_form(&bytes).map(|classified| classified.pointer))
+        }) else {
             return Ok(());
         };
         let scan = self.committed_pointer_scan(repo);
-        let pointer = classified.pointer;
         if !scan.supports(&pointer) {
             return Ok(());
         }

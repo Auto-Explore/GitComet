@@ -1,4 +1,5 @@
 use super::*;
+use crate::git_cli::git_stdout;
 
 #[test]
 fn status_and_conflict_stages_cover_all_conflict_kinds() {
@@ -1023,6 +1024,97 @@ fn discard_resolves_merge_conflicts_as_ours_beside_plain_changes() {
         repo.join(".git/MERGE_HEAD").exists(),
         "the merge stays in progress"
     );
+}
+
+fn override_command(action: &str) -> gitcomet_core::external_tool::MergetoolCommand {
+    let exe = env!("CARGO_BIN_EXE_gitcomet-test-mergetool");
+    gitcomet_core::external_tool::MergetoolCommand::parse(&format!(
+        r#""{exe}" override-{action} $1 "$2" $3 $4"#,
+    ))
+    .unwrap()
+}
+
+#[test]
+fn launch_mergetool_override_uses_the_conflict_stages_and_stages_only_the_result() {
+    test_git_env::ensure_initialized();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    let name = "both $2 & sides.txt";
+    setup_both_modified_text_conflict(repo, name, "ours\n", "theirs\n");
+    run_git(repo, &["config", "merge.tool", "other"]);
+    run_git(repo, &["config", "mergetool.other.cmd", "touch unexpected"]);
+    run_git(repo, &["config", "mergetool.keepTemporaries", "true"]);
+    let config = fs::read(repo.join(".git/config")).unwrap();
+    let opened = GixBackend.open(repo).unwrap();
+    let result = opened
+        .launch_mergetool_with_command(Path::new(name), &override_command("merge"))
+        .unwrap();
+    assert!(result.success, "{result:?}");
+    let expected = b"base\nours\ntheirs\n";
+    assert_eq!(result.merged_contents.as_deref(), Some(expected.as_slice()));
+    assert_eq!(fs::read(repo.join(name)).unwrap(), expected);
+    assert_eq!(
+        git_stdout(repo, &["show", &format!(":{name}")]),
+        "base\nours\ntheirs"
+    );
+    assert!(git_stdout(repo, &["ls-files", "-u"]).is_empty());
+    assert!(!repo.join("unexpected").exists());
+    assert_eq!(fs::read(repo.join(".git/config")).unwrap(), config);
+    let inputs = fs::read_to_string(repo.join(format!("{name}.inputs"))).unwrap();
+    assert_eq!(inputs.lines().count(), 3);
+    for path in inputs.lines().map(Path::new) {
+        assert!(path.is_absolute() && !path.starts_with(repo));
+        assert!(!path.exists());
+    }
+}
+
+#[test]
+fn launch_mergetool_override_only_opens_unresolved_stages_even_without_a_base() {
+    test_git_env::ensure_initialized();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    setup_both_added_text_conflict(repo, "new.txt", "ours\n", "theirs\n");
+    let opened = GixBackend.open(repo).unwrap();
+    let command = override_command("merge");
+    let launch = || opened.launch_mergetool_with_command(Path::new("new.txt"), &command);
+    let result = launch().unwrap();
+    assert!(result.success, "{result:?}");
+    assert_eq!(git_stdout(repo, &["show", ":new.txt"]), "ours\ntheirs");
+
+    fs::remove_file(repo.join("new.txt.inputs")).unwrap();
+    fs::write(repo.join("new.txt"), "later edit\n").unwrap();
+    let retry = launch();
+    assert!(!repo.join("new.txt.inputs").exists(), "{retry:?}");
+    assert!(retry.unwrap_err().to_string().contains("no longer"));
+    assert_eq!(fs::read(repo.join("new.txt")).unwrap(), b"later edit\n");
+    assert_eq!(git_stdout(repo, &["show", ":new.txt"]), "ours\ntheirs");
+}
+
+#[test]
+fn launch_mergetool_override_keeps_failed_or_unresolved_conflicts_unstaged() {
+    test_git_env::ensure_initialized();
+    for action in ["fail", "markers", "noop"] {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        setup_both_modified_text_conflict(repo, "a.txt", "ours\n", "theirs\n");
+        let index = git_stdout(repo, &["ls-files", "-u"]);
+        assert!(!index.is_empty());
+        let opened = GixBackend.open(repo).unwrap();
+        let result =
+            opened.launch_mergetool_with_command(Path::new("a.txt"), &override_command(action));
+        if action == "markers" {
+            let error = result.unwrap_err();
+            assert!(
+                error.to_string().contains("unresolved conflict markers"),
+                "{error}"
+            );
+        } else {
+            let result = result.unwrap();
+            assert!(!result.success, "{result:?}");
+            assert_eq!(result.output.exit_code, Some(i32::from(action == "fail")));
+        }
+        assert_eq!(git_stdout(repo, &["ls-files", "-u"]), index);
+    }
 }
 
 #[cfg(unix)]

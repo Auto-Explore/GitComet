@@ -14,7 +14,6 @@ pub(crate) use gitcomet_ui_kit::{
     window_focus,
 };
 mod assets;
-mod command_words;
 mod environment;
 mod external_editor;
 pub mod http;

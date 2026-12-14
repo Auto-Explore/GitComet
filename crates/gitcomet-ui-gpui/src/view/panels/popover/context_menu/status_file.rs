@@ -46,15 +46,17 @@ pub(super) fn model(
     let is_deleted = change == Some(FileStatusKind::Deleted);
     let is_unstaged_conflicted = unstaged == Some(FileStatusKind::Conflicted);
     let is_conflicted = is_unstaged_conflicted || staged == Some(FileStatusKind::Conflicted);
+    let file_type = repo.and_then(|repo| worktree_file_type(repo, path));
 
-    let submodule_menu_state = repo.and_then(|repo| {
-        if change? == FileStatusKind::Untracked {
+    let submodule_menu_state = change.and_then(|kind| {
+        if kind == FileStatusKind::Untracked {
             return None;
         }
 
         let menu_state = submodule::menu_state(this, repo_id, path);
         if menu_state.status.is_some()
-            || (area == DiffArea::Unstaged && !is_deleted && is_directory(repo, path))
+            || (file_type.is_some_and(|kind| kind.is_dir())
+                && (menu_state.can_open || (area == DiffArea::Unstaged && !is_deleted)))
         {
             Some(menu_state)
         } else {
@@ -104,7 +106,12 @@ pub(super) fn model(
             }),
         });
         if area == DiffArea::Unstaged && is_unstaged_conflicted {
-            items.push(external_merge_entry(repo_id, path, use_selection));
+            items.push(external_merge_entry(
+                repo_id,
+                path,
+                use_selection,
+                file_type,
+            ));
         }
     }
 
@@ -368,8 +375,9 @@ pub(super) fn conflict_model(
             .map(|status| status.kind),
         Some(gitcomet_core::domain::FileStatusKind::Conflicted)
     );
-    let is_submodule =
-        submodule::menu_state(this, repo_id, path).status.is_some() || is_directory(repo, path);
+    let file_type = worktree_file_type(repo, path);
+    let is_submodule = submodule::menu_state(this, repo_id, path).status.is_some()
+        || file_type.is_some_and(|kind| kind.is_dir());
     if !is_unstaged_conflicted || is_submodule {
         return model(this, repo_id, area, path, None, cx);
     }
@@ -399,7 +407,12 @@ pub(super) fn conflict_model(
     items.push(ContextMenuItem::Separator);
     push_conflict_resolve_entries(&mut items, repo_id, area, path, selected_count);
     if area == DiffArea::Unstaged {
-        items.push(external_merge_entry(repo_id, path, use_selection));
+        items.push(external_merge_entry(
+            repo_id,
+            path,
+            use_selection,
+            file_type,
+        ));
     }
     items.push(ContextMenuItem::Separator);
     items.push(discard_changes_entry(
@@ -413,13 +426,13 @@ pub(super) fn conflict_model(
     ContextMenuModel::new(items)
 }
 
-/// A real directory, never a link to one: Git tracks the link as a file.
-fn is_directory(repo: &RepoState, path: &std::path::Path) -> bool {
+fn worktree_file_type(repo: &RepoState, path: &std::path::Path) -> Option<std::fs::FileType> {
     repo.spec
         .workdir
         .join(path)
         .symlink_metadata()
-        .is_ok_and(|metadata| metadata.is_dir())
+        .ok()
+        .map(|metadata| metadata.file_type())
 }
 
 /// Ours and theirs, shared by the row menu and the "Resolve…" menu. Opening
@@ -471,6 +484,7 @@ fn external_merge_entry(
     repo_id: RepoId,
     path: &std::path::Path,
     use_selection: bool,
+    file_type: Option<std::fs::FileType>,
 ) -> ContextMenuItem {
     ContextMenuItem::Entry {
         label: if use_selection {
@@ -480,7 +494,7 @@ fn external_merge_entry(
         },
         icon: Some("icons/open_external.svg".into()),
         shortcut: None,
-        disabled: use_selection,
+        disabled: use_selection || file_type.is_some_and(|kind| kind.is_symlink()),
         action: Box::new(ContextMenuAction::LaunchMergetool {
             repo_id,
             path: path.to_path_buf(),

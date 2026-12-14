@@ -3,6 +3,9 @@
     reason = "scans desktop entries and PATH for installed editors"
 )]
 
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+use gitcomet_core::external_tool::is_executable_program;
+use gitcomet_core::external_tool::{find_first_program, find_programs};
 use gitcomet_core::process::background_command;
 use gitcomet_state::session::{self, ExternalCodeEditorSetting};
 use std::collections::BTreeSet;
@@ -749,10 +752,11 @@ fn terminal_editor_launch_command(
 }
 
 fn custom_launch_args(raw: &str, target: &Path) -> Result<Vec<OsString>, ExternalEditorError> {
-    let tokens =
-        crate::command_words::split(raw).map_err(|crate::command_words::UnclosedQuote(q)| {
+    let tokens = gitcomet_core::command_words::split(raw).map_err(
+        |gitcomet_core::command_words::UnclosedQuote(q)| {
             ExternalEditorError::InvalidCustomArguments(format!("unclosed {q} quote"))
-        })?;
+        },
+    )?;
     let saw_placeholder = tokens
         .iter()
         .any(|token| token.contains(CUSTOM_PATH_PLACEHOLDER));
@@ -860,79 +864,6 @@ fn macos_app_bundle_launch_command(
         program: PathBuf::from("open"),
         args,
     })
-}
-
-fn find_programs(path_dirs: &[PathBuf], names: &[&str]) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    for dir in path_dirs {
-        for name in names {
-            for candidate in program_candidates(dir, name) {
-                if is_executable_program(&candidate) && !found.iter().any(|p| p == &candidate) {
-                    found.push(candidate);
-                }
-            }
-        }
-    }
-    found
-}
-
-fn is_executable_program(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-
-        std::fs::metadata(path)
-            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-    }
-
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
-}
-
-fn find_first_program(path_dirs: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
-    find_programs(path_dirs, names).into_iter().next()
-}
-
-#[cfg(any(windows, test))]
-pub(crate) fn resolve_tool_program(program: &str, path: &std::ffi::OsStr) -> PathBuf {
-    let executable = Path::new(program);
-    if executable.file_name() == Some(executable.as_os_str()) && executable.extension().is_none() {
-        let directories = env::split_paths(path).collect::<Vec<_>>();
-        if let Some(found) = find_first_program(&directories, &[program]) {
-            return found;
-        }
-    }
-    executable.to_path_buf()
-}
-
-fn program_candidates(dir: &Path, name: &str) -> Vec<PathBuf> {
-    if Path::new(name).extension().is_some() {
-        return vec![dir.join(name)];
-    }
-
-    // Windows cannot execute extensionless files, so the bare launcher (e.g. a
-    // unix shell script shipped alongside the real `.exe`) must be ignored,
-    // otherwise the same editor is detected twice.
-    #[cfg(windows)]
-    {
-        vec![
-            dir.join(format!("{name}.exe")),
-            dir.join(format!("{name}.cmd")),
-            dir.join(format!("{name}.bat")),
-        ]
-    }
-
-    #[cfg(not(windows))]
-    {
-        vec![
-            dir.join(name),
-            dir.join(format!("{name}.exe")),
-            dir.join(format!("{name}.cmd")),
-            dir.join(format!("{name}.bat")),
-        ]
-    }
 }
 
 fn detect_terminal_launcher(env: &ExternalEditorDetectionEnv) -> Option<PathBuf> {

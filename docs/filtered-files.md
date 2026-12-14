@@ -34,6 +34,8 @@ The rows of a converted diff are not the lines Git stores, so two features that 
 
 ## Commands and temporary files
 
-GitComet runs the commands your Git config names, as `git diff` would. A stored version is converted once each time its diff is opened. The working file is converted again whenever the diff reloads.
+When preparing an external diff, GitComet checks the source of the active filter’s `smudge` and `process` commands. If a command comes from the repository and has no trusted alternative, GitComet stops before opening the viewer and shows how to approve the filter for that repository. Review the filter before granting consent. In a bare repository, each revision supplies its own `.gitattributes`.
+
+For the diff pane, GitComet runs the commands your Git config names, as `git diff` would. A stored version is converted once each time its diff is opened. The working file is converted again whenever the diff reloads.
 
 Converted text is written to a private temporary file. GitComet deletes it when the diff that shows it closes, and does not write Git's `refs/notes/textconv` cache.

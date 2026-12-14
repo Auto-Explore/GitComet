@@ -83,7 +83,7 @@ pub(crate) struct PreparedWindowBootstrap {
 impl PreparedWindowBootstrap {
     pub(crate) fn new(store: &AppStore, config: GitCometViewConfig, cx: &mut App) -> Self {
         let mut bootstrap = Self::from_session(store, config, session::load(), cx);
-        super::external_diff::CommandSetting::initialize(&bootstrap.ui_session, cx);
+        super::external_tools::ExternalTool::initialize(&bootstrap.ui_session, cx);
         if !cfg!(test)
             && let Some(handoff) = bootstrap.begin_git_probe_handoff(store)
         {

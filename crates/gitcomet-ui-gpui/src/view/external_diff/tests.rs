@@ -1,65 +1,40 @@
-use super::{Snapshots, Tool};
+use super::Snapshots;
 use crate::test_support::git;
 use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, FileStatusKind};
+#[cfg(unix)]
+use gitcomet_core::external_tool::DifftoolCommand;
 use gitcomet_core::services::GitBackend as _;
 use std::fs;
 use std::path::Path;
 
 #[test]
-fn expands_arguments_once_after_parsing_quotes() {
-    let tool =
-        Tool::parse(r#""/my tools/compare" --label "two words" --prefix "" --right=$2 "$1" $2"#)
-            .unwrap();
-    let command = tool.command(Path::new("one $2; 'a'"), Path::new("two $1 & b"));
-    assert_eq!(command.get_program(), "/my tools/compare");
-    assert_eq!(
-        command.get_args().collect::<Vec<_>>(),
-        [
-            "--label",
-            "two words",
-            "--prefix",
-            "",
-            "--right=two $1 & b",
-            "one $2; 'a'",
-            "two $1 & b"
-        ]
-    );
-}
+#[cfg(unix)]
+fn only_kdiff3_can_report_differences_with_exit_one() {
+    use gitcomet_core::domain::ExternalDiffFiles;
+    use gitcomet_core::services::CancellationToken;
+    use std::os::unix::fs::PermissionsExt as _;
 
-/// A POSIX splitter drops these backslashes and launches `C:Toolsmeld.exe`.
-#[test]
-fn keeps_backslashes_in_unquoted_windows_paths() {
-    let tool = Tool::parse(r"C:\Tools\meld.exe --output=D:\out $1 $2").unwrap();
-    let command = tool.command(Path::new("old"), Path::new("new"));
-    assert_eq!(command.get_program(), r"C:\Tools\meld.exe");
-    assert_eq!(
-        command.get_args().collect::<Vec<_>>(),
-        [r"--output=D:\out", "old", "new"]
-    );
-}
-
-#[test]
-fn keeps_unc_paths_in_quoted_and_unquoted_commands() {
-    let tool = Tool::parse(r#""\\server\tools share\diff.exe" \\server\logs $1 $2"#).unwrap();
-    let command = tool.command(Path::new("old"), Path::new("new"));
-    assert_eq!(command.get_program(), r"\\server\tools share\diff.exe");
-    assert_eq!(command.get_args().next().unwrap(), r"\\server\logs");
-}
-
-#[test]
-fn rejects_invalid_commands_before_launch() {
-    for command in [
-        "",
-        "'' $1 $2",
-        "'' meld $1 $2",
-        "$1 $2",
-        "meld $1",
-        "meld $2",
-        "meld $10 $2",
-        "meld '$1 $2",
-    ] {
-        assert!(Tool::parse(command).is_err(), "{command}");
-    }
+    let dir = tempfile::tempdir().unwrap();
+    let run = |program: &str, body: &str| {
+        let executable = dir.path().join(program);
+        fs::write(&executable, format!("#!/bin/sh\n{body}\n")).unwrap();
+        fs::set_permissions(&executable, fs::Permissions::from_mode(0o700)).unwrap();
+        let tool = DifftoolCommand::parse(&format!(r#""{}" $1 $2"#, executable.display())).unwrap();
+        super::run_diff(
+            &tool,
+            ExternalDiffFiles {
+                old: "old".into(),
+                new: "new".into(),
+            },
+            &CancellationToken::new(),
+        )
+    };
+    run("kdiff3", "exit 1").unwrap();
+    let comparison = "echo 'org.kde.kdiff3: Diff: A <-> B' >&2; exit 1";
+    run("KDiff3.exe", comparison).unwrap();
+    assert!(run("compare", comparison).is_err());
+    assert!(run("not-kdiff3", "exit 1").is_err());
+    assert!(run("kdiff3", "echo failure >&2; exit 2").is_err());
 }
 
 #[test]
@@ -83,18 +58,19 @@ printf edited > "$2"
 "#,
     )
     .unwrap();
-    let tool = Tool::parse(&format!(
+    let tool = DifftoolCommand::parse(&format!(
         "sh {} $1 $2",
         shlex::try_quote(script.to_str().unwrap()).unwrap()
     ))
     .unwrap();
-    tool.run(
-        repo.as_ref(),
-        &DiffTarget::working_tree(path.into(), DiffArea::Unstaged),
-        FileStatusKind::Modified,
-        Snapshots::default(),
-    )
-    .unwrap();
+    Snapshots::default()
+        .run(
+            repo.as_ref(),
+            &DiffTarget::working_tree(path.into(), DiffArea::Unstaged),
+            FileStatusKind::Modified,
+            Some(tool),
+        )
+        .unwrap();
     assert_eq!(
         fs::read(root.join("compare files.sh.output")).unwrap(),
         b"beforeafter"

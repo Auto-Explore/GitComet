@@ -1,7 +1,9 @@
 use super::{gix_first_parent_optional, gix_revision_path_blob_entry_optional};
-use crate::repo::large_files::{ANNEX_FILTER_DRIVER, LFS_FILTER_DRIVER};
 use crate::repo::{GixRepo, history, status};
-use crate::util::{path_buf_from_git_bytes, run_git_parsed_stdout_cancellable};
+use crate::util::{
+    disable_fsmonitor, path_buf_from_git_bytes, run_git_capture_bytes_cancellable,
+    run_git_parsed_stdout_cancellable,
+};
 use gitcomet_core::domain::{DiffArea, DiffTarget, ExternalDiffFiles, FileStatusKind};
 use gitcomet_core::error::{Error, ErrorKind};
 use gitcomet_core::path_utils::validated_repo_relative_path;
@@ -12,12 +14,19 @@ use std::ffi::OsString;
 use std::fs::{self, File};
 use std::io::{self, Write};
 use std::path::{Path, PathBuf};
-use std::process::Command;
+
+mod filters;
 
 enum Input {
     Absent,
     Worktree,
-    Blob { id: gix::ObjectId, link: bool },
+    Blob(CheckoutBlob),
+}
+
+struct CheckoutBlob {
+    id: gix::ObjectId,
+    link: bool,
+    attribute_tree: Option<gix::ObjectId>,
 }
 
 fn unavailable(path: &Path) -> Error {
@@ -30,17 +39,21 @@ fn unavailable(path: &Path) -> Error {
 fn revision(repo: &gix::Repository, rev: &str, path: &Path) -> Result<Input> {
     let entry =
         gix_revision_path_blob_entry_optional(repo, rev, path)?.ok_or_else(|| unavailable(path))?;
-    Ok(Input::Blob {
+    Ok(Input::Blob(CheckoutBlob {
         id: entry.object_id,
         link: entry.mode.is_link(),
-    })
+        attribute_tree: repo.is_bare().then_some(entry.tree_id),
+    }))
 }
 
-fn index_blob(id: gix::ObjectId, mode: gix::index::entry::Mode) -> Result<Input> {
+fn index_blob(id: gix::ObjectId, mode: gix::index::entry::Mode) -> Result<CheckoutBlob> {
     use gix::index::entry::Mode;
     match mode {
-        Mode::FILE | Mode::FILE_EXECUTABLE => Ok(Input::Blob { id, link: false }),
-        Mode::SYMLINK => Ok(Input::Blob { id, link: true }),
+        Mode::FILE | Mode::FILE_EXECUTABLE | Mode::SYMLINK => Ok(CheckoutBlob {
+            id,
+            link: mode == Mode::SYMLINK,
+            attribute_tree: None,
+        }),
         _ => Err(Error::new(ErrorKind::Unsupported(
             "Select a regular file or symlink.",
         ))),
@@ -58,7 +71,47 @@ fn index(repo: &gix::Repository, path: &Path) -> Result<Input> {
     let entry = index
         .entry_by_path_and_stage(key.as_ref(), gix::index::entry::Stage::Unconflicted)
         .ok_or_else(|| unavailable(path))?;
-    index_blob(entry.id, entry.mode)
+    index_blob(entry.id, entry.mode).map(Input::Blob)
+}
+
+fn skipped_worktree_blob(repo: &gix::Repository, path: &Path) -> Result<Option<CheckoutBlob>> {
+    use gix::index::entry::{Flags, Stage};
+
+    let index = status::current_index(repo)?;
+    let key = git_path(path)?;
+    if let Some(entry) = index.entry_by_path_and_stage(key.as_ref(), Stage::Unconflicted) {
+        return entry
+            .flags
+            .contains(Flags::SKIP_WORKTREE)
+            .then(|| index_blob(entry.id, entry.mode))
+            .transpose();
+    }
+    if index.is_sparse() {
+        for (slash, _) in key.iter().enumerate().filter(|(_, byte)| **byte == b'/') {
+            if let Some(dir) = index.entry_by_path_and_stage(&key[..=slash], Stage::Unconflicted)
+                && dir.mode.is_sparse()
+                && dir.flags.contains(Flags::SKIP_WORKTREE)
+            {
+                let tree = repo.find_tree(dir.id).map_err(|_| unavailable(path))?;
+                let entry = tree
+                    .lookup_entry_by_path(
+                        gix::path::from_byte_slice(&key[slash + 1..])
+                            .map_err(|_| unavailable(path))?,
+                    )
+                    .map_err(|_| unavailable(path))?
+                    .ok_or_else(|| unavailable(path))?;
+                if !entry.mode().is_blob_or_symlink() {
+                    return Err(unavailable(path));
+                }
+                return Ok(Some(CheckoutBlob {
+                    id: entry.object_id(),
+                    link: entry.mode().is_link(),
+                    attribute_tree: None,
+                }));
+            }
+        }
+    }
+    Ok(None)
 }
 
 fn staged_rename(repo: &gix::Repository, path: &Path) -> Result<(PathBuf, Input, Input)> {
@@ -86,8 +139,8 @@ fn staged_rename(repo: &gix::Repository, path: &Path) -> Result<(PathBuf, Input,
                 path_buf_from_git_bytes(&source_location, "staged rename source").or_error()?;
             rename = Some((
                 validated_repo_relative_path(&source).or_error()?,
-                index_blob(source_id.into_owned(), source_entry_mode).or_error()?,
-                index_blob(id.into_owned(), entry_mode).or_error()?,
+                Input::Blob(index_blob(source_id.into_owned(), source_entry_mode).or_error()?),
+                Input::Blob(index_blob(id.into_owned(), entry_mode).or_error()?),
             ));
             return Ok(ControlFlow::Break(()));
         }
@@ -175,40 +228,6 @@ fn inputs(
     Ok((old_path, old, new))
 }
 
-fn checkout_filters(command: &mut Command, repo: &gix::Repository) {
-    for driver in [LFS_FILTER_DRIVER, ANNEX_FILTER_DRIVER] {
-        for setting in ["process=", "smudge=", "required=false"] {
-            command.arg("-c").arg(format!("filter.{driver}.{setting}"));
-        }
-    }
-
-    let snapshot = repo.config_snapshot();
-    let config = snapshot.plumbing();
-    for section in config.sections_by_name("filter").into_iter().flatten() {
-        let Some(driver) = section
-            .header()
-            .subsection_name()
-            .and_then(|name| std::str::from_utf8(name).ok())
-        else {
-            continue;
-        };
-        if matches!(driver, LFS_FILTER_DRIVER | ANNEX_FILTER_DRIVER)
-            || driver.contains(['=', '\n', '\0'])
-        {
-            continue;
-        }
-        if ["process", "smudge"].into_iter().any(|key| {
-            config
-                .string_by("filter", driver, key)
-                .is_some_and(|command| !command.is_empty())
-        }) {
-            command
-                .arg("-c")
-                .arg(format!("filter.{driver}.required=true"));
-        }
-    }
-}
-
 impl GixRepo {
     pub(in crate::repo) fn write_external_diff_impl(
         &self,
@@ -242,10 +261,22 @@ impl GixRepo {
             let mut file = File::create_new(&destination)?;
             match input {
                 Input::Absent => return Ok(destination),
-                Input::Worktree => copy_worktree(&self.spec.workdir, name, &mut file)
-                    .map_err(|e| Error::from(e).with_context("read working file", Some(name)))?,
-                Input::Blob { id, link } => {
-                    file = self.checkout_blob(&repo, name, id, link, file, cancellation)?;
+                Input::Worktree => {
+                    if let Err(error) = copy_worktree(&self.spec.workdir, name, &mut file) {
+                        if error.kind() == io::ErrorKind::NotFound
+                            && matches!(target, DiffTarget::CommitRange { .. })
+                            && let Some(blob) = skipped_worktree_blob(&repo, name)?
+                        {
+                            file = self.checkout_blob(&repo, name, blob, file, cancellation)?;
+                        } else {
+                            return Err(
+                                Error::from(error).with_context("read working file", Some(name))
+                            );
+                        }
+                    }
+                }
+                Input::Blob(blob) => {
+                    file = self.checkout_blob(&repo, name, blob, file, cancellation)?;
                 }
             }
             self.resolve_external_diff_payload(&repo, &mut file, name)?;
@@ -261,22 +292,41 @@ impl GixRepo {
         &self,
         repo: &gix::Repository,
         path: &Path,
-        id: gix::ObjectId,
-        link: bool,
+        blob: CheckoutBlob,
         mut file: File,
         cancellation: &CancellationToken,
     ) -> Result<File> {
         let mut command = self.git_workdir_cmd();
-        if link {
+        if blob.link {
             command.args(["cat-file", "blob"]);
         } else {
+            let mut attributes = self.git_workdir_cmd();
+            disable_fsmonitor(&mut attributes);
+            disable_fsmonitor(&mut command);
+            if let Some(tree) = blob.attribute_tree {
+                let source = format!("--attr-source={tree}");
+                command.arg(&source);
+                attributes.arg(&source);
+            }
+            let key = git_path(path)?;
+            let name = gix::path::from_byte_slice(&key).map_err(|_| unavailable(path))?;
+            attributes
+                .args(["check-attr", "-z", "--all", "--"])
+                .arg(name);
+            let attributes =
+                run_git_capture_bytes_cancellable(attributes, "git check-attr", cancellation)?;
+            filters::configure(
+                &mut command,
+                self.git_workdir_cmd(),
+                repo,
+                &attributes,
+                cancellation,
+            )?;
             let mut path_arg = OsString::from("--path=");
-            path_arg
-                .push(gix::path::from_byte_slice(&git_path(path)?).map_err(|_| unavailable(path))?);
-            checkout_filters(&mut command, repo);
+            path_arg.push(name);
             command.args(["cat-file", "--filters"]).arg(path_arg);
         }
-        command.arg(id.to_string());
+        command.arg(blob.id.to_string());
         run_git_parsed_stdout_cancellable(
             command,
             "git cat-file",

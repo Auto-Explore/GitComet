@@ -2,12 +2,12 @@
 
 /// The quote character a command opened and never closed.
 #[derive(Debug, Eq, PartialEq)]
-pub(crate) struct UnclosedQuote(pub(crate) char);
+pub struct UnclosedQuote(pub char);
 
 /// Words split on unquoted whitespace. A backslash escapes only a quote, a
 /// backslash or whitespace, so a Windows path such as `C:\Tools\meld.exe`
 /// stays whole.
-pub(crate) fn split(raw: &str) -> Result<Vec<String>, UnclosedQuote> {
+pub fn split(raw: &str) -> Result<Vec<String>, UnclosedQuote> {
     let mut words = Vec::new();
     let mut current = String::new();
     let mut quote: Option<char> = None;

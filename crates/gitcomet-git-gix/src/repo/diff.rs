@@ -1692,6 +1692,7 @@ enum IndexUnconflictedBlobId {
 }
 
 struct RevisionPathBlobEntry {
+    tree_id: gix::ObjectId,
     object_id: gix::ObjectId,
     size: u64,
     mode: gix::objs::tree::EntryMode,
@@ -1839,6 +1840,7 @@ fn gix_revision_path_blob_entry_optional(
     }
 
     Ok(Some(RevisionPathBlobEntry {
+        tree_id: tree.id,
         object_id,
         size: header.size(),
         mode: entry.mode(),

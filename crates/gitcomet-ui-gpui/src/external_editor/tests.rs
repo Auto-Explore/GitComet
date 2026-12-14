@@ -193,11 +193,14 @@ fn bare_tool_names_resolve_windows_launchers_in_path_order() {
     for launcher in ["code.bat", "code.cmd", "code.exe"] {
         let file = first.path().join(launcher);
         touch_executable(&file);
-        assert_eq!(super::resolve_tool_program("code", &path), file);
+        assert_eq!(
+            gitcomet_core::external_tool::resolve_tool_program("code", &path),
+            file
+        );
     }
     let explicit = last.path().join("code");
     assert_eq!(
-        super::resolve_tool_program(explicit.to_str().unwrap(), &path),
+        gitcomet_core::external_tool::resolve_tool_program(explicit.to_str().unwrap(), &path),
         explicit
     );
 }

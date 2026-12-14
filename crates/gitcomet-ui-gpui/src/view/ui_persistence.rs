@@ -279,6 +279,7 @@ impl GitCometView {
                             git_executable_path: None,
                             external_code_editor: None,
                             external_diff_command: None,
+                            external_merge_command: None,
                         };
 
                         Some(settings)

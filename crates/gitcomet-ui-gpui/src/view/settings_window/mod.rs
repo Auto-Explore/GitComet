@@ -2,6 +2,7 @@ use super::*;
 use crate::appearance::{Appearance, FontRole, UiDensity};
 use crate::preference_writer::PreferenceWriter;
 use crate::ui_scale;
+use crate::view::external_tools::ExternalTool;
 use crate::view::preference_change::PreferenceChange;
 use gitcomet_core::domain::HistoryMode;
 use gitcomet_core::process::{
@@ -519,7 +520,8 @@ impl SettingsCategory {
             Self::Diff => {
                 "diff engine difftastic structural line by line mode scroll sync show whitespace changes reveal whitespace characters \
                  word wrap show line numbers unified split render comments as italic font style \
-                 external diff tool command difftool meld diffuse beyond compare external merge tool mergetool"
+                 external diff tool command difftool meld diffuse beyond compare use git default reset diff.guitool diff.tool \
+                 external merge tool external merge command mergetool merge.guitool merge.tool kdiff3"
             }
             Self::FileEditing => {
                 "file editing edit file auto save autosave save automatically editor"
@@ -622,6 +624,12 @@ enum ExternalEditorOptionsState {
         _task: gpui::Task<()>,
     },
     Loaded,
+}
+
+struct ExternalToolInput {
+    input: Entity<components::TextInput>,
+    _subscription: gpui::Subscription,
+    save_error: Option<String>,
 }
 
 pub(crate) struct SettingsWindowView {
@@ -741,9 +749,8 @@ pub(crate) struct SettingsWindowView {
     git_executable_mode: GitExecutableMode,
     git_custom_path_draft: String,
     git_executable_input: Entity<components::TextInput>,
-    external_diff_input: Entity<components::TextInput>,
-    _external_diff_subscription: gpui::Subscription,
-    external_diff_save_error: Option<String>,
+    external_diff: ExternalToolInput,
+    external_merge: ExternalToolInput,
     external_editor_setting: Option<ExternalCodeEditorSetting>,
     external_editor_custom_path_draft: String,
     external_editor_custom_arguments_draft: String,
@@ -1304,8 +1311,7 @@ impl SettingsWindowView {
                 cx.notify();
             });
 
-        let (external_diff_input, external_diff_subscription) =
-            Self::external_diff_input(&ui_session, window, cx);
+        ExternalTool::initialize(&ui_session, cx);
         let external_editor_custom_path_input = Self::tool_input(
             "/path/to/editor",
             external_editor_custom_path_draft.clone(),
@@ -1596,9 +1602,8 @@ impl SettingsWindowView {
             git_custom_path_draft,
             git_executable_input,
             external_editor_setting,
-            external_diff_input,
-            _external_diff_subscription: external_diff_subscription,
-            external_diff_save_error: None,
+            external_diff: Self::external_tool_input(ExternalTool::Diff, window, cx),
+            external_merge: Self::external_tool_input(ExternalTool::Merge, window, cx),
             external_editor_custom_path_draft,
             external_editor_custom_arguments_draft,
             external_editor_custom_path_input,

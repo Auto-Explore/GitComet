@@ -1188,7 +1188,7 @@ impl SettingsWindowView {
             }
         }
         diff_card = diff_card
-            .child(self.external_diff_settings(theme, cx))
+            .children(self.external_tool_settings(theme, cx))
             .child(diff_content_mode_row);
 
         if self.expanded_section == Some(SettingsSection::DiffContentMode) {
@@ -1372,35 +1372,91 @@ impl SettingsWindowView {
         )
     }
 
-    fn external_diff_settings(&self, theme: AppTheme, cx: &gpui::App) -> Stateful<gpui::Div> {
-        use crate::view::external_diff::{CommandSetting, Tool};
-        let error = self
-            .external_diff_save_error
-            .as_deref()
-            .or_else(|| CommandSetting::current(cx).and_then(|command| Tool::parse(command).err()));
-        self.detail_container("settings_window_external_diff_tool", theme)
-            .child(div().px_2().pt_1().child("External diff command"))
-            .child(div().px_2().w_full().min_w(px(0.0)).child(self.external_diff_input.clone()))
+    fn external_tool_settings(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> [Stateful<gpui::Div>; 2] {
+        [ExternalTool::Diff, ExternalTool::Merge]
+            .map(|kind| self.external_tool_row(kind, theme, cx))
+    }
+
+    fn external_tool_row(
+        &self,
+        kind: ExternalTool,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        use gitcomet_core::external_tool::{DifftoolCommand, MergetoolCommand};
+        let command = kind.current(cx);
+        let (field, id, reset_id, label, hint) = match kind {
+            ExternalTool::Diff => (
+                &self.external_diff,
+                "settings_window_external_diff_tool",
+                "settings_window_external_diff_reset",
+                "External diff command",
+                if command.is_none() {
+                    "Uses Git’s diff.guitool, then diff.tool. Enter a command such as meld $1 $2 to override it."
+                } else {
+                    "$1 is the old file and $2 is the new file. Use a command that waits until you close the comparison."
+                },
+            ),
+            ExternalTool::Merge => (
+                &self.external_merge,
+                "settings_window_external_merge_tool",
+                "settings_window_external_merge_reset",
+                "External merge command",
+                if command.is_none() {
+                    "Uses Git’s merge.tool or merge.guitool. Enter a command such as kdiff3 $1 $2 $3 -o $4 to override it."
+                } else {
+                    "$1 is base, $2 is ours and $3 is theirs. Write the result to $4 and wait until the merge is complete."
+                },
+            ),
+        };
+        let error = field.save_error.as_deref().or_else(|| {
+            command.and_then(|text| match kind {
+                ExternalTool::Diff => DifftoolCommand::parse(text).err(),
+                ExternalTool::Merge => MergetoolCommand::parse(text).err(),
+            })
+        });
+        let input = field.input.clone();
+        let reset = components::Button::new(reset_id, "Use Git default")
+            .style(components::ButtonStyle::Outlined)
+            .disabled(command.is_none())
+            .on_click(theme, cx, move |_, _, _, cx| {
+                input.update(cx, |input, cx| input.set_text("", cx));
+            });
+        self.detail_container(id, theme)
             .child(
                 div()
                     .px_2()
-                    .text_size(theme.ui_text(12.0))
-                    .text_color(if error.is_some() {
-                        theme.colors.status.danger.foreground
-                    } else {
-                        theme.colors.foreground.secondary
-                    })
-                    .child(error.unwrap_or(
-                        "$1 is the old file and $2 is the new file. Use a command that waits until you close the comparison."
-                    ).to_owned()),
+                    .pt_1()
+                    .text_size(theme.ui_text(14.0))
+                    .child(label),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w(px(0.0)).child(field.input.clone()))
+                    .child(reset),
             )
             .child(
                 div()
                     .px_2()
                     .pb_1()
                     .text_size(theme.ui_text(12.0))
-                    .text_color(theme.colors.foreground.secondary)
-                    .child("External merges use Git’s merge.tool or merge.guitool setting."),
+                    .text_color(if error.is_some() {
+                        theme.colors.status.danger.foreground
+                    } else {
+                        theme.colors.foreground.secondary
+                    })
+                    .child(error.unwrap_or(hint).to_owned()),
             )
     }
 

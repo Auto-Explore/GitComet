@@ -1274,7 +1274,7 @@ pub enum Msg {
     },
     LaunchMergetool {
         repo_id: RepoId,
-        path: PathBuf,
+        merge: super::MergetoolRequest,
     },
     RecordConflictAutosolveTelemetry {
         repo_id: RepoId,

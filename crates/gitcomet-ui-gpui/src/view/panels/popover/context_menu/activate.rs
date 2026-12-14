@@ -11,9 +11,12 @@ use super::{
     resolve_checkout_file_path, session,
 };
 use crate::view::WorktreePopoverKind;
-use crate::view::external_diff::{CommandSetting, Snapshots, Tool};
+use crate::view::external_diff::Snapshots;
+use crate::view::external_tools::{self, ExternalTool};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
 use gitcomet_core::domain::{DiffTarget, FileStatusKind};
+use gitcomet_core::external_tool::DifftoolCommand;
+use gitcomet_core::services::DifftoolOutcome;
 use gitcomet_state::history_filter::HistoryFilterMsg;
 use gitcomet_state::model::RepoId;
 
@@ -22,6 +25,22 @@ use gitcomet_state::model::RepoId;
 const TAGS_REFSPEC: &str = "refs/tags/*:refs/tags/*";
 
 impl PopoverHost {
+    fn prompt_for_difftool(&mut self, message: &str, cx: &mut gpui::Context<Self>) {
+        self.push_toast(components::ToastKind::Warning, message.to_owned(), cx);
+        external_tools::open_settings(cx);
+    }
+
+    fn launch_mergetool(
+        &mut self,
+        repo_id: RepoId,
+        path: std::path::PathBuf,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Err(message) = external_tools::launch_merge(&self.store, repo_id, path, cx) {
+            self.push_toast(components::ToastKind::Warning, message.to_owned(), cx);
+        }
+    }
+
     fn launch_difftool(
         &mut self,
         repo_id: RepoId,
@@ -34,19 +53,14 @@ impl PopoverHost {
             return;
         };
         let lifetime = repo.lifetime();
-        let tool = CommandSetting::current(cx)
-            .ok_or("Set an external diff command in Settings → Diff.")
-            .and_then(Tool::parse);
-        let tool = match tool {
+        let tool = match ExternalTool::Diff
+            .current(cx)
+            .map(DifftoolCommand::parse)
+            .transpose()
+        {
             Ok(tool) => tool,
             Err(message) => {
-                self.push_toast(components::ToastKind::Warning, message.to_owned(), cx);
-                cx.defer(|cx| {
-                    crate::view::settings_window::open_settings_at(
-                        gitcomet_extension_api::SettingsTarget::Builtin("diff".into()),
-                        cx,
-                    )
-                });
+                self.prompt_for_difftool(message, cx);
                 return;
             }
         };
@@ -57,7 +71,7 @@ impl PopoverHost {
                 let repo = store
                     .repository(repo_id, lifetime)
                     .ok_or_else(|| anyhow::anyhow!("The repository was closed."))?;
-                tool.run(repo.as_ref(), &target, kind, snapshots)
+                snapshots.run(repo.as_ref(), &target, kind, tool)
             };
             let result = if crate::ui_runtime::current().uses_background_compute() {
                 smol::unblock(run).await
@@ -65,15 +79,18 @@ impl PopoverHost {
                 run()
             };
             drop(cleanup);
-            if let Err(error) = result {
-                let _ = host.update(cx, |host, cx| {
-                    host.push_toast(
-                        components::ToastKind::Error,
-                        format!("Could not open external diff. {error}"),
-                        cx,
-                    );
-                });
-            }
+            let _ = host.update(cx, |host, cx| match result {
+                Ok(DifftoolOutcome::Launched) => {}
+                Ok(DifftoolOutcome::NotConfigured) => host.prompt_for_difftool(
+                    "Set diff.guitool or diff.tool in Git, or enter a command in Settings → Diff.",
+                    cx,
+                ),
+                Err(error) => host.push_toast(
+                    components::ToastKind::Error,
+                    format!("Could not open external diff. {error}"),
+                    cx,
+                ),
+            });
         })
         .detach();
     }
@@ -1044,7 +1061,7 @@ impl PopoverHost {
                 }
             }
             ContextMenuAction::LaunchMergetool { repo_id, path } => {
-                self.store.dispatch(Msg::LaunchMergetool { repo_id, path });
+                self.launch_mergetool(repo_id, path, cx)
             }
             ContextMenuAction::RunLargeFileCommand { repo_id, command } => {
                 self.store

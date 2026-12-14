@@ -294,6 +294,7 @@ pub(crate) mod extension_host;
 mod extension_panels;
 mod external_diff;
 mod external_drag;
+mod external_tools;
 mod fetch_ref;
 mod file_diff_display;
 mod file_list_controller;
