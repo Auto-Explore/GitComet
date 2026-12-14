@@ -97,33 +97,35 @@ fn structural_fallback_notice_remains_visible_in_narrow_focused_panes(
     }
 }
 
+fn painted_row(
+    view: &Entity<GitCometView>,
+    needle: &str,
+    cx: &mut gpui::VisualTestContext,
+) -> Option<gpui::ShapedLine> {
+    cx.update(|_, app| {
+        let hosted = hosted_pane(view, app);
+        let renderer = hosted.read(app).renderer()?.read(app);
+        let hit = renderer
+            .diff_text_hitboxes
+            .values()
+            .find(|hit| hit.painted_text.contains(needle))?;
+        Some(
+            renderer
+                .diff_text_layout_cache
+                .get(&hit.layout_key)?
+                .layout
+                .clone(),
+        )
+    })
+}
+
 #[gpui::test]
 fn focused_diff_redraw_replaces_the_fallback_face_and_then_reuses_the_shaped_row(
     cx: &mut gpui::TestAppContext,
 ) {
     gitcomet_ui_kit::test_support::use_real_text_backend_with_startup_font(cx);
     let (view, cx) = focused(cx, true);
-    let row = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_, app| {
-            let pane = &view.read(app).focused_diff_pane.as_ref()?.pane;
-            let hosted = pane
-                .view()
-                .downcast::<crate::view::hosted::diff_pane::DiffPaneView>()
-                .ok()?;
-            let renderer = hosted.read(app).renderer()?.read(app);
-            let hit = renderer
-                .diff_text_hitboxes
-                .values()
-                .find(|hit| hit.painted_text.contains("old"))?;
-            Some(
-                renderer
-                    .diff_text_layout_cache
-                    .get(&hit.layout_key)?
-                    .layout
-                    .clone(),
-            )
-        })
-    };
+    let row = |cx: &mut gpui::VisualTestContext| painted_row(&view, "old", cx);
     pump_until(cx, "focused diff fallback row", |cx| row(cx).is_some());
     let fallback = row(cx).unwrap();
     cx.update(|_, app| crate::bundled_fonts::register_after_first_frame(app).unwrap());
@@ -142,6 +144,48 @@ fn focused_diff_redraw_replaces_the_fallback_face_and_then_reuses_the_shaped_row
     let warm = row(cx).unwrap();
     gitcomet_ui_kit::test_support::refresh_and_draw(cx);
     assert!(Arc::ptr_eq(&warm, &row(cx).unwrap()));
+}
+
+#[gpui::test]
+fn focused_diff_cog_repaints_comments_in_the_regular_and_italic_faces(
+    cx: &mut gpui::TestAppContext,
+) {
+    gitcomet_ui_kit::test_support::use_real_text_backend_with_startup_font(cx);
+    cx.update(|app| crate::bundled_fonts::register_after_first_frame(app).unwrap());
+    let (view, cx) = focused_over(
+        cx,
+        crate::FocusedDiffInput::FilePair {
+            path: "example.rs".into(),
+            old: "// keep this comment\nfn old() {}\n".into(),
+            new: "// keep this comment\nfn new() {}\n".into(),
+        },
+    );
+    let (regular, italic) = cx.update(|window, _| {
+        let font = gpui::font(crate::bundled_fonts::LILEX_FONT_FAMILY);
+        let system = window.text_system();
+        (
+            system.resolve_font(&font),
+            system.resolve_font(&font.italic()),
+        )
+    });
+    let comment_font = |cx: &mut gpui::VisualTestContext| {
+        let line = painted_row(&view, "// keep", cx)?;
+        Some(line.paint_fragments.first()?.font_id)
+    };
+    pump_until(cx, "focused diff comment", |cx| comment_font(cx).is_some());
+    assert_eq!(comment_font(cx), Some(regular));
+    click_debug_selector(cx, "diff_action_menu");
+    cx.run_until_parked();
+    for (enabled, expected) in [(true, italic), (false, regular)] {
+        click_debug_selector(cx, "context_menu_render_comments_as_italic");
+        cx.run_until_parked();
+        test_support::redraw(cx);
+        assert_eq!(
+            cx.update(|_, app| crate::appearance::current(app).italic_comments),
+            enabled
+        );
+        assert_eq!(comment_font(cx), Some(expected), "italic {enabled}");
+    }
 }
 
 #[gpui::test]

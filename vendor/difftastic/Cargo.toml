@@ -3,7 +3,8 @@ name = "difftastic"
 description = "A structural diff that understands syntax."
 repository = "https://github.com/wilfred/difftastic"
 license = "MIT"
-version = "0.72.0"
+# Unreleased upstream master at 73772ca. See ../README.md#difftastic for the full revision and local changes.
+version = "0.73.0"
 authors = ["Wilfred Hughes <me@wilfred.me.uk>"]
 edition = "2021"
 rust-version.workspace = true
@@ -21,15 +22,13 @@ unsafe_code = "forbid"
 regex = { workspace = true }
 typed-arena = { workspace = true }
 rustc-hash = { workspace = true }
-lazy_static = { workspace = true }
 log = { workspace = true }
 radix-heap = { workspace = true }
-imara-diff = { workspace = true }
+gix-imara-diff = { workspace = true }
 bumpalo = { workspace = true }
 glob = { workspace = true }
 strum = { workspace = true }
 hashbrown = { workspace = true }
-humansize = { workspace = true }
 line-numbers = { workspace = true }
 streaming-iterator = { workspace = true }
 
@@ -76,7 +75,7 @@ tree-sitter-pascal = { workspace = true }
 tree-sitter-perl = { workspace = true }
 tree-sitter-php = { workspace = true }
 tree-sitter-proto = { workspace = true }
-tree-sitter-python = { workspace = true }
+tree-sitter-python-orchard = { workspace = true }
 tree-sitter-qmljs = { workspace = true }
 tree-sitter-r = { workspace = true }
 tree-sitter-racket = { workspace = true }

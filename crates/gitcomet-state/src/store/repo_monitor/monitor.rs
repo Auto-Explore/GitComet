@@ -17,6 +17,8 @@ fn metadata_discovery_required(policy: &PolicySnapshot) -> bool {
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(super) enum WatchSetupOutcome {
+    Unavailable,
+    DiscoveryIncomplete,
     Watching { failed_dirs: usize },
     WorktreeSubdirsSkipped { dir_count: usize },
     PolicyFailed,
@@ -102,10 +104,9 @@ pub(super) struct MonitorConfig {
     /// kept running for an inactive repository drops its changes; an unchanged
     /// count across the inactive stretch proves nothing changed meanwhile.
     pub change_generation: Arc<AtomicU64>,
-    /// Coverage is incomplete (see `note_watch_outcome`), so an unchanged
-    /// count proves nothing.
-    pub degraded: Arc<AtomicBool>,
-    pub worktree_owner: Option<(u64, PathBuf)>,
+    pub coverage: Arc<MonitorCoverage>,
+    pub lifetime: u64,
+    pub linked_worktree: Option<PathBuf>,
     #[cfg(test)]
     pub native_events: Option<Arc<AtomicU64>>,
     #[cfg(test)]
@@ -127,8 +128,9 @@ impl Default for MonitorConfig {
             before_registration: None,
             leased: Arc::default(),
             change_generation: Arc::default(),
-            degraded: Arc::default(),
-            worktree_owner: None,
+            coverage: Arc::default(),
+            lifetime: 0,
+            linked_worktree: None,
             #[cfg(test)]
             native_events: None,
             #[cfg(test)]
@@ -195,7 +197,7 @@ impl MonitorState {
             }
             Err(error) => {
                 self.rules.failed = true;
-                record_monitor_failure(MonitorFailureKind::Start, "discover watch inputs", error);
+                record_path_failure("discover watch inputs", workdir, error);
                 false
             }
         }
@@ -270,7 +272,7 @@ impl MonitorState {
                     if !enabled.load(Ordering::Relaxed) {
                         return WatchSetup::Cancelled;
                     }
-                    record_monitor_failure(MonitorFailureKind::Start, "create watcher", error);
+                    record_path_failure("create watcher", workdir, error);
                     return WatchSetup::Unavailable;
                 }
             };
@@ -355,7 +357,7 @@ impl MonitorState {
                     if !enabled.load(Ordering::Relaxed) {
                         return WatchSetup::Cancelled;
                     }
-                    record_monitor_failure(MonitorFailureKind::Start, "create watcher", error);
+                    record_path_failure("create watcher", workdir, error);
                     return WatchSetup::Unavailable;
                 }
             };
@@ -369,25 +371,35 @@ impl MonitorState {
             if !enabled.load(Ordering::Relaxed) {
                 return WatchSetup::Cancelled;
             }
-            if stable {
-                return WatchSetup::Ready(
-                    watcher,
-                    self.plan.outcome(&self.rules, &self.inputs, WATCH_MODE),
-                );
-            }
-            if attempt + 1 == config.setup_passes.max(1) {
-                // Keep useful partial coverage and retry through ordinary input
-                // revalidation. No synthetic event can create a retry loop.
-                self.plan.failures += 1;
-                return WatchSetup::Ready(
-                    watcher,
-                    self.plan.outcome(&self.rules, &self.inputs, WATCH_MODE),
-                );
+            if stable || attempt + 1 == config.setup_passes.max(1) {
+                if !stable {
+                    record_path_failure(
+                        "revalidate watch inputs",
+                        workdir,
+                        "inputs changed during every setup attempt",
+                    );
+                    self.plan.discovery_incomplete = true;
+                }
+                let outcome = self.watch_outcome(&watcher, workdir);
+                return WatchSetup::Ready(watcher, outcome);
             }
             drop(watcher);
             reload = true;
         }
         unreachable!()
+    }
+
+    fn watch_outcome(&self, watcher: &MonitorWatcher, workdir: &Path) -> WatchSetupOutcome {
+        if native_watcher::has_worktree_watch(
+            WATCH_MODE,
+            &watcher.watched,
+            workdir,
+            &self.plan.worktree_dirs,
+        ) {
+            self.plan.outcome(&self.rules, &self.inputs, WATCH_MODE)
+        } else {
+            WatchSetupOutcome::Unavailable
+        }
     }
 
     pub(super) fn apply_directories(
@@ -694,20 +706,18 @@ pub(super) fn repo_monitor_thread(
     );
     let (mut watcher, mut outcome) = match initial {
         WatchSetup::Ready(watcher, outcome) => (Some(watcher), outcome),
-        WatchSetup::Unavailable => (None, WatchSetupOutcome::Watching { failed_dirs: 1 }),
+        WatchSetup::Unavailable => (None, WatchSetupOutcome::Unavailable),
         WatchSetup::Cancelled => return,
     };
     if !monitor_enabled.load(Ordering::Relaxed) {
         return;
     }
     let change_generation = Arc::clone(&config.change_generation);
-    let degraded_flag = Arc::clone(&config.degraded);
-    let mut degraded = false;
-    note_watch_outcome(&msg_tx, repo_id, &mut degraded, &degraded_flag, outcome);
+    config.publish_coverage(&msg_tx, repo_id, outcome);
     // Watching starts here: a change made during the setup walk is never
     // reported, so a tab left before this point must not count as unchanged.
     change_generation.fetch_add(1, Ordering::SeqCst);
-    let mut last_recovery = degraded.then(Instant::now);
+    let mut last_recovery = outcome.degraded().then(Instant::now);
     let mut debouncer = DebouncedChange::for_monitor(&config);
     #[cfg(test)]
     let mut drains = Vec::new();
@@ -717,14 +727,15 @@ pub(super) fn repo_monitor_thread(
     let mut idle_at = Instant::now() + config.idle_tick;
     let mut activation_refresh = super::activation::ActivationRefresh::default();
     let leased = Arc::clone(&config.leased);
-    let worktree_owner = config.worktree_owner.clone();
+    let lifetime = config.lifetime;
+    let linked_worktree = config.linked_worktree.clone();
     let flush = |change, activation_context: Option<ActivationContext>| {
         change_generation.fetch_add(1, Ordering::SeqCst);
         let active = active_repo_id.load(Ordering::SeqCst);
         if active == repo_id.0 || leased.load(Ordering::Relaxed) {
             trace_repo_monitor_flush("flush", repo_id, &change, active);
             if let Some(context) = activation_context
-                && worktree_owner.is_none()
+                && linked_worktree.is_none()
             {
                 msg_tx.send_activation_refresh_or_log(CheckedActivation {
                     repo_id,
@@ -734,10 +745,10 @@ pub(super) fn repo_monitor_thread(
                 return;
             }
             msg_tx.send_repo_monitor_or_log(
-                match &worktree_owner {
-                    Some((lifetime, path)) => Msg::WorktreeExternallyChanged {
+                match &linked_worktree {
+                    Some(path) => Msg::WorktreeExternallyChanged {
                         repo_id,
-                        lifetime: *lifetime,
+                        lifetime,
                         path: path.clone(),
                         change,
                     },
@@ -772,7 +783,7 @@ pub(super) fn repo_monitor_thread(
             Ok(MonitorMsg::Drain(tx)) => drains.push(tx),
             #[cfg(test)]
             Ok(MonitorMsg::NativeCheckpoint(reply)) => {
-                let result = if degraded {
+                let result = if outcome.degraded() {
                     Err(SyncError::Unavailable("native coverage is degraded"))
                 } else if let Some(watcher) = &watcher {
                     watcher.checkpoint()
@@ -814,20 +825,16 @@ pub(super) fn repo_monitor_thread(
                                 // Report it once and let the usual throttled retry
                                 // recover, without turning directory events into
                                 // immediate full rebuilds.
-                                if !state.rules.failed {
-                                    let next =
-                                        state.plan.outcome(&state.rules, &state.inputs, WATCH_MODE);
+                                if !state.rules.failed
+                                    && (!effect.dir_added.is_empty()
+                                        || !effect.dir_removed.is_empty())
+                                {
+                                    let next = state.watch_outcome(watcher, &workdir);
                                     if next != outcome {
+                                        let was_degraded = outcome.degraded();
                                         outcome = next;
-                                        let was_degraded = degraded;
-                                        note_watch_outcome(
-                                            &msg_tx,
-                                            repo_id,
-                                            &mut degraded,
-                                            &degraded_flag,
-                                            outcome,
-                                        );
-                                        if degraded && !was_degraded {
+                                        config.publish_coverage(&msg_tx, repo_id, outcome);
+                                        if outcome.degraded() && !was_degraded {
                                             last_recovery = Some(Instant::now());
                                         }
                                     }
@@ -856,9 +863,14 @@ pub(super) fn repo_monitor_thread(
                         due_change = debouncer.push(RepoExternalChange::all(), Instant::now());
                     }
                 }
-                if state.rules.failed && outcome != WatchSetupOutcome::PolicyFailed {
+                if state.rules.failed
+                    && !matches!(
+                        outcome,
+                        WatchSetupOutcome::PolicyFailed | WatchSetupOutcome::Unavailable
+                    )
+                {
                     outcome = WatchSetupOutcome::PolicyFailed;
-                    note_watch_outcome(&msg_tx, repo_id, &mut degraded, &degraded_flag, outcome);
+                    config.publish_coverage(&msg_tx, repo_id, outcome);
                     rebuild = Some("ignore-lookup");
                     due_change = debouncer
                         .push(RepoExternalChange::all(), Instant::now())
@@ -903,7 +915,7 @@ pub(super) fn repo_monitor_thread(
                 index_dirty = true;
             }
             if !drain_work
-                && degraded
+                && outcome.degraded()
                 && recovery_recheck_due(last_recovery, now, config.recovery_interval)
             {
                 rebuild = Some("recovery");
@@ -941,6 +953,7 @@ pub(super) fn repo_monitor_thread(
                     reason,
                     repo_id
                 );
+                config.begin_rebuild(outcome);
                 drop(watcher.take());
                 last_recovery = Some(now);
                 match state.setup(
@@ -956,13 +969,11 @@ pub(super) fn repo_monitor_thread(
                         watcher = Some(new);
                         outcome = result;
                     }
-                    WatchSetup::Unavailable => {
-                        outcome = WatchSetupOutcome::Watching { failed_dirs: 1 }
-                    }
+                    WatchSetup::Unavailable => outcome = WatchSetupOutcome::Unavailable,
                     WatchSetup::Cancelled => break,
                 }
                 loaded = true;
-                note_watch_outcome(&msg_tx, repo_id, &mut degraded, &degraded_flag, outcome);
+                config.publish_coverage(&msg_tx, repo_id, outcome);
                 debouncer.take();
                 due_change = Some(RepoExternalChange {
                     verification_context: policy_dirty,
@@ -991,7 +1002,7 @@ pub(super) fn repo_monitor_thread(
                         (_, current) => current,
                     };
                 }
-                if state.rules.failed {
+                if state.rules.failed || outcome == WatchSetupOutcome::Unavailable {
                     activation_snapshot = None;
                 }
                 let change = activation_refresh.complete(activation_snapshot, context.clone());
@@ -1021,7 +1032,7 @@ pub(super) fn repo_monitor_thread(
                     watcher
                         .as_ref()
                         .map(|watcher| watcher.test_state.generation),
-                    !degraded && watcher.is_some(),
+                    !outcome.degraded() && watcher.is_some(),
                 );
             }
         }

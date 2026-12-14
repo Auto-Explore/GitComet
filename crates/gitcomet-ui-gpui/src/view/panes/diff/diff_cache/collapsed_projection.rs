@@ -1,8 +1,86 @@
 use super::*;
+use crate::view::panes::diff::helpers::state::CollapsedDiffExpansionKind;
 use gitcomet_core::file_diff::LineToRowMap;
 
 impl DiffRenderer {
-    pub(super) fn current_file_diff_line_to_row_maps(
+    fn patch_hunk_only_changes_case(&self, src_ix: usize) -> bool {
+        use gitcomet_core::domain::DiffLineKind;
+        if self.patch_line_kinds.case_only.is_empty() {
+            return false;
+        }
+        let mut found = false;
+        for ix in src_ix + 1..self.patch_line_kinds.original.len() {
+            match self.patch_line_kinds.original[ix] {
+                DiffLineKind::Hunk | DiffLineKind::Header => break,
+                DiffLineKind::Context => continue,
+                DiffLineKind::Remove | DiffLineKind::Add => {
+                    if !self.patch_line_kinds.case_only[ix] {
+                        return false;
+                    }
+                    found = true;
+                }
+            }
+        }
+        found
+    }
+
+    fn case_only_file_row(&self, row_ix: usize) -> bool {
+        match self.diff_view {
+            DiffViewMode::Inline => self
+                .file_diff_inline_row_provider
+                .as_ref()
+                .is_some_and(|provider| provider.case_only_kind(row_ix).is_some()),
+            DiffViewMode::Split => self
+                .file_diff_row_provider
+                .as_ref()
+                .is_some_and(|provider| provider.case_only(row_ix)),
+        }
+    }
+
+    pub(super) fn case_changes_revealed_at(&self, row_ix: usize) -> bool {
+        if self.collapsed_diff_reveals.is_empty()
+            || self.diff_content_mode != DiffContentMode::Collapsed
+        {
+            return false;
+        }
+        let hunk_ix = self
+            .collapsed_diff_hunks
+            .partition_point(|hunk| hunk.base_row_end_exclusive <= row_ix);
+        self.collapsed_diff_hunks
+            .get(hunk_ix)
+            .is_some_and(|hunk| hunk.base_row_start <= row_ix && hunk.reveal.case_changes)
+    }
+
+    pub(in crate::view) fn collapsed_case_hunk_shown(&self, src_ix: usize) -> Option<bool> {
+        let ix = self.collapsed_diff_hunk_index_for_src_ix(src_ix)?;
+        let hunk = self.collapsed_diff_hunks[ix];
+        hunk.case_only.then_some(hunk.reveal.case_changes)
+    }
+
+    pub(in crate::view) fn toggle_case_hunk(
+        &mut self,
+        src_ix: usize,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(ix) = self.collapsed_diff_hunk_index_for_src_ix(src_ix) else {
+            return;
+        };
+        let hunk = &mut self.collapsed_diff_hunks[ix];
+        if !hunk.case_only {
+            return;
+        }
+        hunk.reveal.case_changes = !hunk.reveal.case_changes;
+        self.persist_collapsed_diff_hunk_reveal(ix);
+        self.clear_diff_selection_state();
+        self.reset_file_diff_word_highlight_caches();
+        self.clear_diff_text_style_caches();
+        self.diff_search_document = None;
+        self.invalidate_collapsed_diff_visible_projection();
+        self.ensure_diff_visible_indices();
+        cx.notify();
+    }
+
+    pub(in crate::view::panes::diff) fn current_file_diff_line_to_row_maps(
         &self,
     ) -> (&LineToRowMap, &LineToRowMap, usize) {
         let row_len = self.file_diff_row_len();
@@ -78,36 +156,6 @@ impl DiffRenderer {
         (start < end).then_some((start, end))
     }
 
-    pub(in crate::view) fn collapsed_hunk_change_summary(&self, src_ix: usize) -> (bool, bool) {
-        let mut has_additions = false;
-        let mut has_removals = false;
-
-        for candidate_ix in src_ix.saturating_add(1)..self.patch_diff_row_len() {
-            let click_kind = self
-                .diff_click_kinds
-                .get(candidate_ix)
-                .copied()
-                .unwrap_or(DiffClickKind::Line);
-            if click_kind != DiffClickKind::Line {
-                break;
-            }
-
-            match self.patch_visual_line_kind(candidate_ix) {
-                gitcomet_core::domain::DiffLineKind::Add => has_additions = true,
-                gitcomet_core::domain::DiffLineKind::Remove => has_removals = true,
-                gitcomet_core::domain::DiffLineKind::Context
-                | gitcomet_core::domain::DiffLineKind::Header
-                | gitcomet_core::domain::DiffLineKind::Hunk => {}
-            }
-
-            if has_additions && has_removals {
-                break;
-            }
-        }
-
-        (has_additions, has_removals)
-    }
-
     pub(super) fn reindex_collapsed_diff_hunks(&mut self) {
         self.collapsed_diff_hunk_ix_by_src_ix.clear();
         for (hunk_ix, hunk) in self.collapsed_diff_hunks.iter().enumerate() {
@@ -148,22 +196,10 @@ impl DiffRenderer {
             for block in blocks {
                 let start = block.start.saturating_sub(3);
                 let end = block.end.saturating_add(3).min(total_rows);
-                let mut added = false;
-                let mut removed = false;
-                for row in block.clone() {
-                    let sides = self.file_diff_row_change_sides(row);
-                    added |= sides.added;
-                    removed |= sides.removed;
-                    if added && removed {
-                        break;
-                    }
-                }
                 if let Some(previous) = self.collapsed_diff_hunks.last_mut()
                     && start <= previous.base_row_end_exclusive
                 {
                     previous.base_row_end_exclusive = end;
-                    previous.has_additions |= added;
-                    previous.has_removals |= removed;
                 } else {
                     let src_ix = block.start;
                     let reveal = self
@@ -175,10 +211,8 @@ impl DiffRenderer {
                         src_ix,
                         base_row_start: start,
                         base_row_end_exclusive: end,
-                        has_additions: added,
-                        has_removals: removed,
-                        reveal_up_lines: reveal.up_lines,
-                        reveal_down_lines: reveal.down_lines,
+                        case_only: false,
+                        reveal,
                     });
                 }
             }
@@ -209,7 +243,6 @@ impl DiffRenderer {
             else {
                 continue;
             };
-            let (has_additions, has_removals) = self.collapsed_hunk_change_summary(src_ix);
             let reveal = self
                 .collapsed_diff_reveals
                 .get(&src_ix)
@@ -219,10 +252,8 @@ impl DiffRenderer {
                 src_ix,
                 base_row_start,
                 base_row_end_exclusive,
-                has_additions,
-                has_removals,
-                reveal_up_lines: reveal.up_lines,
-                reveal_down_lines: reveal.down_lines,
+                case_only: self.patch_hunk_only_changes_case(src_ix),
+                reveal,
             });
         }
         self.reindex_collapsed_diff_hunks();
@@ -232,10 +263,7 @@ impl DiffRenderer {
         let Some(hunk) = self.collapsed_diff_hunks.get(hunk_ix).copied() else {
             return;
         };
-        let reveal = CollapsedDiffReveal {
-            up_lines: hunk.reveal_up_lines,
-            down_lines: hunk.reveal_down_lines,
-        };
+        let reveal = hunk.reveal;
         if reveal == CollapsedDiffReveal::default() {
             self.collapsed_diff_reveals.remove(&hunk.src_ix);
         } else {
@@ -246,9 +274,7 @@ impl DiffRenderer {
     pub(super) fn collapsed_diff_expansion_kind(
         &self,
         hunk_ix: usize,
-    ) -> crate::view::panes::diff::helpers::state::CollapsedDiffExpansionKind {
-        use crate::view::panes::diff::helpers::state::CollapsedDiffExpansionKind;
-
+    ) -> CollapsedDiffExpansionKind {
         let Some(hunk) = self.collapsed_diff_hunks.get(hunk_ix).copied() else {
             return CollapsedDiffExpansionKind::None;
         };
@@ -272,61 +298,22 @@ impl DiffRenderer {
     pub(super) fn collapsed_diff_hidden_rows_for_expansion_kind(
         &self,
         src_ix: usize,
-        expansion_kind: crate::view::panes::diff::helpers::state::CollapsedDiffExpansionKind,
+        expansion_kind: CollapsedDiffExpansionKind,
     ) -> usize {
         match expansion_kind {
-            crate::view::panes::diff::helpers::state::CollapsedDiffExpansionKind::Down => {
-                self.collapsed_diff_hidden_down_rows(src_ix)
-            }
-            crate::view::panes::diff::helpers::state::CollapsedDiffExpansionKind::Up
-            | crate::view::panes::diff::helpers::state::CollapsedDiffExpansionKind::Both
-            | crate::view::panes::diff::helpers::state::CollapsedDiffExpansionKind::Short => {
-                self.collapsed_diff_hidden_up_rows(src_ix)
-            }
-            crate::view::panes::diff::helpers::state::CollapsedDiffExpansionKind::None => 0,
+            CollapsedDiffExpansionKind::Down => self.collapsed_diff_hidden_down_rows(src_ix),
+            CollapsedDiffExpansionKind::Up
+            | CollapsedDiffExpansionKind::Both
+            | CollapsedDiffExpansionKind::Short => self.collapsed_diff_hidden_up_rows(src_ix),
+            CollapsedDiffExpansionKind::None => 0,
         }
     }
 
-    pub(super) fn merge_collapsed_diff_hunks_up(&mut self, hunk_ix: usize) {
-        if hunk_ix == 0 || hunk_ix >= self.collapsed_diff_hunks.len() {
-            return;
-        }
-
-        let previous = self.collapsed_diff_hunks[hunk_ix - 1];
-        let current = self.collapsed_diff_hunks[hunk_ix];
-        self.collapsed_diff_hunks[hunk_ix - 1] = CollapsedDiffHunk {
-            src_ix: previous.src_ix,
-            base_row_start: previous.base_row_start,
-            base_row_end_exclusive: current.base_row_end_exclusive,
-            has_additions: previous.has_additions || current.has_additions,
-            has_removals: previous.has_removals || current.has_removals,
-            reveal_up_lines: previous.reveal_up_lines,
-            reveal_down_lines: current.reveal_down_lines,
-        };
-        self.collapsed_diff_hunks.remove(hunk_ix);
-        self.reindex_collapsed_diff_hunks();
-        self.collapsed_diff_header_display_cache.clear();
-    }
-
-    pub(super) fn merge_collapsed_diff_hunks_down(&mut self, hunk_ix: usize) {
-        if hunk_ix + 1 >= self.collapsed_diff_hunks.len() {
-            return;
-        }
-
-        let current = self.collapsed_diff_hunks[hunk_ix];
-        let next = self.collapsed_diff_hunks[hunk_ix + 1];
-        self.collapsed_diff_hunks[hunk_ix] = CollapsedDiffHunk {
-            src_ix: current.src_ix,
-            base_row_start: current.base_row_start,
-            base_row_end_exclusive: next.base_row_end_exclusive,
-            has_additions: current.has_additions || next.has_additions,
-            has_removals: current.has_removals || next.has_removals,
-            reveal_up_lines: current.reveal_up_lines,
-            reveal_down_lines: next.reveal_down_lines,
-        };
-        self.collapsed_diff_hunks.remove(hunk_ix + 1);
-        self.reindex_collapsed_diff_hunks();
-        self.collapsed_diff_header_display_cache.clear();
+    fn merge_collapsed_diff_hunks_down(&mut self, hunk_ix: usize) {
+        let next = self.collapsed_diff_hunks.remove(hunk_ix + 1);
+        let current = &mut self.collapsed_diff_hunks[hunk_ix];
+        current.base_row_end_exclusive = next.base_row_end_exclusive;
+        current.reveal.down_lines = next.reveal.down_lines;
     }
 
     pub(super) fn collapsed_diff_gap_fully_revealed_after_rebuild(&self, hunk_ix: usize) -> bool {
@@ -340,14 +327,15 @@ impl DiffRenderer {
         let gap_len = next
             .base_row_start
             .saturating_sub(current.base_row_end_exclusive);
-        if gap_len == 0 {
+        if current.case_only || next.case_only || gap_len == 0 {
             return false;
         }
 
         current
-            .reveal_down_lines
+            .reveal
+            .down_lines
             .min(gap_len)
-            .saturating_add(next.reveal_up_lines.min(gap_len))
+            .saturating_add(next.reveal.up_lines.min(gap_len))
             >= gap_len
     }
 
@@ -406,7 +394,25 @@ impl DiffRenderer {
         self.normalize_collapsed_diff_hunks_after_rebuild();
         self.reindex_collapsed_diff_hunks();
 
-        if self.collapsed_diff_hunks.is_empty() {
+        if self
+            .collapsed_diff_hunks
+            .iter()
+            .all(|hunk| hunk.case_only && !hunk.reveal.case_changes)
+        {
+            if self.collapsed_diff_hunks.len() > 1 {
+                self.collapsed_diff_hunk_visible_indices =
+                    (0..self.collapsed_diff_hunks.len()).collect();
+                self.collapsed_diff_visible_rows = self
+                    .collapsed_diff_hunks
+                    .iter()
+                    .map(|hunk| CollapsedDiffVisibleRow::HunkHeader {
+                        src_ix: hunk.src_ix,
+                        expansion_kind: CollapsedDiffExpansionKind::None,
+                        display_src_ix: Some(hunk.src_ix),
+                        hidden_rows: 0,
+                    })
+                    .collect();
+            }
             return;
         }
 
@@ -414,21 +420,20 @@ impl DiffRenderer {
         for hunk_ix in 0..self.collapsed_diff_hunks.len() {
             let hunk = self.collapsed_diff_hunks[hunk_ix];
             let expansion_kind = self.collapsed_diff_expansion_kind(hunk_ix);
-            let has_expansion_header = expansion_kind
-                != crate::view::panes::diff::helpers::state::CollapsedDiffExpansionKind::None;
+            let has_header = hunk.case_only || expansion_kind != CollapsedDiffExpansionKind::None;
 
             let up_revealed_rows = if hunk_ix == 0 {
                 let leading_start = hunk
                     .base_row_start
-                    .saturating_sub(hunk.reveal_up_lines.min(hunk.base_row_start));
+                    .saturating_sub(hunk.reveal.up_lines.min(hunk.base_row_start));
                 leading_start..hunk.base_row_start
             } else {
                 let previous = self.collapsed_diff_hunks[hunk_ix - 1];
                 let gap_start = previous.base_row_end_exclusive;
                 let gap_end = hunk.base_row_start.max(gap_start);
                 let gap_len = gap_end.saturating_sub(gap_start);
-                let top_end = gap_start.saturating_add(previous.reveal_down_lines.min(gap_len));
-                let bottom_start = gap_end.saturating_sub(hunk.reveal_up_lines.min(gap_len));
+                let top_end = gap_start.saturating_add(previous.reveal.down_lines.min(gap_len));
+                let bottom_start = gap_end.saturating_sub(hunk.reveal.up_lines.min(gap_len));
 
                 for row_ix in gap_start..top_end {
                     visible_rows.push(CollapsedDiffVisibleRow::FileRow { row_ix });
@@ -436,7 +441,7 @@ impl DiffRenderer {
                 bottom_start.max(top_end)..gap_end
             };
 
-            if !has_expansion_header {
+            if !has_header {
                 for row_ix in up_revealed_rows.clone() {
                     visible_rows.push(CollapsedDiffVisibleRow::FileRow { row_ix });
                 }
@@ -444,7 +449,7 @@ impl DiffRenderer {
 
             self.collapsed_diff_hunk_visible_indices
                 .push(visible_rows.len());
-            if has_expansion_header {
+            if has_header {
                 let hidden_rows =
                     self.collapsed_diff_hidden_rows_for_expansion_kind(hunk.src_ix, expansion_kind);
                 visible_rows.push(CollapsedDiffVisibleRow::HunkHeader {
@@ -457,8 +462,12 @@ impl DiffRenderer {
                     visible_rows.push(CollapsedDiffVisibleRow::FileRow { row_ix });
                 }
             }
-            for row_ix in hunk.base_row_start..hunk.base_row_end_exclusive {
-                visible_rows.push(CollapsedDiffVisibleRow::FileRow { row_ix });
+            if !hunk.case_only || hunk.reveal.case_changes {
+                for row_ix in hunk.base_row_start..hunk.base_row_end_exclusive {
+                    if hunk.reveal.case_changes || !self.case_only_file_row(row_ix) {
+                        visible_rows.push(CollapsedDiffVisibleRow::FileRow { row_ix });
+                    }
+                }
             }
         }
 
@@ -467,7 +476,8 @@ impl DiffRenderer {
                 .base_row_end_exclusive
                 .saturating_add(
                     last_hunk
-                        .reveal_down_lines
+                        .reveal
+                        .down_lines
                         .min(total_rows.saturating_sub(last_hunk.base_row_end_exclusive)),
                 )
                 .min(total_rows);
@@ -479,8 +489,7 @@ impl DiffRenderer {
             if hidden_rows > 0 {
                 visible_rows.push(CollapsedDiffVisibleRow::HunkHeader {
                     src_ix: last_hunk.src_ix,
-                    expansion_kind:
-                        crate::view::panes::diff::helpers::state::CollapsedDiffExpansionKind::Down,
+                    expansion_kind: CollapsedDiffExpansionKind::Down,
                     display_src_ix: None,
                     hidden_rows,
                 });
@@ -502,7 +511,7 @@ impl DiffRenderer {
         if hunk_ix == 0 {
             return hunk
                 .base_row_start
-                .saturating_sub(hunk.reveal_up_lines.min(hunk.base_row_start));
+                .saturating_sub(hunk.reveal.up_lines.min(hunk.base_row_start));
         }
 
         let prev = self.collapsed_diff_hunks[hunk_ix - 1];
@@ -510,9 +519,10 @@ impl DiffRenderer {
             .base_row_start
             .saturating_sub(prev.base_row_end_exclusive);
         let visible = prev
-            .reveal_down_lines
+            .reveal
+            .down_lines
             .min(gap_len)
-            .saturating_add(hunk.reveal_up_lines.min(gap_len));
+            .saturating_add(hunk.reveal.up_lines.min(gap_len));
         gap_len.saturating_sub(visible.min(gap_len))
     }
 
@@ -526,7 +536,8 @@ impl DiffRenderer {
             return total_rows
                 .saturating_sub(hunk.base_row_end_exclusive)
                 .saturating_sub(
-                    hunk.reveal_down_lines
+                    hunk.reveal
+                        .down_lines
                         .min(total_rows.saturating_sub(hunk.base_row_end_exclusive)),
                 );
         }
@@ -536,13 +547,14 @@ impl DiffRenderer {
             .base_row_start
             .saturating_sub(hunk.base_row_end_exclusive);
         let visible = hunk
-            .reveal_down_lines
+            .reveal
+            .down_lines
             .min(gap_len)
-            .saturating_add(next.reveal_up_lines.min(gap_len));
+            .saturating_add(next.reveal.up_lines.min(gap_len));
         gap_len.saturating_sub(visible.min(gap_len))
     }
 
-    pub(in crate::view::panes::diff) fn collapsed_diff_file_row_line_numbers(
+    pub(in crate::view::panes::diff) fn file_diff_row_line_numbers(
         &self,
         row_ix: usize,
     ) -> Option<(Option<u32>, Option<u32>)> {
@@ -589,22 +601,23 @@ impl DiffRenderer {
         let hunk_ix = self.collapsed_diff_hunk_index_for_src_ix(src_ix)?;
         let hunk = self.collapsed_diff_hunks[hunk_ix];
         let has_revealed_above = if hunk_ix == 0 {
-            hunk.reveal_up_lines.min(hunk.base_row_start) > 0
+            hunk.reveal.up_lines.min(hunk.base_row_start) > 0
         } else {
             let previous = self.collapsed_diff_hunks[hunk_ix - 1];
             let gap_len = hunk
                 .base_row_start
                 .saturating_sub(previous.base_row_end_exclusive);
-            previous.reveal_down_lines.min(gap_len) > 0 || hunk.reveal_up_lines.min(gap_len) > 0
+            previous.reveal.down_lines.min(gap_len) > 0 || hunk.reveal.up_lines.min(gap_len) > 0
         };
         let has_revealed_below = if hunk_ix + 1 < self.collapsed_diff_hunks.len() {
             let next = self.collapsed_diff_hunks[hunk_ix + 1];
             let gap_len = next
                 .base_row_start
                 .saturating_sub(hunk.base_row_end_exclusive);
-            hunk.reveal_down_lines.min(gap_len) > 0
+            hunk.reveal.down_lines.min(gap_len) > 0
         } else {
-            hunk.reveal_down_lines
+            hunk.reveal
+                .down_lines
                 .min(total_rows.saturating_sub(hunk.base_row_end_exclusive))
                 > 0
         };
@@ -627,35 +640,33 @@ impl DiffRenderer {
         let mut new_max = None;
         let mut has_revealed_context = false;
 
-        let mut visit_rows = |range: std::ops::Range<usize>,
-                              revealed_context: bool,
-                              this: &Self| {
-            if range.is_empty() {
-                return;
-            }
-            has_revealed_context |= revealed_context;
-            for row_ix in range {
-                let Some((old_line, new_line)) = this.collapsed_diff_file_row_line_numbers(row_ix)
-                else {
-                    continue;
-                };
-                update_bounds(&mut old_min, &mut old_max, old_line);
-                update_bounds(&mut new_min, &mut new_max, new_line);
-            }
-        };
+        let mut visit_rows =
+            |range: std::ops::Range<usize>, revealed_context: bool, this: &Self| {
+                if range.is_empty() {
+                    return;
+                }
+                has_revealed_context |= revealed_context;
+                for row_ix in range {
+                    let Some((old_line, new_line)) = this.file_diff_row_line_numbers(row_ix) else {
+                        continue;
+                    };
+                    update_bounds(&mut old_min, &mut old_max, old_line);
+                    update_bounds(&mut new_min, &mut new_max, new_line);
+                }
+            };
 
         if hunk_ix == 0 {
             let leading_start = hunk
                 .base_row_start
-                .saturating_sub(hunk.reveal_up_lines.min(hunk.base_row_start));
+                .saturating_sub(hunk.reveal.up_lines.min(hunk.base_row_start));
             visit_rows(leading_start..hunk.base_row_start, true, self);
         } else {
             let previous = self.collapsed_diff_hunks[hunk_ix - 1];
             let gap_start = previous.base_row_end_exclusive;
             let gap_end = hunk.base_row_start.max(gap_start);
             let gap_len = gap_end.saturating_sub(gap_start);
-            let top_end = gap_start.saturating_add(previous.reveal_down_lines.min(gap_len));
-            let bottom_start = gap_end.saturating_sub(hunk.reveal_up_lines.min(gap_len));
+            let top_end = gap_start.saturating_add(previous.reveal.down_lines.min(gap_len));
+            let bottom_start = gap_end.saturating_sub(hunk.reveal.up_lines.min(gap_len));
 
             visit_rows(gap_start..top_end, true, self);
             visit_rows(bottom_start.max(top_end)..gap_end, true, self);
@@ -673,11 +684,12 @@ impl DiffRenderer {
                 .base_row_start
                 .saturating_sub(hunk.base_row_end_exclusive);
             hunk.base_row_end_exclusive
-                .saturating_add(hunk.reveal_down_lines.min(gap_len))
+                .saturating_add(hunk.reveal.down_lines.min(gap_len))
         } else {
             hunk.base_row_end_exclusive
                 .saturating_add(
-                    hunk.reveal_down_lines
+                    hunk.reveal
+                        .down_lines
                         .min(total_rows.saturating_sub(hunk.base_row_end_exclusive)),
                 )
                 .min(total_rows)
@@ -722,13 +734,11 @@ impl DiffRenderer {
         if delta == 0 {
             return;
         }
-        self.collapsed_diff_hunks[hunk_ix].reveal_up_lines = self.collapsed_diff_hunks[hunk_ix]
-            .reveal_up_lines
+        self.collapsed_diff_hunks[hunk_ix].reveal.up_lines = self.collapsed_diff_hunks[hunk_ix]
+            .reveal
+            .up_lines
             .saturating_add(delta);
         self.persist_collapsed_diff_hunk_reveal(hunk_ix);
-        if self.collapsed_diff_hidden_up_rows(src_ix) == 0 && hunk_ix > 0 {
-            self.merge_collapsed_diff_hunks_up(hunk_ix);
-        }
         self.invalidate_collapsed_diff_visible_projection();
         self.ensure_diff_visible_indices();
         cx.notify();
@@ -748,15 +758,11 @@ impl DiffRenderer {
         if delta == 0 {
             return;
         }
-        self.collapsed_diff_hunks[hunk_ix].reveal_down_lines = self.collapsed_diff_hunks[hunk_ix]
-            .reveal_down_lines
+        self.collapsed_diff_hunks[hunk_ix].reveal.down_lines = self.collapsed_diff_hunks[hunk_ix]
+            .reveal
+            .down_lines
             .saturating_add(delta);
         self.persist_collapsed_diff_hunk_reveal(hunk_ix);
-        if hunk_ix + 1 < self.collapsed_diff_hunks.len()
-            && self.collapsed_diff_hidden_down_rows(src_ix) == 0
-        {
-            self.merge_collapsed_diff_hunks_down(hunk_ix);
-        }
         self.invalidate_collapsed_diff_visible_projection();
         self.ensure_diff_visible_indices();
         cx.notify();
@@ -781,16 +787,13 @@ impl DiffRenderer {
         if delta == 0 {
             return;
         }
-        self.collapsed_diff_hunks[previous_hunk_ix].reveal_down_lines = self.collapsed_diff_hunks
-            [previous_hunk_ix]
-            .reveal_down_lines
+        self.collapsed_diff_hunks[previous_hunk_ix]
+            .reveal
+            .down_lines = self.collapsed_diff_hunks[previous_hunk_ix]
+            .reveal
+            .down_lines
             .saturating_add(delta);
         self.persist_collapsed_diff_hunk_reveal(previous_hunk_ix);
-        if previous_hunk_ix + 1 < self.collapsed_diff_hunks.len()
-            && self.collapsed_diff_hidden_down_rows(previous_src_ix) == 0
-        {
-            self.merge_collapsed_diff_hunks_down(previous_hunk_ix);
-        }
         self.invalidate_collapsed_diff_visible_projection();
         self.ensure_diff_visible_indices();
         cx.notify();
@@ -811,11 +814,11 @@ impl DiffRenderer {
         if delta == 0 {
             return;
         }
-        self.collapsed_diff_hunks[hunk_ix].reveal_up_lines = self.collapsed_diff_hunks[hunk_ix]
-            .reveal_up_lines
+        self.collapsed_diff_hunks[hunk_ix].reveal.up_lines = self.collapsed_diff_hunks[hunk_ix]
+            .reveal
+            .up_lines
             .saturating_add(delta);
         self.persist_collapsed_diff_hunk_reveal(hunk_ix);
-        self.merge_collapsed_diff_hunks_up(hunk_ix);
         self.invalidate_collapsed_diff_visible_projection();
         self.ensure_diff_visible_indices();
         cx.notify();

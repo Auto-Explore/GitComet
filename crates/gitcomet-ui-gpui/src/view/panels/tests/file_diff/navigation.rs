@@ -578,6 +578,115 @@ index 1111111..2222222 100644
     );
 }
 
+#[gpui::test]
+fn full_diff_ignore_case_drops_case_only_block_and_keeps_changed_words(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+
+    let old_text = "alpha\nSELECT id\nmiddle\nSELECT name FROM users\nomega\n".to_string();
+    let new_text = "alpha\nselect id\nmiddle\nselect email FROM users\nomega\n".to_string();
+    let unified = "\
+diff --git a/src/lib.rs b/src/lib.rs
+index 1111111..2222222 100644
+--- a/src/lib.rs
++++ b/src/lib.rs
+@@ -1,5 +1,5 @@
+ alpha
+-SELECT id
++select id
+ middle
+-SELECT name FROM users
++select email FROM users
+ omega
+"
+    .to_string();
+    let shown = activate_full_diff_nav_fixture(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(70611),
+        "full_diff_ignore_case_nav",
+        DiffViewMode::Split,
+        (unified, old_text.clone(), new_text.clone()),
+        2,
+    );
+    let mixed_row = shown[1];
+    let changed_words = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            view.update(app, |this, cx| {
+                this.diff_renderer.update(cx, |pane, _cx| {
+                    let words = |pane: &mut DiffRenderer, region, line: &str| {
+                        pane.file_diff_split_word_ranges(mixed_row, region)
+                            .iter()
+                            .map(|range| line[range.clone()].to_string())
+                            .collect::<Vec<_>>()
+                    };
+                    (
+                        words(pane, DiffTextRegion::SplitLeft, "SELECT name FROM users"),
+                        words(pane, DiffTextRegion::SplitRight, "select email FROM users"),
+                    )
+                })
+            })
+        })
+    };
+    assert_eq!(
+        changed_words(cx),
+        (
+            vec!["SELECT".to_string(), "name".to_string()],
+            vec!["select".to_string(), "email".to_string()]
+        ),
+        "case counts until the option is on"
+    );
+
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.diff_renderer.update(cx, |pane, cx| {
+                pane.set_diff_case_mode(DiffCaseMode::Ignore, cx);
+            });
+        });
+        let _ = window.draw(app);
+    });
+    draw_and_drain_test_window(cx);
+
+    wait_for_main_pane_condition(
+        cx,
+        &view,
+        "ignore-case drops the case-only block stop",
+        |pane| {
+            pane.is_file_diff_view_active()
+                && pane.file_diff_cache_inflight.is_none()
+                && pane.diff_nav_entries() == vec![mixed_row]
+        },
+        |pane| {
+            (
+                pane.diff_case_mode,
+                pane.is_file_diff_view_active(),
+                pane.file_diff_cache_inflight.is_some(),
+                pane.diff_nav_entries(),
+            )
+        },
+    );
+    assert_eq!(
+        changed_words(cx),
+        (vec!["name".to_string()], vec!["email".to_string()]),
+        "the case change in SELECT is not highlighted"
+    );
+
+    // The comparison is a display setting: both sides keep their exact text.
+    cx.update(|_window, app| {
+        let pane = view.read(app).diff_renderer.read(app);
+        assert_eq!(pane.file_diff_old_text.as_ref(), old_text);
+        assert_eq!(pane.file_diff_new_text.as_ref(), new_text);
+        let row = pane.file_diff_split_row(shown[0]).expect("case-only row");
+        assert_eq!(row.kind, gitcomet_core::file_diff::FileDiffRowKind::Modify);
+        assert_eq!(row.old.as_deref(), Some("SELECT id"));
+        assert_eq!(row.new.as_deref(), Some("select id"));
+    });
+}
+
 /// Focused change block marks painted on a fresh draw, by row then column.
 fn painted_focused_change_block_marks(
     cx: &mut gpui::VisualTestContext,

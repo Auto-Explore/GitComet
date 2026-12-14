@@ -443,16 +443,17 @@ impl DiffRenderer {
         cx.notify();
     }
 
-    /// Re-read the preview without sending the reader back to the top.
-    ///
-    /// The pixel offset, not a row: a uniform list records no per-row bounds,
-    /// so its logical top is always row 0.
+    /// Re-read the preview without sending the reader back to the top: rows of
+    /// text keep their top line, a rendered document its pixel offset.
     pub(in crate::view) fn reload_worktree_preview_keeping_scroll(
         &mut self,
         cx: &mut gpui::Context<Self>,
     ) {
-        let offset = self.worktree_preview_scroll.0.borrow().base_handle.offset();
-        self.worktree_preview_restore_scroll_offset = Some(offset);
+        self.hold_preview_place_across_reread();
+        if !self.preview_holds_place() {
+            let offset = self.worktree_preview_scroll.0.borrow().base_handle.offset();
+            self.worktree_preview_restore_scroll_offset = Some(offset);
+        }
         self.worktree_preview = Loadable::NotLoaded;
         cx.notify();
     }

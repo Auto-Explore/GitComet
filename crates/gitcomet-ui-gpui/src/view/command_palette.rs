@@ -555,6 +555,15 @@ pub(crate) const COMMANDS: &[CommandEntry] = &[
         needs: Needs::Nothing,
     },
     CommandEntry {
+        id: Command::ToggleItalicComments.id(),
+        label: "Toggle Italic Comments",
+        shortcut: Shortcut::None,
+        category: "View",
+        keywords: "render comments italic font style upright",
+        requires_repo: false,
+        needs: Needs::Nothing,
+    },
+    CommandEntry {
         id: Command::ToggleTerminal.id(),
         label: "Toggle Terminal",
         shortcut: Shortcut::Keystrokes("secondary-j"),

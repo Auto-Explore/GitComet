@@ -20,6 +20,11 @@ document request, a hosted-pane request or a background reload. Background use
 leaves `last_active_at` alone. The repository picker, the session's fallback
 tab and the tab-switch refresh shortcut read that field as the last activation.
 
+On Windows, a repository on a WSL 2 share (`\\wsl.localhost` or `\\wsl$`) is
+never watched. It refreshes when the window regains focus and from its Refresh
+button, as the [WSL testing guide](wslg-testing.md#windows-build-on-a-wsl-2-share)
+describes.
+
 The budget is per store, one per window, not process-wide. The worker applies it
 after each reduction, once that reduction's effects are scheduled. Work a
 reduction starts holds its backend, so parking cancels that work instead of

@@ -301,16 +301,14 @@ impl DiffRenderer {
             return self
                 .collapsed_visible_row(source)
                 .and_then(|row| row.row_ix())
-                .and_then(|row| self.collapsed_diff_file_row_line_numbers(row))
+                .and_then(|row| self.file_diff_row_line_numbers(row))
                 .unwrap_or_default();
         }
         let Some(row) = self.diff_source_mapped_ix_for_visible_ix(source) else {
             return (None, None);
         };
         if self.is_file_diff_view_active() {
-            return self
-                .collapsed_diff_file_row_line_numbers(row)
-                .unwrap_or_default();
+            return self.file_diff_row_line_numbers(row).unwrap_or_default();
         }
         match self.diff_view {
             DiffViewMode::Inline => self
@@ -641,6 +639,20 @@ impl DiffRenderer {
         self.prepare_hosted_projection();
         self.hosted_projection()
             .map_or_else(|| self.diff_visible_len(), |d| d.display.len())
+    }
+
+    /// The document row at list row `list`, or the next one below a row that
+    /// is not the document's.
+    pub(in crate::view) fn diff_document_index_for_list_index(&self, list: usize) -> usize {
+        self.hosted_projection()
+            .and_then(|d| d.display.get(list..))
+            .and_then(|rows| {
+                rows.iter().find_map(|row| match row {
+                    DisplayRow::Document(ix) => Some(*ix),
+                    _ => None,
+                })
+            })
+            .unwrap_or(list)
     }
 
     pub(in crate::view) fn diff_list_index(&self, document: usize) -> usize {

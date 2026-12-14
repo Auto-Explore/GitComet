@@ -27,6 +27,7 @@ mod preference_writer;
 #[cfg(test)]
 mod render_guards;
 mod session_ui;
+mod session_writes;
 mod startup_probe;
 mod view;
 #[cfg(test)]

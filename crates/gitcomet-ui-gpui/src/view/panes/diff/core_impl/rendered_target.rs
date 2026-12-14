@@ -161,7 +161,7 @@ impl DiffRenderer {
         self.file_diff_cache_repo_id == Some(repo_id)
             && self.file_diff_cache_rev == diff_file_rev
             && self.file_diff_cache_target == Some(diff_target)
-            && self.file_diff_cache_whitespace_mode == self.diff_whitespace_mode
+            && self.file_diff_cache_comparison == self.diff_comparison()
             && self.file_diff_cache_engine == self.effective_diff_engine()
             && self.file_diff_cache_path.as_ref() == Some(&abs_path)
     }
@@ -196,7 +196,7 @@ impl DiffRenderer {
             repo_id,
             diff_target,
             file_path: abs_path,
-            diff_whitespace_mode: self.diff_whitespace_mode,
+            comparison: self.diff_comparison(),
             patch_content_signature: self.diff_cache_content_signature,
             file_content_signature: self.file_diff_cache_content_signature,
         })
@@ -256,6 +256,16 @@ impl DiffRenderer {
             DiffCommand::Preference(DiffPreference::Whitespace(next)),
             cx,
         );
+    }
+
+    pub(in crate::view) fn set_diff_case_mode_and_persist(
+        &mut self,
+        next: DiffCaseMode,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.set_diff_case_mode(next, cx);
+        self.commands
+            .send(DiffCommand::Preference(DiffPreference::Case(next)), cx);
     }
 
     pub(in crate::view) fn set_diff_reveal_whitespace_chars_and_persist(

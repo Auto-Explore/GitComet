@@ -173,6 +173,8 @@ fontdb = "0.24.0"
 futures = "0.3.34"
 gix = { version = "0.91.0", default-features = false, features = ["max-performance", "zlib-sirocco", "comfort", "basic", "status", "blame", "sha1", "sha256"] }
 gix-fs = "1.0.0"
+# Share the Git backend's histogram diff implementation with Difftastic.
+gix-imara-diff = { version = "0.3.4", default-features = false }
 # Already in the tree via gix; Git-compatible quoting for attribute patterns.
 gix-quote = "0.10.2"
 # Git's ref-name rules for branch names the UI is about to hand to git. Already
@@ -193,15 +195,12 @@ gpui_sum_tree = { package = "gpui_ce_sum_tree", git = "https://github.com/Havune
 gpui_windows = { package = "gpui_ce_windows", git = "https://github.com/Havunen/gpui-ce.git", rev = "cfa0b82e8bfbb400b6c23c807c527c06edbe39bc" }
 hashbrown = "0.17.2"
 http = "1.6.0"
-humansize = "2.1.3"
 image = "0.25.10"
-imara-diff = { version = "0.2.0", default-features = false }
 fast_image_resize = { version = "6.2.0", features = ["image"] }
 # Already in the dependency graph; merges sorted reference streams lazily.
 itertools = "0.15.0"
 jiff = "1.1"
 json5 = "1.3"
-lazy_static = "1.5.1"
 libc = "0.2"
 line-numbers = "0.4.0"
 log = "0.4.35"
@@ -381,7 +380,7 @@ tree-sitter-pascal = "0.10.2"
 # vendor/tree-sitter-properties/Cargo.toml.
 tree-sitter-properties = { path = "vendor/tree-sitter-properties" }
 tree-sitter-proto = "0.6.1"
-tree-sitter-python = "0.25.0"
+tree-sitter-python-orchard = "0.6.0"
 tree-sitter-qmljs = "0.3.1"
 tree-sitter-r = "1.3.0"
 tree-sitter-racket = "0.25.0"

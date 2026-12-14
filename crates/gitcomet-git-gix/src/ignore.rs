@@ -3,13 +3,86 @@ use gitcomet_core::services::{Result, WorktreeIgnoreMatcher, WorktreePathKind};
 use gix::index::entry::Mode as GitIndexMode;
 use std::path::Path;
 
+fn normalize(path: &Path) -> std::path::PathBuf {
+    gitcomet_core::path_utils::strip_windows_verbatim_prefix(
+        path.canonicalize().unwrap_or_else(|_| path.to_path_buf()),
+    )
+}
+
+/// Retained administrative repositories need metadata coverage even when no
+/// initialized checkout or .gitmodules entry leads to them. Own this bounded
+/// discovery here so every consumer uses the same Git and cache roots.
+fn discover_git_namespaces(info: &mut gitcomet_core::services::RepositoryWatchInfo) {
+    let mut namespaces = Vec::new();
+    for dir in &info.git_dirs {
+        namespaces.extend([dir.join("modules"), dir.join("worktrees")]);
+    }
+    let mut seen = std::collections::HashSet::new();
+    let mut discovery_failure = |operation: &str, path: &Path, cause: &dyn std::fmt::Display| {
+        if !info.discovery_incomplete {
+            gitcomet_core::process::write_stderr_line(format_args!(
+                "{}: {operation} at {}: {cause}",
+                gitcomet_core::identity::current().executable_name(),
+                path.display()
+            ));
+        }
+        info.discovery_incomplete = true;
+    };
+    while let Some(dir) = namespaces.pop() {
+        let dir = normalize(&dir);
+        if !seen.insert(dir.clone()) {
+            continue;
+        }
+        if seen.len() > 4096 {
+            discovery_failure(
+                "discover Git watch directories",
+                &dir,
+                &"exceeded 4096 directories",
+            );
+            break;
+        }
+        if dir.join("HEAD").is_file()
+            && (dir.join("config").is_file() || dir.join("commondir").is_file())
+        {
+            info.git_dirs.push(dir.clone());
+            if let Ok(common) = std::fs::read_to_string(dir.join("commondir")) {
+                let common = normalize(&dir.join(common.trim()));
+                if !info.git_dirs.contains(&common) {
+                    namespaces.extend([common.join("modules"), common.join("worktrees")]);
+                    info.git_dirs.push(common);
+                }
+            }
+            namespaces.extend([dir.join("modules"), dir.join("worktrees")]);
+            continue;
+        }
+        match std::fs::read_dir(&dir) {
+            Ok(entries) => {
+                for entry in entries {
+                    match entry {
+                        Ok(entry) => match entry.file_type() {
+                            Ok(kind) if kind.is_dir() => namespaces.push(entry.path()),
+                            Ok(_) => {}
+                            Err(error) => discovery_failure(
+                                "read Git watch entry type",
+                                &entry.path(),
+                                &error,
+                            ),
+                        },
+                        Err(error) => {
+                            discovery_failure("read Git watch directory entry", &dir, &error)
+                        }
+                    }
+                }
+            }
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
+            Err(error) => discovery_failure("enumerate Git watch directory", &dir, &error),
+        }
+    }
+}
+
 pub(crate) fn repository_watch_info(
     workdir: &Path,
 ) -> Result<gitcomet_core::services::RepositoryWatchInfo> {
-    use gitcomet_core::path_utils::strip_windows_verbatim_prefix;
-    let normalize = |path: &Path| {
-        strip_windows_verbatim_prefix(path.canonicalize().unwrap_or_else(|_| path.to_path_buf()))
-    };
     let repo = crate::open::open_worktree_repo(workdir)
         .map_err(|error| crate::open::map_open_error(error, "watch metadata", workdir))?;
     let mut info = gitcomet_core::services::RepositoryWatchInfo::default();
@@ -185,54 +258,7 @@ pub(crate) fn repository_watch_info(
             }
         }
     }
-    // Retained administrative repositories need metadata coverage even when no
-    // initialized checkout or .gitmodules entry leads to them. Own this bounded
-    // discovery here so every consumer uses the same Git and cache roots.
-    let mut namespaces = Vec::new();
-    for dir in &info.git_dirs {
-        namespaces.extend([dir.join("modules"), dir.join("worktrees")]);
-    }
-    let mut seen = std::collections::HashSet::new();
-    while let Some(dir) = namespaces.pop() {
-        let dir = normalize(&dir);
-        if !seen.insert(dir.clone()) {
-            continue;
-        }
-        if seen.len() > 4096 {
-            info.discovery_incomplete = true;
-            break;
-        }
-        if dir.join("HEAD").is_file()
-            && (dir.join("config").is_file() || dir.join("commondir").is_file())
-        {
-            info.git_dirs.push(dir.clone());
-            if let Ok(common) = std::fs::read_to_string(dir.join("commondir")) {
-                let common = normalize(&dir.join(common.trim()));
-                if !info.git_dirs.contains(&common) {
-                    namespaces.extend([common.join("modules"), common.join("worktrees")]);
-                    info.git_dirs.push(common);
-                }
-            }
-            namespaces.extend([dir.join("modules"), dir.join("worktrees")]);
-            continue;
-        }
-        match std::fs::read_dir(&dir) {
-            Ok(entries) => {
-                for entry in entries {
-                    match entry {
-                        Ok(entry) => match entry.file_type() {
-                            Ok(kind) if kind.is_dir() => namespaces.push(entry.path()),
-                            Ok(_) => {}
-                            Err(_) => info.discovery_incomplete = true,
-                        },
-                        Err(_) => info.discovery_incomplete = true,
-                    }
-                }
-            }
-            Err(error) if error.kind() == std::io::ErrorKind::NotFound => {}
-            Err(_) => info.discovery_incomplete = true,
-        }
-    }
+    discover_git_namespaces(&mut info);
     for dir in &info.git_dirs {
         // The rest of `annex/` is classified by the watcher itself.
         info.cache_dirs.extend(

@@ -433,6 +433,9 @@ pub(in crate::view) enum ContextMenuAction {
     SetDiffWhitespaceMode {
         mode: DiffWhitespaceMode,
     },
+    SetDiffCaseMode {
+        mode: DiffCaseMode,
+    },
     SetDiffEngineOverride {
         engine: Option<DiffEngine>,
     },
@@ -443,6 +446,9 @@ pub(in crate::view) enum ContextMenuAction {
         enabled: bool,
     },
     SetDiffShowLineNumbers {
+        enabled: bool,
+    },
+    SetItalicComments {
         enabled: bool,
     },
     SetExplorerVisibility {

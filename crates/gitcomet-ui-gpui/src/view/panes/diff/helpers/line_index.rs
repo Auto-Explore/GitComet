@@ -3,6 +3,24 @@
 use super::*;
 use crate::kit::text_model::TextModelSnapshot;
 
+/// The first index in `0..len` for which `before` is false, where `before`
+/// holds for a prefix of the range and for nothing after it.
+pub(in crate::view::panes::diff) fn first_not_before(
+    len: usize,
+    before: impl Fn(usize) -> bool,
+) -> usize {
+    let (mut low, mut high) = (0, len);
+    while low < high {
+        let mid = low + (high - low) / 2;
+        if before(mid) {
+            low = mid + 1;
+        } else {
+            high = mid;
+        }
+    }
+    low
+}
+
 pub(in crate::view::panes::diff) fn count_newlines(text: &str) -> usize {
     text.as_bytes().iter().filter(|&&b| b == b'\n').count()
 }

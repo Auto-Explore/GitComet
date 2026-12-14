@@ -413,10 +413,10 @@ impl HomeView {
     /// since a pin would otherwise keep it listed.
     fn remove_repository(&mut self, path: &Path, cx: &mut gpui::Context<Self>) {
         if self.pinned_repos.iter().any(|pinned| pinned == path) {
-            let _ = session::remove_pinned_repo(path);
+            let _ = crate::session_writes::remove_pinned_repo(path);
             self.pinned_repos.retain(|pinned| pinned != path);
         }
-        let _ = session::remove_recent_repo(path);
+        let _ = crate::session_writes::remove_recent_repo(path);
         self.recent_repos.retain(|recent| recent != path);
         self.sync_rows(cx);
         cx.notify();
