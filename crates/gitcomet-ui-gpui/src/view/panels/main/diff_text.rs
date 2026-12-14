@@ -144,18 +144,11 @@ impl DiffRenderer {
             self.apply_held_list_place(FileList::DiffRows, rows);
             match self.diff_view {
                 DiffViewMode::Inline => {
-                    let horizontal_scrollbar_gutter =
-                        components::Scrollbar::gutter(components::ScrollbarAxis::Horizontal);
                     let scrollbar_gutter = self.diff_vertical_scrollbar_gutter_for_column(
                         DiffHorizontalScrollColumn::Primary,
                         self.diff_scroll.clone(),
                     );
-                    // Wrapped rows end at the pane: no sideways scrollbar.
-                    let bottom_gutter = if self.diff_word_wrap {
-                        px(0.0)
-                    } else {
-                        horizontal_scrollbar_gutter
-                    };
+                    let bottom_gutter = self.diff_horizontal_scrollbar_gutter(&[&self.diff_scroll]);
                     let list =
                         uniform_list("diff", rows, cx.processor(Self::render_projected_inline))
                             .h_full()
@@ -214,18 +207,14 @@ impl DiffRenderer {
                 DiffViewMode::Split => {
                     self.sync_diff_split_scroll();
                     let vertical_sync_enabled = self.diff_scroll_sync.includes_vertical();
-                    let horizontal_scrollbar_gutter =
-                        components::Scrollbar::gutter(components::ScrollbarAxis::Horizontal);
                     let columns = self.diff_columns();
                     let shared_scrollbar_gutter = columns.shared_gutter;
                     let [left_gutter, right_gutter] = columns.gutters;
                     let [left_w, right_w] = columns.widths;
-                    // Wrapped rows end at the pane: no sideways scrollbar.
-                    let bottom_gutter = if self.diff_word_wrap {
-                        px(0.0)
-                    } else {
-                        horizontal_scrollbar_gutter
-                    };
+                    let bottom_gutter = self.diff_horizontal_scrollbar_gutter(&[
+                        &self.diff_scroll,
+                        &self.diff_split_right_scroll,
+                    ]);
                     let handle_w = px(PANE_RESIZE_HANDLE_PX);
                     let (_, min_col_w) = diff_split_drag_params(columns.split);
                     let left = uniform_list(
