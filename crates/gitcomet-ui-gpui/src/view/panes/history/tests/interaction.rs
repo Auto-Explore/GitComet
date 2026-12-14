@@ -1069,10 +1069,21 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
         redraw(cx);
     };
 
-    // The first chip represents both `main` and `origin/main`. A direct
-    // right-click must disambiguate those exact refs rather than silently
-    // choosing whichever one happened to be inserted first.
+    // The first chip represents both `main` and `origin/main`. It stays
+    // highlighted while the menu offers the commit's full set of refs.
     let combined_chip_point = refs_column_point(cx, 0);
+    let chip_is_open = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, app| {
+            let open = crate::view::lane_colors::ChipColors::menu_open(view.read(app).theme);
+            let at = combined_chip_point.scale(window.scale_factor());
+            window.painted_quads().iter().any(|quad| {
+                quad.bounds.contains(&at)
+                    && quad.background == open.bg.into()
+                    && quad.border_color == open.border.into()
+            })
+        })
+    };
+    assert!(!chip_is_open(cx));
     cx.simulate_mouse_move(combined_chip_point, None, gpui::Modifiers::default());
     cx.simulate_mouse_down(
         combined_chip_point,
@@ -1087,17 +1098,12 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
     );
     redraw(cx);
     cx.simulate_mouse_up(moved, gpui::MouseButton::Right, gpui::Modifiers::default());
+    let away = away_from_refs_column_point(cx);
+    cx.simulate_mouse_move(away, None, gpui::Modifiers::default());
     cx.run_until_parked();
     redraw(cx);
+    assert!(chip_is_open(cx));
     cx.update(|_window, app| {
-        assert_eq!(
-            view.read(app)
-                .active_context_menu_invoker
-                .as_ref()
-                .map(|invoker| invoker.as_ref()),
-            Some("history_commit_menu_1_tip"),
-            "every chip opens the same commit-row menu"
-        );
         assert_eq!(
             crate::view::test_support::popover_kind(view.read(app), app),
             Some(PopoverKind::CommitMenu {
@@ -1113,6 +1119,7 @@ fn history_refs_hover_lists_refs_and_opens_item_menus_in_mode(
     });
     cx.run_until_parked();
     redraw(cx);
+    assert!(!chip_is_open(cx));
 
     move_to_refs_column(cx);
     assert!(cx.debug_bounds("history_refs_hover_panel").is_none());

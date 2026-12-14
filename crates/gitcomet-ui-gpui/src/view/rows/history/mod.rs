@@ -162,8 +162,8 @@ impl HistoryView {
                             list_ix,
                             selected,
                             find_query.is_some() && !selected,
-                            (summary.added, summary.modified, summary.deleted),
                             summary,
+                            this.active_context_menu_invoker.as_ref(),
                             cx,
                         ));
                     }
@@ -614,9 +614,8 @@ fn history_table_row(
         gpui::rgba(0x00000000)
     });
     let row_paint = InteractionPaint::new(row_style, row_state);
-    // Where the first worktree chip starts, so the canvas can end the message
-    // there. The chips' layer prepaints before the canvas paints.
-    let worktree_chips_left = (!worktree_chips.is_empty()).then(Default::default);
+    // The chips prepaint before the canvas needs their message cutoff and menu bounds.
+    let worktree_chip_bounds = (!worktree_chips.is_empty()).then(Default::default);
     let node_color_ix = graph_rows[graph_row_ix].node_color_ix;
     let node_color = super::history_graph_paint::lane_wash_color(
         theme,
@@ -671,7 +670,7 @@ fn history_table_row(
         annotation.clone(),
         comparison_mark,
         node_worktrees,
-        worktree_chips_left.clone(),
+        worktree_chip_bounds.clone(),
         mark_menus,
         mark_menus
             .iter()
@@ -730,12 +729,11 @@ fn history_table_row(
         );
     }
 
-    if let Some(chips_left) = worktree_chips_left {
+    if let Some(chip_bounds) = worktree_chip_bounds {
         // A layer over the canvas, with the row's columns, puts the chips at the
         // end of the message cell as the worktree rows do. One chip, and "+N" for
         // a menu of them all, in at most half the cell.
         let more = worktree_chips.len() - 1;
-        let more_anchor = std::rc::Rc::new(std::cell::Cell::new(None));
         let mut chips = worktree_chips.into_iter();
         let first = chips.next().map(|chip| {
             history_worktree_chip(
@@ -743,26 +741,25 @@ fn history_table_row(
                 theme,
                 ui_scale,
                 repo_id,
-                chip.label,
+                chip,
                 chip_style,
-                chip.path,
-                chip.branch,
+                active_context_menu_invoker,
                 cx,
             )
             .debug_selector(move || format!("history_worktree_chip_{ix}"))
         });
         let more_chip = (more > 0).then(|| {
-            let anchor = std::rc::Rc::clone(&more_anchor);
+            let anchor = std::rc::Rc::clone(&chip_bounds);
             let commit_id = commit.id.clone();
-            super::sidebar::worktree_origin_chip_with_lane(
+            let invoker =
+                history_canvas::HistoryMenuChip::MoreWorktrees.menu_invoker(repo_id, &commit_id);
+            history_worktree_badge(
                 ("history_worktree_more", ix),
                 theme,
+                ui_scale,
                 format!("+{more}").into(),
-                ui_scale.px(HISTORY_WORKTREE_CHIP_ICON_PX),
-                super::sidebar::worktree_badge_height(ui_scale),
-                ui_scale.px(HISTORY_WORKTREE_BADGE_MAX_W_PX),
-                ui_scale.px(6.0),
-                Some(chip_style),
+                chip_style,
+                active_context_menu_invoker == Some(&invoker),
             )
             .debug_selector(move || format!("history_worktree_more_{ix}"))
             .gitcomet_tooltip(theme, "All worktrees on this commit".into())
@@ -775,8 +772,9 @@ fn history_table_row(
                         WorktreePopoverKind::CommitMenu {
                             commit_id: commit_id.clone(),
                         },
-                    );
-                    match anchor.get() {
+                    )
+                    .invoked_by(invoker.clone());
+                    match anchor.more.get() {
                         Some(bounds) => this.open_popover_for_bounds(request, bounds, window, cx),
                         None => this.open_popover_at(request, e.position(), window, cx),
                     }
@@ -811,8 +809,8 @@ fn history_table_row(
                                 .min_w(px(0.0))
                                 .max_w(gpui::relative(0.5))
                                 .on_children_prepainted(move |bounds, _, _| {
-                                    chips_left.set(bounds.first().map(|chip| chip.left()));
-                                    more_anchor.set(bounds.get(1).copied());
+                                    chip_bounds.left.set(bounds.first().map(|chip| chip.left()));
+                                    chip_bounds.more.set(bounds.get(1).copied());
                                 })
                                 .children(first)
                                 .children(more_chip),
@@ -831,69 +829,91 @@ fn history_table_row(
     place_history_row(row, row_top).into_any_element()
 }
 
+fn history_worktree_badge(
+    id: impl Into<gpui::ElementId>,
+    theme: AppTheme,
+    ui_scale: ui_scale::UiScale,
+    label: SharedString,
+    style: super::sidebar::LaneChipStyle,
+    menu_open: bool,
+) -> gpui::Stateful<gpui::Div> {
+    super::sidebar::worktree_origin_chip_with_lane(
+        id,
+        theme,
+        label,
+        ui_scale.px(HISTORY_WORKTREE_CHIP_ICON_PX),
+        super::sidebar::worktree_badge_height(ui_scale),
+        ui_scale.px(HISTORY_WORKTREE_BADGE_MAX_W_PX),
+        ui_scale.px(6.0),
+        Some(style),
+        menu_open,
+    )
+}
+
 /// A worktree's chip in the log, naming its branch and folder. Clicking it opens
 /// that worktree; right-clicking opens the sidebar's menu for it.
-#[allow(clippy::too_many_arguments)]
 fn history_worktree_chip(
     id: impl Into<gpui::ElementId>,
     theme: AppTheme,
     ui_scale: ui_scale::UiScale,
     repo_id: RepoId,
-    label: SharedString,
+    chip: HistoryWorktreeChip,
     style: super::sidebar::LaneChipStyle,
-    path: std::path::PathBuf,
-    branch: Option<String>,
+    active_context_menu_invoker: Option<&SharedString>,
     cx: &mut gpui::Context<HistoryView>,
 ) -> gpui::Stateful<gpui::Div> {
+    let HistoryWorktreeChip {
+        path,
+        branch,
+        label,
+    } = chip;
+    let invoker: SharedString = format!(
+        "history_worktree_menu_{}_{}",
+        repo_id.0,
+        worktree_row_key(&path)
+    )
+    .into();
+    let menu_open = active_context_menu_invoker == Some(&invoker);
     let menu = PopoverKind::worktree(
         repo_id,
         WorktreePopoverKind::Menu {
             path: path.clone(),
             branch,
         },
-    );
-    let scaled_px = crate::ui_scale::scaler(ui_scale);
+    )
+    .invoked_by(invoker);
     let tooltip: SharedString = format!("Open this worktree\n{}", path.display()).into();
-    super::sidebar::worktree_origin_chip_with_lane(
-        id,
-        theme,
-        label,
-        scaled_px(HISTORY_WORKTREE_CHIP_ICON_PX),
-        super::sidebar::worktree_badge_height(ui_scale),
-        scaled_px(HISTORY_WORKTREE_BADGE_MAX_W_PX),
-        scaled_px(6.0),
-        Some(style),
-    )
-    .gitcomet_tooltip(theme, tooltip)
-    // The chip is a control of its own: a right or middle click must not open
-    // the repo, and a left click on it must not also select the row underneath
-    // -- the row belongs to the repo we are navigating away from.
-    .on_activate(
-        false,
-        controls::ControlActivation::Nested,
-        cx.listener(move |_this, e: &ClickEvent, window, cx| {
-            if !e.standard_click() {
-                return;
-            }
-            cx.stop_propagation();
-            crate::app::open_repository_from_view(
-                cx,
-                window.window_handle().window_id(),
-                path.clone(),
-            );
-            cx.notify();
-        }),
-    )
-    // Claims the press before the row's canvas, which would open the commit's menu.
-    .on_pointer_click(
-        MouseButton::Right,
-        cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-            this.open_popover_at(menu.clone(), e.position, window, cx);
-        }),
-    )
-    // Gives way to its neighbours; the label shortens instead.
-    .flex_shrink(1.0)
-    .min_w(px(0.0))
+    history_worktree_badge(id, theme, ui_scale, label, style, menu_open)
+        .gitcomet_tooltip(theme, tooltip)
+        // The chip is a control of its own: a right or middle click must not open
+        // the repo, and a left click on it must not also select the row underneath
+        // -- the row belongs to the repo we are navigating away from.
+        .on_activate(
+            false,
+            controls::ControlActivation::Nested,
+            cx.listener(move |_this, e: &ClickEvent, window, cx| {
+                if !e.standard_click() {
+                    return;
+                }
+                cx.stop_propagation();
+                crate::app::open_repository_from_view(
+                    cx,
+                    window.window_handle().window_id(),
+                    path.clone(),
+                );
+                cx.notify();
+            }),
+        )
+        // Claims the press before the row's canvas, which would open the commit's menu.
+        .on_pointer_click(
+            MouseButton::Right,
+            cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                this.open_popover_at(menu.clone(), e.position, window, cx);
+            }),
+        )
+        // Gives way to its neighbours; the label shortens instead.
+        .flex_shrink(1.0)
+        .min_w(px(0.0))
 }
 
 /// One linked worktree's uncommitted changes, rendered directly above the commit
@@ -928,8 +948,8 @@ fn worktree_uncommitted_history_row(
     list_ix: usize,
     selected: bool,
     find_dimmed: bool,
-    counts: (usize, usize, usize),
     summary: &gitcomet_core::domain::WorktreeDirtySummary,
+    active_context_menu_invoker: Option<&SharedString>,
     cx: &mut gpui::Context<HistoryView>,
 ) -> AnyElement {
     let scaled_px = crate::ui_scale::scaler(ui_scale);
@@ -1017,27 +1037,26 @@ fn worktree_uncommitted_history_row(
             )
             .into_any_element()
     };
-    let (added, modified, deleted) = counts;
     let mut parts: Vec<AnyElement> = Vec::with_capacity(3);
-    if modified > 0 {
+    if summary.modified > 0 {
         parts.push(icon_count(
             "icons/pencil.svg",
             theme.colors.status.warning.foreground,
-            modified,
+            summary.modified,
         ));
     }
-    if added > 0 {
+    if summary.added > 0 {
         parts.push(icon_count(
             "icons/plus.svg",
             theme.colors.status.success.foreground,
-            added,
+            summary.added,
         ));
     }
-    if deleted > 0 {
+    if summary.deleted > 0 {
         parts.push(icon_count(
             "icons/minus.svg",
             theme.colors.status.danger.foreground,
-            deleted,
+            summary.deleted,
         ));
     }
 
@@ -1046,14 +1065,9 @@ fn worktree_uncommitted_history_row(
         theme,
         ui_scale,
         repo_id,
-        super::sidebar::worktree_origin_label(
-            summary.branch.as_deref(),
-            summary.detached,
-            &summary.path,
-        ),
+        HistoryWorktreeChip::new(&summary.path, summary.branch.as_deref(), summary.detached),
         history_lane_chip_style(theme, node_color, on_selected_lane),
-        summary.path.clone(),
-        summary.branch.clone(),
+        active_context_menu_invoker,
         cx,
     )
     .debug_selector(move || format!("history_worktree_badge_{list_ix}"));

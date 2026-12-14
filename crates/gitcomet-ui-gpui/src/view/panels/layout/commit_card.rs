@@ -5,7 +5,7 @@ use super::*;
 use crate::theme::with_alpha;
 use crate::view::branch_sidebar::BranchMenuTarget;
 use crate::view::lane_colors::{
-    BranchLaneColors, LaneChipColors, LaneTone, chip_surface, lane_rgba,
+    BranchLaneColors, ChipColors, LaneChipColors, LaneTone, chip_surface, lane_rgba,
 };
 use gitcomet_core::domain::{CommitDetails, UpstreamDivergence};
 use std::cell::Cell;
@@ -158,14 +158,6 @@ enum UpstreamPlace {
     Here,
     /// At another commit.
     Elsewhere,
-}
-
-/// A chip's fill, and the colour of its border and the divider before its
-/// chevron.
-#[derive(Clone, Copy, Debug, PartialEq)]
-struct ChipColors {
-    bg: gpui::Rgba,
-    border: gpui::Rgba,
 }
 
 /// A ref badge's icon and colours.
@@ -611,10 +603,12 @@ impl DetailsPaneView {
             tooltip,
             enabled,
         } = menu;
-        let open = self
-            .active_context_menu_invoker
-            .as_ref()
-            .is_some_and(|active| active == &invoker);
+        let open = self.active_context_menu_invoker.as_ref() == Some(&invoker);
+        let colors = if open {
+            ChipColors::menu_open(theme)
+        } else {
+            colors
+        };
         let chip_bounds: Rc<Cell<Option<Bounds<Pixels>>>> = Rc::default();
         let chevron = div()
             .id(invoker.clone())

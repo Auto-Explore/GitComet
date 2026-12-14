@@ -2583,6 +2583,8 @@ fn commit_card_badges_wrap_below_the_author_when_narrow(cx: &mut gpui::TestAppCo
 /// badge has no menu.
 #[gpui::test]
 fn commit_card_branch_badges_open_the_sidebar_branch_menu(cx: &mut gpui::TestAppContext) {
+    use crate::test_support::painted_control_quads as paint;
+
     let (view, cx) = commit_card_chip_fixture(cx);
     let repo_id = gitcomet_state::model::RepoId(41);
     let target = gitcomet_core::domain::CommitId(CHIP_COMMIT_SHA.into());
@@ -2618,16 +2620,19 @@ fn commit_card_branch_badges_open_the_sidebar_branch_menu(cx: &mut gpui::TestApp
     });
     draw_and_drain_test_window(cx);
 
-    for (menu, expected) in [
+    for (menu, badge, expected) in [
         (
             "commit_card_ref_menu_feature",
+            "commit_card_ref_badge_feature",
             crate::view::branch_sidebar::BranchMenuTarget::local("feature"),
         ),
         (
             "commit_card_ref_menu_origin/feature",
+            "commit_card_ref_badge_origin/feature",
             crate::view::branch_sidebar::BranchMenuTarget::remote("origin", "feature"),
         ),
     ] {
+        let resting = paint(cx, badge);
         let bounds = cx.debug_bounds(menu).expect(menu);
         simulate_counted_click(cx, bounds.center(), 1);
         draw_and_drain_test_window(cx);
@@ -2641,11 +2646,13 @@ fn commit_card_branch_badges_open_the_sidebar_branch_menu(cx: &mut gpui::TestApp
             }),
             "{menu}"
         );
+        assert_ne!(paint(cx, badge), resting, "{badge} owns the open menu");
         cx.update(|_window, app| {
             let host = view.read(app).popover_host.clone();
             host.update(app, |host, cx| host.close_popover(cx));
         });
         draw_and_drain_test_window(cx);
+        assert_eq!(paint(cx, badge), resting, "{badge} after dismissal");
     }
     assert!(
         cx.debug_bounds("commit_card_ref_menu_v1.0").is_none(),

@@ -256,19 +256,19 @@ impl SidebarPaneView {
         let SidebarRowSlot { ix, row_style, .. } = slot;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
-        let branch = branch.clone();
         let path_for_open = path.clone();
-        let path_for_menu = path.clone();
-        let branch_for_menu = branch.as_ref().map(|name| name.to_string());
+        let worktree_menu = PopoverKind::worktree(
+            repo_id,
+            WorktreePopoverKind::Menu {
+                path: path.clone(),
+                branch: branch.as_ref().map(|name| name.to_string()),
+            },
+        );
         let (name, path_label) = worktree_name_and_location(&path);
         let listed = this.listed_worktree(&path);
         let missing = listed.is_some_and(|worktree| worktree.missing);
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Worktree(path.clone());
-        let patch = ctx
-            .patch_for(gitcomet_extension_api::BuiltinRowKey::Worktree(
-                path.clone(),
-            ))
-            .cloned();
+        let patch = ctx.patch_for(menu_key.clone()).cloned();
         // Like a branch row, selected while the history's selected commit is
         // this worktree's head, or its changes row is selected.
         let selected = ctx.selected_worktree.as_ref() == Some(&path)
@@ -292,22 +292,16 @@ impl SidebarPaneView {
         let worktree_tab_open = open_worktree_repo.is_some();
         let branch_badge_label =
             worktree_branch_badge_label(branch.as_ref(), detached, open_worktree_repo);
-        // The badge names a branch, so it opens that branch's menu.
-        let badge_branch = branch.clone().filter(|_| !detached);
         let branch_menu_invoker: SharedString =
             format!("worktree_branch_menu_{}_{}", repo_id.0, path.display()).into();
-        let branch_menu_active =
-            this.active_context_menu_invoker.as_ref() == Some(&branch_menu_invoker);
-        let branch_badge_colors = ctx.lane_badge_colors(
-            LaneBranch::Local(branch.as_ref().map_or("", |name| name.as_ref())),
-            selected,
-            worktree_badge_colors(
-                ctx.worktree_badge_palette,
-                worktree_tab_open,
-                context_menu_active || branch_menu_active,
-            ),
-        );
-        let context_menu_invoker_for_right_click = context_menu_invoker.clone();
+        let branch_menu_active = ctx.active_menu() == Some(&branch_menu_invoker);
+        let branch_badge_colors = ctx
+            .lane_badge_colors(
+                LaneBranch::Local(branch.as_ref().map_or("", |name| name.as_ref())),
+                selected,
+                worktree_badge_colors(ctx.worktree_badge_palette, worktree_tab_open),
+            )
+            .with_menu_open(theme, branch_menu_active);
         let row_group: SharedString = format!("worktree_row_{}_{}", repo_id.0, ix).into();
         let row_debug_selector = row_group.as_ref().to_owned();
         // The current worktree is marked by its checked icon, not a background.
@@ -356,7 +350,17 @@ impl SidebarPaneView {
             )
             // Push and pull marks sit before the badge, as on a branch row.
             .children(worktree_sync_marks)
-            .when_some(branch_badge_label.clone(), |row, badge_label| {
+            .when_some(branch_badge_label, |row, badge_label| {
+                let (menu, key) = match &branch {
+                    Some(branch) if !detached => (
+                        PopoverKind::BranchMenu {
+                            repo_id,
+                            target: BranchMenuTarget::local(branch.as_ref()),
+                        },
+                        None,
+                    ),
+                    _ => (worktree_menu.clone(), Some(menu_key.clone())),
+                };
                 row.child(
                     div()
                         .flex()
@@ -408,24 +412,10 @@ impl SidebarPaneView {
                                     .render(cx),
                                 ),
                         )
-                        .when_some(badge_branch, |badge, branch| {
-                            badge.on_pointer_click(
-                                MouseButton::Right,
-                                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                                    cx.stop_propagation();
-                                    this.open_popover_at(
-                                        (PopoverKind::BranchMenu {
-                                            repo_id,
-                                            target: BranchMenuTarget::local(branch.as_ref()),
-                                        })
-                                        .invoked_by(branch_menu_invoker.clone()),
-                                        e.position,
-                                        window,
-                                        cx,
-                                    );
-                                }),
-                            )
-                        }),
+                        .on_pointer_click(
+                            MouseButton::Right,
+                            sidebar_menu_click(menu.invoked_by(branch_menu_invoker), key, cx),
+                        ),
                 )
             });
         let name_line = match &patch {
@@ -593,23 +583,11 @@ impl SidebarPaneView {
             )
             .on_pointer_click(
                 MouseButton::Right,
-                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.open_popover_at(
-                        (PopoverKind::worktree(
-                            repo_id,
-                            WorktreePopoverKind::Menu {
-                                path: path_for_menu.clone(),
-                                branch: branch_for_menu.clone(),
-                            },
-                        ))
-                        .invoked_by(context_menu_invoker_for_right_click.clone())
-                        .with_extension_items(this.extension_row_menu(menu_key.clone(), cx)),
-                        e.position,
-                        window,
-                        cx,
-                    );
-                }),
+                sidebar_menu_click(
+                    worktree_menu.invoked_by(context_menu_invoker),
+                    Some(menu_key),
+                    cx,
+                ),
             )
             .into_any_element()
     }

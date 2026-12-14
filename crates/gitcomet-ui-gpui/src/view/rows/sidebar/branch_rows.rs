@@ -12,6 +12,21 @@ mod items;
 mod stash;
 mod submodule;
 
+fn sidebar_menu_click(
+    request: PopoverRequest,
+    extension_key: Option<gitcomet_extension_api::BuiltinRowKey>,
+    cx: &gpui::Context<SidebarPaneView>,
+) -> impl Fn(&MouseDownEvent, &mut Window, &mut App) + 'static {
+    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+        cx.stop_propagation();
+        let mut menu = request.clone();
+        if let Some(key) = &extension_key {
+            menu = menu.with_extension_items(this.extension_row_menu(key.clone(), cx));
+        }
+        this.open_popover_at(menu, e.position, window, cx);
+    })
+}
+
 const STASH_ICON_PATH: &str = crate::view::icons::STASH_ICON_PATH;
 
 const BRANCH_TREE_BASE_PAD_PX: f32 = 4.0;
@@ -904,25 +919,25 @@ impl SidebarRowContext {
         &self,
         name: &str,
         highlighted: bool,
-        debug_selector: Option<String>,
-    ) -> gpui::Div {
+        ix: usize,
+        menu_open: bool,
+    ) -> gpui::Stateful<gpui::Div> {
         // The active upstream is a ref relationship, but it
         // uses the same compact control-shaped chip as the
         // worktree badge so the sidebar's status badges read as
         // one family.
-        let colors = self.lane_badge_colors(
-            LaneBranch::Remote(name),
-            highlighted,
-            upstream_badge_colors(self.worktree_badge_palette),
-        );
-        let mut badge = self
-            .badge_chip(colors)
+        let colors = self
+            .lane_badge_colors(
+                LaneBranch::Remote(name),
+                highlighted,
+                upstream_badge_colors(self.worktree_badge_palette),
+            )
+            .with_menu_open(self.theme, menu_open);
+        self.badge_chip(colors)
+            .id(("branch_upstream_badge", ix))
+            .debug_selector(move || format!("branch_upstream_badge_{ix}"))
             .child(self.svg_icon("icons/cloud.svg", colors.icon, 9.0))
-            .child("Upstream");
-        if let Some(debug_selector) = debug_selector {
-            badge = badge.debug_selector(move || debug_selector.clone());
-        }
-        badge
+            .child("Upstream")
     }
 }
 

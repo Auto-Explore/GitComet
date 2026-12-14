@@ -2,7 +2,8 @@
 fn badge_feedback_remains_visible_on_transparent_controls() {
     use crate::kit::interaction::{InteractionFeedback, InteractionState};
     for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
-        let style = worktree_badge_interaction(theme);
+        let colors = worktree_badge_colors(worktree_badge_palette(theme), false);
+        let style = worktree_badge_interaction(theme, colors);
         for feedback in [InteractionFeedback::Hovered, InteractionFeedback::Pressed] {
             assert!(
                 style
@@ -197,24 +198,30 @@ fn worktree_badges_use_a_theme_surface_only_for_the_active_body() {
         assert_eq!(palette.active_bg, expected_active_bg);
         assert_eq!(palette.text, theme.colors.foreground.emphasis);
 
-        let closed = worktree_badge_colors(palette, false, false);
+        let closed = worktree_badge_colors(palette, false);
         assert_eq!(closed.bg, palette.bg);
         assert_eq!(closed.border, palette.border);
         assert_eq!(closed.icon, palette.icon);
         assert_eq!(closed.text, palette.text);
 
-        let open = worktree_badge_colors(palette, true, false);
+        let open = worktree_badge_colors(palette, true);
         assert_eq!(open.bg, palette.active_bg);
         assert_eq!(open.border, palette.open_border);
         assert_eq!(open.icon, palette.open_icon);
-        assert_eq!(open.text, palette.open_text);
+        assert_eq!(open.text, palette.text);
 
         assert_eq!(upstream_badge_colors(palette), open);
 
-        let menu_active = worktree_badge_colors(palette, true, true);
-        assert_eq!(menu_active.border, palette.active_border);
-        assert_eq!(menu_active.icon, palette.active_icon);
-        assert_eq!(menu_active.text, palette.active_text);
+        for resting in [closed, open] {
+            let menu_active = resting.with_menu_open(theme, true);
+            assert_ne!(menu_active.bg, resting.bg);
+            assert_eq!(
+                menu_active.border,
+                theme.colors.interaction.selected_indicator
+            );
+            assert_eq!(menu_active.icon, resting.icon);
+            assert_eq!(menu_active.text, theme.colors.foreground.emphasis);
+        }
     }
 }
 
@@ -1484,6 +1491,14 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
         upstream_badge_after.right(),
         "expected the upstream badge to stay fixed on row hover"
     );
+    assert_eq!(
+        crate::view::test_support::right_click_menu(cx, &view, upstream_badge_selector),
+        Some(PopoverKind::BranchMenu {
+            repo_id,
+            target: BranchMenuTarget::remote("origin", "main"),
+        })
+    );
+    crate::view::test_support::assert_active_badge(cx, upstream_badge_selector);
 }
 
 #[gpui::test]

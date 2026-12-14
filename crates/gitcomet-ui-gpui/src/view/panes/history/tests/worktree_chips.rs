@@ -1,5 +1,7 @@
 use super::*;
+use crate::test_support::painted_control_quads as paint;
 use crate::view::caches::history_worktree_chips_by_head;
+use crate::view::test_support::{assert_active_badge, right_click_menu};
 use gitcomet_core::domain::{Worktree, WorktreeDirtySummary};
 
 fn worktree(path: impl Into<PathBuf>, head: Option<&str>, branch: Option<&str>) -> Worktree {
@@ -259,9 +261,13 @@ fn more_worktrees_on_a_commit_fold_into_a_menu(cx: &mut gpui::TestAppContext) {
     crate::view::test_support::redraw(cx);
 
     let message = cx.debug_bounds("history_message_header_cell").unwrap();
-    let chip = bounds_of(cx, format!("history_worktree_chip_{base_row}"))
+    let more_selector: &'static str = format!("history_worktree_more_{base_row}").leak();
+    let first_selector: &'static str = format!("history_worktree_chip_{base_row}").leak();
+    let chip = cx
+        .debug_bounds(first_selector)
         .expect("the first worktree's chip");
-    let more = bounds_of(cx, format!("history_worktree_more_{base_row}"))
+    let more = cx
+        .debug_bounds(more_selector)
         .expect("the rest fold into a +N chip");
     assert!(
         chip.right() <= more.left() && more.right() <= message.right(),
@@ -272,8 +278,12 @@ fn more_worktrees_on_a_commit_fold_into_a_menu(cx: &mut gpui::TestAppContext) {
         "the chips take at most half the message cell: {chip:?} in {message:?}"
     );
 
+    let first = paint(cx, first_selector);
     cx.simulate_click(more.center(), gpui::Modifiers::default());
+    cx.simulate_mouse_move(message.center(), None, gpui::Modifiers::default());
     crate::view::test_support::redraw(cx);
+    assert_active_badge(cx, more_selector);
+    assert_eq!(paint(cx, first_selector), first);
     assert_eq!(
         cx.update(|_, app| crate::view::test_support::popover_kind(view.read(app), app)),
         Some(PopoverKind::worktree(
@@ -295,6 +305,25 @@ fn more_worktrees_on_a_commit_fold_into_a_menu(cx: &mut gpui::TestAppContext) {
     wait_for_open(cx, &store, "another-clean-worktree-with-a-long-name");
 }
 
+#[gpui::test]
+fn right_clicking_worktree_overflow_marks_the_badge_for_the_commit_menu(
+    cx: &mut gpui::TestAppContext,
+) {
+    let Mounted {
+        cx, view, base_row, ..
+    } = mount(cx, &[("a", "first"), ("b", "second")], &[]);
+    let selector: &'static str = format!("history_worktree_more_{base_row}").leak();
+    assert_eq!(
+        right_click_menu(cx, &view, selector),
+        Some(PopoverKind::CommitMenu {
+            repo_id: RepoId(1),
+            commit_id: CommitId("base".into()),
+            refs: CommitMenuRefs::All,
+        })
+    );
+    assert_active_badge(cx, selector);
+}
+
 /// Right-clicking a worktree's chip opens the same menu as its sidebar row,
 /// on a clean worktree's commit chip and on a dirty one's changes row alike.
 #[gpui::test]
@@ -312,6 +341,7 @@ fn right_clicking_a_worktree_chip_opens_its_worktree_menu(cx: &mut gpui::TestApp
         })
     });
     let dirty_row = dirty_row.expect("the dirty worktree's changes row");
+    cx.update(|_, app| crate::app::bind_text_input_keys_for_test(app));
 
     for (selector, folder, branch) in [
         (format!("history_worktree_chip_{base_row}"), "clean", "side"),
@@ -321,20 +351,10 @@ fn right_clicking_a_worktree_chip_opens_its_worktree_menu(cx: &mut gpui::TestApp
             "fix",
         ),
     ] {
-        let chip = bounds_of(cx, selector.clone()).unwrap_or_else(|| panic!("{selector}"));
-        cx.simulate_mouse_down(
-            chip.center(),
-            gpui::MouseButton::Right,
-            gpui::Modifiers::default(),
-        );
-        cx.simulate_mouse_up(
-            chip.center(),
-            gpui::MouseButton::Right,
-            gpui::Modifiers::default(),
-        );
-        crate::view::test_support::redraw(cx);
+        let selector: &'static str = selector.leak();
+        let resting = paint(cx, selector);
         assert_eq!(
-            cx.update(|_, app| crate::view::test_support::popover_kind(view.read(app), app)),
+            right_click_menu(cx, &view, selector),
             Some(PopoverKind::worktree(
                 RepoId(1),
                 WorktreePopoverKind::Menu {
@@ -344,10 +364,14 @@ fn right_clicking_a_worktree_chip_opens_its_worktree_menu(cx: &mut gpui::TestApp
             )),
             "right-clicking {selector} should open {folder}'s worktree menu"
         );
-        cx.update(|_, app| {
-            let host = view.read(app).popover_host.clone();
-            host.update(app, |host, cx| host.close_popover(cx));
-        });
+        assert_active_badge(cx, selector);
+        if folder == "clean" {
+            cx.simulate_keystrokes("escape");
+        } else {
+            cx.simulate_click(point(px(2.0), px(2.0)), gpui::Modifiers::default());
+        }
         crate::view::test_support::redraw(cx);
+        assert!(cx.update(|_, app| !view.read(app).popover_host.read(app).is_open()));
+        assert_eq!(paint(cx, selector), resting, "{selector} after dismissal");
     }
 }

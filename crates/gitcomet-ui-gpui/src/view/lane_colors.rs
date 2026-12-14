@@ -238,6 +238,24 @@ pub(in crate::view) fn chip_surface(theme: AppTheme) -> Rgba {
     }
 }
 
+#[derive(Clone, Copy, Debug, PartialEq)]
+pub(in crate::view) struct ChipColors {
+    pub(in crate::view) bg: Rgba,
+    pub(in crate::view) border: Rgba,
+}
+
+impl ChipColors {
+    pub(in crate::view) fn menu_open(theme: AppTheme) -> Self {
+        Self {
+            bg: crate::theme::composite_over(
+                chip_surface(theme),
+                crate::kit::interaction::control_open_background(theme),
+            ),
+            border: theme.colors.interaction.selected_indicator,
+        }
+    }
+}
+
 /// The colours of a chip or badge that belongs to a lane, in the log, the
 /// sidebar and the commit card alike: one solid surface, the lane on its
 /// border and icon.

@@ -1773,6 +1773,20 @@ pub(in crate::view) struct HistoryWorktreeChip {
     pub(in crate::view) label: SharedString,
 }
 
+impl HistoryWorktreeChip {
+    pub(in crate::view) fn new(
+        path: &std::path::Path,
+        branch: Option<&str>,
+        detached: bool,
+    ) -> Self {
+        Self {
+            path: path.to_owned(),
+            branch: branch.map(str::to_owned),
+            label: super::rows::sidebar::worktree_origin_label(branch, detached, path),
+        }
+    }
+}
+
 pub(in crate::view) type HistoryWorktreeChipsByHead =
     FxHashMap<CommitId, SmallVec<[HistoryWorktreeChip; 1]>>;
 
@@ -1792,15 +1806,11 @@ pub(in crate::view) fn history_worktree_chips_by_head(
         chips
             .entry(head.clone())
             .or_default()
-            .push(HistoryWorktreeChip {
-                path: worktree.path.clone(),
-                branch: worktree.branch.clone(),
-                label: super::rows::sidebar::worktree_origin_label(
-                    worktree.branch.as_deref(),
-                    worktree.detached,
-                    &worktree.path,
-                ),
-            });
+            .push(HistoryWorktreeChip::new(
+                &worktree.path,
+                worktree.branch.as_deref(),
+                worktree.detached,
+            ));
     }
     chips
 }

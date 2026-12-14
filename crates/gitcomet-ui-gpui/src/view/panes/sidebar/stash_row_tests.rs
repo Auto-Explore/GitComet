@@ -189,18 +189,28 @@ fn stash_and_submodule_rows_are_two_lines(cx: &mut gpui::TestAppContext) {
     assert!(cx.debug_bounds("stash_branch_0").is_some());
     assert!(cx.debug_bounds("stash_age_0").is_some());
 
-    let submodule = (0..64)
-        .find_map(|ix| cx.debug_bounds(format!("submodule_row_{ix}").leak()))
+    let (ix, submodule) = (0..64)
+        .find_map(|ix| {
+            cx.debug_bounds(format!("submodule_row_{ix}").leak())
+                .map(|bounds| (ix, bounds))
+        })
         .expect("the submodule row is painted");
     assert_eq!(submodule.size.height, line + detail);
-    assert!((0..64).any(|ix| {
-        cx.debug_bounds(format!("submodule_parent_{ix}").leak())
-            .is_some()
-            && cx
-                .debug_bounds(format!("submodule_sha_{ix}").leak())
+    for cell in ["parent", "sha", "branch"] {
+        assert!(
+            cx.debug_bounds(format!("submodule_{cell}_{ix}").leak())
                 .is_some()
-            && cx
-                .debug_bounds(format!("submodule_branch_{ix}").leak())
-                .is_some()
-    }));
+        );
+    }
+    let status: &'static str = format!("submodule_status_{ix}").leak();
+    assert_eq!(
+        test_support::right_click_menu(cx, &view, status),
+        Some(PopoverKind::submodule(
+            state.active_repo.unwrap(),
+            SubmodulePopoverKind::Menu {
+                path: "vendor/lib".into()
+            },
+        ))
+    );
+    test_support::assert_active_badge(cx, status);
 }

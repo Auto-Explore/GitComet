@@ -138,11 +138,9 @@ impl SidebarPaneView {
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Submodule(path.clone());
-        let patch = ctx
-            .patch_for(gitcomet_extension_api::BuiltinRowKey::Submodule(
-                path.clone(),
-            ))
-            .cloned();
+        let patch = ctx.patch_for(menu_key.clone()).cloned();
+        let menu =
+            PopoverKind::submodule(repo_id, SubmodulePopoverKind::Menu { path: path.clone() });
 
         let name_line = div()
             .min_w(px(0.0))
@@ -170,8 +168,10 @@ impl SidebarPaneView {
                     ),
             )
             .when_some(badge_label, |line, badge_label| {
+                let invoker = format!("status_{context_menu_invoker}").into();
                 line.child(
                     div()
+                        .id(("submodule_status", ix))
                         .debug_selector(move || format!("submodule_status_{ix}"))
                         .flex_none()
                         .flex()
@@ -179,17 +179,31 @@ impl SidebarPaneView {
                         .px(ctx.px(4.0))
                         .rounded(px(theme.radii.pill))
                         .border_1()
-                        .border_color(if context_menu_active {
-                            theme.colors.stroke.default
-                        } else {
-                            with_alpha(secondary, if theme.is_dark { 0.32 } else { 0.24 })
-                        })
+                        .border_color(with_alpha(
+                            secondary,
+                            if theme.is_dark { 0.32 } else { 0.24 },
+                        ))
                         .bg(with_alpha(
                             theme.colors.surface.panel,
                             if theme.is_dark { 0.9 } else { 0.7 },
                         ))
                         .text_size(theme.ui_text(11.0))
                         .text_color(secondary)
+                        .when(ctx.active_menu() == Some(&invoker), |badge| {
+                            let open = crate::view::lane_colors::ChipColors::menu_open(theme);
+                            badge
+                                .bg(open.bg)
+                                .border_color(open.border)
+                                .text_color(theme.colors.foreground.emphasis)
+                        })
+                        .on_pointer_click(
+                            MouseButton::Right,
+                            sidebar_menu_click(
+                                menu.clone().invoked_by(invoker),
+                                Some(menu_key.clone()),
+                                cx,
+                            ),
+                        )
                         .child(badge_label),
                 )
             });
@@ -277,7 +291,6 @@ impl SidebarPaneView {
 
         let repo_workdir_for_open = ctx.repo_workdir.clone();
         let path_for_open = path.clone();
-        let path_for_menu = path.clone();
         div()
             .id(("submodule_item", ix))
             .debug_selector(move || format!("submodule_row_{ix}"))
@@ -344,22 +357,7 @@ impl SidebarPaneView {
             )
             .on_pointer_click(
                 MouseButton::Right,
-                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.open_popover_at(
-                        (PopoverKind::submodule(
-                            repo_id,
-                            SubmodulePopoverKind::Menu {
-                                path: path_for_menu.clone(),
-                            },
-                        ))
-                        .invoked_by(context_menu_invoker.clone())
-                        .with_extension_items(this.extension_row_menu(menu_key.clone(), cx)),
-                        e.position,
-                        window,
-                        cx,
-                    );
-                }),
+                sidebar_menu_click(menu.invoked_by(context_menu_invoker), Some(menu_key), cx),
             )
             .into_any_element()
     }

@@ -168,6 +168,20 @@ fn assert_inline_ref_paint_budget(percent: u32, window: &mut Window, cx: &mut Ap
                 refs.bounds.size.width > px(0.0),
                 "{width}px at {percent}%: hidden refs left no marker"
             );
+            let more = refs.chips.last().unwrap().bounds.intersect(&budget);
+            let tag = (refs.shown > 1).then(|| refs.chips[1].bounds);
+            let targets = HistoryMenuChips::new(refs, None);
+            let assert_origin = |at, expected| {
+                let invoker = targets.invoker_at(at, RepoId(1), &commit_id);
+                assert!(history_row_menu_is_open(&invoker, RepoId(1), "tip"));
+                assert_eq!(history_menu_chip(&invoker, RepoId(1), "tip"), expected);
+            };
+            assert_origin(more.center(), Some(("refs", "")));
+            assert_origin(point(more.right() + px(1.0), more.center().y), None);
+            if let Some(tag) = tag {
+                assert_origin(tag.center(), Some(("tag", "release-0")));
+                assert_origin(point(tag.left() - gap * 0.5, tag.center().y), None);
+            }
         }
     }
     let content = Bounds::new(point(px(25.0), px(10.0)), scale.size(900.0, 28.0));
@@ -1012,8 +1026,9 @@ fn chips_with_open_context_menus_keep_a_distinct_outline() {
                 let closed = history_chip_visual(theme, row, kind, false);
                 let open = history_chip_visual(theme, row, kind, true);
                 assert_ne!(closed.border, open.border);
-                assert_eq!(closed.bg, open.bg);
-                assert_eq!(closed.text, open.text);
+                assert_ne!(closed.bg, open.bg);
+                assert_eq!(open.icon, closed.icon);
+                assert_eq!(open.border, theme.colors.interaction.selected_indicator);
             }
         }
     }
@@ -1023,30 +1038,23 @@ fn chips_with_open_context_menus_keep_a_distinct_outline() {
 fn chip_menu_invokers_identify_the_exact_chip() {
     let repo_id = RepoId(7);
     let commit_id = CommitId("deadbeef".into());
-    let local = branch_chip(
-        "feature/local",
-        false,
-        &[(BranchSection::Local, "feature/local")],
-    );
-    let remote = branch_chip(
-        "feature/remote",
-        false,
-        &[(BranchSection::Remote, "origin/feature/remote")],
-    );
-
-    let local_invoker = history_branch_chip_menu_invoker(repo_id, &commit_id, &local);
-    assert_ne!(
-        local_invoker,
-        history_branch_chip_menu_invoker(repo_id, &commit_id, &remote)
-    );
-    assert_ne!(
-        local_invoker,
-        history_tag_chip_menu_invoker(repo_id, &commit_id, "feature/local")
-    );
-    assert_eq!(
-        local_invoker,
-        history_branch_chip_menu_invoker(repo_id, &commit_id, &local)
-    );
+    let chips = [
+        HistoryMenuChip::Branch("feature/local_name".into()),
+        HistoryMenuChip::Branch("feature/remote".into()),
+        HistoryMenuChip::Tag("feature/local_name".into()),
+        HistoryMenuChip::MoreRefs,
+        HistoryMenuChip::MoreWorktrees,
+    ];
+    for (ix, chip) in chips.iter().enumerate() {
+        let invoker = chip.menu_invoker(repo_id, &commit_id);
+        assert!(history_row_menu_is_open(&invoker, repo_id, "deadbeef"));
+        assert!(!history_row_menu_is_open(&invoker, repo_id, "dead"));
+        assert!(!history_row_menu_is_open(&invoker, RepoId(8), "deadbeef"));
+        let active = history_menu_chip(&invoker, repo_id, "deadbeef");
+        for (other_ix, other) in chips.iter().enumerate() {
+            assert_eq!(active == Some(other.key()), ix == other_ix);
+        }
+    }
 }
 
 #[test]
@@ -1089,8 +1097,11 @@ fn chip_foregrounds_fit_every_lane_and_custom_theme_surface() {
                 for open in [false, true] {
                     let visual = history_chip_visual(theme, row, HistoryChipStyleKind::Tag, open);
                     assert_eq!(visual.bg.alpha, 1.0);
-                    // The label fades exactly as the commit message beside it.
-                    assert_eq!(visual.text, history_summary_color(theme, false, None));
+                    if open {
+                        assert!(contrast_ratio(visual.text, visual.bg) >= 4.5);
+                    } else {
+                        assert_eq!(visual.text, history_summary_color(theme, false, None));
+                    }
                 }
             }
         }

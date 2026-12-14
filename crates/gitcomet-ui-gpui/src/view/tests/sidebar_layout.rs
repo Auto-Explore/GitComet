@@ -3468,15 +3468,25 @@ fn draw_worktree_row(
     store.replace_snapshot_for_test(Arc::new(state));
     sync_view_snapshot(cx, view);
     test_support::redraw(cx);
-    let sidebar_pane = cx.update(|_window, app| view.read(app).sidebar_pane.clone());
-    cx.update(|_window, app| {
-        sidebar_pane.update(app, |pane, _cx| {
+    sidebar_row_index(cx, view, |row| {
+        matches!(row, BranchSidebarRow::WorktreeItem { .. })
+    })
+}
+
+fn sidebar_row_index(
+    cx: &mut gpui::VisualTestContext,
+    view: &Entity<GitCometView>,
+    matches_row: impl Fn(&BranchSidebarRow) -> bool,
+) -> usize {
+    cx.update(|_, app| {
+        let sidebar = view.read(app).sidebar_pane.clone();
+        sidebar.update(app, |pane, _| {
             pane.branch_sidebar_presentation_cached()
                 .unwrap()
                 .rows
                 .iter()
-                .position(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }))
-                .expect("a worktree row")
+                .position(matches_row)
+                .expect("the sidebar row")
         })
     })
 }
@@ -3510,58 +3520,104 @@ fn worktree_row_is_selected_while_its_head_is_the_selected_commit(cx: &mut gpui:
 fn worktree_row_right_click_opens_the_badges_branch_menu_or_the_worktree_menu(
     cx: &mut gpui::TestAppContext,
 ) {
+    use crate::test_support::painted_control_quads as paint;
+
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
     let (view, cx) = cx
         .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
-    let ix = draw_worktree_row(cx, &store, &view, state_with_linked_worktree("c0ffee"));
+    let mut state = state_with_linked_worktree("c0ffee");
+    let repo = &mut state.repos[0];
+    repo.branches = Loadable::Ready(Arc::new(vec![Branch {
+        name: "feature".into(),
+        target: CommitId("deadbeef".into()),
+        upstream: None,
+        divergence: None,
+        publication: Default::default(),
+        committed_at: None,
+    }]));
+    repo.branches_rev += 1;
+    let ix = draw_worktree_row(cx, &store, &view, state);
+    let branch_ix = sidebar_row_index(cx, &view, |row| {
+        matches!(row, BranchSidebarRow::Branch { .. })
+    });
+    let branch_badge: &'static str = format!("worktree_branch_badge_{ix}").leak();
+    let worktree_badge: &'static str = format!("branch_worktree_badge_{branch_ix}").leak();
+    let worktree_row: &'static str = format!("worktree_row_1_{ix}").leak();
+    let branch_rest = paint(cx, branch_badge);
+    let worktree_rest = paint(cx, worktree_badge);
+    let row_rest = paint(cx, worktree_row);
 
-    let mut right_click = |selector: String| {
+    let right_click = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
         // A press outside an open menu only closes it.
         cx.update(|_window, app| {
             let host = view.read(app).popover_host.clone();
             host.update(app, |host, cx| host.close_popover(cx));
         });
-        let at = cx
-            .debug_bounds(selector.clone().leak())
-            .unwrap_or_else(|| panic!("missing {selector}"))
-            .center();
-        cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
-        cx.simulate_mouse_down(at, gpui::MouseButton::Right, gpui::Modifiers::default());
-        cx.simulate_mouse_up(at, gpui::MouseButton::Right, gpui::Modifiers::default());
-        cx.run_until_parked();
-        test_support::redraw(cx);
-        cx.update(|_window, app| {
-            view.read(app)
-                .popover_host
-                .read(app)
-                .popover_kind_for_tests()
-        })
+        test_support::right_click_menu(cx, &view, selector)
     };
 
     assert_eq!(
-        right_click(format!("worktree_branch_badge_{ix}")),
+        right_click(cx, branch_badge),
         Some(PopoverKind::BranchMenu {
             repo_id: RepoId(1),
             target: BranchMenuTarget::local("feature"),
         })
     );
+    test_support::assert_active_badge(cx, branch_badge);
+    assert_eq!(paint(cx, worktree_badge), worktree_rest);
+    assert_eq!(paint(cx, worktree_row), row_rest);
+
+    let menu = PopoverKind::worktree(
+        RepoId(1),
+        WorktreePopoverKind::Menu {
+            path: PathBuf::from("/tmp/linked-worktree"),
+            branch: Some("feature".to_string()),
+        },
+    );
+    assert_eq!(right_click(cx, worktree_badge), Some(menu.clone()));
+    test_support::assert_active_badge(cx, worktree_badge);
+    assert_eq!(paint(cx, branch_badge), branch_rest);
+    assert_eq!(paint(cx, worktree_row), row_rest);
+
     for elsewhere in [
         format!("worktree_path_label_{ix}"),
         format!("worktree_detail_{ix}"),
         format!("worktree_icon_{ix}"),
     ] {
-        assert_eq!(
-            right_click(elsewhere),
-            Some(PopoverKind::worktree(
-                RepoId(1),
-                WorktreePopoverKind::Menu {
-                    path: PathBuf::from("/tmp/linked-worktree"),
-                    branch: Some("feature".to_string()),
-                },
-            ))
-        );
+        assert_eq!(right_click(cx, elsewhere.leak()), Some(menu.clone()));
+        assert_ne!(paint(cx, worktree_row), row_rest);
+        assert_eq!(paint(cx, worktree_badge), worktree_rest);
+        assert_eq!(paint(cx, branch_badge), branch_rest);
     }
+}
+
+#[gpui::test]
+fn detached_badge_highlights_for_its_worktree_menu(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let mut state = state_with_linked_worktree("c0ffee");
+    let Loadable::Ready(worktrees) = &mut state.repos[0].worktrees else {
+        unreachable!()
+    };
+    let linked = &mut Arc::make_mut(worktrees)[0];
+    linked.detached = true;
+    linked.branch = None;
+    let menu = PopoverKind::worktree(
+        RepoId(1),
+        WorktreePopoverKind::Menu {
+            path: linked.path.clone(),
+            branch: None,
+        },
+    );
+    let ix = draw_worktree_row(cx, &store, &view, state);
+    let selector: &'static str = format!("worktree_branch_badge_{ix}").leak();
+    assert_eq!(
+        test_support::right_click_menu(cx, &view, selector),
+        Some(menu)
+    );
+    test_support::assert_active_badge(cx, selector);
 }
 
 /// The Stashes and Tags headers open their own section menus on right-click,

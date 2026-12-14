@@ -42,7 +42,10 @@ impl SidebarPaneView {
         let full_name_for_tooltip: SharedString = name.clone();
         let target_for_reveal = target.clone();
         let target_for_checkout = target.clone();
-        let target_for_menu = target.clone();
+        let branch_menu = PopoverKind::BranchMenu {
+            repo_id,
+            target: target.clone(),
+        };
         let section_key = match section {
             BranchSection::Local => "local",
             BranchSection::Remote => "remote",
@@ -61,7 +64,6 @@ impl SidebarPaneView {
         .into();
         let context_menu_active =
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
-        let context_menu_invoker_for_right_click = context_menu_invoker.clone();
         let full_label = (surface == SidebarRowSurface::Pins && depth == 0)
             || matches!(surface, SidebarRowSurface::Sticky { compact: true });
         let label: SharedString = if full_label {
@@ -90,21 +92,6 @@ impl SidebarPaneView {
             ctx.selected_branch_commit_id.as_ref(),
         ) || (section == BranchSection::Local
             && ctx.selected_worktree_branch.as_deref() == Some(name.as_ref()));
-        let has_worktree = worktree_badge_path.is_some();
-        let has_active_worktree = active_worktree_path.is_some();
-        let show_worktree_badge = has_worktree;
-        let worktree_row_menu_invoker: Option<SharedString> =
-            worktree_badge_path.as_ref().map(|path| {
-                format!(
-                    "{menu_prefix}worktree_menu_{}_{}",
-                    repo_id.0,
-                    path.display()
-                )
-                .into()
-            });
-        let worktree_menu_active = worktree_row_menu_invoker
-            .as_ref()
-            .is_some_and(|invoker| this.active_context_menu_invoker.as_ref() == Some(invoker));
         let row_group: SharedString = if surface == SidebarRowSurface::Pins {
             format!("pinned_branch_row_{}_{}", repo_id.0, ix).into()
         } else {
@@ -231,7 +218,7 @@ impl SidebarPaneView {
                     | crate::view::branch_sidebar::SidebarUpstream::Unlinked
             )
             || (is_upstream && section == BranchSection::Remote)
-            || show_worktree_badge;
+            || worktree_badge_path.is_some();
         let mut end_accessories = div()
             .ml_auto()
             .flex_shrink(1.0)
@@ -249,25 +236,25 @@ impl SidebarPaneView {
         ));
 
         if is_upstream && section == BranchSection::Remote {
-            end_accessories = end_accessories.child(ctx.upstream_badge(
-                &name,
-                branch_selected,
-                Some(format!("branch_upstream_badge_{ix}")),
-            ));
+            let invoker = format!("upstream_{context_menu_invoker}").into();
+            let open = ctx.active_menu() == Some(&invoker);
+            end_accessories = end_accessories.child(
+                ctx.upstream_badge(&name, branch_selected, ix, open)
+                    .on_pointer_click(
+                        MouseButton::Right,
+                        sidebar_menu_click(branch_menu.clone().invoked_by(invoker), None, cx),
+                    ),
+            );
         }
 
-        if show_worktree_badge {
-            let Some(worktree_badge_path) = worktree_badge_path.clone() else {
-                unreachable!("workspace badge requires a worktree path");
-            };
+        if let Some(path) = worktree_badge_path.clone() {
             let worktree_badge = Self::sidebar_branch_worktree_badge(
                 ctx,
                 ix,
                 &name,
-                worktree_badge_path,
-                worktree_row_menu_invoker,
-                has_active_worktree,
-                worktree_menu_active,
+                path,
+                menu_prefix,
+                active_worktree_path.is_some(),
                 branch_selected,
                 cx,
             );
@@ -413,19 +400,7 @@ impl SidebarPaneView {
             )
             .on_pointer_click(
                 MouseButton::Right,
-                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.open_popover_at(
-                        (PopoverKind::BranchMenu {
-                            repo_id,
-                            target: target_for_menu.clone(),
-                        })
-                        .invoked_by(context_menu_invoker_for_right_click.clone()),
-                        e.position,
-                        window,
-                        cx,
-                    );
-                }),
+                sidebar_menu_click(branch_menu.invoked_by(context_menu_invoker), None, cx),
             )
             .gitcomet_rich_tooltip(theme, tooltip);
 
@@ -461,32 +436,36 @@ impl SidebarPaneView {
         ix: usize,
         name: &SharedString,
         worktree_badge_path: std::path::PathBuf,
-        worktree_row_menu_invoker: Option<SharedString>,
+        menu_prefix: &str,
         has_active_worktree: bool,
-        worktree_menu_active: bool,
         row_selected: bool,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = ctx.theme;
-        let repo_id = ctx.repo_id;
-        let worktree_menu_invoker_for_click = worktree_row_menu_invoker.clone();
-        let worktree_menu_invoker_for_right_click = worktree_row_menu_invoker.clone();
-        let worktree_path_for_menu = worktree_badge_path.clone();
-        let worktree_path_for_open = worktree_badge_path.clone();
-        let worktree_path_for_right_click = worktree_badge_path.clone();
+        let invoker: SharedString = format!(
+            "{menu_prefix}branch_worktree_menu_{}_{}",
+            ctx.repo_id.0, name
+        )
+        .into();
+        let worktree_menu_active = ctx.active_menu() == Some(&invoker);
+        let menu = PopoverKind::worktree(
+            ctx.repo_id,
+            WorktreePopoverKind::Menu {
+                path: worktree_badge_path.clone(),
+                branch: Some(name.to_string()),
+            },
+        )
+        .invoked_by(invoker);
+        let right_click = sidebar_menu_click(menu.clone(), None, cx);
         let worktree_badge_label = crate::view::path_display::repo_path_name(&worktree_badge_path);
         let worktree_badge_tooltip: SharedString = worktree_badge_path.display().to_string().into();
-        let branch_name_for_click = name.to_string();
-        let branch_name_for_right_click = branch_name_for_click.clone();
-        let badge_colors = ctx.lane_badge_colors(
-            LaneBranch::Local(name),
-            row_selected,
-            worktree_badge_colors(
-                ctx.worktree_badge_palette,
-                has_active_worktree,
-                worktree_menu_active,
-            ),
-        );
+        let badge_colors = ctx
+            .lane_badge_colors(
+                LaneBranch::Local(name),
+                row_selected,
+                worktree_badge_colors(ctx.worktree_badge_palette, has_active_worktree),
+            )
+            .with_menu_open(theme, worktree_menu_active);
         div()
             .id(("branch_worktree_badge", ix))
             .debug_selector(move || format!("branch_worktree_badge_{ix}"))
@@ -504,7 +483,6 @@ impl SidebarPaneView {
             .rounded(px(theme.radii.control))
             .border_1()
             .border_color(badge_colors.border)
-            .bg(badge_colors.bg)
             .text_size(theme.ui_text(11.0))
             .text_color(badge_colors.text)
             // A worktree folder can outrun the pane. Cap and
@@ -535,7 +513,7 @@ impl SidebarPaneView {
                 ),
             )
             .control_interaction(
-                worktree_badge_interaction(theme),
+                worktree_badge_interaction(theme, badge_colors),
                 controls::InteractionState::default()
                     .selected(has_active_worktree, ctx.worktree_badge_palette.active_bg)
                     .open(worktree_menu_active),
@@ -550,28 +528,13 @@ impl SidebarPaneView {
                     cx.stop_propagation();
                     match controls::RowClick::from_event(e) {
                         Some(controls::RowClick::Single) => {
-                            let Some(invoker) = worktree_menu_invoker_for_click.clone() else {
-                                return;
-                            };
-                            this.open_popover_at(
-                                (PopoverKind::worktree(
-                                    repo_id,
-                                    WorktreePopoverKind::Menu {
-                                        path: worktree_path_for_menu.clone(),
-                                        branch: Some(branch_name_for_click.clone()),
-                                    },
-                                ))
-                                .invoked_by(invoker),
-                                e.position(),
-                                window,
-                                cx,
-                            );
+                            this.open_popover_at(menu.clone(), e.position(), window, cx);
                         }
                         Some(controls::RowClick::Double) => {
                             crate::app::open_repository_from_view(
                                 cx,
                                 window.window_handle().window_id(),
-                                worktree_path_for_open.clone(),
+                                worktree_badge_path.clone(),
                             );
                             cx.notify();
                         }
@@ -579,29 +542,7 @@ impl SidebarPaneView {
                     }
                 }),
             )
-            .on_pointer_click(
-                MouseButton::Right,
-                cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                    cx.stop_propagation();
-                    let Some(invoker) = worktree_menu_invoker_for_right_click.clone() else {
-                        return;
-                    };
-
-                    this.open_popover_at(
-                        (PopoverKind::worktree(
-                            repo_id,
-                            WorktreePopoverKind::Menu {
-                                path: worktree_path_for_right_click.clone(),
-                                branch: Some(branch_name_for_right_click.clone()),
-                            },
-                        ))
-                        .invoked_by(invoker),
-                        e.position,
-                        window,
-                        cx,
-                    );
-                }),
-            )
+            .on_pointer_click(MouseButton::Right, right_click)
             .gitcomet_tooltip(theme, worktree_badge_tooltip.clone())
     }
 }
