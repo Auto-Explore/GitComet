@@ -42,6 +42,12 @@ pub(in crate::view) enum DiffCommand {
         repo: RepoId,
         multi_only: bool,
     },
+    ToggleStageFile {
+        repo: RepoId,
+        area: DiffArea,
+        path: PathBuf,
+        anchor: Point<Pixels>,
+    },
     RevealStatus {
         section: StatusSection,
         path: PathBuf,

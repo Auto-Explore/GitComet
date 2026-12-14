@@ -2,6 +2,7 @@
 //! scroller, each file a section drawn by its own session-bound renderer.
 
 mod geometry;
+mod scrollbars;
 pub(in crate::view) mod targets;
 
 use super::diff_search::{DiffSearchMatcher, DiffSearchOptions};
@@ -11,6 +12,7 @@ use super::review_navigation::StreamStep;
 use super::scroll::{StreamScrollRequest, paged_offset_y};
 use super::services::DiffNavigation;
 use super::*;
+use crate::kit::interaction::{ControlActivation, ControlInteractionExt as _};
 use crate::kit::variable_height_list::{VariableHeightListDecoration, variable_height_list};
 use crate::view::hosted::environment::DiffPaneEnvironment;
 use crate::view::pane_store::DiffBinding;
@@ -44,6 +46,8 @@ struct StreamSection {
     /// The rows it last drew, kept after its renderer goes so the stream's
     /// length does not change as files unload.
     rows: Option<usize>,
+    /// Kept with the measured rows when the file scrolls out of memory.
+    bottom_gutter: Pixels,
     live: Option<LiveSection>,
 }
 
@@ -394,6 +398,7 @@ impl DiffStreamView {
                 None => StreamSection {
                     entry,
                     rows: None,
+                    bottom_gutter: px(0.0),
                     live: None,
                 },
             };
@@ -1137,15 +1142,21 @@ impl DiffStreamView {
             self.measured_under = Some(display);
             for section in &mut self.sections {
                 section.rows = None;
+                section.bottom_gutter = px(0.0);
             }
         }
         for section in &mut self.sections {
             let Some(renderer) = section.renderer() else {
                 continue;
             };
-            let (loaded, rows) = renderer.update(cx, |pane, _| {
-                (pane.stream_file_loaded(), pane.diff_list_len())
+            let (loaded, rows, gutter) = renderer.update(cx, |pane, _| {
+                (
+                    pane.stream_file_loaded(),
+                    pane.diff_list_len(),
+                    scrollbars::bottom_gutter(pane),
+                )
             });
+            section.bottom_gutter = gutter;
             if rows > 0 {
                 section.rows = Some(rows);
             } else if loaded && section.rows.is_none() {
@@ -1188,7 +1199,7 @@ impl DiffStreamView {
                         unchanged_rows,
                     )
                 });
-                header + pitch * rows as f32
+                header + pitch * rows as f32 + section.bottom_gutter
             })
             .collect()
     }
@@ -1211,7 +1222,7 @@ impl DiffStreamView {
                 continue;
             };
             let view_top = -handle.offset().y;
-            let viewport = handle.bounds().size.height;
+            let viewport = (handle.bounds().size.height - section.bottom_gutter).max(px(0.0));
             let y = match request {
                 StreamScrollRequest::Reveal { row, strategy } => {
                     let row_top = tops[ix] + header + pitch * row as f32;
@@ -1376,8 +1387,6 @@ impl VariableHeightListDecoration for PinnedHeading {
 }
 
 impl DiffStreamView {
-    /// Section `ix`'s heading: the file's icon and path as the single-file
-    /// header shows them, and Edit for a file with a working-tree copy.
     fn section_heading(
         &self,
         ix: usize,
@@ -1479,7 +1488,62 @@ impl DiffStreamView {
                     .child(path),
             )
             .children(edit)
+            .children(self.section_stage_button(entry, id, ix, scale))
             .into_any_element()
+    }
+
+    fn section_stage_button(
+        &self,
+        entry: &StreamEntry,
+        id: &'static str,
+        ix: usize,
+        scale: ui_scale::UiScale,
+    ) -> Option<AnyElement> {
+        let DiffTarget::WorkingTree {
+            path,
+            area,
+            worktree: None,
+            ..
+        } = &entry.target
+        else {
+            return None;
+        };
+        let repo = self.selected_repo()?;
+        if self.view_mode != GitCometViewMode::Normal
+            || !self.environment.services.store.policy.allow_stage
+            || repo.is_bare()
+            || matches!(entry.body, StreamBody::Conflict | StreamBody::Submodule)
+        {
+            return None;
+        }
+
+        let (action, label) = match area {
+            DiffArea::Unstaged => ("stage", "Stage"),
+            DiffArea::Staged => ("unstage", "Unstage"),
+        };
+        let button_id = format!("{id}_{action}_{}_{path:?}", repo.lifetime());
+        let (repo, area, path) = (repo.id, *area, path.clone());
+        let commands = self.environment.services.commands.clone();
+        Some(
+            components::Button::new(button_id, label)
+                .style(components::ButtonStyle::Outlined)
+                .render(self.theme, scale)
+                .flex_none()
+                .debug_selector(move || format!("{id}_{action}_{ix}"))
+                .on_activate(false, ControlActivation::Nested, move |event, _, cx| {
+                    commands.defer(
+                        DiffCommand::ToggleStageFile {
+                            repo,
+                            area,
+                            path: path.clone(),
+                            anchor: event.position(),
+                        },
+                        cx,
+                    );
+                })
+                .gitcomet_tooltip(self.theme, format!("{label} this file").into())
+                .into_any_element(),
+        )
     }
 
     /// Whether the section's heading offers Edit: by the single-file Edit
@@ -1702,6 +1766,7 @@ impl Render for DiffStreamView {
             })
             .unwrap_or_default()
         })
+        .with_decoration(scrollbars::HorizontalScrollbars(cx.entity().downgrade()))
         .with_decoration(pinned)
         .restrict_scroll_to_axis()
         .size_full();

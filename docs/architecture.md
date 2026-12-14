@@ -104,7 +104,9 @@ The [sidebar heading](../crates/gitcomet-ui-gpui/src/view/panes/sidebar/header.r
 
 A section's rows are a [`flow_uniform_list`](../crates/gitcomet-ui-kit/src/flow_uniform_list.rs) at their full height, built only where the stream's scroller clips them. The stream keeps renderers for the sections near its viewport and moves their sessions with `Msg::DiffSessionWindow`. Each load opens a session under a new `DiffViewId`: a session reopened under an old id would count its generations from zero, and a late reply to the closed one could pass for it. A section's reveals and paging become requests the stream carries out. Headings and section bodies are built for the rows the list shows, not for every file of the list.
 
-A section keeps the row count it last drew after its renderer goes, and one that never loaded is [estimated](../crates/gitcomet-ui-gpui/src/view/panes/diff/stream/geometry.rs) from its line counts, so the stream's length and its scrollbar hold still as files load and unload.
+The stream pins each overflowing column's [horizontal scrollbar](../crates/gitcomet-ui-gpui/src/view/panes/diff/stream/scrollbars.rs) to the bottom of the visible part of its file. The bar moves below the last row when the end of the file comes into view. Wrapped lines need no horizontal scrollbar.
+
+Each section keeps its last measured row count and scrollbar height after its renderer unloads. The stream [estimates](../crates/gitcomet-ui-gpui/src/view/panes/diff/stream/geometry.rs) the heights of files it has yet to load from their line counts. This keeps the vertical scroll position stable as files load and unload.
 
 **List.** The stream walks the list the selected file sits in. With no selected file, or one that has left the status, it keeps the list it already walks, as long as the repository, its lifetime and the scope are the same; otherwise it walks the scope's own list. The sections are rebuilt only when what the list is read from changes (`ListInputs`: the backing slice, its line stats, the submodule list, HEAD's gitlinks and the drawn order), so a session's reply rebuilds nothing. A commit's or comparison's list that is not loaded is unavailable, not empty: the stream keeps the files it had.
 
@@ -114,7 +116,11 @@ When the stream moves the selection (a scroll's report or a step into the next f
 
 A file revealed for a request stays selected until the user scrolls or presses elsewhere, since it may sit below the top at the list's end. The hold ends when that file leaves the list.
 
-Staging in the stream only stages: the pane draws the stream with no selection too, a status list being refreshed keeps the sections it had, and the file that takes a departed file's place becomes the viewed one, so the place holds. A status list left with no files ends the stream.
+Each working-tree file's heading, including the pinned heading, offers Stage or Unstage for that file alone. The bottom bar and Space still act on a multi-file selection. Conflicts and submodules keep their own card actions.
+
+Unstaging a rename resets both paths in the index. If that would also unstage another file because a file and directory traded places, the user must select those changes together.
+
+The pane keeps the stream visible while the status refreshes, even if staging cleared the selection. The file that takes a departed file's place becomes the viewed one. A status list left with no files ends the stream.
 
 **Keys and settings.** The pane's change and file keys drive the stream: a change step runs in the file last pressed or stepped in, or the top one, and past its last change selects the neighbouring file and lands on its first or last change once it has loaded. A focused section leaves those keys to the pane. It also leaves the chords that act on the viewed file: stage, unstage and discard (Ctrl/Cmd+S, Ctrl/Cmd+U) and the editor (Alt+E). The pane's settings go to the pane too: layout (Alt+I, Alt+S), blame (Alt+B), and Escape, which closes the search or moves to the file list. A step gives keyboard focus to the section it lands in, because a section draws its change outline only while focused.
 

@@ -439,3 +439,121 @@ fn a_changed_rename_source_retargets_the_live_session(cx: &mut gpui::TestAppCont
         old_side(cx) == Some(Some("old.rs".into()))
     });
 }
+
+#[gpui::test]
+fn horizontal_scrollbars_follow_the_visible_part_of_a_long_diff(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{Diff, FileDiffText};
+    use gpui::{Modifiers, MouseButton, point, px};
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let path = "wide.txt";
+    apply_state(
+        cx,
+        &view,
+        stream_state(&[path.into(), "z.txt".into()], path),
+    );
+    draw_and_drain_test_window(cx);
+    let mut state = cx.update(|_, app| (*view.read(app).store.snapshot()).clone());
+    let session = Arc::make_mut(&mut state.repos[0].diff_sessions)
+        .values_mut()
+        .find(|session| session.target.file_path() == Some(Path::new(path)))
+        .unwrap();
+    let old = "old wide line ".repeat(48);
+    let new = "new wide line ".repeat(48);
+    let patch = format!(
+        "diff --git a/{path} b/{path}\n--- a/{path}\n+++ b/{path}\n@@ -1,80 +1,80 @@\n{}{}",
+        format!("-{old}\n").repeat(80),
+        format!("+{new}\n").repeat(80)
+    );
+    session.rev += 1;
+    let diff = &mut session.diff_state;
+    diff.diff_state_rev += 1;
+    diff.diff_rev += 1;
+    diff.diff_file_rev += 1;
+    diff.diff = Loadable::Ready(Arc::new(Diff::from_unified(session.target.clone(), &patch)));
+    diff.diff_file = Loadable::Ready(Some(Arc::new(FileDiffText::new(
+        path.into(),
+        Some(format!("{old}\n").repeat(80)),
+        Some(format!("{new}\n").repeat(80)),
+    ))));
+    apply_state(cx, &view, Arc::new(state));
+    for (mode, selector) in [
+        (DiffViewMode::Inline, "diff_hscrollbar"),
+        (DiffViewMode::Split, "diff_split_right_hscrollbar"),
+    ] {
+        cx.update(|_, app| {
+            view.update(app, |this, cx| {
+                this.set_diff_view_mode(mode, cx);
+                this.set_diff_word_wrap(false, cx);
+            })
+        });
+        let renderer = cx.update(|_, app| renderers_of(&view, app)[0].clone());
+        let handle = cx.update(|_, app| {
+            let pane = renderer.read(app);
+            let scroll = if mode == DiffViewMode::Inline {
+                &pane.diff_scroll
+            } else {
+                &pane.diff_split_right_scroll
+            };
+            scroll.0.borrow().base_handle.clone()
+        });
+        wait_until(cx, "the file scrolls horizontally", |_| {
+            handle.max_offset().x > px(0.0)
+        });
+        // The test backend's repository error otherwise covers the thumb.
+        cx.update(|_, app| crate::view::test_support::dismiss_error_toasts(&view, app));
+        scroll_stream_to(cx, &view, px(240.0));
+        draw_and_drain_test_window(cx);
+        let stream = cx.debug_bounds("diff_stream").unwrap();
+        let bar = cx
+            .debug_bounds(selector)
+            .expect("horizontal scrollbar in the visible part of the diff");
+        assert!(
+            bar.bottom() <= stream.bottom() && bar.top() >= stream.top(),
+            "{bar:?} in {stream:?}"
+        );
+        if mode == DiffViewMode::Split {
+            let left = cx
+                .debug_bounds("diff_split_left_hscrollbar")
+                .expect("left scrollbar");
+            assert!(left.right() <= bar.left());
+        }
+        let top = stream_scroll(cx, &view).0;
+        let before = handle.offset().x;
+        assert!(top > px(0.0));
+        let start = point(bar.left() + px(10.0), bar.center().y);
+        let end = point(start.x + px(60.0), start.y);
+        cx.simulate_mouse_move(start, None, Modifiers::default());
+        cx.simulate_mouse_down(start, MouseButton::Left, Modifiers::default());
+        cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
+        draw_and_drain_test_window(cx);
+        cx.simulate_mouse_up(end, MouseButton::Left, Modifiers::default());
+        draw_and_drain_test_window(cx);
+        assert!(handle.offset().x < before, "the drag scrolls {mode:?}");
+        let (after, tops) = stream_scroll(cx, &view);
+        assert_eq!(after, top);
+        scroll_stream_to(cx, &view, tops[1] - px(180.0));
+        draw_and_drain_test_window(cx);
+        let bar = cx
+            .debug_bounds(selector)
+            .expect("scrollbar at the file end");
+        let (after, tops) = stream_scroll(cx, &view);
+        let next_heading = stream.top() + tops[1] - after;
+        assert!(
+            bar.bottom() <= next_heading + px(1.0),
+            "the track stays with its file"
+        );
+        assert!(
+            bar.top() >= handle.bounds().bottom() - px(1.0),
+            "the last row stays above the scrollbar: {bar:?} vs {:?}",
+            handle.bounds()
+        );
+    }
+    cx.update(|_, app| view.update(app, |this, cx| this.set_diff_word_wrap(true, cx)));
+    draw_and_drain_test_window(cx);
+    assert!(cx.debug_bounds("diff_split_left_hscrollbar").is_none());
+    assert!(cx.debug_bounds("diff_split_right_hscrollbar").is_none());
+}

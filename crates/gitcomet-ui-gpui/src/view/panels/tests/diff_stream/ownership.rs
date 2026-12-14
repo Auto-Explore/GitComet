@@ -150,6 +150,40 @@ fn the_file_replacing_a_held_selection_is_selected(cx: &mut gpui::TestAppContext
     });
 }
 
+#[gpui::test]
+fn a_replacement_file_cannot_inherit_a_pinned_stage_press(cx: &mut gpui::TestAppContext) {
+    use crate::view::test_support::{drain_store_worker, repo_ops_rev};
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, "file_01.rs"));
+    draw_and_drain_test_window(cx);
+    let button = "diff_stream_pinned_stage_1";
+    let point = cx.debug_bounds(button).expect("file_01's Stage").center();
+    cx.simulate_mouse_down(point, gpui::MouseButton::Left, gpui::Modifiers::default());
+
+    let mut staged = (*cx.update(|_, app| view.read(app).store.snapshot())).clone();
+    staged.repos[0].status = status_without(&staged, "file_01.rs");
+    staged.repos[0].diff_state.diff_target = None;
+    apply_state(cx, &view, Arc::new(staged));
+    wait_until(cx, "the next file to replace the first", |cx| {
+        sync_store_snapshot(cx, &view);
+        selected_path(cx, &view).as_deref() == Some(Path::new("file_02.rs"))
+    });
+    assert_eq!(
+        cx.debug_bounds(button).expect("file_02's Stage").center(),
+        point
+    );
+
+    let before = repo_ops_rev(&view, cx, RepoId(7101));
+    cx.simulate_mouse_up(point, gpui::MouseButton::Left, gpui::Modifiers::default());
+    drain_store_worker(&view, cx);
+    assert_eq!(repo_ops_rev(&view, cx, RepoId(7101)), before);
+}
+
 /// Split from the tracked changes, a path's section is read from the status.
 /// A selected untracked file added outside the app is gone from it while
 /// still the selection: the stream keeps walking the untracked section it
@@ -241,6 +275,8 @@ fn a_submodule_is_a_card_that_opens_its_summary(cx: &mut gpui::TestAppContext) {
             .any(|session| session.target == submodule)
     });
     assert!(!loads_it, "the submodule opens no diff session");
+    assert!(cx.debug_bounds("diff_stream_section_stage_0").is_none());
+    assert!(cx.debug_bounds("diff_stream_section_stage_1").is_some());
 
     let show = cx
         .debug_bounds("diff_stream_card_action")
@@ -341,6 +377,8 @@ fn a_commit_stream_keeps_its_files_while_its_list_is_unavailable(cx: &mut gpui::
         })
     };
     assert_eq!(keys(cx).len(), 6);
+    assert!(cx.debug_bounds("diff_stream_section_stage_0").is_none());
+    assert!(cx.debug_bounds("diff_stream_section_unstage_0").is_none());
 
     let mut loading = (*cx.update(|_, app| view.read(app).store.snapshot())).clone();
     loading.repos[0].history_state.commit_details = Loadable::Loading;

@@ -1896,6 +1896,77 @@ fn unstage_all_leaves_conflicted_paths_and_the_merge_alone() {
     );
 }
 
+#[test]
+fn unstaging_a_rename_by_its_destination_resets_only_that_rename() {
+    test_git_env::ensure_initialized();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    init_on_main(repo);
+    write(repo, "old.txt", "first\n");
+    write(repo, "other.txt", "second\n");
+    run_git(repo, &["add", "."]);
+    run_git(repo, &["commit", "-qm", "base"]);
+    run_git(repo, &["mv", "old.txt", "new.txt"]);
+    run_git(repo, &["mv", "other.txt", "kept.txt"]);
+    write(repo, "new.txt", "working copy\n");
+
+    let opened = GixBackend.open(repo).unwrap();
+    let status = opened.status(&CancellationToken::new()).unwrap();
+    assert_eq!(status.staged.len(), 2);
+    assert!(
+        status
+            .staged
+            .iter()
+            .all(|file| file.kind == FileStatusKind::Renamed)
+    );
+    opened.unstage(&[Path::new("new.txt")]).unwrap();
+
+    let staged = run_git_output(repo, &["diff", "--cached", "--no-renames", "--name-only"]);
+    assert_eq!(
+        staged.lines().collect::<Vec<_>>(),
+        ["kept.txt", "other.txt"]
+    );
+    assert_eq!(
+        fs::read_to_string(repo.join("new.txt")).unwrap(),
+        "working copy\n"
+    );
+    assert!(!repo.join("old.txt").exists());
+
+    opened.unstage(&[Path::new("kept.txt")]).unwrap();
+    assert!(run_git_output(repo, &["diff", "--cached", "--name-only"]).is_empty());
+}
+
+#[test]
+fn unstaging_a_rename_does_not_remove_another_staged_file_at_its_old_path() {
+    test_git_env::ensure_initialized();
+    for (old, other) in [("old", "old/other"), ("other/old", "other")] {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        init_on_main(repo);
+        write(repo, old, "first\n");
+        run_git(repo, &["add", "."]);
+        run_git(repo, &["commit", "-qm", "base"]);
+        run_git(repo, &["mv", old, "new"]);
+        if repo.join(other).is_dir() {
+            fs::remove_dir(repo.join(other)).unwrap();
+        }
+        write(repo, other, "staged\n");
+        run_git(repo, &["add", other]);
+        write(repo, other, "unstaged\n");
+
+        let opened = GixBackend.open(repo).unwrap();
+        let before = run_git_output(repo, &["ls-files", "--stage"]);
+        let error = opened.unstage(&[Path::new("new")]).unwrap_err();
+        assert!(error.to_string().contains(other), "{error}");
+        assert_eq!(run_git_output(repo, &["ls-files", "--stage"]), before);
+
+        opened
+            .unstage(&[Path::new("new"), Path::new(other)])
+            .unwrap();
+        assert!(run_git_output(repo, &["diff", "--cached", "--name-only"]).is_empty());
+    }
+}
+
 /// The conflict-safe unstage-all resets named paths rather than everything, so
 /// it has to name *both* sides of a staged rename. The status list reports only
 /// the destination, and resetting that alone leaves the source path staged as

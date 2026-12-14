@@ -1157,7 +1157,7 @@ impl GixRepo {
 
     pub(super) fn unstage_impl(&self, paths: &[&Path]) -> Result<()> {
         let repo = self.repo();
-        let has_commits = super::history::gix_head_id_or_none(&repo)?.is_some();
+        let head = super::history::gix_head_id_or_none(&repo)?;
 
         // Unstaging changes what is staged. It must never touch a merge in
         // progress: resetting an unmerged path collapses its stage 1/2/3 entries
@@ -1171,7 +1171,7 @@ impl GixRepo {
             .collect();
 
         if paths.is_empty() {
-            if has_commits {
+            if head.is_some() {
                 // A bare `git reset` would also end a conflict-free operation
                 // in progress (a resolved merge, a stopped revert).
                 if conflicted.is_empty() && !self.operation_state_on_disk()? {
@@ -1205,7 +1205,7 @@ impl GixRepo {
             return run_git_simple(cmd, "git rm --cached -r");
         }
 
-        let requested: Vec<&Path> = paths
+        let mut requested: Vec<&Path> = paths
             .iter()
             .copied()
             .filter(|path| !conflicted.contains(*path))
@@ -1214,7 +1214,14 @@ impl GixRepo {
             return Ok(());
         }
 
-        if has_commits {
+        if let Some(head) = head {
+            let sources = self.staged_rename_sources(&repo, head, &requested)?;
+            requested.extend(
+                sources
+                    .iter()
+                    .map(PathBuf::as_path)
+                    .filter(|path| !conflicted.contains(*path)),
+            );
             run_git_simple_with_paths(
                 &self.spec.workdir,
                 "git reset HEAD",

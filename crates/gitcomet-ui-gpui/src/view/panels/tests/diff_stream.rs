@@ -791,6 +791,8 @@ fn a_conflicted_file_is_a_card_with_resolve_not_a_loaded_diff(cx: &mut gpui::Tes
     });
     assert!(!loads_it, "the conflicted file opens no diff session");
     assert!(cx.debug_bounds("diff_stream_card").is_some());
+    assert!(cx.debug_bounds("diff_stream_section_stage_0").is_some());
+    assert!(cx.debug_bounds("diff_stream_section_stage_1").is_none());
 
     let resolve = cx
         .debug_bounds("diff_stream_card_action")

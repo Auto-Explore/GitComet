@@ -136,6 +136,36 @@ pub(super) fn for_window(root: WeakEntity<GitCometView>) -> DiffCommands {
                         cx.notify();
                     })
                 }
+                DiffCommand::ToggleStageFile {
+                    repo,
+                    area,
+                    path,
+                    anchor,
+                } => {
+                    if root.active_repo_id() != Some(repo) {
+                        return;
+                    }
+                    match area {
+                        DiffArea::Unstaged => {
+                            let _ = root.window_handle.update(cx, |_, window, cx| {
+                                root.details_pane.update(cx, |pane, cx| {
+                                    pane.stage_status_paths(
+                                        repo,
+                                        vec![path],
+                                        false,
+                                        anchor,
+                                        window,
+                                        cx,
+                                    )
+                                });
+                            });
+                        }
+                        DiffArea::Staged => root.store.dispatch(Msg::UnstagePath {
+                            repo_id: repo,
+                            path,
+                        }),
+                    }
+                }
                 DiffCommand::RevealStatus { section, path } => {
                     root.details_pane.update(cx, |pane, cx| {
                         pane.reveal_status_path(section, &path, cx);

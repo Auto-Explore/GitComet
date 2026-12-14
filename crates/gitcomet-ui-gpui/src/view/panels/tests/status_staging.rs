@@ -103,6 +103,29 @@ impl Drop for ScenarioApp {
     }
 }
 
+fn open_status_window<'a>(
+    cx: &'a mut gpui::TestAppContext,
+    root: &Path,
+) -> (AppStore, View, &'a mut gpui::VisualTestContext) {
+    let backend = gitcomet_git_gix::GixBackend.open(root).unwrap();
+    let status = backend
+        .status(&gitcomet_core::services::CancellationToken::new())
+        .unwrap();
+    let mut repo = opening_repo_state(REPO, root);
+    repo.open = Loadable::Ready(());
+    repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
+    repo.worktree_status = Loadable::Ready(status.unstaged.clone());
+    repo.staged_status = Loadable::Ready(status.staged.clone());
+    repo.status = Loadable::Ready(Arc::new(status));
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    crate::view::test_support::drain_store_worker(&view, cx);
+    super::shortcuts::apply_state(cx, &view, app_state_with_repo(repo, REPO));
+    store.insert_repo_for_test(REPO, backend);
+    (store, view, cx)
+}
+
 fn wait_for(
     cx: &mut gpui::VisualTestContext,
     view: &View,
@@ -659,6 +682,88 @@ fn exercise_with_failure(
     assert!(store.snapshot().repos.is_empty());
     drop(view);
     scenario.finish().expect("staging scenario teardown");
+}
+
+#[gpui::test]
+fn stream_headings_stage_and_unstage_only_their_own_file(cx: &mut gpui::TestAppContext) {
+    use gitcomet_state::model::{DiffSelectionMode, StreamScope};
+
+    let dir = tempfile::tempdir().unwrap();
+    let root = dir.path();
+    restore_repository(root, clean_repository_template());
+    let original = std::fs::read_to_string(root.join("moved.txt")).unwrap();
+    std::fs::write(root.join("a.txt"), "staged\n").unwrap();
+    std::fs::write(root.join("moved.txt"), format!("staged\n{original}")).unwrap();
+    git(root, &["add", "."]);
+    std::fs::write(root.join("a.txt"), "unstaged\n").unwrap();
+    let edited = format!("first\n{original}{}", "last\n".repeat(80));
+    std::fs::write(root.join("moved.txt"), &edited).unwrap();
+
+    let (store, view, cx) = open_status_window(cx, root);
+    store.dispatch(Msg::SetDiffSelectionMode {
+        mode: DiffSelectionMode::Stream,
+    });
+    store.dispatch(Msg::SelectDiff {
+        repo_id: REPO,
+        target: DiffTarget::working_tree("a.txt".into(), DiffArea::Unstaged),
+    });
+    wait_for(cx, &view, &store, "unstaged stream", |repo| {
+        repo.diff_state.stream_scope
+            == Some(StreamScope::Worktree {
+                area: DiffArea::Unstaged,
+            })
+    });
+    cx.update(|_, app| {
+        view.read(app).details_pane.clone().update(app, |pane, cx| {
+            pane.status_multi_selection.insert(
+                REPO,
+                StatusMultiSelection {
+                    unstaged: vec!["a.txt".into(), "moved.txt".into()],
+                    ..Default::default()
+                },
+            );
+            cx.notify();
+        });
+    });
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        diff_bar_stage_label(cx, &view).as_deref(),
+        Some("Stage (2)")
+    );
+    click(cx, "diff_stream_section_stage_1");
+    wait_for(cx, &view, &store, "one file left unstaged", |repo| {
+        repo.worktree_status_entries()
+            .is_some_and(|files| files.len() == 1)
+    });
+    assert_eq!(git_output(root, &["show", ":moved.txt"]), edited.as_bytes());
+    assert_eq!(git_output(root, &["show", ":a.txt"]), b"staged\n");
+    assert!(cx.debug_bounds("diff_stream").is_some());
+
+    store.dispatch(Msg::SelectDiff {
+        repo_id: REPO,
+        target: DiffTarget::working_tree("moved.txt".into(), DiffArea::Staged),
+    });
+    super::shortcuts::wait_until(cx, "the second file's pinned heading", |cx| {
+        super::shortcuts::sync_store_snapshot(cx, &view);
+        cx.debug_bounds("diff_stream_pinned_heading").is_some()
+    });
+    click(cx, "diff_stream_pinned_unstage_1");
+    wait_for(cx, &view, &store, "one file left staged", |repo| {
+        repo.staged_status_entries()
+            .is_some_and(|files| files.len() == 1)
+    });
+    assert_eq!(
+        git_output(root, &["show", ":moved.txt"]),
+        original.as_bytes()
+    );
+    assert_eq!(git_output(root, &["show", ":a.txt"]), b"staged\n");
+    assert_eq!(
+        std::fs::read_to_string(root.join("moved.txt")).unwrap(),
+        edited
+    );
+    assert!(cx.debug_bounds("diff_stream").is_some());
+    store.dispatch(Msg::CloseRepo { repo_id: REPO });
+    crate::view::test_support::drain_store_worker(&view, cx);
 }
 
 #[gpui::test]
@@ -1236,22 +1341,7 @@ fn open_text_resolver_on(
 ) {
     let dir = tempfile::tempdir().unwrap();
     fixture(dir.path());
-    let backend = gitcomet_git_gix::GixBackend.open(dir.path()).unwrap();
-    let status = backend
-        .status(&gitcomet_core::services::CancellationToken::new())
-        .unwrap();
-    let mut repo = opening_repo_state(REPO, dir.path());
-    repo.open = Loadable::Ready(());
-    repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
-    repo.worktree_status = Loadable::Ready(status.unstaged.clone());
-    repo.staged_status = Loadable::Ready(status.staged.clone());
-    repo.status = Loadable::Ready(Arc::new(status));
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
-    crate::view::test_support::drain_store_worker(&view, cx);
-    super::shortcuts::apply_state(cx, &view, app_state_with_repo(repo, REPO));
-    store.insert_repo_for_test(REPO, backend);
+    let (store, view, cx) = open_status_window(cx, dir.path());
     store.dispatch(Msg::SelectDiff {
         repo_id: REPO,
         target: DiffTarget::working_tree("a.txt".into(), DiffArea::Unstaged),
