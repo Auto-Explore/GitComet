@@ -965,7 +965,7 @@ pub(super) fn repo_command_finished(
     // Open first, like an action redirected to a worktree, so the origin tab
     // is inactive when its refresh runs.
     let mut effects = opened_worktree_path.map_or_else(Vec::new, |path| {
-        repo_management::open_repo(inputs, id_alloc, state, path)
+        repo_management::open_worktree_after_command(inputs, id_alloc, state, path)
     });
     effects.extend(actions_emit_effects::repo_command_finished(
         inputs,

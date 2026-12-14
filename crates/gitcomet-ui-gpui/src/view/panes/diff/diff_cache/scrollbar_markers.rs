@@ -108,6 +108,15 @@ impl DiffRenderer {
         }
     }
 
+    pub(super) fn refresh_file_diff_projection(&mut self) {
+        if self.diff_case_mode == DiffCaseMode::Ignore {
+            self.reset_collapsed_diff_projection(false);
+            self.ensure_diff_visible_indices_for_search();
+        } else if self.diff_visible_is_file_view && !self.is_collapsed_diff_projection_active() {
+            self.diff_scrollbar_markers_cache = self.compute_diff_scrollbar_markers();
+        }
+    }
+
     pub(in crate::view) fn ensure_diff_visible_indices(&mut self) {
         self.ensure_diff_visible_indices_inner(true);
     }
@@ -119,7 +128,9 @@ impl DiffRenderer {
     fn ensure_diff_visible_indices_inner(&mut self, recompute_search: bool) {
         let is_file_view = self.is_file_diff_view_active();
         let collapsed_projection_active = self.is_collapsed_diff_projection_active();
-        let projection_rev = if collapsed_projection_active {
+        let projection_rev = if collapsed_projection_active
+            || (is_file_view && self.diff_case_mode == DiffCaseMode::Ignore)
+        {
             self.diff_visible_projection_rev
         } else {
             0
@@ -181,7 +192,12 @@ impl DiffRenderer {
             if !self.diff_visible_indices.is_empty() {
                 self.diff_visible_indices = Arc::from([]);
             }
-            self.diff_visible_inline_map = Some(PatchInlineVisibleMap::identity(current_len));
+            self.diff_visible_inline_map = Some(
+                match (&self.file_diff_inline_row_provider, self.diff_view) {
+                    (Some(provider), DiffViewMode::Inline) => provider.full_visible_map.clone(),
+                    _ => PatchInlineVisibleMap::identity(current_len),
+                },
+            );
             self.diff_scrollbar_markers_cache = self.compute_diff_scrollbar_markers();
             if recompute_search && self.diff_search_has_query() {
                 self.diff_search_recompute_matches_for_current_view_preserving_current();

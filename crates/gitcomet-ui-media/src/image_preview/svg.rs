@@ -1,49 +1,38 @@
 //! Font resolution and rasterization shared by bounded previews and detail tiles.
 use resvg::{tiny_skia, usvg};
-use std::sync::{Arc, LazyLock};
+use std::sync::LazyLock;
 
 // Filters need a whole-image canvas and can allocate additional intermediate
 // layers. Larger renders keep the bounded preview instead of losing filter input.
 const MAX_RASTER_BYTES: u64 = 16 * 1024 * 1024;
 
-static FONTS: LazyLock<Arc<usvg::fontdb::Database>> = LazyLock::new(|| {
-    let mut fonts = usvg::fontdb::Database::new();
-    fonts.load_system_fonts();
-    gitcomet_ui_kit::bundled_fonts::load_into_fontdb(&mut fonts);
-    let sans = gitcomet_ui_kit::bundled_fonts::IBM_PLEX_SANS_FONT_FAMILY;
-    fonts.set_sans_serif_family(sans);
-    fonts.set_serif_family(sans);
-    fonts.set_cursive_family(sans);
-    fonts.set_fantasy_family(sans);
-    fonts.set_monospace_family(gitcomet_ui_kit::bundled_fonts::LILEX_FONT_FAMILY);
-    Arc::new(fonts)
+// As in GPUI, the resolver defers the font scan until a document contains text.
+static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(|| {
+    usvg::FontdbResolver::new(|| {
+        let mut fonts = usvg::fontdb::Database::new();
+        fonts.load_system_fonts();
+        gitcomet_ui_kit::bundled_fonts::load_into_fontdb(&mut fonts);
+        let sans = gitcomet_ui_kit::bundled_fonts::IBM_PLEX_SANS_FONT_FAMILY;
+        fonts.set_sans_serif_family(sans);
+        // The resolver ends every selection with the serif family, so CSS
+        // system font names and missing families fall back to the bundled sans.
+        fonts.set_serif_family(sans);
+        fonts.set_cursive_family(sans);
+        fonts.set_fantasy_family(sans);
+        fonts.set_monospace_family(gitcomet_ui_kit::bundled_fonts::LILEX_FONT_FAMILY);
+        fonts
+    })
 });
 
-static OPTIONS: LazyLock<usvg::Options<'static>> = LazyLock::new(|| {
-    let select_font = usvg::FontResolver::default_font_selector();
-    usvg::Options {
-        font_resolver: usvg::FontResolver {
-            select_font: Box::new(move |font, fonts| {
-                // As in GPUI, defer the font scan until a document contains text.
-                if fonts.is_empty() {
-                    *fonts = FONTS.clone();
-                }
-                select_font(font, fonts).or_else(|| {
-                    // CSS system font names and missing families need a fallback.
-                    fonts.query(&usvg::fontdb::Query {
-                        families: &[usvg::fontdb::Family::SansSerif],
-                        ..Default::default()
-                    })
-                })
-            }),
-            ..Default::default()
-        },
-        ..Default::default()
-    }
+static OPTIONS: LazyLock<usvg::Options> = LazyLock::new(usvg::Options::default);
+
+static RESOLVERS: LazyLock<usvg::Resolvers<'static>> = LazyLock::new(|| usvg::Resolvers {
+    font: &*FONTS,
+    ..Default::default()
 });
 
 pub fn parse(bytes: &[u8]) -> Result<usvg::Tree, usvg::Error> {
-    usvg::Tree::from_data(bytes, &OPTIONS)
+    usvg::Tree::from_data(bytes, &OPTIONS, &RESOLVERS)
 }
 
 /// Opaque RGBA in global device-pixel coordinates.

@@ -50,6 +50,7 @@ pub(super) fn model(
             }),
         });
     }
+    let extension_slot = items.len();
     items.push(ContextMenuItem::Separator);
     items.push(ContextMenuItem::Entry {
         label: "Remove worktree".into(),
@@ -67,7 +68,7 @@ pub(super) fn model(
         }),
     });
 
-    ContextMenuModel::new(items)
+    ContextMenuModel::new(items).with_extension_slot(extension_slot)
 }
 
 /// The worktrees on one history row, each opening in a tab.
@@ -177,6 +178,37 @@ mod tests {
             });
             assert_eq!(disabled, Some(!available));
         }
+    }
+
+    #[test]
+    fn extension_entries_sit_above_remove() {
+        use gitcomet_extension_api::{HostedAction, HostedMenuItem};
+        let path = std::path::Path::new("/tmp/worktree");
+        let menu = model(RepoId(1), path, None, false, true).with_extension_entries(vec![
+            HostedMenuItem::action(HostedAction::new("Open #3", |_| {})).with_tooltip("why"),
+        ]);
+        assert_eq!(
+            menu.entry_labels(),
+            [
+                "Open in new tab",
+                "Open folder location",
+                "Open #3",
+                "Remove worktree"
+            ]
+        );
+        let hosted = menu
+            .items
+            .iter()
+            .position(|item| {
+                matches!(item, ContextMenuItem::Entry { label, .. } if label.as_ref() == "Open #3")
+            })
+            .expect("the extension's entry");
+        assert!(matches!(menu.items[hosted - 1], ContextMenuItem::Separator));
+        assert!(matches!(menu.items[hosted + 1], ContextMenuItem::Separator));
+        assert_eq!(
+            menu.entry_tooltips.get(&hosted).map(AsRef::as_ref),
+            Some("why")
+        );
     }
 
     #[test]

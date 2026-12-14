@@ -507,25 +507,23 @@ impl GitCometView {
     ) -> AnyElement {
         let ui_scale_percent = crate::ui_scale::current(cx).percent;
         let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
-        let active = self.sidebar_collapsed_popover;
+        let active = self.sidebar_collapsed_popover.clone();
         let icon_muted = theme.colors.foreground.secondary;
         let slot = scaled_px(28.0);
 
-        let repo = self.active_repo();
-        let sections: Vec<_> = CollapsedSidebarSection::ALL
-            .into_iter()
-            .filter(|section| section.is_available(repo))
-            .collect();
-        let icons = sections.into_iter().map(|section| {
-            let is_active = active == Some(section);
+        let items = self.sidebar_pane.read(cx).collapsed_sidebar_items();
+        let icons = items.into_iter().map(|item| {
+            let is_active = active.as_ref() == Some(&item.section);
             let icon_color = if is_active {
                 theme.colors.foreground.primary
             } else {
                 icon_muted
             };
+            let selector = item.element_id.clone();
+            let section = item.section;
             div()
-                .id(section.element_id())
-                .debug_selector(move || section.element_id().to_string())
+                .id(item.element_id)
+                .debug_selector(move || selector.to_string())
                 .flex()
                 .items_center()
                 .justify_center()
@@ -535,14 +533,14 @@ impl GitCometView {
                     InteractionStyle::new(theme),
                     InteractionState::default().open(is_active),
                 )
-                .child(svg_icon(section.icon_path(), icon_color, scaled_px(16.0)))
+                .child(svg_icon(item.icon, icon_color, scaled_px(16.0)))
                 .on_pointer_click(
                     MouseButton::Left,
                     cx.listener(move |this, _e, _window, cx| {
-                        this.toggle_sidebar_collapsed_popover(section, cx);
+                        this.toggle_sidebar_collapsed_popover(section.clone(), cx);
                     }),
                 )
-                .gitcomet_tooltip(theme, section.title().into())
+                .gitcomet_tooltip(theme, item.title)
         });
 
         div()
@@ -664,6 +662,42 @@ impl GitCometView {
             .into_any_element()
     }
 
+    /// A focused diff window's pane, with its two sides' labels above it.
+    fn focused_diff_content(&self, pane: &FocusedDiffPane) -> AnyElement {
+        div()
+            .flex()
+            .flex_col()
+            .flex_1()
+            .min_h(px(0.0))
+            .child(
+                div()
+                    .flex()
+                    .gap_3()
+                    .px_2()
+                    .py_1()
+                    .text_xs()
+                    .text_color(self.theme.colors.foreground.secondary)
+                    .child(
+                        div()
+                            .debug_selector(|| "focused_diff_left_label".to_string())
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .child(format!("Before: {}", pane.labels[0])),
+                    )
+                    .child(
+                        div()
+                            .debug_selector(|| "focused_diff_right_label".to_string())
+                            .flex_1()
+                            .min_w(px(0.0))
+                            .truncate()
+                            .child(format!("After: {}", pane.labels[1])),
+                    ),
+            )
+            .child(div().flex_1().min_h(px(0.0)).child(pane.pane.view()))
+            .into_any_element()
+    }
+
     pub(super) fn center_content(
         &mut self,
         window: &mut Window,
@@ -672,38 +706,7 @@ impl GitCometView {
         let home_active = self.is_home_screen_active();
         self.home.update(cx, |home, _| home.set_active(home_active));
         if let Some(pane) = &self.focused_diff_pane {
-            return div()
-                .flex()
-                .flex_col()
-                .flex_1()
-                .min_h(px(0.0))
-                .child(
-                    div()
-                        .flex()
-                        .gap_3()
-                        .px_2()
-                        .py_1()
-                        .text_xs()
-                        .text_color(self.theme.colors.foreground.secondary)
-                        .child(
-                            div()
-                                .debug_selector(|| "focused_diff_left_label".to_string())
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .truncate()
-                                .child(format!("Before: {}", pane.labels[0])),
-                        )
-                        .child(
-                            div()
-                                .debug_selector(|| "focused_diff_right_label".to_string())
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .truncate()
-                                .child(format!("After: {}", pane.labels[1])),
-                        ),
-                )
-                .child(div().flex_1().min_h(px(0.0)).child(pane.pane.view()))
-                .into_any_element();
+            return self.focused_diff_content(pane);
         }
 
         let theme = self.theme;
@@ -783,18 +786,19 @@ impl GitCometView {
                     // a section that is currently fading out.
                     let popover_open = self
                         .sidebar_collapsed
-                        .then_some(self.sidebar_collapsed_popover)
+                        .then(|| self.sidebar_collapsed_popover.clone())
                         .flatten();
                     let popover_render = self
                         .sidebar_collapsed
                         .then(|| {
                             self.sidebar_collapsed_popover
-                                .or(self.sidebar_collapsed_popover_closing)
+                                .clone()
+                                .or_else(|| self.sidebar_collapsed_popover_closing.clone())
                         })
                         .flatten();
                     let popover_anim_seq = self.sidebar_collapsed_popover_anim_seq;
                     self.sidebar_pane.update(cx, |pane, cx| {
-                        pane.set_collapsed_popover_section(popover_render, cx);
+                        pane.set_collapsed_popover_section(popover_render.clone(), cx);
                     });
 
                     div()

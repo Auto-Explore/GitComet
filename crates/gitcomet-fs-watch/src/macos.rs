@@ -239,9 +239,9 @@ impl FsEventsWatcher {
         let mut live = Vec::new();
         let mut failures = Vec::new();
         for (root, exclusions) in streams {
-            match Stream::new(root, exclusions, handler.clone()) {
+            match Stream::new(root.clone(), exclusions, handler.clone()) {
                 Ok(stream) => live.push(stream),
-                Err(error) => failures.push(error),
+                Err(error) => failures.push(error.add_path(root)),
             }
         }
         (Self { _streams: live }, failures)
@@ -299,17 +299,20 @@ mod tests {
     fn native_sync_checkpoints_exclude_failed_streams_and_survive_drop() {
         let temp = tempfile::tempdir().unwrap();
         let root = temp.path().canonicalize().unwrap();
+        let failed = root.join("failed");
+        std::fs::create_dir(&failed).unwrap();
         let (watcher, errors) = FsEventsWatcher::new(
             vec![
                 (
-                    root.clone(),
-                    (0..9).map(|id| root.join(id.to_string())).collect(),
+                    failed.clone(),
+                    (0..9).map(|id| failed.join(id.to_string())).collect(),
                 ),
                 (root, Vec::new()),
             ],
             |_event: notify::Result<Event>| {},
         );
         assert_eq!(errors.len(), 1);
+        assert_eq!(errors[0].paths, [failed]);
         let (tx, rx) = std::sync::mpsc::channel();
         assert_eq!(
             watcher.checkpoint_callbacks(move |id| {

@@ -16,6 +16,7 @@ The checked-in source is the published crate, with these focused changes:
   workspace manifest, so the renderer cannot drift onto second copies (it had
   fontdb 0.23 and lru 0.18 beside the workspace's 0.24 and 0.19). Match usvg to
   resvg's version so their SVG tree types agree in the PNG output path.
+  That path hands system fonts to usvg 0.51 through its `Resolvers`.
   Restore the five comparison fixtures used by upstream's unit tests from the
   published crate's source revision, `2f993bd79a55235eb59a34d807852276ba25bea7`,
   so unit tests and doc examples build with workspace checks, including

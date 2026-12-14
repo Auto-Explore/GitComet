@@ -14,7 +14,7 @@
 ;     identifier in every Zig file rendered as a constant, `const multiline =`
 ;     included.
 ;   * `@comment.documentation` fired on every comment, so an ordinary `// note`
-;     rendered in the italic doc-comment style.
+;     rendered in the doc-comment style.
 ;
 ; A supplement could not fix the first two the way queries/zig_supplement.scm
 ; fixed the third. Undoing an unconditional `(identifier)` capture needs a base

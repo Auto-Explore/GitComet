@@ -257,7 +257,13 @@ impl DiffRenderer {
         });
     }
 
+    /// The inverse of [`Self::diff_source_mapped_ix_for_visible_ix`].
     pub(super) fn diff_source_visible_ix_for_mapped_ix(&self, mapped_ix: usize) -> Option<usize> {
+        if self.is_collapsed_diff_projection_active() {
+            return self
+                .collapsed_visible_ix_at_or_below_row(mapped_ix)
+                .filter(|&ix| self.collapsed_diff_visible_rows[ix].row_ix() == Some(mapped_ix));
+        }
         if let Some(map) = self.diff_visible_inline_map.as_ref() {
             return map.visible_ix_for_src_ix(mapped_ix);
         }
@@ -276,6 +282,19 @@ impl DiffRenderer {
             .get(visible_ix)
             .is_some_and(|visible_mapped_ix| *visible_mapped_ix == mapped_ix)
             .then_some(visible_ix)
+    }
+
+    /// The first collapsed row that shows file row `row_ix` or a row below it.
+    pub(super) fn collapsed_visible_ix_at_or_below_row(&self, row_ix: usize) -> Option<usize> {
+        let rows = &self.collapsed_diff_visible_rows;
+        // Rows grow down the list; a hunk header sorts with the row below it.
+        let ix = super::helpers::first_not_before(rows.len(), |ix| {
+            rows[ix..]
+                .iter()
+                .find_map(|row| row.row_ix())
+                .is_some_and(|row| row < row_ix)
+        });
+        (ix..rows.len()).find(|&ix| rows[ix].row_ix().is_some())
     }
 
     fn markdown_preview_change_visible_indices(&self) -> Vec<usize> {

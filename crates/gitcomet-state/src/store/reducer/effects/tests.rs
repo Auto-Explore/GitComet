@@ -233,7 +233,7 @@ fn unknown_repo_handlers_are_noops() {
         .is_empty()
     );
     assert!(select_commit(&mut state, repo_id, commit_id.clone()).is_empty());
-    assert!(clear_commit_selection(&mut state, repo_id).is_empty());
+    assert!(clear_commit_selection(&mut state, repo_id, false).is_empty());
     assert!(load_stashes(&mut state, repo_id).is_empty());
     assert!(refresh_branches(&mut state, repo_id).is_empty());
     assert!(
@@ -1379,7 +1379,7 @@ fn select_and_clear_commit_selection_cover_all_branches() {
         Loadable::Loading
     ));
 
-    assert!(clear_commit_selection(&mut state, repo_id).is_empty());
+    assert!(clear_commit_selection(&mut state, repo_id, false).is_empty());
     let repo = repo_mut(&mut state, repo_id);
     assert!(repo.history_state.selected_commit.is_none());
     assert!(matches!(
@@ -1800,7 +1800,7 @@ fn clearing_selection_dissolves_multi_selection() {
     select_commit_multi(&mut state, repo_id, b, CommitSelectMode::Toggle, None, None);
     assert_eq!(multi_selection(&mut state, repo_id).commits.len(), 2);
 
-    clear_commit_selection(&mut state, repo_id);
+    clear_commit_selection(&mut state, repo_id, false);
     let repo = repo_mut(&mut state, repo_id);
     assert!(repo.history_state.multi_selection.commits.is_empty());
     assert!(repo.history_state.multi_selection.anchor.is_none());

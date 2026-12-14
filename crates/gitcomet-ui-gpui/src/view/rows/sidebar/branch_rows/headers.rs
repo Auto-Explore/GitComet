@@ -294,6 +294,75 @@ impl SidebarPaneView {
             .into_any_element()
     }
 
+    /// An extension section's header: an icon and a title, and a click that
+    /// scrolls to the section, as on the built-in headers, unless the
+    /// extension gave the header an action of its own. Stuck to an edge the
+    /// header always scrolls, as a stuck folder does. The rail's popover
+    /// never draws it; a section's rows start below its header there.
+    pub(super) fn sidebar_contribution_header_row(
+        this: &Self,
+        ctx: &SidebarRowContext,
+        slot: SidebarRowSlot,
+        section: usize,
+        title: SharedString,
+        collapse_key: SharedString,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let SidebarRowSlot {
+            ix,
+            stuck,
+            row_style,
+            row_surface,
+        } = slot;
+        let theme = ctx.theme;
+        let action = this.contributed_section_header_action(section);
+        let tooltip = action.as_ref().map(|action| action.label().clone());
+
+        div()
+            .id(collapse_key)
+            .debug_selector(move || format!("sidebar_contribution_header_{section}"))
+            .relative()
+            .h(ctx.row_height())
+            .w_full()
+            .pl(ctx.header_indent_px())
+            .pr(ctx.trailing_pad())
+            .flex()
+            .items_center()
+            .gap(ctx.gap())
+            .interactive_row(row_style, components::InteractiveRowState::default())
+            .child(
+                ctx.named_icon_slot(this.contributed_section_icon(section))
+                    .debug_selector(move || format!("sidebar_contribution_header_icon_{section}")),
+            )
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .text_size(theme.ui_text(14.0))
+                    .line_clamp(1)
+                    .whitespace_nowrap()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.colors.foreground.primary)
+                    .child(title),
+            )
+            .on_activate(
+                false,
+                ctx.header_activation,
+                cx.listener(move |this, e: &ClickEvent, _w, cx| {
+                    if !e.standard_click() || e.click_count() != 1 {
+                        return;
+                    }
+                    match &action {
+                        Some(action) if !stuck => action.invoke(cx),
+                        _ => this.navigate_sidebar_row(ix, cx),
+                    }
+                }),
+            )
+            .when_some(tooltip, |row, tooltip| row.gitcomet_tooltip(theme, tooltip))
+            .map(|row| ctx.paint_header(row.into_any_element(), row_surface))
+            .into_any_element()
+    }
+
     /// Worktrees section header, with a spinner while the list loads.
     pub(super) fn sidebar_worktrees_header_row(
         this: &Self,

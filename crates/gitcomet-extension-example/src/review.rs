@@ -19,9 +19,9 @@ use gitcomet_extension_api::{
     DetailsTabDescriptor, DialogHandle, EntryOrigin, Extension, ExtensionId, GateDecision,
     HistoryAnnotator, HistoryRowAnnotation, HostedAction, HostedMenuItem, MenuLocation,
     NotificationKind, RefMenuContext, RefMenuItemDescriptor, RefMenuTarget, Registrar,
-    RepositoryEntryRequest, RepositoryViewContext, RepositoryViewDescriptor, RowGlyph, RowMark,
-    SettingsPageContext, SettingsPageDescriptor, ShellEvent, SidebarDecorator, SidebarGroup,
-    SidebarLine, SidebarOverrides, SidebarPlacement, SidebarProvider, SidebarRow,
+    RepositoryEntryRequest, RepositoryHandle, RepositoryViewContext, RepositoryViewDescriptor,
+    RowGlyph, RowMark, SettingsPageContext, SettingsPageDescriptor, ShellEvent, SidebarDecorator,
+    SidebarGroup, SidebarLine, SidebarOverrides, SidebarPlacement, SidebarProvider, SidebarRow,
     SidebarRowOverride, SidebarRowPatch, SidebarSectionRows, SidebarSpan, SidebarTone, SlotSignal,
     StatusItemDescriptor, WindowExtension, WindowGateDescriptor, WindowHost,
 };
@@ -36,6 +36,8 @@ use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::LazyLock;
+
+mod places;
 
 pub const EXTENSION_ID: &str = "com.example.review";
 /// A repository holding this file cannot be opened: the example's gate.
@@ -103,6 +105,13 @@ pub struct Reviews {
     overlay_changes: Vec<(PathBuf, CanvasOverlayVisibility)>,
     /// Every branch or commit marked from its menu, oldest first.
     reviewed_refs: Vec<(PathBuf, RefMenuTarget)>,
+    pages: HashMap<RepositoryHandle, ReviewPages>,
+}
+
+#[derive(Default)]
+struct ReviewPages {
+    latest: Option<RefMenuTarget>,
+    selected: Option<RefMenuTarget>,
 }
 
 impl Reviews {
@@ -185,9 +194,17 @@ fn mark_ref_reviewed(context: RefMenuContext, _window: &mut Window, cx: &mut App
         reviews
             .reviewed_refs
             .push((workdir, context.target.clone()));
+        reviews
+            .pages
+            .entry(context.repository.clone())
+            .or_default()
+            .latest = Some(context.target.clone());
         cx.notify();
     });
     REVIEW_SIGNAL.bump();
+    let _ = context
+        .window
+        .places_changed(&context.repository, &places::view_id(), cx);
     let _ = context
         .window
         .notify(format!("Marked {} reviewed", context.target.revision()), cx);
@@ -204,6 +221,12 @@ impl ReviewView {
     fn new(context: RepositoryViewContext, cx: &mut Context<Self>) -> Self {
         let reviews = reviews(cx);
         let observe = cx.observe(&reviews, |_, _, cx| cx.notify());
+        let _ = context.window.update_place(
+            &context.repository,
+            &places::view_id(),
+            places::overview(),
+            cx,
+        );
         Self {
             context,
             reviews,
@@ -216,10 +239,15 @@ impl Render for ReviewView {
     fn render(&mut self, _window: &mut Window, cx: &mut Context<Self>) -> impl IntoElement {
         let theme = self.context.window.theme(cx);
         let workdir = self.context.repository.workdir().to_path_buf();
-        let count = self
-            .reviews
-            .read(cx)
-            .count(self.context.window.id(), &workdir);
+        let reviews = self.reviews.read(cx);
+        let count = reviews.count(self.context.window.id(), &workdir);
+        let pages = reviews.pages.get(&self.context.repository);
+        let selected = pages.and_then(|pages| pages.selected.as_ref());
+        let latest = pages
+            .and_then(|pages| pages.latest.as_ref())
+            .filter(|target| Some(*target) != selected)
+            .cloned();
+        let selected = selected.map(RefMenuTarget::revision);
         let window = self.context.window.clone();
         div()
             .id("example_review_view")
@@ -230,6 +258,26 @@ impl Render for ReviewView {
             .gap_2()
             .text_color(theme.colors.foreground.primary)
             .child(format!("Reviewed {count} times"))
+            .when_some(selected, |body, revision| {
+                body.child(format!("Reviewed revision {revision}")).child(
+                    Button::new("example_review_overview", "Review overview").on_click(
+                        theme,
+                        cx,
+                        |this, _, _, cx| places::visit(&this.context, None, cx),
+                    ),
+                )
+            })
+            .when_some(latest, |body, target| {
+                body.child(
+                    Button::new("example_review_latest", "Open last reviewed revision").on_click(
+                        theme,
+                        cx,
+                        move |this, _, _, cx| {
+                            places::visit(&this.context, Some(target.clone()), cx)
+                        },
+                    ),
+                )
+            })
             .child(
                 Button::new("example_review_mark", "Mark reviewed")
                     .style(ButtonStyle::Filled)
@@ -883,10 +931,16 @@ struct ReviewWindow {
 
 impl WindowExtension for ReviewWindow {
     fn on_event(&mut self, event: &ShellEvent, host: &WindowHost, cx: &mut App) {
+        if let ShellEvent::RepositoryClosed(repository) = event {
+            self.reviews.update(cx, |reviews, _| {
+                reviews.pages.remove(repository);
+            });
+        }
         if matches!(event, ShellEvent::WindowClosed) {
             let window_id = host.id();
             self.reviews.update(cx, |reviews, cx| {
                 reviews.counts.remove(&window_id);
+                reviews.pages.retain(|repo, _| repo.window() != window_id);
                 cx.notify();
             });
         }
@@ -906,7 +960,8 @@ impl Extension for ReviewExtension {
                 "review",
                 RepositoryViewDescriptor::new("Review", ICON_PATH, |context, _window, cx| {
                     cx.new(|cx| ReviewView::new(context, cx)).into()
-                }),
+                })
+                .with_places(places::handler()),
             )
             .repository_view(
                 "changes",

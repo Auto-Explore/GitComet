@@ -7,6 +7,9 @@ use gpui::SharedString;
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::view) enum ZeroRowNotice {
     OnlyTextDiffers,
+    OnlyCaseDiffers {
+        src_ix: usize,
+    },
     NoChanges,
     EmptyFile {
         renamed: bool,
@@ -24,6 +27,7 @@ impl ZeroRowNotice {
             Self::EmptyFile { renamed: true } | Self::NoChangedLines { renamed: true, .. } => {
                 "Renamed"
             }
+            Self::OnlyCaseDiffers { .. } => "Ignore case",
             Self::NoChanges
             | Self::EmptyFile { renamed: false }
             | Self::NoChangedLines { renamed: false, .. } => "Diff",
@@ -32,6 +36,7 @@ impl ZeroRowNotice {
 
     pub(in crate::view) fn message(&self) -> SharedString {
         match self {
+            Self::OnlyCaseDiffers { .. } => DiffRenderer::ONLY_CASE_MESSAGE.into(),
             Self::OnlyTextDiffers => "No syntactic changes; text differs".into(),
             Self::NoChanges => "No changes.".into(),
             Self::EmptyFile { .. } => "Empty file.".into(),
@@ -48,6 +53,7 @@ impl ZeroRowNotice {
 
     pub(in crate::view) fn debug_selector(&self) -> &'static str {
         match self {
+            Self::OnlyCaseDiffers { .. } => "diff_only_case",
             Self::OnlyTextDiffers => "difftastic_text_only_canvas",
             Self::NoChanges => "diff_no_changes",
             Self::EmptyFile { .. } => "diff_empty_file",
@@ -57,6 +63,8 @@ impl ZeroRowNotice {
 }
 
 impl DiffRenderer {
+    pub(in crate::view) const ONLY_CASE_MESSAGE: &str = "Only letter case differs.";
+
     pub(in crate::view) fn zero_row_notice(&self) -> Option<ZeroRowNotice> {
         if self.collapsed_difftastic_has_only_text_changes() {
             return Some(ZeroRowNotice::OnlyTextDiffers);
@@ -71,6 +79,15 @@ impl DiffRenderer {
         }
         let collapsed_to_nothing = self.is_collapsed_diff_projection_active()
             && self.collapsed_diff_visible_rows.is_empty();
+        if collapsed_to_nothing
+            && let [hunk] = self.collapsed_diff_hunks.as_slice()
+            && hunk.case_only
+            && !hunk.reveal.case_changes
+        {
+            return Some(ZeroRowNotice::OnlyCaseDiffers {
+                src_ix: hunk.src_ix,
+            });
+        }
         collapsed_to_nothing.then(|| ZeroRowNotice::NoChangedLines {
             compared_with: self
                 .rendered_diff_target()

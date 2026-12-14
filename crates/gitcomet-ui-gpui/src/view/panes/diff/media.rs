@@ -50,7 +50,7 @@ impl DiffRenderer {
                 if SAVE_SEQUENCE.load(Ordering::SeqCst) != sequence {
                     return Ok(());
                 }
-                session::persist_ui_settings(session::UiSettings {
+                crate::session_writes::persist_ui_settings(session::UiSettings {
                     image_sampling_mode: Some(prefs.mode.key().into()),
                     image_smooth_filter: Some(prefs.filter.key().into()),
                     ..Default::default()

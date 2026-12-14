@@ -436,58 +436,48 @@ impl SidebarPaneView {
         };
         // The row's extra height is this line's; the default line height overflows it.
         let detail_height = sidebar_detail_line_height(ctx.ui_scale_percent);
-        let detail_line =
-            div()
-                .id(("worktree_detail", ix))
-                .debug_selector(move || format!("worktree_detail_{ix}"))
-                .h(detail_height)
-                .line_height(detail_height)
-                .min_w(px(0.0))
-                .flex()
-                .items_center()
-                .gap(ctx.gap())
-                .text_size(theme.ui_text(12.0))
-                .text_color(theme.colors.foreground.secondary)
-                .child(
-                    div().flex_1().min_w(px(0.0)).overflow_hidden().child(
-                        components::TruncatedText::path(path_label.clone(), theme.ui_text(12.0))
-                            .id(("worktree_path_detail_text", ix))
-                            .highlights(search_label_highlights(
-                                &ctx.filter_query,
-                                &path_label,
-                                theme.colors.accent.foreground,
-                            ))
-                            // Explicit: TruncatedText's deferred measure misses ancestor colours.
-                            .text_color(theme.colors.foreground.secondary)
-                            .render(cx),
-                    ),
-                )
-                .children(dirty_counts)
-                .child(
-                    div()
-                        .debug_selector(move || format!("worktree_activity_{ix}"))
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .child(activity.clone()),
-                )
-                // An extension's detail follows the host's time, e.g. a merge state.
-                .when_some(
-                    patch.as_ref().and_then(|patch| patch.detail.as_ref()),
-                    |line, detail| {
-                        line.child(
-                            div()
-                                .debug_selector(move || format!("worktree_extension_detail_{ix}"))
-                                .flex_none()
-                                .flex()
-                                .items_center()
-                                .gap(ctx.gap())
-                                .children(ctx.spans(
-                                    &detail.spans,
-                                    &format!("worktree_extension_detail_{ix}"),
-                                )),
-                        )
-                    },
-                );
+        let detail_line = div()
+            .id(("worktree_detail", ix))
+            .debug_selector(move || format!("worktree_detail_{ix}"))
+            .h(detail_height)
+            .line_height(detail_height)
+            .min_w(px(0.0))
+            .flex()
+            .items_center()
+            .gap(ctx.gap())
+            .text_size(theme.ui_text(12.0))
+            .text_color(theme.colors.foreground.secondary)
+            .child(
+                div().flex_1().min_w(px(0.0)).overflow_hidden().child(
+                    components::TruncatedText::path(path_label.clone(), theme.ui_text(12.0))
+                        .id(("worktree_path_detail_text", ix))
+                        .highlights(search_label_highlights(
+                            &ctx.filter_query,
+                            &path_label,
+                            theme.colors.accent.foreground,
+                        ))
+                        // Explicit: TruncatedText's deferred measure misses ancestor colours.
+                        .text_color(theme.colors.foreground.secondary)
+                        .render(cx),
+                ),
+            )
+            .children(dirty_counts)
+            .child(
+                div()
+                    .debug_selector(move || format!("worktree_activity_{ix}"))
+                    .flex_none()
+                    .whitespace_nowrap()
+                    .child(activity.clone()),
+            )
+            // An extension's detail follows the host's time, e.g. a merge state.
+            .when_some(
+                patch.as_ref().and_then(|patch| patch.detail.as_ref()),
+                |line, detail| {
+                    line.child(
+                        ctx.detail_spans(&detail.spans, format!("worktree_extension_detail_{ix}")),
+                    )
+                },
+            );
 
         div()
             .id(("worktree_item", ix))
@@ -576,23 +566,29 @@ impl SidebarPaneView {
                 false,
                 controls::ControlActivation::Composite,
                 cx.listener(move |this, e: &ClickEvent, window, cx| {
-                    if !e.standard_click() {
-                        return;
+                    match controls::RowClick::from_event(e) {
+                        // Single click mirrors a branch row: scroll the log
+                        // to this worktree and select its row, without
+                        // leaving the tab.
+                        Some(controls::RowClick::Single) => {
+                            this.reveal_worktree_in_history(
+                                repo_id,
+                                path_for_open.clone(),
+                                is_active,
+                                cx,
+                            );
+                            cx.notify();
+                        }
+                        Some(controls::RowClick::Double) => {
+                            crate::app::open_repository_from_view(
+                                cx,
+                                window.window_handle().window_id(),
+                                path_for_open.clone(),
+                            );
+                            cx.notify();
+                        }
+                        None => {}
                     }
-                    if e.click_count() >= 2 {
-                        crate::app::open_repository_from_view(
-                            cx,
-                            window.window_handle().window_id(),
-                            path_for_open.clone(),
-                        );
-                        cx.notify();
-                        return;
-                    }
-                    // Single click mirrors a branch row: scroll the log
-                    // to this worktree and select its row, without
-                    // leaving the tab.
-                    this.reveal_worktree_in_history(repo_id, path_for_open.clone(), is_active, cx);
-                    cx.notify();
                 }),
             )
             .on_pointer_click(
@@ -765,7 +761,7 @@ mod worktree_tooltip_tests {
         );
         assert_eq!(
             tooltip.plain_text().as_ref(),
-            "gone\n/work/gone\nThis directory does not exist on disk.\n\
+            "gone\n/work/gone\nThis directory is missing or is no longer a Git worktree.\n\
              Remove the worktree to clear it from Git.\nDetached HEAD"
         );
     }

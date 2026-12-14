@@ -218,9 +218,7 @@ impl FileListView {
         let Ok(state) = self.host.state(cx) else {
             return;
         };
-        let Some(repo) = state.repos.iter().find(|repo| {
-            repo.id == self.repository.repo_id() && repo.lifetime() == self.repository.lifetime()
-        }) else {
+        let Some(repo) = crate::view::extension_host::repo_for(&state, &self.repository) else {
             return;
         };
         let Some(list) = repo

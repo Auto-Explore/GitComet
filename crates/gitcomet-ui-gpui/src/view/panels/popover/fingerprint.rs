@@ -166,6 +166,7 @@ fn repo_for_popover<'a>(
 ) -> Option<&'a RepoState> {
     let repo_id = match popover {
         PopoverKind::RepoPicker { .. }
+        | PopoverKind::NavigationMenu { .. }
         | PopoverKind::CloneRepo
         | PopoverKind::DiffContentModeSettings
         | PopoverKind::TextFormatMenu { .. }
@@ -280,6 +281,13 @@ fn repo_for_popover<'a>(
     state.repos.iter().find(|r| r.id == repo_id)
 }
 
+fn hash_branch_refs(repo: &RepoState, hasher: &mut impl Hasher) {
+    repo.head_branch_rev.hash(hasher);
+    repo.branches_rev.hash(hasher);
+    repo.remotes_rev.hash(hasher);
+    repo.remote_branches_rev.hash(hasher);
+}
+
 fn hash_repo_for_popover<H: Hasher>(
     repo: &RepoState,
     diff: &gitcomet_state::model::DiffState,
@@ -298,10 +306,7 @@ fn hash_repo_for_popover<H: Hasher>(
         | PopoverKind::SidebarPinnedOverflow { .. }
         | PopoverKind::ForceDeleteBranchConfirm(_)
         | PopoverKind::PushSetUpstreamPrompt { .. } => {
-            repo.head_branch_rev.hash(hasher);
-            repo.branches_rev.hash(hasher);
-            repo.remotes_rev.hash(hasher);
-            repo.remote_branches_rev.hash(hasher);
+            hash_branch_refs(repo, hasher);
             repo.tags_rev.hash(hasher);
             repo.annex_refs_hidden.hash(hasher);
             // The checkout picker's rows carry each ref's author, date and
@@ -409,10 +414,7 @@ fn hash_repo_for_popover<H: Hasher>(
         }
 
         PopoverKind::PullReconcilePrompt { .. } | PopoverKind::ForcePushConfirm { .. } => {
-            repo.head_branch_rev.hash(hasher);
-            repo.branches_rev.hash(hasher);
-            repo.remotes_rev.hash(hasher);
-            repo.remote_branches_rev.hash(hasher);
+            hash_branch_refs(repo, hasher);
             hash_pending_force_push_lease(repo, hasher);
         }
 
@@ -456,6 +458,7 @@ fn hash_repo_for_popover<H: Hasher>(
 
         // Most prompt-style popovers don't require live state updates.
         PopoverKind::InteractiveRebaseActionMenu { .. }
+        | PopoverKind::NavigationMenu { .. }
         | PopoverKind::InteractiveRebaseAutosquashMenu
         | PopoverKind::RebaseReword { .. }
         | PopoverKind::RebaseOntoConfirm { .. }

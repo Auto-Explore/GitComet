@@ -36,6 +36,7 @@ mod history_refs;
 mod large_file;
 mod local_file_link;
 mod mergetool_settings;
+mod navigation;
 mod previous_commit_messages;
 pub(super) mod pull;
 mod push;
@@ -636,6 +637,17 @@ impl PopoverHost {
             .collect()
     }
 
+    fn remote_image_to_offer<'a>(
+        &self,
+        url: Option<&'a str>,
+        cx: &gpui::Context<Self>,
+    ) -> Option<&'a str> {
+        url.filter(|_| {
+            self.diff_renderer.read(cx).remote_markdown_images.policy
+                == RemoteMarkdownImagePolicy::AskBeforeLoading
+        })
+    }
+
     pub(in super::super) fn context_menu_model(
         &self,
         kind: &PopoverKind,
@@ -709,32 +721,23 @@ impl PopoverHost {
             PopoverKind::WebLinkMenu {
                 url,
                 load_remote_image_url,
-            } => {
-                let load_remote_image_url = load_remote_image_url.as_deref().filter(|_| {
-                    self.diff_renderer.read(cx).remote_markdown_images.policy
-                        == RemoteMarkdownImagePolicy::AskBeforeLoading
-                });
-                Some(web_link::model(url, load_remote_image_url))
-            }
+            } => Some(web_link::model(
+                url,
+                self.remote_image_to_offer(load_remote_image_url.as_deref(), cx),
+            )),
             PopoverKind::LocalFileLinkMenu {
                 repo_id,
                 source,
                 path,
                 missing,
                 load_remote_image_url,
-            } => {
-                let load_remote_image_url = load_remote_image_url.as_deref().filter(|_| {
-                    self.diff_renderer.read(cx).remote_markdown_images.policy
-                        == RemoteMarkdownImagePolicy::AskBeforeLoading
-                });
-                Some(local_file_link::model(
-                    *repo_id,
-                    source,
-                    path,
-                    *missing,
-                    load_remote_image_url,
-                ))
-            }
+            } => Some(local_file_link::model(
+                *repo_id,
+                source,
+                path,
+                *missing,
+                self.remote_image_to_offer(load_remote_image_url.as_deref(), cx),
+            )),
             PopoverKind::CommitShaLinkMenu {
                 repo_id,
                 commit_id,
@@ -885,6 +888,9 @@ impl PopoverHost {
             PopoverKind::BrowseHistoryMenu { repo_id } => {
                 Some(browse_history::model(self, *repo_id))
             }
+            PopoverKind::NavigationMenu { forward, rows } => {
+                Some(navigation::model(*forward, rows))
+            }
             PopoverKind::SubmoduleInnerDiffMenu {
                 repo_id,
                 submodule_repo_path,
@@ -1013,22 +1019,10 @@ impl PopoverHost {
             } => Some(terminal::model(*repo_id, *session_seq, *context, cx)),
             _ => None,
         }?;
-        Some(self.with_extension_menu_items(self.gate_bare_menu(model)))
-    }
-
-    /// The open menu with an extension's entries after its own.
-    fn with_extension_menu_items(&self, mut model: ContextMenuModel) -> ContextMenuModel {
-        if self.extension_menu_items.is_empty() {
-            return model;
-        }
-        model.items.push(ContextMenuItem::Separator);
-        let (entries, tooltips) = super::extension_dialog::hosted_menu_entries(
-            self.extension_menu_items.clone(),
-            model.items.len(),
-        );
-        model.items.extend(entries);
-        model.entry_tooltips.extend(tooltips);
-        model
+        Some(
+            self.gate_bare_menu(model)
+                .with_extension_entries(self.extension_menu_items.clone()),
+        )
     }
 
     /// What an "Add to .gitignore" action on `path` would cover, or `None` when
@@ -1340,7 +1334,7 @@ impl PopoverHost {
         // Payload row numbers do not address hunks in the Git pointer patch.
         if pane.active_repo_id() != Some(repo_id)
             || pane.is_inline_submodule_diff_active()
-            || pane.has_large_file_text_diff()
+            || pane.displays_converted_payload()
         {
             return None;
         }
@@ -1398,10 +1392,7 @@ impl PopoverHost {
         let model_for_keys = model.clone();
         let model_for_mouse = model.clone();
         let tooltip_host = self.tooltip_host.clone();
-        let entry_tooltips = model.entry_tooltips.clone();
-        let entry_debug_selectors = model.entry_debug_selectors.clone();
         let slots = context_menu_slots(model.items.len(), &model.groups);
-        let shortcut_keycaps = model.shortcut_keycaps;
 
         let focus = self.context_menu_focus_handle.clone();
         // No fallback highlight: the menu opens with nothing selected (like
@@ -1645,13 +1636,15 @@ impl PopoverHost {
                             action,
                         } => {
                             let selected = selected_for_render == Some(ix);
-                            let debug_selector = entry_debug_selectors
+                            let debug_selector = model
+                                .entry_debug_selectors
                                 .get(&ix)
                                 .map(|selector| selector.to_string())
                                 .unwrap_or_else(|| {
                                     context_menu_entry_debug_selector(label.as_ref())
                                 });
-                            let tooltip_text = entry_tooltips
+                            let tooltip_text = model
+                                .entry_tooltips
                                 .get(&ix)
                                 .cloned()
                                 .or_else(|| context_menu_entry_tooltip(action.as_ref()));
@@ -1663,16 +1656,19 @@ impl PopoverHost {
                                 crate::view::menu_presentation::entry_presentation(
                                     label.as_ref(),
                                     icon,
+                                    action.as_ref(),
                                     reserve_icon_column,
                                 );
+                            let tone = model.entry_tones.get(&ix).copied().unwrap_or(tone);
                             let row = components::ContextMenuEntry::new(
                                 ("context_menu_entry", ix),
                                 label,
                             )
+                            .detail(model.entry_details.get(&ix).cloned())
                             .icon(icon_slot)
                             .tone(tone)
                             .shortcut(shortcut)
-                            .shortcut_keycaps(shortcut_keycaps)
+                            .shortcut_keycaps(model.shortcut_keycaps)
                             .selected(selected)
                             .disabled(disabled)
                             .tooltip_host(tooltip_host.clone())

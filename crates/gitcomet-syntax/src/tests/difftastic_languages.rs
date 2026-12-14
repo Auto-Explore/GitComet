@@ -12,6 +12,15 @@ fn kinds(language: DiffSyntaxLanguage, text: &str, line: usize, fragment: &str) 
 }
 
 #[test]
+fn python_lazy_is_a_keyword_only_in_imports() {
+    let text = "lazy import shutil\nlazy from pathlib import Path\nlazy = False\n";
+    let lazy = |line| kinds(DiffSyntaxLanguage::Python, text, line, "lazy");
+    assert_eq!(lazy(0), [K::Keyword]);
+    assert_eq!(lazy(1), [K::Keyword]);
+    assert_eq!(lazy(2), [K::Variable]);
+}
+
+#[test]
 fn smali_marks_only_upper_case_fields_constant_and_jumps_as_control() {
     let text = [
         ".class public LFoo;",

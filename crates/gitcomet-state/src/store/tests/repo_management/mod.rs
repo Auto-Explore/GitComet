@@ -235,6 +235,7 @@ mod active_repo;
 mod clone;
 mod close_reorder;
 mod file_browser_and_misc;
+mod navigation;
 mod open_drop;
 mod repo_opened;
 mod resource_budget;

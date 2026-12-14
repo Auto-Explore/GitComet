@@ -168,21 +168,27 @@ pub(in crate::view) enum CollapsedDiffExpansionKind {
     Short,
 }
 
+#[derive(Default)]
+pub(in crate::view::panes::diff) struct PatchLineKinds {
+    pub(in crate::view::panes::diff) original: Vec<gitcomet_core::domain::DiffLineKind>,
+    pub(in crate::view::panes::diff) visual: Vec<gitcomet_core::domain::DiffLineKind>,
+    pub(in crate::view::panes::diff) case_only: Vec<bool>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) struct CollapsedDiffHunk {
     pub(in crate::view) src_ix: usize,
     pub(in crate::view) base_row_start: usize,
     pub(in crate::view) base_row_end_exclusive: usize,
-    pub(in crate::view) has_additions: bool,
-    pub(in crate::view) has_removals: bool,
-    pub(in crate::view) reveal_up_lines: usize,
-    pub(in crate::view) reveal_down_lines: usize,
+    pub(in crate::view) case_only: bool,
+    pub(in crate::view) reveal: CollapsedDiffReveal,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) struct CollapsedDiffReveal {
     pub(in crate::view) up_lines: usize,
     pub(in crate::view) down_lines: usize,
+    pub(in crate::view) case_changes: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -190,7 +196,7 @@ pub(in crate::view) struct CollapsedDiffProjectionIdentity {
     pub(in crate::view) repo_id: DiffSourceId,
     pub(in crate::view) diff_target: DiffTarget,
     pub(in crate::view) file_path: std::path::PathBuf,
-    pub(in crate::view) diff_whitespace_mode: DiffWhitespaceMode,
+    pub(in crate::view) comparison: DiffComparison,
     pub(in crate::view) patch_content_signature: Option<u64>,
     pub(in crate::view) file_content_signature: Option<u64>,
 }
@@ -390,6 +396,15 @@ pub(in crate::view) struct DiffListBuilt {
     pub(in crate::view) rows: usize,
     pub(in crate::view) row_height: Pixels,
     pub(in crate::view) scale_factor: f32,
+}
+
+impl DiffListBuilt {
+    /// The pitch gpui lays the rows out at: their height in whole device
+    /// pixels. `None` before the list is built.
+    pub(in crate::view) fn pitch(self) -> Option<Pixels> {
+        (self.scale_factor > 0.0)
+            .then(|| crate::view::panes::diff::device_snapped(self.row_height, self.scale_factor))
+    }
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -594,6 +609,7 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) diff_scroll_sync: DiffScrollSync,
     pub(in crate::view) diff_content_mode: DiffContentMode,
     pub(in crate::view) diff_whitespace_mode: DiffWhitespaceMode,
+    pub(in crate::view) diff_case_mode: DiffCaseMode,
     pub(in crate::view) diff_split_ratio: f32,
     pub(in crate::view) diff_engine_default: DiffEngine,
     pub(in crate::view) diff_engine_override: Option<DiffEngineOverride>,
@@ -625,8 +641,7 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) diff_language_for_src_ix: Vec<Option<rows::DiffSyntaxLanguage>>,
     pub(in crate::view) diff_yaml_block_scalar_for_src_ix: Vec<bool>,
     pub(in crate::view) diff_click_kinds: Vec<DiffClickKind>,
-    pub(in crate::view) diff_line_kind_for_src_ix: Vec<gitcomet_core::domain::DiffLineKind>,
-    pub(in crate::view) diff_visual_line_kind_for_src_ix: Vec<gitcomet_core::domain::DiffLineKind>,
+    pub(in crate::view::panes::diff) patch_line_kinds: PatchLineKinds,
     pub(in crate::view) diff_hide_unified_header_for_src_ix: Vec<bool>,
     pub(in crate::view) diff_header_display_cache: FxHashMap<usize, SharedString>,
     pub(in crate::view) diff_split_cache: Arc<[PatchSplitRow]>,
@@ -691,9 +706,7 @@ pub(crate) struct DiffRenderer {
     /// Which window's text selection the diff/preview character selection owns.
     /// See [`crate::text_selection_owner`].
     pub(in crate::view) diff_text_selection_owner: crate::text_selection_owner::SelectionOwnerToken,
-    pub(in crate::view::panes::diff) diff_text_autoscroll_seq: u64,
-    pub(in crate::view::panes::diff) diff_text_autoscroll_target: Option<DiffTextAutoscrollTarget>,
-    pub(in crate::view::panes::diff) diff_text_last_mouse_pos: Point<Pixels>,
+    pub(in crate::view::panes::diff) diff_text_drag: DiffTextDrag,
     pub(in crate::view) diff_suppress_clicks_remaining: u8,
     /// The delimiter pair the last click selected, already projected onto rows.
     ///
@@ -774,7 +787,7 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) file_diff_cache_repo_id: Option<DiffSourceId>,
     pub(in crate::view) file_diff_cache_rev: u64,
     pub(in crate::view) file_diff_cache_content_signature: Option<u64>,
-    pub(in crate::view) file_diff_cache_whitespace_mode: DiffWhitespaceMode,
+    pub(in crate::view) file_diff_cache_comparison: DiffComparison,
     pub(in crate::view) file_diff_cache_engine: DiffEngine,
     pub(in crate::view) file_diff_cancellation: gitcomet_core::services::CancellationToken,
     pub(in crate::view) file_diff_cache_target: Option<DiffTarget>,
@@ -944,8 +957,14 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) diff_preview_is_new_file: bool,
     /// What the read-only preview was read from. See `super::super::file_disk`.
     pub(in crate::view) worktree_preview_disk: DiskIdentity,
-    /// Scroll offset to restore after a reload that must not jump to the top.
+    /// Scroll offset to restore after a reload of a rendered preview that must
+    /// not jump to the top. A preview of text rows holds its line instead.
     pub(in crate::view) worktree_preview_restore_scroll_offset: Option<gpui::Point<Pixels>>,
+    /// The reader's place, held by the view of a file that took it.
+    pub(in crate::view) held_place: Option<super::super::file_place::HeldPlace>,
+    pub(in crate::view) worktree_preview_list_built: DiffListBuilt,
+    /// The editor's place, read before Cancel blanks the buffer.
+    pub(in crate::view) file_editor_leaving_place: Option<super::super::file_place::FilePlace>,
 
     // Editable working-tree buffer: disk sync, saves, syntax, search.
     /// The editable working-tree buffer. See `super::super::file_editor`.
@@ -1189,6 +1208,18 @@ pub(crate) struct DiffRenderer {
     // Path display cache and per-repo interactive rebase state.
     pub(in crate::view::panes::diff) path_display_cache:
         std::cell::RefCell<path_display::PathDisplayCache>,
+}
+
+/// How a held text-selection press grows the selection and autoscrolls.
+#[derive(Default)]
+pub(in crate::view::panes::diff) struct DiffTextDrag {
+    /// The word or line a double or triple click picked: the drag keeps it
+    /// selected and grows by that unit. `None` for a plain drag, whose fixed
+    /// end is `diff_text_anchor`.
+    pub(in crate::view::panes::diff) unit: Option<crate::text_selection::UnitAnchor<DiffTextPos>>,
+    pub(in crate::view::panes::diff) autoscroll_seq: u64,
+    pub(in crate::view::panes::diff) autoscroll_target: Option<DiffTextAutoscrollTarget>,
+    pub(in crate::view::panes::diff) last_mouse_pos: Point<Pixels>,
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]

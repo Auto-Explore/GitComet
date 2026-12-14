@@ -231,6 +231,24 @@ pub struct Progress {
     pub current_path: PathBuf,
 }
 
+/// The undo journal entry a result's changes belong to, named by its logical operation.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum JournalMove {
+    /// The operation, or a redo of it, made the changes.
+    Applied(OperationId),
+    /// An undo reversed them.
+    Undone(OperationId),
+}
+
+impl JournalMove {
+    pub fn inverse(self) -> Self {
+        match self {
+            Self::Applied(id) => Self::Undone(id),
+            Self::Undone(id) => Self::Applied(id),
+        }
+    }
+}
+
 #[derive(Clone, Debug)]
 pub struct OperationResult {
     pub saved_version: Option<DiskVersion>,
@@ -240,6 +258,8 @@ pub struct OperationResult {
     pub id: OperationId,
     pub items: Vec<ItemResult>,
     pub changes: Vec<PathChange>,
+    /// `None` when the changes entered no journal entry, so nothing can undo them.
+    pub journal: Option<JournalMove>,
     pub undo_available: bool,
     pub redo_available: bool,
 }

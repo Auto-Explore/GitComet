@@ -379,11 +379,10 @@ fn staged_deleted_file_preview_uses_old_contents(cx: &mut gpui::TestAppContext) 
                 "materialized diff_file should not be consulted for deleted preview".into(),
             );
             repo.diff_state.diff_preview_text_file = gitcomet_state::model::Loadable::Ready(Some(
-                Arc::new(gitcomet_core::domain::DiffPreviewTextFile {
-                    path: preview_source_path,
-                    side: gitcomet_core::domain::DiffPreviewTextSide::Old,
-                    large_file: None,
-                }),
+                Arc::new(gitcomet_core::domain::DiffPreviewTextFile::new(
+                    preview_source_path,
+                    gitcomet_core::domain::DiffPreviewTextSide::Old,
+                )),
             ));
             repo.diff_state.diff_state_rev = repo.diff_state.diff_state_rev.wrapping_add(1);
 
@@ -480,11 +479,10 @@ fn committed_deleted_file_preview_uses_preview_text_file_without_patch_fallback(
                     .into(),
             );
             repo.diff_state.diff_preview_text_file = gitcomet_state::model::Loadable::Ready(Some(
-                Arc::new(gitcomet_core::domain::DiffPreviewTextFile {
-                    path: preview_source_path,
-                    side: gitcomet_core::domain::DiffPreviewTextSide::Old,
-                    large_file: None,
-                }),
+                Arc::new(gitcomet_core::domain::DiffPreviewTextFile::new(
+                    preview_source_path,
+                    gitcomet_core::domain::DiffPreviewTextSide::Old,
+                )),
             ));
             repo.diff_state.diff_state_rev = repo.diff_state.diff_state_rev.wrapping_add(1);
             repo.history_state.commit_details = gitcomet_state::model::Loadable::Ready(Arc::new(

@@ -270,18 +270,7 @@ impl SidebarPaneView {
                 patch.as_ref().and_then(|patch| patch.detail.as_ref()),
                 |line, detail| {
                     line.child(
-                        div()
-                            .debug_selector(move || format!("submodule_extension_detail_{ix}"))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap(ctx.gap())
-                            .children(
-                                ctx.spans(
-                                    &detail.spans,
-                                    &format!("submodule_extension_detail_{ix}"),
-                                ),
-                            ),
+                        ctx.detail_spans(&detail.spans, format!("submodule_extension_detail_{ix}")),
                     )
                 },
             );
@@ -337,7 +326,9 @@ impl SidebarPaneView {
                 false,
                 controls::ControlActivation::Composite,
                 cx.listener(move |_this, e: &ClickEvent, window, cx| {
-                    if !e.standard_click() || e.click_count() < 2 || !can_open {
+                    if controls::RowClick::from_event(e) != Some(controls::RowClick::Double)
+                        || !can_open
+                    {
                         return;
                     }
                     let Some(base) = repo_workdir_for_open.clone() else {

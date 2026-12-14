@@ -187,11 +187,17 @@ impl DiffPaneView {
             .unwrap_or_else(|| self.environment.preferences.read(cx).diff.engine)
     }
 
-    fn whitespace_mode(&self, cx: &App) -> DiffWhitespaceMode {
+    fn comparison(&self, cx: &App) -> DiffComparison {
         self.renderer
             .as_ref()
-            .map(|pane| pane.read(cx).diff_whitespace_mode)
-            .unwrap_or_else(|| self.environment.preferences.read(cx).diff.whitespace_mode)
+            .map(|pane| pane.read(cx).diff_comparison())
+            .unwrap_or_else(|| {
+                let diff = &self.environment.preferences.read(cx).diff;
+                DiffComparison {
+                    whitespace: diff.whitespace_mode,
+                    case: diff.case_mode,
+                }
+            })
     }
 
     fn binding(&self) -> Option<crate::view::pane_store::DiffBinding> {
@@ -366,6 +372,19 @@ impl DiffPaneView {
         }
     }
 
+    fn prepare_rows(&self, theme: AppTheme, window: &mut Window, cx: &mut App) {
+        let Some(renderer) = &self.renderer else {
+            return;
+        };
+        renderer.update(cx, |pane, cx| {
+            if pane.theme != theme {
+                pane.set_theme(theme, cx);
+            }
+            pane.sync_hosted_row_height(window, cx);
+        });
+        crate::view::panes::diff::measure_hosted_views(renderer, window, cx);
+    }
+
     fn notify_loaded(&mut self, cx: &mut gpui::Context<Self>) {
         if self.loading || self.raw_task.is_some() || self.loaded_revision == Some(self.revision) {
             return;
@@ -491,7 +510,7 @@ impl DiffPaneView {
                 None,
                 std::path::PathBuf::new(),
                 self.effective_engine(cx),
-                self.whitespace_mode(cx),
+                self.comparison(cx),
             ))
         });
         self.set_file_cache(cache, cx);
@@ -544,7 +563,7 @@ impl DiffPaneView {
                         patch.as_ref(),
                         &workdir,
                         self.effective_engine(cx),
-                        self.whitespace_mode(cx),
+                        self.comparison(cx),
                     )
                 })
                 .cloned()
@@ -555,7 +574,7 @@ impl DiffPaneView {
                             patch.as_ref(),
                             workdir,
                             self.effective_engine(cx),
-                            self.whitespace_mode(cx),
+                            self.comparison(cx),
                         )
                         .with_prefetch(self.current_prefetch.clone()),
                     )
@@ -738,12 +757,12 @@ impl DiffPaneView {
             return;
         };
         let engine = self.effective_engine(cx);
-        let whitespace = self.whitespace_mode(cx);
+        let comparison = self.comparison(cx);
         if let Some(target) = &target
             && self
                 .next_file
                 .as_ref()
-                .is_some_and(|next| next.matches(target, engine, whitespace))
+                .is_some_and(|next| next.matches(target, engine, comparison))
         {
             return;
         }
@@ -751,7 +770,7 @@ impl DiffPaneView {
             previous.cancel();
         }
         let Some(next) =
-            target.and_then(|target| PrefetchedFileDiff::new(target, engine, whitespace))
+            target.and_then(|target| PrefetchedFileDiff::new(target, engine, comparison))
         else {
             return;
         };
@@ -779,12 +798,7 @@ impl DiffPaneView {
         let PaneSource::Session { repository, .. } = &self.source else {
             return None;
         };
-        state
-            .repos
-            .iter()
-            .find(|repo| {
-                repo.id == repository.repo_id() && repo.lifetime() == repository.lifetime()
-            })?
+        crate::view::extension_host::repo_for(state, repository)?
             .diff_sessions
             .get(&self.view_id)
             .filter(|session| {
@@ -912,13 +926,8 @@ impl DiffPaneView {
 impl Render for DiffPaneView {
     fn render(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) -> impl IntoElement {
         self.prepare_renderer(window, cx);
-        if let Some(renderer) = self.renderer.clone() {
-            renderer.update(cx, |pane, cx| pane.sync_hosted_row_height(window, cx));
-            // Before the renderer counts its rows, which follow the views'
-            // heights in this frame.
-            crate::view::panes::diff::measure_hosted_views(&renderer, window, cx);
-        }
         let theme = self.host.theme(cx);
+        self.prepare_rows(theme, window, cx);
         let ui_scale = ui_scale::UiScale::current(cx);
         let pane_id = self.view_id.0;
         // The renderer shows its own loading, empty and file error states.

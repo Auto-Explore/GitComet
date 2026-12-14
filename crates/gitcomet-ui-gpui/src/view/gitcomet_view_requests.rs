@@ -4,9 +4,9 @@
 
 use super::{
     Bounds, BranchMenuTarget, ChangeTrackingView, ErrorReport, FilesystemUnsavedEditsChoice,
-    GitCometView, Msg, Pixels, Point, PopoverKind, PopoverRequest, RepoId, SharedString,
-    TerminalShutdownAction, TerminalShutdownPrompt, ThemeMode, UnsavedFileEditsAction, WeakEntity,
-    Window, components,
+    GitCometView, Instant, Msg, Pixels, Point, PopoverKind, PopoverRequest, REFRESH_CLICK_THROTTLE,
+    RepoId, SharedString, TerminalShutdownAction, TerminalShutdownPrompt, ThemeMode,
+    UnsavedFileEditsAction, WeakEntity, Window, components,
 };
 use crate::view::date_time::{DateTimeFormat, Timezone};
 use gitcomet_core::domain::{CommitId, LogScope};
@@ -56,6 +56,16 @@ pub(in crate::view) enum RootRequest {
     ToggleShortcutHelp,
     NavigateBack,
     NavigateForward,
+    /// List the places Back (or Forward) leads to, at `at`.
+    OpenNavigationMenu {
+        forward: bool,
+        at: Point<Pixels>,
+    },
+    /// Go to a place that list showed.
+    NavigateTo {
+        forward: bool,
+        row: super::nav_timeline::NavigationRow,
+    },
     CancelFilesystemOperations,
     FocusDiffPanel,
     FocusHistoryPanel,
@@ -138,6 +148,7 @@ pub(in crate::view) enum RootRequest {
     #[cfg(any(target_os = "linux", target_os = "freebsd"))]
     InstallLinuxDesktopIntegration,
     Toast(components::ToastKind, String),
+    RefreshActiveRepo,
     CopyCommitSha(CommitId),
     ClearPendingTerminalShutdownPrompt,
     ConfirmTerminalShutdown(TerminalShutdownPrompt),
@@ -286,6 +297,14 @@ impl GitCometView {
                 self.install_linux_desktop_integration(cx)
             }
             RootRequest::Toast(kind, message) => self.push_toast(kind, message, cx),
+            RootRequest::RefreshActiveRepo => {
+                self.refresh_active_repo(Instant::now(), REFRESH_CLICK_THROTTLE);
+                self.push_toast(
+                    components::ToastKind::Success,
+                    "Refreshing repository…".into(),
+                    cx,
+                );
+            }
             RootRequest::Dispatch(msg) => self.store.dispatch(*msg),
             RootRequest::CopyCommitSha(commit_id) => self.copy_commit_sha(commit_id, cx),
             RootRequest::ClearPendingTerminalShutdownPrompt => {
@@ -371,6 +390,12 @@ impl GitCometView {
             RootRequest::OpenPopoverCentered(kind) => self.open_popover_centered(kind, window, cx),
             RootRequest::OpenPopoverAt(kind, anchor) => {
                 self.open_popover_at(kind, anchor, window, cx)
+            }
+            RootRequest::OpenNavigationMenu { forward, at } => {
+                self.open_navigation_menu(forward, at, window, cx)
+            }
+            RootRequest::NavigateTo { forward, row } => {
+                self.navigate_to_row(forward, row, window, cx)
             }
             RootRequest::OpenPopoverForBounds(kind, bounds) => {
                 self.open_popover_for_bounds(kind, bounds, window, cx)
