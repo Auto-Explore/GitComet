@@ -1110,6 +1110,7 @@ fn missing_annex_content_offers_get_and_lists_copies(cx: &mut gpui::TestAppConte
 
 mod engine;
 mod folding;
+mod ignore_case;
 mod layout;
 mod navigation;
 mod rebuild_retry;

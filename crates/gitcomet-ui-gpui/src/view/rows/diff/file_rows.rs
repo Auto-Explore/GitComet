@@ -12,6 +12,7 @@ use super::PatchSplitColumn;
 use super::SplitDiffRowsRenderPass;
 use super::blame_presentation::BlamePrev;
 use super::blame_presentation::build_row_blame_paint_tracked;
+use super::patch_rows::CollapsedHunkHeader;
 use super::patch_rows::DiffRowDecor;
 use super::patch_rows::DiffRowStyle;
 use super::patch_rows::collapsed_hunk_shell_width;
@@ -293,18 +294,6 @@ pub(super) fn render_collapsed_diff_rows(
                     ..
                 } => {
                     let display_src_ix = row.header_display_src_ix();
-                    let display = display_src_ix
-                        .and_then(|display_src_ix| {
-                            this.collapsed_diff_hunk_header_display(display_src_ix)
-                        })
-                        .unwrap_or_default();
-                    let context_menu_active = display_src_ix.is_some()
-                        && this.active_repo_id().is_some_and(|repo_id| {
-                            let invoker: SharedString =
-                                format!("diff_hunk_menu_{}_{}", repo_id.0, src_ix).into();
-                            this.active_context_menu_invoker.as_ref() == Some(&invoker)
-                        });
-
                     collapsed_inline_header_row(
                         theme,
                         ui_scale_percent,
@@ -315,9 +304,8 @@ pub(super) fn render_collapsed_diff_rows(
                         pinned_hunk_shell_width,
                         pinned_hunk_shell_scroll.clone(),
                         None,
-                        display,
+                        CollapsedHunkHeader::for_row(this, display_src_ix),
                         None,
-                        context_menu_active,
                         src_ix,
                         expansion_kind,
                         hidden_rows,
@@ -927,18 +915,6 @@ pub(super) fn render_collapsed_diff_split_rows(
                     ..
                 } => {
                     let display_src_ix = visible_row.header_display_src_ix();
-                    let display = display_src_ix
-                        .and_then(|display_src_ix| {
-                            this.collapsed_diff_hunk_header_display(display_src_ix)
-                        })
-                        .unwrap_or_default();
-                    let context_menu_active = display_src_ix.is_some()
-                        && this.active_repo_id().is_some_and(|repo_id| {
-                            let invoker: SharedString =
-                                format!("diff_hunk_menu_{}_{}", repo_id.0, src_ix).into();
-                            this.active_context_menu_invoker.as_ref() == Some(&invoker)
-                        });
-
                     collapsed_split_header_row(
                         theme,
                         ui_scale_percent,
@@ -950,9 +926,8 @@ pub(super) fn render_collapsed_diff_split_rows(
                         pinned_hunk_shell_width,
                         pinned_hunk_shell_scroll.clone(),
                         None,
-                        display,
+                        CollapsedHunkHeader::for_row(this, display_src_ix),
                         None,
-                        context_menu_active,
                         src_ix,
                         expansion_kind,
                         hidden_rows,

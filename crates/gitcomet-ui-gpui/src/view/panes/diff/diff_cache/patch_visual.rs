@@ -16,6 +16,7 @@ pub(super) fn patch_diff_content_signature(diff: &gitcomet_core::domain::Diff) -
         hasher.write_u8(kind);
         hasher.write_usize(line.text.len());
         hasher.write(line.text.as_ref().as_bytes());
+        hasher.write_u8(u8::from(line.text.raw_bytes().ends_with(b"\r")));
     }
     hasher.finish()
 }
@@ -52,15 +53,33 @@ pub(super) fn is_patch_diff_whitespace_group_line(line: &gitcomet_core::domain::
     ) || is_unified_no_newline_marker(&line.text)
 }
 
+#[cfg(test)]
 pub(super) fn visual_line_kinds_for_patch_diff(
     diff: &gitcomet_core::domain::Diff,
-    mode: DiffWhitespaceMode,
+    comparison: DiffComparison,
 ) -> Vec<gitcomet_core::domain::DiffLineKind> {
+    patch_line_visuals(diff, comparison).0
+}
+
+fn patch_line_visuals(
+    diff: &gitcomet_core::domain::Diff,
+    comparison: DiffComparison,
+) -> (Vec<gitcomet_core::domain::DiffLineKind>, Vec<bool>) {
     use gitcomet_core::domain::DiffLineKind as DK;
 
     let mut visual = diff.lines.iter().map(|line| line.kind).collect::<Vec<_>>();
-    if mode == DiffWhitespaceMode::Show {
-        return visual;
+    let mut case_only = Vec::new();
+    let ignore_case = comparison.case == DiffCaseMode::Ignore;
+    if ignore_case {
+        neutralize_case_only_patch_pairs(
+            diff,
+            &mut visual,
+            &mut case_only,
+            comparison.whitespace == DiffWhitespaceMode::Ignore,
+        );
+    }
+    if comparison.whitespace == DiffWhitespaceMode::Show {
+        return (visual, case_only);
     }
 
     let mut ix = 0usize;
@@ -85,14 +104,98 @@ pub(super) fn visual_line_kinds_for_patch_diff(
             ix += 1;
         }
 
-        if old_stripped == new_stripped {
+        let unchanged = if ignore_case {
+            gitcomet_core::word_diff::eq_ignoring_case(&old_stripped, &new_stripped)
+        } else {
+            old_stripped == new_stripped
+        };
+        if unchanged {
             for kind in &mut visual[group_start..ix] {
                 *kind = DK::Context;
             }
         }
     }
 
-    visual
+    (visual, case_only)
+}
+
+/// Case is ignored a line at a time. A run of removed lines pairs in order with
+/// the added run after it, read across a no-newline marker as the whitespace
+/// grouping does; a pair that differs only in case shows as context. A pair
+/// whose final newline differs stays a change unless whitespace is ignored too.
+fn neutralize_case_only_patch_pairs(
+    diff: &gitcomet_core::domain::Diff,
+    visual: &mut [gitcomet_core::domain::DiffLineKind],
+    case_only: &mut Vec<bool>,
+    ignore_final_newline: bool,
+) {
+    use gitcomet_core::domain::DiffLineKind as DK;
+
+    let mut ix = 0usize;
+    while ix < diff.lines.len() {
+        if diff.lines[ix].kind != DK::Remove {
+            ix += 1;
+            continue;
+        }
+        let removed = PatchChangeSide::read(&diff.lines, ix, DK::Remove);
+        let added = PatchChangeSide::read(&diff.lines, removed.end, DK::Add);
+        ix = added.end;
+        for (old_ix, new_ix) in removed.lines.clone().zip(added.lines.clone()) {
+            let same_ending = removed.lacks_newline(old_ix) == added.lacks_newline(new_ix)
+                && diff.lines[old_ix].text.raw_bytes().ends_with(b"\r")
+                    == diff.lines[new_ix].text.raw_bytes().ends_with(b"\r");
+            let old = diff_line_content_text(&diff.lines[old_ix]);
+            let new = diff_line_content_text(&diff.lines[new_ix]);
+            if (!same_ending && !ignore_final_newline)
+                || !gitcomet_core::word_diff::eq_ignoring_case(old, new)
+            {
+                continue;
+            }
+            visual[old_ix] = DK::Context;
+            visual[new_ix] = DK::Context;
+            if same_ending && old != new {
+                if case_only.is_empty() {
+                    case_only.resize(diff.lines.len(), false);
+                }
+                case_only[old_ix] = true;
+                case_only[new_ix] = true;
+            }
+        }
+    }
+}
+
+/// A run of removed or added lines, with git's `\ No newline at end of file`
+/// marker when one follows its last line.
+struct PatchChangeSide {
+    lines: std::ops::Range<usize>,
+    /// Past the marker, if any.
+    end: usize,
+}
+
+impl PatchChangeSide {
+    fn read(
+        lines: &[gitcomet_core::domain::DiffLine],
+        start: usize,
+        kind: gitcomet_core::domain::DiffLineKind,
+    ) -> Self {
+        let lines_end = start
+            + lines[start..]
+                .iter()
+                .take_while(|line| line.kind == kind)
+                .count();
+        let marked = lines_end > start
+            && lines
+                .get(lines_end)
+                .is_some_and(|line| is_unified_no_newline_marker(&line.text));
+        Self {
+            lines: start..lines_end,
+            end: lines_end + usize::from(marked),
+        }
+    }
+
+    fn lacks_newline(&self, ix: usize) -> bool {
+        self.end > self.lines.end && ix + 1 == self.lines.end
+    }
 }
 
 impl DiffRenderer {
@@ -100,19 +203,19 @@ impl DiffRenderer {
         &mut self,
         diff: &gitcomet_core::domain::Diff,
     ) {
-        self.diff_visual_line_kind_for_src_ix =
-            visual_line_kinds_for_patch_diff(diff, self.diff_whitespace_mode);
+        (
+            self.patch_line_kinds.visual,
+            self.patch_line_kinds.case_only,
+        ) = patch_line_visuals(diff, self.diff_comparison());
     }
 
     pub(in crate::view) fn rebuild_patch_visual_line_kinds_from_current_diff(&mut self) {
-        let ready_diff = match self.rendered_patch_diff_loadable() {
-            Some(Loadable::Ready(diff)) => Some(Arc::clone(diff)),
-            _ => None,
-        };
-        if let Some(diff) = ready_diff {
-            self.rebuild_patch_visual_line_kinds_from_ready_diff(diff.as_ref());
+        if let Some(provider) = &self.diff_row_provider {
+            let diff = Arc::clone(&provider.diff);
+            self.rebuild_patch_visual_line_kinds_from_ready_diff(&diff);
         } else {
-            self.diff_visual_line_kind_for_src_ix = self.diff_line_kind_for_src_ix.clone();
+            self.patch_line_kinds.visual = self.patch_line_kinds.original.clone();
+            self.patch_line_kinds.case_only.clear();
         }
     }
 
@@ -150,8 +253,8 @@ impl DiffRenderer {
 
     pub(super) fn patch_split_visible_meta_from_source(&self) -> PatchSplitVisibleMeta {
         build_patch_split_visible_meta_from_src(
-            self.diff_line_kind_for_src_ix.as_slice(),
-            self.diff_visual_line_kind_for_src_ix.as_slice(),
+            self.patch_line_kinds.original.as_slice(),
+            self.patch_line_kinds.visual.as_slice(),
             self.diff_click_kinds.as_slice(),
             self.diff_hide_unified_header_for_src_ix.as_slice(),
         )
@@ -224,8 +327,11 @@ impl DiffRenderer {
         for i in 0..pairs {
             let (old_ix, old_line) = &removed[i];
             let (new_ix, new_line) = &added[i];
-            let (old_ranges, new_ranges) =
-                capped_word_diff_ranges(diff_content_text(old_line), diff_content_text(new_line));
+            let (old_text, new_text) = (diff_content_text(old_line), diff_content_text(new_line));
+            let (old_ranges, new_ranges) = match self.diff_case_mode {
+                DiffCaseMode::Sensitive => capped_word_diff_ranges(old_text, new_text),
+                DiffCaseMode::Ignore => capped_word_diff_ranges_ignoring_case(old_text, new_text),
+            };
             if matches!(self.patch_visual_line_kind(*old_ix), DK::Remove) && !old_ranges.is_empty()
             {
                 self.diff_word_highlights[*old_ix] = Some(old_ranges);

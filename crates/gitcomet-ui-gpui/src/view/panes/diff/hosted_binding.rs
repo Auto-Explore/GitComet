@@ -301,16 +301,14 @@ impl DiffRenderer {
             return self
                 .collapsed_visible_row(source)
                 .and_then(|row| row.row_ix())
-                .and_then(|row| self.collapsed_diff_file_row_line_numbers(row))
+                .and_then(|row| self.file_diff_row_line_numbers(row))
                 .unwrap_or_default();
         }
         let Some(row) = self.diff_source_mapped_ix_for_visible_ix(source) else {
             return (None, None);
         };
         if self.is_file_diff_view_active() {
-            return self
-                .collapsed_diff_file_row_line_numbers(row)
-                .unwrap_or_default();
+            return self.file_diff_row_line_numbers(row).unwrap_or_default();
         }
         match self.diff_view {
             DiffViewMode::Inline => self

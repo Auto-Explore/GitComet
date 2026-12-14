@@ -2376,6 +2376,7 @@ fn persist_ui_settings_round_trips_diff_engine_and_whitespace_mode() {
             diff_scroll_sync: None,
             diff_content_mode: None,
             diff_whitespace_mode: Some("ignore".to_string()),
+            diff_case_mode: Some("ignore".to_string()),
             diff_engine: Some("difftastic".to_string()),
             change_tracking_height: None,
             untracked_height: None,
@@ -2391,6 +2392,7 @@ fn persist_ui_settings_round_trips_diff_engine_and_whitespace_mode() {
 
     let loaded = load_from_path(&path);
     assert_eq!(loaded.diff_whitespace_mode.as_deref(), Some("ignore"));
+    assert_eq!(loaded.diff_case_mode.as_deref(), Some("ignore"));
     assert_eq!(loaded.diff_engine.as_deref(), Some("difftastic"));
 }
 

@@ -928,6 +928,8 @@ impl DiffRenderer {
         }
 
         self.diff_view = next;
+        self.clear_diff_selection_state();
+        self.reset_collapsed_diff_projection(false);
         self.viewport_syntax.file = Default::default();
         // Inline keys styled segments by `row_ix` while split keys them by
         // `row_ix * 2` / `row_ix * 2 + 1` (`file_diff_split_cache_key`) against
@@ -1049,8 +1051,8 @@ impl DiffRenderer {
 
         self.diff_content_mode = next;
         self.viewport_syntax.file = Default::default();
-        self.diff_selection_anchor = None;
-        self.diff_selection_range = None;
+        self.clear_diff_selection_state();
+        self.reset_file_diff_word_highlight_caches();
         self.clear_diff_text_style_caches();
         self.clear_diff_text_query_overlay_cache();
         self.clear_conflict_diff_style_caches();
@@ -1080,9 +1082,33 @@ impl DiffRenderer {
         }
 
         self.diff_whitespace_mode = next;
-        self.diff_selection_anchor = None;
-        self.diff_selection_range = None;
-        self.diff_focused_change_block = None;
+        self.diff_comparison_changed(cx);
+    }
+
+    pub(in crate::view) fn set_diff_case_mode(
+        &mut self,
+        next: DiffCaseMode,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.diff_case_mode == next {
+            return;
+        }
+
+        self.diff_case_mode = next;
+        self.diff_comparison_changed(cx);
+    }
+
+    pub(in crate::view) fn diff_comparison(&self) -> DiffComparison {
+        DiffComparison {
+            whitespace: self.diff_whitespace_mode,
+            case: self.diff_case_mode,
+        }
+    }
+
+    /// The rows that show as changed, and the words highlighted in them,
+    /// follow the comparison: both are rebuilt.
+    fn diff_comparison_changed(&mut self, cx: &mut gpui::Context<Self>) {
+        self.clear_diff_selection_state();
         self.rebuild_patch_visual_line_kinds_from_current_diff();
         self.diff_word_highlights.clear();
         self.diff_word_highlights_inflight = None;
@@ -1094,7 +1120,7 @@ impl DiffRenderer {
         self.conflict_three_way_segments_cache.clear();
         self.conflict_three_way_query_segments_cache.clear();
         self.clear_worktree_preview_segments_cache();
-        self.reset_collapsed_diff_projection(false);
+        self.reset_collapsed_diff_projection(true);
         self.diff_visible_cache_len = 0;
         self.diff_visible_cache_projection_rev = u64::MAX;
         self.diff_scrollbar_markers_cache.clear();
@@ -1372,6 +1398,29 @@ impl DiffRenderer {
 }
 
 impl DiffRenderer {
+    pub(in crate::view) fn open_diff_hunk_menu_at(
+        &mut self,
+        src_ix: usize,
+        anchor: Point<Pixels>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        cx.stop_propagation();
+        if self.is_inline_submodule_diff_active() || self.displays_converted_payload() {
+            return;
+        }
+        let Some(repo_id) = self.active_repo_id() else {
+            return;
+        };
+        let invoker: SharedString = format!("diff_hunk_menu_{}_{}", repo_id.0, src_ix).into();
+        self.open_popover_at(
+            (PopoverKind::DiffHunkMenu { repo_id, src_ix }).invoked_by(invoker),
+            anchor,
+            window,
+            cx,
+        );
+    }
+
     pub(in crate::view) fn open_popover_at(
         &mut self,
         kind: impl Into<PopoverRequest>,
@@ -2266,19 +2315,8 @@ impl DiffRenderer {
     /// collapsed views render whole file texts rather than patch rows, so a row
     /// is matched back to the patch by file path plus line number.
     pub(in crate::view) fn patch_src_ixs_for_file_diff_row(&self, row_ix: usize) -> Vec<usize> {
-        let (old_line, new_line) = match self.diff_view {
-            DiffViewMode::Inline => {
-                let Some(line) = self.file_diff_inline_render_data(row_ix) else {
-                    return Vec::new();
-                };
-                (line.old_line, line.new_line)
-            }
-            DiffViewMode::Split => {
-                let Some(row) = self.file_diff_split_render_data(row_ix) else {
-                    return Vec::new();
-                };
-                (row.old_line, row.new_line)
-            }
+        let Some((old_line, new_line)) = self.file_diff_row_line_numbers(row_ix) else {
+            return Vec::new();
         };
         self.patch_src_ixs_for_file_line(old_line, new_line)
     }
@@ -2316,9 +2354,13 @@ impl DiffRenderer {
                 continue;
             };
             let matched = match line.kind {
-                gitcomet_core::domain::DiffLineKind::Add => line.new_line == new_line,
+                gitcomet_core::domain::DiffLineKind::Add => {
+                    new_line.is_some() && line.new_line == new_line
+                }
                 gitcomet_core::domain::DiffLineKind::Remove
-                | gitcomet_core::domain::DiffLineKind::Context => line.old_line == old_line,
+                | gitcomet_core::domain::DiffLineKind::Context => {
+                    old_line.is_some() && line.old_line == old_line
+                }
                 gitcomet_core::domain::DiffLineKind::Header
                 | gitcomet_core::domain::DiffLineKind::Hunk => false,
             };

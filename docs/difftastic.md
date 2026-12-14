@@ -14,11 +14,19 @@ The engine is independent of presentation:
 | Layout | Split / Inline | How the two sides are arranged |
 | Content | Collapsed / Full | Whether unchanged regions are folded |
 
-Only the changed tokens are highlighted; a changed line keeps the plain background, and its line number shows the change. A line whose own side has no changed tokens is not shown as removed or added: Inline shows such a pair once, from the side that changed, with both line numbers. An added or removed final newline is not a token either, so it changes no row. Split keeps both source texts side by side, including formatting that Difftastic considers structurally unchanged. In collapsed mode, a formatting-only comparison shows **Difftastic - Collapsed mode** and **No syntactic changes; text differs** on the main canvas, with **Show full text** and **Show line changes** actions. Ignore whitespace is unavailable while a structural result is displayed; the saved whitespace preference remains intact. Show line changes selects the line engine with whitespace shown; when the viewer's engine changes again or the viewer closes, the whitespace mode returns to what it was.
+Only the changed tokens are highlighted; a changed line keeps the plain background, and its line number shows the change. A line whose own side has no changed tokens is not shown as removed or added: Inline shows such a pair once, from the side that changed, with both line numbers. An added or removed final newline is not a token either, so it changes no row. Split keeps both source texts side by side, including formatting that Difftastic considers structurally unchanged. In collapsed mode, a formatting-only comparison shows **Difftastic - Collapsed mode** and **No syntactic changes; text differs** on the main canvas, with **Show full text** and **Show line changes** actions. Ignore whitespace and Ignore case are unavailable while a structural result is displayed; the saved preferences remain intact. Show line changes selects the line engine with whitespace shown; when the viewer's engine changes again or the viewer closes, the whitespace mode returns to what it was.
 
 If Difftastic cannot compare a file, the viewer uses the line engine and displays the reason. Unsupported languages, parse errors, resource limits (size, complexity, nesting depth, time), and internal Difftastic failures can cause a fallback. Unlike the Difftastic command-line tool, GitComet does not compare Fortran structurally, and it still compares F# and Smali, which the tool dropped in 0.72. The user's engine preference stays selected. Image/binary views and merge resolution retain their existing behavior.
 
 Standalone GUI file comparisons also use full sources and support both engines. Regular UTF-8 file pairs up to the source limit are eligible. Directory, patch-only, non-UTF-8, binary, symlink, oversized, mode-change, and BOM-change inputs retain the patch view. Before/After labels are preserved separately from the language-detection filename.
+
+## Ignoring case in line comparisons
+
+**Line by line** compares case by default. Turn on **Ignore case** in the diff viewer to ignore changes in capitalization. In **Full** mode, **Inline** shows the new spelling once with both line numbers. **Split** keeps each side's spelling without highlighting the case change. If `SELECT name` becomes `select email`, the word highlights cover `name` and `email`. The search box has its own case setting.
+
+In **Collapsed** mode, lines that differ only by case are hidden, even beside other edits. The line numbers still refer to the original files. A hunk that changes only capitalization shows **Only letter case differs.** Use **Show changes** to see both spellings highlighted for that hunk. **Hide changes** folds it again. The rest of the file stays in Ignore case mode.
+
+Right-click a hunk or use **Hunk actions** on the empty view. **Stage hunk**, **Unstage hunk**, and **Discard hunk** apply the entire Git hunk, including ignored changes in capitalization. Selected-line actions affect only visible edits, including case changes you have revealed.
 
 ## Partial stage, unstage, and discard
 
