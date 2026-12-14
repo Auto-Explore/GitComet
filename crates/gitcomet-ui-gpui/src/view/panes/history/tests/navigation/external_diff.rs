@@ -201,6 +201,62 @@ fn reopening_the_diff_restores_its_frame(cx: &mut gpui::TestAppContext) {
     assert_eq!(drawn(second, cx).update(|window, _| window.bounds()), frame);
 }
 
+/// With no saved frame the window opens over the main window, which may be
+/// on another display than the primary one, and stays on its display.
+#[gpui::test]
+fn a_first_window_opens_over_the_main_window(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let main = cx.update(|window, _| window.window_handle());
+    let place_main = |cx: &mut gpui::VisualTestContext, frame: Bounds<Pixels>| {
+        cx.cx.test_window(main).simulate_move(frame.origin);
+        cx.simulate_resize(frame.size);
+        cx.run_until_parked();
+        cx.update(|window, _| window.bounds())
+    };
+    let main_frame = place_main(
+        cx,
+        Bounds::new(
+            gpui::point(px(900.0), px(300.0)),
+            gpui::size(px(800.0), px(600.0)),
+        ),
+    );
+    let window = fixture.open_external(cx, 0);
+    let opened = drawn(window, cx).update(|window, _| window.bounds());
+    assert_eq!(
+        opened.center(),
+        main_frame.center(),
+        "centred over the main window"
+    );
+
+    // Near the display's corner it moves just far enough to stay on it.
+    let close = drawn(window, cx)
+        .debug_bounds("diff_close")
+        .unwrap()
+        .center();
+    drawn(window, cx).simulate_click(close, gpui::Modifiers::default());
+    fixture.wait_for_closed_diff(cx, "the close button");
+    cx.update(|_, app| {
+        let main = fixture.root.read(app).main_pane.clone();
+        main.update(app, |main, _| {
+            main.forget_external_diff_placement_for_test()
+        });
+    });
+    place_main(
+        cx,
+        Bounds::new(
+            gpui::point(px(1500.0), px(700.0)),
+            gpui::size(px(400.0), px(300.0)),
+        ),
+    );
+    let window = fixture.open_external(cx, 1);
+    let opened = drawn(window, cx).update(|window, _| window.bounds());
+    let display = cx.update(|window, app| window.display(app).unwrap().visible_bounds());
+    assert!(
+        opened.right() <= display.right() && opened.bottom() <= display.bottom(),
+        "{opened:?} stays on {display:?}"
+    );
+}
+
 /// Another diff, and a commit clicked in History, keep the one window.
 #[gpui::test]
 fn the_window_stays_while_the_diff_changes(cx: &mut gpui::TestAppContext) {
@@ -221,9 +277,10 @@ fn the_window_stays_while_the_diff_changes(cx: &mut gpui::TestAppContext) {
     assert_eq!(windows(cx).len(), count);
 }
 
-/// The diff's ×, Escape, the window's own close and a diff closed from
-/// elsewhere each close the window and the diff. The placement stays, so
-/// the next diff opens a window again.
+/// The diff's ×, the window's own close and a diff closed from elsewhere
+/// each close the window and the diff. The placement stays, so the next
+/// diff opens a window again. Escape is not one of them: see
+/// `keys::escape_never_closes_the_window`.
 #[gpui::test]
 fn every_way_of_closing_closes_the_diff_and_its_window(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
@@ -236,15 +293,6 @@ fn every_way_of_closing_closes_the_diff_and_its_window(cx: &mut gpui::TestAppCon
     fixture.wait_for_closed_diff(cx, "the close button");
     assert_eq!(windows(cx).len(), count);
     assert_eq!(fixture.placement(cx), DiffPlacement::ExternalWindow);
-
-    let window = fixture.open_external(cx, 1);
-    let mut external = drawn(window, cx);
-    external.update(|window, app| {
-        let focus = fixture.diff.read(app).diff_panel_focus_handle.clone();
-        window.focus(&focus, app);
-    });
-    external.simulate_keystrokes("escape");
-    fixture.wait_for_closed_diff(cx, "Escape");
 
     let window = fixture.open_external(cx, 2);
     let mut external = drawn(window, cx);

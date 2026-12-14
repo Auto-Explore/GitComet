@@ -104,7 +104,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff.rs::render_selected_f
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_bar.rs::diff_bar 167 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_text.rs::render_text_diff 403 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::diff_view 1156 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::handle_diff_shortcut 691 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::handle_diff_shortcut 690 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/keep_delete_conflict.rs::render_keep_delete_conflict_resolver 246 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/app_menu.rs::model_with_update_checks_disabled 202 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/branch_picker.rs::panel 206 -

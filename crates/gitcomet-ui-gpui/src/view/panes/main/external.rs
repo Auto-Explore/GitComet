@@ -371,4 +371,10 @@ impl MainPaneView {
     pub(in crate::view) fn external_diff_blocked(&self) -> bool {
         self.external.blocked
     }
+
+    /// As in a workspace that never saved the window's frame.
+    #[cfg(test)]
+    pub(in crate::view) fn forget_external_diff_placement_for_test(&mut self) {
+        self.external.placement = None;
+    }
 }

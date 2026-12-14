@@ -185,10 +185,25 @@ pub(in crate::view) fn open_window(
             crate::workspaces::WorkspaceWindow::ExternalDiff,
             cx,
         ),
-        None => (
-            WindowBounds::Windowed(Bounds::centered(None, default_size, cx)),
-            None,
-        ),
+        // Over the window that opened it, which may be on another display
+        // than the primary one.
+        None => cx
+            .windows()
+            .into_iter()
+            .find(|window| window.window_id() == main)
+            .and_then(|opener| {
+                opener
+                    .update(cx, |_, window, cx| {
+                        crate::app::bounds_centered_over(window, default_size, min_size, cx)
+                    })
+                    .ok()
+            })
+            .unwrap_or_else(|| {
+                (
+                    WindowBounds::Windowed(Bounds::centered(None, default_size, cx)),
+                    None,
+                )
+            }),
     };
     let title: SharedString = format!(
         "{} — {title}",

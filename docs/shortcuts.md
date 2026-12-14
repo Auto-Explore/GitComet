@@ -244,7 +244,10 @@ The button's icon shows the current choice. You can also search for “Diff Pane
 in the command palette to choose any of the four placements. Each workspace
 remembers its choice, the divider height, and the external window's position and
 size. Closing the external window closes the diff. The next diff opens in a new
-window in the saved position.
+window in the saved position, or over the main window if none is saved yet. A
+window closed in full screen comes back at its normal size and position.
+`Escape` in the external window closes its search or menu but never the window:
+close it with its close button or the diff's ×.
 
 In a split:
 

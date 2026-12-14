@@ -219,3 +219,46 @@ fn the_title_bar_close_closes_the_diff(cx: &mut gpui::TestAppContext) {
         Some(cx.update(|window, _| window.window_handle()))
     );
 }
+
+/// Escape closes the diff window's search, but never the window or its
+/// diff, wherever the keyboard is in it.
+#[gpui::test]
+fn escape_never_closes_the_window(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let window = fixture.open_external(cx, 0);
+    // A close would reach the store on its own thread: give it the time.
+    let still_open = |cx: &mut gpui::VisualTestContext, what: &str| {
+        for _ in 0..20 {
+            sync_view_with_store(cx, &fixture.root);
+            std::thread::sleep(Duration::from_millis(10));
+        }
+        assert_eq!(fixture.external_window(cx), Some(window), "{what}");
+        assert!(fixture.shown_diff().is_some(), "{what}: the diff stays");
+    };
+    let mut external = drawn(window, cx);
+    external.update(|window, app| {
+        let focus = fixture.diff.read(app).diff_panel_focus_handle.clone();
+        window.focus(&focus, app);
+    });
+    external.simulate_keystrokes("escape");
+    still_open(cx, "Escape on the diff");
+
+    external.simulate_keystrokes("secondary-f");
+    let mut external = drawn(window, cx);
+    assert!(external.debug_bounds("diff_search_overlay").is_some());
+    external.simulate_keystrokes("escape");
+    let mut external = drawn(window, cx);
+    assert!(
+        external.debug_bounds("diff_search_overlay").is_none(),
+        "Escape closes the search"
+    );
+    external.simulate_keystrokes("escape");
+    still_open(cx, "Escape after the search closed");
+
+    external.update(|window, app| {
+        crate::app::install_global_diff_shortcut_fallback_for_test(app);
+        window.blur(app);
+    });
+    external.simulate_keystrokes("escape");
+    still_open(cx, "Escape with nothing focused");
+}

@@ -1913,6 +1913,45 @@ fn review_regression_colliding_restored_window_frames_are_cascaded(cx: &mut gpui
     );
 }
 
+/// A diff window closed full screen comes back at its normal frame; a main
+/// window still comes back full screen.
+#[gpui::test]
+fn only_main_windows_restore_full_screen(cx: &mut gpui::TestAppContext) {
+    let frame = session::SavedWindowFrame {
+        x: 140,
+        y: 100,
+        width: 800,
+        height: 500,
+    };
+    let placement = session::PortableWindowPlacement {
+        normal_frame: Some(frame),
+        captured_visible_frame: None,
+        display_id: None,
+        state: session::SavedWindowState::Fullscreen,
+        tiled: None,
+    };
+    let restore = |window| {
+        cx.update(|app| {
+            restored_window_bounds(
+                &placement,
+                size(px(800.0), px(500.0)),
+                size(px(360.0), px(240.0)),
+                window,
+                app,
+            )
+            .0
+        })
+    };
+    assert_eq!(
+        restore(crate::workspaces::WorkspaceWindow::ExternalDiff),
+        WindowBounds::Windowed(bounds_from_frame(frame))
+    );
+    assert!(matches!(
+        restore(crate::workspaces::WorkspaceWindow::Main),
+        WindowBounds::Fullscreen(_)
+    ));
+}
+
 #[test]
 fn maximized_and_fullscreen_captures_keep_the_last_windowed_frame() {
     let previous_frame = session::SavedWindowFrame {

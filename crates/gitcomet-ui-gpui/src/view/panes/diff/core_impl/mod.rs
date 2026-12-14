@@ -216,6 +216,21 @@ impl DiffRenderer {
         });
     }
 
+    /// Escape's last step closes the diff, except in a window of its own:
+    /// there Escape closes only the diff's search and menus, never the window.
+    pub(in crate::view) fn close_diff_on_escape(
+        &mut self,
+        repo_id: RepoId,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.effective_placement() == DiffPlacement::ExternalWindow {
+            return;
+        }
+        self.clear_status_multi_selection(repo_id, cx);
+        self.close_diff_or_cancel(repo_id, window, cx);
+    }
+
     pub(in crate::view) fn clear_diff_selection_or_exit(
         &mut self,
         repo_id: RepoId,

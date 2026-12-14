@@ -460,8 +460,7 @@ impl DiffRenderer {
                 && self.store.policy.escape_clears_target
                 && let Some(repo_id) = self.active_repo_id()
             {
-                self.clear_status_multi_selection(repo_id, cx);
-                self.close_diff_or_cancel(repo_id, window, cx);
+                self.close_diff_on_escape(repo_id, window, cx);
                 handled = true;
             }
         }

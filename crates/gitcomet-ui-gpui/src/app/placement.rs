@@ -104,12 +104,44 @@ pub(crate) fn restored_window_bounds(
         }
     };
     let bounds = bounds_from_frame(frame);
-    let bounds = match placement.state {
-        session::SavedWindowState::Windowed => WindowBounds::Windowed(bounds),
-        session::SavedWindowState::Maximized => WindowBounds::Maximized(bounds),
-        session::SavedWindowState::Fullscreen => WindowBounds::Fullscreen(bounds),
+    let bounds = match (placement.state, window) {
+        (session::SavedWindowState::Windowed, _) => WindowBounds::Windowed(bounds),
+        (session::SavedWindowState::Maximized, _) => WindowBounds::Maximized(bounds),
+        (session::SavedWindowState::Fullscreen, crate::workspaces::WorkspaceWindow::Main) => {
+            WindowBounds::Fullscreen(bounds)
+        }
+        // A diff window that closed full screen comes back at its normal
+        // frame, rather than taking a Space of its own for every diff.
+        (
+            session::SavedWindowState::Fullscreen,
+            crate::workspaces::WorkspaceWindow::ExternalDiff,
+        ) => WindowBounds::Windowed(bounds),
     };
     (bounds, display_id)
+}
+
+/// Bounds for a new window of `size` with no saved frame of its own: centred
+/// over `opener` and kept on `opener`'s display, not the primary one.
+pub(crate) fn bounds_centered_over(
+    opener: &Window,
+    size: Size<Pixels>,
+    min_size: Size<Pixels>,
+    cx: &mut App,
+) -> (WindowBounds, Option<DisplayId>) {
+    let centered = Bounds::centered_at(opener.bounds().center(), size);
+    let placement = session::PortableWindowPlacement {
+        normal_frame: Some(frame_from_bounds(centered)),
+        state: session::SavedWindowState::Windowed,
+        tiled: None,
+        ..capture_window_placement(opener, &*cx, None)
+    };
+    restored_window_bounds(
+        &placement,
+        size,
+        min_size,
+        crate::workspaces::WorkspaceWindow::ExternalDiff,
+        cx,
+    )
 }
 
 pub(super) fn cascade_colliding_window_frame(
