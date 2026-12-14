@@ -4,8 +4,9 @@ use super::{
     ResizeDividerDrag, components, diff_split_drag_params, empty_diff_text_document,
     next_diff_split_drag_ratio,
 };
-use crate::view::panes::diff::ZeroRowNotice;
+use crate::kit::click::PointerClickExt as _;
 use crate::view::panes::diff::helpers::state::DiffHorizontalScrollColumn;
+use crate::view::panes::diff::{FileList, ZeroRowNotice};
 use gpui::{
     AnyElement, CursorStyle, MouseButton, MouseDownEvent, Window, div, prelude::*, px, uniform_list,
 };
@@ -39,6 +40,85 @@ impl DiffRenderer {
         }
     }
 
+    fn render_zero_row_notice(
+        &self,
+        notice: ZeroRowNotice,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let buttons = div().flex().flex_wrap().justify_center().gap_2();
+        let state = components::empty_state(theme, notice.title(), notice.message())
+            .text_center()
+            .debug_selector(|| notice.debug_selector().to_string());
+        match notice {
+            ZeroRowNotice::OnlyCaseDiffers { src_ix } => state
+                .id("diff_case_notice")
+                .size_full()
+                .on_pointer_click(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                        this.open_diff_hunk_menu_at(src_ix, e.position, window, cx);
+                    }),
+                )
+                .child(
+                    buttons
+                        .child(
+                            components::Button::new(
+                                format!("diff_case_show_{src_ix}"),
+                                "Show changes",
+                            )
+                            .style(components::ButtonStyle::Filled)
+                            .on_click(
+                                theme,
+                                cx,
+                                move |this, _, _, cx| this.toggle_case_hunk(src_ix, cx),
+                            ),
+                        )
+                        .when(self.diff_stage_gutter_area().is_some(), |buttons| {
+                            buttons.child(
+                                components::Button::new("diff_case_hunk_actions", "Hunk actions")
+                                    .style(components::ButtonStyle::Outlined)
+                                    .on_click(theme, cx, move |this, e, window, cx| {
+                                        this.open_diff_hunk_menu_at(
+                                            src_ix,
+                                            e.position(),
+                                            window,
+                                            cx,
+                                        )
+                                    }),
+                            )
+                        }),
+                )
+                .into_any_element(),
+            ZeroRowNotice::OnlyTextDiffers => state
+                .size_full()
+                .child(
+                    buttons
+                        .child(
+                            components::Button::new("difftastic_show_full", "Show full text")
+                                .on_click(theme, cx, |this, _, _, cx| {
+                                    this.set_diff_content_mode(DiffContentMode::Full, cx)
+                                }),
+                        )
+                        .child(
+                            components::Button::new(
+                                "difftastic_show_line_changes",
+                                "Show line changes",
+                            )
+                            .on_click(theme, cx, |this, _, _, cx| this.show_line_changes(cx)),
+                        ),
+                )
+                .into_any_element(),
+            ZeroRowNotice::NoChanges
+            | ZeroRowNotice::EmptyFile { .. }
+            | ZeroRowNotice::NoChangedLines { .. } => empty_diff_text_document(
+                cx.entity(),
+                DiffTextRegion::Inline,
+                state.into_any_element(),
+            ),
+        }
+    }
+
     pub(super) fn render_text_diff(
         &mut self,
         theme: AppTheme,
@@ -53,49 +133,15 @@ impl DiffRenderer {
         self.maybe_advance_after_stage();
 
         if let Some(notice) = self.zero_row_notice() {
-            let state = components::empty_state(theme, notice.title(), notice.message())
-                .text_center()
-                .debug_selector(|| notice.debug_selector().to_string());
-            match notice {
-                ZeroRowNotice::OnlyTextDiffers => state
-                    .size_full()
-                    .child(
-                        div()
-                            .flex()
-                            .flex_wrap()
-                            .justify_center()
-                            .gap_2()
-                            .child(
-                                components::Button::new("difftastic_show_full", "Show full text")
-                                    .on_click(theme, cx, |this, _, _, cx| {
-                                        this.set_diff_content_mode(DiffContentMode::Full, cx)
-                                    }),
-                            )
-                            .child(
-                                components::Button::new(
-                                    "difftastic_show_line_changes",
-                                    "Show line changes",
-                                )
-                                .on_click(
-                                    theme,
-                                    cx,
-                                    |this, _, _, cx| this.show_line_changes(cx),
-                                ),
-                            ),
-                    )
-                    .into_any_element(),
-                ZeroRowNotice::NoChanges
-                | ZeroRowNotice::EmptyFile { .. }
-                | ZeroRowNotice::NoChangedLines { .. } => empty_diff_text_document(
-                    cx.entity(),
-                    DiffTextRegion::Inline,
-                    state.into_any_element(),
-                ),
-            }
+            self.render_zero_row_notice(notice, theme, cx)
         } else if self.diff_visible_len() == 0 {
             components::empty_state(theme, "Diff", "Nothing to render.").into_any_element()
         } else {
             let markers = self.diff_scrollbar_markers_cache.clone();
+            let rows = self.diff_list_len();
+            self.note_diff_list_built(rows, window, cx);
+            // Before the split sync, which carries it to the other side.
+            self.apply_held_list_place(FileList::DiffRows, rows);
             match self.diff_view {
                 DiffViewMode::Inline => {
                     let scrollbar_gutter = self.diff_vertical_scrollbar_gutter_for_column(
@@ -103,8 +149,6 @@ impl DiffRenderer {
                         self.diff_scroll.clone(),
                     );
                     let bottom_gutter = self.diff_horizontal_scrollbar_gutter(&[&self.diff_scroll]);
-                    let rows = self.diff_list_len();
-                    self.note_diff_list_built(rows, window, cx);
                     let list =
                         uniform_list("diff", rows, cx.processor(Self::render_projected_inline))
                             .h_full()
@@ -163,8 +207,6 @@ impl DiffRenderer {
                 DiffViewMode::Split => {
                     self.sync_diff_split_scroll();
                     let vertical_sync_enabled = self.diff_scroll_sync.includes_vertical();
-                    let count = self.diff_list_len();
-                    self.note_diff_list_built(count, window, cx);
                     let columns = self.diff_columns();
                     let shared_scrollbar_gutter = columns.shared_gutter;
                     let [left_gutter, right_gutter] = columns.gutters;
@@ -177,7 +219,7 @@ impl DiffRenderer {
                     let (_, min_col_w) = diff_split_drag_params(columns.split);
                     let left = uniform_list(
                         "diff_split_left",
-                        count,
+                        rows,
                         cx.processor(Self::render_projected_left),
                     )
                     .h_full()
@@ -195,7 +237,7 @@ impl DiffRenderer {
                     });
                     let right = uniform_list(
                         "diff_split_right",
-                        count,
+                        rows,
                         cx.processor(Self::render_projected_right),
                     )
                     .h_full()

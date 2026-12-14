@@ -280,10 +280,11 @@ pub(super) fn remote_group_storage_key(remote: &str, path: &str) -> String {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum BranchSidebarRow {
+    /// An extension section's header. Like a built-in section's, it never
+    /// collapses in the sidebar: a click scrolls to it.
     ContributionHeader {
         section: usize,
         title: SharedString,
-        collapsed: bool,
         collapse_key: SharedString,
     },
     ContributionItem {
@@ -521,7 +522,7 @@ struct RemoteBranchGroup<'a> {
 #[derive(Clone, Copy, Debug)]
 pub(in crate::view) struct TooltipWorktree<'a> {
     pub(in crate::view) path: &'a std::path::Path,
-    /// Its directory is gone from disk.
+    /// Its directory is gone from disk, or lost its `.git` link.
     pub(in crate::view) missing: bool,
     /// Uncommitted changes as (added, modified, deleted).
     pub(in crate::view) changes: Option<(usize, usize, usize)>,
@@ -637,7 +638,7 @@ pub(in crate::view) fn missing_worktree_tooltip_lines(
         .line()
         .icon("icons/warning.svg", warning)
         .text(
-            "This directory does not exist on disk.",
+            "This directory is missing or is no longer a Git worktree.",
             TooltipTone::Color(warning),
         )
         .line()

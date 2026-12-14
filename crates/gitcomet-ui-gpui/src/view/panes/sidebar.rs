@@ -175,7 +175,7 @@ fn file_browser_row_label_color(theme: AppTheme, selected: bool) -> gpui::Rgba {
 
 /// A section of the sidebar that gets its own icon in the collapsed rail and,
 /// when clicked, opens in a floating popover without expanding the sidebar.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::view) enum CollapsedSidebarSection {
     Local,
     Remote,
@@ -185,10 +185,26 @@ pub(in crate::view) enum CollapsedSidebarSection {
     Stashes,
     Tags,
     Files,
+    /// A section an extension contributes, by its header's key
+    /// (`section:extension:…`): the one name that outlives a provider's
+    /// rebuild, which renumbers the sections.
+    Contributed(SharedString),
+}
+
+/// One icon of the collapsed rail.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::view) struct CollapsedSidebarItem {
+    pub(in crate::view) section: CollapsedSidebarSection,
+    pub(in crate::view) icon: SharedString,
+    pub(in crate::view) title: SharedString,
+    /// The icon's element id and debug selector.
+    pub(in crate::view) element_id: SharedString,
 }
 
 impl CollapsedSidebarSection {
-    /// Rail order, top to bottom, matching the expanded sidebar.
+    /// The built-in sections in rail order, top to bottom, matching the
+    /// expanded sidebar. Contributed sections take their places among them
+    /// in [`SidebarPaneView::collapsed_sidebar_items`].
     pub(in crate::view) const ALL: [Self; 8] = [
         Self::Worktrees,
         Self::Local,
@@ -200,59 +216,85 @@ impl CollapsedSidebarSection {
         Self::Files,
     ];
 
-    /// Whether the rail shows this section for `repo`. The git-annex section
-    /// exists only where annex is in use, like its expanded counterpart.
-    pub(in crate::view) fn is_available(self, repo: Option<&RepoState>) -> bool {
+    /// Whether the rail shows this built-in section for `repo`. The git-annex
+    /// section exists only where annex is in use, like its expanded
+    /// counterpart.
+    pub(in crate::view) fn is_available(&self, repo: Option<&RepoState>) -> bool {
         match self {
             Self::Annex => repo.is_some_and(repo_uses_annex),
             _ => true,
         }
     }
 
-    pub(in crate::view) fn icon_path(self) -> &'static str {
-        match self {
-            Self::Local => "icons/computer.svg",
-            Self::Remote => "icons/cloud.svg",
-            Self::Worktrees => "icons/git_worktree.svg",
-            Self::Submodules => "icons/box.svg",
-            Self::Annex => "icons/disk.svg",
-            Self::Stashes => super::super::icons::STASH_ICON_PATH,
-            Self::Tags => "icons/tag.svg",
-            Self::Files => "icons/file.svg",
-        }
+    /// A built-in section's rail icon. A contributed section's comes from
+    /// its extension, so it has none here.
+    fn builtin_item(&self) -> Option<CollapsedSidebarItem> {
+        let (icon, title, element_id) = match self {
+            Self::Local => (
+                "icons/computer.svg",
+                "Local Branches",
+                "collapsed_sidebar_icon_local",
+            ),
+            Self::Remote => (
+                "icons/cloud.svg",
+                "Remote Branches",
+                "collapsed_sidebar_icon_remote",
+            ),
+            Self::Worktrees => (
+                "icons/git_worktree.svg",
+                "Worktrees",
+                "collapsed_sidebar_icon_worktrees",
+            ),
+            Self::Submodules => (
+                "icons/box.svg",
+                "Submodules",
+                "collapsed_sidebar_icon_submodules",
+            ),
+            Self::Annex => (
+                "icons/disk.svg",
+                "git-annex",
+                "collapsed_sidebar_icon_annex",
+            ),
+            Self::Stashes => (
+                super::super::icons::STASH_ICON_PATH,
+                "Stashes",
+                "collapsed_sidebar_icon_stashes",
+            ),
+            Self::Tags => ("icons/tag.svg", "Tags", "collapsed_sidebar_icon_tags"),
+            Self::Files => ("icons/file.svg", "Files", "collapsed_sidebar_icon_files"),
+            Self::Contributed(_) => return None,
+        };
+        Some(CollapsedSidebarItem {
+            section: self.clone(),
+            icon: icon.into(),
+            title: title.into(),
+            element_id: element_id.into(),
+        })
     }
 
-    pub(in crate::view) fn title(self) -> &'static str {
-        match self {
-            Self::Local => "Local Branches",
-            Self::Remote => "Remote Branches",
-            Self::Worktrees => "Worktrees",
-            Self::Submodules => "Submodules",
-            Self::Annex => "git-annex",
-            Self::Stashes => "Stashes",
-            Self::Tags => "Tags",
-            Self::Files => "Files",
-        }
+    /// The built-in section the extension API names, if this is one.
+    fn builtin_section(&self) -> Option<gitcomet_extension_api::BuiltinSection> {
+        use gitcomet_extension_api::BuiltinSection;
+        Some(match self {
+            Self::Local => BuiltinSection::LocalBranches,
+            Self::Remote => BuiltinSection::RemoteBranches,
+            Self::Worktrees => BuiltinSection::Worktrees,
+            Self::Submodules => BuiltinSection::Submodules,
+            Self::Annex => BuiltinSection::Annex,
+            Self::Stashes => BuiltinSection::Stashes,
+            Self::Tags => BuiltinSection::Tags,
+            Self::Files | Self::Contributed(_) => return None,
+        })
     }
 
-    pub(in crate::view) fn element_id(self) -> &'static str {
-        match self {
-            Self::Local => "collapsed_sidebar_icon_local",
-            Self::Remote => "collapsed_sidebar_icon_remote",
-            Self::Worktrees => "collapsed_sidebar_icon_worktrees",
-            Self::Submodules => "collapsed_sidebar_icon_submodules",
-            Self::Annex => "collapsed_sidebar_icon_annex",
-            Self::Stashes => "collapsed_sidebar_icon_stashes",
-            Self::Tags => "collapsed_sidebar_icon_tags",
-            Self::Files => "collapsed_sidebar_icon_files",
-        }
-    }
-
+    /// The menu the expanded sidebar hangs off this section's header. A
+    /// contributed section has none.
     pub(in crate::view) fn section_menu(
-        self,
+        &self,
         repo_id: RepoId,
     ) -> Option<(SharedString, PopoverKind)> {
         let (invoker, kind): (String, PopoverKind) = match self {
+            Self::Contributed(_) => return None,
             Self::Local => (
                 format!("branch_section_menu_{}_local", repo_id.0),
                 PopoverKind::BranchSectionMenu {
@@ -295,7 +337,9 @@ impl CollapsedSidebarSection {
         Some((invoker.into(), kind))
     }
 
-    fn storage_key(self) -> Option<&'static str> {
+    /// The key of this section's header in the branch list, which scopes the
+    /// rail's popover to the section's rows.
+    fn storage_key(&self) -> Option<&str> {
         match self {
             Self::Local => Some(branch_sidebar::local_section_storage_key()),
             Self::Remote => Some(branch_sidebar::remote_section_storage_key()),
@@ -305,6 +349,7 @@ impl CollapsedSidebarSection {
             Self::Stashes => Some(branch_sidebar::stash_section_storage_key()),
             Self::Tags => Some(branch_sidebar::tags_section_storage_key()),
             Self::Files => None,
+            Self::Contributed(key) => Some(key.as_ref()),
         }
     }
 }
@@ -800,7 +845,7 @@ impl SidebarPaneView {
         self.sidebar_scroll_animation = None;
         self.collapsed_popover_section = section;
         self.sticky_context = None;
-        if section.is_some() {
+        if self.collapsed_popover_section.is_some() {
             self.branches_scroll
                 .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
         }
@@ -1478,7 +1523,8 @@ impl SidebarPaneView {
             &self.branch_filter_query,
             self.branch_search_options,
             self.collapsed_popover_section
-                .and_then(|section| section.storage_key()),
+                .as_ref()
+                .and_then(CollapsedSidebarSection::storage_key),
             self.contributions
                 .as_ref()
                 .map(contributions::SidebarContributions::sections),
@@ -1693,10 +1739,10 @@ impl SidebarPaneView {
                     .text_size(theme.ui_text(12.0))
                     .font_weight(FontWeight::BOLD)
                     .text_color(theme.colors.foreground.primary)
-                    .child(section.title()),
+                    .child(self.collapsed_section_title(&section)),
             )
             .child(self.render_search_toggle("collapsed_popover_search_toggle", cx))
-            .child(self.render_section_locator(section, cx))
+            .child(self.render_section_locator(section.clone(), cx))
             .when_some(section_menu.clone(), |header, (invoker, kind)| {
                 header.child(
                     components::Button::new("collapsed_popover_section_menu", "")
@@ -1778,7 +1824,7 @@ impl SidebarPaneView {
     /// and the file browser are only fetched when their section is opened.
     pub(in super::super) fn ensure_collapsed_section_data(
         &mut self,
-        section: CollapsedSidebarSection,
+        section: &CollapsedSidebarSection,
         _cx: &mut gpui::Context<Self>,
     ) {
         let Some(repo) = self.active_repo() else {
@@ -1830,10 +1876,12 @@ impl SidebarPaneView {
                         .dispatch(Msg::LoadFileBrowser { repo_id, source });
                 }
             }
-            // Large-file support loads with the repository.
+            // Large-file support loads with the repository, and an extension
+            // brings its section's rows itself.
             CollapsedSidebarSection::Local
             | CollapsedSidebarSection::Remote
-            | CollapsedSidebarSection::Annex => {}
+            | CollapsedSidebarSection::Annex
+            | CollapsedSidebarSection::Contributed(_) => {}
         }
     }
 
@@ -1926,8 +1974,9 @@ impl SidebarPaneView {
         self.file_history_selected = false;
         let files_visible = self
             .collapsed_popover_section
+            .as_ref()
             .map_or(self.state.sidebar_mode == SidebarMode::Files, |section| {
-                section == CollapsedSidebarSection::Files
+                *section == CollapsedSidebarSection::Files
             });
         if !files_visible {
             self.store.dispatch(Msg::SetSidebarMode {
@@ -2463,7 +2512,7 @@ impl Render for SidebarPaneView {
             self.render_count += 1;
             self.rendered_rows = 0;
         }
-        match self.collapsed_popover_section {
+        match self.collapsed_popover_section.clone() {
             Some(section) => self.render_collapsed_popover(section, window, cx),
             None => self.sidebar(window, cx).into_any_element(),
         }

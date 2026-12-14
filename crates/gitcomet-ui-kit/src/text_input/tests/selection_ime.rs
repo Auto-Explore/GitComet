@@ -1,4 +1,5 @@
 use super::*;
+use crate::text_selection::UnitAnchor;
 use unicode_segmentation::UnicodeSegmentation as _;
 
 /// Caret steps segment only the chunks around the caret, which must agree with
@@ -344,13 +345,16 @@ fn read_only_appends_preserve_selection_direction_and_drag(cx: &mut gpui::TestAp
             input.set_selected_range(1..6, false, window, cx);
             input.selection.reversed = true;
             input.interaction.is_selecting = true;
-            input.interaction.mouse_selection_anchor = Some(6);
+            input.interaction.mouse_selection_anchor = Some(UnitAnchor::caret(6));
             input.layout.scroll_x = px(12.0);
             input.set_text_preserving_selection_on_append("héllo\nworld\nnext", cx);
             assert_eq!(input.selected_text().as_deref(), Some("éllo"));
             assert!(input.selection.reversed);
             assert!(input.interaction.is_selecting);
-            assert_eq!(input.interaction.mouse_selection_anchor, Some(6));
+            assert_eq!(
+                input.interaction.mouse_selection_anchor,
+                Some(UnitAnchor::caret(6))
+            );
             assert_eq!(input.layout.scroll_x, px(12.0));
             assert!(!input.selection_owner.is_stale(cx));
 

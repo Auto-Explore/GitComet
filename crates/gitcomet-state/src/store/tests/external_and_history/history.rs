@@ -1117,13 +1117,31 @@ fn reveal_commit_resolves_an_abbreviation_and_shows_it_immediately() {
     // Nothing is selected until it is known to exist.
     assert_eq!(state.repos[0].history_state.selected_commit, None);
 
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        crate::msg::NavigationMsg::Acknowledge {
+            request: crate::model::NavRequestId(17),
+        }
+        .into(),
+    );
+    reduce(
+        &mut repos,
+        &id_alloc,
+        &mut state,
+        Msg::SelectDiff {
+            repo_id: RepoId(1),
+            target: DiffTarget::working_tree("manual.rs".into(), DiffArea::Unstaged),
+        },
+    );
     let _effects = reduce(
         &mut repos,
         &id_alloc,
         &mut state,
         Msg::Internal(crate::msg::InternalMsg::CommitRevealResolved {
             repo_id: RepoId(1),
-            reference,
+            reference: reference.clone(),
             result: Ok(commit_details_for(&full, "the reland")),
         }),
     );
@@ -1131,6 +1149,15 @@ fn reveal_commit_resolves_an_abbreviation_and_shows_it_immediately() {
     let history = &state.repos[0].history_state;
     assert_eq!(history.selected_commit.as_ref(), Some(&full));
     assert_eq!(history.reveal_target.as_ref(), Some(&full));
+    assert_eq!(state.nav_ack_through, 0);
+    let visits = state.nav_visits_after(state.nav_ack_through);
+    assert_eq!(visits.len(), 2);
+    assert_eq!(visits[0].kind, crate::model::NavigationVisitKind::History);
+    assert_eq!(
+        visits[1].kind,
+        crate::model::NavigationVisitKind::CommitRevealed(reference)
+    );
+    assert_eq!(visits[1].entry, state.repos[0].navigation.history_entry());
     assert!(
         matches!(&history.commit_details, Loadable::Ready(details) if details.id == full),
         "the details fetched to resolve the reference should be the ones shown"

@@ -7,18 +7,31 @@ pub const TILE_SIZE: u32 = 512;
 // before cropping to the exact device pixel grid.
 const HALO: u32 = 32;
 
-static OPTIONS: LazyLock<usvg::Options<'static>> = LazyLock::new(|| {
-    let mut options = usvg::Options::default();
-    let fonts = options.fontdb_mut();
-    for bytes in gitcomet_fonts::BUNDLED_FONT_BYTES {
-        fonts.load_font_source(usvg::fontdb::Source::Binary(Arc::new(*bytes)));
-    }
-    fonts.set_sans_serif_family(gitcomet_fonts::IBM_PLEX_SANS_FONT_FAMILY);
-    fonts.set_serif_family(gitcomet_fonts::IBM_PLEX_SANS_FONT_FAMILY);
-    fonts.set_monospace_family(gitcomet_fonts::LILEX_FONT_FAMILY);
-    options.font_family = gitcomet_fonts::IBM_PLEX_SANS_FONT_FAMILY.into();
-    options.image_href_resolver.resolve_string = Box::new(|_, _| None);
-    options
+static FONTS: LazyLock<usvg::FontdbResolver> = LazyLock::new(|| {
+    usvg::FontdbResolver::new(|| {
+        let mut fonts = usvg::fontdb::Database::new();
+        for bytes in gitcomet_fonts::BUNDLED_FONT_BYTES {
+            fonts.load_font_source(usvg::fontdb::Source::Binary(Arc::new(*bytes)));
+        }
+        fonts.set_sans_serif_family(gitcomet_fonts::IBM_PLEX_SANS_FONT_FAMILY);
+        fonts.set_serif_family(gitcomet_fonts::IBM_PLEX_SANS_FONT_FAMILY);
+        fonts.set_monospace_family(gitcomet_fonts::LILEX_FONT_FAMILY);
+        fonts
+    })
+});
+
+static OPTIONS: LazyLock<usvg::Options> = LazyLock::new(|| usvg::Options {
+    font_family: gitcomet_fonts::IBM_PLEX_SANS_FONT_FAMILY.into(),
+    ..Default::default()
+});
+
+static RESOLVERS: LazyLock<usvg::Resolvers<'static>> = LazyLock::new(|| {
+    let mut resolvers = usvg::Resolvers {
+        font: &*FONTS,
+        ..Default::default()
+    };
+    resolvers.image_href.resolve_string = Box::new(|_, _, _| None);
+    resolvers
 });
 
 pub struct PreparedScene {
@@ -27,7 +40,7 @@ pub struct PreparedScene {
 }
 impl PreparedScene {
     pub fn new(svg: Arc<[u8]>) -> Result<Self, String> {
-        let tree = usvg::Tree::from_data(&svg, &OPTIONS).map_err(|e| e.to_string())?;
+        let tree = usvg::Tree::from_data(&svg, &OPTIONS, &RESOLVERS).map_err(|e| e.to_string())?;
         Ok(Self { svg, tree })
     }
     pub fn width(&self) -> f32 {

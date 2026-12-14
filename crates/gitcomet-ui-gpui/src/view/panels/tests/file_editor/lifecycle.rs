@@ -125,6 +125,7 @@ fn a_save_receipt_before_the_discard_read_cannot_turn_the_placeholder_into_an_ed
                     outcome: ItemOutcome::Completed,
                 }],
                 changes: Vec::new(),
+                journal: None,
                 undo_available: false,
                 redo_available: false,
             });

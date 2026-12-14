@@ -64,7 +64,7 @@ impl Iterator for PagedPatchDiffRowsSliceIter<'_> {
 
 #[derive(Debug)]
 pub(in crate::view) struct PagedPatchDiffRows {
-    diff: Arc<gitcomet_core::domain::Diff>,
+    pub(super) diff: Arc<gitcomet_core::domain::Diff>,
     page_size: usize,
     page_start_states: std::sync::Mutex<Vec<DiffLineNumberState>>,
     pages: std::sync::Mutex<FxHashMap<usize, Arc<[AnnotatedDiffLine]>>>,
@@ -131,6 +131,9 @@ impl PagedPatchDiffRows {
         mut state: DiffLineNumberState,
         line: &gitcomet_core::domain::DiffLine,
     ) -> DiffLineNumberState {
+        if line.text.raw_bytes().starts_with(b"\\") {
+            return state;
+        }
         match line.kind {
             gitcomet_core::domain::DiffLineKind::Hunk => {
                 if let Some((old_start, new_start)) = Self::parse_hunk_start(line.text.as_ref()) {
@@ -171,6 +174,7 @@ impl PagedPatchDiffRows {
 
         for line in &self.diff.lines[start..end] {
             let (old_line, new_line) = match line.kind {
+                _ if line.text.raw_bytes().starts_with(b"\\") => (None, None),
                 gitcomet_core::domain::DiffLineKind::Context => (state.old_line, state.new_line),
                 gitcomet_core::domain::DiffLineKind::Remove => (state.old_line, None),
                 gitcomet_core::domain::DiffLineKind::Add => (None, state.new_line),
@@ -694,17 +698,22 @@ impl PatchInlineVisibleMap {
         self.visible_len
     }
 
+    pub(super) fn visible_source_indices(&self) -> impl Iterator<Item = usize> + '_ {
+        let identity_len = if self.visible_runs.is_empty() {
+            self.visible_len
+        } else {
+            0
+        };
+        (0..identity_len).chain(
+            self.visible_runs
+                .iter()
+                .flat_map(|run| run.start_src_ix..run.start_src_ix + run.len),
+        )
+    }
+
     pub(in crate::view) fn for_each_visible_src_ix(&self, mut visit: impl FnMut(usize, usize)) {
-        if self.visible_runs.is_empty() {
-            for ix in 0..self.visible_len {
-                visit(ix, ix);
-            }
-            return;
-        }
-        for run in self.visible_runs.iter() {
-            for offset in 0..run.len {
-                visit(run.start_visible_ix + offset, run.start_src_ix + offset);
-            }
+        for (visible_ix, src_ix) in self.visible_source_indices().enumerate() {
+            visit(visible_ix, src_ix);
         }
     }
 
@@ -954,6 +963,27 @@ mod tests {
     }
 
     #[test]
+    fn case_only_patch_with_no_newline_keeps_line_numbers_across_pages() {
+        let diff = Arc::new(Diff::from_unified(
+            DiffTarget::working_tree("query.sql".into(), DiffArea::Unstaged),
+            "@@ -7 +8 @@\n-SELECT name\n\\ No newline at end of file\n+select name\n\\ No newline at end of file\n",
+        ));
+        let rows = PagedPatchDiffRows::new(diff.clone(), 3);
+        let added = rows.row_at(3).unwrap();
+        assert_eq!((added.old_line, added.new_line), (None, Some(8)));
+        for (ix, expected) in gitcomet_core::diff::annotate_unified(&diff)
+            .iter()
+            .enumerate()
+        {
+            let actual = rows.row_at(ix).unwrap();
+            assert_eq!(
+                (actual.old_line, actual.new_line),
+                (expected.old_line, expected.new_line)
+            );
+        }
+    }
+
+    #[test]
     fn paged_patch_rows_load_pages_on_demand() {
         let diff = Diff::from_unified(
             DiffTarget::working_tree(PathBuf::from("src/lib.rs"), DiffArea::Unstaged),
@@ -1138,6 +1168,15 @@ index 1111111..2222222 100644\n\
             .collect::<Vec<_>>();
 
         assert_eq!(mapped_visible, eager_visible);
+        assert!(
+            map.visible_source_indices()
+                .eq(eager_visible.iter().copied())
+        );
+        assert!(
+            PatchInlineVisibleMap::identity(3)
+                .visible_source_indices()
+                .eq(0..3)
+        );
         for (visible_ix, src_ix) in eager_visible.iter().copied().enumerate() {
             assert_eq!(map.visible_ix_for_src_ix(src_ix), Some(visible_ix));
         }

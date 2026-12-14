@@ -270,12 +270,14 @@ fn repository_switcher_removes_a_recent_repo_subprocess(cx: &mut gpui::TestAppCo
         gpui::MouseButton::Left,
         gpui::Modifiers::default(),
     );
-    cx.simulate_mouse_up(
-        remove_bounds.center(),
-        gpui::MouseButton::Left,
-        gpui::Modifiers::default(),
-    );
-    cx.run_until_parked();
+    crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
+        cx.simulate_mouse_up(
+            remove_bounds.center(),
+            gpui::MouseButton::Left,
+            gpui::Modifiers::default(),
+        );
+        cx.run_until_parked();
+    });
     cx.update(|window, app| {
         let _ = window.draw(app);
     });

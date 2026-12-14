@@ -184,6 +184,7 @@ impl Element for TextElement {
             let font_size = style.font_size.to_pixels(window.rem_size());
             let line_height = input.effective_line_height(window);
             let base_font = style.font();
+            input.layout.shape_font = Some((base_font.clone(), font_size));
 
             // Document rows are looked up through the rope: an edit costs no
             // whole-document line index.
@@ -885,8 +886,11 @@ impl Element for TextElement {
                 input.wrap.last_rows = None;
             }
             input.layout.scroll_x = prepaint.scroll_x;
-            let reveal_continues =
-                had_pending_cursor_autoscroll && input.ensure_cursor_visible_in_vertical_scroll(cx);
+            let reveal_continues = if input.interaction.pending_top_reveal.is_some() {
+                input.reveal_pending_line_at_top(window, cx)
+            } else {
+                had_pending_cursor_autoscroll && input.ensure_cursor_visible_in_vertical_scroll(cx)
+            };
             let next_height_rows = if input.multiline && input.soft_wrap {
                 input
                     .wrap

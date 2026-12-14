@@ -6,7 +6,7 @@ Common HTML formatting renders alongside Markdown: headings, paragraphs, emphasi
 
 In document previews and embedded descriptions, `<details>` starts closed unless it has an `open` attribute. Click anywhere on its heading, or focus the heading and press Enter or Space, to toggle it. Dragging selects the summary text, and links within the summary keep their usual behavior. Nested sections retain their own state. Inline and split diff previews show every section expanded.
 
-Drag to select text, double-click to select a word, or triple-click to select a row. Copy and Select All use Cmd-C and Cmd-A on macOS, or Ctrl-C and Ctrl-A elsewhere. Copy includes only visible content. Closing a section clears a selection that includes its hidden content. Searching a document or following a heading link opens the enclosing sections before revealing the target.
+Drag to select text, double-click to select a word, or triple-click to select a row. Keep the last click held and drag to extend the selection by whole words or rows. Copy and Select All use Cmd-C and Cmd-A on macOS, or Ctrl-C and Ctrl-A elsewhere. Copy includes only visible content. Closing a section clears a selection that includes its hidden content. Searching a document or following a heading link opens the enclosing sections before revealing the target.
 
 Click a link to open its menu; Cmd-click or Ctrl-click follows it directly. Dragging over link text selects it. Images obey the window's remote-image preference. Embedded descriptions have no local document path, so relative file links stay inert.
 

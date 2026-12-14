@@ -1564,3 +1564,80 @@ fn smoke_tests_diff_draw_stabilizes_without_notify_churn(cx: &mut gpui::TestAppC
         "main pane kept notifying during steady smoke_tests.rs diff draws: {main_notify_count}",
     );
 }
+
+fn rendered_comment_styles(pane: &DiffRenderer) -> Option<Vec<gpui::HighlightStyle>> {
+    let mut styles = Vec::new();
+    for styled in razor_rendered_diff_rows(pane)? {
+        let Some(offset) = styled.text.find("//") else {
+            continue;
+        };
+        let (_, style) = styled
+            .highlights
+            .iter()
+            .find(|(range, _)| range.contains(&offset))?;
+        styles.push(*style);
+    }
+    Some(styles)
+}
+
+#[gpui::test]
+fn diff_cog_italic_comments_restyles_the_open_diff(cx: &mut gpui::TestAppContext) {
+    let old_text =
+        "/// Adds one.\nfn bump(x: u32) -> u32 {\n    // keep it small\n    x + 1 // common\n}\n";
+    let new_text = old_text.replace("one", "two").replace("x + 1", "x + 2");
+    let directory = tempfile::tempdir().unwrap();
+    let workdir = directory.path().canonicalize().unwrap();
+    let path = std::path::Path::new("src/bump.rs");
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    seed_file_diff_state(
+        cx,
+        &view,
+        gitcomet_state::model::RepoId(1001),
+        &workdir,
+        path,
+        old_text,
+        &new_text,
+    );
+    let wait_for_comments = |cx: &mut gpui::VisualTestContext, expected: gpui::FontStyle| {
+        wait_for_main_pane_condition(
+            cx,
+            &view,
+            "every rendered comment in the expected style",
+            |pane| {
+                pane.file_diff_cache_inflight.is_none()
+                    && rendered_comment_styles(pane).is_some_and(|styles| {
+                        styles.len() >= 5
+                            && styles.iter().all(|style| {
+                                style.font_style == Some(expected)
+                                    && style.font_weight == Some(gpui::FontWeight::NORMAL)
+                            })
+                    })
+            },
+            rendered_comment_styles,
+        );
+    };
+    wait_for_comments(cx, gpui::FontStyle::Normal);
+
+    let popover = cx.update(|_, app| view.read(app).popover_host.clone());
+    for (enabled, expected) in [
+        (true, gpui::FontStyle::Italic),
+        (false, gpui::FontStyle::Normal),
+    ] {
+        cx.update(|window, app| {
+            popover.update(app, |host, cx| {
+                host.context_menu_activate_action(
+                    ContextMenuAction::SetItalicComments { enabled },
+                    window,
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, app| {
+            assert_eq!(crate::appearance::current(app).italic_comments, enabled);
+        });
+        wait_for_comments(cx, expected);
+    }
+}

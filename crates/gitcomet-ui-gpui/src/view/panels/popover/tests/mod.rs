@@ -57,6 +57,7 @@ mod layout;
 mod menu_models;
 mod menu_placement;
 mod mergetool_settings;
+mod navigation;
 mod picker;
 mod refs;
 mod repository_switcher;

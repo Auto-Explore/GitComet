@@ -55,8 +55,7 @@ fn update_recent(path: PathBuf, remove: bool, cx: &mut gpui::App) {
         recents.paths.truncate(session::MAX_RECENT_DOCUMENTS);
         cx.notify();
     });
-    #[cfg(not(test))]
-    session::enqueue_recent_document(path, remove);
+    crate::session_writes::enqueue_recent_document(path, remove);
 }
 
 pub(crate) struct DocumentsView {
@@ -1556,6 +1555,8 @@ impl GitCometView {
     }
 
     fn show_documents_canvas(&mut self, cx: &mut gpui::Context<Self>) {
+        self.cancel_navigation();
+        self.sync_timeline_navigation(cx);
         self.documents_active = true;
         // A document takes the main slot from an overlay too.
         self.hide_active_canvas_overlay(cx);

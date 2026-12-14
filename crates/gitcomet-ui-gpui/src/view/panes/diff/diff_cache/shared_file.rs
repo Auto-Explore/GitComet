@@ -16,7 +16,7 @@ pub(in crate::view) struct SharedFileDiffCache {
     workdir: PathBuf,
     prepared: OnceLock<Result<FileDiffCacheRebuild, FileDiffCacheError>>,
     pub(in crate::view) engine: DiffEngine,
-    pub(in crate::view) whitespace: DiffWhitespaceMode,
+    pub(in crate::view) comparison: DiffComparison,
     cancellation: gitcomet_core::services::CancellationToken,
     prefetch: Option<Arc<PrefetchedFileDiff>>,
 }
@@ -42,7 +42,7 @@ impl SharedFileDiffCache {
             patch,
             workdir,
             DiffEngine::LineByLine,
-            DiffWhitespaceMode::Show,
+            DiffComparison::default(),
         )
     }
 
@@ -51,7 +51,7 @@ impl SharedFileDiffCache {
         patch: Option<&Arc<Diff>>,
         workdir: PathBuf,
         engine: DiffEngine,
-        whitespace: DiffWhitespaceMode,
+        comparison: DiffComparison,
     ) -> Self {
         Self {
             file,
@@ -59,7 +59,7 @@ impl SharedFileDiffCache {
             workdir,
             prepared: OnceLock::new(),
             engine,
-            whitespace,
+            comparison,
             cancellation: gitcomet_core::services::CancellationToken::new(),
             prefetch: None,
         }
@@ -71,10 +71,10 @@ impl SharedFileDiffCache {
         patch: Option<&Arc<Diff>>,
         workdir: &Path,
         engine: DiffEngine,
-        whitespace: DiffWhitespaceMode,
+        comparison: DiffComparison,
     ) -> Arc<Self> {
         if let Some(cache) = current {
-            if cache.matches_engine(file, patch, workdir, engine, whitespace) {
+            if cache.matches_engine(file, patch, workdir, engine, comparison) {
                 return cache.clone();
             }
             cache.cancel();
@@ -84,7 +84,7 @@ impl SharedFileDiffCache {
             patch,
             workdir.to_path_buf(),
             engine,
-            whitespace,
+            comparison,
         ));
         *current = Some(cache.clone());
         cache
@@ -108,10 +108,10 @@ impl SharedFileDiffCache {
         patch: Option<&Arc<Diff>>,
         workdir: &Path,
         engine: DiffEngine,
-        whitespace: DiffWhitespaceMode,
+        comparison: DiffComparison,
     ) -> bool {
         self.engine == engine
-            && self.whitespace == whitespace
+            && self.comparison == comparison
             && !self.cancellation.is_cancelled()
             && self.matches(file, patch, workdir)
     }
@@ -152,7 +152,7 @@ impl SharedFileDiffCache {
                     &self.file,
                     &self.workdir,
                     self.patch.as_deref(),
-                    self.whitespace,
+                    self.comparison,
                     self.engine,
                     request,
                 )
@@ -167,7 +167,7 @@ impl SharedFileDiffCache {
 pub(in crate::view) struct PrefetchedFileDiff {
     target: DiffTarget,
     engine: DiffEngine,
-    whitespace: DiffWhitespaceMode,
+    comparison: DiffComparison,
     cancellation: CancellationToken,
     cache: OnceLock<SharedFileDiffCache>,
 }
@@ -176,7 +176,7 @@ impl PrefetchedFileDiff {
     pub(in crate::view) fn new(
         target: DiffTarget,
         engine: DiffEngine,
-        whitespace: DiffWhitespaceMode,
+        comparison: DiffComparison,
     ) -> Option<Self> {
         if engine != DiffEngine::Difftastic {
             return None;
@@ -199,7 +199,7 @@ impl PrefetchedFileDiff {
         immutable.then(|| Self {
             target,
             engine,
-            whitespace,
+            comparison,
             cancellation: CancellationToken::new(),
             cache: OnceLock::new(),
         })
@@ -213,9 +213,9 @@ impl PrefetchedFileDiff {
         &self,
         target: &DiffTarget,
         engine: DiffEngine,
-        whitespace: DiffWhitespaceMode,
+        comparison: DiffComparison,
     ) -> bool {
-        self.targets(target) && self.engine == engine && self.whitespace == whitespace
+        self.targets(target) && self.engine == engine && self.comparison == comparison
     }
 
     pub(in crate::view) fn cancel(&self) {
@@ -252,7 +252,7 @@ impl PrefetchedFileDiff {
                 Some(&Arc::new(patch)),
                 repo.spec().workdir.clone(),
                 self.engine,
-                self.whitespace,
+                self.comparison,
             );
             cache.cancellation = cancel.clone();
             cache
@@ -267,7 +267,7 @@ impl PrefetchedFileDiff {
         };
         if self.cancellation.is_cancelled()
             || cache.engine != current.engine
-            || cache.whitespace != current.whitespace
+            || cache.comparison != current.comparison
             || cache.workdir != current.workdir
             || cache.file != current.file
             || cache.patch != current.patch
@@ -303,12 +303,12 @@ mod tests {
         let commit = DiffTarget::commit(id.clone(), "new.rs".into());
         let renamed = commit.clone().with_old_path(Some("old.rs".into()));
         let hint = |target| {
-            PrefetchedFileDiff::new(target, DiffEngine::Difftastic, DiffWhitespaceMode::Show)
+            PrefetchedFileDiff::new(target, DiffEngine::Difftastic, DiffComparison::default())
         };
         let next = hint(renamed.clone()).unwrap();
-        assert!(next.matches(&renamed, DiffEngine::Difftastic, DiffWhitespaceMode::Show));
+        assert!(next.matches(&renamed, DiffEngine::Difftastic, DiffComparison::default()));
         assert!(!next.targets(&commit));
-        assert!(!next.matches(&renamed, DiffEngine::LineByLine, DiffWhitespaceMode::Show));
+        assert!(!next.matches(&renamed, DiffEngine::LineByLine, DiffComparison::default()));
         assert!(
             hint(DiffTarget::working_tree(
                 "new.rs".into(),
@@ -341,7 +341,7 @@ mod tests {
             "file.rs".into(),
         );
         let hint = Arc::new(
-            PrefetchedFileDiff::new(target, DiffEngine::Difftastic, DiffWhitespaceMode::Show)
+            PrefetchedFileDiff::new(target, DiffEngine::Difftastic, DiffComparison::default())
                 .unwrap(),
         );
         let cache = |text: &str| {
@@ -354,7 +354,7 @@ mod tests {
                 None,
                 "/repo".into(),
                 DiffEngine::Difftastic,
-                DiffWhitespaceMode::Show,
+                DiffComparison::default(),
             )
         };
         let prior = hint.cache.get_or_init(|| cache("fn before() {}\n"));
