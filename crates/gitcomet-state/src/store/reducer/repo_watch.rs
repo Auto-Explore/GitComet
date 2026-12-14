@@ -1,9 +1,9 @@
-//! File watching: leases that keep an open repository watched, and the
-//! warning shown when watching is degraded.
+//! File watching: leases that keep an open repository watched, its coverage,
+//! and the warning shown when watching is degraded.
 
 use super::util;
 use crate::model::{AppState, RepoId};
-use crate::msg::{Effect, RepoWatchDegradedReason};
+use crate::msg::{Effect, RepoWatchDegradedReason, WatchReport, WatchWarning};
 use crate::store::reducer::prepared::ReducerInputs;
 use std::sync::Arc;
 
@@ -45,20 +45,46 @@ pub(super) fn release_lease(state: &mut AppState, repo_id: RepoId, lifetime: u64
     Vec::new()
 }
 
-pub(super) fn watch_degraded(
+pub(super) fn watch_reported(
     inputs: &ReducerInputs,
     state: &mut AppState,
-    reason: RepoWatchDegradedReason,
+    repo_id: RepoId,
+    report: WatchReport,
 ) -> Vec<Effect> {
-    let message = match reason {
-        crate::msg::RepoWatchDegradedReason::IgnorePolicyFailed =>
+    let warning = match report {
+        WatchReport::Degraded(warning) => warning,
+        WatchReport::Coverage(coverage) => {
+            let Some(repo) = state.repos.iter_mut().find(|repo| repo.id == repo_id) else {
+                return Vec::new();
+            };
+            let previous = std::mem::replace(&mut repo.watch_coverage, coverage);
+            let Some(warning) = coverage.warning_since(previous, false) else {
+                return Vec::new();
+            };
+            warning
+        }
+    };
+    watch_degraded(inputs, state, warning)
+}
+
+fn watch_degraded(
+    inputs: &ReducerInputs,
+    state: &mut AppState,
+    warning: WatchWarning,
+) -> Vec<Effect> {
+    let message = match warning {
+        WatchWarning::LinkedUnavailable =>
+            "Live file watching could not start for a linked worktree. Its changes refresh when the window regains focus. Watching will retry automatically.".into(),
+        WatchWarning::Partial(RepoWatchDegradedReason::DiscoveryIncomplete) =>
+            "Some locations could not be checked for live file watching. Changes refresh when the window regains focus. Watching will retry automatically.".into(),
+        WatchWarning::Partial(RepoWatchDegradedReason::IgnorePolicyFailed) =>
             "Live file watching is limited because repository ignore rules could not be read. Changes refresh when the window regains focus; watching will retry automatically.".into(),
-        crate::msg::RepoWatchDegradedReason::TooManyFolders { dir_count } => format!(
+        WatchWarning::Partial(RepoWatchDegradedReason::TooManyFolders { dir_count }) => format!(
             "This repository has at least {dir_count} folders outside its ignore rules. \
              Live watching of subfolders is limited. Add generated folders to .gitignore \
              to reduce coverage. Changes also refresh when the window regains focus."
         ),
-        crate::msg::RepoWatchDegradedReason::WatchLimitReached { unwatched_dirs } => {
+        WatchWarning::Partial(RepoWatchDegradedReason::WatchLimitReached { unwatched_dirs }) => {
             format!(
                 "Live file watching is partial: {unwatched_dirs} locations could not be watched \
              because a native watch could not be registered. Changes in them refresh when the window \
@@ -139,19 +165,31 @@ pub(super) fn worktree_changed(
         effects
             .extend(super::diff_selection::refresh_inline_submodule_selected_diff(state, repo_id));
     }
-    // Hosted sessions and lists reading this linked worktree.
-    let linked = gitcomet_core::domain::normalize_worktree_path(&path);
-    if let Some(repo) = state
+    effects.extend(reload_linked_worktree_sessions(
+        state, repo_id, lifetime, &path, &change,
+    ));
+    effects
+}
+
+/// Reloads the hosted sessions and lists reading a changed linked checkout.
+pub(in crate::store) fn reload_linked_worktree_sessions(
+    state: &mut AppState,
+    repo_id: RepoId,
+    lifetime: u64,
+    path: &std::path::Path,
+    change: &crate::msg::RepoExternalChange,
+) -> Vec<Effect> {
+    let linked = gitcomet_core::domain::normalize_worktree_path(path);
+    match state
         .repos
         .iter_mut()
         .find(|repo| repo.id == repo_id && repo.lifetime() == lifetime)
-        && (change.worktree || change.index || change.git_state || change.text_attributes)
     {
-        effects.extend(super::diff_session::reload_worktree_sessions(
-            repo,
-            &change,
-            Some(&linked),
-        ));
+        Some(repo)
+            if change.worktree || change.index || change.git_state || change.text_attributes =>
+        {
+            super::diff_session::reload_worktree_sessions(repo, change, Some(&linked))
+        }
+        _ => Vec::new(),
     }
-    effects
 }

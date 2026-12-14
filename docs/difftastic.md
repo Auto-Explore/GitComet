@@ -38,13 +38,15 @@ These actions preserve unrelated edits, line endings, and missing final newlines
 
 ## Building and packaging
 
-Difftastic is [0.72.0](https://github.com/Wilfred/difftastic/releases/tag/0.72.0). It and its grammars are listed under **Settings → Links → Open source licenses**. `vendor/README.md` records the import recipe and how to upgrade.
+GitComet uses [Difftastic `73772ca`](https://github.com/Wilfred/difftastic/commit/73772cae1be347af12d8628220679253bab589d8) from December 3, 2026, an unreleased 0.73.0 snapshot. It supports Python 3.15 lazy imports. Its lower graph limit reduces peak memory use and can cause heavily edited files to fall back to line-by-line comparison sooner than in 0.72.0.
+
+Difftastic and its grammars are listed under **Settings → Links → Open source licenses**. The [vendoring notes](../vendor/README.md#difftastic) record the exact revision and upgrade procedure.
 
 ## Runtime contract
 
 GitComet links a trimmed copy of Difftastic as a Rust library (`vendor/difftastic`; its changes are listed in `vendor/README.md`) and runs it in-process through `crates/gitcomet-difftastic`. It renders native paged rows from Difftastic's line alignment and changed-token byte ranges. Difftastic does not supply applicable Git patches; partial actions use GitComet's separate Git patch pipeline.
 
-Each comparison allows 1,000,000 bytes per source, 3,000,000 graph vertices, syntax trees 1,000 levels deep, and five seconds. Queue wait is excluded. One comparison runs at a time, on its own thread with a 4 MiB stack, since a comparison can use about 1 GB of memory. Obsolete work is cancelled and stops within about half a second. Difftastic reads no environment variables. A panic inside Difftastic becomes a fallback, not a crash report. The adapter validates zero-based source lines, UTF-8 byte ranges, and complete source coverage, and preserves carriage returns.
+Each comparison allows 1,000,000 bytes per source, 2,000,000 graph vertices, syntax trees 1,000 levels deep, and five seconds. Queue wait is excluded. To limit peak memory use, GitComet runs one comparison at a time on its own thread with a 4 MiB stack. Obsolete work is cancelled and stops within about half a second. Difftastic reads no environment variables. A panic inside Difftastic becomes a fallback, not a crash report. The adapter validates zero-based source lines, UTF-8 byte ranges, and complete source coverage, and preserves carriage returns.
 
 The hosted pane API exposes `DiffEngine`, `DiffPaneOptions.engine_override`, and `DiffPane::set_engine_override`. Hosted and repository viewers share prepared engine results, source-line anchors, cancellation, and engine-aware cache identity.
 

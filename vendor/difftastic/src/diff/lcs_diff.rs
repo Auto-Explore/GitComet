@@ -1,7 +1,6 @@
 //! A fast diff for linear content, particularly lines of text.
 //!
-//! This file uses the Histogram algorithm, using the `imara-diff`
-//! crate.
+//! This file uses the Histogram algorithm from `gix-imara-diff`.
 //!
 //! Difftastic has the files huge_cpp_1.cpp and huge_cpp_2.cpp in the
 //! sample_files directory for a performance stress test. These files
@@ -9,7 +8,7 @@
 
 use std::hash::Hash;
 
-use imara_diff::{Algorithm, Diff, InternedInput, Interner};
+use gix_imara_diff::{Algorithm, Diff, InternedInput, Interner};
 
 #[derive(Debug, PartialEq)]
 pub(crate) enum DiffResult<T> {

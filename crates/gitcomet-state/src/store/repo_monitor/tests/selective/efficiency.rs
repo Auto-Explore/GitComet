@@ -528,7 +528,10 @@ fn unchanged_failed_policy_waits_for_throttled_recovery() {
     fs::write(root.join(".gitignore"), "generated/\n").unwrap();
     assert!(matches!(
         monitor.rx.recv_timeout(Duration::from_secs(5)),
-        Ok(Msg::RepoWatchDegraded { .. })
+        Ok(Msg::RepoWatchReport {
+            report: crate::msg::WatchReport::Degraded(_),
+            ..
+        })
     ));
     assert!(matches!(
         monitor.rx.recv_timeout(Duration::from_secs(5)),
@@ -636,7 +639,10 @@ fn incremental_directory_limit_warns_and_recovers() {
             .rx
             .recv_timeout(deadline.saturating_duration_since(Instant::now()))
         {
-            Ok(Msg::RepoWatchDegraded { .. }) => break,
+            Ok(Msg::RepoWatchReport {
+                report: crate::msg::WatchReport::Degraded(_),
+                ..
+            }) => break,
             Ok(Msg::RepoExternallyChanged { .. }) => {}
             other => panic!("incremental coverage loss was not reported: {other:?}"),
         }

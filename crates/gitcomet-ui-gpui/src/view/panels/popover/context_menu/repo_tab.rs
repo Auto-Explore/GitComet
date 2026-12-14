@@ -162,6 +162,9 @@ fn model_for_state_with_editor(
     }
 
     items.push(ContextMenuItem::Separator);
+    // Closing a tab is everyday and undone by reopening it: not the red its
+    // icon would give it.
+    let close_ix = items.len();
     items.extend_from_slice(&[
         ContextMenuItem::Entry {
             label: "Close".into(),
@@ -192,7 +195,9 @@ fn model_for_state_with_editor(
         },
     ]);
 
-    ContextMenuModel::new(items).with_shortcut_keycaps()
+    ContextMenuModel::new(items)
+        .with_shortcut_keycaps()
+        .with_entry_tone(close_ix, components::ContextMenuTone::Accent)
 }
 
 #[cfg(test)]
@@ -246,6 +251,22 @@ mod tests {
 
     fn test_model(state: &AppState, repo_id: RepoId, workdir: Option<PathBuf>) -> ContextMenuModel {
         model_for_state(state, repo_id, workdir, &[], None)
+    }
+
+    #[test]
+    fn closing_a_tab_is_not_painted_as_destructive() {
+        let state = state_with_repo_tabs(RepoId(1), 3);
+        let model = test_model(&state, RepoId(2), None);
+        let close_ix = model
+            .items
+            .iter()
+            .position(|item| matches!(item, ContextMenuItem::Entry { label, .. } if label.as_ref() == "Close"))
+            .expect("Close entry");
+        assert_eq!(
+            model.entry_tones.get(&close_ix),
+            Some(&components::ContextMenuTone::Accent)
+        );
+        assert_eq!(model.entry_tones.len(), 1);
     }
 
     #[test]

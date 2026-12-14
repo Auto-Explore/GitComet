@@ -89,7 +89,7 @@ tree-sitter-powershell = { workspace = true }
 tree-sitter-pascal = { workspace = true }
 tree-sitter-properties = { workspace = true }
 tree-sitter-proto = { workspace = true }
-tree-sitter-python = { workspace = true }
+tree-sitter-python-orchard = { workspace = true }
 tree-sitter-qmljs = { workspace = true }
 tree-sitter-r = { workspace = true }
 tree-sitter-racket = { workspace = true }
