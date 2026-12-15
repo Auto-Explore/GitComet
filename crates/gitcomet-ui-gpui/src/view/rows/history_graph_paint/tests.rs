@@ -25,8 +25,6 @@ fn col_x(col: usize, width: Pixels) -> Pixels {
     )
 }
 
-/// Widening the lane pitch for author discs must not cut how many lanes the
-/// widest column can separate; 14 was the capacity at the 16px pitch.
 #[test]
 fn eight_lanes_fit_the_default_width_on_the_device_pixel_grid() {
     for device in [1.0, 1.25, 1.5, 2.0] {
@@ -92,6 +90,7 @@ fn rounding_at_small_ui_scales_never_squeezes_an_extra_lane_onto_the_edge() {
     }
 }
 
+/// The widest column must still fit the 14 lanes it held at the old 16px pitch.
 #[test]
 fn the_widest_graph_column_separates_fourteen_lanes() {
     let width = px(crate::view::HISTORY_COL_GRAPH_MAX_PX);
@@ -125,10 +124,8 @@ fn a_pushed_out_node_stays_inside_a_column_too_narrow_for_it() {
     assert!(offset >= px(0.0), "got {offset:?}");
 }
 
-/// The connector's far end is clamped like the node's, or the elbow -- whose
-/// direction is the sign of `x_to - x_from` -- turns away from the lane and
-/// leaves through the clipped edge, deleting the only thing joining the band
-/// to the commit below.
+/// Clamping both ends keeps the connector from leaving the cell and losing
+/// the link between the band and the commit below.
 #[test]
 fn a_narrow_column_clamps_the_connector_as_well_as_the_node() {
     // Wide enough for both: the node sits right of its exit lane, so the
@@ -244,7 +241,7 @@ fn a_node_on_the_edge_line_colours_the_line_beside_it() {
 }
 
 /// gpui snaps the quads that draw straight runs but not the paths that draw
-/// elbows, so an off-grid lane drew 4px solid in one row and 3.2px
+/// curves, so an off-grid lane drew 4px solid in one row and 3.2px
 /// antialiased in the next. Every lane edge has to land on a device pixel.
 #[test]
 fn lanes_sit_on_the_device_pixel_grid() {

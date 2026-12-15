@@ -314,8 +314,6 @@ mod tests {
         }
     }
 
-    /// A dashed lane run, painted on every scrolled row, is evenly spaced
-    /// pixel-snapped quads and no path.
     #[test]
     fn uneven_curve_samples_do_not_skip_or_connect_dashes() {
         let points =
@@ -323,7 +321,10 @@ mod tests {
         let mut path = gpui::PathBuilder::stroke(px(2.0));
         append_dashed_curve(&mut path, &points, px(2.0));
         let mut ranges = [(f32::INFINITY, f32::NEG_INFINITY); 5];
-        for triangle in path.build().unwrap().vertices.chunks_exact(3) {
+        let path = path.build().unwrap();
+        let (triangles, remainder) = path.vertices.as_chunks::<3>();
+        assert!(remainder.is_empty());
+        for triangle in triangles {
             let dash = (f32::from(triangle[0].xy_position.x) / 14.0) as usize;
             for vertex in triangle {
                 let x = f32::from(vertex.xy_position.x);
@@ -338,6 +339,8 @@ mod tests {
         }
     }
 
+    /// A dashed lane run, painted on every scrolled row, is evenly spaced
+    /// pixel-snapped quads and no path.
     #[gpui::test]
     fn dashed_vertical_lane_is_quads_without_a_path(cx: &mut gpui::TestAppContext) {
         use gitcomet_core::history_perf::{self, Work};

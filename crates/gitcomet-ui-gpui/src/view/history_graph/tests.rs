@@ -701,6 +701,50 @@ fn a_merge_uses_its_parents_colors_only_on_the_paths_to_those_commits() {
 }
 
 #[test]
+fn an_octopus_merge_reuses_a_join_then_routes_the_remaining_parents_once() {
+    let commits = [
+        commit("tip", vec!["merge"]),
+        commit("parallel", vec!["shared"]),
+        commit("side", vec!["merge"]),
+        commit("sibling", vec!["last"]),
+        commit("merge", vec!["first", "shared", "new", "last"]),
+        commit("first", vec![]),
+        commit("shared", vec![]),
+        commit("new", vec![]),
+        commit("last", vec![]),
+    ];
+    let (rows, routes) = compute_graph_lanes_styled(
+        &commits,
+        ["last"],
+        Some("tip"),
+        &[],
+        &FxHashMap::from_iter([("last", 6)]),
+    );
+    let merge = &rows[4];
+    let layout = routes.row(4, 5);
+    let reused = usize::from(rows[2].node_col);
+    assert_eq!(merge.joins_in[0].from_col, rows[2].node_col);
+    assert_eq!(
+        layout.outgoing(reused, merge.lanes_next[reused].color_ix),
+        rows[6].node_color_ix,
+    );
+    assert_eq!(merge.from_node_cols.as_slice(), &[rows[7].node_col]);
+    let mut shared = merge.shared_parent_edges();
+    let edge = shared.next().unwrap();
+    assert_eq!(edge.to_col, rows[8].node_col);
+    assert_eq!(layout.shared_color(edge), rows[8].node_color_ix);
+    assert!(shared.next().is_none());
+    for row in 4..=8 {
+        let layout = routes.row(row, 5);
+        let mut lanes = layout.merge_lanes(4, true);
+        let link = lanes.next().unwrap();
+        assert_eq!(link.target, edge.to_col);
+        assert_eq!((link.starts, link.ends), (row == 4, row == 8));
+        assert!(lanes.next().is_none());
+    }
+}
+
+#[test]
 fn shared_merge_lanes_keep_their_own_style_until_the_parent() {
     let commits = [
         commit("dev", vec!["base"]),

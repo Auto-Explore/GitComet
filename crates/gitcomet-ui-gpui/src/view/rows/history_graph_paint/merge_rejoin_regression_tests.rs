@@ -24,12 +24,9 @@ impl gpui::Render for GraphPaintView {
     }
 }
 
-/// A merge hands the lane that reached it from beside the node on to one of
-/// its parents, so that lane joins the node and then carries on down its own
-/// column. Its top half is an curve into the node, so nothing is on its
-/// column at the centre line; the straight run the continuation pass used to
-/// draw from there started out of thin air, a flat-topped stub beside the
-/// join's curve (#713). The lane has to leave the node through an curve too.
+/// When a merge passes an incoming lane on to a parent, the lane curves
+/// into the node and back out. Starting the lower half on the original
+/// column would leave a disconnected stub beside the node (#713).
 #[gpui::test]
 fn a_lane_a_merge_hands_on_leaves_the_node_instead_of_a_stub(cx: &mut gpui::TestAppContext) {
     struct Shape {
@@ -127,11 +124,8 @@ fn a_lane_a_merge_hands_on_leaves_the_node_instead_of_a_stub(cx: &mut gpui::Test
     }
 }
 
-/// Too narrow to show every column, the graph draws the handed-on lane and a
-/// lane running straight past the merge on one edge line. The handed-on lane
-/// still leaves the node through an curve, one stroke with the merge edge to
-/// the same x, and leaving it out of the continuations must not take the edge
-/// line away from the lane that runs straight.
+/// At narrow widths the outgoing curve and a passing lane can share the
+/// edge column. The passing lane needs a straight line through the row.
 #[gpui::test]
 fn a_handed_on_lane_on_the_edge_line_leaves_the_straight_lane_beside_it(
     cx: &mut gpui::TestAppContext,
@@ -242,12 +236,12 @@ fn the_merge_stroke_keeps_the_parent_hue_and_one_tone_across_row_boundaries(
     let selected = selected_lane_at(&rows, 3, 6).unwrap();
     for selection in [None, Some(selected)] {
         let mut strokes = Vec::new();
-        for row in 1..=3 {
+        for (row, graph_row) in rows[..=3].iter().enumerate().skip(1) {
             let (quads, xs, _) = paint_row_with(
                 &view,
                 cx,
                 theme,
-                &rows[row],
+                graph_row,
                 (row, routes.row(row, 3), selection),
                 |grid| {
                     if selection.is_none() {

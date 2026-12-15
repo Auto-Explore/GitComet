@@ -159,8 +159,9 @@ growth, rather than a measurement of the process RSS.
 --profile test --output OUTPUT` runs five alternating pairs of the ignored GPUI
 frame probe. It records binary hashes, the 20k-commit fixture, the 38-row viewport,
 100 frames per sample, draw and input/publication latency, and draw allocations.
-Use `--case 5261:28:100`, `5261:80:100`, `5261:240:100` and `5261:80:150` for
-minimum/default/wide graph cells and scaled UI; `--case` may be repeated. Compile
+At the standard font size, use `--case 5261:34:100`, `--case 5261:104:100`
+and `--case 5261:398:100` for the minimum, default and maximum graph widths.
+Use `--case 5261:104:150` to check the default at 150% UI scale. Compile
 both binaries before starting the samples.
 
 Set `GITCOMET_BENCH_GRAPH_MERGES=1` for both binaries to give every lane
@@ -169,7 +170,8 @@ for a busy graph with eight visible lanes or `--case 8:104:100` for the
 same history in a narrower column. Merge runs write sidecars under
 `indexed_history_merge_frames`. Leave the variable unset for parallel
 lanes. Set `GITCOMET_BENCH_CACHED_VIEWS=1` to enable view reuse as in the
-application.
+application. Add `GITCOMET_BENCH_NO_REFRESH=1` to measure a wheel event
+without forcing an extra window refresh.
 
 For archived-source builds, use separate `CARGO_TARGET_DIR` directories; the
 pairing scripts reject identical binaries and record their hashes.
