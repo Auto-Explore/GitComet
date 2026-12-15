@@ -1,0 +1,235 @@
+use super::{
+    GraphGrid, Point, SmallVec, Window, paint_lane_vertical, paint_straight_connector, point,
+    same_x, tangent_length,
+};
+use gpui::{Pixels, Rgba};
+
+struct Turn {
+    x: Pixels,
+    color: Rgba,
+    dotted: bool,
+}
+
+pub(super) struct HalfRow {
+    node: Point<Pixels>,
+    boundary: Pixels,
+    grid: GraphGrid,
+    verticals: SmallVec<[Pixels; 16]>,
+    turns: SmallVec<[Turn; 4]>,
+}
+
+impl HalfRow {
+    pub(super) fn new(node: Point<Pixels>, boundary: Pixels, grid: GraphGrid) -> Self {
+        Self {
+            node,
+            boundary,
+            grid,
+            verticals: SmallVec::new(),
+            turns: SmallVec::new(),
+        }
+    }
+
+    pub(super) fn vertical(&mut self, x: Pixels, color: Rgba, dotted: bool, window: &mut Window) {
+        self.verticals.push(x);
+        paint_lane_vertical(
+            x,
+            self.node.y.min(self.boundary),
+            self.node.y.max(self.boundary),
+            self.grid.stroke_width,
+            color,
+            dotted,
+            window,
+        );
+    }
+
+    pub(super) fn turn(&mut self, x: Pixels, color: Rgba, dotted: bool) {
+        let turn = Turn { x, color, dotted };
+        let index = self.turns.partition_point(|other| other.x < x);
+        if self.turns.get(index).is_some_and(|other| other.x == x) {
+            self.turns[index] = turn;
+        } else {
+            self.turns.insert(index, turn);
+        }
+    }
+
+    pub(super) fn paint(self, background: Rgba, window: &mut Window) {
+        let left = self.turns.partition_point(|turn| turn.x < self.node.x);
+        let right = self.turns.partition_point(|turn| turn.x <= self.node.x);
+        let width = self.grid.stroke_width;
+        for (i, turn) in self.turns.iter().enumerate() {
+            let end = point(turn.x, self.boundary);
+            if same_x(self.node.x, turn.x) {
+                if turn.dotted {
+                    paint_lane_vertical(
+                        turn.x,
+                        self.node.y.min(end.y),
+                        self.node.y.max(end.y),
+                        width,
+                        turn.color,
+                        true,
+                        window,
+                    );
+                } else {
+                    paint_straight_connector(self.node, end, width, turn.color, window);
+                }
+                continue;
+            }
+            let (rank, count) = if i < left {
+                (left - i - 1, left)
+            } else {
+                (i - right, self.turns.len() - right)
+            };
+            let curve = Curve::new(self.node, end, self.grid.tangent_length, rank, count);
+            for &x in &self.verticals {
+                if let Some(y) = curve.crossing(x) {
+                    let radius = width * 1.5;
+                    let bounds = gpui::Bounds::from_corners(
+                        point(x - radius, y - radius),
+                        point(x + radius, y + radius),
+                    );
+                    window.paint_quad(
+                        gpui::PaintQuad::new(bounds)
+                            .background(background)
+                            .corner_radii(radius),
+                    );
+                }
+            }
+            curve.paint(width, turn.color, turn.dotted, window);
+        }
+    }
+}
+
+struct Curve {
+    node: Point<Pixels>,
+    near: Point<Pixels>,
+    far: Point<Pixels>,
+    end: Point<Pixels>,
+}
+
+impl Curve {
+    fn new(
+        node: Point<Pixels>,
+        end: Point<Pixels>,
+        handle: Pixels,
+        rank: usize,
+        count: usize,
+    ) -> Self {
+        let spread = if count < 2 {
+            0.5
+        } else {
+            (rank as f32 / (count - 1) as f32).powi(2)
+        };
+        let dx = end.x - node.x;
+        let dy = end.y - node.y;
+        let tangent = tangent_length(handle, dx, dy.abs() * 0.5);
+        let height = (dy.abs() - tangent) * f32::from(dy).signum();
+        Self {
+            node,
+            near: point(node.x + dx / 3.0, node.y + height * (0.90 - 0.84 * spread)),
+            far: point(end.x, node.y + height * (1.0 - 0.72 * spread)),
+            end,
+        }
+    }
+
+    fn at(&self, t: f32) -> Point<Pixels> {
+        let u = 1.0 - t;
+        let x = self.node.x + (self.end.x - self.node.x) * (t + u * t * t);
+        let y = self.node.y * (u * u * u)
+            + self.near.y * (3.0 * u * u * t)
+            + self.far.y * (3.0 * u * t * t)
+            + self.end.y * (t * t * t);
+        point(x, y)
+    }
+
+    fn crossing(&self, x: Pixels) -> Option<Pixels> {
+        if x <= self.node.x.min(self.end.x) || x >= self.node.x.max(self.end.x) {
+            return None;
+        }
+        let fraction = (x - self.node.x) / (self.end.x - self.node.x);
+        let (mut low, mut high) = (0.0, 1.0);
+        for _ in 0..8 {
+            let t = (low + high) * 0.5;
+            if t + (1.0 - t) * t * t < fraction {
+                low = t;
+            } else {
+                high = t;
+            }
+        }
+        Some(self.at((low + high) * 0.5).y)
+    }
+
+    fn paint(&self, width: Pixels, color: Rgba, dotted: bool, window: &mut Window) {
+        if dotted {
+            let points: [_; 13] = std::array::from_fn(|i| self.at(i as f32 / 12.0));
+            super::super::history_shapes::paint_dashed_polyline(&points, width, color, window);
+            return;
+        }
+        let mut path = gpui::PathBuilder::stroke(width);
+        path.move_to(self.node);
+        path.cubic_bezier_to(self.end, self.near, self.far);
+        if let Ok(path) = path.build() {
+            gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintPath);
+            window.paint_path(path, color);
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use gpui::px;
+
+    #[test]
+    fn curves_meet_the_lane_vertically_and_stay_inside_their_half_row() {
+        let node = point(px(28.0), px(60.0));
+        for dx in [-260.0, -2.0, 10.0, 100.0] {
+            for dy in [-20.0, -4.0, 8.0, 24.0] {
+                let end = point(node.x + px(dx), node.y + px(dy));
+                let curve = Curve::new(node, end, px(6.0), 0, 1);
+                assert_eq!(curve.at(0.0), node);
+                assert_eq!(curve.at(1.0), end);
+                assert_eq!(curve.far.x, end.x);
+                assert_ne!(curve.far.y, end.y);
+                let mut last = node;
+                for step in 1..=64 {
+                    let p = curve.at(step as f32 / 64.0);
+                    assert!((p.x - last.x) * dx > px(0.0));
+                    assert!((p.y - last.y) * dy > px(0.0));
+                    last = p;
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn the_seven_way_fan_keeps_its_order_on_both_sides_of_the_node() {
+        let node = point(px(200.0), px(0.0));
+        for direction in [-1.0, 1.0] {
+            for height in [-20.0, 20.0] {
+                let mut previous = None::<Curve>;
+                for rank in 0..6 {
+                    let dx = direction * (rank + 1) as f32 * 28.0;
+                    let end = point(node.x + px(dx), px(height));
+                    let curve = Curve::new(node, end, px(6.0), rank, 6);
+                    assert!(curve.crossing(node.x).is_none());
+                    assert!(curve.crossing(end.x).is_none());
+                    if let Some(inner) = previous {
+                        for offset in 4..(dx.abs() as i32 - 28) {
+                            let x = node.x + px(direction * offset as f32);
+                            let distance =
+                                inner.crossing(x).unwrap().abs() - curve.crossing(x).unwrap().abs();
+                            assert!(
+                                distance > px(0.0),
+                                "crossed at {offset} for {rank} in {direction}x{height}"
+                            );
+                            if offset >= 40 {
+                                assert!(distance > px(2.0), "overlap at {offset} for {rank}");
+                            }
+                        }
+                    }
+                    previous = Some(curve);
+                }
+            }
+        }
+    }
+}

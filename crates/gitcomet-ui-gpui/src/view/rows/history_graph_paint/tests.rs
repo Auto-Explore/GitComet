@@ -1,6 +1,6 @@
 use super::*;
 
-/// Design geometry the radius has to sit inside: the column pitch and a 14px
+/// Design geometry the tangent has to sit inside: the column pitch and a 14px
 /// half-row.
 const COL_GAP: f32 = HISTORY_GRAPH_COL_GAP_PX;
 const HALF_ROW: f32 = 14.0;
@@ -77,7 +77,7 @@ fn a_narrow_column_clamps_the_connector_as_well_as_the_node() {
     );
 
     // Narrower than one margin: both ends land on the same drawable x, which
-    // `paint_node_to_lane` renders as a straight drop rather than an elbow
+    // `HalfRow` renders as a straight drop rather than a bend
     // aimed off-screen.
     let narrow = px(4.0);
     let node_x = col_x(6, narrow);
@@ -234,40 +234,36 @@ fn lanes_sit_on_the_device_pixel_grid() {
 }
 
 #[test]
-fn elbow_radius_fits_a_one_column_jog_at_normal_scale() {
-    let r = elbow_radius(px(HISTORY_GRAPH_ELBOW_RADIUS_PX), px(COL_GAP), px(HALF_ROW));
+fn tangent_length_fits_a_one_column_jog_at_normal_scale() {
+    let r = tangent_length(px(HISTORY_GRAPH_TANGENT_PX), px(COL_GAP), px(HALF_ROW));
     // Neither clamp binds, so the corner keeps its designed radius and
-    // leaves straight runs on both sides of the turn.
-    assert_eq!(r, px(HISTORY_GRAPH_ELBOW_RADIUS_PX));
+    // fits between the lane boundary and the node.
+    assert_eq!(r, px(HISTORY_GRAPH_TANGENT_PX));
     assert!(r < px(COL_GAP));
     assert!(r < px(HALF_ROW));
 }
 
 #[test]
-fn elbow_radius_clamps_to_a_short_horizontal_run() {
-    let r = elbow_radius(px(HISTORY_GRAPH_ELBOW_RADIUS_PX), px(2.0), px(HALF_ROW));
+fn tangent_length_clamps_to_a_short_horizontal_run() {
+    let r = tangent_length(px(HISTORY_GRAPH_TANGENT_PX), px(2.0), px(HALF_ROW));
     assert_eq!(r, px(2.0));
 }
 
 #[test]
-fn elbow_radius_clamps_to_a_short_vertical_run() {
-    let r = elbow_radius(px(HISTORY_GRAPH_ELBOW_RADIUS_PX), px(COL_GAP), px(3.0));
+fn tangent_length_clamps_to_a_short_vertical_run() {
+    let r = tangent_length(px(HISTORY_GRAPH_TANGENT_PX), px(COL_GAP), px(3.0));
     assert_eq!(r, px(3.0));
 }
 
 #[test]
-fn elbow_radius_is_direction_agnostic_and_never_negative() {
-    let right = elbow_radius(px(HISTORY_GRAPH_ELBOW_RADIUS_PX), px(COL_GAP), px(HALF_ROW));
-    let left = elbow_radius(
-        px(HISTORY_GRAPH_ELBOW_RADIUS_PX),
-        px(-COL_GAP),
-        px(HALF_ROW),
-    );
+fn tangent_length_is_direction_agnostic_and_never_negative() {
+    let right = tangent_length(px(HISTORY_GRAPH_TANGENT_PX), px(COL_GAP), px(HALF_ROW));
+    let left = tangent_length(px(HISTORY_GRAPH_TANGENT_PX), px(-COL_GAP), px(HALF_ROW));
     assert_eq!(right, left);
 
     // A degenerate row would otherwise produce a corner bulging the wrong way.
     assert_eq!(
-        elbow_radius(px(HISTORY_GRAPH_ELBOW_RADIUS_PX), px(COL_GAP), px(-1.0)),
+        tangent_length(px(HISTORY_GRAPH_TANGENT_PX), px(COL_GAP), px(-1.0)),
         px(0.0)
     );
 }

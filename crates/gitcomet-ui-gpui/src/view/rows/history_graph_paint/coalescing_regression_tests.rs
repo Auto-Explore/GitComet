@@ -32,18 +32,10 @@ fn straight_connectors_and_node_exits_do_not_tessellate(cx: &mut gpui::TestAppCo
                         ] {
                             paint_straight_connector(from, to, stroke, colour, window);
                         }
-                        paint_node_to_lane(
-                            px(0.0),
-                            grid.snap(px(40.0 * scale)),
-                            grid.snap(px(40.0 * scale)),
-                            grid.snap(px(10.0 * scale)),
-                            grid.snap(px(30.0 * scale)),
-                            px(4.0 * scale),
-                            stroke,
-                            colour,
-                            false,
-                            window,
-                        );
+                        let mut below =
+                            HalfRow::new(p(40.0, 10.0), grid.snap(px(30.0 * scale)), grid);
+                        below.turn(grid.snap(px(40.0 * scale)), colour, false);
+                        below.paint(colour, window);
                         // Degenerate strokes contribute no geometry.
                         paint_straight_connector(p(5.0, 5.0), p(5.0, 5.0), px(1.6), colour, window);
                     },
@@ -134,18 +126,10 @@ fn nearly_collinear_connectors_keep_their_endpoints(cx: &mut gpui::TestAppContex
             gpui::canvas(
                 |_, _, _| (),
                 |_, (), window, _| {
-                    paint_node_to_lane(
-                        px(0.0),
-                        px(20.0),
-                        px(20.25),
-                        px(10.0),
-                        px(30.0),
-                        px(4.0),
-                        px(1.6),
-                        gpui::rgb(0xabcdef),
-                        false,
-                        window,
-                    );
+                    let grid = GraphGrid::new(window, ui_scale::UiScale::from_window(window));
+                    let mut below = HalfRow::new(point(px(20.0), px(10.0)), px(30.0), grid);
+                    below.turn(px(20.25), gpui::rgb(0xabcdef), false);
+                    below.paint(gpui::rgb(0), window);
                 },
             )
             .w(px(60.0))

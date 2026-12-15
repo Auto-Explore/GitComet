@@ -190,8 +190,39 @@ fn a_handed_on_lane_on_the_edge_line_leaves_the_straight_lane_beside_it(
     );
 }
 
-/// Paints `row` into a cell `width(grid)` wide. Returns the straight lane runs
-/// (the unrounded quads), each column's x and the number of elbows (paths).
+#[gpui::test]
+fn two_joins_cross_a_passing_lane_at_separate_heights(cx: &mut gpui::TestAppContext) {
+    let commits = [
+        commit("main", &["base"]),
+        commit("passing", &["older"]),
+        commit("near", &["base"]),
+        commit("far", &["base"]),
+        commit("base", &["older"]),
+        commit("older", &[]),
+    ];
+    let theme = AppTheme::gitcomet_dark();
+    let graph = history_graph::compute_graph(&commits, theme, [], None);
+    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (quads, xs, paths) = paint_row(&view, cx, theme, &graph[4], |_| px(200.0));
+    assert_eq!(paths, 2);
+    let vertical = |quad: &&gpui::Quad| (quad.bounds.center().x.0 - xs[1]).abs() < 0.5;
+    let layers: Vec<_> = quads
+        .iter()
+        .filter(vertical)
+        .map(|quad| quad.corner_radii.top_left.0 > 0.0)
+        .collect();
+    assert_eq!(layers, [false, false, true, true]);
+    let mut gaps: Vec<_> = quads
+        .iter()
+        .filter(vertical)
+        .filter(|quad| quad.corner_radii.top_left.0 > 0.0)
+        .map(|quad| quad.bounds.center().y.0)
+        .collect();
+    gaps.sort_by(f32::total_cmp);
+    assert_eq!(gaps.len(), 2);
+    assert!(gaps[1] - gaps[0] >= 3.0, "crossings at {gaps:?}");
+}
+
 fn paint_row(
     view: &gpui::Entity<GraphPaintView>,
     cx: &mut gpui::VisualTestContext,
@@ -250,16 +281,13 @@ fn paint_row(
         let _ = window.draw(app);
         (window.painted_quads(), xs)
     });
-    let lanes = quads
-        .into_iter()
-        .filter(|quad| quad.corner_radii.top_left.0 == 0.0)
-        .collect();
-    (lanes, xs, history_perf::count(Work::PaintPath))
+    (quads, xs, history_perf::count(Work::PaintPath))
 }
 
 fn straight_runs_at(lanes: &[gpui::Quad], x: f32) -> usize {
     lanes
         .iter()
+        .filter(|quad| quad.corner_radii.top_left.0 == 0.0)
         .filter(|quad| (quad.bounds.center().x.0 - x).abs() < 0.5)
         .count()
 }

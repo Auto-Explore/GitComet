@@ -1,10 +1,14 @@
+mod curves;
+
 use super::*;
+use curves::HalfRow;
 use gpui::{App, Bounds, PaintQuad, Pixels, Window, point, px, size};
 use smallvec::SmallVec;
 
 /// Keep the last winner for each displayed geometry, visiting the selected
 /// pass first in reverse order. Reversing the survivors preserves paint order
 /// at intersections while retained storage is bounded by displayed geometry.
+#[cfg(test)]
 fn coalesced<T: Copy, K: Eq + std::hash::Hash>(
     items: impl DoubleEndedIterator<Item = T> + Clone,
     geometry: impl Fn(T) -> K,
@@ -23,6 +27,7 @@ fn coalesced<T: Copy, K: Eq + std::hash::Hash>(
     winners
 }
 
+#[cfg(test)]
 fn x_key(x: Pixels) -> u32 {
     f32::from(x).to_bits()
 }
@@ -112,7 +117,7 @@ fn coalesced_lanes(
 }
 
 /// The row's continuations, coalesced like [`coalesced`] keyed on x and on
-/// whether the lane elbows out of the node. Lanes born at the node that land on
+/// whether the lane curves out of the node. Lanes born at the node that land on
 /// the edge line come from the row's summary, so an unpinned node never forces a
 /// scan of the pinned columns. Lanes `leaves_node` claims are left out: the
 /// caller draws them out of the node with the merge edges, and leaving them out
@@ -227,11 +232,8 @@ pub(super) fn paint_history_graph(
     let lane = |color_ix| lane_wash_color(theme, color_ix, row_ix, selected_lane);
 
     let scaled_px = ui_scale::scaler(ui_scale::UiScale::from_window(window));
-    let stroke_width = grid.stroke_width;
     let col_gap = grid.col_gap;
     let margin_x = grid.margin_x;
-
-    let elbow_radius = grid.elbow_radius;
 
     let (y_top, y_center, y_bottom) = grid.row_ys(bounds);
 
@@ -273,8 +275,8 @@ pub(super) fn paint_history_graph(
             || connect_from_top_col == Some(col)
     };
     // A join whose source column also has an incoming vertical is drawn as one
-    // continuous elbow, so the plain vertical pass must not draw it twice. A join
-    // collapsed onto one x is no elbow; the vertical pass draws its lane.
+    // continuous curve, so the plain vertical pass must not draw it twice. A join
+    // collapsed onto one x is no bend; the vertical pass draws its lane.
     let joins_out_of = |col: usize| {
         row.joins_in.iter().any(|edge| {
             usize::from(edge.from_col) == col
@@ -282,7 +284,9 @@ pub(super) fn paint_history_graph(
         })
     };
 
-    // Incoming vertical segments.
+    let node = point(left + node_x, y_center);
+    let mut above = HalfRow::new(node, y_top, grid);
+    let mut below = HalfRow::new(node, y_bottom, grid);
     let incoming = coalesced_lanes(
         &row.lanes_now,
         pin_col,
@@ -293,11 +297,8 @@ pub(super) fn paint_history_graph(
     );
     for (col, lane_paint) in incoming {
         let x = x_for_col(col);
-        paint_lane_vertical(
+        above.vertical(
             left + x,
-            y_top,
-            y_center,
-            stroke_width,
             segment_color(x, lane_paint.color_ix),
             lane_paint.dotted() || lane_paint.reserved() || !lane_paint.incoming(),
             window,
@@ -307,44 +308,24 @@ pub(super) fn paint_history_graph(
     // Draw joins only when a lane actually reaches the node from above,
     // including linked-worktree connectors. Ref leaders already mark branch
     // tips, so the old horizontal fork stubs no longer need to be painted.
-    for edge in coalesced(
-        row.joins_in
-            .iter()
-            .copied()
-            .filter(|edge| has_incoming_vertical(usize::from(edge.from_col))),
-        |edge| {
-            (
-                x_key(x_for_col(usize::from(edge.from_col))),
-                x_key(x_for_col(usize::from(edge.to_col))),
-            )
-        },
-        |_| false,
-    ) {
+    for edge in &row.joins_in {
         let from = usize::from(edge.from_col);
-        if same_x(x_for_col(from), x_for_col(usize::from(edge.to_col))) {
-            continue;
+        let x = x_for_col(from);
+        if has_incoming_vertical(from) && !same_x(x, node_x) {
+            above.turn(
+                left + x,
+                lane(edge.color_ix),
+                row.lanes_now[from].dotted() || !row.lanes_now[from].incoming(),
+            );
         }
-        let color = lane(edge.color_ix);
-        paint_lane_to_node(
-            left,
-            x_for_col(from),
-            x_for_col(usize::from(edge.to_col)),
-            y_top,
-            y_center,
-            elbow_radius,
-            stroke_width,
-            color,
-            row.lanes_now[from].dotted() || !row.lanes_now[from].incoming(),
-            window,
-        );
     }
 
     // A merge hands each lane that reached it from another column on to one of
     // its parents, so such a lane joins the node and then carries on down its own
     // column. Above the centre line it has already turned into the node, which
     // leaves nothing on its column there: a straight run down from the centre
-    // would start out of thin air, a flat-topped stub beside the join's elbow.
-    // It leaves the node the way it arrived instead, through an elbow drawn with
+    // would start out of thin air, a flat-topped stub beside the join's curve.
+    // It leaves the node the way it arrived instead, through a curve drawn with
     // the merge edges below. Only a merge hands lanes on (every other row ends the
     // lanes that join it), so ordinary rows skip the join scan for each lane.
     let leaves_node = |col: usize, lane: history_graph::LanePaint| {
@@ -364,71 +345,32 @@ pub(super) fn paint_history_graph(
     for (out_col, lane_paint) in continuing {
         let x_out = x_for_col(out_col);
         let color = segment_color(x_out, lane_paint.color_ix);
+        let dotted = lane_paint.dotted() || lane_paint.reserved();
         if lane_paint.starts_at_node() {
-            paint_node_to_lane(
-                left,
-                node_x,
-                x_out,
-                y_center,
-                y_bottom,
-                elbow_radius,
-                stroke_width,
-                color,
-                lane_paint.dotted() || lane_paint.reserved(),
-                window,
-            );
+            below.turn(left + x_out, color, dotted);
         } else {
-            paint_lane_vertical(
-                left + x_out,
-                y_center,
-                y_bottom,
-                stroke_width,
-                color,
-                lane_paint.dotted() || lane_paint.reserved(),
-                window,
-            );
+            below.vertical(left + x_out, color, dotted, window);
         }
     }
 
-    // The lanes `leaves_node` kept out of the continuations: exactly the ones the
-    // continuation pass would otherwise have drawn straight down.
-    let rejoined = row.joins_in.iter().filter_map(|edge| {
+    for edge in &row.edges_out {
+        let x = x_for_col(usize::from(edge.to_col));
+        if !same_x(node_x, x) {
+            below.turn(left + x, lane(edge.color_ix), row.node_dotted);
+        }
+    }
+    for edge in &row.joins_in {
         let col = usize::from(edge.from_col);
-        let lane = *row.lanes_next.get(col)?;
-        (lane.is_active() && (draw_reserved || !lane.reserved()) && leaves_node(col, lane))
-            .then_some(history_graph::GraphEdge {
-                from_col: row.node_col,
-                to_col: edge.from_col,
-                color_ix: lane.color_ix,
-            })
-    });
-
-    // Additional merge edges from the node into lanes that were re-targeted to secondary parents.
-    // Collapsed onto the node's x, the target lane's own continuation covers it. A
-    // merge edge into a lane that also joined the node shares its elbow, so the
-    // two coalesce into one stroke.
-    for edge in coalesced(
-        row.edges_out.iter().copied().chain(rejoined),
-        |edge| x_key(x_for_col(usize::from(edge.to_col))),
-        |_| false,
-    ) {
-        let x_to = x_for_col(usize::from(edge.to_col));
-        if same_x(node_x, x_to) {
-            continue;
+        if let Some(&next) = row.lanes_next.get(col)
+            && next.is_active()
+            && (draw_reserved || !next.reserved())
+            && leaves_node(col, next)
+        {
+            below.turn(left + x_for_col(col), lane(next.color_ix), row.node_dotted);
         }
-        paint_node_to_lane(
-            left,
-            node_x,
-            x_to,
-            y_center,
-            y_bottom,
-            elbow_radius,
-            stroke_width,
-            lane(edge.color_ix),
-            row.node_dotted,
-            window,
-        );
     }
+    above.paint(row_background, window);
+    below.paint(row_background, window);
 
     // Within one paint layer gpui draws all quads before any path, so the
     // node (a quad) would sit under the lane lines no matter the call
@@ -518,7 +460,7 @@ pub(super) fn paint_graph_fade(
 /// Only the two synthetic row kinds connect downwards: the pinned working-tree
 /// row, which always sits on column 0, and a worktree band. A band's connector
 /// leaves on its node's `exit_col`, not the column the node is drawn on — when the
-/// node is pushed out to a free column it elbows back across before the row ends
+/// node is pushed out to a free column it curves back across before the row ends
 /// (see [`band_node_for`]) — and it is that landing column the row below must
 /// match. Two bands can also share an anchor commit without sharing a column, a
 /// detached worktree and one on a branch that has fallen behind resolving
@@ -737,7 +679,7 @@ pub(in crate::view) struct BandNode {
     pub(in crate::view) col: u16,
     /// Column the node's connector leaves the band's bottom edge on. Differs
     /// from `col` when the node had to take a column of its own, in which case
-    /// the band elbows across into the commit below.
+    /// the band curves across into the commit below.
     pub(in crate::view) exit_col: u16,
     pub(in crate::view) color_ix: history_graph::LaneColorIx,
 }
@@ -851,7 +793,7 @@ pub(super) fn band_lane_segments(
 /// column connecting down into the commit below.
 ///
 /// Takes the commit's `lanes` and the band's own `node_col` rather than a
-/// `GraphRow`: a band has nothing to elbow and no secondary-parent edges, so the
+/// `GraphRow`: a band has nothing to curve and no secondary-parent edges, so the
 /// rest of a row -- `lanes_next`, `joins_in`, `edges_out` -- would be a per-row,
 /// per-frame clone of data this never reads.
 #[allow(clippy::too_many_arguments)]
@@ -883,10 +825,8 @@ pub(super) fn paint_history_graph_band(
         window,
         ui_scale::UiScale::from_window(window).with_appearance(theme.metrics),
     );
-    let stroke_width = grid.stroke_width;
     let col_gap = grid.col_gap;
     let margin_x = grid.margin_x;
-    let elbow_radius = grid.elbow_radius;
 
     let left = grid.snap(bounds.left());
     let (y_top, y_center, y_bottom) = grid.row_ys(bounds);
@@ -918,7 +858,9 @@ pub(super) fn paint_history_graph_band(
     let passes_through = |col: usize, lane: history_graph::LanePaint| {
         lane.incoming() && (draw_reserved || !lane.reserved()) || connect_from_top_col == Some(col)
     };
+    let node_center = point(left + node_x_offset, y_center);
     for top in [true, false] {
+        let mut half = HalfRow::new(node_center, if top { y_top } else { y_bottom }, grid);
         let winners = coalesced_lanes(
             lanes,
             pin_col,
@@ -936,8 +878,6 @@ pub(super) fn paint_history_graph_band(
         );
         for (col, lane) in winners {
             let x = x_for_col(col);
-            let from_y = if top { y_top } else { y_center };
-            let to_y = if !top { y_bottom } else { y_center };
             // The lane's own colour, not the node's: a branch head keeps the
             // descendant lane's colour above the node, and the commit below
             // paints its matching stub the same way -- including its wash, or the
@@ -948,11 +888,8 @@ pub(super) fn paint_history_graph_band(
             } else {
                 lane_wash_color(theme, lane.color_ix, row_ix, selected_lane)
             };
-            paint_lane_vertical(
+            half.vertical(
                 left + x,
-                from_y,
-                to_y,
-                stroke_width,
                 color,
                 lane.dotted()
                     || lane.reserved()
@@ -960,31 +897,16 @@ pub(super) fn paint_history_graph_band(
                 window,
             );
         }
-    }
-
-    // The node sits on a column no lane runs through, so it reaches the commit
-    // below by leaving horizontally and turning down -- the same shape a branch
-    // head's whisker takes. Both ends are pinned, so one past the edge collapses
-    // into a straight drop instead of turning out through the clipped edge.
-    if let Some(exit_col) = node.exit_col {
-        paint_node_to_lane(
-            left,
-            node_x_offset,
-            x_for_col(usize::from(exit_col)),
-            y_center,
-            y_bottom,
-            elbow_radius,
-            stroke_width,
-            node.color,
-            true,
-            window,
-        );
+        if !top && let Some(exit_col) = node.exit_col {
+            half.turn(left + x_for_col(usize::from(exit_col)), node.color, true);
+        }
+        half.paint(row_background, window);
     }
 
     paint_uncommitted_node(
         theme,
         grid,
-        point(left + node_x_offset, y_center),
+        node_center,
         node.color,
         row_background,
         bounds,
@@ -1013,7 +935,7 @@ fn graph_edge_x(margin_x: Pixels, margin_right: Pixels, width: Pixels) -> Pixels
 const LANE_STROKE_PX: f32 = 1.6;
 
 /// Lane geometry on the device-pixel grid. gpui snaps quads (straight runs) but
-/// not paths (elbows), so off-grid geometry drew one lane at two widths.
+/// not paths (curves), so off-grid geometry drew one lane at two widths.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct GraphGrid {
     scale_factor: f32,
@@ -1021,7 +943,7 @@ pub(super) struct GraphGrid {
     pub(super) margin_x: Pixels,
     pub(super) col_gap: Pixels,
     margin_right: Pixels,
-    pub(super) elbow_radius: Pixels,
+    pub(super) tangent_length: Pixels,
 }
 
 impl GraphGrid {
@@ -1038,7 +960,7 @@ impl GraphGrid {
             margin_x: snap(scale.px(HISTORY_GRAPH_MARGIN_X_PX) + growth * 0.5),
             col_gap: snap(scale.px(HISTORY_GRAPH_COL_GAP_PX) + growth),
             margin_right: snap(scale.px(HISTORY_GRAPH_MARGIN_RIGHT_PX) + growth * 0.5),
-            elbow_radius: scale.px(HISTORY_GRAPH_ELBOW_RADIUS_PX),
+            tangent_length: scale.px(HISTORY_GRAPH_TANGENT_PX),
         }
     }
 
@@ -1081,7 +1003,7 @@ fn snap_to_device(value: Pixels, scale_factor: f32) -> Pixels {
 /// A straight vertical run of a lane. A quad rather than a tessellated path:
 /// it is the same rectangle a butt-capped stroke yields, without lyon's per-path
 /// buffers, and verticals are most of what a row draws. Quads paint under any
-/// path in the layer, so only an elbow can now cover a straight run.
+/// path in the layer, so only a curve can now cover a straight run.
 pub(super) fn paint_vertical_segment(
     x: Pixels,
     y_from: Pixels,
@@ -1113,58 +1035,6 @@ pub(super) fn paint_lane_vertical(
         super::history_shapes::paint_dashed_vertical(x, from, to, width, color, window);
     } else {
         paint_vertical_segment(x, from, to, width, color, window);
-    }
-}
-
-/// A lane's elbow as a straight run, a rounded quarter turn, then a straight run.
-struct Elbow {
-    start: Point<Pixels>,
-    turn_start: Point<Pixels>,
-    control_a: Point<Pixels>,
-    control_b: Point<Pixels>,
-    turn_end: Point<Pixels>,
-    end: Point<Pixels>,
-}
-
-impl Elbow {
-    fn paint(&self, width: Pixels, color: gpui::Rgba, dotted: bool, window: &mut Window) {
-        if dotted {
-            // Dashes follow the curve; their straight runs stay crisp quads.
-            const STEPS: usize = 12;
-            let mut points: smallvec::SmallVec<[Point<Pixels>; STEPS + 3]> =
-                smallvec::SmallVec::new();
-            points.extend([self.start, self.turn_start]);
-            points.extend((1..=STEPS).map(|step| self.turn_point(step as f32 / STEPS as f32)));
-            points.push(self.end);
-            super::history_shapes::paint_dashed_polyline(&points, width, color, window);
-            return;
-        }
-        let mut path = gpui::PathBuilder::stroke(width);
-        path.move_to(self.start);
-        if self.turn_start != self.start {
-            path.line_to(self.turn_start);
-        }
-        path.cubic_bezier_to(self.turn_end, self.control_a, self.control_b);
-        path.line_to(self.end);
-        if let Ok(path) = path.build() {
-            gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintPath);
-            window.paint_path(path, color);
-        }
-    }
-
-    fn turn_point(&self, t: f32) -> Point<Pixels> {
-        let u = 1.0 - t;
-        let [a, b, c, d] = [
-            self.turn_start,
-            self.control_a,
-            self.control_b,
-            self.turn_end,
-        ];
-        let weights = [u * u * u, 3.0 * u * u * t, 3.0 * u * t * t, t * t * t];
-        point(
-            a.x * weights[0] + b.x * weights[1] + c.x * weights[2] + d.x * weights[3],
-            a.y * weights[0] + b.y * weights[1] + c.y * weights[2] + d.y * weights[3],
-        )
     }
 }
 
@@ -1226,7 +1096,7 @@ pub(super) fn paint_straight_connector(
     }
 }
 
-/// Whether two x-offsets draw as one line. A connector between them is no elbow.
+/// Whether two x-offsets draw as one line. A connector between them is no curve.
 fn same_x(a: Pixels, b: Pixels) -> bool {
     (a - b).abs() < px(0.5)
 }
@@ -1245,104 +1115,8 @@ fn edge_takes_node_colour(node_x: Pixels, x: Pixels, edge_x: Pixels) -> bool {
     same_x(node_x, edge_x) && same_x(x, edge_x)
 }
 
-/// Control-point ratio for approximating a circular quarter-arc with a cubic
-/// Bezier: `4/3 * (sqrt(2) - 1)`.
-const ELBOW_K: f32 = 0.552_284_7;
-
-/// Radius actually usable for a corner turning `dx` horizontally with `vertical`
-/// pixels of room. Clamped so a short jog or a small UI scale degrades into a
-/// tighter corner instead of overshooting past its own endpoints.
-fn elbow_radius(preferred: Pixels, dx: Pixels, vertical: Pixels) -> Pixels {
+fn tangent_length(preferred: Pixels, dx: Pixels, vertical: Pixels) -> Pixels {
     preferred.min(dx.abs()).min(vertical.max(px(0.0)))
-}
-
-/// Leaves the node horizontally, turns through a rounded corner, then runs
-/// straight down to the bottom of the row.
-#[allow(clippy::too_many_arguments)]
-fn paint_node_to_lane(
-    left: Pixels,
-    x_from: Pixels,
-    x_to: Pixels,
-    y_center: Pixels,
-    y_bottom: Pixels,
-    preferred_radius: Pixels,
-    stroke_width: Pixels,
-    color: gpui::Rgba,
-    dotted: bool,
-    window: &mut Window,
-) {
-    if same_x(x_from, x_to) {
-        if dotted {
-            paint_lane_vertical(
-                left + x_from,
-                y_center,
-                y_bottom,
-                stroke_width,
-                color,
-                true,
-                window,
-            );
-        } else {
-            paint_straight_connector(
-                point(left + x_from, y_center),
-                point(left + x_to, y_bottom),
-                stroke_width,
-                color,
-                window,
-            );
-        }
-        return;
-    }
-
-    let dx = x_to - x_from;
-    let dir = if dx > px(0.0) { 1.0 } else { -1.0 };
-    let r = elbow_radius(preferred_radius, dx, y_bottom - y_center);
-    let turn_x = x_to - r * dir;
-    let start = point(left + x_from, y_center);
-    let turn_start = if (turn_x - x_from).abs() > px(0.05) {
-        point(left + turn_x, y_center)
-    } else {
-        start
-    };
-    Elbow {
-        start,
-        turn_start,
-        control_a: point(left + turn_x + r * (dir * ELBOW_K), y_center),
-        control_b: point(left + x_to, y_center + r * (1.0 - ELBOW_K)),
-        turn_end: point(left + x_to, y_center + r),
-        end: point(left + x_to, y_bottom),
-    }
-    .paint(stroke_width, color, dotted, window);
-}
-
-/// Runs straight down the lane's own column from the top of the row, turns
-/// through a rounded corner, then runs horizontally into the node.
-#[allow(clippy::too_many_arguments)]
-fn paint_lane_to_node(
-    left: Pixels,
-    x_from: Pixels,
-    x_to: Pixels,
-    y_top: Pixels,
-    y_center: Pixels,
-    preferred_radius: Pixels,
-    stroke_width: Pixels,
-    color: gpui::Rgba,
-    dotted: bool,
-    window: &mut Window,
-) {
-    let dx = x_to - x_from;
-    let dir = if dx > px(0.0) { 1.0 } else { -1.0 };
-    let r = elbow_radius(preferred_radius, dx, y_center - y_top);
-
-    Elbow {
-        start: point(left + x_from, y_top),
-        turn_start: point(left + x_from, y_center - r),
-        control_a: point(left + x_from, y_center - r * (1.0 - ELBOW_K)),
-        control_b: point(left + x_from + r * (dir * ELBOW_K), y_center),
-        turn_end: point(left + x_from + r * dir, y_center),
-        end: point(left + x_to, y_center),
-    }
-    .paint(stroke_width, color, dotted, window);
 }
 
 /// Icon and uncommitted nodes share the author nodes' lane-coloured outline and
