@@ -34,124 +34,68 @@ fn x_key(x: Pixels) -> u32 {
 
 type LaneItem = (usize, history_graph::LanePaint);
 
-/// [`coalesced`] over a dense lane array without visiting every lane.
-///
-/// Columns before `pin_col` each draw at their own x, so every included lane
-/// there wins outright. Columns from `pin_col` on all draw at the edge x, where
-/// one geometry wants the last selected lane, or else the last lane: a backward
-/// scan finds it without hashing the whole frontier, and stops as soon as it
-/// has it. `extra_tail` carries the (selected, plain) winners of a second edge
-/// geometry the caller resolved from row summaries. Winners come out in
-/// `coalesced`'s order: plain ones by column, then selected ones by column.
 fn coalesced_lanes(
     lanes: &[history_graph::LanePaint],
     pin_col: usize,
-    selection_possible: bool,
+    selected: Option<usize>,
     include: impl Fn(usize, history_graph::LanePaint) -> bool,
-    selected: impl Fn(usize, history_graph::LanePaint) -> bool,
-    extra_tail: (Option<LaneItem>, Option<LaneItem>),
+    extra_tail: Option<LaneItem>,
 ) -> SmallVec<[LaneItem; 8]> {
-    let mut winners: SmallVec<[LaneItem; 8]> = SmallVec::new();
-    let mut chosen: SmallVec<[LaneItem; 2]> = SmallVec::new();
     let displayed = pin_col.min(lanes.len());
-    for (col, &lane) in lanes[..displayed].iter().enumerate() {
-        if include(col, lane) {
-            if selected(col, lane) {
-                chosen.push((col, lane));
-            } else {
-                winners.push((col, lane));
-            }
-        }
-    }
-    let mut tail_chosen = None;
-    let mut tail_plain = None;
-    for col in (displayed..lanes.len()).rev() {
-        let lane = lanes[col];
-        if !include(col, lane) {
-            continue;
-        }
-        if selection_possible && selected(col, lane) {
-            tail_chosen = Some((col, lane));
-            break;
-        }
-        if tail_plain.is_none() {
-            tail_plain = Some((col, lane));
-            if !selection_possible {
-                break;
-            }
-        }
-    }
-    let mut tail: SmallVec<[LaneItem; 2]> = SmallVec::new();
-    if tail_chosen.is_none() {
-        tail.extend(tail_plain);
-    }
-    if extra_tail.0.is_none() {
-        tail.extend(extra_tail.1);
-    }
-    tail.sort_unstable_by_key(|(col, _)| *col);
-    winners.extend(tail);
-    winners.extend(chosen);
-    let mut tail: SmallVec<[LaneItem; 2]> = SmallVec::new();
-    tail.extend(tail_chosen);
-    tail.extend(extra_tail.0);
-    tail.sort_unstable_by_key(|(col, _)| *col);
-    winners.extend(tail);
+    let mut winners: SmallVec<[LaneItem; 8]> = lanes[..displayed]
+        .iter()
+        .copied()
+        .enumerate()
+        .filter(|&(col, lane)| include(col, lane))
+        .collect();
+    let candidate = |col: usize| {
+        let lane = *lanes.get(col)?;
+        include(col, lane).then_some((col, lane))
+    };
+    let edge = selected
+        .filter(|&col| col >= pin_col)
+        .and_then(candidate)
+        .or_else(|| (displayed..lanes.len()).rev().find_map(candidate));
+    let mut tail = [edge, extra_tail];
+    tail.sort_unstable_by_key(|item| item.map(|(col, _)| (Some(col) == selected, col)));
+    winners.extend(tail.into_iter().flatten());
     winners
 }
 
-/// The row's continuations, coalesced like [`coalesced`] keyed on x and on
-/// whether the lane curves out of the node. Lanes born at the node that land on
-/// the edge line come from the row's summary, so an unpinned node never forces a
-/// scan of the pinned columns. Lanes `leaves_node` claims are left out: the
-/// caller draws them out of the node with the merge edges, and leaving them out
-/// here rather than after coalescing keeps them from winning an edge line other
-/// lanes still need drawn straight.
 fn continuing_winners(
     row: &history_graph::GraphRow,
     pin_col: usize,
     node_pinned: bool,
     draw_reserved: bool,
-    selection_possible: bool,
-    selected: impl Fn(usize, history_graph::LanePaint) -> bool,
+    selected: Option<usize>,
     leaves_node: impl Fn(usize, history_graph::LanePaint) -> bool,
 ) -> SmallVec<[LaneItem; 8]> {
-    let mut extra = (None, None);
-    if !node_pinned {
-        for &col in row.from_node_cols.iter().rev() {
-            let col = usize::from(col);
-            if col < pin_col {
-                break;
-            }
-            let Some(&lane) = row.lanes_next.get(col) else {
-                continue;
-            };
-            if !(lane.is_active() && lane.starts_at_node()) {
-                continue;
-            }
-            if selection_possible && selected(col, lane) {
-                extra.0 = Some((col, lane));
-                break;
-            }
-            if extra.1.is_none() {
-                extra.1 = Some((col, lane));
-                if !selection_possible {
-                    break;
-                }
-            }
-        }
-    }
+    let lanes = &row.lanes_next;
+    let visible = |col, lane: history_graph::LanePaint| {
+        lane.is_active() && (draw_reserved || !lane.reserved()) && !leaves_node(col, lane)
+    };
+    let edge_turn = |col: usize| {
+        let lane = *lanes.get(col)?;
+        (col >= pin_col && lane.starts_at_node() && visible(col, lane)).then_some((col, lane))
+    };
+    let turn = if node_pinned {
+        None
+    } else {
+        selected.and_then(edge_turn).or_else(|| {
+            row.from_node_cols
+                .iter()
+                .rev()
+                .map(|&col| usize::from(col))
+                .take_while(|&col| col >= pin_col)
+                .find_map(edge_turn)
+        })
+    };
     coalesced_lanes(
-        &row.lanes_next,
+        lanes,
         pin_col,
-        selection_possible,
-        |col, lane| {
-            lane.is_active()
-                && (draw_reserved || !lane.reserved())
-                && !(col >= pin_col && !node_pinned && lane.starts_at_node())
-                && !leaves_node(col, lane)
-        },
         selected,
-        extra,
+        |col, lane| (col < pin_col || node_pinned || !lane.starts_at_node()) && visible(col, lane),
+        turn,
     )
 }
 
@@ -212,7 +156,9 @@ pub(super) fn paint_history_graph(
         return;
     }
 
-    let lane = |identity, color| lane_segment_color(theme, identity, color, row_ix, selected_lane);
+    let lane = |col, identity, color| {
+        lane_segment_color(theme, col, identity, color, row_ix, selected_lane)
+    };
 
     let scale = ui_scale::UiScale::from_window(window).with_appearance(theme.metrics);
     let scaled_px = ui_scale::scaler(scale);
@@ -235,16 +181,15 @@ pub(super) fn paint_history_graph(
         {
             node_color
         } else {
-            lane(identity, color)
+            lane(col, identity, color)
         }
     };
     let paints_last = |col: usize, color_ix| {
         edge_paint_last(col >= columns.pin_col, || {
-            selected_lane.is_some_and(|lane| lane.covers(theme, row_ix, color_ix))
+            selected_lane.is_some_and(|lane| lane.covers(row_ix, col, color_ix))
         })
     };
     let pin_col = columns.pin_col;
-    let selection_possible = selected_lane.is_some_and(|lane| lane.covers_row(row_ix));
 
     let enters_from_top = |col: usize, lane: history_graph::LanePaint| {
         lane.is_active()
@@ -277,10 +222,9 @@ pub(super) fn paint_history_graph(
     let incoming = coalesced_lanes(
         &row.lanes_now,
         pin_col,
-        selection_possible,
+        selected_lane.and_then(|lane| lane.column_in(row_ix, &row.lanes_now)),
         |col, lane| enters_from_top(col, lane) && !joins_out_of(col),
-        |col, lane| paints_last(col, lane.color_ix),
-        (None, None),
+        None,
     );
     for (col, lane_paint) in incoming {
         let x = columns.x(col);
@@ -305,7 +249,11 @@ pub(super) fn paint_history_graph(
         if has_incoming_vertical(from) && !same_x(x, node_x) {
             above.turn(
                 left + x,
-                lane(edge.color_ix, layout.incoming(from, edge.color_ix)),
+                lane(
+                    join_col(row, from, edge.color_ix),
+                    edge.color_ix,
+                    layout.incoming(from, edge.color_ix),
+                ),
                 row.lanes_now[from].dotted() || !row.lanes_now[from].incoming(),
                 paints_last(from, edge.color_ix),
             );
@@ -330,8 +278,7 @@ pub(super) fn paint_history_graph(
         pin_col,
         same_x(node_x, edge_x),
         draw_reserved,
-        selection_possible,
-        |col, lane| paints_last(col, lane.color_ix),
+        selected_lane.and_then(|lane| lane.column_in(row_ix, &row.lanes_next)),
         leaves_node,
     );
     for (out_col, lane_paint) in continuing {
@@ -357,7 +304,7 @@ pub(super) fn paint_history_graph(
     let mut separated = SmallVec::<[u16; 2]>::new();
     for link in layout.merge_lanes(columns.merge_gaps) {
         let x = left + grid.gap_x(link.gap);
-        let color = lane(link.identity, link.color);
+        let color = lane(usize::from(link.target), link.identity, link.color);
         if link.starts {
             separated.push(link.target);
             below.turn(x, color, link.dotted, false);
@@ -378,7 +325,7 @@ pub(super) fn paint_history_graph(
         if !same_x(node_x, x) {
             below.turn(
                 left + x,
-                lane(edge.color_ix, layout.shared_color(edge)),
+                lane(col, edge.color_ix, layout.shared_color(edge)),
                 row.node_dotted,
                 paints_last(col, edge.color_ix),
             );
@@ -395,7 +342,7 @@ pub(super) fn paint_history_graph(
         {
             below.turn(
                 left + columns.x(col),
-                lane(next.color_ix, layout.outgoing(col, next.color_ix)),
+                lane(col, next.color_ix, layout.outgoing(col, next.color_ix)),
                 row.node_dotted,
                 paints_last(col, next.color_ix),
             );
@@ -532,178 +479,139 @@ pub(in crate::view) fn worktree_band_connect_from_top_col_in_window(
     }
 }
 
-/// The lane the selection sits on: the one lane that keeps full colour.
-///
-/// A colour index alone does not identify a lane. `pick_lane_color_ix` only
-/// avoids collisions between lanes that are alive *at the same time*, and it
-/// recycles freely after that, so a lane that ended near the top of the page and
-/// one born near the bottom routinely share an index. Matching on the index alone
-/// lit both, and the highlight read as two disjoint chains with washed-out rows
-/// between them. The row span pins it to the one lane: a lane's lifetime is a
-/// contiguous run of rows, so the span plus the colour is unambiguous — no other
-/// live lane can hold that colour anywhere inside it.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) struct SelectedLane {
+    pub(in crate::view) col: u16,
+    pub(in crate::view) from_merge: bool,
     pub(in crate::view) color_ix: history_graph::LaneColorIx,
-    /// First visible row the lane occupies in `lanes_now`.
-    first_row: usize,
-    /// Last such row, inclusive.
+    pub(in crate::view) first_row: usize,
     last_row: usize,
+    window_start: usize,
 }
 
 impl SelectedLane {
-    pub(in crate::view) fn relative_to(self, start: usize) -> Self {
-        if self.last_row < start {
-            Self::span(self.color_ix, usize::MAX - 1, usize::MAX - 1)
-        } else {
-            Self::span(
-                self.color_ix,
-                self.first_row.saturating_sub(start),
-                self.last_row - start,
-            )
+    pub(in crate::view) fn relative_to(self, window_start: usize) -> Self {
+        Self {
+            window_start,
+            ..self
         }
     }
 
     pub(in crate::view) fn span(
+        col: usize,
         color_ix: history_graph::LaneColorIx,
         first_row: usize,
         last_row: usize,
     ) -> Self {
         Self {
+            col: col as u16,
             color_ix,
             first_row,
             last_row,
+            window_start: 0,
+            from_merge: false,
         }
     }
-    /// Whether visible row `row_ix` lies in the lane's span at all. False means
-    /// no colour on the row can be the selected lane.
-    pub(in crate::view) fn covers_row(self, row_ix: usize) -> bool {
-        // `row_ix + 1 >= first_row` rather than `row_ix >= first_row - 1`, which
-        // underflows at the top of the page. The slack row is the lane's birth
-        // row: it draws the lane's lower half out of `lanes_next` one row above
-        // the first row that carries it in `lanes_now`.
-        row_ix + 1 >= self.first_row && row_ix <= self.last_row
+
+    fn covers_row(self, row_ix: usize) -> bool {
+        (self.first_row..=self.last_row).contains(&(self.window_start + row_ix))
     }
-    /// Whether the lane drawn in `color_ix` on visible row `row_ix` is this one.
+
+    fn column_in(self, row_ix: usize, lanes: &[history_graph::LanePaint]) -> Option<usize> {
+        let col = usize::from(self.col);
+        let lane = lanes.get(col)?;
+        (self.covers_row(row_ix) && lane.color_ix == self.color_ix).then_some(col)
+    }
+
     pub(in crate::view) fn covers(
         self,
-        theme: AppTheme,
         row_ix: usize,
+        col: usize,
         color_ix: history_graph::LaneColorIx,
     ) -> bool {
-        // Resolved colours, not indices. `GraphLanePalette::color_at` wraps at the
-        // palette's real length, so a theme supplying fewer colours than
-        // `GRAPH_LANE_PALETTE_SIZE` maps distinct indices onto one RGB. Two lanes
-        // the user cannot tell apart must not be drawn at two strengths on the
-        // same row; washing them together is the only reading that holds up.
-        if history_graph::lane_color(theme, color_ix)
-            != history_graph::lane_color(theme, self.color_ix)
-        {
-            return false;
-        }
-        self.covers_row(row_ix)
+        usize::from(self.col) == col && self.color_ix == color_ix && self.covers_row(row_ix)
     }
 }
 
-/// The lane `color_ix` occupies on `row`, whether it is carried into the row or
-/// starts at its node. Live lanes hold distinct colours, so this is exact.
-///
-/// `lanes_next` is consulted first because it is the column the lane *continues*
-/// in, and continuing is what [`selected_lane_at`] walks. `lanes_now` can hold
-/// the same colour in a paint-only column: a branch head that has fallen behind
-/// gets a fork whisker beside its node (`adopt_fork_color`), which exists on that
-/// one row and carries the same colour as the real lane starting below it.
-/// Resolving to the whisker collapsed the span to the anchor row alone, and every
-/// row of the branch the highlight was meant to light washed out instead.
-pub(in crate::view) fn lane_col_for_color(
+pub(in crate::view) fn selection_target(
     row: &history_graph::GraphRow,
-    color_ix: history_graph::LaneColorIx,
-) -> Option<usize> {
-    let matching = |lanes: &[history_graph::LanePaint]| {
-        lanes
-            .iter()
-            .position(|lane| lane.is_active() && lane.color_ix == color_ix)
-    };
-    matching(&row.lanes_next).or_else(|| matching(&row.lanes_now))
+    on_branch: Option<bool>,
+) -> (usize, history_graph::LaneColorIx) {
+    if let Some(on_branch) = on_branch {
+        let band = band_node_for(row, on_branch);
+        return (band.lane_col(row), band.color_ix);
+    }
+    (usize::from(row.node_col), row.node_color_ix)
 }
 
-/// Resolves the lane drawn in `color_ix` at `anchor_row` to its full row span.
-///
-/// Walks outwards while the lane's column keeps carrying its colour. A lane holds
-/// one column for its whole life and a new lane may not reuse a colour that ended
-/// on the row above it (`ended_colors` in `compute_graph`), so the run this finds
-/// starts and stops exactly where the lane does.
 pub(in crate::view) fn selected_lane_at(
     graph_rows: &[history_graph::GraphRow],
     anchor_row: usize,
-    color_ix: history_graph::LaneColorIx,
+    on_branch: Option<bool>,
 ) -> Option<SelectedLane> {
-    let col = lane_col_for_color(graph_rows.get(anchor_row)?, color_ix)?;
-    let occupies = |row_ix: usize| {
+    let (col, color) = selection_target(graph_rows.get(anchor_row)?, on_branch);
+    let continues = |row_ix: usize| {
         graph_rows
             .get(row_ix)
             .and_then(|row| row.lanes_now.get(col))
-            .is_some_and(|lane| lane.is_active() && lane.color_ix == color_ix)
+            .is_some_and(|lane| lane.incoming() && lane.color_ix == color)
     };
-
-    // A lane that starts at this row's node is only in `lanes_next` here; the
-    // first row carrying it is the next one down.
-    let start = if occupies(anchor_row) {
-        anchor_row
-    } else {
-        anchor_row + 1
-    };
-    if !occupies(start) {
-        // Nothing below carries it -- the lane ends here, or the page does.
-        return Some(SelectedLane {
-            color_ix,
-            first_row: anchor_row,
-            last_row: anchor_row,
-        });
+    let mut first = anchor_row;
+    while first > 0 && continues(first) {
+        first -= 1;
     }
-
-    let mut first_row = start;
-    while first_row > 0 && occupies(first_row - 1) {
-        first_row -= 1;
+    let mut last = anchor_row;
+    while continues(last + 1) {
+        last += 1;
     }
-    let mut last_row = start;
-    while occupies(last_row + 1) {
-        last_row += 1;
-    }
-    Some(SelectedLane {
-        color_ix,
-        first_row,
-        last_row,
-    })
+    let mut lane = SelectedLane::span(col, color, first, last);
+    let origin = &graph_rows[first];
+    lane.from_merge = col != usize::from(origin.node_col)
+        && origin
+            .lanes_next
+            .get(col)
+            .is_some_and(|lane| lane.starts_at_node());
+    Some(lane)
 }
 
-/// A lane's colour on row `row_ix`, washed out unless it is the selected lane.
-///
-/// The wash is a property of the *lane*, so a washed lane stays washed from top
-/// to bottom rather than flickering wherever it happens to touch the selected
-/// chain. `None` -- nothing selected -- leaves every lane at full strength.
-pub(super) fn lane_wash_color(
+pub(super) fn node_lane(
     theme: AppTheme,
+    col: usize,
     color_ix: history_graph::LaneColorIx,
     row_ix: usize,
     selected: Option<SelectedLane>,
+) -> (gpui::Rgba, Option<bool>) {
+    let related = selected.map(|lane| lane.covers(row_ix, col, color_ix));
+    (lane_wash_color(theme, color_ix, related), related)
+}
+
+fn lane_wash_color(
+    theme: AppTheme,
+    color_ix: history_graph::LaneColorIx,
+    related: Option<bool>,
 ) -> gpui::Rgba {
-    lane_segment_color(theme, color_ix, color_ix, row_ix, selected)
+    use crate::view::lane_colors::{LaneTone, lane_rgba};
+    let tone = if related == Some(false) {
+        LaneTone::Washed
+    } else {
+        LaneTone::Full
+    };
+    lane_rgba(theme, color_ix, tone)
 }
 
 fn lane_segment_color(
     theme: AppTheme,
+    col: usize,
     identity: history_graph::LaneColorIx,
     color_ix: history_graph::LaneColorIx,
     row_ix: usize,
     selected: Option<SelectedLane>,
 ) -> gpui::Rgba {
-    use crate::view::lane_colors::{LaneTone, lane_rgba};
-    let tone = match selected {
-        Some(selected) if !selected.covers(theme, row_ix, identity) => LaneTone::Washed,
-        _ => LaneTone::Full,
-    };
-    lane_rgba(theme, color_ix, tone)
+    lane_wash_color(
+        theme,
+        color_ix,
+        selected.map(|lane| lane.covers(row_ix, col, identity)),
+    )
 }
 
 /// How a band's node is painted: the column it sits on, its resolved colour, and
@@ -724,6 +632,20 @@ pub(in crate::view) struct BandNode {
     /// the band curves across into the commit below.
     pub(in crate::view) exit_col: u16,
     pub(in crate::view) color_ix: history_graph::LaneColorIx,
+}
+
+impl BandNode {
+    pub(super) fn lane_col(self, row: &history_graph::GraphRow) -> usize {
+        join_col(row, usize::from(self.exit_col), self.color_ix)
+    }
+}
+
+fn join_col(row: &history_graph::GraphRow, col: usize, color: history_graph::LaneColorIx) -> usize {
+    if row.node_color_ix == color && row.lanes_now.get(col).is_some_and(|lane| !lane.incoming()) {
+        usize::from(row.node_col)
+    } else {
+        col
+    }
 }
 
 /// Where a worktree's uncommitted node belongs on the row it sits above.
@@ -892,7 +814,7 @@ pub(super) fn paint_history_graph_band(
     // The same halves `band_lane_segments` describes, resolved lane by lane so
     // a wide frontier costs the band only its displayed columns.
     let pin_col = columns.pin_col;
-    let selection_possible = selected_lane.is_some_and(|lane| lane.covers_row(row_ix));
+
     let node_col = usize::from(node.col);
     let passes_through = |col: usize, lane: history_graph::LanePaint| {
         lane.incoming() && (draw_reserved || !lane.reserved()) || connect_from_top_col == Some(col)
@@ -903,17 +825,11 @@ pub(super) fn paint_history_graph_band(
         let winners = coalesced_lanes(
             lanes,
             pin_col,
-            selection_possible,
+            selected_lane.and_then(|lane| lane.column_in(row_ix, lanes)),
             |col, lane| {
                 lane.is_active() && (passes_through(col, lane) || (!top && col == node_col))
             },
-            |col, lane| {
-                edge_paint_last(same_x(columns.x(col), edge_x), || {
-                    selected_lane
-                        .is_some_and(|lane_sel| lane_sel.covers(theme, row_ix, lane.color_ix))
-                })
-            },
-            (None, None),
+            None,
         );
         for (col, lane) in winners {
             let x = columns.x(col);
@@ -922,11 +838,14 @@ pub(super) fn paint_history_graph_band(
             // paints its matching stub the same way -- including its wash, or the
             // seam between the two rows reappears. The exception is the edge line
             // beside a node on it, which matches the node like a commit row's.
-            let color = if col != node_col && edge_takes_node_colour(node_x_offset, x, edge_x) {
+            let color = if (col == node_col && !lane.incoming())
+                || (col != node_col && edge_takes_node_colour(node_x_offset, x, edge_x))
+            {
                 node.color
             } else {
                 lane_segment_color(
                     theme,
+                    col,
                     lane.color_ix,
                     layout.incoming(col, lane.color_ix),
                     row_ix,
@@ -946,7 +865,14 @@ pub(super) fn paint_history_graph_band(
             if !link.starts {
                 half.vertical(
                     left + grid.gap_x(link.gap),
-                    lane_segment_color(theme, link.identity, link.color, row_ix, selected_lane),
+                    lane_segment_color(
+                        theme,
+                        usize::from(link.target),
+                        link.identity,
+                        link.color,
+                        row_ix,
+                        selected_lane,
+                    ),
                     link.dotted,
                     window,
                 );

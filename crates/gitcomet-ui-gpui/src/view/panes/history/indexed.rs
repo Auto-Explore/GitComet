@@ -39,6 +39,25 @@ fn empty_decoration() -> HistoryDecorationRowVm {
 }
 
 impl Presentation {
+    fn window_selection(
+        &self,
+        key: &WindowKey,
+        decorations: &FxHashMap<usize, HistoryDecorationRowVm>,
+        cancellation: &CancellationToken,
+    ) -> gitcomet_core::services::Result<Option<HistoryLaneSelection>> {
+        let Some((row, branch)) = key.selection else {
+            return Ok(None);
+        };
+        let lane = self
+            .graph
+            .selected_lane(row, branch, key.start, cancellation)?;
+        Ok(history_lane_selection(
+            lane,
+            self.head_branch.as_deref(),
+            |row| decorations.get(&row),
+        ))
+    }
+
     fn window_base(
         &self,
         request: HistoryBaseCacheRequest,
@@ -134,7 +153,7 @@ pub(in crate::view) struct WindowCache {
     pub cache: HistoryCache,
     pub loaded: Vec<bool>,
     pub labels: Arc<[Option<SharedString>]>,
-    pub selected_lane: Option<crate::view::rows::history_graph_paint::SelectedLane>,
+    pub selected_lane: Option<HistoryLaneSelection>,
     key: WindowKey,
     // Keep pointer-based dependency identities alive for the lifetime of the cache.
     _presentation: Arc<Presentation>,
@@ -1088,21 +1107,13 @@ impl HistoryView {
                         // Retain the page, formatted text and geometry verbatim.
                         let mut cached = old_window.take().unwrap();
                         cancellation.check_cancelled()?;
+                        let revision = (task_key.tags_visible, task_key.tags_rev);
+                        let sparse = shown.decorations(revision, &tags);
                         if cached.key.selection != selection {
-                            cached.selected_lane = match selection {
-                                Some((row, branch)) => {
-                                    shown
-                                        .graph
-                                        .selected_lane(row, branch, start, &cancellation)?
-                                }
-                                None => None,
-                            };
+                            cached.selected_lane =
+                                shown.window_selection(&task_key, &sparse, &cancellation)?;
                         }
-                        if (cached.key.tags_visible, cached.key.tags_rev)
-                            != (task_key.tags_visible, task_key.tags_rev)
-                        {
-                            let sparse = shown
-                                .decorations((task_key.tags_visible, task_key.tags_rev), &tags);
+                        if (cached.key.tags_visible, cached.key.tags_rev) != revision {
                             cached.cache.decorations.row_vms = (start..end)
                                 .map(|row| {
                                     sparse.get(&row).cloned().unwrap_or_else(empty_decoration)
@@ -1123,14 +1134,6 @@ impl HistoryView {
                         .collect();
                     let graph = shown.graph.window(context.clone(), &cancellation)?;
                     let window_rows = start - context.start..end - context.start;
-                    let selected_lane = match selection {
-                        Some((row, branch)) => {
-                            shown
-                                .graph
-                                .selected_lane(row, branch, start, &cancellation)?
-                        }
-                        None => None,
-                    };
                     gitcomet_core::history_perf::record(
                         gitcomet_core::history_perf::Work::TextWindowBuild,
                     );
@@ -1290,7 +1293,7 @@ impl HistoryView {
                         },
                         loaded,
                         labels: graph.labels[window_rows].into(),
-                        selected_lane,
+                        selected_lane: shown.window_selection(&task_key, &sparse, &cancellation)?,
                         _presentation: shown,
                         _blocks: task_key
                             .blocks

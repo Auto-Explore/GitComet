@@ -600,18 +600,15 @@ fn history_table_row(
     // Where the first worktree chip starts, so the canvas can end the message
     // there. The chips' layer prepaints before the canvas paints.
     let worktree_chips_left = (!worktree_chips.is_empty()).then(Default::default);
-    let node_color_ix = graph_rows[graph_row_ix].node_color_ix;
-    let node_color = super::history_graph_paint::lane_wash_color(
+    let node = &graph_rows[graph_row_ix];
+    let (node_color, related) = super::history_graph_paint::node_lane(
         theme,
-        node_color_ix,
+        usize::from(node.node_col),
+        node.node_color_ix,
         graph_row_ix,
         selected_lane,
     );
-    let chip_style = history_lane_chip_style(
-        theme,
-        node_color,
-        selected_lane.map(|lane| lane.covers(theme, graph_row_ix, node_color_ix)),
-    );
+    let chip_style = history_lane_chip_style(theme, node_color, related);
     let commit_row = history_canvas::history_commit_row_canvas(
         theme,
         cx.entity(),
@@ -911,17 +908,13 @@ fn worktree_uncommitted_history_row(
         graph_row,
         summary.branch.is_some() && !summary.detached,
     );
-    // The node washes with its lane, like every other node in the graph -- the
-    // text beside it still follows the row's relation to the selection.
-    let node_color = super::history_graph_paint::lane_wash_color(
+    let (node_color, on_selected_lane) = super::history_graph_paint::node_lane(
         theme,
+        band_node.lane_col(graph_row),
         band_node.color_ix,
         visible_ix,
         selected_lane,
     );
-    // Everything on the row washes with the lane it sits on, text included.
-    let on_selected_lane =
-        selected_lane.map(|selected| selected.covers(theme, visible_ix, band_node.color_ix));
     let label_color = history_canvas::selection_related_summary_color(theme, on_selected_lane);
 
     // A pass-through band: whatever entered the commit below from above runs
@@ -1155,9 +1148,8 @@ fn working_tree_summary_history_row(
     // The connector washes with its lane, like every other node in the graph;
     // the label still follows the row's relation to the selection.
     // The pinned row sits above the newest commit, so it shares row 0's lanes.
-    let node_color =
-        super::history_graph_paint::lane_wash_color(theme, node_color_ix, 0, selected_lane);
-    let on_selected_lane = selected_lane.map(|selected| selected.covers(theme, 0, node_color_ix));
+    let (node_color, on_selected_lane) =
+        super::history_graph_paint::node_lane(theme, 0, node_color_ix, 0, selected_lane);
     let label_color = history_canvas::selection_related_summary_color(theme, on_selected_lane);
     let icon_count = |icon_path: &'static str, color: gpui::Rgba, count: usize| {
         div()

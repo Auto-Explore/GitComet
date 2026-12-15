@@ -13,6 +13,45 @@ fn commit(id: &str, parent_ids: &[&str]) -> Commit {
     }
 }
 
+#[test]
+fn selecting_a_branch_does_not_light_a_parallel_merge_with_the_same_color() {
+    let commits = [
+        commit("git-flow", &["flow-parent", "dev"]),
+        commit("curved-log", &["edge-fix"]),
+        commit("edge-fix", &["base"]),
+        commit("dev", &["base"]),
+        commit("flow-parent", &["base"]),
+        commit("base", &[]),
+    ];
+    let (rows, _) = history_graph::compute_graph_lanes_styled(
+        &commits,
+        ["git-flow", "curved-log", "dev"],
+        Some("dev"),
+        &[],
+        &rustc_hash::FxHashMap::from_iter([("git-flow", 53), ("curved-log", 53)]),
+    );
+    assert_ne!(rows[0].node_col, rows[1].node_col);
+    assert_eq!(rows[0].node_color_ix, rows[1].node_color_ix);
+    let theme = AppTheme::gitcomet_dark();
+    for (anchor, bright) in [(1, [1, 2]), (0, [0, 4]), (2, [1, 2])] {
+        let selection = selected_lane_at(&rows, anchor, None);
+        for ix in [0, 1, 2, 4] {
+            let visual = history_canvas::HistoryRowVisual::new(
+                theme,
+                &rows[ix],
+                ix,
+                selection,
+                gpui::rgba(0),
+            );
+            assert_eq!(
+                visual.lane == history_graph::lane_color(theme, 53),
+                bright.contains(&ix),
+                "selected {anchor}, row {ix}"
+            );
+        }
+    }
+}
+
 type GraphPaint = Rc<dyn Fn(&mut Window, &mut App)>;
 
 struct GraphPaintView(GraphPaint);
@@ -233,7 +272,7 @@ fn the_merge_stroke_keeps_the_parent_hue_and_one_tone_across_row_boundaries(
     let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     let col = usize::from(rows[1].node_col);
     assert_eq!(col, 1);
-    let selected = selected_lane_at(&rows, 3, 6).unwrap();
+    let selected = selected_lane_at(&rows, 3, None).unwrap();
     for selection in [None, Some(selected)] {
         let mut strokes = Vec::new();
         for (row, graph_row) in rows[..=3].iter().enumerate().skip(1) {
@@ -266,7 +305,7 @@ fn the_merge_stroke_keeps_the_parent_hue_and_one_tone_across_row_boundaries(
         }
         assert_eq!(strokes.len(), 4);
         if selection.is_none() {
-            assert_eq!(strokes[0], lane_wash_color(theme, 6, 1, None).into());
+            assert_eq!(strokes[0], history_graph::lane_color(theme, 6).into());
         }
         assert!(
             strokes.iter().all(|&stroke| stroke == strokes[0]),
@@ -298,7 +337,7 @@ fn a_shared_parent_gets_a_separate_line_all_the_way_to_its_node(cx: &mut gpui::T
         });
     let middle = (xs[0] + xs[1]) * 0.5;
     assert_eq!(straight_runs_at(&quads, middle), 2);
-    let dev = lane_wash_color(theme, rows[3].node_color_ix, 2, None);
+    let dev = history_graph::lane_color(theme, rows[3].node_color_ix);
     assert!(
         quads
             .iter()
@@ -345,7 +384,7 @@ fn the_selected_curve_wins_when_several_joins_share_the_edge(cx: &mut gpui::Test
         ["near", "solid", "dashed"],
         Some("main"),
         &[false, false, false, false, true],
-        &rustc_hash::FxHashMap::from_iter([("near", 6), ("solid", 6), ("dashed", 7)]),
+        &rustc_hash::FxHashMap::from_iter([("near", 6), ("solid", 7), ("dashed", 6)]),
     );
     let theme = AppTheme::gitcomet_dark();
     let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
@@ -353,8 +392,8 @@ fn the_selected_curve_wins_when_several_joins_share_the_edge(cx: &mut gpui::Test
     assert_eq!(base.joins_in.len(), 4);
     assert!(!base.lanes_now[3].dotted());
     assert!(base.lanes_now[4].dotted());
-    for (chosen, paths) in [(None, 3), (Some(7), 3), (Some(6), 2)] {
-        let selection = chosen.map(|color| SelectedLane::span(color, 0, 5));
+    for (chosen, paths) in [(None, 2), (Some(4), 3), (Some(3), 3), (Some(2), 3)] {
+        let selection = chosen.and_then(|anchor| selected_lane_at(&rows, anchor, None));
         let (_, xs, batches) = paint_row_with(
             &view,
             cx,
@@ -366,7 +405,7 @@ fn the_selected_curve_wins_when_several_joins_share_the_edge(cx: &mut gpui::Test
         assert_eq!(xs[3], xs[4]);
         assert_eq!(
             batches, paths,
-            "only the solid edge batches with its neighbor, {chosen:?}"
+            "only the unselected dashed edge batches with its neighbor, {chosen:?}"
         );
     }
 }

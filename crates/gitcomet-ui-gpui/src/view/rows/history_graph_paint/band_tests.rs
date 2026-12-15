@@ -85,7 +85,6 @@ fn a_behind_branchs_highlight_follows_the_fork_lane_not_the_commit() {
 /// branch washed out -- the failure `SelectedLane` exists to prevent.
 #[test]
 fn a_fork_whisker_does_not_collapse_the_highlight_to_one_row() {
-    let theme = AppTheme::gitcomet_dark();
     // The head commit: its own lane (colour 1) runs on to its descendant,
     // the branch's new lane (colour 7) is born at the node in that same
     // column, and the whisker marking the head sits beside it.
@@ -113,15 +112,15 @@ fn a_fork_whisker_does_not_collapse_the_highlight_to_one_row() {
     };
     let rows = [anchor, below(), below()];
 
-    let selected = selected_lane_at(&rows, 0, 7).expect("the lane resolves");
+    let selected = selected_lane_at(&rows, 0, Some(true)).expect("the lane resolves");
     assert_eq!(
         (selected.first_row, selected.last_row),
-        (1, 2),
+        (0, 2),
         "the span must follow the continuing lane, not the one-row whisker"
     );
     for row_ix in 0..rows.len() {
         assert!(
-            selected.covers(theme, row_ix, 7),
+            selected.covers(row_ix, 0, 7),
             "row {row_ix} is on the selected branch and must stay lit"
         );
     }
@@ -291,11 +290,7 @@ fn a_band_under_a_commit_row_has_no_connector() {
 /// A lane spanning every row of a short page, for wash tests that are about
 /// the colour rather than the span.
 fn whole_page_lane(color_ix: history_graph::LaneColorIx) -> SelectedLane {
-    SelectedLane {
-        color_ix,
-        first_row: 0,
-        last_row: usize::MAX,
-    }
+    SelectedLane::span(0, color_ix, 0, usize::MAX)
 }
 
 /// The wash is a property of the lane, not of the row: the painter routes
@@ -308,17 +303,17 @@ fn only_the_selected_lane_keeps_its_colour() {
     let other = 5u8;
 
     assert_eq!(
-        lane_wash_color(theme, other, 0, None),
+        node_lane(theme, 0, other, 0, None).0,
         history_graph::lane_color(theme, other),
         "with nothing selected every lane stays at full strength"
     );
     assert_eq!(
-        lane_wash_color(theme, selected, 0, Some(whole_page_lane(selected))),
+        node_lane(theme, 0, selected, 0, Some(whole_page_lane(selected))).0,
         history_graph::lane_color(theme, selected),
         "the selected commit's own lane is never washed"
     );
 
-    let washed = lane_wash_color(theme, other, 0, Some(whole_page_lane(selected)));
+    let washed = node_lane(theme, 0, other, 0, Some(whole_page_lane(selected))).0;
     assert_ne!(
         washed,
         history_graph::lane_color(theme, other),
@@ -348,21 +343,25 @@ fn a_node_is_washed_with_the_lane_it_sits_on() {
     let row = band(&[incoming(7)], 0);
 
     assert_eq!(
-        lane_wash_color(
+        node_lane(
             theme,
+            usize::from(row.node_col),
             row.node_color_ix,
             0,
             Some(whole_page_lane(row.node_color_ix))
-        ),
+        )
+        .0,
         history_graph::lane_color(theme, row.node_color_ix)
     );
     assert_ne!(
-        lane_wash_color(
+        node_lane(
             theme,
+            usize::from(row.node_col),
             row.node_color_ix,
             0,
             Some(whole_page_lane(row.node_color_ix + 1))
-        ),
+        )
+        .0,
         history_graph::lane_color(theme, row.node_color_ix)
     );
 }
@@ -376,63 +375,56 @@ fn a_node_is_washed_with_the_lane_it_sits_on() {
 fn a_lane_that_recycled_the_selected_colour_still_washes() {
     let theme = AppTheme::gitcomet_dark();
     let color_ix = 4u8;
-    let selected = SelectedLane {
-        color_ix,
-        first_row: 10,
-        last_row: 20,
-    };
+    let selected = SelectedLane::span(0, color_ix, 9, 20);
 
     for row_ix in [9usize, 10, 15, 20] {
         assert_eq!(
-            lane_wash_color(theme, color_ix, row_ix, Some(selected)),
+            node_lane(theme, 0, color_ix, row_ix, Some(selected)).0,
             history_graph::lane_color(theme, color_ix),
             "row {row_ix} is inside the selected lane's run (plus its birth row)"
         );
     }
     for row_ix in [0usize, 8, 21, 400] {
         assert_ne!(
-            lane_wash_color(theme, color_ix, row_ix, Some(selected)),
+            node_lane(theme, 0, color_ix, row_ix, Some(selected)).0,
             history_graph::lane_color(theme, color_ix),
             "row {row_ix} is a different lane that happens to share the colour"
         );
     }
 }
 
-/// `GraphLanePalette::color_at` wraps at the palette's real length, so a theme
-/// supplying fewer colours than `GRAPH_LANE_PALETTE_SIZE` maps distinct lane
-/// indices onto one RGB. Washing one and not the other put the same hue on the
-/// same row at two strengths, which reads as a rendering fault rather than a
-/// highlight.
 #[test]
-fn lanes_a_short_palette_paints_alike_wash_alike() {
-    let red = gpui::rgba(0xff0000ff);
-    let blue = gpui::rgba(0x0000ffff);
+fn matching_palette_entries_do_not_extend_the_selection() {
     let mut theme = AppTheme::gitcomet_dark();
-    theme.graph_lane_palette = crate::theme::GraphLanePalette::leaked_for_test(&[red, blue]);
-
-    // Index 2 wraps back onto index 0's colour.
+    theme.graph_lane_palette = crate::theme::GraphLanePalette::leaked_for_test(&[
+        gpui::rgba(0xff0000ff),
+        gpui::rgba(0x0000ffff),
+    ]);
+    let selected = Some(SelectedLane::span(0, 0, 0, 10));
     assert_eq!(
         history_graph::lane_color(theme, 0),
-        history_graph::lane_color(theme, 2),
-        "fixture must actually produce a collision"
+        history_graph::lane_color(theme, 2)
     );
+    for (col, color) in [(0, 2), (1, 2), (1, 0)] {
+        assert_ne!(
+            node_lane(theme, col, color, 5, selected).0,
+            history_graph::lane_color(theme, color)
+        );
+    }
+}
 
-    let selected = SelectedLane {
-        color_ix: 0,
-        first_row: 0,
-        last_row: 10,
-    };
-    assert_eq!(
-        lane_wash_color(theme, 2, 5, Some(selected)),
-        history_graph::lane_color(theme, 2),
-        "a lane the theme paints identically to the selected one must not be \
-         drawn at a second strength"
-    );
-    assert_ne!(
-        lane_wash_color(theme, 1, 5, Some(selected)),
-        history_graph::lane_color(theme, 1),
-        "a lane the theme really does paint differently still washes"
-    );
+#[test]
+fn consecutive_tips_can_reuse_a_column_and_color_without_sharing_a_selection() {
+    let mut first = band(&[born(6)], 0);
+    first.node_color_ix = 6;
+    first.lanes_next.clear();
+    let mut second = band(&[born(6)], 0);
+    second.node_color_ix = 6;
+    let rows = [first, second];
+    for anchor in 0..rows.len() {
+        let selection = selected_lane_at(&rows, anchor, None).unwrap();
+        assert_eq!((selection.first_row, selection.last_row), (anchor, anchor));
+    }
 }
 
 /// A lane's lifetime is a contiguous run of rows at one column, so the span
@@ -441,23 +433,26 @@ fn lanes_a_short_palette_paints_alike_wash_alike() {
 #[test]
 fn a_lanes_span_stops_where_the_lane_does() {
     let color_ix = 6u8;
-    let rows = vec![
+    let mut rows = vec![
         band(&[incoming(color_ix)], 0),
         band(&[incoming(color_ix)], 0),
         // The lane ends; the column is a hole for one row.
         band(&[history_graph::LanePaint::HOLE], 0),
         // A different lane recycles the colour further down.
-        band(&[incoming(color_ix)], 0),
+        band(&[born(color_ix)], 0),
     ];
+    for row in &mut rows {
+        row.node_color_ix = color_ix;
+    }
 
-    let top = selected_lane_at(&rows, 0, color_ix).expect("the anchor is on a lane");
+    let top = selected_lane_at(&rows, 0, None).expect("the anchor is on a lane");
     assert_eq!((top.first_row, top.last_row), (0, 1));
-    let bottom = selected_lane_at(&rows, 3, color_ix).expect("the anchor is on a lane");
+    let bottom = selected_lane_at(&rows, 3, None).expect("the anchor is on a lane");
     assert_eq!((bottom.first_row, bottom.last_row), (3, 3));
 
     let theme = AppTheme::gitcomet_dark();
     assert_ne!(
-        lane_wash_color(theme, color_ix, 3, Some(top)),
+        node_lane(theme, 0, color_ix, 3, Some(top)).0,
         history_graph::lane_color(theme, color_ix),
         "selecting the top lane must not light the recycled one below"
     );
@@ -500,18 +495,10 @@ fn a_reserved_lane_continues_only_when_drawn() {
     let mut row = band(&[born(0).with_reserved(true), born(1)], 1);
     row.lanes_now[0] = incoming(0).with_reserved(true);
     let cols = |draw_reserved| {
-        continuing_winners(
-            &row,
-            usize::MAX,
-            false,
-            draw_reserved,
-            false,
-            |_, _| false,
-            |_, _| false,
-        )
-        .iter()
-        .map(|(col, _)| *col)
-        .collect::<Vec<_>>()
+        continuing_winners(&row, usize::MAX, false, draw_reserved, None, |_, _| false)
+            .iter()
+            .map(|(col, _)| *col)
+            .collect::<Vec<_>>()
     };
     assert_eq!(cols(true), [0, 1]);
     assert_eq!(cols(false), [1]);

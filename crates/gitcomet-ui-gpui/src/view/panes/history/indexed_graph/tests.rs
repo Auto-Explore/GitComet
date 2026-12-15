@@ -9,6 +9,55 @@ fn raw(row: usize) -> [u8; 20] {
 }
 
 #[test]
+fn a_merge_side_lane_does_not_claim_the_merge_tip_in_the_sidebar() {
+    use crate::view::rows::history_graph_paint as paint;
+    let cancellation = CancellationToken::new();
+    let mut builder = HistoryIndexBuilder::new(
+        HistorySnapshot("merge-side".into()),
+        LogScope::AllBranches,
+        20,
+    )
+    .unwrap();
+    for (row, parents) in [vec![2, 1], vec![3], vec![3], vec![]]
+        .into_iter()
+        .enumerate()
+    {
+        let parents = parents.into_iter().map(raw).collect::<Vec<_>>();
+        builder
+            .push(&raw(row), parents.iter().map(|id| id.as_slice()), false)
+            .unwrap();
+    }
+    let index = builder.finish(&cancellation).unwrap();
+    let head = index.commit_id(0).unwrap();
+    let graph = IndexedGraph::build(
+        index,
+        &[],
+        &[],
+        &[],
+        Some("dev"),
+        Some(head.as_ref()),
+        &cancellation,
+    )
+    .unwrap();
+    let window = graph.window(0..4, &cancellation).unwrap();
+    let side = paint::selected_lane_at(&window.rows, 1, None).unwrap();
+    assert_eq!(
+        graph.selected_lane(1, None, 1, &cancellation).unwrap(),
+        Some(side.relative_to(1))
+    );
+    assert!(side.covers(
+        0,
+        usize::from(window.rows[1].node_col),
+        window.rows[1].node_color_ix
+    ));
+    let selected = history_lane_selection(Some(side), Some("dev"), |_| {
+        panic!("the merge tip belongs to the other lane")
+    })
+    .unwrap();
+    assert_eq!(selected.branch, None);
+}
+
+#[test]
 fn branch_line_style_uses_remote_branch_presence_and_survives_checkpoints() {
     use gitcomet_core::domain::Upstream;
     let count = CHECKPOINT_STRIDE + 4;
@@ -140,7 +189,7 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
             });
         }
         let index = builder.finish(&CancellationToken::new()).unwrap();
-        let branches = vec![
+        let mut branches = vec![
             Branch {
                 name: "main".into(),
                 target: commits[0].id.clone(),
@@ -158,6 +207,19 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
                 committed_at: None,
             },
         ];
+        let mut anchors = vec![0, 35, 1025, 3700];
+        if width > gitcomet_ui_kit::theme::GRAPH_LANE_PALETTE_SIZE {
+            for (ix, commit) in commits.iter().take(66).enumerate().skip(1) {
+                if ix != 35 {
+                    branches.push(Branch {
+                        name: format!("topic-{ix:02}"),
+                        target: commit.id.clone(),
+                        ..branches[1].clone()
+                    });
+                }
+            }
+            anchors.extend(1..66);
+        }
         let graph = IndexedGraph::build(
             index,
             &branches,
@@ -238,25 +300,21 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
                 &base.graph_rows[start..end],
                 "linear={linear} start={start}"
             );
-            for anchor in [0, 35, 1025, 3700] {
+            for &anchor in &anchors {
                 use crate::view::rows::history_graph_paint as paint;
                 for branch in [None, Some(false), Some(true)] {
-                    let color = branch.map_or(base.graph_rows[anchor].node_color_ix, |on_branch| {
-                        paint::band_node_for(&base.graph_rows[anchor], on_branch).color_ix
-                    });
-                    let expected = paint::selected_lane_at(&base.graph_rows, anchor, color);
+                    let expected = paint::selected_lane_at(&base.graph_rows, anchor, branch);
+                    if branch.is_none() {
+                        assert_eq!(expected.unwrap().col, base.graph_rows[anchor].node_col);
+                    }
                     let actual = graph
                         .selected_lane(anchor, branch, start, &CancellationToken::new())
                         .unwrap();
-                    for row in 0..window.rows.len() {
-                        for color in 0..8 {
-                            assert_eq!(
-                                actual.map(|lane| lane.covers(theme, row, color)),
-                                expected.map(|lane| lane.covers(theme, start + row, color)),
-                                "anchor={anchor} window={start} branch={branch:?}"
-                            );
-                        }
-                    }
+                    assert_eq!(
+                        actual,
+                        expected.map(|lane| lane.relative_to(start)),
+                        "anchor={anchor} window={start} branch={branch:?}"
+                    );
                 }
             }
             for (ix, label) in window.labels.iter().enumerate() {

@@ -90,10 +90,22 @@ fn a_shared_tip_goes_to_the_current_branch_then_local_then_by_name() {
 
 #[test]
 fn a_lane_washes_beside_another_selected_lane_or_an_unknown_one() {
-    assert_eq!(LaneTone::beside(3, LaneFocus::Nothing), LaneTone::Full);
-    assert_eq!(LaneTone::beside(3, LaneFocus::Lane(3)), LaneTone::Full);
-    assert_eq!(LaneTone::beside(3, LaneFocus::Lane(4)), LaneTone::Washed);
-    assert_eq!(LaneTone::beside(3, LaneFocus::Unknown), LaneTone::Washed);
+    assert_eq!(
+        LaneTone::beside("curved-log", &LaneFocus::Nothing),
+        LaneTone::Full
+    );
+    assert_eq!(
+        LaneTone::beside("curved-log", &LaneFocus::Lane(Some("curved-log".into()))),
+        LaneTone::Full
+    );
+    assert_eq!(
+        LaneTone::beside("git-flow", &LaneFocus::Lane(Some("curved-log".into()))),
+        LaneTone::Washed
+    );
+    assert_eq!(
+        LaneTone::beside("curved-log", &LaneFocus::Unknown),
+        LaneTone::Washed
+    );
     let theme = AppTheme::gitcomet_dark();
     assert_ne!(
         lane_rgba(theme, 3, LaneTone::Washed),
@@ -151,8 +163,8 @@ fn the_graph_draws_each_branch_tip_in_its_assigned_colour() {
 fn each_repository_keeps_its_own_selected_lane() {
     use gitcomet_state::model::RepoId;
     let mut selected = SelectedLaneColors::default();
-    assert!(selected.set(RepoId(1), LaneFocus::Lane(5)));
-    assert!(!selected.set(RepoId(1), LaneFocus::Lane(5)));
+    assert!(selected.set(RepoId(1), LaneFocus::Lane(Some("topic".into()))));
+    assert!(!selected.set(RepoId(1), LaneFocus::Lane(Some("topic".into()))));
     assert_eq!(selected.for_repo(RepoId(2)), LaneFocus::Nothing);
     assert!(!selected.is_settled(RepoId(2)));
     assert!(selected.set(RepoId(2), LaneFocus::Unknown));
@@ -164,9 +176,12 @@ fn each_repository_keeps_its_own_selected_lane() {
         selected.set(RepoId(2), LaneFocus::Nothing),
         "repo 2's log now says it highlights nothing"
     );
-    assert!(selected.is_settled(RepoId(2)) && selected.holds(RepoId(2), LaneFocus::Nothing));
+    assert!(selected.is_settled(RepoId(2)) && selected.holds(RepoId(2), &LaneFocus::Nothing));
     assert!(!selected.set(RepoId(2), LaneFocus::Nothing));
-    assert_eq!(selected.for_repo(RepoId(1)), LaneFocus::Lane(5));
+    assert_eq!(
+        selected.for_repo(RepoId(1)),
+        LaneFocus::Lane(Some("topic".into()))
+    );
     assert!(selected.set(RepoId(1), LaneFocus::Nothing));
     assert_eq!(selected.for_repo(RepoId(1)), LaneFocus::Nothing);
 }

@@ -146,6 +146,8 @@ pub(in crate::view) struct IndexedGraph {
 #[derive(Clone, Copy)]
 struct LaneSpan {
     first: u32,
+    from_node: bool,
+    from_merge: bool,
     last: u32,
     color: history_graph::LaneColorIx,
 }
@@ -392,6 +394,8 @@ impl IndexedGraph {
                 .unwrap()
                 .push(vec![LaneSpan {
                     first: 0,
+                    from_node: false,
+                    from_merge: false,
                     last: graph.projection.len() as u32 - 1,
                     color: 0,
                 }]);
@@ -420,14 +424,8 @@ impl IndexedGraph {
             if let Some(routes) = &mut routes {
                 routes.visit(row, &transition, &state.walk);
             }
-            if reusable.is_some() {
-                continue;
-            }
-            for (col, lane) in transition.now {
-                graph.change_span(col, row, lane);
-            }
-            for (col, lane) in transition.next {
-                graph.change_span(col, row + 1, lane);
+            if reusable.is_none() {
+                graph.record_spans(row, &transition);
             }
         }
         if let Some(routes) = routes {
@@ -437,7 +435,17 @@ impl IndexedGraph {
         Ok(graph)
     }
 
-    fn change_span(&mut self, col: usize, row: usize, lane: history_graph::LanePaint) {
+    fn record_spans(&mut self, row: usize, transition: &history_graph::GraphTransition) {
+        let node = usize::from(transition.paint.node_col);
+        for &(col, lane) in &transition.now {
+            self.change_span(col, row, lane, false);
+        }
+        for &(col, lane) in &transition.next {
+            self.change_span(col, row + 1, lane, col != node);
+        }
+    }
+
+    fn change_span(&mut self, col: usize, row: usize, lane: history_graph::LanePaint, side: bool) {
         let columns = Arc::get_mut(&mut self.lane_spans).expect("new geometry");
         columns.resize_with(columns.len().max(col + 1), Vec::new);
         let spans = &mut columns[col];
@@ -454,6 +462,8 @@ impl IndexedGraph {
         if lane.is_active() && row < self.projection.len() {
             spans.push(LaneSpan {
                 first: row as u32,
+                from_node: lane.starts_at_node(),
+                from_merge: side && lane.starts_at_node(),
                 last: self.projection.len() as u32 - 1,
                 color: lane.color_ix,
             });
@@ -618,12 +628,7 @@ impl IndexedGraph {
         let Some(row) = window.rows.first() else {
             return Ok(None);
         };
-        let color = on_branch.map_or(row.node_color_ix, |on_branch| {
-            paint::band_node_for(row, on_branch).color_ix
-        });
-        let Some(col) = paint::lane_col_for_color(row, color) else {
-            return Ok(None);
-        };
+        let (col, color) = paint::selection_target(row, on_branch);
         let start = if row
             .lanes_now
             .get(col)
@@ -640,9 +645,14 @@ impl IndexedGraph {
                 .filter(|span| span.first as usize <= start && span.color == color)
         });
         let (first, last) = span.map_or((anchor, anchor), |span| {
-            (span.first as usize, span.last as usize)
+            (
+                span.first as usize - usize::from(span.from_node),
+                span.last as usize,
+            )
         });
-        Ok(Some(SelectedLane::span(color, first, last)))
+        let mut selected = SelectedLane::span(col, color, first, last);
+        selected.from_merge = span.is_some_and(|span| span.from_merge);
+        Ok(Some(selected))
     }
 
     pub fn window(

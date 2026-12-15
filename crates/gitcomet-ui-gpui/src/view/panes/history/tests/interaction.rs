@@ -741,11 +741,10 @@ fn switching_same_graph_workspaces_highlights_the_new_heads_lane(cx: &mut gpui::
                     .visible_ix_by_commit
                     .get(&CommitId("feature-tip".into()))
                     .expect("feature HEAD should be visible");
-                let row = &cache.base.graph_rows[anchor_row];
                 let expected = crate::view::rows::history_graph_paint::selected_lane_at(
                     &cache.base.graph_rows,
                     anchor_row,
-                    row.node_color_ix,
+                    None,
                 );
                 let memo_anchor = history
                     .history_selected_lane_color_cache

@@ -794,6 +794,58 @@ fn three_commit_page() -> Arc<LogPage> {
     ))
 }
 
+#[gpui::test]
+fn sidebar_tracks_the_owner_of_a_selected_lane_even_when_colors_collide(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::lane_colors::{BranchLaneColors, LaneTone};
+    use gitcomet_ui_kit::theme::GRAPH_LANE_PALETTE_SIZE;
+    let mut branches = (0..=GRAPH_LANE_PALETTE_SIZE)
+        .map(|ix| branch(&format!("feature-{ix:02}"), "off-page"))
+        .collect::<Vec<_>>();
+    let colors = BranchLaneColors::new(&branches, &[], Some("dev"));
+    let last = branches.len() - 1;
+    let other = branches[..last]
+        .iter()
+        .position(|branch| colors.local(&branch.name) == colors.local(&branches[last].name))
+        .unwrap();
+    branches[last].target = CommitId("curves".into());
+    branches[other].target = CommitId("merge".into());
+    let curved = branches[last].name.clone();
+    let flow = branches[other].name.clone();
+    branches.push(branch("dev", "main"));
+    let page = Arc::new(log_page(
+        vec![
+            commit("merge", &["flow-parent", "main"], "merge"),
+            commit("curves", &["edge-fix"], "curves"),
+            commit("edge-fix", &["base"], "edge fix"),
+            commit("main", &["base"], "main"),
+            commit("flow-parent", &["base"], "flow parent"),
+            commit("base", &[], "base"),
+        ],
+        None,
+    ));
+    let (view, cx, mut state, store) = mount(cx, page);
+    state.repos[0].head_branch = Loadable::Ready("dev".into());
+    state.repos[0].head_branch_rev += 1;
+    state.repos[0].branches = Loadable::Ready(Arc::new(branches));
+    state.repos[0].branches_rev += 1;
+    for (anchor, owner, other) in [
+        ("curves", &curved, &flow),
+        ("merge", &flow, &curved),
+        ("edge-fix", &curved, &flow),
+    ] {
+        state.repos[0].history_state.selected_commit = Some(CommitId(anchor.into()));
+        store.replace_snapshot_for_test(Arc::new(state.clone()));
+        ensure_history_cache_for_tests(cx, &view, Arc::new(state.clone()));
+        wait_until(cx, "selected branch badge", |cx| {
+            let focus = published_lane(cx, RepoId(1));
+            LaneTone::beside(owner, &focus) == LaneTone::Full
+                && LaneTone::beside(other, &focus) == LaneTone::Washed
+        });
+    }
+}
+
 /// The sidebar fades its badges by the lane the log publishes. A tab's log
 /// rebuilds after a switch; publishing "no lane" meanwhile drew the badges at
 /// full colour for a frame before they washed out again.
@@ -848,7 +900,6 @@ fn returning_to_a_tab_keeps_its_published_lane_while_its_log_rebuilds(
 fn a_first_opened_tab_fades_badges_against_head_before_its_log_is_built(
     cx: &mut gpui::TestAppContext,
 ) {
-    use crate::view::lane_colors::HEAD_LANE_COLOR;
     let (view, cx, mut state, store) = mount(cx, three_commit_page());
     let mut other = other_tab(&state);
     other.head_branch = Loadable::Ready("main".into());
@@ -867,7 +918,7 @@ fn a_first_opened_tab_fades_badges_against_head_before_its_log_is_built(
     );
     assert_eq!(
         published_lane(cx, RepoId(2)),
-        LaneFocus::Lane(HEAD_LANE_COLOR)
+        LaneFocus::Lane(Some("main".into()))
     );
 
     wait_until(cx, "second tab's log", |cx| {
@@ -875,7 +926,7 @@ fn a_first_opened_tab_fades_badges_against_head_before_its_log_is_built(
     });
     assert_eq!(
         published_lane(cx, RepoId(2)),
-        LaneFocus::Lane(HEAD_LANE_COLOR),
+        LaneFocus::Lane(Some("main".into())),
         "the built log highlights the lane that was guessed"
     );
 }

@@ -177,7 +177,7 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                             move |bounds, (), window, app| {
                                 let theme = AppTheme::gitcomet_dark();
                                 let background = gpui::rgba(0x202020ff);
-                                let selected = Some(SelectedLane::span(1, 0, 100));
+                                let selected = Some(SelectedLane::span(1, 1, 0, 100));
                                 if band {
                                     paint_history_graph_band(
                                         theme,
@@ -189,12 +189,14 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                                         selected,
                                         BandNodePaint {
                                             col: row.node_col,
-                                            color: lane_wash_color(
+                                            color: node_lane(
                                                 theme,
+                                                usize::from(row.node_col),
                                                 row.node_color_ix,
                                                 10,
                                                 selected,
-                                            ),
+                                            )
+                                            .0,
                                             exit_col: None,
                                         },
                                         false,

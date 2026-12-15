@@ -520,16 +520,17 @@ impl HistoryRowVisual {
         selected_lane: Option<super::history_graph_paint::SelectedLane>,
         background: gpui::Rgba,
     ) -> Self {
+        let (lane, related_to_selection) = super::history_graph_paint::node_lane(
+            theme,
+            usize::from(row.node_col),
+            row.node_color_ix,
+            row_ix,
+            selected_lane,
+        );
         Self {
-            lane: super::history_graph_paint::lane_wash_color(
-                theme,
-                row.node_color_ix,
-                row_ix,
-                selected_lane,
-            ),
+            lane,
             background,
-            related_to_selection: selected_lane
-                .map(|lane| lane.covers(theme, row_ix, row.node_color_ix)),
+            related_to_selection,
         }
     }
 }

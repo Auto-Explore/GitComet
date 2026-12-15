@@ -53,18 +53,11 @@ fn displayed_column_coalescing_matches_generic_coalescing() {
         let connect = xorshift(&mut state)
             .is_multiple_of(2)
             .then(|| (xorshift(&mut state) % len.max(1) as u64) as usize);
-        let selection: Option<u8> = match xorshift(&mut state) % 3 {
-            0 => None,
-            1 => Some((xorshift(&mut state) % 6) as u8),
-            // A colour absent from the frontier: the scan must run out cleanly.
-            _ => Some(9),
-        };
-        let paints_last = |col: usize, color_ix: u8| {
-            edge_paint_last(same_x(x_for_col(col), edge_x), || {
-                selection == Some(color_ix)
-            })
-        };
-        let selection_possible = selection.is_some();
+        let selection = xorshift(&mut state)
+            .is_multiple_of(2)
+            .then(|| (xorshift(&mut state) % (len as u64 + 1)) as usize);
+        let paints_last =
+            |col: usize| edge_paint_last(same_x(x_for_col(col), edge_x), || selection == Some(col));
 
         let include = |col: usize, lane: LanePaint| {
             lane.is_active() && (lane.incoming() || connect == Some(col)) && !joins_out_of(col)
@@ -76,16 +69,9 @@ fn displayed_column_coalescing_matches_generic_coalescing() {
                 .enumerate()
                 .filter(|&(col, lane)| include(col, lane)),
             |(col, _)| x_key(x_for_col(col)),
-            |(col, lane)| paints_last(col, lane.color_ix),
+            |(col, _)| paints_last(col),
         );
-        let actual = coalesced_lanes(
-            &lanes,
-            pin_col,
-            selection_possible,
-            include,
-            |col, lane| paints_last(col, lane.color_ix),
-            (None, None),
-        );
+        let actual = coalesced_lanes(&lanes, pin_col, selection, include, None);
         assert_eq!(
             actual.as_slice(),
             expected.as_slice(),
@@ -118,15 +104,14 @@ fn displayed_column_coalescing_matches_generic_coalescing() {
                     lane.starts_at_node() && !same_x(node_x, x_for_col(col)),
                 )
             },
-            |(col, lane)| paints_last(col, lane.color_ix),
+            |(col, _)| paints_last(col),
         );
         let actual = continuing_winners(
             &row,
             pin_col,
             same_x(node_x, edge_x),
             true,
-            selection_possible,
-            |col, lane| paints_last(col, lane.color_ix),
+            selection,
             leaves_node,
         );
         assert_eq!(
@@ -146,7 +131,7 @@ fn displayed_column_coalescing_matches_generic_coalescing() {
                     }
                 }),
                 |segment| x_key(x_for_col(segment.col)),
-                |segment| paints_last(segment.col, segment.color_ix),
+                |segment| paints_last(segment.col),
             )
             .into_iter()
             .map(|segment| (segment.col, segment.color_ix))
@@ -154,13 +139,12 @@ fn displayed_column_coalescing_matches_generic_coalescing() {
             let actual: Vec<(usize, u8)> = coalesced_lanes(
                 &lanes,
                 pin_col,
-                selection_possible,
+                selection,
                 |col, lane| {
                     lane.is_active()
                         && (lane.incoming() || connect == Some(col) || (!top && col == node_col))
                 },
-                |col, lane| paints_last(col, lane.color_ix),
-                (None, None),
+                None,
             )
             .into_iter()
             .map(|(col, lane)| (col, lane.color_ix))
@@ -183,22 +167,21 @@ fn displayed_column_coalescing_visits_only_displayed_columns_and_the_edge_winner
     let lanes: Vec<LanePaint> = (0..5261)
         .map(|col| LanePaint::lane((col % 64) as u8, true, false))
         .collect();
-    let last_color = lanes.last().unwrap().color_ix;
-    for selection in [None, Some(last_color)] {
+    for selection in [None, Some(0), Some(pin_col), Some(2713), Some(5260)] {
         let visited = std::cell::Cell::new(0usize);
         let winners = coalesced_lanes(
             &lanes,
             pin_col,
-            selection.is_some(),
+            selection,
             |_, lane| {
                 visited.set(visited.get() + 1);
                 lane.is_active() && lane.incoming()
             },
-            |col, lane| col >= pin_col && selection == Some(lane.color_ix),
-            (None, None),
+            None,
         );
         assert_eq!(winners.len(), pin_col + 1, "{selection:?}");
-        assert_eq!(winners.last().map(|(col, _)| *col), Some(5260));
+        let expected = selection.filter(|&col| col >= pin_col).unwrap_or(5260);
+        assert_eq!(winners.last().map(|(col, _)| *col), Some(expected));
         assert!(
             visited.get() <= pin_col + 1,
             "{selection:?}: visited {} lanes",
@@ -215,15 +198,7 @@ fn displayed_column_coalescing_visits_only_displayed_columns_and_the_edge_winner
             is_merge: false,
             from_node_cols: Default::default(),
         };
-        let continuing = continuing_winners(
-            &row,
-            pin_col,
-            false,
-            true,
-            selection.is_some(),
-            |col, lane| col >= pin_col && selection == Some(lane.color_ix),
-            |_, _| false,
-        );
+        let continuing = continuing_winners(&row, pin_col, false, true, selection, |_, _| false);
         assert_eq!(continuing.len(), pin_col + 1, "{selection:?}");
     }
 }
