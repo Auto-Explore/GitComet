@@ -518,7 +518,7 @@ impl SettingsCategory {
                 "change tracking untracked files open next file automatically stage unstage discard last change"
             }
             Self::Diff => {
-                "diff engine difftastic structural line by line mode scroll sync show whitespace changes reveal whitespace characters \
+                "diff engine difftastic structural line by line mode scroll sync show whitespace changes ignore case reveal whitespace characters \
                  word wrap show line numbers unified split render comments as italic font style \
                  external diff tool command difftool meld diffuse beyond compare use git default reset diff.guitool diff.tool \
                  external merge tool external merge command mergetool merge.guitool merge.tool kdiff3"
@@ -686,6 +686,7 @@ pub(crate) struct SettingsWindowView {
     terminal_status: Option<TerminalSettingsStatus>,
     diff_content_mode: DiffContentMode,
     diff_whitespace_mode: DiffWhitespaceMode,
+    diff_case_mode: DiffCaseMode,
     diff_engine: DiffEngine,
     diff_view_mode: DiffViewMode,
     diff_reveal_whitespace_chars: bool,
@@ -1136,6 +1137,7 @@ impl SettingsWindowView {
         let diff_scroll_sync = ui_preferences.diff.scroll_sync;
         let diff_content_mode = ui_preferences.diff.content_mode;
         let diff_whitespace_mode = ui_preferences.diff.whitespace_mode;
+        let diff_case_mode = ui_preferences.diff.case_mode;
         let diff_engine = ui_preferences.diff.engine;
         let diff_view_mode = ui_preferences.diff.view_mode;
         let diff_reveal_whitespace_chars = ui_preferences.diff.reveal_whitespace_chars;
@@ -1539,6 +1541,7 @@ impl SettingsWindowView {
             terminal_status: None,
             diff_content_mode,
             diff_whitespace_mode,
+            diff_case_mode,
             diff_engine,
             diff_view_mode,
             diff_reveal_whitespace_chars,

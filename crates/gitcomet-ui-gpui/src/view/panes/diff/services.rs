@@ -2,8 +2,8 @@ use super::DiffRenderer;
 use crate::view::documents::buffers::DocumentOwner;
 use crate::view::tooltip_host::TooltipHost;
 use crate::view::{
-    ChangeTrackingView, DiffContentMode, DiffViewMode, DiffWhitespaceMode, ErrorReport,
-    PopoverRequest, StatusSection, components,
+    ChangeTrackingView, DiffCaseMode, DiffContentMode, DiffViewMode, DiffWhitespaceMode,
+    ErrorReport, PopoverRequest, StatusSection, components,
 };
 use gitcomet_core::domain::{DiffArea, DiffTarget};
 use gitcomet_state::model::RepoId;
@@ -15,6 +15,7 @@ use std::sync::Arc;
 pub(in crate::view) enum DiffPreference {
     Content(DiffContentMode),
     Whitespace(DiffWhitespaceMode),
+    Case(DiffCaseMode),
     RevealWhitespace(bool),
     Wrap(bool),
     LineNumbers(bool),

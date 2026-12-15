@@ -1654,8 +1654,10 @@ impl PopoverHost {
                                 crate::view::menu_presentation::entry_presentation(
                                     label.as_ref(),
                                     icon,
+                                    action.as_ref(),
                                     reserve_icon_column,
                                 );
+                            let tone = model.entry_tones.get(&ix).copied().unwrap_or(tone);
                             let row = components::ContextMenuEntry::new(
                                 ("context_menu_entry", ix),
                                 label,

@@ -199,6 +199,7 @@ pub(in super::super) struct PopoverHost {
     change_tracking_view: ChangeTrackingView,
     diff_content_mode: DiffContentMode,
     diff_whitespace_mode: DiffWhitespaceMode,
+    diff_case_mode: DiffCaseMode,
     diff_reveal_whitespace_chars: bool,
     diff_word_wrap: bool,
     diff_show_line_numbers: bool,

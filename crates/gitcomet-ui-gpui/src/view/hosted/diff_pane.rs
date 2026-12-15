@@ -187,11 +187,17 @@ impl DiffPaneView {
             .unwrap_or_else(|| self.environment.preferences.read(cx).diff.engine)
     }
 
-    fn whitespace_mode(&self, cx: &App) -> DiffWhitespaceMode {
+    fn comparison(&self, cx: &App) -> DiffComparison {
         self.renderer
             .as_ref()
-            .map(|pane| pane.read(cx).diff_whitespace_mode)
-            .unwrap_or_else(|| self.environment.preferences.read(cx).diff.whitespace_mode)
+            .map(|pane| pane.read(cx).diff_comparison())
+            .unwrap_or_else(|| {
+                let diff = &self.environment.preferences.read(cx).diff;
+                DiffComparison {
+                    whitespace: diff.whitespace_mode,
+                    case: diff.case_mode,
+                }
+            })
     }
 
     fn binding(&self) -> Option<crate::view::pane_store::DiffBinding> {
@@ -504,7 +510,7 @@ impl DiffPaneView {
                 None,
                 std::path::PathBuf::new(),
                 self.effective_engine(cx),
-                self.whitespace_mode(cx),
+                self.comparison(cx),
             ))
         });
         self.set_file_cache(cache, cx);
@@ -557,7 +563,7 @@ impl DiffPaneView {
                         patch.as_ref(),
                         &workdir,
                         self.effective_engine(cx),
-                        self.whitespace_mode(cx),
+                        self.comparison(cx),
                     )
                 })
                 .cloned()
@@ -568,7 +574,7 @@ impl DiffPaneView {
                             patch.as_ref(),
                             workdir,
                             self.effective_engine(cx),
-                            self.whitespace_mode(cx),
+                            self.comparison(cx),
                         )
                         .with_prefetch(self.current_prefetch.clone()),
                     )
@@ -751,12 +757,12 @@ impl DiffPaneView {
             return;
         };
         let engine = self.effective_engine(cx);
-        let whitespace = self.whitespace_mode(cx);
+        let comparison = self.comparison(cx);
         if let Some(target) = &target
             && self
                 .next_file
                 .as_ref()
-                .is_some_and(|next| next.matches(target, engine, whitespace))
+                .is_some_and(|next| next.matches(target, engine, comparison))
         {
             return;
         }
@@ -764,7 +770,7 @@ impl DiffPaneView {
             previous.cancel();
         }
         let Some(next) =
-            target.and_then(|target| PrefetchedFileDiff::new(target, engine, whitespace))
+            target.and_then(|target| PrefetchedFileDiff::new(target, engine, comparison))
         else {
             return;
         };

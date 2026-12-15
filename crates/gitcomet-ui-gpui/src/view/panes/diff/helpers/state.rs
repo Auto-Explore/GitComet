@@ -168,21 +168,27 @@ pub(in crate::view) enum CollapsedDiffExpansionKind {
     Short,
 }
 
+#[derive(Default)]
+pub(in crate::view::panes::diff) struct PatchLineKinds {
+    pub(in crate::view::panes::diff) original: Vec<gitcomet_core::domain::DiffLineKind>,
+    pub(in crate::view::panes::diff) visual: Vec<gitcomet_core::domain::DiffLineKind>,
+    pub(in crate::view::panes::diff) case_only: Vec<bool>,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub(in crate::view) struct CollapsedDiffHunk {
     pub(in crate::view) src_ix: usize,
     pub(in crate::view) base_row_start: usize,
     pub(in crate::view) base_row_end_exclusive: usize,
-    pub(in crate::view) has_additions: bool,
-    pub(in crate::view) has_removals: bool,
-    pub(in crate::view) reveal_up_lines: usize,
-    pub(in crate::view) reveal_down_lines: usize,
+    pub(in crate::view) case_only: bool,
+    pub(in crate::view) reveal: CollapsedDiffReveal,
 }
 
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) struct CollapsedDiffReveal {
     pub(in crate::view) up_lines: usize,
     pub(in crate::view) down_lines: usize,
+    pub(in crate::view) case_changes: bool,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -190,7 +196,7 @@ pub(in crate::view) struct CollapsedDiffProjectionIdentity {
     pub(in crate::view) repo_id: DiffSourceId,
     pub(in crate::view) diff_target: DiffTarget,
     pub(in crate::view) file_path: std::path::PathBuf,
-    pub(in crate::view) diff_whitespace_mode: DiffWhitespaceMode,
+    pub(in crate::view) comparison: DiffComparison,
     pub(in crate::view) patch_content_signature: Option<u64>,
     pub(in crate::view) file_content_signature: Option<u64>,
 }
@@ -603,6 +609,7 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) diff_scroll_sync: DiffScrollSync,
     pub(in crate::view) diff_content_mode: DiffContentMode,
     pub(in crate::view) diff_whitespace_mode: DiffWhitespaceMode,
+    pub(in crate::view) diff_case_mode: DiffCaseMode,
     pub(in crate::view) diff_split_ratio: f32,
     pub(in crate::view) diff_engine_default: DiffEngine,
     pub(in crate::view) diff_engine_override: Option<DiffEngineOverride>,
@@ -634,8 +641,7 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) diff_language_for_src_ix: Vec<Option<rows::DiffSyntaxLanguage>>,
     pub(in crate::view) diff_yaml_block_scalar_for_src_ix: Vec<bool>,
     pub(in crate::view) diff_click_kinds: Vec<DiffClickKind>,
-    pub(in crate::view) diff_line_kind_for_src_ix: Vec<gitcomet_core::domain::DiffLineKind>,
-    pub(in crate::view) diff_visual_line_kind_for_src_ix: Vec<gitcomet_core::domain::DiffLineKind>,
+    pub(in crate::view::panes::diff) patch_line_kinds: PatchLineKinds,
     pub(in crate::view) diff_hide_unified_header_for_src_ix: Vec<bool>,
     pub(in crate::view) diff_header_display_cache: FxHashMap<usize, SharedString>,
     pub(in crate::view) diff_split_cache: Arc<[PatchSplitRow]>,
@@ -781,7 +787,7 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) file_diff_cache_repo_id: Option<DiffSourceId>,
     pub(in crate::view) file_diff_cache_rev: u64,
     pub(in crate::view) file_diff_cache_content_signature: Option<u64>,
-    pub(in crate::view) file_diff_cache_whitespace_mode: DiffWhitespaceMode,
+    pub(in crate::view) file_diff_cache_comparison: DiffComparison,
     pub(in crate::view) file_diff_cache_engine: DiffEngine,
     pub(in crate::view) file_diff_cancellation: gitcomet_core::services::CancellationToken,
     pub(in crate::view) file_diff_cache_target: Option<DiffTarget>,
