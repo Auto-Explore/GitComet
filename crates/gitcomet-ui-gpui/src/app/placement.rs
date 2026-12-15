@@ -2,6 +2,47 @@
 
 use super::*;
 
+#[cfg(target_os = "linux")]
+/// WSLg sends a 0x0 Wayland configure on fullscreen exit, leaving the size
+/// up to the client. GPUI handles this for unmaximize, but on fullscreen
+/// exit it can leave the surface at desktop size without a bounds event.
+pub(super) fn prepare_wslg_fullscreen_exit(window: &Window, cx: &mut App) {
+    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
+    use std::time::Duration;
+    if !crate::view::wslg::active(cx) {
+        return;
+    }
+    let WindowBounds::Fullscreen(normal) = window.window_bounds() else {
+        return;
+    };
+    if !matches!(
+        HasWindowHandle::window_handle(window).map(|h| h.as_raw()),
+        Ok(RawWindowHandle::Wayland(_))
+    ) {
+        return;
+    }
+    let handle = window.window_handle();
+    let fullscreen_size = window.bounds().size;
+    cx.spawn(async move |cx| {
+        for _ in 0..20 {
+            smol::Timer::after(Duration::from_millis(16)).await;
+            let pending = handle.update(cx, |_, window, _| {
+                if window.is_fullscreen() {
+                    return true;
+                }
+                if !window.is_maximized() && window.bounds().size == fullscreen_size {
+                    window.resize(normal.size);
+                }
+                false
+            });
+            if !matches!(pending, Ok(true)) {
+                break;
+            }
+        }
+    })
+    .detach();
+}
+
 pub(super) fn frame_from_bounds(bounds: Bounds<Pixels>) -> session::SavedWindowFrame {
     let x: f32 = bounds.origin.x.into();
     let y: f32 = bounds.origin.y.into();
@@ -216,6 +257,22 @@ where
     };
     let reported_frame = frame_from_bounds(window.window_bounds().get_bounds());
     let normal_frame = captured_normal_frame(state, reported_frame, previous);
+    // Xwayland adds the frame decorations to the restored local origin on
+    // every open. Once Windows supplies the position, keep the old local
+    // origin so it doesn't drift, but still capture the new client size.
+    #[cfg(target_os = "linux")]
+    let normal_frame = if crate::view::wslg::active(app)
+        && let Some(previous) = previous.filter(|p| p.wslg_position.is_some())
+        && let Some(frame) = previous.normal_frame
+    {
+        session::SavedWindowFrame {
+            x: frame.x,
+            y: frame.y,
+            ..normal_frame
+        }
+    } else {
+        normal_frame
+    };
     let tiled = match window.window_decorations() {
         gpui::Decorations::Client { tiling }
             if tiling.top || tiling.left || tiling.right || tiling.bottom =>
@@ -231,6 +288,9 @@ where
     };
     session::PortableWindowPlacement {
         normal_frame: Some(normal_frame),
+        // A Linux bounds notification cannot tell us where Windows put the
+        // RemoteApp surface. Only the WSLg observer updates this coordinate.
+        wslg_position: previous.and_then(|placement| placement.wslg_position),
         captured_visible_frame: display
             .as_ref()
             .map(|display| frame_from_bounds(display.visible_bounds())),

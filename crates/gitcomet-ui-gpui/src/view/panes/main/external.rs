@@ -15,6 +15,9 @@ use gpui::{App, Entity, MouseDownEvent, MouseMoveEvent, WeakEntity, Window, div}
 pub(super) struct ExternalDiff {
     main_window: gpui::AnyWindowHandle,
     window: Option<gpui::AnyWindowHandle>,
+    /// The last Windows move can arrive after GPUI closes the surface.
+    #[cfg(target_os = "linux")]
+    last_wslg_window: Option<gpui::WindowId>,
     pub(super) placement: Option<session::PortableWindowPlacement>,
     /// A window gate covers the app.
     blocked: bool,
@@ -28,6 +31,8 @@ impl ExternalDiff {
         Self {
             main_window,
             window: None,
+            #[cfg(target_os = "linux")]
+            last_wslg_window: None,
             placement: None,
             blocked: false,
             closed: None,
@@ -44,6 +49,32 @@ struct ExternalDiffView {
 }
 
 impl GitCometView {
+    #[cfg(all(test, target_os = "linux"))]
+    pub(in crate::view) fn watch_wslg_preview(
+        window: &mut Window,
+        cx: &mut App,
+    ) -> crate::view::wslg::MockHost {
+        let requests = crate::view::wslg::MockHost::install(cx);
+        let view = crate::view::pop_out::content::<ExternalDiffView>(window, cx).unwrap();
+        view.update(cx, |view, cx| {
+            ExternalDiffView::watch_preview(&view.root.upgrade().unwrap(), window, cx);
+        });
+        requests
+    }
+
+    /// Activate either end of the file list ↔ external diff transition.
+    pub(in crate::view) fn activate_review_window(
+        window: &Window,
+        source: gpui::AnyWindowHandle,
+        cx: &mut App,
+    ) {
+        #[cfg(target_os = "linux")]
+        crate::view::wslg::focus(source, window.window_handle(), cx);
+        #[cfg(not(target_os = "linux"))]
+        let _ = (source, cx);
+        window.activate();
+    }
+
     pub(in crate::view) fn external_diff_menu_open(window: &Window, cx: &App) -> bool {
         crate::view::pop_out::content::<ExternalDiffView>(window, cx)
             .is_some_and(|view| view.read(cx).menu_open(cx))
@@ -107,12 +138,59 @@ impl ExternalDiffView {
             });
         })
         .detach();
+        #[cfg(target_os = "linux")]
+        Self::watch_preview(&root, window, cx);
         Self {
             diff,
             root: root.downgrade(),
             tooltip,
             popover: None,
         }
+    }
+
+    /// WSLg can activate a newly mapped preview despite WindowOptions::focus
+    /// being false. Undo only the first unsolicited activation while the user
+    /// is still reviewing files. A click or a new keystroke takes precedence.
+    #[cfg(target_os = "linux")]
+    fn watch_preview(
+        root: &Entity<GitCometView>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        use crate::view::wslg;
+        let Some(input) = wslg::input_serial(cx) else {
+            return;
+        };
+        let main = root.read(cx).window_handle;
+        if cx.active_window() != Some(main) {
+            return;
+        }
+        let Ok(Some(focus)) = main.update(cx, |_, window, cx| {
+            root.read(cx)
+                .details_pane
+                .read(cx)
+                .visible_review_focus_handles()
+                .into_iter()
+                .find(|focus| focus.is_focused(window))
+        }) else {
+            return;
+        };
+        let preview_until = cx.background_executor().now() + std::time::Duration::from_secs(1);
+        let mut preview = Some(focus);
+        cx.observe_window_activation(window, move |_, window, cx| {
+            if window.is_window_active()
+                && let Some(focus) = preview.take()
+                && cx.background_executor().now() < preview_until
+                && wslg::input_serial(cx) == Some(input)
+            {
+                let source = window.window_handle();
+                let _ = main.update(cx, |_, window, cx| {
+                    window.focus(&focus, cx);
+                    GitCometView::activate_review_window(window, source, cx);
+                });
+            }
+        })
+        .detach();
     }
 
     fn menu_open(&self, cx: &App) -> bool {
@@ -137,6 +215,8 @@ impl Render for ExternalDiffView {
                     },
                 )
                 .capture_any_mouse_down(cx.listener(|this, _: &MouseDownEvent, _, cx| {
+                    #[cfg(target_os = "linux")]
+                    crate::view::wslg::cancel_focus(cx);
                     tooltip::dismiss_tooltips_on_mouse_down(cx);
                     this.tooltip.update(cx, |host, cx| host.clear_tooltip(cx));
                 }))
@@ -256,15 +336,40 @@ impl MainPaneView {
                     .as_ref()
                     .is_none_or(|saved| saved.normal_frame.is_none())
                     && let Ok(initial) = window.update(cx, |_, window, cx| {
-                        crate::app::capture_window_placement(window, cx, None)
+                        crate::app::capture_window_placement(
+                            window,
+                            cx,
+                            self.external.placement.as_ref(),
+                        )
                     })
                 {
                     self.record_external_diff_placement(initial, cx);
                 }
+                #[cfg(target_os = "linux")]
+                self.watch_wslg_diff(window, cx);
             }
             // Never leave the diff with nowhere to draw.
             None => self.set_diff_placement(DiffPlacement::FullScreen, cx),
         }
+    }
+
+    #[cfg(target_os = "linux")]
+    fn watch_wslg_diff(&mut self, window: gpui::AnyWindowHandle, cx: &mut gpui::Context<Self>) {
+        let id = window.window_id();
+        self.external.last_wslg_window = Some(id);
+        crate::view::wslg::watch(
+            window,
+            self.external.placement.as_ref(),
+            cx,
+            move |this, position, cx| {
+                if this.external.last_wslg_window == Some(id)
+                    && let Some(placement) =
+                        crate::view::wslg::moved(this.external.placement.as_ref(), position)
+                {
+                    this.record_external_diff_placement(placement, cx);
+                }
+            },
+        );
     }
 
     fn save_external_diff_bounds(&mut self, window: &Window, cx: &mut gpui::Context<Self>) {

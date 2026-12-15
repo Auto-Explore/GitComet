@@ -360,6 +360,81 @@ fn the_keyboard_alone_walks_history_files_and_the_diff_window(cx: &mut gpui::Tes
     assert!(fixture.shown_diff().is_some(), "and its diff");
 }
 
+#[cfg(target_os = "linux")]
+fn watch_file_preview(
+    fixture: &NavigationFixture,
+    cx: &mut gpui::VisualTestContext,
+) -> (gpui::VisualTestContext, crate::view::wslg::MockHost) {
+    let mut external = open_files(fixture, cx);
+    cx.update(|window, _| window.activate());
+    fixture.focus_stop(cx, MainStop::History);
+    cx.simulate_keystrokes("enter");
+    sync_view_with_store(cx, &fixture.root);
+    let requests = external.update(GitCometView::watch_wslg_preview);
+    (external, requests)
+}
+
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn wslg_does_not_reverse_a_late_activation(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let (mut external, requests) = watch_file_preview(&fixture, cx);
+    let diff = fixture.external_window(cx).unwrap();
+    cx.executor()
+        .advance_clock(std::time::Duration::from_secs(2));
+    external.update(|window, _| window.activate());
+    external.run_until_parked();
+    assert!(requests.next_focus().is_none());
+    assert_eq!(cx.cx.update(|app| app.active_window()), Some(diff));
+}
+
+/// WSLg can put a file preview in front of the file list even when the
+/// window was opened unfocused. Return only that unsolicited activation.
+#[cfg(target_os = "linux")]
+#[gpui::test]
+fn wslg_preview_keeps_the_file_list_until_enter(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let (mut external, requests) = watch_file_preview(&fixture, cx);
+    let diff = fixture.external_window(cx).unwrap();
+    let main = cx.update(|window, _| window.window_handle());
+
+    external.update(|window, _| window.activate());
+    external.run_until_parked();
+    let (target, preview) = requests.next_focus().expect("preview returns to the list");
+    assert_eq!(target, main);
+    assert_eq!(cx.cx.update(|app| app.active_window()), Some(main));
+
+    cx.simulate_keystrokes("enter");
+    sync_view_with_store(cx, &fixture.root);
+    let (target, enter) = requests.next_focus().expect("Enter goes to the diff");
+    assert_eq!(target, diff);
+    assert_ne!(preview, enter, "a late preview cannot override Enter");
+    assert_eq!(cx.cx.update(|app| app.active_window()), Some(diff));
+    assert_eq!(fixture.focused_stop(&mut external), MainStop::Diff);
+    external.simulate_keystrokes("secondary-f escape");
+    external.run_until_parked();
+    let input = external.update(|_, cx| crate::view::wslg::input_serial(cx));
+    assert_ne!(input, Some(enter), "search cancels any in-flight handoff");
+    assert!(
+        requests.next_focus().is_none(),
+        "search consumes the first Escape"
+    );
+    external.simulate_keystrokes("escape");
+    sync_view_with_store(cx, &fixture.root);
+    assert_eq!(
+        requests.next_focus().unwrap().0,
+        main,
+        "Escape returns to the list"
+    );
+    assert_eq!(fixture.external_window(cx), Some(diff));
+    external.update(|window, _| window.activate());
+    external.run_until_parked();
+    assert!(
+        requests.next_focus().is_none(),
+        "a later activation stays in the diff"
+    );
+}
+
 /// Escape typed in the diff's window takes the keyboard to the files even
 /// when the main window's terminal had it last. An open command palette
 /// there keeps the main window back: the diff's window stays in front.

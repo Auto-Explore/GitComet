@@ -1035,18 +1035,7 @@ impl GitCometView {
         let window_bounds_subscription = cx.observe_window_bounds(window, |this, window, cx| {
             let placement =
                 crate::app::capture_window_placement(window, cx, this.window_placement.as_ref());
-            this.window_placement = Some(placement.clone());
-            crate::workspaces::record_window_placement(
-                cx,
-                this.window_handle.window_id(),
-                crate::workspaces::WorkspaceWindow::Main,
-                placement,
-            );
-            if this.view_mode == GitCometViewMode::FocusedMergetool {
-                this.schedule_legacy_window_bounds_persist(cx);
-            } else {
-                this.schedule_workspace_persist(cx);
-            }
+            this.record_main_window_placement(placement, cx);
         });
 
         let appearance_subscription = {
@@ -1418,7 +1407,47 @@ impl GitCometView {
             window.focus(&focus, cx);
         }
 
+        #[cfg(target_os = "linux")]
+        view.watch_wslg_placement(cx);
+
         view
+    }
+
+    #[cfg(target_os = "linux")]
+    fn watch_wslg_placement(&self, cx: &mut gpui::Context<Self>) {
+        if self.view_mode == GitCometViewMode::Normal {
+            super::wslg::watch(
+                self.window_handle,
+                self.window_placement.as_ref(),
+                cx,
+                |this, position, cx| {
+                    if let Some(placement) =
+                        super::wslg::moved(this.window_placement.as_ref(), position)
+                    {
+                        this.record_main_window_placement(placement, cx);
+                    }
+                },
+            );
+        }
+    }
+
+    fn record_main_window_placement(
+        &mut self,
+        placement: session::PortableWindowPlacement,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        self.window_placement = Some(placement.clone());
+        crate::workspaces::record_window_placement(
+            cx,
+            self.window_handle.window_id(),
+            crate::workspaces::WorkspaceWindow::Main,
+            placement,
+        );
+        if self.view_mode == GitCometViewMode::FocusedMergetool {
+            self.schedule_legacy_window_bounds_persist(cx);
+        } else {
+            self.schedule_workspace_persist(cx);
+        }
     }
 
     pub(crate) fn run_process_startup_hooks(&mut self, cx: &mut gpui::Context<Self>) {
@@ -2538,10 +2567,11 @@ impl GitCometView {
             window.focus(&focus, cx);
             return;
         }
+        let source = window.window_handle();
         cx.defer(move |cx| {
             let _ = diff_window.update(cx, |_, window, cx| {
                 window.focus(&focus, cx);
-                window.activate();
+                Self::activate_review_window(window, source, cx);
             });
         });
     }

@@ -2,6 +2,16 @@
 
 use super::*;
 
+pub(crate) fn toggle_active_window_fullscreen(cx: &mut App) {
+    if let Some(window) = cx.active_window() {
+        let _ = window.update(cx, |_, window, _cx| {
+            #[cfg(target_os = "linux")]
+            super::placement::prepare_wslg_fullscreen_exit(window, _cx);
+            window.toggle_fullscreen();
+        });
+    }
+}
+
 pub(super) fn install_app_actions(cx: &mut App, backend: Arc<dyn GitBackend>) {
     install_global_diff_shortcut_fallback(cx);
     install_global_diff_navigation_actions(cx);
@@ -144,13 +154,7 @@ pub(super) fn install_app_actions(cx: &mut App, backend: Arc<dyn GitBackend>) {
         });
     });
     cx.on_action(|_: &ToggleFullScreen, cx| {
-        cx.defer(|cx| {
-            if let Some(window) = cx.active_window() {
-                let _ = window.update(cx, |_root, window, _cx| {
-                    window.toggle_fullscreen();
-                });
-            }
-        });
+        cx.defer(toggle_active_window_fullscreen);
     });
     // Zoom is per window: each step acts on the window the shortcut came from.
     cx.on_action(|_: &IncreaseUiScale, cx| step_window_ui_scale(cx, ui_scale::step_up));

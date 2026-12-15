@@ -67,6 +67,14 @@ pub struct SavedWindowFrame {
     pub height: u32,
 }
 
+/// Physical desktop coordinates of the Windows RemoteApp surface. WSLg
+/// reports a separate, compositor-local origin to the Linux client.
+#[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
+pub struct WslgWindowPosition {
+    pub x: i32,
+    pub y: i32,
+}
+
 /// Window edges a tiling window manager had snapped to when last captured.
 #[derive(Clone, Copy, Debug, Default, Deserialize, Eq, Hash, PartialEq, Serialize)]
 #[serde(default)]
@@ -83,6 +91,8 @@ pub struct SavedWindowTiling {
 pub struct PortableWindowPlacement {
     #[serde(deserialize_with = "lenient")]
     pub normal_frame: Option<SavedWindowFrame>,
+    #[serde(deserialize_with = "lenient", skip_serializing_if = "Option::is_none")]
+    pub wslg_position: Option<WslgWindowPosition>,
     #[serde(deserialize_with = "lenient")]
     pub captured_visible_frame: Option<SavedWindowFrame>,
     #[serde(deserialize_with = "lenient")]

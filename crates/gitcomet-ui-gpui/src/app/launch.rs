@@ -527,6 +527,8 @@ pub(super) fn run_windowed_app(
     readiness: StartupReadiness,
 ) -> Result<(), UiLaunchError> {
     let quit_when_all_windows_closed = should_quit_when_all_windows_closed(&launch);
+    #[cfg(target_os = "linux")]
+    let wslg = crate::view::wslg::prepare(launch.view_config.view_mode);
     // Without this, `gpui` keeps its null client and every request — the
     // update check, and images a markdown preview points at — fails silently.
     let platform_stage = gitcomet_core::startup_trace::span("native_application");
@@ -577,6 +579,10 @@ pub(super) fn run_windowed_app(
             cx.set_global(gitcomet_extension_api::host::RecoveredExit(exit));
         }
         cx.set_global(clean_shutdown_tracker);
+        #[cfg(target_os = "linux")]
+        if let Some(install) = wslg {
+            install(cx);
+        }
         #[cfg(target_os = "windows")]
         cx.set_global(renderer_session);
         crate::ui_probe::start_if_enabled(cx);

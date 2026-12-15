@@ -1871,6 +1871,7 @@ fn review_regression_colliding_restored_window_frames_are_cascaded(cx: &mut gpui
         display_id: None,
         state: session::SavedWindowState::Windowed,
         tiled: None,
+        wslg_position: None,
     };
     let fallback_size = size(px(900.0), px(650.0));
     let min_size = size(px(820.0), px(560.0));
@@ -1929,6 +1930,7 @@ fn only_main_windows_restore_full_screen(cx: &mut gpui::TestAppContext) {
         display_id: None,
         state: session::SavedWindowState::Fullscreen,
         tiled: None,
+        wslg_position: None,
     };
     let restore = |window| {
         cx.update(|app| {

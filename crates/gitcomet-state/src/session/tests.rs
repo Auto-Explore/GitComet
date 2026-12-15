@@ -4404,6 +4404,7 @@ fn a_workspace_keeps_its_diff_placement() {
         diff_placement: Some("split_below".into()),
         history_split_height: Some(300),
         external_diff_window: Some(PortableWindowPlacement {
+            wslg_position: Some(WslgWindowPosition { x: -940, y: 125 }),
             normal_frame: Some(SavedWindowFrame {
                 x: 65,
                 y: 42,
@@ -4414,21 +4415,52 @@ fn a_workspace_keeps_its_diff_placement() {
         }),
         ..WorkspaceLayout::default()
     };
+    let mut workspace = split_workspace(layout.clone());
+    let main_position = WslgWindowPosition { x: 725, y: -430 };
+    workspace.placement.wslg_position = Some(main_position);
     persist_to_path(
         &path,
         &UiSessionFile {
             version: CURRENT_SESSION_FILE_VERSION,
-            workspaces: Some(vec![split_workspace(layout.clone())]),
+            workspaces: Some(vec![workspace]),
             ..UiSessionFile::default()
         },
     )
     .expect("seed session");
 
     let loaded = load_from_path(&path);
+    assert_eq!(
+        loaded.workspaces[0].placement.wslg_position,
+        Some(main_position)
+    );
     assert_eq!(loaded.workspaces[0].layout, layout);
     assert_eq!(loaded.diff_placement.as_deref(), Some("split_below"));
     assert_eq!(loaded.history_split_height, Some(300));
     assert_eq!(loaded.external_diff_window, layout.external_diff_window);
+}
+
+#[test]
+fn missing_or_invalid_wslg_positions_preserve_the_portable_frame() {
+    let placement = PortableWindowPlacement {
+        normal_frame: Some(SavedWindowFrame {
+            x: 15,
+            y: 10,
+            width: 900,
+            height: 640,
+        }),
+        ..Default::default()
+    };
+    let mut json = serde_json::to_value(&placement).unwrap();
+    assert!(json.get("wslg_position").is_none());
+    assert_eq!(
+        serde_json::from_value::<PortableWindowPlacement>(json.clone()).unwrap(),
+        placement
+    );
+    json["wslg_position"] = serde_json::json!({ "x": "bad", "y": 123 });
+    assert_eq!(
+        serde_json::from_value::<PortableWindowPlacement>(json).unwrap(),
+        placement
+    );
 }
 
 #[test]

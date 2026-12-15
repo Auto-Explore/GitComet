@@ -31,7 +31,7 @@ fn focus_review_files(
     let files = super::review_navigation::ReviewNavigation::Files { from_graph: false };
     with_root_in_window(root, main, cx, |root, window, cx| {
         if root.navigate_review(files, window, cx) && origin != main {
-            window.activate();
+            GitCometView::activate_review_window(window, origin, cx);
         }
     });
 }

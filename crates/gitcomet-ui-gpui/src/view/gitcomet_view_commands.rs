@@ -160,11 +160,7 @@ impl GitCometView {
                     });
                 }
             }),
-            Command::ToggleFullscreen => cx.defer(|cx| {
-                if let Some(win) = cx.active_window() {
-                    let _ = win.update(cx, |_root, win, _cx| win.toggle_fullscreen());
-                }
-            }),
+            Command::ToggleFullscreen => cx.defer(crate::app::toggle_active_window_fullscreen),
             Command::IncreaseUiScale | Command::DecreaseUiScale | Command::ResetUiScale => {
                 let action: Box<dyn gpui::Action> = match command {
                     Command::IncreaseUiScale => Box::new(IncreaseUiScale),

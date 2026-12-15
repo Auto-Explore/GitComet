@@ -20,6 +20,8 @@ This file documents how to validate GitComet's Linux GPUI application inside Win
 
 Source of truth:
 - `crates/gitcomet-ui-kit/src/linux_gui_env.rs`
+- `crates/gitcomet-ui-gpui/src/view/wslg.rs`
+- `crates/gitcomet-ui-gpui/src/view/wslg/host.ps1`
 - `crates/gitcomet-ui-gpui/src/view/platform_open.rs`
 - `crates/gitcomet-ui-gpui/src/app.rs`
 
@@ -39,8 +41,50 @@ Notes:
 | Open a repo from `/mnt/c/...` | Best-effort behavior; note any slowdown or path issues |
 | Trigger "Open Repository" | Native picker opens, or GitComet falls back to manual path entry |
 | Open external URLs or file locations | Linux openers work via `xdg-open`, `gio open`, or `wslview` under WSL |
+| Review changed files in an external window | Enter moves the keyboard to the diff and Escape returns it to the files |
+| Move the main window and external diff, then reopen them | Each window returns to its own position in the saved workspace |
 | Run `git difftool --gui` | Focused diff window opens |
 | Run `git mergetool --gui` | Focused merge window opens |
+
+## External diff keyboard focus
+
+1. Open a repository with a commit that changes at least two files. Choose
+   **Diff Panel: External Window** from the command palette.
+2. Select the commit in History and press `Enter`. The diff opens as a preview.
+   Press `Down` and check that the file list advances and the preview follows.
+3. Press `Enter` on a file. The diff window should come forward. Press `Ctrl-F`
+   and check that search opens in the diff.
+4. Press `Escape` once to close search, then again to return to the file list.
+   The same diff window should stay open. Repeat steps 2–4 without a mouse.
+5. Minimize the diff, then press `Enter` in the file list. Check that the same
+   window restores and receives the keyboard. Press `Escape` to return.
+6. With the diff active, minimize the main window. Press `Escape` in the diff
+   and check that the main window restores and the file list has focus.
+
+## Window placement
+
+1. Move the main window and the diff to different parts of the desktop.
+2. Close the diff, then reopen it by selecting a file. Check its position.
+3. Quit GitComet, reopen the same workspace, and open the diff again. Check
+   both positions. Repeat with the main window maximized and check its normal
+   position after unmaximizing it. Repeat after quitting in fullscreen mode.
+4. Repeat with the X11 backend using `env -u WAYLAND_DISPLAY -u WAYLAND_SOCKET XDG_SESSION_TYPE=x11 gitcomet`.
+   Include a window placed against the top-left edge of the desktop.
+
+WSLg manages desktop positions on Windows. The Linux client sees a local
+origin, and some WSLg versions ignore both Wayland and X11 activation requests.
+The main app checks that its display socket points to WSLg before starting
+one Windows PowerShell helper through WSL interop. It identifies each
+RemoteApp window by a temporary random title prefix and observes moves
+without polling idle windows. Keyboard transfers require the source window
+to remain in front on Windows. The helper exits when the application closes.
+
+The first run with this support records positions for future launches. A
+window may briefly appear where WSLg placed it before moving to its saved
+position. If restoration or keyboard navigation fails, check that
+`WSL_INTEROP` is set, `WSL2_GUI_APPS_ENABLED=1`, and `command -v powershell.exe`
+succeeds in the launching shell. If interop is disabled, normal Linux window
+management still applies.
 
 ## Host Setup
 

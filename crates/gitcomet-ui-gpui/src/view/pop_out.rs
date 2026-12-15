@@ -22,7 +22,7 @@ pub(in crate::view) type OnPopOutClosed = Box<dyn FnOnce(gpui::WindowId, bool, &
 
 pub(crate) struct PopOutView {
     window: gpui::WindowId,
-    title: SharedString,
+    pub(super) title: SharedString,
     content: gpui::AnyView,
     title_bar: TitleBarState,
     closed_while_active: bool,
