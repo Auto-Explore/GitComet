@@ -111,7 +111,9 @@ impl AppUiModel {
             return false;
         }
         let applying = gitcomet_core::op_trace::enabled().then(Instant::now);
-        self.set_state(snapshot, cx);
+        if !self.try_set_state(snapshot, cx) {
+            return false;
+        }
         if let Some(applying) = applying {
             cx.defer(move |_| {
                 let elapsed = gitcomet_core::op_trace::duration_ns(applying.elapsed());

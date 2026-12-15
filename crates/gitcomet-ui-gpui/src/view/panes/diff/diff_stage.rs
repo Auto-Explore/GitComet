@@ -25,7 +25,7 @@ impl DiffRenderer {
             || self.is_inline_submodule_diff_active()
             || self.is_markdown_preview_active()
             // The displayed payload lines do not address the stored pointer.
-            || self.has_large_file_text_diff()
+            || self.displays_converted_payload()
         {
             return None;
         }
@@ -60,19 +60,8 @@ impl DiffRenderer {
         let rows = self.patch_diff_rows_slice(0, self.patch_diff_row_len());
         let mut selected = FxHashSet::default();
         selected.insert(src_ix);
-        match area {
-            DiffArea::Unstaged => {
-                crate::view::diff_utils::build_unified_patch_for_selected_lines_across_hunks(
-                    &rows, &selected,
-                )
-            }
-            DiffArea::Staged => {
-                crate::view::diff_utils::build_unified_patch_for_selected_lines_across_hunks_for_reverse_apply(
-                    &rows, &selected,
-                )
-            }
-        }
-        .map(Into::into)
+        let (rows, selected) = self.prepare_line_patch_rows(rows, selected);
+        super::diff_text::DiffLineAction::stage_or_unstage(area).build_patch(&rows, &selected)
     }
 
     /// Whether an earlier stage or discard is still applying or reloading the

@@ -2681,6 +2681,14 @@ fn right_clicking_a_branch_group_row_opens_the_group_context_menu(cx: &mut gpui:
     );
 }
 
+fn store_for_seeded_file_browser() -> (AppStore, smol::channel::Receiver<StoreEvent>) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    // The installed test repository cannot list files, so a watcher reload
+    // swaps the seeded rows for an error. FSEvents replays the setup writes.
+    store.disable_repo_monitors_for_test();
+    (store, events)
+}
+
 #[gpui::test]
 fn native_file_drop_moves_before_acknowledgement_and_can_be_undone(cx: &mut gpui::TestAppContext) {
     let directory = tempfile::tempdir().unwrap();
@@ -2690,7 +2698,7 @@ fn native_file_drop_moves_before_acknowledgement_and_can_be_undone(cx: &mut gpui
     let source = directory.path().join("desktop.txt");
     std::fs::write(&source, b"saved desktop contents").unwrap();
     let target = destination.join("desktop.txt");
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (store, events) = store_for_seeded_file_browser();
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let mut state = view_state_with_active_ready_repo(RepoId(1));
@@ -3027,10 +3035,7 @@ fn explorer_ctrl_x_after_a_plain_click_cuts_the_clicked_file(cx: &mut gpui::Test
 fn explorer_chevron_click_keeps_the_selection_and_keyboard_paste_uses_focused_folder(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    // The installed test repository cannot list files, so a watcher reload
-    // swaps the seeded rows for an error. FSEvents replays the setup writes.
-    store.disable_repo_monitors_for_test();
+    let (store, events) = store_for_seeded_file_browser();
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let directory = tempfile::tempdir().unwrap();
@@ -3204,10 +3209,7 @@ fn explorer_chevron_click_keeps_the_selection_and_keyboard_paste_uses_focused_fo
 
 #[gpui::test]
 fn explorer_folder_row_click_selects_focuses_and_toggles(cx: &mut gpui::TestAppContext) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    // The installed test repository cannot list files, so a watcher reload
-    // swaps the seeded rows for an error. FSEvents replays the setup writes.
-    store.disable_repo_monitors_for_test();
+    let (store, events) = store_for_seeded_file_browser();
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let directory = tempfile::tempdir().unwrap();
@@ -3324,15 +3326,10 @@ fn explorer_folder_row_click_selects_focuses_and_toggles(cx: &mut gpui::TestAppC
 fn explorer_external_drop_writes_to_highlighted_folder_in_sidebar_and_popup(
     cx: &mut gpui::TestAppContext,
 ) {
-    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
-    let (view, cx) =
-        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let directory = tempfile::tempdir().unwrap();
     let external = tempfile::tempdir().unwrap();
     std::fs::create_dir(directory.path().join("destination")).unwrap();
     std::fs::write(directory.path().join("destination/keep.txt"), "keep").unwrap();
-    // Built once: a fresh repo lifetime per pass would leave the first pass's
-    // handle installed, and the store retires it as stale before the drop.
     let mut seeded = view_state_with_active_ready_repo(RepoId(1));
     seeded.repos[0].spec.workdir = directory.path().to_path_buf();
     seeded.sidebar_mode = gitcomet_state::model::SidebarMode::Files;
@@ -3357,6 +3354,11 @@ fn explorer_external_drop_writes_to_highlighted_folder_in_sidebar_and_popup(
         .expanded_dirs
         .insert(Arc::new(PathBuf::from("destination")));
     for popup in [false, true] {
+        // A refresh from the sidebar drop must not replace the popup's rows.
+        let (store, events) = store_for_seeded_file_browser();
+        let (view, cx) = cx.add_window_view(|window, cx| {
+            GitCometView::new(store.clone(), events, None, window, cx)
+        });
         let name = if popup { "popup.txt" } else { "sidebar.txt" };
         let source = external.path().join(name);
         std::fs::write(&source, "dropped content").unwrap();
@@ -3389,7 +3391,7 @@ fn explorer_external_drop_writes_to_highlighted_folder_in_sidebar_and_popup(
         dispatch_file_drop(cx, gpui::FileDropEvent::Pending { position });
         dispatch_file_drop(cx, gpui::FileDropEvent::Submit { position });
         pump_until(cx, "drop into highlighted destination", |_| {
-            directory.path().join("destination").join(name).exists()
+            !store.snapshot().filesystem.completed.is_empty()
         });
         assert_eq!(
             std::fs::read_to_string(directory.path().join("destination").join(name)).unwrap(),

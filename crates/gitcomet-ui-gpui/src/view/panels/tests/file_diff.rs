@@ -828,12 +828,11 @@ fn lfs_preview_and_image_cards_do_not_require_a_text_diff(cx: &mut gpui::TestApp
                             ..Default::default()
                         })));
                 } else {
-                    repo.diff_state.diff_preview_text_file =
-                        Loadable::Ready(Some(Arc::new(DiffPreviewTextFile {
-                            path: preview_path.clone(),
-                            side: preview_side,
-                            large_file: Some(side.clone()),
-                        })));
+                    repo.diff_state.diff_preview_text_file = Loadable::Ready(Some(Arc::new({
+                        let mut file = DiffPreviewTextFile::new(preview_path.clone(), preview_side);
+                        file.large_file = Some(side.clone());
+                        file
+                    })));
                     repo.diff_state.diff_preview_text_file_rev = 1;
                 }
                 push_test_state(this, app_state_with_repo(repo, repo_id), cx);
@@ -1111,6 +1110,7 @@ fn missing_annex_content_offers_get_and_lists_copies(cx: &mut gpui::TestAppConte
 
 mod engine;
 mod folding;
+mod ignore_case;
 mod layout;
 mod navigation;
 mod rebuild_retry;

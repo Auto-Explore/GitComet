@@ -42,6 +42,7 @@ pub(in crate::store) fn snapshot_with_commit(
         selected_commit,
         range_selection: None,
         worktree_selection: None,
+        unstaged_kind: None,
     }
 }
 

@@ -136,6 +136,7 @@ impl PopoverKind {
             | Self::ChangeTrackingSettings
             | Self::UiScalePicker
             | Self::InteractiveRebaseActionMenu { .. }
+            | Self::NavigationMenu { .. }
             | Self::InteractiveRebaseAutosquashMenu => None,
         }
     }
@@ -164,13 +165,7 @@ impl PopoverHost {
         else {
             return;
         };
-        if self
-            .state
-            .repos
-            .iter()
-            .find(|repo| repo.id == repo_id)
-            .is_some_and(RepoState::is_bare)
-        {
+        if self.repository_is_bare(repo_id) {
             self.close_popover(cx);
             self.explain_working_tree_required(cx);
         }
@@ -278,6 +273,7 @@ impl PopoverHost {
             #[cfg(any(target_os = "linux", target_os = "freebsd"))]
             ContextMenuAction::AppMenu(AppMenuAction::InstallDesktopIntegration) => None,
             ContextMenuAction::PreviewDisableBareMode { .. }
+            | ContextMenuAction::NavigateTo { .. }
             | ContextMenuAction::Hosted(_)
             | ContextMenuAction::SetImageSampling { .. }
             | ContextMenuAction::SetImageSmoothFilter { .. }
@@ -336,10 +332,12 @@ impl PopoverHost {
             | ContextMenuAction::SetFileListLayout { .. }
             | ContextMenuAction::SetDiffContentMode { .. }
             | ContextMenuAction::SetDiffWhitespaceMode { .. }
+            | ContextMenuAction::SetDiffCaseMode { .. }
             | ContextMenuAction::SetDiffEngineOverride { .. }
             | ContextMenuAction::SetDiffRevealWhitespaceChars { .. }
             | ContextMenuAction::SetDiffWordWrap { .. }
             | ContextMenuAction::SetDiffShowLineNumbers { .. }
+            | ContextMenuAction::SetItalicComments { .. }
             | ContextMenuAction::SetExplorerVisibility { .. }
             | ContextMenuAction::SetChangeTrackingView { .. }
             | ContextMenuAction::SetUiScale { .. }
@@ -376,24 +374,23 @@ impl PopoverHost {
             // `pull_unavailable_reason` covers bare repositories and annex takeover.
             | ContextMenuAction::Pull { .. } => None,
         }?;
+        self.repository_is_bare(repo_id)
+            .then_some(WORKING_TREE_REQUIRED_MESSAGE)
+    }
+
+    fn repository_is_bare(&self, repo_id: RepoId) -> bool {
         self.state
             .repos
             .iter()
             .find(|repo| repo.id == repo_id)
             .is_some_and(RepoState::is_bare)
-            .then_some(WORKING_TREE_REQUIRED_MESSAGE)
     }
 
     pub(super) fn gate_bare_menu(&self, mut model: ContextMenuModel) -> ContextMenuModel {
         for (ix, item) in model.items.iter_mut().enumerate() {
             if let ContextMenuItem::Entry { label, action, .. } = item
                 && let ContextMenuAction::RunLargeFileCommand { repo_id, command } = action.as_ref()
-                && self
-                    .state
-                    .repos
-                    .iter()
-                    .find(|repo| repo.id == *repo_id)
-                    .is_some_and(RepoState::is_bare)
+                && self.repository_is_bare(*repo_id)
                 && matches!(command,
                     gitcomet_core::large_files::LargeFileCommand::AnnexGet { paths, .. }
                     | gitcomet_core::large_files::LargeFileCommand::AnnexDrop { paths, .. }

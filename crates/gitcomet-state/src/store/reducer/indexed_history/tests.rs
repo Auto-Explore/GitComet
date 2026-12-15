@@ -351,6 +351,50 @@ fn publication_accepts_prepared_ranges_when_a_newer_build_has_finished() {
 }
 
 #[test]
+fn deliberate_indexed_single_selections_publish_separate_navigation_visits() {
+    let (mut state, index) = fixture();
+    let repo_id = RepoId(1);
+    reduce(
+        &mut state,
+        Event::Publish {
+            repo_id,
+            index: index.clone(),
+        },
+    );
+    let projection = HistoryProjection::new(index.clone(), vec![]);
+    let mut repos = crate::store::repository_runtime::RepositoryRuntimes::default();
+    let ids = std::sync::atomic::AtomicU64::new(2);
+    for row in [2, 4, 4] {
+        super::super::reduce(
+            &mut repos,
+            &ids,
+            &mut state,
+            crate::msg::Msg::IndexedHistory(Event::Select {
+                repo_id,
+                projection: projection.clone(),
+                commit_id: index.commit_id(row).unwrap(),
+                mode: CommitSelectMode::Single,
+                request_id: Some(row as u64),
+            }),
+        );
+    }
+    let visits = state.nav_visits_after(0);
+    assert_eq!(visits.len(), 2);
+    for (visit, row) in visits.iter().zip([2, 4]) {
+        assert_eq!(visit.kind, crate::model::NavigationVisitKind::History);
+        assert_eq!(
+            state.repos[0]
+                .navigation
+                .main_history
+                .get(visit.entry.unwrap())
+                .unwrap()
+                .selected_commit,
+            index.commit_id(row)
+        );
+    }
+}
+
+#[test]
 fn indexed_regression_selection_uses_displayed_history_during_refresh() {
     let (mut state, index) = fixture();
     reduce(
@@ -656,6 +700,71 @@ fn a_rebuild_that_drops_the_stray_selected_commit_keeps_an_explicit_comparison()
     rebuild_with_rows(&mut state, 4);
 
     assert!(state.repos[0].history_state.range_selection.is_some());
+}
+
+#[test]
+fn a_rebuild_keeps_a_held_restored_commit_only_until_an_index_lists_it() {
+    let (mut state, index) = fixture();
+    let restored = index.commit_id(5).unwrap();
+    let repo = &mut state.repos[0];
+    repo.history_state.multi_selection = crate::model::CommitMultiSelection {
+        commits: vec![restored.clone()].into(),
+        ..Default::default()
+    };
+    repo.history_state.selected_commit = Some(restored.clone());
+    repo.navigation.restored_selection_rev = Some(repo.history_state.selected_commit_rev);
+
+    for (rows, selected) in [(4, Some(&restored)), (8, Some(&restored)), (4, None)] {
+        rebuild_with_rows(&mut state, rows);
+        assert_eq!(
+            state.repos[0].history_state.selected_commit.as_ref(),
+            selected,
+            "after a rebuild with {rows} rows"
+        );
+    }
+}
+
+#[test]
+fn an_exact_restore_of_a_commit_only_the_index_lists_lets_a_rebuild_drop_it() {
+    let (mut state, index) = fixture();
+    let lifetime = state.repos[0].lifetime();
+    let mut repos = crate::store::repository_runtime::RepositoryRuntimes::default();
+    let ids = std::sync::atomic::AtomicU64::new(2);
+    let mut dispatch = |state: &mut AppState, message: crate::msg::Msg| {
+        super::super::reduce(&mut repos, &ids, state, message);
+    };
+    let [restored, other] = [5, 1].map(|row| index.commit_id(row).unwrap());
+    let select = |commit_id| crate::msg::Msg::SelectCommit {
+        request_id: None,
+        repo_id: RepoId(1),
+        commit_id,
+    };
+    dispatch(&mut state, select(restored.clone()));
+    let entry = state.repos[0].navigation.history_entry().unwrap();
+    dispatch(&mut state, select(other));
+    dispatch(
+        &mut state,
+        crate::msg::NavigationMsg::Restore {
+            request: crate::model::NavRequestId(1),
+            repo_id: RepoId(1),
+            lifetime,
+            target: crate::model::NavigationTarget::HistoryEntry(entry),
+            cancellation: CancellationToken::new(),
+        }
+        .into(),
+    );
+    assert_eq!(
+        state.repos[0].history_state.selected_commit.as_ref(),
+        Some(&restored)
+    );
+    assert!(!matches!(
+        state.repos[0].history_state.log,
+        crate::model::Loadable::Ready(_)
+    ));
+
+    rebuild_with_rows(&mut state, 4);
+
+    assert_eq!(state.repos[0].history_state.selected_commit, None);
 }
 
 #[test]

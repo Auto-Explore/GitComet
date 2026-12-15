@@ -2,6 +2,7 @@
 //! actions and resize handles, and the commit box.
 
 use super::*;
+use gitcomet_state::model::WatchDisabledReason;
 
 /// One status section's numbers, as its header and body read them.
 #[derive(Clone, Copy)]
@@ -18,6 +19,7 @@ struct StatusViewInputs {
     ui_scale: ui_scale::UiScale,
     ui_scale_percent: u32,
     repo_id: Option<RepoId>,
+    watch_disabled: Option<WatchDisabledReason>,
     repo_key: u64,
     local_actions_in_flight: bool,
     split_change_tracking: bool,
@@ -216,70 +218,25 @@ impl DetailsPaneView {
             .current_status_sections_bounds()
             .map(|bounds| bounds.size.width)
             .unwrap_or(Pixels::MAX);
-        let labels_for =
-            |title_chars: usize, title_is_dropdown: bool, action_label_chars: &[usize]| {
-                status_action_labels_for_width(
-                    header_width,
-                    title_chars,
-                    title_is_dropdown,
-                    action_label_chars,
-                    local_actions_in_flight,
-                    ui_scale_percent,
-                    theme.metrics,
-                )
+        let watch_disabled = self
+            .active_repo()
+            .and_then(RepoState::disabled_worktree_watch_reason);
+        let labels_for = |section: StatusSection, selected: usize| {
+            let width = if watch_controls_for(section, watch_disabled).is_some() {
+                (header_width - watch_controls_width(ui_scale)).max(px(1.0))
+            } else {
+                header_width
             };
-        let count_chars =
-            |word: &str, count: usize| word.chars().count() + 3 + count.to_string().len();
-        let unstaged_labels = if selected_combined_unstaged > 0 {
-            labels_for(
-                "Unstaged".len(),
-                true,
-                &[
-                    count_chars("Stage", selected_combined_unstaged),
-                    count_chars("Discard", selected_combined_unstaged),
-                    "Stage all changes".len(),
-                ],
+            let (title_chars, action_label_chars) = status_action_label_chars(section, selected);
+            status_action_labels_for_width(
+                width,
+                title_chars,
+                section != StatusSection::Staged,
+                &action_label_chars,
+                local_actions_in_flight,
+                ui_scale_percent,
+                theme.metrics,
             )
-        } else {
-            labels_for("Unstaged".len(), true, &["Stage all changes".len()])
-        };
-        let untracked_labels = if selected_untracked > 0 {
-            labels_for(
-                "Untracked".len(),
-                true,
-                &[
-                    count_chars("Stage", selected_untracked),
-                    count_chars("Discard", selected_untracked),
-                    "Stage all".len(),
-                ],
-            )
-        } else {
-            labels_for("Untracked".len(), true, &["Stage all".len()])
-        };
-        let split_unstaged_labels = if selected_split_unstaged > 0 {
-            labels_for(
-                "Unstaged".len(),
-                true,
-                &[
-                    count_chars("Stage", selected_split_unstaged),
-                    count_chars("Discard", selected_split_unstaged),
-                    "Stage all".len(),
-                ],
-            )
-        } else {
-            labels_for("Unstaged".len(), true, &["Stage all".len()])
-        };
-        let staged_labels = if selected_staged > 0 {
-            labels_for(
-                "Staged".len(),
-                false,
-                &[
-                    count_chars("Unstage", selected_staged),
-                    "Unstage all changes".len(),
-                ],
-            )
-        } else {
-            labels_for("Staged".len(), false, &["Unstage all changes".len()])
         };
 
         StatusViewInputs {
@@ -287,6 +244,7 @@ impl DetailsPaneView {
             ui_scale,
             ui_scale_percent,
             repo_id,
+            watch_disabled,
             repo_key,
             local_actions_in_flight,
             split_change_tracking,
@@ -295,25 +253,25 @@ impl DetailsPaneView {
                 count: unstaged_count,
                 selected: selected_combined_unstaged,
                 loading: unstaged_loading,
-                labels: unstaged_labels,
+                labels: labels_for(StatusSection::CombinedUnstaged, selected_combined_unstaged),
             },
             untracked: StatusSectionState {
                 count: untracked_count,
                 selected: selected_untracked,
                 loading: untracked_loading,
-                labels: untracked_labels,
+                labels: labels_for(StatusSection::Untracked, selected_untracked),
             },
             split_unstaged: StatusSectionState {
                 count: split_unstaged_count,
                 selected: selected_split_unstaged,
                 loading: split_unstaged_loading,
-                labels: split_unstaged_labels,
+                labels: labels_for(StatusSection::Unstaged, selected_split_unstaged),
             },
             staged: StatusSectionState {
                 count: staged_count,
                 selected: selected_staged,
                 loading: staged_loading,
-                labels: staged_labels,
+                labels: labels_for(StatusSection::Staged, selected_staged),
             },
         }
     }
@@ -448,7 +406,10 @@ impl DetailsPaneView {
                 cx,
             )
         });
-        let mut actions = div().flex().items_center().gap_2();
+        let mut actions = div().flex().items_center().gap_2().when(
+            watch_controls_for(names.section, v.watch_disabled).is_some(),
+            |row| row.max_w_full().flex_wrap().justify_end().ml_auto(),
+        );
         if let Some(controls) = controls {
             actions = actions.child(controls);
         }
@@ -550,6 +511,8 @@ impl DetailsPaneView {
                 v,
                 names.header_id,
                 title,
+                watch_controls_for(names.section, v.watch_disabled)
+                    .map(|reason| Self::watch_controls(v, reason, cx)),
                 v.state(names.section).count > 0,
                 actions,
             ))
@@ -561,6 +524,55 @@ impl DetailsPaneView {
                     .min_h(px(0.0))
                     .overflow_hidden()
                     .child(body),
+            )
+    }
+
+    fn watch_controls(
+        v: &StatusViewInputs,
+        reason: WatchDisabledReason,
+        cx: &mut gpui::Context<Self>,
+    ) -> Div {
+        let product = crate::view::product_name();
+        let explanation = SharedString::from(match reason {
+            WatchDisabledReason::WslShare => format!(
+                "Windows can’t receive file change notifications from this WSL share. Refocus {product} or select Refresh to check for changes."
+            ),
+            WatchDisabledReason::NativeUnavailable => format!(
+                "{product} couldn’t watch this working tree and will retry automatically. You can refresh now."
+            ),
+        });
+        let toast = explanation.clone();
+        let theme = v.theme;
+        let icon = |id, path| {
+            components::Button::new(id, "")
+                .style(components::ButtonStyle::Transparent)
+                .start_slot(svg_icon(
+                    path,
+                    theme.colors.foreground.secondary,
+                    v.ui_scale.px(WATCH_ICON_PX),
+                ))
+        };
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap_1()
+            .child(
+                icon("watcher_off_indicator", "icons/eye_off.svg")
+                    .on_click(theme, cx, move |this, _, _, cx| {
+                        this.push_toast(components::ToastKind::Warning, &toast, cx);
+                    })
+                    .role(gpui::Role::Button)
+                    .aria_label("File watcher disabled")
+                    .aria_description(explanation.clone())
+                    .gitcomet_tooltip(theme, explanation),
+            )
+            .child(
+                icon("refresh_repository_changes", "icons/refresh.svg")
+                    .on_click(theme, cx, |this, _, _, cx| this.refresh_active_repo(cx))
+                    .role(gpui::Role::Button)
+                    .aria_label("Refresh repository")
+                    .gitcomet_tooltip(theme, "Refresh repository".into()),
             )
     }
 
@@ -1134,26 +1146,46 @@ impl DetailsPaneView {
 }
 
 /// A section header: the title takes the slack and clips, the actions keep
-/// their width.
+/// their width. With watch controls, the actions wrap below the title instead.
 fn status_section_header(
     v: &StatusViewInputs,
     id: &'static str,
     title: AnyElement,
+    watch_controls: Option<Div>,
     show_action: bool,
     action: AnyElement,
 ) -> AnyElement {
-    div()
+    let height = components::content_header_height(
+        ui_scale::UiScale::from_percent(v.ui_scale_percent).with_appearance(v.theme.metrics),
+    );
+    let header = div()
         .id(id)
         .debug_selector(move || id.to_string())
         .flex()
         .items_center()
         .justify_between()
-        .gap_2()
-        .h(components::content_header_height(
-            ui_scale::UiScale::from_percent(v.ui_scale_percent).with_appearance(v.theme.metrics),
-        ))
+        .gap_x_2()
         .px_2()
-        .overflow_hidden()
+        .overflow_hidden();
+    if let Some(controls) = watch_controls {
+        return header
+            .flex_none()
+            .flex_wrap()
+            .min_h(height)
+            .child(
+                div()
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .min_h(height)
+                    .child(title)
+                    .child(controls),
+            )
+            .when(show_action, |d| d.child(action))
+            .into_any_element();
+    }
+    header
+        .h(height)
         // The labels shrink before this matters, but a UI zoom or a font
         // wider than the budget assumes can still overrun the header —
         // and then the title, not the actions, is what gives way.
@@ -1167,6 +1199,43 @@ fn status_section_header(
         )
         .when(show_action, |d| d.child(div().flex_none().child(action)))
         .into_any_element()
+}
+
+fn watch_controls_for(
+    section: StatusSection,
+    watch_disabled: Option<WatchDisabledReason>,
+) -> Option<WatchDisabledReason> {
+    watch_disabled.filter(|_| {
+        matches!(
+            section,
+            StatusSection::CombinedUnstaged | StatusSection::Untracked
+        )
+    })
+}
+
+const WATCH_ICON_PX: f32 = 14.0;
+
+/// What `watch_controls` takes: two icon buttons with a 1px border each side,
+/// the `gap_1` between them and the `gap_2` before them.
+fn watch_controls_width(ui_scale: ui_scale::UiScale) -> Pixels {
+    let button = components::control_height(ui_scale)
+        .max(ui_scale.px(WATCH_ICON_PX + 2.0) + components::icon_pad_x(ui_scale) * 2.0);
+    button * 2.0 + ui_scale.px(4.0 + 8.0)
+}
+
+/// A section title's width in characters, and those of the action buttons its
+/// header can show for `selected` files.
+fn status_action_label_chars(section: StatusSection, selected: usize) -> (usize, Vec<usize>) {
+    let (title, verbs, all): (&str, &[&str], &str) = match section {
+        StatusSection::CombinedUnstaged => ("Unstaged", &["Stage", "Discard"], "Stage all changes"),
+        StatusSection::Untracked => ("Untracked", &["Stage", "Discard"], "Stage all"),
+        StatusSection::Unstaged => ("Unstaged", &["Stage", "Discard"], "Stage all"),
+        StatusSection::Staged => ("Staged", &["Unstage"], "Unstage all changes"),
+    };
+    // "Stage (3)": the verb, " (", the count and ")".
+    let counted = |verb: &&str| verb.chars().count() + 3 + selected.to_string().len();
+    let selection = verbs.iter().filter(|_| selected > 0).map(counted);
+    (title.len(), selection.chain([all.len()]).collect())
 }
 
 /// A plain bold section title (the staged section's).

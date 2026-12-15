@@ -138,6 +138,15 @@ impl EolPolicy {
     }
 }
 
+/// A diff driver's `textconv` for a path that also has a filter.
+#[derive(Clone, Debug, PartialEq, Eq, Hash)]
+pub struct TextConversion {
+    pub driver: String,
+    pub command: String,
+    /// Changes with the filter and textconv commands that produce the view.
+    pub fingerprint: u64,
+}
+
 /// The attributes and config that decide how a path's content is read.
 #[derive(Clone, Debug, Default, PartialEq, Eq, Hash)]
 pub struct TextAttributes {
@@ -148,6 +157,8 @@ pub struct TextAttributes {
     pub diff_unset: bool,
     /// A `filter=<driver>` attribute is set (LFS, annex, …).
     pub has_filter: bool,
+    /// The text view Git diffs a filtered file through.
+    pub textconv: Option<TextConversion>,
     /// Contract expanded `$Id: ... $` markers when normalizing for Git.
     pub ident: bool,
     pub working_tree_encoding: Option<EncodingAttr>,
@@ -160,6 +171,10 @@ pub struct TextAttributes {
 }
 
 impl TextAttributes {
+    pub fn changes_file_preview(&self, next: &Self) -> bool {
+        self.decoding_encodings() != next.decoding_encodings() || self.textconv != next.textconv
+    }
+
     /// Only these resolved values affect decoding. Display metadata and label
     /// aliases must not invalidate decoded content.
     pub fn decoding_encodings(&self) -> [Option<TextEncoding>; 3] {

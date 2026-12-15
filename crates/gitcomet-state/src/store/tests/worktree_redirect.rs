@@ -317,7 +317,7 @@ fn a_linked_worktrees_changes_and_diff_load_from_its_own_checkout() {
     let lifetime = before.lifetime();
     let history = (
         before.diff_state.diff_target_rev,
-        before.navigation.main_history.entries.len(),
+        before.navigation.main_history.len(),
     );
 
     let (list, pane) = (DiffViewId::next(), DiffViewId::next());
@@ -379,7 +379,7 @@ fn a_linked_worktrees_changes_and_diff_load_from_its_own_checkout() {
     assert_eq!(
         (
             after.diff_state.diff_target_rev,
-            after.navigation.main_history.entries.len(),
+            after.navigation.main_history.len(),
         ),
         history
     );

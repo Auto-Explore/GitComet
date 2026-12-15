@@ -16,6 +16,7 @@ pub(crate) fn appearance_preferences(session: &UiSession) -> AppearancePreferenc
         ui_font_size_px: session.ui_font_size_px,
         editor_font_size_px: session.editor_font_size_px,
         markdown_preview_font_size_px: session.markdown_preview_font_size_px,
+        italic_comments: session.italic_comments,
     }
 }
 

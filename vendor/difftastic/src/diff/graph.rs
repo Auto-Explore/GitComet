@@ -54,8 +54,7 @@ pub(crate) struct Vertex<'s, 'v> {
     /// This can change as Dijkstra runs: the first time we see the
     /// node in the to-visit set, we may not have reached it by the
     /// shortest route.
-    pub(crate) predecessor: Cell<Option<(u32, &'v Vertex<'s, 'v>)>>,
-    replacement_similarity: Cell<Option<u8>>,
+    pub(crate) predecessor: Cell<Option<(u32, Edge, &'v Vertex<'s, 'v>)>>,
     // TODO: experiment with storing SyntaxId only, and have a HashMap
     // from SyntaxId to &Syntax.
     pub(crate) lhs_syntax: Option<&'s Syntax<'s>>,
@@ -65,8 +64,8 @@ pub(crate) struct Vertex<'s, 'v> {
     rhs_parent_id: Option<SyntaxId>,
 }
 
-impl<'s> PartialEq<Vertex<'s, '_>> for Vertex<'s, '_> {
-    fn eq(&self, other: &Vertex<'s, '_>) -> bool {
+impl PartialEq for Vertex<'_, '_> {
+    fn eq(&self, other: &Self) -> bool {
         // Strictly speaking, we should compare the whole
         // EnteredDelimiter stack, not just the immediate
         // parents. By taking the immediate parent, we have
@@ -284,7 +283,6 @@ impl<'s, 'v> Vertex<'s, 'v> {
         let parents = Stack::new();
         Vertex {
             predecessor: Cell::new(None),
-            replacement_similarity: Cell::new(None),
             lhs_syntax,
             rhs_syntax,
             parents,
@@ -300,7 +298,7 @@ impl<'s, 'v> Vertex<'s, 'v> {
 /// at least a NovelFoo edge. Depending on the syntax nodes of the
 /// current [`Vertex`], other edges may also be available.
 ///
-/// See [`visit_neighbours`] for all the edges available for a given `Vertex`.
+/// See [`for_each_neighbour`] for all the edges available for a given `Vertex`.
 #[derive(Debug, Copy, Clone, PartialEq, Eq, Hash)]
 pub(crate) enum Edge {
     UnchangedNode {
@@ -392,7 +390,7 @@ impl Edge {
     }
 }
 
-pub(crate) fn allocate_if_new<'s, 'v>(
+fn allocate_if_new<'s, 'v>(
     v: Vertex<'s, 'v>,
     alloc: &'v Bump,
     seen: &mut DftHashMap<&'v Vertex<'s, 'v>, Option<&'v Vertex<'s, 'v>>>,
@@ -500,7 +498,6 @@ fn pop_all_parents<'s, 'v>(
         rhs_parent_id,
         parents,
         predecessor: Cell::new(None),
-        replacement_similarity: Cell::new(None),
     }
 }
 
@@ -548,12 +545,15 @@ fn normalized_levenshtein(
 ///
 /// This function is extremely hot and directly affects difftastic
 /// performance.
-pub(crate) fn visit_neighbours<'s, 'from: 'v, 'v>(
-    v: &Vertex<'s, 'from>,
+pub(crate) fn for_each_neighbour<'s, 'v>(
+    v: &Vertex<'s, 'v>,
     alloc: &'v Bump,
+    seen: &mut DftHashMap<&'v Vertex<'s, 'v>, Option<&'v Vertex<'s, 'v>>>,
     should_stop: &dyn Fn() -> bool,
-    mut visit: impl FnMut(Edge, Vertex<'s, 'v>),
+    mut f: impl FnMut(Edge, &'v Vertex<'s, 'v>),
 ) -> Result<(), Interrupted> {
+    let mut visit = |edge, next| f(edge, allocate_if_new(next, alloc, seen));
+
     if let (Some(lhs_syntax), Some(rhs_syntax)) = (&v.lhs_syntax, &v.rhs_syntax) {
         if lhs_syntax == rhs_syntax {
             let depth_difference = (lhs_syntax.num_ancestors() as i32
@@ -638,16 +638,8 @@ pub(crate) fn visit_neighbours<'s, 'from: 'v, 'v>(
             // Both sides are comments/both sides are strings and
             // their content is reasonably similar.
             if lhs_kind == rhs_kind && lhs_content != rhs_content {
-                let levenshtein_pct = match v.replacement_similarity.get() {
-                    Some(pct) => pct,
-                    None => {
-                        let similarity =
-                            normalized_levenshtein(lhs_content, rhs_content, should_stop)?;
-                        let pct = (similarity * 100.0).round() as u8;
-                        v.replacement_similarity.set(Some(pct));
-                        pct
-                    }
-                };
+                let similarity = normalized_levenshtein(lhs_content, rhs_content, should_stop)?;
+                let levenshtein_pct = (similarity * 100.0).round() as u8;
                 let edge = if lhs_kind == &AtomKind::Comment {
                     ReplacedComment { levenshtein_pct }
                 } else {

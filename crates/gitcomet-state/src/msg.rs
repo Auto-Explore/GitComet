@@ -6,6 +6,7 @@ mod effect;
 mod git_flow;
 mod message;
 mod message_debug;
+mod navigation;
 mod persistence;
 mod references;
 mod repo_command;
@@ -18,12 +19,13 @@ mod stage;
 mod status;
 mod store_event;
 
-pub(crate) use class::{NavHistory, ViewNavigation};
+pub(crate) use class::ViewNavigation;
 pub use conflict_plan_origin::ConflictPlanOrigin;
 pub use conflict_region_origin::ConflictRegionOrigin;
 pub use control::ControlEffect;
 pub use effect::Effect;
 pub use git_flow::{GitFlowCommandKind, GitFlowEffect, GitFlowInternalMsg, GitFlowMsg};
+pub use navigation::NavigationMsg;
 pub use persistence::PersistenceEffect;
 pub use references::ReferenceEffect;
 pub use repo_command::{GitFlowRun, RepoCommandEffect};
@@ -33,7 +35,7 @@ pub use message::{
     BranchExistsChoice, CommitSelectMode, ConflictAutosolveMode, ConflictAutosolveStats,
     ConflictBulkChoice, ConflictBulkScope, ConflictRegionChoice, ConflictRegionResolutionUpdate,
     ContentBytes, InternalMsg, LoadedRemotes, Msg, RepoActionKind, RepoWatchDegradedReason,
-    WorktreeListRead, WorktreeSaveBaseline,
+    WatchReport, WatchWarning, WorktreeListRead, WorktreeSaveBaseline,
 };
 pub use repo_command_kind::RepoCommandKind;
 pub(crate) use repo_command_kind::worktree_checkout_label;

@@ -744,6 +744,63 @@ fn diff_whitespace_mode_setting_defers_main_window_update(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+fn diff_case_mode_setting_reaches_the_main_window(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
+    let (main_view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        open_settings_window(app);
+    });
+    cx.run_until_parked();
+
+    let settings_window = cx.update(|_window, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .expect("settings window should be open")
+    });
+    let modes = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let view = main_view.read(app);
+            (
+                settings_window
+                    .read_with(app, |settings, _cx| settings.diff_case_mode)
+                    .expect("settings window should be readable"),
+                crate::view::test_support::diff_case_mode(view, app),
+                view.diff_renderer.read(app).diff_case_mode,
+            )
+        })
+    };
+    assert_eq!(
+        modes(cx),
+        (
+            DiffCaseMode::Sensitive,
+            DiffCaseMode::Sensitive,
+            DiffCaseMode::Sensitive
+        ),
+        "case-sensitive comparison is the default"
+    );
+
+    cx.update(|_window, app| {
+        let _ = settings_window.update(app, |settings, _window, cx| {
+            settings.set_diff_case_mode(DiffCaseMode::Ignore, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        modes(cx),
+        (
+            DiffCaseMode::Ignore,
+            DiffCaseMode::Ignore,
+            DiffCaseMode::Ignore
+        )
+    );
+}
+
+#[gpui::test]
 fn auto_save_file_edits_toggle_reaches_the_main_window(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let (main_view, cx) =
@@ -1363,6 +1420,66 @@ fn graph_gradient_toggle_updates_every_main_window(cx: &mut gpui::TestAppContext
                 let theme = AppTheme::for_window(app, root.window_handle.window_id()).unwrap();
                 assert_eq!(theme.graph_fade_opacity, opacity);
                 assert!(history.history_show_graph);
+            }
+        });
+    }
+}
+
+#[gpui::test]
+fn italic_comments_toggle_restyles_every_main_window(cx: &mut gpui::TestAppContext) {
+    for query in ["italic", "Render comments as italic", "comments"] {
+        assert!(
+            SettingsCategory::Diff.matches_query(query),
+            "query: {query}"
+        );
+    }
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (first, first_cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    first_cx.update(|_, app| open_settings_window(app));
+    first_cx.run_until_parked();
+    let settings_window = first_cx.update(|_, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .unwrap()
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (second, second_cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), second_cx);
+    settings_cx.simulate_resize(size(px(720.0), px(1200.0)));
+    settings_window
+        .update(&mut settings_cx, |settings, _, cx| {
+            settings.select_category(SettingsCategory::Diff, cx);
+        })
+        .unwrap();
+    settings_cx.run_until_parked();
+    for enabled in [true, false] {
+        settings_cx.update(|window, app| {
+            let _ = window.draw(app);
+        });
+        let toggle = settings_cx
+            .debug_bounds("settings_window_diff_italic_comments")
+            .expect("italic comments toggle");
+        settings_cx.simulate_click(toggle.center(), Modifiers::default());
+        settings_cx.run_until_parked();
+        settings_window
+            .update(&mut settings_cx, |settings, _, _| {
+                assert_eq!(settings.appearance_metrics.italic_comments, enabled);
+                assert_eq!(
+                    settings.preference_settings().italic_comments,
+                    Some(enabled)
+                );
+            })
+            .unwrap();
+        settings_cx.update(|_, app| {
+            for view in [&first, &second] {
+                let root = view.read(app);
+                crate::view::test_support::assert_italic_comments(root, app, enabled);
+                let window_theme =
+                    AppTheme::for_window(app, root.window_handle.window_id()).unwrap();
+                assert_eq!(window_theme.metrics.italic_comments, enabled);
             }
         });
     }

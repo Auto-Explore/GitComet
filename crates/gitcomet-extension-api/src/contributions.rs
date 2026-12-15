@@ -51,7 +51,7 @@ pub struct RepositoryViewContext {
 }
 
 /// A view of a repository, selectable next to History from the tabs in the
-/// action bar. The view is built when first selected in a window and kept
+/// action bar. The host can build it offscreen to prepare a place and keeps it
 /// while the repository stays open there.
 #[derive(Clone)]
 #[non_exhaustive]
@@ -61,8 +61,9 @@ pub struct RepositoryViewDescriptor {
     pub build: ViewBuilder<RepositoryViewContext>,
     /// Focused by the host when the user switches to this view.
     pub focus: Option<ViewFocus>,
-    /// Navigation belongs to the selected view, including mouse side buttons.
-    pub navigation: Option<ViewNavigation>,
+    /// How the view shows its places again when Back or Forward leads to
+    /// one. Without it the view is one place, named by its title.
+    pub places: Option<crate::navigation::PlaceHandler>,
     /// The action bar's context while the view is selected: shown after
     /// Back/Forward in place of History's branch, tracking and merge
     /// controls, which a selected view always hides. Built with the view.
@@ -85,15 +86,15 @@ impl RepositoryViewDescriptor {
             icon: icon.into(),
             build: Rc::new(build),
             focus: None,
-            navigation: None,
+            places: None,
             action_bar: None,
             under_more: false,
             panels: BTreeMap::new(),
         }
     }
 
-    pub fn with_navigation(mut self, navigation: ViewNavigation) -> Self {
-        self.navigation = Some(navigation);
+    pub fn with_places(mut self, places: crate::navigation::PlaceHandler) -> Self {
+        self.places = Some(places);
         self
     }
 
@@ -131,34 +132,6 @@ impl RepositoryViewDescriptor {
 
     pub fn panel_content(&self, area: PanelArea) -> PanelContentPolicy {
         self.panels.get(&area).copied().unwrap_or_default()
-    }
-}
-
-pub type NavigationAvailability = Rc<dyn Fn(&RepositoryViewContext, &App) -> bool>;
-pub type Navigate = Rc<dyn Fn(RepositoryViewContext, &mut App)>;
-
-#[derive(Clone)]
-#[non_exhaustive]
-pub struct ViewNavigation {
-    pub can_back: NavigationAvailability,
-    pub can_forward: NavigationAvailability,
-    pub back: Navigate,
-    pub forward: Navigate,
-}
-
-impl ViewNavigation {
-    pub fn new(
-        can_back: impl Fn(&RepositoryViewContext, &App) -> bool + 'static,
-        can_forward: impl Fn(&RepositoryViewContext, &App) -> bool + 'static,
-        back: impl Fn(RepositoryViewContext, &mut App) + 'static,
-        forward: impl Fn(RepositoryViewContext, &mut App) + 'static,
-    ) -> Self {
-        Self {
-            can_back: Rc::new(can_back),
-            can_forward: Rc::new(can_forward),
-            back: Rc::new(back),
-            forward: Rc::new(forward),
-        }
     }
 }
 

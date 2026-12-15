@@ -569,6 +569,8 @@ impl DiffRenderer {
         // notice (`super::file_disk`) and the user chooses to reload.
         if self.file_editor_key().as_ref() == Some(&identity) {
             self.refresh_file_editor_decoding(cx);
+            // The buffer outlived the last visit, so nothing is seated here.
+            self.apply_held_editor_place(cx);
             return;
         }
 
@@ -859,12 +861,16 @@ impl DiffRenderer {
         // nobody touched. The resolved-output buffer does the same.
         let line_ending = crate::kit::TextInput::detect_line_ending(text.as_ref());
         let read_only = self.file_editor_format_read_only();
+        // A place handed over by the preview decides the scroll, not the caret.
+        let keeps_view = self.editor_holds_place();
         let snapshot = self.file_editor_input.update(cx, |input, cx| {
             input.set_read_only(read_only, cx);
             input.set_line_ending(line_ending);
             input.set_text(text, cx);
-            if let Some(cursor) = cursor {
-                input.set_cursor_offset(cursor, cx);
+            match cursor {
+                Some(cursor) if keeps_view => input.set_caret(cursor, cx),
+                Some(cursor) => input.set_cursor_offset(cursor, cx),
+                None => {}
             }
             // The seeding edit is not an edit the user made; draining keeps it
             // out of the incremental-parse path, which reparses from scratch
@@ -874,6 +880,7 @@ impl DiffRenderer {
         });
         self.file_editor_search_source_changed(snapshot.clone(), cx);
         self.refresh_file_editor_syntax(&snapshot, None, cx);
+        self.apply_held_editor_place(cx);
         cx.notify();
     }
 

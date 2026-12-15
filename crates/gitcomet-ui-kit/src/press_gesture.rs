@@ -120,7 +120,7 @@ pub fn install_reset(window: &mut Window) {
         if phase == DispatchPhase::Capture {
             set_pointer_down(event.dragging(), window, cx);
             if event.pressed_button.is_none() {
-                crate::click::reset(cx);
+                crate::click::reset_window(window, cx);
                 set_claimed(false, cx);
             }
         }

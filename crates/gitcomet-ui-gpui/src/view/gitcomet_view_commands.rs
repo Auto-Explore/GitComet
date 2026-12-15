@@ -7,7 +7,7 @@ use super::{
     OpenRepository, PopoverKind, PullMode, PushRequest, RemotePopoverKind, RepoId, RepoPopoverKind,
     ResetUiScale, StashPickerPurpose, SubmodulePopoverKind, ToggleRevealCommit, Window,
     WorktreePopoverKind, command_palette, components, head_branch_has_live_upstream,
-    head_is_detached, push_request,
+    head_is_detached, preference_sync, push_request,
 };
 use crate::kit::search_keys::OpenActiveViewSearch;
 use crate::view::panels::popover::git_flow::availability as git_flow_availability;
@@ -490,15 +490,14 @@ impl GitCometView {
                 };
                 self.set_diff_view_mode(next, cx);
             }
-            Command::ToggleDiffWordWrap => {
-                self.set_diff_word_wrap(!self.diff_word_wrap, cx);
-            }
+            Command::ToggleDiffWordWrap => self.set_diff_word_wrap(!self.diff_word_wrap, cx),
             Command::ToggleLineNumbers => {
-                self.set_diff_show_line_numbers(!self.diff_show_line_numbers, cx);
+                self.set_diff_show_line_numbers(!self.diff_show_line_numbers, cx)
             }
             Command::ToggleWhitespaceChars => {
                 self.set_diff_reveal_whitespace_chars(!self.diff_reveal_whitespace_chars, cx);
             }
+            Command::ToggleItalicComments => preference_sync::update_italic_comments(cx, |on| !on),
             Command::CreateBranch => {
                 if let Some(repo_id) = self.active_repo_id()
                     && let Some(window) = window

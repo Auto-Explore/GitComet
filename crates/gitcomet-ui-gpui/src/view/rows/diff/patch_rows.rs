@@ -499,7 +499,7 @@ pub(super) fn diff_row(
             .on_activate(false, controls::ControlActivation::Composite, on_click);
         let on_right_click = cx.listener(move |this, e: &MouseDownEvent, window, cx| {
             cx.stop_propagation();
-            if this.is_inline_submodule_diff_active() || this.has_large_file_text_diff() {
+            if this.is_inline_submodule_diff_active() || this.displays_converted_payload() {
                 return;
             }
             let Some(repo_id) = this.active_repo_id() else {
@@ -689,6 +689,80 @@ fn stage_gutter_spec(
         .then_some(diff_canvas::StageGutterSpec { area, slot, kind })
 }
 
+#[derive(Default)]
+pub(super) struct CollapsedHunkHeader {
+    display: SharedString,
+    context_menu_active: bool,
+    case_changes: Option<bool>,
+}
+
+impl CollapsedHunkHeader {
+    pub(super) fn for_row(pane: &DiffRenderer, display_src_ix: Option<usize>) -> Self {
+        let Some(src_ix) = display_src_ix else {
+            return Self::default();
+        };
+        let context_menu_active = pane.active_repo_id().is_some_and(|repo_id| {
+            let invoker: SharedString = format!("diff_hunk_menu_{}_{}", repo_id.0, src_ix).into();
+            pane.active_context_menu_invoker.as_ref() == Some(&invoker)
+        });
+        Self {
+            display: pane
+                .collapsed_diff_hunk_header_display(src_ix)
+                .unwrap_or_default(),
+            context_menu_active,
+            case_changes: pane.collapsed_case_hunk_shown(src_ix),
+        }
+    }
+}
+
+fn case_hunk_controls(
+    theme: AppTheme,
+    src_ix: usize,
+    region: DiffTextRegion,
+    shown: bool,
+    cx: &mut gpui::Context<DiffRenderer>,
+) -> impl IntoElement {
+    let (id, label) = if shown {
+        ("hide", "Hide changes")
+    } else {
+        ("show", "Show changes")
+    };
+    div()
+        .flex()
+        .items_center()
+        .gap_2()
+        .pr_2()
+        .font(crate::font_preferences::current_ui_font(cx))
+        .text_size(theme.ui_text(13.0))
+        .text_color(theme.colors.foreground.secondary)
+        .whitespace_nowrap()
+        .when(region != DiffTextRegion::SplitLeft, |row| {
+            row.child(DiffRenderer::ONLY_CASE_MESSAGE)
+        })
+        .when(region != DiffTextRegion::SplitRight, |row| {
+            row.child(
+                div()
+                    .id(("diff_case_toggle", src_ix))
+                    .debug_selector(move || format!("diff_case_{id}_{src_ix}"))
+                    .text_color(theme.colors.accent.foreground)
+                    .tab_index(0)
+                    .control_interaction(
+                        controls::InteractionStyle::link(theme)
+                            .hover(gpui::StyleRefinement::default().underline()),
+                        controls::InteractionState::default(),
+                    )
+                    .child(label)
+                    .on_activate(
+                        false,
+                        controls::ControlActivation::Nested,
+                        cx.listener(move |this, _: &ClickEvent, _, cx| {
+                            this.toggle_case_hunk(src_ix, cx)
+                        }),
+                    ),
+            )
+        })
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn collapsed_inline_header_row(
     theme: AppTheme,
@@ -700,14 +774,18 @@ pub(super) fn collapsed_inline_header_row(
     pinned_hunk_shell_width: Pixels,
     pinned_hunk_shell_scroll: gpui::UniformListScrollHandle,
     file_stat: Option<(usize, usize)>,
-    display: SharedString,
+    header: CollapsedHunkHeader,
     styled: Option<&CachedDiffStyledText>,
-    context_menu_active: bool,
     src_ix: usize,
     expansion_kind: CollapsedDiffExpansionKind,
     hidden_rows: usize,
     cx: &mut gpui::Context<DiffRenderer>,
 ) -> AnyElement {
+    let CollapsedHunkHeader {
+        display,
+        context_menu_active,
+        case_changes,
+    } = header;
     match click_kind {
         DiffClickKind::FileHeader => {
             let header_bg = if selected {
@@ -766,23 +844,7 @@ pub(super) fn collapsed_inline_header_row(
             let trailing_pad = diff_canvas::diff_row_horizontal_padding(ui_scale_percent);
             let (row_bg, text_color) = collapsed_hunk_header_colors(theme, selected);
             let on_right_click = cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                if this.is_inline_submodule_diff_active() || this.has_large_file_text_diff() {
-                    return;
-                }
-                let Some(repo_id) = this.active_repo_id() else {
-                    return;
-                };
-                let context_menu_invoker: SharedString =
-                    format!("diff_hunk_menu_{}_{}", repo_id.0, src_ix).into();
-
-                this.open_popover_at(
-                    (PopoverKind::DiffHunkMenu { repo_id, src_ix })
-                        .invoked_by(context_menu_invoker),
-                    e.position,
-                    window,
-                    cx,
-                );
+                this.open_diff_hunk_menu_at(src_ix, e.position, window, cx);
             });
             let button_color = collapsed_hunk_reveal_button_color(theme, hidden_rows);
             let controls = match expansion_kind {
@@ -905,6 +967,15 @@ pub(super) fn collapsed_inline_header_row(
                         .justify_center()
                         .child(controls),
                 )
+                .when_some(case_changes, |row, shown| {
+                    row.child(case_hunk_controls(
+                        theme,
+                        src_ix,
+                        DiffTextRegion::Inline,
+                        shown,
+                        cx,
+                    ))
+                })
                 .child(
                     div()
                         .flex_1()
@@ -1156,7 +1227,7 @@ pub(super) fn patch_split_header_row(
                 .on_activate(false, controls::ControlActivation::Composite, on_click);
             let on_right_click = cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                 cx.stop_propagation();
-                if this.is_inline_submodule_diff_active() || this.has_large_file_text_diff() {
+                if this.is_inline_submodule_diff_active() || this.displays_converted_payload() {
                     return;
                 }
                 let Some(repo_id) = this.active_repo_id() else {
@@ -1218,9 +1289,8 @@ pub(super) fn collapsed_split_header_row(
     pinned_hunk_shell_width: Pixels,
     pinned_hunk_shell_scroll: gpui::UniformListScrollHandle,
     file_stat: Option<(usize, usize)>,
-    display: SharedString,
+    header: CollapsedHunkHeader,
     styled: Option<&CachedDiffStyledText>,
-    context_menu_active: bool,
     src_ix: usize,
     expansion_kind: CollapsedDiffExpansionKind,
     hidden_rows: usize,
@@ -1231,6 +1301,11 @@ pub(super) fn collapsed_split_header_row(
         PatchSplitColumn::Right => DiffTextRegion::SplitRight,
     };
 
+    let CollapsedHunkHeader {
+        display,
+        context_menu_active,
+        case_changes,
+    } = header;
     match click_kind {
         DiffClickKind::FileHeader => {
             let header_bg = if selected {
@@ -1329,23 +1404,7 @@ pub(super) fn collapsed_split_header_row(
                 ),
             };
             let on_right_click = cx.listener(move |this, e: &MouseDownEvent, window, cx| {
-                cx.stop_propagation();
-                if this.is_inline_submodule_diff_active() || this.has_large_file_text_diff() {
-                    return;
-                }
-                let Some(repo_id) = this.active_repo_id() else {
-                    return;
-                };
-                let context_menu_invoker: SharedString =
-                    format!("diff_hunk_menu_{}_{}", repo_id.0, src_ix).into();
-
-                this.open_popover_at(
-                    (PopoverKind::DiffHunkMenu { repo_id, src_ix })
-                        .invoked_by(context_menu_invoker),
-                    e.position,
-                    window,
-                    cx,
-                );
+                this.open_diff_hunk_menu_at(src_ix, e.position, window, cx);
             });
             let button_color = collapsed_hunk_reveal_button_color(theme, hidden_rows);
             let controls = match expansion_kind {
@@ -1465,6 +1524,9 @@ pub(super) fn collapsed_split_header_row(
                         .justify_center()
                         .child(controls),
                 )
+                .when_some(case_changes, |row, shown| {
+                    row.child(case_hunk_controls(theme, src_ix, region, shown, cx))
+                })
                 .child(
                     div()
                         .flex_1()

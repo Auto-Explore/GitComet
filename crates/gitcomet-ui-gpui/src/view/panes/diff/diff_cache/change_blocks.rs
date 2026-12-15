@@ -22,8 +22,6 @@ impl DiffRenderer {
         }
     }
 
-    /// Source-visible rows. Hidden context always sits behind a hunk header
-    /// row, so adjacent file rows are adjacent in the file too.
     pub(in crate::view) fn collapsed_change_blocks(&self) -> Vec<Range<usize>> {
         let rows = &self.collapsed_diff_visible_rows;
         change_block_ranges(rows.len(), |visible_ix| {
