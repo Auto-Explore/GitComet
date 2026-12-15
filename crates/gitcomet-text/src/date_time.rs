@@ -462,9 +462,9 @@ pub fn format_relative_time_short(unix_secs: i64, now: std::time::SystemTime) ->
     }
 }
 
-/// An age that reads at a glance: relative within a week, "last week" for
-/// the week before, then the day ("Oct 4"), with its year once it is not
-/// this year's ("Dec 21, 2025").
+/// An age that reads at a glance: the short relative age the sidebar's other
+/// rows show ("2h", "6d", "1w") for two weeks, then the day ("Oct 4"), with
+/// its year once it is not this year's ("Dec 21, 2025").
 pub fn format_age_or_date(
     unix_secs: i64,
     now: std::time::SystemTime,
@@ -478,11 +478,8 @@ pub fn format_age_or_date(
         Err(e) => -(e.duration().as_secs() as i64),
     };
     let days = now_secs.saturating_sub(unix_secs) / 86_400;
-    if days < 7 {
-        return format_relative_time(unix_secs, now);
-    }
     if days < 14 {
-        return "last week".to_string();
+        return format_relative_time_short(unix_secs, now);
     }
     let civil = |secs: i64| {
         let offset = timezone.offset_seconds_at(secs);
@@ -491,7 +488,7 @@ pub fn format_age_or_date(
             .ok()
     };
     let (Some(date), Some(today)) = (civil(unix_secs), civil(now_secs)) else {
-        return format_relative_time(unix_secs, now);
+        return format_relative_time_short(unix_secs, now);
     };
     let month = MONTHS[usize::try_from(date.month() - 1).unwrap_or(0)];
     if date.year() == today.year() {
@@ -508,16 +505,16 @@ mod tests {
     use std::time::{Duration, UNIX_EPOCH};
 
     #[test]
-    fn age_or_date_is_relative_for_a_week_then_last_week_then_a_date() {
+    fn age_or_date_is_short_and_relative_for_two_weeks_then_a_date() {
         // 2026-11-28 12:00 UTC.
         let now = UNIX_EPOCH + Duration::from_secs(1_795_867_200);
         let ago = |days: u64| 1_795_867_200 - (days * 86_400) as i64;
         let age = |secs| format_age_or_date(secs, now, Timezone::Utc);
-        assert_eq!(age(ago(0) + 5), "just now");
-        assert_eq!(age(ago(5)), "5 days ago");
-        assert_eq!(age(ago(6)), "6 days ago");
-        assert_eq!(age(ago(7)), "last week");
-        assert_eq!(age(ago(13)), "last week");
+        assert_eq!(age(ago(0) + 5), "now");
+        assert_eq!(age(ago(0) - 2 * 3_600), "2h");
+        assert_eq!(age(ago(6)), "6d");
+        assert_eq!(age(ago(7)), "1w");
+        assert_eq!(age(ago(13)), "1w");
         assert_eq!(age(ago(14)), "Nov 14");
         // 2026-10-04 and 2025-12-21, both at noon UTC.
         assert_eq!(age(1_791_115_200), "Oct 4");
