@@ -26,10 +26,10 @@ impl gpui::Render for GraphPaintView {
 
 /// A merge hands the lane that reached it from beside the node on to one of
 /// its parents, so that lane joins the node and then carries on down its own
-/// column. Its top half is an elbow into the node, so nothing is on its
+/// column. Its top half is an curve into the node, so nothing is on its
 /// column at the centre line; the straight run the continuation pass used to
 /// draw from there started out of thin air, a flat-topped stub beside the
-/// join's elbow (#713). The lane has to leave the node through an elbow too.
+/// join's curve (#713). The lane has to leave the node through an curve too.
 #[gpui::test]
 fn a_lane_a_merge_hands_on_leaves_the_node_instead_of_a_stub(cx: &mut gpui::TestAppContext) {
     struct Shape {
@@ -40,13 +40,11 @@ fn a_lane_a_merge_hands_on_leaves_the_node_instead_of_a_stub(cx: &mut gpui::Test
         handed_on: &'static [usize],
         /// Columns whose lane runs straight past the merge.
         passing: &'static [usize],
-        /// The join elbows plus one exit elbow per distinct column.
-        elbows: u64,
     }
     let shapes = [
         // The issue's shape: `side` reaches the merge from the next column
         // and carries on to `feature`, the merge's second parent, so the
-        // merge edge and the handed-on lane share one elbow.
+        // merge edge and the handed-on lane share one curve.
         Shape {
             name: "handed on to the merge's own edge",
             commits: vec![
@@ -60,11 +58,7 @@ fn a_lane_a_merge_hands_on_leaves_the_node_instead_of_a_stub(cx: &mut gpui::Test
             merge_row: 2,
             handed_on: &[1],
             passing: &[],
-            elbows: 2,
         },
-        // A lane nearer the node already runs to `feature`, so the merge
-        // edge goes there and the handed-on lane has no edge of its own: it
-        // needs its own elbow out, or it hangs below the node unconnected.
         Shape {
             name: "handed on beside another lane to the same parent",
             commits: vec![
@@ -79,7 +73,6 @@ fn a_lane_a_merge_hands_on_leaves_the_node_instead_of_a_stub(cx: &mut gpui::Test
             merge_row: 3,
             handed_on: &[2],
             passing: &[1],
-            elbows: 3,
         },
     ];
 
@@ -110,7 +103,7 @@ fn a_lane_a_merge_hands_on_leaves_the_node_instead_of_a_stub(cx: &mut gpui::Test
             );
         }
 
-        let (lanes, xs, elbows) = paint_row(&view, cx, theme, &row, |_| px(200.0));
+        let (lanes, xs, curves) = paint_row(&view, cx, theme, &row, |_| px(200.0));
         let on_col = |col: usize| straight_runs_at(&lanes, xs[col]);
         for &col in shape.handed_on {
             assert_eq!(
@@ -127,15 +120,16 @@ fn a_lane_a_merge_hands_on_leaves_the_node_instead_of_a_stub(cx: &mut gpui::Test
             );
         }
         assert_eq!(
-            elbows, shape.elbows,
-            "{name}: one elbow into the node per join, one out per column"
+            curves,
+            shape.handed_on.len() as u64 * 2,
+            "{name}: each secondary parent has one incoming join and one outgoing curve"
         );
     }
 }
 
 /// Too narrow to show every column, the graph draws the handed-on lane and a
 /// lane running straight past the merge on one edge line. The handed-on lane
-/// still leaves the node through an elbow, one stroke with the merge edge to
+/// still leaves the node through an curve, one stroke with the merge edge to
 /// the same x, and leaving it out of the continuations must not take the edge
 /// line away from the lane that runs straight.
 #[gpui::test]
@@ -167,7 +161,7 @@ fn a_handed_on_lane_on_the_edge_line_leaves_the_straight_lane_beside_it(
 
     let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
     // Columns from 1 on all land on the edge line.
-    let (lanes, xs, elbows) = paint_row(&view, cx, theme, &row, |grid| {
+    let (lanes, xs, curves) = paint_row(&view, cx, theme, &row, |grid| {
         grid.margin_x + grid.col_gap + grid.margin_right
     });
     assert!(
@@ -185,8 +179,8 @@ fn a_handed_on_lane_on_the_edge_line_leaves_the_straight_lane_beside_it(
         "the lane running past the merge keeps the edge line below the centre: {lanes:?}"
     );
     assert_eq!(
-        elbows, 2,
-        "one elbow in from the edge line, one out to it for the merge edge and the handed-on lane"
+        curves, 2,
+        "one curve in from the edge line, one out to it for the merge edge and the handed-on lane"
     );
 }
 
@@ -284,6 +278,53 @@ fn the_merge_stroke_keeps_the_parent_hue_and_one_tone_across_row_boundaries(
             strokes.iter().all(|&stroke| stroke == strokes[0]),
             "{strokes:?}"
         );
+    }
+}
+
+#[gpui::test]
+fn a_shared_parent_gets_a_separate_line_all_the_way_to_its_node(cx: &mut gpui::TestAppContext) {
+    let commits = [
+        commit("dev", &["base"]),
+        commit("merge", &["feature", "base"]),
+        commit("feature", &["base"]),
+        commit("base", &[]),
+    ];
+    let (rows, routes) = history_graph::compute_graph_lanes_styled(
+        &commits,
+        [],
+        Some("dev"),
+        &[],
+        &Default::default(),
+    );
+    let theme = AppTheme::gitcomet_dark();
+    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let (quads, xs, _) = paint_row_with(
+        &view,
+        cx,
+        theme,
+        &rows[2],
+        (2, routes.row(2, 2), None),
+        |_| px(200.0),
+    );
+    let middle = (xs[0] + xs[1]) * 0.5;
+    assert_eq!(straight_runs_at(&quads, middle), 2);
+    let dev = lane_wash_color(theme, rows[3].node_color_ix, 2, None);
+    assert!(
+        quads
+            .iter()
+            .filter(|quad| (quad.bounds.center().x.0 - middle).abs() < 0.5)
+            .all(|quad| quad.background == dev.into())
+    );
+    for (row, expect) in [(1, 1), (3, 2)] {
+        let (_, _, paths) = paint_row_with(
+            &view,
+            cx,
+            theme,
+            &rows[row],
+            (row, routes.row(row, 2), None),
+            |_| px(200.0),
+        );
+        assert_eq!(paths, expect);
     }
 }
 

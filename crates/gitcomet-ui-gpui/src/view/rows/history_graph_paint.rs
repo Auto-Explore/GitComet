@@ -232,7 +232,8 @@ pub(super) fn paint_history_graph(
 
     let lane = |identity, color| lane_segment_color(theme, identity, color, row_ix, selected_lane);
 
-    let scaled_px = ui_scale::scaler(ui_scale::UiScale::from_window(window));
+    let scale = ui_scale::UiScale::from_window(window).with_appearance(theme.metrics);
+    let scaled_px = ui_scale::scaler(scale);
     let col_gap = grid.col_gap;
     let margin_x = grid.margin_x;
 
@@ -364,13 +365,31 @@ pub(super) fn paint_history_graph(
         }
     }
 
-    for edge in &row.edges_out {
+    let mut separated = SmallVec::<[u16; 2]>::new();
+    for link in layout.merge_lanes(pin_col, grid.fits_merge_lane(scale)) {
+        let x = left + grid.gap_x(link.gap);
+        let color = lane(link.identity, link.color);
+        if link.starts {
+            separated.push(link.target);
+            below.turn(x, color, link.dotted);
+        } else if link.ends {
+            above.turn(x, color, link.dotted);
+        } else {
+            above.vertical(x, color, link.dotted, window);
+            below.vertical(x, color, link.dotted, window);
+        }
+    }
+
+    for edge in row.shared_parent_edges() {
+        if separated.contains(&edge.to_col) {
+            continue;
+        }
         let col = usize::from(edge.to_col);
         let x = x_for_col(col);
         if !same_x(node_x, x) {
             below.turn(
                 left + x,
-                lane(edge.color_ix, layout.outgoing(col, edge.color_ix)),
+                lane(edge.color_ix, layout.shared_color(edge)),
                 row.node_dotted,
             );
         }
@@ -851,12 +870,9 @@ pub(super) fn paint_history_graph_band(
         return;
     }
 
-    let scaled_px = ui_scale::scaler(ui_scale::UiScale::from_window(window));
-    let grid = GraphGrid::new(
-        window,
-        ui_scale::UiScale::from_window(window).with_appearance(theme.metrics),
-    )
-    .fitted(bounds.size.width, layout.columns);
+    let scale = ui_scale::UiScale::from_window(window).with_appearance(theme.metrics);
+    let scaled_px = ui_scale::scaler(scale);
+    let grid = GraphGrid::new(window, scale).fitted(bounds.size.width, layout.columns);
     let col_gap = grid.col_gap;
     let margin_x = grid.margin_x;
 
@@ -934,6 +950,16 @@ pub(super) fn paint_history_graph_band(
                     || !lane.incoming() && (col == node_col || connect_from_top_col == Some(col)),
                 window,
             );
+        }
+        for link in layout.merge_lanes(pin_col, grid.fits_merge_lane(scale)) {
+            if !link.starts {
+                half.vertical(
+                    left + grid.gap_x(link.gap),
+                    lane_segment_color(theme, link.identity, link.color, row_ix, selected_lane),
+                    link.dotted,
+                    window,
+                );
+            }
         }
         if !top && let Some(exit_col) = node.exit_col {
             half.turn(left + x_for_col(usize::from(exit_col)), node.color, true);
@@ -1020,7 +1046,15 @@ impl GraphGrid {
     }
 
     pub(super) fn compact(self, scale: ui_scale::UiScale) -> bool {
-        self.col_gap < super::history_node::author_diameter(scale, 1.0)
+        self.col_gap < super::history_node::author_diameter(scale, 1.0) + self.stroke_width * 2.0
+    }
+
+    fn fits_merge_lane(self, scale: ui_scale::UiScale) -> bool {
+        self.col_gap >= self.icon_diameter(scale) + self.stroke_width * 2.0
+    }
+
+    fn gap_x(self, gap: usize) -> Pixels {
+        self.snap(self.margin_x + self.col_gap * (gap as f32 + 0.5))
     }
 
     fn icon_diameter(self, scale: ui_scale::UiScale) -> Pixels {

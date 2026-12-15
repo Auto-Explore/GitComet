@@ -422,7 +422,7 @@ impl IndexedGraph {
             }
             let (transition, _) = graph.step(row, &mut state, false);
             if let Some(routes) = &mut routes {
-                routes.visit(row, &transition);
+                routes.visit(row, &transition, &state.walk);
             }
             if reusable.is_some() {
                 continue;

@@ -150,6 +150,12 @@ pub struct GraphRow {
 
 pub(in crate::view) type FromNodeCols = SmallVec<[u16; 2]>;
 
+impl GraphRow {
+    pub(in crate::view) fn shared_parent_edges(&self) -> impl Iterator<Item = &GraphEdge> {
+        self.edges_out.iter().skip(self.joins_in.len())
+    }
+}
+
 /// [`GraphRow::from_node_cols`] read back from a dense `lanes_next`, for rows
 /// the tests build outside the frontier walk.
 #[cfg(test)]
@@ -429,7 +435,7 @@ where
                 .then(|| tip_colors.get(commit.id_str()).copied())
                 .flatten(),
         );
-        routes.visit(commit_ix, &transition);
+        routes.visit(commit_ix, &transition, &walk);
         rows.push(transition.paint);
     }
     (rows, routes.finish())
