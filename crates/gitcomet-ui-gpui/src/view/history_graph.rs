@@ -4,6 +4,10 @@ use gpui::Rgba;
 use rustc_hash::FxHashMap;
 use rustc_hash::FxHashSet;
 use smallvec::SmallVec;
+use std::sync::Arc;
+
+mod merge_routes;
+pub(in crate::view) use merge_routes::{MergeRouteBuilder, MergeRoutes, RowLayout};
 
 const LANE_COLOR_PALETTE_SIZE: usize = GRAPH_LANE_PALETTE_SIZE;
 /// `LanePaint` is two bytes, so eight columns fit in the same 24-byte `SmallVec`
@@ -310,6 +314,7 @@ where
         &[],
         &FxHashMap::default(),
     )
+    .0
 }
 
 pub(in crate::view) fn compute_graph_lanes_styled<'a, C, I>(
@@ -319,7 +324,7 @@ pub(in crate::view) fn compute_graph_lanes_styled<'a, C, I>(
     dotted_rows: &[bool],
     // The colour each branch tip's lane takes, by commit id.
     tip_colors: &FxHashMap<&str, LaneColorIx>,
-) -> Vec<GraphRow>
+) -> (Vec<GraphRow>, Arc<MergeRoutes>)
 where
     C: GraphCommitLike,
     I: IntoIterator<Item = &'a str>,
@@ -332,7 +337,7 @@ where
         active_head_target,
         dotted_rows,
     ) {
-        return graph;
+        return (graph, Arc::default());
     }
 
     let mut required_lookup_ids: FxHashSet<&str> = FxHashSet::with_capacity_and_hasher(
@@ -395,6 +400,7 @@ where
     }
 
     let mut walk = GraphWalk::new(main_target_ix);
+    let mut routes = MergeRouteBuilder::default();
     let mut rows = Vec::with_capacity(commits.len());
     let mut parent_ixs: SmallVec<[usize; 4]> = SmallVec::new();
     for (commit_ix, commit) in commits.iter().enumerate() {
@@ -411,23 +417,22 @@ where
             }
         }
         let is_branch_head = branch_head_mask.get(commit_ix).copied().unwrap_or(false);
-        rows.push(
-            walk.styled_transition(
-                commit_ix,
-                &parent_ixs,
-                is_merge,
-                is_branch_head,
-                true,
-                dotted_rows.get(commit_ix).copied().unwrap_or(false),
-                // Only a branch head starts a lane a branch owns.
-                is_branch_head
-                    .then(|| tip_colors.get(commit.id_str()).copied())
-                    .flatten(),
-            )
-            .paint,
+        let transition = walk.styled_transition(
+            commit_ix,
+            &parent_ixs,
+            is_merge,
+            is_branch_head,
+            true,
+            dotted_rows.get(commit_ix).copied().unwrap_or(false),
+            // Only a branch head starts a lane a branch owns.
+            is_branch_head
+                .then(|| tip_colors.get(commit.id_str()).copied())
+                .flatten(),
         );
+        routes.visit(commit_ix, &transition);
+        rows.push(transition.paint);
     }
-    rows
+    (rows, routes.finish())
 }
 
 #[cfg(test)]

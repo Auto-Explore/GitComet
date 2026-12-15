@@ -1244,6 +1244,7 @@ impl HistoryView {
                         ),
                         graph_rows: graph.rows[window_rows.clone()].into(),
                         graph_columns: shown.graph.column_count(),
+                        graph_routes: shown.graph.routes.clone(),
                         row_vms,
                     };
                     let sparse =

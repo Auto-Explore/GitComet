@@ -108,7 +108,7 @@ fn branch_line_style_uses_remote_branch_presence_and_survives_checkpoints() {
 
 #[test]
 fn checkpoint_windows_match_continuous_graph_and_attribution() {
-    for (linear, width) in [(true, 1), (false, 83), (false, 512)] {
+    for (linear, width) in [(true, 1), (true, 2), (false, 83), (false, 512)] {
         let count = 4200;
         let mut builder =
             HistoryIndexBuilder::new(HistorySnapshot("graph".into()), LogScope::AllBranches, 20)
@@ -121,6 +121,9 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
             }
             if !linear && row.is_multiple_of(37) && row + 1 < count {
                 parents.push(raw(row + 1));
+            }
+            if width == 2 && row == 33 {
+                parents.push(raw(count));
             }
             builder
                 .push(&raw(row), parents.iter().map(|id| id.as_slice()), false)
@@ -194,8 +197,16 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
             &[],
         );
         assert_eq!(graph.column_count(), base.graph_columns);
+        assert_eq!(graph.routes, base.graph_routes);
         if linear {
-            assert_eq!(base.graph_columns, 2);
+            assert_eq!(base.graph_columns, width + 1);
+        }
+        if width == 2 {
+            assert!(base.graph_rows[33].is_merge);
+            assert_ne!(
+                base.graph_rows[33].node_color_ix,
+                base.graph_rows[35].node_color_ix
+            );
         }
         let decorations = build_history_decoration_cache(
             HistoryDecorationCacheRequest {
@@ -399,7 +410,7 @@ fn plain_rows_build_the_graph_the_general_path_builds() {
         let mut state = graph.checkpoints[1].restore();
         let taken = (1_024..2_048)
             .filter(|&row| {
-                let plain = graph.plain_step(row, &mut state).is_some();
+                let plain = graph.plain_step(row, &mut state, None).is_some();
                 if !plain {
                     graph.step(row, &mut state, false);
                 }

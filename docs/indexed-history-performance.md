@@ -33,6 +33,12 @@ Small gaps in unrelated vertical lines distinguish crossings from joins.
 The rightmost line keeps selected-lane precedence and node-color overrides.
 Nodes retain their own layer above the curves.
 
+The merge node keeps the receiving branch's color. Each line to a parent
+uses the color of that parent, even when it takes over a lane at a branch
+tip or sits outside the current window. The graph walk records only color
+changes as spans between rows. The saved checkpoints, selection spans and
+branch labels keep the original lane identities.
+
 Selections and squash plans share their ID arrays. Shift selection transfers its
 materialized range into the selection. Large comparison ordering runs on the
 background executor; the store worker prepares squash eligibility once per

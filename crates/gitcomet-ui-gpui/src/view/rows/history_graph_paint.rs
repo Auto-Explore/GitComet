@@ -203,6 +203,7 @@ pub(super) fn paint_history_graph(
     // This row's index into `graph_rows`, so a lane can be told from an
     // unrelated one elsewhere on the page that recycled its colour.
     row_ix: usize,
+    layout: &history_graph::RowLayout,
     connect_from_top_col: Option<usize>,
     // Whether the HEAD lane's reserved run is drawn: only while the
     // uncommitted-changes row it leads up to is shown.
@@ -229,7 +230,7 @@ pub(super) fn paint_history_graph(
         return;
     }
 
-    let lane = |color_ix| lane_wash_color(theme, color_ix, row_ix, selected_lane);
+    let lane = |identity, color| lane_segment_color(theme, identity, color, row_ix, selected_lane);
 
     let scaled_px = ui_scale::scaler(ui_scale::UiScale::from_window(window));
     let col_gap = grid.col_gap;
@@ -247,11 +248,13 @@ pub(super) fn paint_history_graph(
     let row_background = row_visual.background;
     // Beside a node on the edge line, the line matches the node's dot and
     // gradient; elsewhere on it the selected lane is painted on top.
-    let segment_color = |x: Pixels, color_ix| {
-        if edge_takes_node_colour(node_x, x, edge_x) {
+    let segment_color = |col: usize, identity, color| {
+        if col != usize::from(row.node_col)
+            && edge_takes_node_colour(node_x, x_for_col(col), edge_x)
+        {
             node_color
         } else {
-            lane(color_ix)
+            lane(identity, color)
         }
     };
     let paints_last = |col: usize, color_ix| {
@@ -299,7 +302,11 @@ pub(super) fn paint_history_graph(
         let x = x_for_col(col);
         above.vertical(
             left + x,
-            segment_color(x, lane_paint.color_ix),
+            segment_color(
+                col,
+                lane_paint.color_ix,
+                layout.incoming(col, lane_paint.color_ix),
+            ),
             lane_paint.dotted() || lane_paint.reserved() || !lane_paint.incoming(),
             window,
         );
@@ -314,7 +321,7 @@ pub(super) fn paint_history_graph(
         if has_incoming_vertical(from) && !same_x(x, node_x) {
             above.turn(
                 left + x,
-                lane(edge.color_ix),
+                lane(edge.color_ix, layout.incoming(from, edge.color_ix)),
                 row.lanes_now[from].dotted() || !row.lanes_now[from].incoming(),
             );
         }
@@ -344,7 +351,11 @@ pub(super) fn paint_history_graph(
     );
     for (out_col, lane_paint) in continuing {
         let x_out = x_for_col(out_col);
-        let color = segment_color(x_out, lane_paint.color_ix);
+        let color = segment_color(
+            out_col,
+            lane_paint.color_ix,
+            layout.outgoing(out_col, lane_paint.color_ix),
+        );
         let dotted = lane_paint.dotted() || lane_paint.reserved();
         if lane_paint.starts_at_node() {
             below.turn(left + x_out, color, dotted);
@@ -354,9 +365,14 @@ pub(super) fn paint_history_graph(
     }
 
     for edge in &row.edges_out {
-        let x = x_for_col(usize::from(edge.to_col));
+        let col = usize::from(edge.to_col);
+        let x = x_for_col(col);
         if !same_x(node_x, x) {
-            below.turn(left + x, lane(edge.color_ix), row.node_dotted);
+            below.turn(
+                left + x,
+                lane(edge.color_ix, layout.outgoing(col, edge.color_ix)),
+                row.node_dotted,
+            );
         }
     }
     for edge in &row.joins_in {
@@ -366,7 +382,11 @@ pub(super) fn paint_history_graph(
             && (draw_reserved || !next.reserved())
             && leaves_node(col, next)
         {
-            below.turn(left + x_for_col(col), lane(next.color_ix), row.node_dotted);
+            below.turn(
+                left + x_for_col(col),
+                lane(next.color_ix, layout.outgoing(col, next.color_ix)),
+                row.node_dotted,
+            );
         }
     }
     above.paint(row_background, window);
@@ -656,9 +676,19 @@ pub(super) fn lane_wash_color(
     row_ix: usize,
     selected: Option<SelectedLane>,
 ) -> gpui::Rgba {
+    lane_segment_color(theme, color_ix, color_ix, row_ix, selected)
+}
+
+fn lane_segment_color(
+    theme: AppTheme,
+    identity: history_graph::LaneColorIx,
+    color_ix: history_graph::LaneColorIx,
+    row_ix: usize,
+    selected: Option<SelectedLane>,
+) -> gpui::Rgba {
     use crate::view::lane_colors::{LaneTone, lane_rgba};
     let tone = match selected {
-        Some(selected) if !selected.covers(theme, row_ix, color_ix) => LaneTone::Washed,
+        Some(selected) if !selected.covers(theme, row_ix, identity) => LaneTone::Washed,
         _ => LaneTone::Full,
     };
     lane_rgba(theme, color_ix, tone)
@@ -802,7 +832,7 @@ pub(super) fn paint_history_graph_band(
     lanes: &[history_graph::LanePaint],
     // Index of the commit row *below* the band, whose lanes it draws.
     row_ix: usize,
-    graph_columns: usize,
+    layout: &history_graph::RowLayout,
     connect_from_top_col: Option<usize>,
     draw_reserved: bool,
     selected_lane: Option<SelectedLane>,
@@ -826,7 +856,7 @@ pub(super) fn paint_history_graph_band(
         window,
         ui_scale::UiScale::from_window(window).with_appearance(theme.metrics),
     )
-    .fitted(bounds.size.width, graph_columns);
+    .fitted(bounds.size.width, layout.columns);
     let col_gap = grid.col_gap;
     let margin_x = grid.margin_x;
 
@@ -885,10 +915,16 @@ pub(super) fn paint_history_graph_band(
             // paints its matching stub the same way -- including its wash, or the
             // seam between the two rows reappears. The exception is the edge line
             // beside a node on it, which matches the node like a commit row's.
-            let color = if edge_takes_node_colour(node_x_offset, x, edge_x) {
+            let color = if col != node_col && edge_takes_node_colour(node_x_offset, x, edge_x) {
                 node.color
             } else {
-                lane_wash_color(theme, lane.color_ix, row_ix, selected_lane)
+                lane_segment_color(
+                    theme,
+                    lane.color_ix,
+                    layout.incoming(col, lane.color_ix),
+                    row_ix,
+                    selected_lane,
+                )
             };
             half.vertical(
                 left + x,

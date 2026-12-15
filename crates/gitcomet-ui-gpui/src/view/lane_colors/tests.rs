@@ -133,7 +133,7 @@ fn the_graph_draws_each_branch_tip_in_its_assigned_colour() {
     ];
     let colors = BranchLaneColors::new(&branches, &[], Some("main"));
     let tips = colors.tip_colors(&branches, &[], Some("main"));
-    let rows = crate::view::history_graph::compute_graph_lanes_styled(
+    let (rows, _) = crate::view::history_graph::compute_graph_lanes_styled(
         &commits,
         ["m2", "t1", "o1"],
         Some("m2"),

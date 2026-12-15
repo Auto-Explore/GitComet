@@ -108,6 +108,7 @@ fn indexed_dotted_rows(
 
 pub(in crate::view) struct IndexedGraph {
     pub projection: HistoryProjection,
+    pub(super) routes: Arc<history_graph::MergeRoutes>,
     checkpoints: Vec<Checkpoint>,
     /// Each branch tip's row and the colour its lane takes.
     branch_heads: FxHashMap<usize, history_graph::LaneColorIx>,
@@ -349,6 +350,9 @@ impl IndexedGraph {
         };
         let mut graph = Self {
             projection,
+            routes: styled_geometry
+                .map(|old| old.routes.clone())
+                .unwrap_or_default(),
             checkpoints: Vec::new(),
             branch_heads,
             main,
@@ -385,6 +389,9 @@ impl IndexedGraph {
         graph
             .checkpoints
             .reserve_exact(graph.projection.len().div_ceil(CHECKPOINT_STRIDE));
+        let mut routes = styled_geometry
+            .is_none()
+            .then(history_graph::MergeRouteBuilder::default);
         for row in 0..graph.projection.len() {
             if row.is_multiple_of(CHECKPOINT_STRIDE) {
                 cancellation.check_cancelled()?;
@@ -403,10 +410,13 @@ impl IndexedGraph {
                     labels,
                 });
             }
-            if graph.plain_step(row, &mut state).is_some() {
+            if graph.plain_step(row, &mut state, routes.as_mut()).is_some() {
                 continue;
             }
             let (transition, _) = graph.step(row, &mut state, false);
+            if let Some(routes) = &mut routes {
+                routes.visit(row, &transition);
+            }
             if reusable.is_some() {
                 continue;
             }
@@ -416,6 +426,9 @@ impl IndexedGraph {
             for (col, lane) in transition.next {
                 graph.change_span(col, row + 1, lane);
             }
+        }
+        if let Some(routes) = routes {
+            graph.routes = routes.finish();
         }
         cancellation.check_cancelled()?;
         Ok(graph)
@@ -490,14 +503,25 @@ impl IndexedGraph {
     /// [`Self::step`] for a row nobody paints, where it is one that
     /// [`history_graph::GraphWalk::plain_step`] takes: `Some` with the row's
     /// label. The row's lane keeps its span and its label.
-    fn plain_step(&self, row: usize, state: &mut WalkState) -> Option<Option<u16>> {
+    fn plain_step(
+        &self,
+        row: usize,
+        state: &mut WalkState,
+        routes: Option<&mut history_graph::MergeRouteBuilder>,
+    ) -> Option<Option<u16>> {
         if self.branch_heads.contains_key(&row) {
             return None;
         }
-        let (raw, parents, _) = self.parents(row);
-        let (col, _) = state
+        let (raw, parents, is_merge) = self.parents(row);
+        if is_merge {
+            return None;
+        }
+        let (col, color) = state
             .walk
             .plain_step(row, &parents, self.dotted_rows[raw])?;
+        if let Some(routes) = routes {
+            routes.arrive(row, col, color);
+        }
         let width = state.walk.width();
         Some(self.label(row, raw, state, col, &[], &[], width))
     }
@@ -652,7 +676,9 @@ impl IndexedGraph {
                     cancellation.check_cancelled()?;
                 }
                 let paint = geometry.is_none() && row >= range.start;
-                let plain = (!paint).then(|| self.plain_step(row, &mut state)).flatten();
+                let plain = (!paint)
+                    .then(|| self.plain_step(row, &mut state, None))
+                    .flatten();
                 let label = match plain {
                     Some(label) => label,
                     None => {
@@ -843,6 +869,7 @@ mod geometry_reuse_regressions {
         )
         .unwrap();
         assert!(Arc::ptr_eq(&first.lane_spans, &next.lane_spans));
+        assert!(Arc::ptr_eq(&first.routes, &next.routes));
         assert!(Arc::ptr_eq(
             &first.checkpoints[0].walk,
             &next.checkpoints[0].walk

@@ -223,11 +223,86 @@ fn two_joins_cross_a_passing_lane_at_separate_heights(cx: &mut gpui::TestAppCont
     assert!(gaps[1] - gaps[0] >= 3.0, "crossings at {gaps:?}");
 }
 
+#[gpui::test]
+fn the_merge_stroke_keeps_the_parent_hue_and_one_tone_across_row_boundaries(
+    cx: &mut gpui::TestAppContext,
+) {
+    let commits = [
+        commit("main", &["side"]),
+        commit("merge", &["feature", "side"]),
+        commit("side", &["root"]),
+        commit("feature", &["root"]),
+        commit("root", &[]),
+    ];
+    let (rows, routes) = history_graph::compute_graph_lanes_styled(
+        &commits,
+        ["merge", "feature"],
+        Some("main"),
+        &[],
+        &rustc_hash::FxHashMap::from_iter([("merge", 4), ("feature", 6)]),
+    );
+    let theme = AppTheme::gitcomet_dark();
+    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let col = usize::from(rows[1].node_col);
+    assert_eq!(col, 1);
+    let selected = selected_lane_at(&rows, 3, 6).unwrap();
+    for selection in [None, Some(selected)] {
+        let mut strokes = Vec::new();
+        for row in 1..=3 {
+            let (quads, xs, _) = paint_row_with(
+                &view,
+                cx,
+                theme,
+                &rows[row],
+                (row, routes.row(row, 3), selection),
+                |grid| {
+                    if selection.is_none() {
+                        grid.margin_x + grid.col_gap + grid.margin_right
+                    } else {
+                        px(200.0)
+                    }
+                },
+            );
+            let mut lane: Vec<_> = quads
+                .iter()
+                .filter(|q| {
+                    q.corner_radii.top_left.0 == 0.0
+                        && (q.bounds.center().x.0 - xs[col]).abs() < 0.5
+                })
+                .collect();
+            lane.sort_by_key(|q| q.bounds.center().y.0 as i32);
+            if row == 3 {
+                lane.truncate(1);
+            }
+            strokes.extend(lane.into_iter().map(|q| q.background));
+        }
+        assert_eq!(strokes.len(), 4);
+        if selection.is_none() {
+            assert_eq!(strokes[0], lane_wash_color(theme, 6, 1, None).into());
+        }
+        assert!(
+            strokes.iter().all(|&stroke| stroke == strokes[0]),
+            "{strokes:?}"
+        );
+    }
+}
+
 fn paint_row(
     view: &gpui::Entity<GraphPaintView>,
     cx: &mut gpui::VisualTestContext,
     theme: AppTheme,
     row: &history_graph::GraphRow,
+    width: impl FnOnce(GraphGrid) -> Pixels,
+) -> (Vec<gpui::Quad>, Vec<f32>, u64) {
+    paint_row_with(view, cx, theme, row, (0, Default::default(), None), width)
+}
+
+fn paint_row_with(
+    view: &gpui::Entity<GraphPaintView>,
+    cx: &mut gpui::VisualTestContext,
+    theme: AppTheme,
+    row: &history_graph::GraphRow,
+    (row_ix, layout, selected): (usize, history_graph::RowLayout, Option<SelectedLane>),
     width: impl FnOnce(GraphGrid) -> Pixels,
 ) -> (Vec<gpui::Quad>, Vec<f32>, u64) {
     let _capture = history_perf::capture();
@@ -254,16 +329,17 @@ fn paint_row(
                 paint_history_graph(
                     theme,
                     row,
-                    0,
+                    row_ix,
+                    &layout,
                     None,
                     true,
                     false,
-                    None,
+                    selected,
                     history_canvas::HistoryRowVisual::new(
                         theme,
                         row,
-                        0,
-                        None,
+                        row_ix,
+                        selected,
                         theme.colors.surface.canvas,
                     ),
                     &HistoryAuthorVm::new("Ada Lovelace".into()),

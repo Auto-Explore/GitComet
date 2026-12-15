@@ -77,6 +77,7 @@ fn history_nodes_paint_as_round_quads_centred_on_their_lane(cx: &mut gpui::TestA
                                 theme,
                                 &row,
                                 0,
+                                &Default::default(),
                                 None,
                                 true,
                                 false,

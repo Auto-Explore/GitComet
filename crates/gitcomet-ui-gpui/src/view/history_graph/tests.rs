@@ -650,3 +650,52 @@ fn generated_histories_keep_lane_columns_stable() {
         }
     }
 }
+
+#[test]
+fn a_merge_uses_its_parents_colors_only_on_the_paths_to_those_commits() {
+    let commits = [
+        commit("merge", vec!["feature", "base"]),
+        commit("dev-tip", vec!["base"]),
+        commit("feature", vec!["older"]),
+        commit("base", vec!["older"]),
+        commit("older", vec![]),
+    ];
+    let tips = FxHashMap::from_iter([("merge", 4), ("feature", 6)]);
+    let (rows, routes) = compute_graph_lanes_styled(
+        &commits,
+        ["merge", "feature", "dev-tip"],
+        Some("dev-tip"),
+        &[],
+        &tips,
+    );
+    let merge = &rows[0];
+    let receiving = usize::from(merge.node_col);
+    let incoming = usize::from(
+        *merge
+            .from_node_cols
+            .iter()
+            .find(|&&c| c != merge.node_col)
+            .unwrap(),
+    );
+    assert_eq!(merge.node_color_ix, 4);
+    assert_eq!(rows[2].node_color_ix, 6);
+    assert_eq!(rows[3].node_color_ix, rows[1].node_color_ix);
+    let outgoing = |row: usize, col: usize| {
+        routes
+            .row(row, 3)
+            .outgoing(col, rows[row].lanes_next[col].color_ix)
+    };
+    let arriving = |row: usize, col: usize| {
+        routes
+            .row(row, 3)
+            .incoming(col, rows[row].lanes_now[col].color_ix)
+    };
+    for row in 0..3 {
+        assert_eq!(outgoing(row, incoming), rows[3].node_color_ix);
+        assert_eq!(arriving(row + 1, incoming), rows[3].node_color_ix);
+    }
+    assert_eq!(outgoing(0, receiving), rows[2].node_color_ix);
+    assert_eq!(arriving(2, receiving), rows[2].node_color_ix);
+    assert_eq!(outgoing(2, receiving), rows[2].node_color_ix);
+    assert_eq!(arriving(4, receiving), rows[2].node_color_ix);
+}

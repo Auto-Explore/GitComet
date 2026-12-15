@@ -79,6 +79,7 @@ pub(in crate::view) struct HistoryPageGraph<'a> {
     visible_indices: HistoryVisibleIndices,
     head_target: Option<&'a str>,
     rows: Arc<[history_graph::GraphRow]>,
+    routes: Arc<history_graph::MergeRoutes>,
 }
 
 impl HistoryPageGraph<'_> {
@@ -145,7 +146,7 @@ fn build_history_page_graph_styled<'a>(
     let tip_colors =
         crate::view::lane_colors::BranchLaneColors::new(branches, remote_branches, head_branch)
             .tip_colors(branches, remote_branches, head_branch);
-    let rows = if stash_helper_ids.is_empty() {
+    let (rows, routes) = if stash_helper_ids.is_empty() {
         history_graph::compute_graph_lanes_styled(
             commits,
             branch_heads,
@@ -153,7 +154,6 @@ fn build_history_page_graph_styled<'a>(
             &dotted,
             &tip_colors,
         )
-        .into()
     } else {
         let visible_commit_refs = visible_indices
             .iter()
@@ -166,13 +166,13 @@ fn build_history_page_graph_styled<'a>(
             &dotted,
             &tip_colors,
         )
-        .into()
     };
     HistoryPageGraph {
         stash_tips: stash_analysis.stash_tips,
         visible_indices,
         head_target,
-        rows,
+        rows: rows.into(),
+        routes,
     }
 }
 
@@ -210,6 +210,7 @@ pub(super) fn build_history_base_cache_styled(
         visible_indices,
         head_target,
         rows: graph_rows,
+        routes: graph_routes,
     } = build_history_page_graph_styled(
         request.history_scope,
         &request.history_focus,
@@ -302,6 +303,7 @@ pub(super) fn build_history_base_cache_styled(
             .max()
             .unwrap_or_default(),
         graph_rows,
+        graph_routes,
         row_vms,
     };
     crate::view::caches::mark_history_author_runs(&mut base, page);
