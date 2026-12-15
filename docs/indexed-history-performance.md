@@ -30,14 +30,14 @@ use the same device-pixel grid.
 
 Straight runs use quads. At a junction, each half of a row orders the turns
 on each side by distance and draws a cubic curve per distinct destination.
-Consecutive turns of the same color share one path submission. Solid and
-dashed turns sample the same cubic. The sample count grows with display
-density, and the painter concentrates samples near sharp bends. Tests
-check the approximation against a quarter of a device pixel. The minimum
-vertical tangent grows with the square root of the span, up to the height
-of the half row. The other control point compensates to keep adjacent
-turns apart. Small gaps in unrelated vertical lines distinguish crossings
-from joins.
+Consecutive turns of the same color reserve their vertex buffer together
+and share one path submission. Solid and dashed turns sample the same
+cubic. The painter takes more samples at higher display densities and
+near sharp bends. Tests check that the approximation stays within a
+quarter of a device pixel. The minimum vertical tangent grows with the
+square root of the span, up to the height of the half row. The other
+control point compensates to keep adjacent turns apart. Small gaps in
+unrelated vertical lines distinguish crossings from joins.
 
 The painter offsets each sample along the normal and extends each edge
 by one device pixel. Each half of the stroke uses the signed inset `d`
