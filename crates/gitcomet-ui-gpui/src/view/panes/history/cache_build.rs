@@ -296,6 +296,11 @@ pub(super) fn build_history_base_cache_styled(
         request,
         visible_indices,
         visible_ix_by_commit: Arc::new(visible_ix_by_commit),
+        graph_columns: graph_rows
+            .iter()
+            .map(|row| row.lanes_now.len().max(row.lanes_next.len()))
+            .max()
+            .unwrap_or_default(),
         graph_rows,
         row_vms,
     };

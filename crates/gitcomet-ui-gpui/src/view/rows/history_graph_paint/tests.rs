@@ -28,6 +28,71 @@ fn col_x(col: usize, width: Pixels) -> Pixels {
 /// Widening the lane pitch for author discs must not cut how many lanes the
 /// widest column can separate; 14 was the capacity at the 16px pitch.
 #[test]
+fn eight_lanes_fit_the_default_width_on_the_device_pixel_grid() {
+    for device in [1.0, 1.25, 1.5, 2.0] {
+        for percent in [100, 125, 150] {
+            let scale = ui_scale::UiScale::from_percent(percent);
+            let width = scale.px(HISTORY_COL_GRAPH_PX);
+            let grid = GraphGrid::for_scale(device, scale).fitted(width, 8);
+            let edge = grid.edge_x(width);
+            let xs: Vec<_> = (0..8).map(|col| grid.col_x(col, edge)).collect();
+            for pair in xs.windows(2) {
+                assert!(pair[1] - pair[0] >= scale.px(8.0), "{xs:?} at {device}x");
+                let x = f32::from(pair[1]) * device;
+                assert!((x.round() - x).abs() < 0.001);
+            }
+            assert!(xs[7] <= edge);
+        }
+    }
+}
+
+#[test]
+fn narrow_grids_keep_nodes_clear_of_the_next_lane_and_bound_the_overflow() {
+    let scale = ui_scale::UiScale::from_percent(100);
+    for device in [1.0, 1.25, 1.5, 2.0] {
+        let normal = GraphGrid::for_scale(device, scale);
+        for width in HISTORY_COL_GRAPH_MIN_PX as usize..=HISTORY_COL_GRAPH_MAX_PX as usize {
+            let width = px(width as f32);
+            let grid = normal.fitted(width, 5261);
+            let edge = grid.edge_x(width);
+            let pin = pinned_from_col(grid.margin_x, grid.col_gap, edge);
+            assert!(
+                pin < HISTORY_GRAPH_FULL_WIDTH_LANES,
+                "{grid:?} at {width:?}"
+            );
+            assert_eq!(grid.col_x(5260, edge), edge);
+            let reveal = if grid.compact(scale) { 0.0 } else { 1.0 };
+            let diameter = grid
+                .even(super::super::history_node::author_diameter(scale, reveal))
+                .max(grid.icon_diameter(scale));
+            for col in 0..pin {
+                let gap = grid.col_x(col + 1, edge) - grid.col_x(col, edge);
+                assert!(
+                    gap > (diameter + grid.stroke_width) * 0.5,
+                    "{grid:?} at {width:?}"
+                );
+            }
+        }
+        let wide = normal.fitted(px(HISTORY_COL_GRAPH_MAX_PX), 8);
+        assert_eq!(wide.col_gap, normal.col_gap);
+        assert!(!wide.compact(scale));
+    }
+}
+
+#[test]
+fn rounding_at_small_ui_scales_never_squeezes_an_extra_lane_onto_the_edge() {
+    for percent in [80, 90, 110, 125, 150, 200] {
+        let scale = ui_scale::UiScale::from_percent(percent);
+        let width = scale.px(HISTORY_COL_GRAPH_MAX_PX);
+        for device in [1.0, 1.25, 1.5, 2.0] {
+            let grid = GraphGrid::for_scale(device, scale).fitted(width, 15);
+            let edge = grid.edge_x(width);
+            assert_eq!(grid.col_x(13, edge), grid.col_x(14, edge), "{grid:?}");
+        }
+    }
+}
+
+#[test]
 fn the_widest_graph_column_separates_fourteen_lanes() {
     let width = px(crate::view::HISTORY_COL_GRAPH_MAX_PX);
     // Lanes past the edge pin to it, so only these keep the full pitch.

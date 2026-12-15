@@ -184,6 +184,7 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                                         theme,
                                         &row.lanes_now,
                                         10,
+                                        row.lanes_now.len(),
                                         None,
                                         true,
                                         selected,
@@ -205,6 +206,11 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                                         window,
                                     );
                                 } else {
+                                    let scale = ui_scale::UiScale::from_window(window)
+                                        .with_appearance(theme.metrics);
+                                    let grid = GraphGrid::new(window, scale)
+                                        .fitted(bounds.size.width, row.lanes_now.len());
+                                    let reveal = if grid.compact(scale) { 0.0 } else { 1.0 };
                                     paint_history_graph(
                                         theme,
                                         &row,
@@ -217,24 +223,11 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                                             theme, &row, 10, selected, background,
                                         ),
                                         &HistoryAuthorVm::new("Ada Lovelace".into()),
-                                        1.0,
+                                        reveal,
                                         0.0,
                                         bounds,
-                                        GraphGrid::new(
-                                            window,
-                                            ui_scale::UiScale::from_window(window),
-                                        ),
-                                        graph_node_bounds(
-                                            &row,
-                                            false,
-                                            1.0,
-                                            bounds,
-                                            GraphGrid::new(
-                                                window,
-                                                ui_scale::UiScale::from_window(window),
-                                            ),
-                                            ui_scale::UiScale::from_window(window),
-                                        ),
+                                        grid,
+                                        graph_node_bounds(&row, false, reveal, bounds, grid, scale),
                                         window,
                                         app,
                                     );

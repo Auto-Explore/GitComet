@@ -97,6 +97,8 @@ impl HistoryView {
         .filter(|cache| cache.base.request.repo_id == repo.id);
         let worktree_node_color_ix =
             history_worktree_node_color_ix(cache.map(|cache| cache.base.graph_rows.as_ref()));
+        let graph_columns = cache.map_or(1, |cache| cache.base.graph_columns)
+            + usize::from(plan.worktree_row_count() > 0);
 
         let worktree_dirty = if indexed {
             Some(this.indexed.worktrees.clone())
@@ -153,6 +155,7 @@ impl HistoryView {
                             show_sha,
                             graph_row,
                             graph_ix,
+                            graph_columns,
                             connect_from_top_col,
                             plan.show_working_tree_summary_row(),
                             selected_lane,
@@ -187,6 +190,7 @@ impl HistoryView {
                             show_date,
                             show_sha,
                             worktree_node_color_ix,
+                            graph_columns,
                             selected_lane,
                             show_graph_color_marker,
                             graph_fade_opacity,
@@ -305,6 +309,7 @@ impl HistoryView {
                         commit,
                         Arc::clone(&cache.base.graph_rows),
                         graph_ix,
+                        graph_columns,
                         connect_from_top_col,
                         plan.show_working_tree_summary_row(),
                         Arc::clone(&decoration_row_vm.tag_names),
@@ -567,6 +572,7 @@ fn history_table_row(
     commit: &Commit,
     graph_rows: Arc<[history_graph::GraphRow]>,
     graph_row_ix: usize,
+    graph_columns: usize,
     connect_from_top_col: Option<usize>,
     draw_reserved: bool,
     tag_names: Arc<[HistoryTextVm]>,
@@ -653,6 +659,7 @@ fn history_table_row(
         draw_reserved,
         graph_rows,
         graph_row_ix,
+        graph_columns,
         tag_names,
         branch_chips,
         ref_items,
@@ -919,6 +926,7 @@ fn worktree_uncommitted_history_row(
     graph_row: &history_graph::GraphRow,
     // Index of the commit row the band sits on top of, whose lanes it draws.
     visible_ix: usize,
+    graph_columns: usize,
     connect_from_top_col: Option<usize>,
     draw_reserved: bool,
     selected_lane: Option<super::history_graph_paint::SelectedLane>,
@@ -983,6 +991,7 @@ fn worktree_uncommitted_history_row(
                 theme,
                 &band_lanes,
                 visible_ix,
+                graph_columns,
                 connect_from_top_col,
                 draw_reserved,
                 selected_lane,
@@ -1170,6 +1179,7 @@ fn working_tree_summary_history_row(
     show_date: bool,
     show_sha: bool,
     node_color_ix: history_graph::LaneColorIx,
+    graph_columns: usize,
     selected_lane: Option<super::history_graph_paint::SelectedLane>,
     show_graph_color_marker: bool,
     graph_fade_opacity: f32,
@@ -1256,7 +1266,8 @@ fn working_tree_summary_history_row(
             let grid = super::history_graph_paint::GraphGrid::new(
                 window,
                 ui_scale::UiScale::from_window(window).with_appearance(theme.metrics),
-            );
+            )
+            .fitted(bounds.size.width, graph_columns);
             let (_, center_y, bottom) = grid.row_ys(bounds);
             let center = gpui::point(grid.snap(bounds.left()) + grid.margin_x, center_y);
             let selection =

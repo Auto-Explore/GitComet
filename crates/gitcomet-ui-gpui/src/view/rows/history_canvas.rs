@@ -1749,6 +1749,7 @@ pub(super) fn history_commit_row_canvas(
     draw_reserved: bool,
     graph_rows: Arc<[history_graph::GraphRow]>,
     graph_row_ix: usize,
+    graph_columns: usize,
     tag_names: Arc<[HistoryTextVm]>,
     branch_chips: Arc<[HistoryBranchChipVm]>,
     ref_items: Arc<[HistoryRefListItem]>,
@@ -1903,7 +1904,13 @@ pub(super) fn history_commit_row_canvas(
             } else {
                 0.0
             };
-            let initials_reveal = if author_run_interior
+            let graph_grid = show_graph.then(|| {
+                super::history_graph_paint::GraphGrid::new(window, scale)
+                    .fitted(graph_bounds.size.width, graph_columns)
+            });
+            let initials_reveal = if graph_grid.is_some_and(|grid| grid.compact(scale)) {
+                0.0
+            } else if author_run_interior
                 && branch_chips.is_empty()
                 && tag_names.is_empty()
                 && connect_from_top_col.is_none()
@@ -1912,8 +1919,6 @@ pub(super) fn history_commit_row_canvas(
             } else {
                 1.0
             };
-            let graph_grid =
-                show_graph.then(|| super::history_graph_paint::GraphGrid::new(window, scale));
             let graph_node = graph_grid.map(|grid| {
                 super::history_graph_paint::graph_node_bounds(
                     graph_row,

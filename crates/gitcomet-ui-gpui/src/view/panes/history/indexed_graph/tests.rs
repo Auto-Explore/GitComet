@@ -193,6 +193,10 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
             &[],
             &[],
         );
+        assert_eq!(graph.column_count(), base.graph_columns);
+        if linear {
+            assert_eq!(base.graph_columns, 2);
+        }
         let decorations = build_history_decoration_cache(
             HistoryDecorationCacheRequest {
                 base_request: request,

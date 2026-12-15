@@ -20,9 +20,18 @@ while recomputing attribution. Progress and unrelated block completions retain
 the text/graph window and comparison cards. Tag visibility is part of the
 decoration key, including when the tag revision is zero.
 
-Coincident paths are coalesced per incoming, outgoing, elbow and synthetic-band
-pass. The winner is the final stroke in the original pass order, including
-selected-lane precedence and node-color overrides. Nodes retain their own layer.
+The history graph uses the column count of the whole graph so lanes keep their
+positions when the viewport moves. A narrower graph cell reduces the spacing
+and shows dots in place of initials. Once the lanes reach their minimum
+spacing, excess columns share the rightmost line. At most fourteen columns
+are painted separately. Commit rows, linked worktrees and the dotted leaders
+from branch labels use the same device-pixel grid.
+
+Straight runs use quads. At a junction, each half of a row orders the turns
+on each side by distance and draws a cubic curve per distinct destination.
+Small gaps in unrelated vertical lines distinguish crossings from joins.
+The rightmost line keeps selected-lane precedence and node-color overrides.
+Nodes retain their own layer above the curves.
 
 Selections and squash plans share their ID arrays. Shift selection transfers its
 materialized range into the selection. Large comparison ordering runs on the

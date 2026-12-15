@@ -1243,6 +1243,7 @@ impl HistoryView {
                                 .collect(),
                         ),
                         graph_rows: graph.rows[window_rows.clone()].into(),
+                        graph_columns: shown.graph.column_count(),
                         row_vms,
                     };
                     let sparse =

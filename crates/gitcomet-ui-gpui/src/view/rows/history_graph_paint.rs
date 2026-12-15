@@ -182,11 +182,11 @@ pub(super) fn graph_node_bounds(
     grid: GraphGrid,
     scale: ui_scale::UiScale,
 ) -> Bounds<Pixels> {
-    let diameter = grid.even(if is_stash || row.is_merge {
-        super::history_node::icon_diameter(scale)
+    let diameter = if is_stash || row.is_merge {
+        grid.icon_diameter(scale)
     } else {
-        super::history_node::author_diameter(scale, initials_reveal)
-    });
+        grid.even(super::history_node::author_diameter(scale, initials_reveal))
+    };
     let x = grid.snap(bounds.left())
         + grid.col_x(usize::from(row.node_col), grid.edge_x(bounds.size.width));
     let (_, y, _) = grid.row_ys(bounds);
@@ -802,6 +802,7 @@ pub(super) fn paint_history_graph_band(
     lanes: &[history_graph::LanePaint],
     // Index of the commit row *below* the band, whose lanes it draws.
     row_ix: usize,
+    graph_columns: usize,
     connect_from_top_col: Option<usize>,
     draw_reserved: bool,
     selected_lane: Option<SelectedLane>,
@@ -824,7 +825,8 @@ pub(super) fn paint_history_graph_band(
     let grid = GraphGrid::new(
         window,
         ui_scale::UiScale::from_window(window).with_appearance(theme.metrics),
-    );
+    )
+    .fitted(bounds.size.width, graph_columns);
     let col_gap = grid.col_gap;
     let margin_x = grid.margin_x;
 
@@ -916,11 +918,6 @@ pub(super) fn paint_history_graph_band(
 }
 
 /// Where column `col` is drawn, in pixels from the graph cell's left edge.
-///
-/// The column's width is fixed rather than fitted to the lanes, and the cell
-/// clips, so every column past `edge_x` (see [`graph_edge_x`]) is pinned to it:
-/// its lanes merge into one edge line and its nodes sit on it instead of
-/// vanishing.
 fn graph_col_x(col: usize, margin_x: Pixels, col_gap: Pixels, edge_x: Pixels) -> Pixels {
     (margin_x + col_gap * (col as f32)).min(edge_x)
 }
@@ -943,6 +940,7 @@ pub(super) struct GraphGrid {
     pub(super) margin_x: Pixels,
     pub(super) col_gap: Pixels,
     margin_right: Pixels,
+    last_x: Pixels,
     pub(super) tangent_length: Pixels,
 }
 
@@ -954,14 +952,43 @@ impl GraphGrid {
     fn for_scale(scale_factor: f32, scale: ui_scale::UiScale) -> Self {
         let growth = super::history_node::graph_font_growth(scale);
         let snap = |value: Pixels| snap_to_device(value, scale_factor);
+        let margin_x = snap(scale.px(HISTORY_GRAPH_MARGIN_X_PX) + growth * 0.5);
+        let col_gap = snap(scale.px(HISTORY_GRAPH_COL_GAP_PX) + growth);
         Self {
             scale_factor,
             stroke_width: even_device_px(scale.px(LANE_STROKE_PX), scale_factor),
-            margin_x: snap(scale.px(HISTORY_GRAPH_MARGIN_X_PX) + growth * 0.5),
-            col_gap: snap(scale.px(HISTORY_GRAPH_COL_GAP_PX) + growth),
+            margin_x,
+            col_gap,
             margin_right: snap(scale.px(HISTORY_GRAPH_MARGIN_RIGHT_PX) + growth * 0.5),
+            last_x: margin_x + col_gap * ((HISTORY_GRAPH_FULL_WIDTH_LANES - 1) as f32),
             tangent_length: scale.px(HISTORY_GRAPH_TANGENT_PX),
         }
+    }
+
+    pub(super) fn fitted(mut self, width: Pixels, columns: usize) -> Self {
+        let available = self.edge_x(width) - self.margin_x;
+        let steps = columns
+            .saturating_sub(1)
+            .min(HISTORY_GRAPH_FULL_WIDTH_LANES - 1);
+        if self.col_gap * (steps as f32) <= available {
+            return self;
+        }
+        let min_gap = self.col_gap / 3.0;
+        let steps = steps.min((available / min_gap).floor() as usize);
+        if steps > 0 {
+            let device_pixels = f32::from(available) * self.scale_factor;
+            self.col_gap = px((device_pixels / steps as f32).floor() / self.scale_factor);
+        }
+        self.last_x = self.margin_x + self.col_gap * (steps as f32);
+        self
+    }
+
+    pub(super) fn compact(self, scale: ui_scale::UiScale) -> bool {
+        self.col_gap < super::history_node::author_diameter(scale, 1.0)
+    }
+
+    fn icon_diameter(self, scale: ui_scale::UiScale) -> Pixels {
+        self.even(super::history_node::icon_diameter(scale).min(self.col_gap * 1.4))
     }
 
     pub(super) fn snap(self, value: Pixels) -> Pixels {
@@ -974,6 +1001,7 @@ impl GraphGrid {
 
     pub(super) fn edge_x(self, width: Pixels) -> Pixels {
         self.snap(graph_edge_x(self.margin_x, self.margin_right, width))
+            .min(self.last_x)
     }
 
     pub(super) fn col_x(self, col: usize, edge_x: Pixels) -> Pixels {
@@ -1156,7 +1184,7 @@ pub(super) fn paint_icon_node(
     // gpui orders primitives within a layer by kind, and the sprite `paint_svg`
     // emits sorts after quads, so the glyph lands on top of the disc without
     // needing a layer of its own.
-    let glyph = scale.ui_text(10.5);
+    let glyph = scale.ui_text(10.5).min(disc.size.width * 0.6);
     super::diff_canvas::paint_centered_svg_icon(icon_path, disc, glyph, lane_color, window, cx);
 }
 
@@ -1177,7 +1205,7 @@ pub(super) fn paint_uncommitted_node(
 ) {
     let scale = ui_scale::UiScale::from_window(window).with_appearance(theme.metrics);
     let scaled_px = ui_scale::scaler(scale);
-    let diameter = grid.even(super::history_node::icon_diameter(scale));
+    let diameter = grid.icon_diameter(scale);
     let disc = Bounds::new(
         point(center.x - diameter * 0.5, center.y - diameter * 0.5),
         size(diameter, diameter),
