@@ -347,8 +347,10 @@ fn repo_picker_sort_menu_reorders_rows_subprocess(cx: &mut gpui::TestAppContext)
     };
     let set_sort = |cx: &mut gpui::VisualTestContext, sort: repo_picker::RepoPickerSort| {
         cx.update(|_window, app| {
-            popover_host.update(app, |host, cx| {
-                repo_picker::apply_sort(host, sort, cx);
+            crate::ui_runtime::with_override(crate::ui_runtime::UiRuntime::live(), || {
+                popover_host.update(app, |host, cx| {
+                    repo_picker::apply_sort(host, sort, cx);
+                });
             });
         });
     };

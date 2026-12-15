@@ -1089,8 +1089,13 @@ fn window_activation_dispatches_repo_activated_message() {
     let mut last_activation_dispatch = FxHashMap::default();
     let now = Instant::now();
 
-    let msg = repo_activation_msg(&state, &mut last_activation_dispatch, now)
-        .expect("ready active repo should produce activation message");
+    let msg = repo_activation_msg(
+        &state,
+        &mut last_activation_dispatch,
+        now,
+        REPO_ACTIVATION_THROTTLE,
+    )
+    .expect("ready active repo should produce activation message");
 
     assert!(matches!(msg, Msg::RepoActivated { repo_id: got } if got == repo_id));
     assert!(!matches!(msg, Msg::RepoExternallyChanged { .. }));
@@ -1103,12 +1108,21 @@ fn window_activation_dispatch_is_throttled_per_repo() {
     let mut last_activation_dispatch = FxHashMap::default();
     let now = Instant::now();
 
-    assert!(repo_activation_msg(&state, &mut last_activation_dispatch, now).is_some());
+    assert!(
+        repo_activation_msg(
+            &state,
+            &mut last_activation_dispatch,
+            now,
+            REPO_ACTIVATION_THROTTLE
+        )
+        .is_some()
+    );
     assert!(
         repo_activation_msg(
             &state,
             &mut last_activation_dispatch,
             now + Duration::from_secs(1),
+            REPO_ACTIVATION_THROTTLE,
         )
         .is_none()
     );
@@ -1117,7 +1131,39 @@ fn window_activation_dispatch_is_throttled_per_repo() {
             &state,
             &mut last_activation_dispatch,
             now + REPO_ACTIVATION_THROTTLE,
+            REPO_ACTIVATION_THROTTLE,
         ),
+        Some(Msg::RepoActivated { repo_id: got }) if got == repo_id
+    ));
+}
+
+#[test]
+fn refresh_click_joins_only_a_refresh_from_the_last_second() {
+    let repo_id = RepoId(1);
+    let state = view_state_with_active_ready_repo(repo_id);
+    let mut last_activation_dispatch = FxHashMap::default();
+    let now = Instant::now();
+    let click = |last: &mut FxHashMap<_, _>, after_ms| {
+        repo_activation_msg(
+            &state,
+            last,
+            now + Duration::from_millis(after_ms),
+            REFRESH_CLICK_THROTTLE,
+        )
+    };
+
+    assert!(
+        repo_activation_msg(
+            &state,
+            &mut last_activation_dispatch,
+            now,
+            REPO_ACTIVATION_THROTTLE
+        )
+        .is_some()
+    );
+    assert!(click(&mut last_activation_dispatch, 500).is_none());
+    assert!(matches!(
+        click(&mut last_activation_dispatch, 1_500),
         Some(Msg::RepoActivated { repo_id: got }) if got == repo_id
     ));
 }
@@ -1129,11 +1175,19 @@ fn opening_repository_satisfies_initial_window_activation_refresh() {
     let mut recent = FxHashMap::default();
     let now = Instant::now();
     note_activation(&AppState::test_default(), &state, &mut recent, now);
-    assert!(repo_activation_msg(&state, &mut recent, now).is_none());
+    assert!(repo_activation_msg(&state, &mut recent, now, REPO_ACTIVATION_THROTTLE).is_none());
 
     // Unrelated snapshots must not postpone a genuine later focus refresh.
     note_activation(&state, &state, &mut recent, now + REPO_ACTIVATION_THROTTLE);
-    assert!(repo_activation_msg(&state, &mut recent, now + REPO_ACTIVATION_THROTTLE).is_some());
+    assert!(
+        repo_activation_msg(
+            &state,
+            &mut recent,
+            now + REPO_ACTIVATION_THROTTLE,
+            REPO_ACTIVATION_THROTTLE
+        )
+        .is_some()
+    );
     note_activation(&state, &AppState::test_default(), &mut recent, now);
     assert!(
         recent.is_empty(),
@@ -1163,7 +1217,7 @@ fn opening_repository_does_not_throttle_focus_until_its_load_starts() {
     assert!(recent.is_empty());
     let ready = view_state_with_active_ready_repo(repo_id);
     note_activation(&state, &ready, &mut recent, now);
-    assert!(repo_activation_msg(&ready, &mut recent, now).is_none());
+    assert!(repo_activation_msg(&ready, &mut recent, now, REPO_ACTIVATION_THROTTLE).is_none());
 }
 
 #[test]
@@ -1234,7 +1288,7 @@ fn unsuppressed_activation_still_dispatches_repo_activated() {
     let mut suppressed_at = None;
     assert!(!consume_window_grab_activation(&mut suppressed_at, now));
     assert!(matches!(
-        repo_activation_msg(&state, &mut last_activation_dispatch, now),
+        repo_activation_msg(&state, &mut last_activation_dispatch, now, REPO_ACTIVATION_THROTTLE),
         Some(Msg::RepoActivated { repo_id: got }) if got == repo_id
     ));
 }
@@ -1801,4 +1855,32 @@ fn command_palette_enables_abort_merge_during_a_merge(cx: &mut gpui::TestAppCont
             "Abort Merge should open the same confirmation as the action bar"
         );
     });
+}
+
+#[gpui::test]
+fn toggle_italic_comments_command_flips_the_shared_appearance(cx: &mut gpui::TestAppContext) {
+    assert!(
+        crate::view::command_palette::filtered_commands(false, "italic")
+            .iter()
+            .any(|command| command.id == crate::view::commands::Command::ToggleItalicComments.id()),
+        "the palette finds the italic comments toggle without a repository"
+    );
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    for enabled in [true, false] {
+        cx.update(|window, app| {
+            view.update(app, |view, cx| {
+                view.execute_command(
+                    crate::view::commands::Command::ToggleItalicComments.id(),
+                    Some(window),
+                    cx,
+                );
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_window, app| {
+            crate::view::test_support::assert_italic_comments(view.read(app), app, enabled);
+        });
+    }
 }

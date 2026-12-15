@@ -97,6 +97,19 @@ pub(super) fn minimal_roots(policy: &PolicySnapshot) -> Vec<PathBuf> {
     roots
 }
 
+pub(super) fn has_worktree_watch(
+    mode: WatchMode,
+    watched: &FxHashSet<PathBuf>,
+    workdir: &Path,
+    worktree_dirs: &FxHashSet<PathBuf>,
+) -> bool {
+    watched.contains(workdir)
+        || match mode {
+            WatchMode::Recursive => watched.iter().any(|root| workdir.starts_with(root)),
+            WatchMode::Shallow => !watched.is_disjoint(worktree_dirs),
+        }
+}
+
 impl MonitorWatcher {
     pub fn new(
         repo_id: RepoId,
@@ -111,8 +124,9 @@ impl MonitorWatcher {
             .read()
             .unwrap_or_else(|error| error.into_inner())
             .clone();
-        if !snapshot.workdir.is_dir() {
-            return Err(notify::Error::path_not_found().add_path(snapshot.workdir.clone()));
+        if !std::fs::metadata(&snapshot.workdir)?.is_dir() {
+            return Err(notify::Error::io(std::io::ErrorKind::NotADirectory.into())
+                .add_path(snapshot.workdir.clone()));
         }
         #[cfg(test)]
         let test_state = Arc::new(NativeTestState::new()?);
@@ -153,11 +167,8 @@ impl MonitorWatcher {
             let mut failures = 0;
             if WATCH_MODE == WatchMode::Recursive {
                 for root in roots {
-                    if result
-                        .watcher
-                        .watch(&root, RecursiveMode::Recursive)
-                        .is_err()
-                    {
+                    if let Err(error) = result.watcher.watch(&root, RecursiveMode::Recursive) {
+                        record_path_failure("register recursive watch", &root, error);
                         failures += 1;
                     } else {
                         result.watched.insert(root);
@@ -178,12 +189,23 @@ impl MonitorWatcher {
                 })
                 .collect();
             let (watcher, failures) = gitcomet_fs_watch::FsEventsWatcher::new(streams, handler);
+            let mut watched: FxHashSet<_> = roots.into_iter().collect();
+            for error in &failures {
+                for root in &error.paths {
+                    watched.remove(root);
+                }
+                record_monitor_failure(
+                    MonitorFailureKind::Start,
+                    "register FSEvents stream",
+                    error,
+                );
+            }
             Ok((
                 Self {
                     #[cfg(test)]
                     test_state,
                     _watcher: watcher,
-                    watched: roots.into_iter().collect(),
+                    watched,
                 },
                 failures.len(),
             ))

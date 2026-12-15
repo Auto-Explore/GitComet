@@ -23,6 +23,7 @@ pub struct UiSettings {
     pub ui_font_family: Option<String>,
     pub editor_font_family: Option<String>,
     pub use_font_ligatures: Option<bool>,
+    pub italic_comments: Option<bool>,
     pub date_time_format: Option<String>,
     pub timezone: Option<String>,
     pub show_timezone: Option<bool>,
@@ -37,6 +38,7 @@ pub struct UiSettings {
     pub diff_scroll_sync: Option<String>,
     pub diff_content_mode: Option<String>,
     pub diff_whitespace_mode: Option<String>,
+    pub diff_case_mode: Option<String>,
     pub diff_engine: Option<String>,
     pub diff_view_mode: Option<String>,
     pub annotate_enabled: Option<bool>,
@@ -88,6 +90,8 @@ pub struct UiSettings {
     pub recommend_repo_maintenance: Option<bool>,
     pub git_executable_path: Option<Option<PathBuf>>,
     pub external_code_editor: Option<Option<ExternalCodeEditorSetting>>,
+    pub external_diff_command: Option<Option<String>>,
+    pub external_merge_command: Option<Option<String>>,
 }
 
 impl UiSession {
@@ -189,6 +193,7 @@ pub fn persist_ui_settings_to_path(settings: UiSettings, path: &Path) -> io::Res
         apply_setting!(settings, file, ui_font_family);
         apply_setting!(settings, file, editor_font_family);
         apply_setting!(settings, file, use_font_ligatures);
+        apply_setting!(settings, file, italic_comments);
         apply_setting!(settings, file, date_time_format);
         apply_setting!(settings, file, timezone);
         apply_setting!(settings, file, show_timezone);
@@ -202,6 +207,7 @@ pub fn persist_ui_settings_to_path(settings: UiSettings, path: &Path) -> io::Res
         apply_setting!(settings, file, diff_scroll_sync);
         apply_setting!(settings, file, diff_content_mode);
         apply_setting!(settings, file, diff_whitespace_mode);
+        apply_setting!(settings, file, diff_case_mode);
         apply_setting!(settings, file, diff_engine);
         apply_setting!(settings, file, diff_view_mode);
         apply_setting!(settings, file, annotate_enabled);
@@ -268,6 +274,12 @@ pub fn persist_ui_settings_to_path(settings: UiSettings, path: &Path) -> io::Res
         }
         if let Some(editor) = settings.external_code_editor {
             file.external_code_editor = editor.map(external_code_editor_to_file);
+        }
+        if let Some(command) = settings.external_diff_command {
+            file.external_diff_command = command;
+        }
+        if let Some(command) = settings.external_merge_command {
+            file.external_merge_command = command;
         }
 
         SessionUpdate::Write

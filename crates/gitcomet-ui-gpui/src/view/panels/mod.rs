@@ -2,6 +2,7 @@ use super::*;
 use gitcomet_core::domain::Upstream;
 use gitcomet_core::services::InteractiveRebaseAction;
 
+const EXTERNAL_MERGE_LABEL: &str = "Open in external merge tool";
 const COMMIT_DETAILS_MESSAGE_MAX_HEIGHT_PX: f32 = 240.0;
 pub(in crate::view) const COMMIT_MESSAGE_INPUT_MAX_HEIGHT_PX: f32 = 200.0;
 
@@ -138,6 +139,11 @@ pub(in crate::view) enum ContextMenuAction {
     SelectDiff {
         repo_id: RepoId,
         target: DiffTarget,
+    },
+    LaunchDifftool {
+        repo_id: RepoId,
+        target: DiffTarget,
+        kind: gitcomet_core::domain::FileStatusKind,
     },
     SelectConflictDiff {
         repo_id: RepoId,
@@ -436,6 +442,9 @@ pub(in crate::view) enum ContextMenuAction {
     SetDiffWhitespaceMode {
         mode: DiffWhitespaceMode,
     },
+    SetDiffCaseMode {
+        mode: DiffCaseMode,
+    },
     SetDiffEngineOverride {
         engine: Option<DiffEngine>,
     },
@@ -446,6 +455,9 @@ pub(in crate::view) enum ContextMenuAction {
         enabled: bool,
     },
     SetDiffShowLineNumbers {
+        enabled: bool,
+    },
+    SetItalicComments {
         enabled: bool,
     },
     SetExplorerVisibility {
@@ -769,6 +781,9 @@ struct ContextMenuModel {
     /// Stable debug selectors for menus whose entries predate the shared context-menu
     /// renderer. Sparse so ordinary menus continue deriving selectors from labels.
     entry_debug_selectors: FxHashMap<usize, SharedString>,
+    /// Colour per entry index for the rare entry that should not take the
+    /// colour its icon and action imply (`menu_presentation`). Sparse.
+    entry_tones: FxHashMap<usize, components::ContextMenuTone>,
     /// Item ranges painted as one tinted block: an inline submenu's header
     /// plus the rows it expands to. Sparse and ordered.
     groups: Vec<std::ops::Range<usize>>,
@@ -812,6 +827,7 @@ impl ContextMenuModel {
             entry_tooltips: FxHashMap::default(),
             entry_details: FxHashMap::default(),
             entry_debug_selectors: FxHashMap::default(),
+            entry_tones: FxHashMap::default(),
             groups: Vec::new(),
             extension_slot: None,
         }
@@ -880,6 +896,11 @@ impl ContextMenuModel {
         entry_debug_selectors: FxHashMap<usize, SharedString>,
     ) -> Self {
         self.entry_debug_selectors = entry_debug_selectors;
+        self
+    }
+
+    fn with_entry_tone(mut self, ix: usize, tone: components::ContextMenuTone) -> Self {
+        self.entry_tones.insert(ix, tone);
         self
     }
 

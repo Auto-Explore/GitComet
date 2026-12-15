@@ -129,6 +129,22 @@ fn mirror_output_gutter_scroll(
 }
 
 impl DiffRenderer {
+    pub(super) fn launch_external_merge(
+        &self,
+        repo_id: RepoId,
+        path: std::path::PathBuf,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Err(message) =
+            crate::view::external_tools::launch_merge(&self.store, repo_id, path, cx)
+        {
+            self.commands.send(
+                DiffCommand::Toast(components::ToastKind::Warning, message.into()),
+                cx,
+            );
+        }
+    }
+
     /// Toolbar controls for simple conflict strategies (binary, keep/delete,
     /// decision-only): resolved counts. File navigation is in the bottom bar.
     pub(super) fn conflict_toolbar_simple_controls(

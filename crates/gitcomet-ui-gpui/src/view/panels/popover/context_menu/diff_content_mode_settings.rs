@@ -1,10 +1,6 @@
-use super::*;
+use super::{ContextMenuAction, ContextMenuItem, ContextMenuModel, DiffContentMode};
 
-pub(super) fn model(host: &PopoverHost, cx: &App) -> ContextMenuModel {
-    model_for_mode(host.diff_renderer.read(cx).diff_content_mode)
-}
-
-fn model_for_mode(mode: DiffContentMode) -> ContextMenuModel {
+pub(super) fn model(mode: DiffContentMode) -> ContextMenuModel {
     let check = |enabled: bool| enabled.then_some("icons/check.svg".into());
 
     ContextMenuModel::new(vec![
@@ -40,7 +36,7 @@ mod tests {
 
     #[test]
     fn model_marks_current_mode() {
-        let model = super::model_for_mode(DiffContentMode::Collapsed);
+        let model = super::model(DiffContentMode::Collapsed);
 
         assert!(model.items.iter().any(|item| {
             matches!(

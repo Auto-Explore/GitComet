@@ -8,12 +8,11 @@
 
 use super::{
     DiffArea, DiffEditorMenuColumn, DiffLineSelectionState, DiffRenderer, DiffTarget,
-    DiffTextRegion, DiffViewMode, FxHashMap, FxHashSet,
-    build_unified_patch_for_selected_lines_across_hunks,
+    DiffTextRegion, FxHashMap, FxHashSet, build_unified_patch_for_selected_lines_across_hunks,
     build_unified_patch_for_selected_lines_across_hunks_for_reverse_apply,
 };
+use gitcomet_core::diff::AnnotatedDiffLine;
 use gitcomet_core::domain::DiffLineKind;
-use gitcomet_core::file_diff::FileDiffRowKind;
 use gitcomet_core::patch_action::{PatchOperation, SourceLineSelection};
 use gitcomet_state::msg::{ContentBytes, Msg};
 use std::path::{Path, PathBuf};
@@ -60,6 +59,32 @@ impl DiffLineAction {
             Self::Stage | Self::Discard => DiffArea::Unstaged,
             Self::Unstage => DiffArea::Staged,
         }
+    }
+
+    pub(in crate::view::panes::diff) fn stage_or_unstage(area: DiffArea) -> Self {
+        match area {
+            DiffArea::Unstaged => Self::Stage,
+            DiffArea::Staged => Self::Unstage,
+        }
+    }
+
+    pub(in crate::view::panes::diff) fn build_patch(
+        self,
+        rows: &[AnnotatedDiffLine],
+        selected: &FxHashSet<usize>,
+    ) -> Option<ContentBytes> {
+        if selected.is_empty() {
+            return None;
+        }
+        match self {
+            Self::Stage => build_unified_patch_for_selected_lines_across_hunks(rows, selected),
+            Self::Unstage | Self::Discard => {
+                build_unified_patch_for_selected_lines_across_hunks_for_reverse_apply(
+                    rows, selected,
+                )
+            }
+        }
+        .map(Into::into)
     }
 
     fn operation(self) -> PatchOperation {
@@ -160,8 +185,6 @@ impl DiffRenderer {
         DiffLineSources { file_diff }
     }
 
-    /// The patch lines a visible row draws: two for a split row pairing a
-    /// removal with its replacement.
     pub(super) fn diff_line_src_ixs(
         &self,
         sources: &DiffLineSources,
@@ -174,68 +197,35 @@ impl DiffRenderer {
             // A collapsed hunk header maps to no file row but acts on its hunk.
             return self.diff_src_ixs_for_visible_ix(visible_ix);
         };
-        match self.diff_view {
-            DiffViewMode::Inline => {
-                let Some(line) = self.file_diff_inline_render_data(mapped_ix) else {
-                    return Vec::new();
-                };
-                match line.kind {
-                    DiffLineKind::Add => line
-                        .new_line
-                        .and_then(|n| lookup.add_by_new_line.get(&n).copied())
-                        .into_iter()
-                        .collect(),
-                    DiffLineKind::Remove => line
-                        .old_line
-                        .and_then(|o| lookup.remove_by_old_line.get(&o).copied())
-                        .into_iter()
-                        .collect(),
-                    DiffLineKind::Context => line
-                        .old_line
-                        .and_then(|o| lookup.context_by_old_line.get(&o).copied())
-                        .into_iter()
-                        .collect(),
-                    DiffLineKind::Header | DiffLineKind::Hunk => Vec::new(),
-                }
-            }
-            DiffViewMode::Split => {
-                let Some(row) = self.file_diff_split_render_data(mapped_ix) else {
-                    return Vec::new();
-                };
-                match row.kind {
-                    FileDiffRowKind::Context => row
-                        .old_line
-                        .and_then(|o| lookup.context_by_old_line.get(&o).copied())
-                        .into_iter()
-                        .collect(),
-                    FileDiffRowKind::Add => row
-                        .new_line
-                        .and_then(|n| lookup.add_by_new_line.get(&n).copied())
-                        .into_iter()
-                        .collect(),
-                    FileDiffRowKind::Remove => row
-                        .old_line
-                        .and_then(|o| lookup.remove_by_old_line.get(&o).copied())
-                        .into_iter()
-                        .collect(),
-                    FileDiffRowKind::Modify => {
-                        let mut out = Vec::with_capacity(2);
-                        if let Some(o) = row.old_line
-                            && let Some(ix) = lookup.remove_by_old_line.get(&o).copied()
-                        {
-                            out.push(ix);
-                        }
-                        if let Some(n) = row.new_line
-                            && let Some(ix) = lookup.add_by_new_line.get(&n).copied()
-                            && !out.contains(&ix)
-                        {
-                            out.push(ix);
-                        }
-                        out
-                    }
-                }
-            }
+        let Some((old, new)) = self.file_diff_row_line_numbers(mapped_ix) else {
+            return Vec::new();
+        };
+        if let Some(ix) = old.and_then(|n| lookup.context_by_old_line.get(&n)) {
+            return vec![*ix];
         }
+        let removed = old.and_then(|n| lookup.remove_by_old_line.get(&n));
+        let added = new.and_then(|n| lookup.add_by_new_line.get(&n));
+        removed.into_iter().chain(added).copied().collect()
+    }
+
+    pub(in crate::view::panes::diff) fn prepare_line_patch_rows(
+        &self,
+        rows: Vec<AnnotatedDiffLine>,
+        mut selected: FxHashSet<usize>,
+    ) -> (Vec<AnnotatedDiffLine>, FxHashSet<usize>) {
+        let case_only = &self.patch_line_kinds.case_only;
+        if case_only.is_empty() || self.structural_diff_active() {
+            return (rows, selected);
+        }
+        if !self.is_collapsed_diff_projection_active() {
+            selected.retain(|&ix| case_only.get(ix) != Some(&true));
+        }
+        if selected.is_empty() {
+            return (rows, selected);
+        }
+        gitcomet_core::patch_action::interleave_replacements(&rows, &selected, |range| {
+            case_only[range].contains(&true)
+        })
     }
 
     /// The patch lines under visible rows `start..=end`.
@@ -256,7 +246,8 @@ impl DiffRenderer {
             for src_ix in self.diff_line_src_ixs(sources, visible_ix) {
                 // The kind table avoids cloning each line just to read its kind.
                 let Some(kind) = self
-                    .diff_line_kind_for_src_ix
+                    .patch_line_kinds
+                    .original
                     .get(src_ix)
                     .copied()
                     .or_else(|| self.patch_diff_row(src_ix).map(|line| line.kind))
@@ -400,22 +391,8 @@ impl DiffRenderer {
             return None;
         }
         let diff = self.patch_diff_rows_slice(0, self.patch_diff_row_len());
-        // Staging applies the lines forward to the index. Unstaging applies
-        // them in reverse to the index and discarding in reverse to the
-        // working tree, which needs the opposite treatment of the unselected
-        // changes around them or git rejects the patch.
-        match action {
-            DiffLineAction::Stage => {
-                build_unified_patch_for_selected_lines_across_hunks(&diff, &selected.change_src_ixs)
-            }
-            DiffLineAction::Unstage | DiffLineAction::Discard => {
-                build_unified_patch_for_selected_lines_across_hunks_for_reverse_apply(
-                    &diff,
-                    &selected.change_src_ixs,
-                )
-            }
-        }
-        .map(Into::into)
+        let (diff, selected) = self.prepare_line_patch_rows(diff, selected.change_src_ixs);
+        action.build_patch(&diff, &selected)
     }
 
     /// The source lines a line key acts on in a structural diff: those of the

@@ -140,7 +140,7 @@ pub fn prepare(
     {
         return Err(PatchActionError::Unmapped);
     }
-    let rows = interleave_replacements(annotate_unified(&snapshot.diff));
+    let rows = annotate_unified(&snapshot.diff);
     let old: Vec<_> = snapshot.old.split_terminator('\n').collect();
     let new: Vec<_> = snapshot.new.split_terminator('\n').collect();
     let mut selected = FxHashSet::default();
@@ -177,6 +177,7 @@ pub fn prepare(
             selected.insert(index);
         }
     }
+    let (rows, selected) = interleave_replacements(&rows, &selected, |_| true);
     let patch = match operation {
         PatchOperation::Stage => {
             build_unified_patch_for_selected_lines_across_hunks(&rows, &selected)
@@ -262,15 +263,29 @@ fn content_patch_section_headers(text: &str) -> Result<Vec<u8>, PatchActionError
     Ok(output.into_bytes())
 }
 
-fn interleave_replacements(rows: Vec<AnnotatedDiffLine>) -> Vec<AnnotatedDiffLine> {
+pub fn interleave_replacements(
+    rows: &[AnnotatedDiffLine],
+    selected: &FxHashSet<usize>,
+    should_interleave: impl Fn(std::ops::Range<usize>) -> bool,
+) -> (Vec<AnnotatedDiffLine>, FxHashSet<usize>) {
     let mut result = Vec::with_capacity(rows.len());
+    let mut remapped = FxHashSet::default();
+    let mut append = |range: std::ops::Range<usize>| {
+        for ix in range {
+            if selected.contains(&ix) {
+                remapped.insert(result.len());
+            }
+            result.push(rows[ix].clone());
+        }
+    };
     let mut cursor = 0;
     while cursor < rows.len() {
         if !matches!(rows[cursor].kind, DiffLineKind::Add | DiffLineKind::Remove) {
-            result.push(rows[cursor].clone());
+            append(cursor..cursor + 1);
             cursor += 1;
             continue;
         }
+        let group_start = cursor;
         let mut old = Vec::new();
         let mut new = Vec::new();
         while cursor < rows.len()
@@ -291,13 +306,17 @@ fn interleave_replacements(rows: Vec<AnnotatedDiffLine>) -> Vec<AnnotatedDiffLin
             };
             side.push(start..cursor);
         }
+        if !should_interleave(group_start..cursor) {
+            append(group_start..cursor);
+            continue;
+        }
         for index in 0..old.len().max(new.len()) {
             for range in [old.get(index), new.get(index)].into_iter().flatten() {
-                result.extend_from_slice(&rows[range.clone()]);
+                append(range.clone());
             }
         }
     }
-    result
+    (result, remapped)
 }
 
 #[cfg(test)]
@@ -314,6 +333,22 @@ mod tests {
             new: "new\nkeep new\n".into(),
             policy: Arc::from([]),
         }
+    }
+
+    #[test]
+    fn interleaving_one_group_keeps_selection_and_no_newline_markers_on_their_lines() {
+        let rows = annotate_unified(&Diff::from_unified(
+            DiffTarget::working_tree("query.sql".into(), DiffArea::Unstaged),
+            "@@ -1,5 +1,5 @@\n-a\n-b\n+c\n+d\n keep\n-SELECT name\n-FROM users\n\\ No newline at end of file\n+select name\n+from accounts\n\\ No newline at end of file\n",
+        ));
+        let (ordered, selection) =
+            interleave_replacements(&rows, &[3, 7, 10].into_iter().collect(), |group| {
+                group.start == 6
+            });
+        assert_eq!(ordered[..6], rows[..6]);
+        let order = [6, 9, 7, 8, 10, 11];
+        assert_eq!(ordered[6..], order.map(|ix| rows[ix].clone()));
+        assert_eq!(selection, [3, 8, 10].into_iter().collect());
     }
 
     #[test]

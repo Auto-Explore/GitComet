@@ -1,6 +1,146 @@
 use super::*;
 
 #[gpui::test]
+fn external_commands_appear_at_the_bottom_of_diff_settings(cx: &mut gpui::TestAppContext) {
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.simulate_resize(size(
+        px(SETTINGS_WINDOW_MIN_WIDTH_PX),
+        px(SETTINGS_WINDOW_MIN_HEIGHT_PX),
+    ));
+    cx.update(|window, app| {
+        settings.update(app, |settings, cx| {
+            settings.set_expanded_section(Some(SettingsSection::Diff), cx);
+            settings.settings_window_scroll.scroll_to_bottom();
+        });
+        let _ = window.draw(app);
+    });
+    let [scroll_sync_options, diff, merge] = [
+        "settings_window_diff_scroll_sync_list_container",
+        "settings_window_external_diff_tool",
+        "settings_window_external_merge_tool",
+    ]
+    .map(|selector| cx.debug_bounds(selector).expect(selector));
+    assert!(scroll_sync_options.bottom() <= diff.top());
+    assert!(diff.bottom() <= merge.top());
+    for selector in [
+        "settings_window_external_diff_reset",
+        "settings_window_external_merge_reset",
+    ] {
+        assert!(cx.debug_bounds(selector).is_some(), "{selector}");
+    }
+    for search in [
+        "external merge command",
+        "mergetool",
+        "merge.guitool",
+        "merge.tool",
+        "kdiff3",
+    ] {
+        assert!(SettingsCategory::Diff.matches_query(search), "{search}");
+    }
+}
+
+#[gpui::test]
+fn external_merge_command_updates_and_resets_independently(cx: &mut gpui::TestAppContext) {
+    let merge = r#""/my tools/resolve" $1 $2 $3 -o $4"#;
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.simulate_resize(size(
+        px(SETTINGS_WINDOW_MIN_WIDTH_PX),
+        px(SETTINGS_WINDOW_MIN_HEIGHT_PX),
+    ));
+    cx.update(|_, app| {
+        settings.update(app, |settings, cx| {
+            settings.select_category(SettingsCategory::Diff, cx);
+            settings.settings_window_scroll.scroll_to_bottom();
+            settings
+                .external_diff
+                .input
+                .update(cx, |input, cx| input.set_text("meld $1 $2", cx));
+            settings
+                .external_merge
+                .input
+                .update(cx, |input, cx| input.set_text(merge, cx));
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, app| {
+        assert_eq!(ExternalTool::Merge.current(app), Some(merge));
+        assert_eq!(ExternalTool::Diff.current(app), Some("meld $1 $2"));
+        let _ = window.draw(app);
+    });
+    let reset = cx
+        .debug_bounds("settings_window_external_merge_reset")
+        .unwrap();
+    cx.simulate_click(reset.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        assert_eq!(ExternalTool::Merge.current(app), None);
+        assert_eq!(settings.read(app).external_merge.input.read(app).text(), "");
+        assert_eq!(ExternalTool::Diff.current(app), Some("meld $1 $2"));
+    });
+}
+
+#[gpui::test]
+fn external_diff_settings_apply_immediately_and_can_be_cleared(cx: &mut gpui::TestAppContext) {
+    assert!(SettingsCategory::Diff.matches_query("external diff tool"));
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.update(|window, app| {
+        settings.update(app, |settings, cx| {
+            settings.select_category(SettingsCategory::Diff, cx)
+        });
+        let _ = window.draw(app);
+    });
+    assert!(
+        cx.debug_bounds("settings_window_external_diff_tool")
+            .is_some()
+    );
+    for (text, expected) in [("meld $1 $2", Some("meld $1 $2")), ("  ", None)] {
+        cx.update(|_, app| {
+            settings.update(app, |settings, cx| {
+                settings
+                    .external_diff
+                    .input
+                    .update(cx, |input, cx| input.set_text(text, cx));
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, app| assert_eq!(ExternalTool::Diff.current(app), expected));
+    }
+}
+
+#[gpui::test]
+fn external_diff_reset_clears_the_override_and_the_input(cx: &mut gpui::TestAppContext) {
+    let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
+    cx.simulate_resize(size(
+        px(SETTINGS_WINDOW_MIN_WIDTH_PX),
+        px(SETTINGS_WINDOW_MIN_HEIGHT_PX),
+    ));
+    cx.update(|_, app| {
+        settings.update(app, |settings, cx| {
+            settings.select_category(SettingsCategory::Diff, cx);
+            settings.settings_window_scroll.scroll_to_bottom();
+            settings
+                .external_diff
+                .input
+                .update(cx, |input, cx| input.set_text("meld $1 $2", cx));
+        });
+    });
+    cx.run_until_parked();
+    cx.update(|window, app| {
+        assert_eq!(ExternalTool::Diff.current(app), Some("meld $1 $2"));
+        let _ = window.draw(app);
+    });
+    let reset = cx
+        .debug_bounds("settings_window_external_diff_reset")
+        .expect("Use Git default");
+    cx.simulate_click(reset.center(), Modifiers::default());
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        assert_eq!(ExternalTool::Diff.current(app), None);
+        assert_eq!(settings.read(app).external_diff.input.read(app).text(), "");
+    });
+}
+
+#[gpui::test]
 fn fallback_font_picker_searches_adds_reorders_and_removes_fonts(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let (_, cx) =
@@ -744,6 +884,63 @@ fn diff_whitespace_mode_setting_defers_main_window_update(cx: &mut gpui::TestApp
 }
 
 #[gpui::test]
+fn diff_case_mode_setting_reaches_the_main_window(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
+    let (main_view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+        open_settings_window(app);
+    });
+    cx.run_until_parked();
+
+    let settings_window = cx.update(|_window, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .expect("settings window should be open")
+    });
+    let modes = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let view = main_view.read(app);
+            (
+                settings_window
+                    .read_with(app, |settings, _cx| settings.diff_case_mode)
+                    .expect("settings window should be readable"),
+                crate::view::test_support::diff_case_mode(view, app),
+                view.diff_renderer.read(app).diff_case_mode,
+            )
+        })
+    };
+    assert_eq!(
+        modes(cx),
+        (
+            DiffCaseMode::Sensitive,
+            DiffCaseMode::Sensitive,
+            DiffCaseMode::Sensitive
+        ),
+        "case-sensitive comparison is the default"
+    );
+
+    cx.update(|_window, app| {
+        let _ = settings_window.update(app, |settings, _window, cx| {
+            settings.set_diff_case_mode(DiffCaseMode::Ignore, cx);
+        });
+    });
+    cx.run_until_parked();
+
+    assert_eq!(
+        modes(cx),
+        (
+            DiffCaseMode::Ignore,
+            DiffCaseMode::Ignore,
+            DiffCaseMode::Ignore
+        )
+    );
+}
+
+#[gpui::test]
 fn auto_save_file_edits_toggle_reaches_the_main_window(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(std::sync::Arc::new(TestBackend));
     let (main_view, cx) =
@@ -1363,6 +1560,66 @@ fn graph_gradient_toggle_updates_every_main_window(cx: &mut gpui::TestAppContext
                 let theme = AppTheme::for_window(app, root.window_handle.window_id()).unwrap();
                 assert_eq!(theme.graph_fade_opacity, opacity);
                 assert!(history.history_show_graph);
+            }
+        });
+    }
+}
+
+#[gpui::test]
+fn italic_comments_toggle_restyles_every_main_window(cx: &mut gpui::TestAppContext) {
+    for query in ["italic", "Render comments as italic", "comments"] {
+        assert!(
+            SettingsCategory::Diff.matches_query(query),
+            "query: {query}"
+        );
+    }
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (first, first_cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    first_cx.update(|_, app| open_settings_window(app));
+    first_cx.run_until_parked();
+    let settings_window = first_cx.update(|_, app| {
+        app.windows()
+            .into_iter()
+            .find_map(|window| window.downcast::<SettingsWindowView>())
+            .unwrap()
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (second, second_cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let mut settings_cx = gpui::VisualTestContext::from_window(*settings_window.deref(), second_cx);
+    settings_cx.simulate_resize(size(px(720.0), px(1200.0)));
+    settings_window
+        .update(&mut settings_cx, |settings, _, cx| {
+            settings.select_category(SettingsCategory::Diff, cx);
+        })
+        .unwrap();
+    settings_cx.run_until_parked();
+    for enabled in [true, false] {
+        settings_cx.update(|window, app| {
+            let _ = window.draw(app);
+        });
+        let toggle = settings_cx
+            .debug_bounds("settings_window_diff_italic_comments")
+            .expect("italic comments toggle");
+        settings_cx.simulate_click(toggle.center(), Modifiers::default());
+        settings_cx.run_until_parked();
+        settings_window
+            .update(&mut settings_cx, |settings, _, _| {
+                assert_eq!(settings.appearance_metrics.italic_comments, enabled);
+                assert_eq!(
+                    settings.preference_settings().italic_comments,
+                    Some(enabled)
+                );
+            })
+            .unwrap();
+        settings_cx.update(|_, app| {
+            for view in [&first, &second] {
+                let root = view.read(app);
+                crate::view::test_support::assert_italic_comments(root, app, enabled);
+                let window_theme =
+                    AppTheme::for_window(app, root.window_handle.window_id()).unwrap();
+                assert_eq!(window_theme.metrics.italic_comments, enabled);
             }
         });
     }

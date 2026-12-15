@@ -71,28 +71,38 @@ without a renderer patch. Windows continues to use DX12.
 
 ## Difftastic
 
-`difftastic/` is Difftastic 0.72.0 (MIT) as a library, for
-`crates/gitcomet-difftastic` to call in-process. The import commit is the
-pristine 0.71.0 baseline, and 0.72.0 was applied to it as the upstream diff
-between the two baselines. Both are built by this recipe:
+`difftastic/` is the MIT-licensed library that `crates/gitcomet-difftastic`
+calls in-process. On 2026-12-13 GitComet vendored upstream `master` through
+[`73772cae1be347af12d8628220679253bab589d8`](https://github.com/Wilfred/difftastic/commit/73772cae1be347af12d8628220679253bab589d8)
+(2026-12-03, “Visit neighbours instead of storing them”). Upstream's manifest
+identifies this snapshot as 0.73.0, still unreleased at import time.
+
+The [changes since 0.72.0](https://github.com/Wilfred/difftastic/compare/0.72.0...73772cae1be347af12d8628220679253bab589d8)
+switch Python to `tree-sitter-python-orchard` for Python 3.15 lazy imports
+and lower the graph limit to 2,000,000 vertices. The search skips superseded
+queue entries, visits neighbours as it generates them and stores the winning
+edge with each predecessor. Following those links now gives the route without
+recomputing neighbours. GitComet's syntax highlighter shares the Python grammar.
+
+The original import used the 0.71.0 baseline. Each update applies the diff
+between two upstream snapshots prepared the same way.
 
 - Source: `https://codeload.github.com/Wilfred/difftastic/tar.gz/refs/tags/0.71.0`,
   sha256 `d6afd26103c6492a91307dc6779c7dd0ca4d4c85499f81d7dc53fdfa5107331d`;
   for 0.72.0, the tree of tag `0.72.0`, commit
   `6201bc988aba1f5fc49cd0799461fba2aed5e0cf` (`git archive 0.72.0` gives the
-  same files as the tag tarball).
+  same files as the tag tarball). For the current snapshot, use
+  `git archive 73772cae1be347af12d8628220679253bab589d8` in the upstream repository.
 - Keep only `Cargo.toml`, `LICENSE`, `README.md`, `clippy.toml`, `src/**` and
   `vendored_parsers/highlights/*.scm`; delete everything else.
 - Follow symlinks to their target files, and store `src/main.rs` as `src/lib.rs`.
 
-Unlike most vendored crates it is a workspace member (so is
-`mermaid-rs-renderer/`; see its `GITCOMET_PATCHES.md`): that lets its grammars
-use `workspace = true`, so each language resolves to the one grammar crate
-GitComet links. All other dependencies also inherit their versions from the
-root workspace manifest. Two crates defining the same `tree_sitter_<lang>` symbol
-both get built and the linker silently keeps one, so `scripts/ci/grammar_symbols.py`
-fails CI when that happens. Its manifest pins edition 2021, which keeps `cargo fmt`
-from rewriting upstream files, and forbids `unsafe` code.
+Difftastic is a workspace member. All dependencies use `workspace = true`
+and each grammar resolves to the same package as in `gitcomet-syntax`.
+When two crates define the same `tree_sitter_<lang>` symbol, the linker
+silently keeps one. `scripts/ci/grammar_symbols.py` catches those collisions.
+The manifest pins edition 2021 to keep `cargo fmt` from rewriting upstream
+files and forbids `unsafe` code.
 
 Changes against the baseline (`git log -- vendor/difftastic`):
 
@@ -104,6 +114,14 @@ Changes against the baseline (`git log -- vendor/difftastic`):
   `diff_file_content` guesses the language from the new text unless that is
   empty, and `api::supports` makes the same guess without parsing.
 - tree-sitter 0.27: `QueryMatch::captures()` is a method.
+- Linear diffs of syntax nodes and words use the Git backend's
+  `gix-imara-diff` fork. This shares one histogram implementation and one
+  version of `hashbrown` between the two diff engines. The fork follows Git's
+  order when aligning additions and removals, so repeated tokens can match
+  a different occurrence than in upstream Difftastic.
+- Language detection uses `std::sync::LazyLock` for its regexes. Graph
+  diagnostics log arena sizes in bytes. This keeps `lazy_static` and
+  `humansize` out of Difftastic's dependencies.
 - Grammars: every language uses the workspace's grammar crate. Kotlin, Perl,
   Rust, Java and Dart replace upstream's forks; janet-simple, LaTeX and Smali
   moved into their own crates here; Verilog and Fortran are dropped. `*.cls` is
@@ -131,21 +149,18 @@ Changes against the baseline (`git log -- vendor/difftastic`):
   can gain a wrapper list.
 - Fallbacks skip difftastic's line diff (`line_parser.rs` is removed), and no
   `DFT_*` environment variable is read (`clippy.toml` disallows `std::env`
-  reads). Panic messages no longer format whole syntax trees, and graph
-  vertices have no `Debug`, whose derive walked every neighbour. A panic
+  reads). Panic messages avoid formatting whole syntax trees or following
+  graph vertices back through their predecessors. A panic
   while building one grammar's config leaves the config cache usable for
   every other language.
 - Speed: `display/json.rs` groups novel positions by line once instead of
   rescanning them for every line, and `display/hunks.rs` scans a hunk's
   matched lines forward from its start instead of back from the end. A 1 MB
   release diff took 11 s before and 2.4 s after.
-- The graph search stores its first vertex as the hash table key and retains
-  a second vertex only when the same position has a different delimiter stack.
-  It visits outgoing edges as it generates them and recovers the first cheapest
-  edge to an equivalent neighbour along the winning route. Reconstructing that
-  route reuses the comment and string similarity scores from the search. Those
-  scores use edit distance on the changed middle and the original Unicode
-  character count.
+- GitComet stores the first vertex as the hash table key and retains a second
+  vertex only when the same position has a different delimiter stack. Comment
+  and string similarity scores use edit distance on the changed middle and the
+  original Unicode character count.
 - 0.72.0 is taken in full for the files GitComet keeps (`diff/unchanged.rs`,
   `display/hunks.rs`, `parse/tree_sitter_parser.rs`), except where it removes
   languages: F# and Smali stay, since GitComet ships both grammars anyway, and
@@ -156,11 +171,16 @@ Changes against the baseline (`git log -- vendor/difftastic`):
   crates still match 0.71.0's copies. Janet moved past it to upstream's own
   revision in the 2026-12-02 grammar sweep.
 
-To upgrade, rebuild the baseline for the new tag by the recipe, diff it against
-this import's tree, and apply that upstream diff to `difftastic/`. Then
-`cargo test -p difftastic`: `test_configs_valid` and
-`test_tree_sitter_node_names_exist` catch grammar drift, and the `api` tests show
-output drift.
+To upgrade, use the pinned commit above as the old baseline. Prepare that
+commit and the new tag or commit with the same recipe, then apply their
+upstream diff to `difftastic/` and record the new revision here. Run
+`cargo test -p difftastic -p gitcomet-difftastic -p gitcomet-syntax` to check
+grammar compatibility, comparison output and cancellation. Check for duplicate
+versions with `cargo tree --locked -p difftastic -e normal,no-proc-macro -d`
+and grammar symbols with `python3 scripts/ci/grammar_symbols.py`. Check new
+forks against the workspace dependencies too, since different package names
+can hide a second implementation. Regenerate the licence list with
+`bash scripts/generate-open-source-licenses.sh`.
 
 ## Tree-sitter grammars
 

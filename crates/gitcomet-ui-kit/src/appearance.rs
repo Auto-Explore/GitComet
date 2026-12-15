@@ -102,6 +102,7 @@ pub struct Appearance {
     pub ui_font_size_px: u32,
     pub editor_font_size_px: u32,
     pub markdown_preview_font_size_px: u32,
+    pub italic_comments: bool,
 }
 
 impl Default for Appearance {
@@ -111,6 +112,7 @@ impl Default for Appearance {
             ui_font_size_px: FontRole::Ui.default_size(),
             editor_font_size_px: FontRole::Editor.default_size(),
             markdown_preview_font_size_px: FontRole::Markdown.default_size(),
+            italic_comments: Self::ITALIC_COMMENTS_PREFERENCE_DEFAULT,
         }
     }
 }
@@ -125,9 +127,12 @@ pub struct AppearancePreferences<'a> {
     pub ui_font_size_px: Option<u32>,
     pub editor_font_size_px: Option<u32>,
     pub markdown_preview_font_size_px: Option<u32>,
+    pub italic_comments: Option<bool>,
 }
 
 impl Appearance {
+    pub const ITALIC_COMMENTS_PREFERENCE_DEFAULT: bool = false;
+
     pub fn from_preferences(preferences: AppearancePreferences<'_>) -> Self {
         Self {
             density: preferences
@@ -138,6 +143,9 @@ impl Appearance {
             editor_font_size_px: FontRole::Editor.sanitize(preferences.editor_font_size_px),
             markdown_preview_font_size_px: FontRole::Markdown
                 .sanitize(preferences.markdown_preview_font_size_px),
+            italic_comments: preferences
+                .italic_comments
+                .unwrap_or(Self::ITALIC_COMMENTS_PREFERENCE_DEFAULT),
         }
     }
 
@@ -247,11 +255,25 @@ mod tests {
             ui_font_size_px: Some(0),
             editor_font_size_px: Some(200),
             markdown_preview_font_size_px: Some(13),
+            italic_comments: None,
         });
         assert_eq!(appearance.density, UiDensity::Comfortable);
         assert_eq!(
             (appearance.ui_font_size_px, appearance.editor_font_size_px),
             (10, 32)
+        );
+    }
+
+    #[test]
+    fn comments_render_upright_until_the_user_chooses_italic() {
+        assert!(!Appearance::default().italic_comments);
+        assert!(!Appearance::from_preferences(AppearancePreferences::default()).italic_comments);
+        assert!(
+            Appearance::from_preferences(AppearancePreferences {
+                italic_comments: Some(true),
+                ..AppearancePreferences::default()
+            })
+            .italic_comments
         );
     }
 

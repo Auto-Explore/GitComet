@@ -3,16 +3,16 @@ use crate::util::git_workdir_cmd_for as util_git_workdir_cmd_for;
 use gitcomet_core::conflict_session::ConflictSession;
 use gitcomet_core::domain::{
     Branch, Commit, CommitDetails, CommitId, CommitSignature, Diff, DiffArea, DiffPreviewTextFile,
-    DiffPreviewTextSide, DiffTarget, FileDiffImage, FileDiffText, FileEntry, HistoryFocusSet,
-    HistoryMode, LogCursor, LogPage, RecentCommitMessage, RefMetadata, ReflogEntry, Remote,
-    RemoteBranch, RemoteTag, RepoSpec, RepoStatus, StashEntry, Submodule, SubmoduleDiffSummary,
-    Tag, Upstream, UpstreamDivergence, Worktree,
+    DiffPreviewTextSide, DiffTarget, ExternalDiffFiles, FileDiffImage, FileDiffText, FileEntry,
+    FileStatusKind, HistoryFocusSet, HistoryMode, LogCursor, LogPage, RecentCommitMessage,
+    RefMetadata, ReflogEntry, Remote, RemoteBranch, RemoteTag, RepoSpec, RepoStatus, StashEntry,
+    Submodule, SubmoduleDiffSummary, Tag, Upstream, UpstreamDivergence, Worktree,
 };
 use gitcomet_core::git_ops_trace::{self, GitOpTraceKind};
 use gitcomet_core::remote_url::RemoteUrlPolicy;
 use gitcomet_core::services::{
     BlameLine, CancellationToken, CheckoutRemoteBranchMode, CommandOutput, CommitOperationOutcome,
-    ConflictFileStages, ConflictSide, ForcePushLease, GitHooks, GitRepository,
+    ConflictFileStages, ConflictSide, DifftoolOutcome, ForcePushLease, GitHooks, GitRepository,
     InteractiveRebaseEntry, MergeFastForward, MergetoolResult, PullFetchScope, PullMode,
     RemoteUrlKind, ResetMode, Result, RewordCommitOutcome, SafePushAfterCommitContext,
     SafePushAfterCommitDecision, SafePushAfterCommitTarget, SequencerState, SubmoduleTrustDecision,
@@ -60,6 +60,7 @@ mod comparison;
 mod config;
 mod conflict_stages;
 mod diff;
+mod difftool;
 mod discard;
 mod file_browser;
 mod git_ops;
@@ -1339,6 +1340,39 @@ impl GitRepository for GixRepo {
         result
     }
 
+    fn write_external_diff(
+        &self,
+        target: &DiffTarget,
+        kind: FileStatusKind,
+        directory: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<ExternalDiffFiles> {
+        let _operation = self.operation_lease()?;
+        self.require_diff_target(target)?;
+        let files = self.write_external_diff_impl(target, kind, directory, cancellation)?;
+        cancellation.check_cancelled()?;
+        Ok(files)
+    }
+
+    fn launch_difftool(
+        &self,
+        target: &DiffTarget,
+        kind: FileStatusKind,
+        directory: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<DifftoolOutcome> {
+        let operation = self.operation_lease()?;
+        cancellation.check_cancelled()?;
+        self.require_diff_target(target)?;
+        let Some(tool) = difftool::resolve(&self.repo_with_current_config()?)? else {
+            return Ok(DifftoolOutcome::NotConfigured);
+        };
+        let files = self.write_external_diff_impl(target, kind, directory, cancellation)?;
+        drop(operation);
+        tool.run(self.git_workdir_cmd(), target, files, cancellation)?;
+        Ok(DifftoolOutcome::Launched)
+    }
+
     fn diff_preview_text_file(
         &self,
         target: &DiffTarget,
@@ -1961,7 +1995,17 @@ impl GitRepository for GixRepo {
     fn launch_mergetool(&self, path: &Path) -> Result<MergetoolResult> {
         let _operation = self.operation_lease()?;
         self.require_working_tree()?;
-        self.launch_mergetool_impl(path)
+        self.launch_mergetool_impl(path, None)
+    }
+
+    fn launch_mergetool_with_command(
+        &self,
+        path: &Path,
+        command: &gitcomet_core::external_tool::MergetoolCommand,
+    ) -> Result<MergetoolResult> {
+        let _operation = self.operation_lease()?;
+        self.require_working_tree()?;
+        self.launch_mergetool_impl(path, Some(command))
     }
 
     fn export_patch_with_output(&self, commit_id: &CommitId, dest: &Path) -> Result<CommandOutput> {

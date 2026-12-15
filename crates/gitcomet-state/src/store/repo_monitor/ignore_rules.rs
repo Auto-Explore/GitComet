@@ -89,7 +89,7 @@ impl IgnoreRules {
             }
             Err(error) => {
                 self.failed = true;
-                record_monitor_failure(MonitorFailureKind::Start, "reload ignore rules", error);
+                record_path_failure("reload ignore rules", workdir, error);
                 false // Keep the last valid matchers, including tracked exceptions.
             }
         }

@@ -5,20 +5,111 @@
 )]
 
 use super::{
-    ConflictResolverViewMode, ContextMenuAction, ContextMenuModel, DiffArea,
+    ConflictResolverViewMode, ContextMenuAction, ContextMenuModel, DiffArea, DiffRenderer,
     InteractiveRebaseAction, Msg, PopoverHost, PopoverKind, PushRequest, Window, add_repo_menu,
     app_menu, branch_group, components, context_menu_entry_action_at, push_request, repo_picker,
     resolve_checkout_file_path, session,
 };
 use crate::view::WorktreePopoverKind;
+use crate::view::external_diff::Snapshots;
+use crate::view::external_tools::{self, ExternalTool};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
+use gitcomet_core::domain::{DiffTarget, FileStatusKind};
+use gitcomet_core::external_tool::DifftoolCommand;
+use gitcomet_core::services::DifftoolOutcome;
 use gitcomet_state::history_filter::HistoryFilterMsg;
+use gitcomet_state::model::RepoId;
 
 /// Every remote tag into a local tag of the same name; unforced, so a tag that
 /// differs locally is reported, never moved.
 const TAGS_REFSPEC: &str = "refs/tags/*:refs/tags/*";
 
 impl PopoverHost {
+    fn prompt_for_difftool(&mut self, message: &str, cx: &mut gpui::Context<Self>) {
+        self.push_toast(components::ToastKind::Warning, message.to_owned(), cx);
+        external_tools::open_settings(cx);
+    }
+
+    fn launch_mergetool(
+        &mut self,
+        repo_id: RepoId,
+        path: std::path::PathBuf,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let Err(message) = external_tools::launch_merge(&self.store, repo_id, path, cx) {
+            self.push_toast(components::ToastKind::Warning, message.to_owned(), cx);
+        }
+    }
+
+    fn launch_difftool(
+        &mut self,
+        repo_id: RepoId,
+        target: DiffTarget,
+        kind: FileStatusKind,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let Some(repo) = self.state.repos.iter().find(|repo| repo.id == repo_id) else {
+            self.warn_repository_gone(cx);
+            return;
+        };
+        let lifetime = repo.lifetime();
+        let tool = match ExternalTool::Diff
+            .current(cx)
+            .map(DifftoolCommand::parse)
+            .transpose()
+        {
+            Ok(tool) => tool,
+            Err(message) => {
+                self.prompt_for_difftool(message, cx);
+                return;
+            }
+        };
+        let store = self.store.clone();
+        let (snapshots, cleanup) = Snapshots::for_app(cx);
+        cx.spawn(async move |host, cx| {
+            let run = move || {
+                let repo = store
+                    .repository(repo_id, lifetime)
+                    .ok_or_else(|| anyhow::anyhow!("The repository was closed."))?;
+                snapshots.run(repo.as_ref(), &target, kind, tool)
+            };
+            let result = if crate::ui_runtime::current().uses_background_compute() {
+                smol::unblock(run).await
+            } else {
+                run()
+            };
+            drop(cleanup);
+            let _ = host.update(cx, |host, cx| match result {
+                Ok(DifftoolOutcome::Launched) => {}
+                Ok(DifftoolOutcome::NotConfigured) => host.prompt_for_difftool(
+                    "Set diff.guitool or diff.tool in Git, or enter a command in Settings → Diff.",
+                    cx,
+                ),
+                Err(error) => host.push_toast(
+                    components::ToastKind::Error,
+                    format!("Could not open external diff. {error}"),
+                    cx,
+                ),
+            });
+        })
+        .detach();
+    }
+
+    fn show_repository_canvas(&self, cx: &mut gpui::App) {
+        let _ = self
+            .root_view
+            .request(RootRequest::ShowRepositoryCanvas, None, cx);
+    }
+
+    fn defer_diff_update(
+        &self,
+        cx: &mut gpui::App,
+        update: impl FnOnce(&mut DiffRenderer, &mut gpui::Context<DiffRenderer>) + 'static,
+    ) {
+        let renderer = self.diff_renderer.clone();
+        cx.defer(move |cx| renderer.update(cx, update));
+    }
+
     pub(in crate::view) fn context_menu_activate_action(
         &mut self,
         action: ContextMenuAction,
@@ -144,14 +235,17 @@ impl PopoverHost {
             ContextMenuAction::SelectDiff { repo_id, target } => {
                 self.store.dispatch(Msg::SelectDiff { repo_id, target });
             }
+            ContextMenuAction::LaunchDifftool {
+                repo_id,
+                target,
+                kind,
+            } => self.launch_difftool(repo_id, target, kind, cx),
             ContextMenuAction::OpenFileContent {
                 repo_id,
                 source,
                 path,
             } => {
-                let _ = self
-                    .root_view
-                    .request(RootRequest::ShowRepositoryCanvas, None, cx);
+                self.show_repository_canvas(cx);
                 self.store.dispatch(Msg::OpenFileContent {
                     repo_id,
                     source,
@@ -159,9 +253,7 @@ impl PopoverHost {
                 });
             }
             ContextMenuAction::EditFile { repo_id, path } => {
-                let _ = self
-                    .root_view
-                    .request(RootRequest::ShowRepositoryCanvas, None, cx);
+                self.show_repository_canvas(cx);
                 self.store.dispatch(Msg::OpenFileEditor { repo_id, path });
             }
             ContextMenuAction::DiscardFileEdits { repo_id, path } => {
@@ -429,9 +521,7 @@ impl PopoverHost {
                     self.warn_repository_gone(cx);
                     return;
                 }
-                let _ = self
-                    .root_view
-                    .request(RootRequest::ShowRepositoryCanvas, None, cx);
+                self.show_repository_canvas(cx);
                 self.store.dispatch(Msg::SetActiveRepo { repo_id });
             }
             ContextMenuAction::CloseRepo { repo_id } if !self.repo_is_open(repo_id) => {
@@ -497,7 +587,7 @@ impl PopoverHost {
                 });
             }
             ContextMenuAction::PinRepository { path } => {
-                let _ = session::persist_pinned_repo(&path);
+                let _ = crate::session_writes::persist_pinned_repo(&path);
                 if !self.cached_pinned_repos.contains(&path) {
                     self.cached_pinned_repos.push(path);
                 }
@@ -506,7 +596,7 @@ impl PopoverHost {
                 close_after_action = false;
             }
             ContextMenuAction::UnpinRepository { path } => {
-                let _ = session::remove_pinned_repo(&path);
+                let _ = crate::session_writes::remove_pinned_repo(&path);
                 self.cached_pinned_repos.retain(|pin| pin != &path);
                 close_after_action = false;
             }
@@ -515,7 +605,7 @@ impl PopoverHost {
                 // guard keeps it that way: a pin is what keeps a closed
                 // repository listed, so forgetting one would strand it.
                 if !self.cached_pinned_repos.contains(&path) {
-                    let _ = session::remove_recent_repo(&path);
+                    let _ = crate::session_writes::remove_recent_repo(&path);
                     self.cached_recent_repos.retain(|recent| recent != &path);
                 }
                 close_after_action = false;
@@ -769,11 +859,8 @@ impl PopoverHost {
                     .update(cx, |pane, _| pane.add_text_encoding_rule(rule));
             }
             ContextMenuAction::SetDiffContentMode { mode } => {
-                let diff_renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    diff_renderer.update(cx, |pane, cx| {
-                        pane.set_diff_content_mode_and_persist(mode, cx);
-                    });
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_content_mode_and_persist(mode, cx);
                 });
             }
             ContextMenuAction::SetDiffPlacement { placement } => {
@@ -784,11 +871,15 @@ impl PopoverHost {
             ContextMenuAction::SetDiffWhitespaceMode { mode } => {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
-                let diff_renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    diff_renderer.update(cx, |pane, cx| {
-                        pane.set_diff_whitespace_mode_and_persist(mode, cx);
-                    });
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_whitespace_mode_and_persist(mode, cx);
+                });
+            }
+            ContextMenuAction::SetDiffCaseMode { mode } => {
+                close_after_action = false;
+                restore_diff_panel_focus_after_action = true;
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_case_mode_and_persist(mode, cx);
                 });
             }
             ContextMenuAction::SetDiffEngineOverride { engine } => {
@@ -801,32 +892,28 @@ impl PopoverHost {
             ContextMenuAction::SetDiffRevealWhitespaceChars { enabled } => {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
-                let diff_renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    diff_renderer.update(cx, |pane, cx| {
-                        pane.set_diff_reveal_whitespace_chars_and_persist(enabled, cx);
-                    });
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_reveal_whitespace_chars_and_persist(enabled, cx);
                 });
             }
             ContextMenuAction::SetDiffWordWrap { enabled } => {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
-                let diff_renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    diff_renderer.update(cx, |pane, cx| {
-                        pane.set_diff_word_wrap_and_persist(enabled, cx);
-                    });
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_word_wrap_and_persist(enabled, cx);
                 });
             }
             ContextMenuAction::SetDiffShowLineNumbers { enabled } => {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
-                let diff_renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    diff_renderer.update(cx, |pane, cx| {
-                        pane.set_diff_show_line_numbers_and_persist(enabled, cx);
-                    });
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_show_line_numbers_and_persist(enabled, cx);
                 });
+            }
+            ContextMenuAction::SetItalicComments { enabled } => {
+                close_after_action = false;
+                restore_diff_panel_focus_after_action = true;
+                crate::view::preference_sync::update_italic_comments(cx, move |_| enabled);
             }
             ContextMenuAction::SetExplorerVisibility {
                 repo_id,
@@ -975,7 +1062,7 @@ impl PopoverHost {
                 }
             }
             ContextMenuAction::LaunchMergetool { repo_id, path } => {
-                self.store.dispatch(Msg::LaunchMergetool { repo_id, path });
+                self.launch_mergetool(repo_id, path, cx)
             }
             ContextMenuAction::RunLargeFileCommand { repo_id, command } => {
                 self.store

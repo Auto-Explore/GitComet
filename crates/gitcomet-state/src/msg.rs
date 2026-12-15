@@ -33,10 +33,10 @@ pub use message::{
     BranchExistsChoice, CommitSelectMode, ConflictAutosolveMode, ConflictAutosolveStats,
     ConflictBulkChoice, ConflictBulkScope, ConflictRegionChoice, ConflictRegionResolutionUpdate,
     ContentBytes, InternalMsg, LoadedRemotes, Msg, RepoActionKind, RepoWatchDegradedReason,
-    WorktreeListRead, WorktreeSaveBaseline,
+    WatchReport, WatchWarning, WorktreeListRead, WorktreeSaveBaseline,
 };
-pub use repo_command_kind::RepoCommandKind;
 pub(crate) use repo_command_kind::worktree_checkout_label;
+pub use repo_command_kind::{MergetoolRequest, RepoCommandKind};
 pub use repo_external_change::{ChangedPaths, MAX_CHANGED_PATHS, RepoExternalChange};
 pub use repo_path::RepoPath;
 pub use repo_path_list::RepoPathList;

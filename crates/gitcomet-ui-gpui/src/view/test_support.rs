@@ -431,6 +431,10 @@ pub(in crate::view) fn diff_whitespace_mode(view: &GitCometView) -> DiffWhitespa
     view.diff_whitespace_mode
 }
 
+pub(in crate::view) fn diff_case_mode(view: &GitCometView, cx: &gpui::App) -> DiffCaseMode {
+    view.ui_model.read(cx).preferences.diff.case_mode
+}
+
 pub(in crate::view) fn diff_reveal_whitespace_chars(view: &GitCometView) -> bool {
     view.diff_reveal_whitespace_chars
 }
@@ -441,6 +445,25 @@ pub(in crate::view) fn diff_word_wrap(view: &GitCometView) -> bool {
 
 pub(in crate::view) fn diff_show_line_numbers(view: &GitCometView) -> bool {
     view.diff_show_line_numbers
+}
+
+pub(in crate::view) fn assert_italic_comments(view: &GitCometView, app: &App, enabled: bool) {
+    assert_eq!(crate::appearance::current(app).italic_comments, enabled);
+    assert_eq!(view.theme.metrics.italic_comments, enabled);
+    let theme = view.diff_renderer.read(app).theme;
+    assert_eq!(theme.metrics.italic_comments, enabled);
+    let expected = if enabled {
+        gpui::FontStyle::Italic
+    } else {
+        gpui::FontStyle::Normal
+    };
+    let style = crate::kit::syntax_style::syntax_highlight_style(
+        theme,
+        gitcomet_text::SyntaxTokenKind::Comment,
+    )
+    .expect("highlight for the comment");
+    assert_eq!(style.font_style, Some(expected));
+    assert_eq!(style.font_weight, Some(gpui::FontWeight::NORMAL));
 }
 
 /// No-op backend shared by view tests: `open` always fails as unsupported.

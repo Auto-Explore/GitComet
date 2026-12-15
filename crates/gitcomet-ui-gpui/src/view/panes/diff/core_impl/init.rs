@@ -42,6 +42,7 @@ impl DiffRenderer {
         Self::register_renderer(&services, cx);
         let date_time_format = preferences.appearance.date_time_format;
         let diff_whitespace_mode = preferences.diff.whitespace_mode;
+        let diff_case_mode = preferences.diff.case_mode;
         let default_tab_size = preferences.diff.tab_size;
         let remote_markdown_image_policy = preferences.security.remote_markdown_images;
         let auto_save_file_edits = preferences.file_editing.auto_save;
@@ -317,6 +318,7 @@ impl DiffRenderer {
             diff_scroll_sync: preferences.diff.scroll_sync,
             diff_content_mode: preferences.diff.content_mode,
             diff_whitespace_mode,
+            diff_case_mode,
             diff_split_ratio: 0.5,
             diff_split_resize: None,
             diff_split_last_synced_x: [px(0.0); 2],
@@ -334,8 +336,7 @@ impl DiffRenderer {
             diff_language_for_src_ix: Vec::new(),
             diff_yaml_block_scalar_for_src_ix: Vec::new(),
             diff_click_kinds: Vec::new(),
-            diff_line_kind_for_src_ix: Vec::new(),
-            diff_visual_line_kind_for_src_ix: Vec::new(),
+            patch_line_kinds: Default::default(),
             diff_hide_unified_header_for_src_ix: Vec::new(),
             diff_header_display_cache: FxHashMap::default(),
             diff_split_cache: Arc::from([]),
@@ -423,7 +424,10 @@ impl DiffRenderer {
             file_diff_cache_repo_id: None,
             file_diff_cache_rev: 0,
             file_diff_cache_content_signature: None,
-            file_diff_cache_whitespace_mode: diff_whitespace_mode,
+            file_diff_cache_comparison: DiffComparison {
+                whitespace: diff_whitespace_mode,
+                case: diff_case_mode,
+            },
             file_diff_cache_target: None,
             file_diff_cache_error: None,
             file_diff_cache_path: None,
@@ -534,7 +538,7 @@ impl DiffRenderer {
             worktree_preview_segments_cache: FxHashMap::default(),
             diff_preview_is_new_file: false,
             worktree_preview_disk: DiskIdentity::default(),
-            worktree_preview_restore_scroll_offset: None,
+            file_scroll: Default::default(),
             file_editor_input,
             _file_editor_input_subscription: file_editor_subscription,
             editor_documents,

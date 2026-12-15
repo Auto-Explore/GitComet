@@ -55,8 +55,7 @@ fn update_recent(path: PathBuf, remove: bool, cx: &mut gpui::App) {
         recents.paths.truncate(session::MAX_RECENT_DOCUMENTS);
         cx.notify();
     });
-    #[cfg(not(test))]
-    session::enqueue_recent_document(path, remove);
+    crate::session_writes::enqueue_recent_document(path, remove);
 }
 
 pub(crate) struct DocumentsView {

@@ -553,20 +553,8 @@ impl PopoverHost {
                 },
                 cx,
             ),
-            PopoverKind::CommitFileMenu {
-                repo_id,
-                commit_id,
-                path,
-            } => self.context_menu_view(
-                PopoverKind::CommitFileMenu {
-                    repo_id,
-                    commit_id,
-                    path,
-                },
-                cx,
-            ),
+            kind @ PopoverKind::ChangeFileMenu { .. } => self.context_menu_view(kind, cx),
             kind @ PopoverKind::WorktreeFileMenu { .. } => self.context_menu_view(kind, cx),
-            kind @ PopoverKind::CommitRangeFileMenu { .. } => self.context_menu_view(kind, cx),
             PopoverKind::FileBrowserFileMenu { repo_id, path } => {
                 self.context_menu_view(PopoverKind::FileBrowserFileMenu { repo_id, path }, cx)
             }

@@ -75,6 +75,7 @@ commands! {
     ToggleDiffWordWrap => "toggle-diff-word-wrap",
     ToggleLineNumbers => "toggle-line-numbers",
     ToggleWhitespaceChars => "toggle-whitespace-chars",
+    ToggleItalicComments => "toggle-italic-comments",
     ToggleTerminal => "toggle-terminal",
     PreviousRepoTab => "previous-repo-tab",
     NextRepoTab => "next-repo-tab",
@@ -183,6 +184,7 @@ impl Command {
             | Self::ToggleDiffWordWrap
             | Self::ToggleLineNumbers
             | Self::ToggleWhitespaceChars
+            | Self::ToggleItalicComments
             | Self::ToggleTerminal
             | Self::PreviousRepoTab
             | Self::NextRepoTab

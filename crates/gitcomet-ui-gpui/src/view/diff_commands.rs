@@ -37,9 +37,8 @@ fn focus_review_files(
 }
 
 pub(super) fn for_window(root: WeakEntity<GitCometView>) -> DiffCommands {
-    let navigation = Rc::new(WindowNavigation(root.clone()));
     DiffCommands {
-        navigation: Some(navigation),
+        navigation: Some(Rc::new(WindowNavigation(root.clone()))),
         dispatch: Some(Rc::new(move |command, cx| {
             if let DiffCommand::FocusReviewFiles { window } = command {
                 focus_review_files(&root, window, cx);
@@ -113,6 +112,7 @@ pub(super) fn for_window(root: WeakEntity<GitCometView>) -> DiffCommands {
                     DiffPreference::Whitespace(value) => {
                         root.sync_diff_whitespace_mode_from_pane(value, cx)
                     }
+                    DiffPreference::Case(value) => root.sync_diff_case_mode_from_pane(value, cx),
                     DiffPreference::RevealWhitespace(value) => {
                         root.sync_diff_reveal_whitespace_chars_from_pane(value, cx)
                     }

@@ -87,7 +87,7 @@ pub(super) fn gix_index_stage_blob_bytes_optional(
     gix_blob_bytes_from_object_id_optional(repo, path, stage, object_id)
 }
 
-fn gix_blob_bytes_from_object_id_optional(
+pub(super) fn gix_blob_bytes_from_object_id_optional(
     repo: &gix::Repository,
     path: &Path,
     stage: u8,
@@ -116,25 +116,29 @@ fn gix_blob_bytes_from_object_id_optional(
     Ok(Some(blob.take_data()))
 }
 
-pub(super) fn gix_index_conflict_stage_data(
+pub(super) fn gix_index_conflict_stage_ids(
     repo: &gix::Repository,
     path: &Path,
-) -> Result<ConflictStageData> {
+) -> Result<[Option<gix::ObjectId>; 3]> {
+    use gix::index::entry::Stage;
+
     let index = crate::refs::index_or_load_from_head_or_empty(repo)
         .map_err(|e| Error::new(ErrorKind::Backend(format!("gix index: {e}"))).with_source(e))?;
     let path_key = gix::path::os_str_into_bstr(path.as_os_str())
         .map_err(|_| Error::new(ErrorKind::Unsupported("path is not valid UTF-8")))?;
 
-    let base_id = index
-        .entry_by_path_and_stage(path_key, gix::index::entry::Stage::Base)
-        .map(|entry| entry.id);
-    let ours_id = index
-        .entry_by_path_and_stage(path_key, gix::index::entry::Stage::Ours)
-        .map(|entry| entry.id);
-    let theirs_id = index
-        .entry_by_path_and_stage(path_key, gix::index::entry::Stage::Theirs)
-        .map(|entry| entry.id);
+    Ok([Stage::Base, Stage::Ours, Stage::Theirs].map(|stage| {
+        index
+            .entry_by_path_and_stage(path_key, stage)
+            .map(|entry| entry.id)
+    }))
+}
 
+pub(super) fn gix_index_conflict_stage_data(
+    repo: &gix::Repository,
+    path: &Path,
+) -> Result<ConflictStageData> {
+    let [base_id, ours_id, theirs_id] = gix_index_conflict_stage_ids(repo, path)?;
     let mut stage_mask = 0u8;
     if base_id.is_some() {
         stage_mask |= 0b001;

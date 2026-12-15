@@ -150,7 +150,11 @@ impl DetailsPaneView {
 
     // Resolve only the requested file from the existing cached projection.
     // Holding an arrow key must not clone every path in a large commit.
-    fn review_target(&self, list: FileListId, ordinal: usize) -> Option<DiffTarget> {
+    fn review_change(
+        &self,
+        list: FileListId,
+        ordinal: usize,
+    ) -> Option<(DiffTarget, &gitcomet_core::domain::CommitFileChange)> {
         let repo = self.active_repo()?;
         Some(match list {
             FileListId::CommitFiles => {
@@ -163,8 +167,7 @@ impl DetailsPaneView {
                 let file = details
                     .files
                     .get(*projection.source_indices.get(ordinal)?)?;
-                DiffTarget::commit(details.id.clone(), file.path.clone())
-                    .with_old_path(file.old_path.clone())
+                (DiffTarget::commit_change(details.id.clone(), file), file)
             }
             FileListId::RangeFiles => {
                 let range = repo.history_state.range_selection.as_ref()?;
@@ -174,8 +177,22 @@ impl DetailsPaneView {
                     repo.history_state.range_files_rev,
                     files,
                 );
-                DiffTarget::commit_range(range.diff_from().clone(), range.to.clone(), None)
-                    .for_change(files.get(*projection.source_indices.get(ordinal)?)?)
+                let file = files.get(*projection.source_indices.get(ordinal)?)?;
+                (
+                    DiffTarget::commit_range(range.diff_from().clone(), range.to.clone(), None)
+                        .for_change(file),
+                    file,
+                )
+            }
+            FileListId::WorktreeFiles | FileListId::Status(_) => return None,
+        })
+    }
+
+    fn review_target(&self, list: FileListId, ordinal: usize) -> Option<DiffTarget> {
+        let repo = self.active_repo()?;
+        Some(match list {
+            FileListId::CommitFiles | FileListId::RangeFiles => {
+                self.review_change(list, ordinal)?.0
             }
             FileListId::WorktreeFiles => {
                 let summary = self.selected_worktree_summary()?;
@@ -545,50 +562,43 @@ impl DetailsPaneView {
         let Some(FileListRow::File { ordinal, .. }) = data.plan.row_at(RowIx(row)) else {
             return false;
         };
-        let Some(target) = self.review_target(list, ordinal.0) else {
-            return false;
-        };
-        let kind = match (list, &target) {
-            (FileListId::WorktreeFiles, _) => {
+        let kind = match list {
+            FileListId::CommitFiles | FileListId::RangeFiles => {
+                let Some((target, file)) = self.review_change(list, ordinal.0) else {
+                    return false;
+                };
+                PopoverKind::ChangeFileMenu {
+                    repo_id,
+                    target,
+                    kind: file.kind,
+                    is_submodule: file.is_submodule,
+                }
+            }
+            FileListId::WorktreeFiles => {
                 let Some(summary) = self.selected_worktree_summary() else {
+                    return false;
+                };
+                let Some(target) = self.review_target(list, ordinal.0) else {
                     return false;
                 };
                 PopoverKind::WorktreeFileMenu {
                     repo_id,
                     worktree_path: summary.path.clone(),
-                    target: target.clone(),
+                    target,
                 }
             }
-            (
-                _,
-                DiffTarget::Commit {
-                    commit_id, path, ..
-                },
-            ) => PopoverKind::CommitFileMenu {
-                repo_id,
-                commit_id: commit_id.clone(),
-                path: path.clone(),
-            },
-            (
-                _,
-                DiffTarget::CommitRange {
-                    from_commit_id,
-                    to_commit_id,
-                    path: Some(path),
-                    ..
-                },
-            ) => PopoverKind::CommitRangeFileMenu {
-                repo_id,
-                from_commit_id: from_commit_id.clone(),
-                to_commit_id: to_commit_id.clone(),
-                path: path.clone(),
-            },
-            (_, DiffTarget::WorkingTree { area, path, .. }) => PopoverKind::StatusFileMenu {
-                repo_id,
-                area: *area,
-                path: path.clone(),
-            },
-            _ => return false,
+            FileListId::Status(_) => {
+                let Some(DiffTarget::WorkingTree { path, area, .. }) =
+                    self.review_target(list, ordinal.0)
+                else {
+                    return false;
+                };
+                PopoverKind::StatusFileMenu {
+                    repo_id,
+                    area,
+                    path,
+                }
+            }
         };
         let scroll = self.review_scroll(list).0.borrow();
         let bounds = scroll.base_handle.bounds();

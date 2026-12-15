@@ -63,6 +63,24 @@ mod worktree;
 mod worktree_file;
 mod worktree_section;
 
+fn external_diff_entry(
+    repo_id: RepoId,
+    target: DiffTarget,
+    kind: gitcomet_core::domain::FileStatusKind,
+) -> ContextMenuItem {
+    ContextMenuItem::Entry {
+        label: "View diff in external tool".into(),
+        icon: Some("icons/open_external.svg".into()),
+        shortcut: None,
+        disabled: false,
+        action: Box::new(ContextMenuAction::LaunchDifftool {
+            repo_id,
+            target,
+            kind,
+        }),
+    }
+}
+
 /// The menu entry that compares a commit against the mark named `label`.
 pub(in crate::view) fn compare_with_mark_label(label: &str) -> SharedString {
     format!("Compare with {label}").into()
@@ -283,6 +301,14 @@ fn context_menu_entry_tooltip(action: &ContextMenuAction) -> Option<SharedString
     }
 }
 
+/// Keep labels aligned when only some entries have icons, such as a check mark.
+pub(super) fn reserve_icon_column(model: &ContextMenuModel) -> bool {
+    model
+        .items
+        .iter()
+        .any(|item| matches!(item, ContextMenuItem::Entry { icon: Some(_), .. }))
+}
+
 pub(in super::super) fn context_menu_activate_entry_ix(
     model: &ContextMenuModel,
     selected_ix: Option<usize>,
@@ -324,7 +350,9 @@ impl DiffMenu {
     fn model(self, host: &PopoverHost, cx: &App) -> ContextMenuModel {
         match self {
             Self::Actions => diff_actions::model(host, cx),
-            Self::ContentMode => diff_content_mode_settings::model(host, cx),
+            Self::ContentMode => {
+                diff_content_mode_settings::model(host.diff_renderer.read(cx).diff_content_mode)
+            }
             Self::Placement => diff_placement::model(host, cx),
         }
     }
@@ -709,7 +737,7 @@ impl PopoverHost {
                 repo_id,
                 area,
                 path,
-            } => Some(status_file::model(self, *repo_id, *area, path, cx)),
+            } => Some(status_file::model(self, *repo_id, *area, path, None, cx)),
             PopoverKind::StatusConflictMenu {
                 repo_id,
                 area,
@@ -802,37 +830,17 @@ impl PopoverHost {
                 repo_id,
                 kind: RepoPopoverKind::Annex(AnnexPopoverKind::RepositoryMenu { uuid }),
             } => Some(annex::repository_model(self, *repo_id, uuid)),
-            PopoverKind::CommitFileMenu {
+            PopoverKind::ChangeFileMenu {
                 repo_id,
-                commit_id,
-                path,
-            } => Some(commit_file::model(
-                self,
-                *repo_id,
-                commit_file::FileMenuSource::Commit(commit_id),
-                path,
-                cx,
-            )),
+                target,
+                kind,
+                is_submodule,
+            } => commit_file::model(self, *repo_id, target, *kind, *is_submodule, cx),
             PopoverKind::WorktreeFileMenu {
                 repo_id,
                 worktree_path,
                 target,
             } => Some(worktree_file::model(self, *repo_id, worktree_path, target)),
-            PopoverKind::CommitRangeFileMenu {
-                repo_id,
-                from_commit_id,
-                to_commit_id,
-                path,
-            } => Some(commit_file::model(
-                self,
-                *repo_id,
-                commit_file::FileMenuSource::Range {
-                    from: from_commit_id,
-                    to: to_commit_id.as_ref(),
-                },
-                path,
-                cx,
-            )),
             PopoverKind::CommitFileSortMenu { list } => {
                 Some(commit_file_sort::model(self, *list, cx))
             }
@@ -1401,7 +1409,6 @@ impl PopoverHost {
         let menu_scroll = self.context_menu_scroll.clone();
         let tooltip_host = self.tooltip_host.clone();
         let slots = context_menu_slots(model.items.len(), &model.groups);
-        let shortcut_keycaps = model.shortcut_keycaps;
 
         // No fallback highlight: the menu opens with nothing selected (like
         // native menus), and hovering a disabled entry parks the selection on
@@ -1410,12 +1417,7 @@ impl PopoverHost {
         let current_selected = self.context_menu_selected_ix;
         let selected_for_render = current_selected.filter(|&ix| model.is_selectable(ix));
 
-        // Keep labels aligned across entries when only some of them (e.g. the
-        // checked option) carry an icon; icon-less menus stay compact.
-        let reserve_icon_column = model
-            .items
-            .iter()
-            .any(|item| matches!(item, ContextMenuItem::Entry { icon: Some(_), .. }));
+        let reserve_icon_column = reserve_icon_column(&model);
         let menu_model = Rc::new(model);
         let model_for_keys = Rc::clone(&menu_model);
 
@@ -1666,8 +1668,10 @@ impl PopoverHost {
                                 crate::view::menu_presentation::entry_presentation(
                                     label.as_ref(),
                                     icon.clone(),
+                                    action.as_ref(),
                                     reserve_icon_column,
                                 );
+                            let tone = menu_model.entry_tones.get(&ix).copied().unwrap_or(tone);
                             let row = components::ContextMenuEntry::new(
                                 ("context_menu_entry", ix),
                                 label.clone(),
@@ -1676,7 +1680,7 @@ impl PopoverHost {
                             .icon(icon_slot)
                             .tone(tone)
                             .shortcut(shortcut.clone())
-                            .shortcut_keycaps(shortcut_keycaps)
+                            .shortcut_keycaps(menu_model.shortcut_keycaps)
                             .selected(selected)
                             .disabled(*disabled)
                             .tooltip_host(tooltip_host.clone())

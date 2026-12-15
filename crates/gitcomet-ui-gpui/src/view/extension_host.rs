@@ -1350,40 +1350,11 @@ impl WindowHostImpl for HostWindow {
             return Err(HostError::Unsupported);
         }
         let repo_id = repository.repo_id();
-        let path = file.path;
-        let kind = match source {
-            gitcomet_extension_api::ChangeSource::Commit(commit_id) => {
-                PopoverKind::CommitFileMenu {
-                    repo_id,
-                    commit_id,
-                    path,
-                }
-            }
-            gitcomet_extension_api::ChangeSource::Comparison { from, to, .. } => {
-                PopoverKind::CommitRangeFileMenu {
-                    repo_id,
-                    from_commit_id: from,
-                    to_commit_id: to,
-                    path,
-                }
-            }
-            gitcomet_extension_api::ChangeSource::Worktree { area, .. } => {
-                PopoverKind::StatusFileMenu {
-                    repo_id,
-                    area,
-                    path,
-                }
-            }
-            gitcomet_extension_api::ChangeSource::LinkedWorktree {
-                path: workdir,
-                area,
-                ..
-            } if workdir == repository.workdir() => PopoverKind::StatusFileMenu {
-                repo_id,
-                area,
-                path,
-            },
-            gitcomet_extension_api::ChangeSource::LinkedWorktree { path: workdir, .. } => {
+        let kind = match &source {
+            gitcomet_extension_api::ChangeSource::LinkedWorktree { path: workdir, .. }
+                if workdir != repository.workdir() =>
+            {
+                let path = file.path;
                 use gitcomet_extension_api::{HostedAction, HostedMenuItem};
                 let absolute = workdir.join(&path).to_string_lossy().into_owned();
                 let relative = path.to_string_lossy().into_owned();
@@ -1417,7 +1388,12 @@ impl WindowHostImpl for HostWindow {
                 )?;
                 return Ok(());
             }
-            _ => return Err(HostError::Unsupported),
+            _ => PopoverKind::ChangeFileMenu {
+                repo_id,
+                target: source.target_for(&file, None),
+                kind: file.kind,
+                is_submodule: file.is_submodule,
+            },
         };
         let weak = self.view.clone();
         let window_handle = self.window_handle;

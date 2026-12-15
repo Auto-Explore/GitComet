@@ -3,10 +3,11 @@ use super::*;
 pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
     let pane = host.diff_renderer.read(cx);
     let mut model = model_for_diff_actions(
-        pane.diff_whitespace_mode,
+        pane.diff_comparison(),
         pane.reveal_whitespace_chars,
         pane.diff_word_wrap,
         pane.diff_show_line_numbers,
+        crate::appearance::current(cx).italic_comments,
     );
     if pane.structural_diff_active() {
         for item in &mut model.items {
@@ -16,13 +17,16 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
                 disabled,
                 ..
             } = item
-                && matches!(
-                    action.as_ref(),
-                    ContextMenuAction::SetDiffWhitespaceMode { .. }
-                )
             {
+                let syntax_based = match action.as_ref() {
+                    ContextMenuAction::SetDiffWhitespaceMode { .. } => {
+                        "Whitespace comparison is syntax-based"
+                    }
+                    ContextMenuAction::SetDiffCaseMode { .. } => "Case comparison is syntax-based",
+                    _ => continue,
+                };
                 *disabled = true;
-                *label = "Whitespace comparison is syntax-based".into();
+                *label = syntax_based.into();
             }
         }
     }
@@ -50,13 +54,15 @@ pub(super) fn model(host: &PopoverHost, cx: &gpui::App) -> ContextMenuModel {
 }
 
 fn model_for_diff_actions(
-    mode: DiffWhitespaceMode,
+    comparison: DiffComparison,
     reveal_whitespace_chars: bool,
     word_wrap: bool,
     show_line_numbers: bool,
+    italic_comments: bool,
 ) -> ContextMenuModel {
-    let show_whitespace = mode == DiffWhitespaceMode::Show;
-    let next_mode = mode.toggled();
+    let show_whitespace = comparison.whitespace == DiffWhitespaceMode::Show;
+    let next_mode = comparison.whitespace.toggled();
+    let ignore_case = comparison.case == DiffCaseMode::Ignore;
 
     ContextMenuModel::new(vec![
         ContextMenuItem::Header("Diff actions".into()),
@@ -67,6 +73,15 @@ fn model_for_diff_actions(
             shortcut: None,
             disabled: false,
             action: Box::new(ContextMenuAction::SetDiffWhitespaceMode { mode: next_mode }),
+        },
+        ContextMenuItem::Entry {
+            label: "Ignore case".into(),
+            icon: ignore_case.then_some("icons/check.svg".into()),
+            shortcut: None,
+            disabled: false,
+            action: Box::new(ContextMenuAction::SetDiffCaseMode {
+                mode: comparison.case.toggled(),
+            }),
         },
         ContextMenuItem::Entry {
             label: "Reveal whitespace characters".into(),
@@ -95,6 +110,15 @@ fn model_for_diff_actions(
                 enabled: !show_line_numbers,
             }),
         },
+        ContextMenuItem::Entry {
+            label: "Render comments as italic".into(),
+            icon: italic_comments.then_some("icons/check.svg".into()),
+            shortcut: None,
+            disabled: false,
+            action: Box::new(ContextMenuAction::SetItalicComments {
+                enabled: !italic_comments,
+            }),
+        },
     ])
 }
 
@@ -104,7 +128,8 @@ mod tests {
 
     #[test]
     fn model_toggles_whitespace_mode() {
-        let model = model_for_diff_actions(DiffWhitespaceMode::Show, false, false, true);
+        let model =
+            model_for_diff_actions(DiffWhitespaceMode::Show.into(), false, false, true, false);
 
         assert!(model.items.iter().any(|item| {
             matches!(
@@ -127,7 +152,8 @@ mod tests {
             )
         }));
 
-        let model = model_for_diff_actions(DiffWhitespaceMode::Ignore, false, false, true);
+        let model =
+            model_for_diff_actions(DiffWhitespaceMode::Ignore.into(), false, false, true, false);
         assert!(model.items.iter().any(|item| {
             matches!(
                 item,
@@ -149,8 +175,48 @@ mod tests {
     }
 
     #[test]
+    fn model_toggles_case_mode() {
+        fn case_entry(case: DiffCaseMode) -> (bool, DiffCaseMode) {
+            let comparison = DiffComparison {
+                case,
+                ..DiffComparison::default()
+            };
+            model_for_diff_actions(comparison, false, false, true, false)
+                .items
+                .iter()
+                .find_map(|item| match item {
+                    ContextMenuItem::Entry {
+                        label,
+                        icon,
+                        action,
+                        disabled: false,
+                        ..
+                    } if label.as_ref() == "Ignore case" => match action.as_ref() {
+                        ContextMenuAction::SetDiffCaseMode { mode } => {
+                            Some((icon.is_some(), *mode))
+                        }
+                        _ => None,
+                    },
+                    _ => None,
+                })
+                .expect("an enabled Ignore case entry")
+        }
+
+        // Off by default: unchecked, and choosing it turns it on.
+        assert_eq!(
+            case_entry(DiffCaseMode::default()),
+            (false, DiffCaseMode::Ignore)
+        );
+        assert_eq!(
+            case_entry(DiffCaseMode::Ignore),
+            (true, DiffCaseMode::Sensitive)
+        );
+    }
+
+    #[test]
     fn model_toggles_reveal_whitespace_chars_and_word_wrap() {
-        let model = model_for_diff_actions(DiffWhitespaceMode::Show, true, false, true);
+        let model =
+            model_for_diff_actions(DiffWhitespaceMode::Show.into(), true, false, true, true);
 
         assert!(model.items.iter().any(|item| {
             matches!(
@@ -204,5 +270,38 @@ mod tests {
                     )
             )
         }));
+    }
+
+    #[test]
+    fn model_toggles_italic_comments() {
+        for italic_comments in [false, true] {
+            let model = model_for_diff_actions(
+                DiffWhitespaceMode::Show.into(),
+                false,
+                false,
+                true,
+                italic_comments,
+            );
+            assert!(
+                model.items.iter().any(|item| {
+                    matches!(
+                        item,
+                        ContextMenuItem::Entry {
+                            label,
+                            icon,
+                            action,
+                            ..
+                        } if label.as_ref() == "Render comments as italic"
+                            && icon.is_some() == italic_comments
+                            && matches!(
+                                action.as_ref(),
+                                ContextMenuAction::SetItalicComments { enabled }
+                                    if *enabled != italic_comments
+                            )
+                    )
+                }),
+                "italic_comments {italic_comments}"
+            );
+        }
     }
 }

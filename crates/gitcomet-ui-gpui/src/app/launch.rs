@@ -935,6 +935,7 @@ pub(super) fn open_gitcomet_window(
                 display_id,
                 icon: crate::assets::window_icon(),
                 is_movable: true,
+                app_owns_titlebar_drag: true,
                 is_resizable: true,
                 ..Default::default()
             }),

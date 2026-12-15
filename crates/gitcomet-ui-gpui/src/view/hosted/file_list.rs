@@ -481,6 +481,12 @@ impl FileListView {
         );
         let picked = change.path.clone();
         let context_change = change.clone();
+        let mut menu_source = self.source.clone();
+        if let ChangeSource::Comparison { from, .. } = &mut menu_source
+            && let Some(base) = &self.base
+        {
+            from.clone_from(base);
+        }
         let label = mark
             .as_ref()
             .and_then(|mark| Some((mark.label.clone()?, mark.color)));
@@ -516,7 +522,7 @@ impl FileListView {
                     cx.stop_propagation();
                     let _ = list.host.open_file_context_menu(
                         &list.repository,
-                        list.source.clone(),
+                        menu_source.clone(),
                         context_change.clone(),
                         event.position,
                         cx,

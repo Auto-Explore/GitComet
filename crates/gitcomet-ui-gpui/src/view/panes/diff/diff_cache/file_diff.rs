@@ -1,6 +1,7 @@
 #![allow(clippy::disallowed_methods, reason = "indexes file-backed diff sides")]
 
 use super::*;
+use crate::view::diff_utils::scrollbar_markers_from_visible_ranges;
 use gitcomet_core::file_diff::LineToRowMap;
 use std::io::Read;
 
@@ -517,64 +518,6 @@ fn file_diff_row_flag(kind: gitcomet_core::file_diff::FileDiffRowKind) -> u8 {
     }
 }
 
-fn scrollbar_markers_from_row_ranges(
-    len: usize,
-    ranges: impl IntoIterator<Item = (usize, usize, u8)>,
-) -> Vec<components::ScrollbarMarker> {
-    if len == 0 {
-        return Vec::new();
-    }
-
-    let bucket_count = 240usize.min(len).max(1);
-    let mut buckets = vec![0u8; bucket_count];
-    for (start, end, flag) in ranges {
-        if flag == 0 || start >= end || start >= len {
-            continue;
-        }
-        let clamped_end = end.min(len);
-        if clamped_end <= start {
-            continue;
-        }
-        let bucket_start = (start * bucket_count) / len;
-        let bucket_end = ((clamped_end - 1) * bucket_count) / len;
-        for bucket_ix in bucket_start..=bucket_end.min(bucket_count.saturating_sub(1)) {
-            if let Some(cell) = buckets.get_mut(bucket_ix) {
-                *cell |= flag;
-            }
-        }
-    }
-
-    let mut out = Vec::with_capacity(bucket_count);
-    let mut ix = 0usize;
-    while ix < bucket_count {
-        let flag = buckets[ix];
-        if flag == 0 {
-            ix += 1;
-            continue;
-        }
-
-        let start = ix;
-        ix += 1;
-        while ix < bucket_count && buckets[ix] == flag {
-            ix += 1;
-        }
-
-        let kind = match flag {
-            1 => components::ScrollbarMarkerKind::Add,
-            2 => components::ScrollbarMarkerKind::Remove,
-            _ => components::ScrollbarMarkerKind::Modify,
-        };
-
-        out.push(components::ScrollbarMarker {
-            start: start as f32 / bucket_count as f32,
-            end: ix as f32 / bucket_count as f32,
-            kind,
-        });
-    }
-
-    out
-}
-
 #[derive(Debug)]
 struct StreamedFileDiffRunStarts {
     split: Box<[usize]>,
@@ -658,14 +601,21 @@ fn append_file_diff_run_without_whitespace(
     }
 }
 
+#[derive(Debug, Default)]
+struct CaseOnlyRows {
+    split: Vec<bool>,
+    inline_removals: Vec<bool>,
+}
+
 fn visual_kinds_for_file_diff_plan(
     plan: &gitcomet_core::file_diff::FileDiffPlan,
     old_source: &IndexedFileDiffSource,
     new_source: &IndexedFileDiffSource,
-    whitespace_mode: DiffWhitespaceMode,
+    comparison: DiffComparison,
 ) -> (
     Box<[gitcomet_core::file_diff::FileDiffRowKind]>,
     Box<[gitcomet_core::domain::DiffLineKind]>,
+    CaseOnlyRows,
 ) {
     use gitcomet_core::domain::DiffLineKind as DK;
     use gitcomet_core::file_diff::{FileDiffPlanRun, FileDiffRowKind as RK};
@@ -675,52 +625,22 @@ fn visual_kinds_for_file_diff_plan(
     let mut inline = vec![DK::Context; plan.inline_row_count];
 
     for (run_ix, run) in plan.runs.iter().enumerate() {
-        let split_start = starts.split.get(run_ix).copied().unwrap_or(0);
-        let inline_start = starts.inline.get(run_ix).copied().unwrap_or(0);
-        match *run {
-            FileDiffPlanRun::Context { len, .. } => {
-                for row_ix in split_start..split_start.saturating_add(len).min(split.len()) {
-                    split[row_ix] = RK::Context;
-                }
-                for inline_ix in inline_start..inline_start.saturating_add(len).min(inline.len()) {
-                    inline[inline_ix] = DK::Context;
-                }
-            }
-            FileDiffPlanRun::Remove { len, .. } => {
-                for row_ix in split_start..split_start.saturating_add(len).min(split.len()) {
-                    split[row_ix] = RK::Remove;
-                }
-                for inline_ix in inline_start..inline_start.saturating_add(len).min(inline.len()) {
-                    inline[inline_ix] = DK::Remove;
-                }
-            }
-            FileDiffPlanRun::Add { len, .. } => {
-                for row_ix in split_start..split_start.saturating_add(len).min(split.len()) {
-                    split[row_ix] = RK::Add;
-                }
-                for inline_ix in inline_start..inline_start.saturating_add(len).min(inline.len()) {
-                    inline[inline_ix] = DK::Add;
-                }
-            }
-            FileDiffPlanRun::Modify { len, .. } => {
-                for row_ix in split_start..split_start.saturating_add(len).min(split.len()) {
-                    split[row_ix] = RK::Modify;
-                }
-                for offset in 0..len {
-                    let old_ix = inline_start.saturating_add(offset.saturating_mul(2));
-                    let new_ix = old_ix.saturating_add(1);
-                    if let Some(kind) = inline.get_mut(old_ix) {
-                        *kind = DK::Remove;
-                    }
-                    if let Some(kind) = inline.get_mut(new_ix) {
-                        *kind = DK::Add;
-                    }
-                }
+        let inline_start = starts.inline[run_ix];
+        let kinds = &mut inline[inline_start..inline_start + run.inline_row_len()];
+        match run {
+            FileDiffPlanRun::Context { .. } => continue,
+            FileDiffPlanRun::Remove { .. } => kinds.fill(DK::Remove),
+            FileDiffPlanRun::Add { .. } => kinds.fill(DK::Add),
+            FileDiffPlanRun::Modify { .. } => {
+                kinds.as_chunks_mut::<2>().0.fill([DK::Remove, DK::Add])
             }
         }
+        let split_start = starts.split[run_ix];
+        split[split_start..split_start + run.row_len()].fill(run.kind());
     }
 
-    if whitespace_mode == DiffWhitespaceMode::Ignore {
+    let ignore_case = comparison.case == DiffCaseMode::Ignore;
+    if comparison.whitespace == DiffWhitespaceMode::Ignore {
         let mut run_ix = 0usize;
         while run_ix < plan.runs.len() {
             if matches!(plan.runs[run_ix].kind(), RK::Context) {
@@ -742,30 +662,71 @@ fn visual_kinds_for_file_diff_plan(
                 run_ix += 1;
             }
 
-            if old_stripped == new_stripped {
-                for (neutral_run_ix, run) in
-                    plan.runs.iter().enumerate().take(run_ix).skip(group_start)
-                {
-                    let split_start = starts.split.get(neutral_run_ix).copied().unwrap_or(0);
-                    let inline_start = starts.inline.get(neutral_run_ix).copied().unwrap_or(0);
-                    for row_ix in
-                        split_start..split_start.saturating_add(run.row_len()).min(split.len())
-                    {
-                        split[row_ix] = RK::Context;
+            let unchanged = if ignore_case {
+                gitcomet_core::word_diff::eq_ignoring_case(&old_stripped, &new_stripped)
+            } else {
+                old_stripped == new_stripped
+            };
+            if unchanged {
+                let end = starts.split.get(run_ix).copied().unwrap_or(split.len());
+                split[starts.split[group_start]..end].fill(RK::Context);
+                let end = starts.inline.get(run_ix).copied().unwrap_or(inline.len());
+                inline[starts.inline[group_start]..end].fill(DK::Context);
+            }
+        }
+    }
+
+    let mut case_only = CaseOnlyRows::default();
+    if ignore_case {
+        for (run_ix, run) in plan.runs.iter().enumerate() {
+            let FileDiffPlanRun::Modify {
+                old_start,
+                new_start,
+                len,
+            } = *run
+            else {
+                continue;
+            };
+            let split_start = starts.split[run_ix];
+            let inline_start = starts.inline[run_ix];
+            for offset in 0..len {
+                let old_line = old_start + offset;
+                let new_line = new_start + offset;
+                let same_ending = (old_line + 1 < old_source.line_starts.len())
+                    == (new_line + 1 < new_source.line_starts.len());
+                if !same_ending && comparison.whitespace == DiffWhitespaceMode::Show {
+                    continue;
+                }
+                let (Some(old), Some(new)) = (
+                    old_source.line_text(old_line),
+                    new_source.line_text(new_line),
+                ) else {
+                    continue;
+                };
+                if !gitcomet_core::word_diff::eq_ignoring_case(old.as_ref(), new.as_ref()) {
+                    continue;
+                }
+                let row_ix = split_start + offset;
+                let old_ix = inline_start + offset * 2;
+                split[row_ix] = RK::Context;
+                inline[old_ix..=old_ix + 1].fill(DK::Context);
+                if same_ending && old.as_ref() != new.as_ref() {
+                    if case_only.split.is_empty() {
+                        case_only.split.resize(split.len(), false);
+                        case_only.inline_removals.resize(inline.len(), false);
                     }
-                    for inline_ix in inline_start
-                        ..inline_start
-                            .saturating_add(run.inline_row_len())
-                            .min(inline.len())
-                    {
-                        inline[inline_ix] = DK::Context;
-                    }
+                    case_only.split[row_ix] = true;
+                    case_only.inline_removals[old_ix] = true;
                 }
             }
         }
     }
 
-    (split.into_boxed_slice(), inline.into_boxed_slice())
+    (
+        split.into_boxed_slice(),
+        inline.into_boxed_slice(),
+        case_only,
+    )
 }
 
 #[derive(Debug)]
@@ -775,6 +736,7 @@ struct StreamedFileDiffSource {
     new_source: IndexedFileDiffSource,
     split_visual_kinds: Box<[gitcomet_core::file_diff::FileDiffRowKind]>,
     inline_visual_kinds: Box<[gitcomet_core::domain::DiffLineKind]>,
+    case_only: CaseOnlyRows,
     run_starts: std::sync::OnceLock<StreamedFileDiffRunStarts>,
     structural: Option<structural::Presentation>,
 }
@@ -784,20 +746,17 @@ impl StreamedFileDiffSource {
         plan: Arc<gitcomet_core::file_diff::FileDiffPlan>,
         old_source: IndexedFileDiffSource,
         new_source: IndexedFileDiffSource,
-        whitespace_mode: DiffWhitespaceMode,
+        comparison: DiffComparison,
     ) -> Self {
-        let (split_visual_kinds, inline_visual_kinds) = visual_kinds_for_file_diff_plan(
-            plan.as_ref(),
-            &old_source,
-            &new_source,
-            whitespace_mode,
-        );
+        let (split_visual_kinds, inline_visual_kinds, case_only) =
+            visual_kinds_for_file_diff_plan(plan.as_ref(), &old_source, &new_source, comparison);
         Self {
             plan,
             old_source,
             new_source,
             split_visual_kinds,
             inline_visual_kinds,
+            case_only,
             run_starts: std::sync::OnceLock::new(),
             structural: None,
         }
@@ -1057,7 +1016,11 @@ impl StreamedFileDiffSource {
         }
     }
 
-    fn inline_row_render_data(&self, inline_ix: usize) -> Option<InlineFileDiffRowRenderData> {
+    fn inline_row_render_data(
+        &self,
+        inline_ix: usize,
+        mode: DiffContentMode,
+    ) -> Option<InlineFileDiffRowRenderData> {
         let (run_ix, local_ix) = Self::locate_run(
             self.inline_run_starts(),
             self.plan.inline_row_count,
@@ -1112,6 +1075,15 @@ impl StreamedFileDiffSource {
                         old_line: line_number(old_ix),
                         new_line: None,
                         text: self.old_line_shared_text(old_ix),
+                    })
+                } else if mode == DiffContentMode::Full
+                    && self.case_only.inline_removals.get(inline_ix - 1) == Some(&true)
+                {
+                    Some(InlineFileDiffRowRenderData {
+                        kind: gitcomet_core::domain::DiffLineKind::Context,
+                        old_line: line_number(old_ix),
+                        new_line: line_number(new_ix),
+                        text: self.new_line_shared_text(new_ix),
                     })
                 } else {
                     Some(InlineFileDiffRowRenderData {
@@ -1282,34 +1254,7 @@ impl StreamedFileDiffSource {
             ranges.push((start, end, flag));
             start = end;
         }
-        scrollbar_markers_from_row_ranges(self.plan.row_count, ranges)
-    }
-
-    fn inline_scrollbar_markers(&self) -> Vec<components::ScrollbarMarker> {
-        let mut ranges = Vec::new();
-        let mut start = 0usize;
-        while start < self.plan.inline_row_count {
-            let flag = match self.inline_visual_kind(start) {
-                Some(gitcomet_core::domain::DiffLineKind::Add) => 1,
-                Some(gitcomet_core::domain::DiffLineKind::Remove) => 2,
-                _ => 0,
-            };
-            let mut end = start.saturating_add(1);
-            while end < self.plan.inline_row_count {
-                let next_flag = match self.inline_visual_kind(end) {
-                    Some(gitcomet_core::domain::DiffLineKind::Add) => 1,
-                    Some(gitcomet_core::domain::DiffLineKind::Remove) => 2,
-                    _ => 0,
-                };
-                if next_flag != flag {
-                    break;
-                }
-                end = end.saturating_add(1);
-            }
-            ranges.push((start, end, flag));
-            start = end;
-        }
-        scrollbar_markers_from_row_ranges(self.plan.inline_row_count, ranges)
+        scrollbar_markers_from_visible_ranges(self.plan.row_count, ranges)
     }
 
     #[cfg(test)]
@@ -1433,6 +1378,10 @@ pub(in crate::view) struct PagedFileDiffRows {
 }
 
 impl PagedFileDiffRows {
+    pub(super) fn case_only(&self, row_ix: usize) -> bool {
+        self.source.case_only.split.get(row_ix) == Some(&true)
+    }
+
     #[cfg(any(test, feature = "benchmarks"))]
     pub(in crate::view) fn source_byte_lengths(&self) -> (usize, usize) {
         (
@@ -1556,6 +1505,7 @@ impl gitcomet_core::domain::DiffRowProvider for PagedFileDiffRows {
 #[derive(Debug)]
 pub(in crate::view) struct PagedFileDiffInlineRows {
     source: Arc<StreamedFileDiffSource>,
+    pub(super) full_visible_map: PatchInlineVisibleMap,
     page_size: usize,
     pages: std::sync::Mutex<rows::LruCache<usize, Arc<[AnnotatedDiffLine]>>>,
     #[cfg(test)]
@@ -1563,9 +1513,30 @@ pub(in crate::view) struct PagedFileDiffInlineRows {
 }
 
 impl PagedFileDiffInlineRows {
+    pub(super) fn case_only_kind(
+        &self,
+        inline_ix: usize,
+    ) -> Option<gitcomet_core::domain::DiffLineKind> {
+        use gitcomet_core::domain::DiffLineKind;
+        let removals = &self.source.case_only.inline_removals;
+        if removals.get(inline_ix) == Some(&true) {
+            Some(DiffLineKind::Remove)
+        } else if inline_ix > 0 && removals.get(inline_ix - 1) == Some(&true) {
+            Some(DiffLineKind::Add)
+        } else {
+            None
+        }
+    }
+
     fn new(source: Arc<StreamedFileDiffSource>, page_size: usize) -> Self {
+        let full_visible_map = if source.case_only.inline_removals.is_empty() {
+            PatchInlineVisibleMap::identity(source.inline_len())
+        } else {
+            PatchInlineVisibleMap::from_hidden_flags(&source.case_only.inline_removals)
+        };
         Self {
             source,
+            full_visible_map,
             page_size: page_size.max(1),
             pages: std::sync::Mutex::new(rows::new_lru_cache(FILE_DIFF_MAX_CACHED_PAGES)),
             #[cfg(test)]
@@ -1618,7 +1589,20 @@ impl PagedFileDiffInlineRows {
     }
 
     pub(in crate::view) fn scrollbar_markers(&self) -> Vec<components::ScrollbarMarker> {
-        self.source.inline_scrollbar_markers()
+        use gitcomet_core::domain::DiffLineKind;
+        let ranges = self
+            .full_visible_map
+            .visible_source_indices()
+            .enumerate()
+            .filter_map(|(ix, src_ix)| {
+                let flag = match self.source.inline_visual_kind(src_ix)? {
+                    DiffLineKind::Add => 1,
+                    DiffLineKind::Remove => 2,
+                    _ => return None,
+                };
+                Some((ix, ix + 1, flag))
+            });
+        scrollbar_markers_from_visible_ranges(self.full_visible_map.visible_len(), ranges)
     }
 
     pub(in crate::view) fn visual_kind(
@@ -1665,8 +1649,9 @@ impl PagedFileDiffInlineRows {
     pub(in crate::view) fn render_data(
         &self,
         inline_ix: usize,
+        mode: DiffContentMode,
     ) -> Option<InlineFileDiffRowRenderData> {
-        self.source.inline_row_render_data(inline_ix)
+        self.source.inline_row_render_data(inline_ix, mode)
     }
 
     #[cfg(test)]
@@ -2062,7 +2047,7 @@ pub(in crate::view) fn build_file_diff_cache_rebuild(
     file: &gitcomet_core::domain::FileDiffText,
     workdir: &std::path::Path,
 ) -> Result<FileDiffCacheRebuild, FileDiffCacheError> {
-    build_file_diff_cache_rebuild_with_patch(file, workdir, None, DiffWhitespaceMode::Show)
+    build_file_diff_cache_rebuild_with_patch(file, workdir, None, DiffComparison::default())
 }
 
 #[cfg(any(test, feature = "benchmarks"))]
@@ -2070,13 +2055,13 @@ pub(in crate::view) fn build_file_diff_cache_rebuild_with_patch(
     file: &gitcomet_core::domain::FileDiffText,
     workdir: &std::path::Path,
     patch_diff: Option<&gitcomet_core::domain::Diff>,
-    whitespace_mode: DiffWhitespaceMode,
+    comparison: DiffComparison,
 ) -> Result<FileDiffCacheRebuild, FileDiffCacheError> {
     build_file_diff_cache_with_engine(
         file,
         workdir,
         patch_diff,
-        whitespace_mode,
+        comparison,
         DiffEngine::LineByLine,
         gitcomet_difftastic::Request::Visible(&gitcomet_core::services::CancellationToken::new()),
     )
@@ -2086,7 +2071,7 @@ pub(in crate::view) fn build_file_diff_cache_with_engine(
     file: &gitcomet_core::domain::FileDiffText,
     workdir: &std::path::Path,
     patch_diff: Option<&gitcomet_core::domain::Diff>,
-    whitespace_mode: DiffWhitespaceMode,
+    comparison: DiffComparison,
     engine: DiffEngine,
     request: gitcomet_difftastic::Request<'_>,
 ) -> Result<FileDiffCacheRebuild, FileDiffCacheError> {
@@ -2135,9 +2120,9 @@ pub(in crate::view) fn build_file_diff_cache_with_engine(
         old_source,
         new_source,
         if structural.diff.is_some() {
-            DiffWhitespaceMode::Show
+            DiffComparison::default()
         } else {
-            whitespace_mode
+            comparison
         },
     );
     if let Some(diff) = structural.diff {

@@ -497,23 +497,16 @@ pub(crate) enum PopoverKind {
         group_label: String,
         names: Vec<String>,
     },
-    CommitFileMenu {
+    ChangeFileMenu {
         repo_id: RepoId,
-        commit_id: CommitId,
-        path: std::path::PathBuf,
+        target: DiffTarget,
+        kind: gitcomet_core::domain::FileStatusKind,
+        is_submodule: bool,
     },
     WorktreeFileMenu {
         repo_id: RepoId,
         worktree_path: std::path::PathBuf,
         target: DiffTarget,
-    },
-    /// A file row of the comparison view; `to_commit_id` is `None` when the
-    /// comparison runs to the working tree.
-    CommitRangeFileMenu {
-        repo_id: RepoId,
-        from_commit_id: CommitId,
-        to_commit_id: Option<CommitId>,
-        path: std::path::PathBuf,
     },
     FileBrowserFileMenu {
         repo_id: RepoId,
@@ -1592,6 +1585,57 @@ impl DiffWhitespaceMode {
         match self {
             Self::Show => Self::Ignore,
             Self::Ignore => Self::Show,
+        }
+    }
+}
+
+/// Whether the diff viewer counts a change of letter case as a change. It is
+/// independent of the search box's match-case option.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) enum DiffCaseMode {
+    #[default]
+    Sensitive,
+    Ignore,
+}
+
+impl DiffCaseMode {
+    pub(crate) const fn key(self) -> &'static str {
+        match self {
+            Self::Sensitive => "sensitive",
+            Self::Ignore => "ignore",
+        }
+    }
+
+    pub(crate) fn from_key(raw: &str) -> Option<Self> {
+        match raw {
+            "sensitive" => Some(Self::Sensitive),
+            "ignore" => Some(Self::Ignore),
+            _ => None,
+        }
+    }
+
+    pub(crate) const fn toggled(self) -> Self {
+        match self {
+            Self::Sensitive => Self::Ignore,
+            Self::Ignore => Self::Sensitive,
+        }
+    }
+}
+
+/// What the diff viewer leaves out when it decides which rows show as
+/// changed. It shapes the displayed comparison only: the row plan, the text
+/// and the patches Git operations use stay exact.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+pub(crate) struct DiffComparison {
+    pub(crate) whitespace: DiffWhitespaceMode,
+    pub(crate) case: DiffCaseMode,
+}
+
+impl From<DiffWhitespaceMode> for DiffComparison {
+    fn from(whitespace: DiffWhitespaceMode) -> Self {
+        Self {
+            whitespace,
+            case: DiffCaseMode::Sensitive,
         }
     }
 }

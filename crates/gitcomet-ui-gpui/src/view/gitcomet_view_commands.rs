@@ -7,7 +7,7 @@ use super::{
     OpenRepository, PopoverKind, PullMode, PushRequest, RemotePopoverKind, RepoPopoverKind,
     ResetUiScale, StashPickerPurpose, SubmodulePopoverKind, ToggleRevealCommit, Window,
     WorktreePopoverKind, command_palette, components, head_branch_has_live_upstream,
-    head_is_detached, push_request,
+    head_is_detached, preference_sync, push_request,
 };
 use crate::kit::search_keys::OpenActiveViewSearch;
 
@@ -388,6 +388,7 @@ impl GitCometView {
             Command::ToggleWhitespaceChars => {
                 self.set_diff_reveal_whitespace_chars(!self.diff_reveal_whitespace_chars, cx);
             }
+            Command::ToggleItalicComments => preference_sync::update_italic_comments(cx, |on| !on),
             Command::CreateBranch => {
                 if let Some(repo_id) = self.active_repo_id()
                     && let Some(window) = window

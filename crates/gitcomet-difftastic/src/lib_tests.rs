@@ -68,8 +68,7 @@ fn a_contained_panic_is_a_failed_fallback() {
 
 #[test]
 fn cancelling_mid_comparison_returns_promptly() {
-    // A list edited throughout searches ~3M vertices to the graph limit,
-    // polling the stop check every 1,024; cancel a third of the way in.
+    const CANCEL_AFTER_POLLS: usize = 1_000;
     let list = |edited: bool| {
         let items: Vec<_> = (0..2000)
             .map(|i| if edited && i % 3 == 0 { i + 1 } else { i }.to_string())
@@ -83,7 +82,9 @@ fn cancelling_mid_comparison_returns_promptly() {
     let returned = std::sync::atomic::AtomicBool::new(false);
     let (outcome, cancelled_at) = std::thread::scope(|scope| {
         let canceller = scope.spawn(|| {
-            while polls.load(Ordering::Relaxed) < 1000 && !returned.load(Ordering::Relaxed) {
+            while polls.load(Ordering::Relaxed) < CANCEL_AFTER_POLLS
+                && !returned.load(Ordering::Relaxed)
+            {
                 std::thread::yield_now();
             }
             cancellation.cancel();

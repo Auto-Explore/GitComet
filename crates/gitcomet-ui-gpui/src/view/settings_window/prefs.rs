@@ -5,7 +5,7 @@ impl SettingsWindowView {
         let settings = self.preference_settings();
 
         cx.background_spawn(async move {
-            let _ = session::persist_ui_settings(settings);
+            let _ = crate::session_writes::persist_ui_settings(settings);
         })
         .detach();
     }
@@ -35,6 +35,7 @@ impl SettingsWindowView {
             markdown_preview_font_size_px: Some(
                 self.appearance_metrics.markdown_preview_font_size_px,
             ),
+            italic_comments: Some(self.appearance_metrics.italic_comments),
             ui_font_family: Some(self.ui_font_family.clone()),
             editor_font_family: Some(self.editor_font_family.clone()),
             use_font_ligatures: Some(self.use_font_ligatures),
@@ -48,6 +49,7 @@ impl SettingsWindowView {
             diff_scroll_sync: Some(self.diff_scroll_sync.key().to_string()),
             diff_content_mode: Some(self.diff_content_mode.key().to_string()),
             diff_whitespace_mode: Some(self.diff_whitespace_mode.key().to_string()),
+            diff_case_mode: Some(self.diff_case_mode.key().to_string()),
             diff_engine: Some(self.diff_engine.key().to_string()),
             diff_view_mode: Some(self.diff_view_mode.key().to_string()),
             // Annotate is toggled from the diff toolbar, not the settings window,
@@ -111,6 +113,8 @@ impl SettingsWindowView {
             terminal_external_args: None,
             terminal_action_bar_target: None,
             external_code_editor: None,
+            external_diff_command: None,
+            external_merge_command: None,
         };
         self.terminal_preferences
             .apply_to_ui_settings(&mut settings);
@@ -380,33 +384,107 @@ impl SettingsWindowView {
         cx.notify();
     }
 
-    /// Applies `change` to every main window after the current update.
     pub(super) fn broadcast_preference(
         &self,
         change: PreferenceChange,
         cx: &mut gpui::Context<Self>,
     ) {
-        let handles: Vec<_> = cx
-            .windows()
-            .into_iter()
-            .filter_map(|window| window.downcast::<GitCometView>())
-            .collect();
-        cx.spawn(
-            async move |_view: WeakEntity<Self>, cx: &mut gpui::AsyncApp| {
-                cx.update(move |cx| {
-                    for handle in handles {
-                        let _ = handle.update(cx, |view, window, cx| {
-                            view.apply_preference_change(&change, window, cx)
-                        });
-                    }
-                });
-            },
-        )
-        .detach();
+        crate::view::preference_sync::apply_to_main_windows_after_this_update(change, cx);
     }
 }
 
 impl SettingsWindowView {
+    pub(super) fn tool_input(
+        placeholder: &'static str,
+        value: String,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> Entity<components::TextInput> {
+        cx.new(|cx| {
+            let mut input = components::TextInput::new(
+                components::TextInputOptions {
+                    placeholder: placeholder.into(),
+                    ..Default::default()
+                },
+                window,
+                cx,
+            );
+            input.set_text(value, cx);
+            input
+        })
+    }
+
+    pub(super) fn external_tool_input(
+        kind: ExternalTool,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) -> ExternalToolInput {
+        let command = kind.current(cx).unwrap_or_default().to_owned();
+        let input = Self::tool_input("Git default", command, window, cx);
+        let subscription = cx.observe(&input, move |this, input, cx| {
+            let command = input.read(cx).text().trim();
+            let command = (!command.is_empty()).then_some(command);
+            if kind.current(cx) != command {
+                let command = command.map(str::to_owned);
+                kind.set(command.clone(), cx);
+                this.persist_external_command(kind, command, cx);
+            }
+        });
+        ExternalToolInput {
+            input,
+            _subscription: subscription,
+            save_error: None,
+        }
+    }
+
+    fn external_command_error(&mut self, kind: ExternalTool) -> &mut Option<String> {
+        match kind {
+            ExternalTool::Diff => &mut self.external_diff.save_error,
+            ExternalTool::Merge => &mut self.external_merge.save_error,
+        }
+    }
+
+    fn persist_external_command(
+        &mut self,
+        kind: ExternalTool,
+        command: Option<String>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        static DIFF: OnceLock<PreferenceWriter> = OnceLock::new();
+        static MERGE: OnceLock<PreferenceWriter> = OnceLock::new();
+        let mut settings = session::UiSettings::default();
+        let writer = match kind {
+            ExternalTool::Diff => {
+                settings.external_diff_command = Some(command);
+                DIFF.get_or_init(Default::default)
+            }
+            ExternalTool::Merge => {
+                settings.external_merge_command = Some(command);
+                MERGE.get_or_init(Default::default)
+            }
+        };
+        let sequence = writer.next();
+        *self.external_command_error(kind) = None;
+        cx.notify();
+        let write = cx.background_spawn(async move {
+            writer.persist(sequence, || {
+                crate::session_writes::persist_ui_settings(settings)
+            })
+        });
+        cx.spawn(async move |view, cx| {
+            if let Err(error) = write.await
+                && writer.is_current(sequence)
+            {
+                let _ = view.update(cx, |this, cx| {
+                    *this.external_command_error(kind) =
+                        Some(format!("Could not save command. {error}"));
+                    cx.notify();
+                });
+            }
+        })
+        .detach();
+    }
+
     pub(super) fn external_editor_is_custom(&self) -> bool {
         matches!(
             self.external_editor_setting,
@@ -435,7 +513,7 @@ impl SettingsWindowView {
         let setting_for_persist = setting.clone();
         cx.background_spawn(async move {
             let _ = persist_queue.persist(sequence, || {
-                session::persist_ui_settings(external_editor_preference_settings(
+                crate::session_writes::persist_ui_settings(external_editor_preference_settings(
                     setting_for_persist,
                 ))
             });
@@ -812,6 +890,17 @@ impl SettingsWindowView {
         self.diff_whitespace_mode = next;
         self.persist_preferences(cx);
         self.broadcast_preference(PreferenceChange::DiffWhitespaceMode(next), cx);
+        cx.notify();
+    }
+
+    pub(super) fn set_diff_case_mode(&mut self, next: DiffCaseMode, cx: &mut gpui::Context<Self>) {
+        if self.diff_case_mode == next {
+            return;
+        }
+
+        self.diff_case_mode = next;
+        self.persist_preferences(cx);
+        self.broadcast_preference(PreferenceChange::DiffCaseMode(next), cx);
         cx.notify();
     }
 
@@ -1334,11 +1423,16 @@ impl SettingsWindowView {
 impl SettingsWindowView {
     fn publish_appearance(&mut self, cx: &mut gpui::Context<Self>) {
         self.theme = self.theme.with_appearance(self.appearance_metrics);
-        cx.set_global(self.appearance_metrics);
-        self.persist_preferences(cx);
-        self.broadcast_preference(PreferenceChange::Fonts, cx);
-        cx.refresh_windows();
+        crate::view::preference_sync::publish_appearance(self.appearance_metrics, cx);
         cx.notify();
+    }
+
+    pub(super) fn set_italic_comments(&mut self, enabled: bool, cx: &mut gpui::Context<Self>) {
+        if self.appearance_metrics.italic_comments == enabled {
+            return;
+        }
+        self.appearance_metrics.italic_comments = enabled;
+        self.publish_appearance(cx);
     }
 
     pub(super) fn set_font_size(

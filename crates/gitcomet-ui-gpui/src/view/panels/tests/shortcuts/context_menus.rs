@@ -1195,10 +1195,14 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
         context_menu_model_for(
             &view,
             app,
-            PopoverKind::CommitFileMenu {
+            PopoverKind::ChangeFileMenu {
                 repo_id,
-                commit_id: commit_id.clone(),
-                path: commit_file_path.clone(),
+                target: gitcomet_core::domain::DiffTarget::commit(
+                    commit_id.clone(),
+                    commit_file_path.clone(),
+                ),
+                kind: gitcomet_core::domain::FileStatusKind::Modified,
+                is_submodule: false,
             },
         )
     });
@@ -1698,13 +1702,12 @@ fn diff_action_menu_contains_whitespace_setting(cx: &mut gpui::TestAppContext) {
     apply_state(cx, &view, app_state_with_active_repo(repo));
     cx.simulate_resize(gpui::size(px(1000.0), px(640.0)));
 
+    let renderer = diff_renderer(cx, &view);
     cx.update(|window, app| {
-        view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, cx| {
-                pane.rebuild_diff_cache(cx);
-                pane.ensure_diff_visible_indices();
-                cx.notify();
-            });
+        renderer.update(app, |pane, cx| {
+            pane.rebuild_diff_cache(cx);
+            pane.ensure_diff_visible_indices();
+            cx.notify();
         });
         let _ = window.draw(app);
     });
@@ -1841,6 +1844,39 @@ fn diff_action_menu_contains_whitespace_setting(cx: &mut gpui::TestAppContext) {
     assert!(
         diff_panel_is_focused(cx, &view),
         "expected selecting word wrap to restore diff-panel focus"
+    );
+
+    let case_modes = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| {
+            let view = view.read(app);
+            (
+                crate::view::test_support::diff_case_mode(view, app),
+                renderer.read(app).diff_case_mode,
+            )
+        })
+    };
+    assert_eq!(
+        case_modes(cx),
+        (DiffCaseMode::Sensitive, DiffCaseMode::Sensitive),
+        "expected case to count until Ignore case is chosen"
+    );
+    let ignore_case_bounds = cx
+        .debug_bounds("context_menu_ignore_case")
+        .expect("expected the Ignore case setting in the diff action menu");
+    cx.simulate_click(ignore_case_bounds.center(), Modifiers::default());
+    draw_and_drain_test_window(cx);
+    assert_eq!(
+        case_modes(cx),
+        (DiffCaseMode::Ignore, DiffCaseMode::Ignore),
+        "expected selecting Ignore case to set the preference and the open diff"
+    );
+    assert!(
+        popover_is_open(cx, &view),
+        "expected the diff action menu to remain open after selecting Ignore case"
+    );
+    assert!(
+        diff_panel_is_focused(cx, &view),
+        "expected selecting Ignore case to restore diff-panel focus"
     );
 }
 

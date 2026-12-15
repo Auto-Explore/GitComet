@@ -2,6 +2,7 @@ use super::*;
 use crate::appearance::{Appearance, FontRole, UiDensity};
 use crate::preference_writer::PreferenceWriter;
 use crate::ui_scale;
+use crate::view::external_tools::ExternalTool;
 use crate::view::preference_change::PreferenceChange;
 use gitcomet_core::domain::HistoryMode;
 use gitcomet_core::process::{
@@ -517,8 +518,10 @@ impl SettingsCategory {
                 "change tracking untracked files open next file automatically stage unstage discard last change"
             }
             Self::Diff => {
-                "diff engine difftastic structural line by line mode scroll sync show whitespace changes reveal whitespace characters \
-                 word wrap show line numbers unified split"
+                "diff engine difftastic structural line by line mode scroll sync show whitespace changes ignore case reveal whitespace characters \
+                 word wrap show line numbers unified split render comments as italic font style \
+                 external diff tool command difftool meld diffuse beyond compare use git default reset diff.guitool diff.tool \
+                 external merge tool external merge command mergetool merge.guitool merge.tool kdiff3"
             }
             Self::FileEditing => {
                 "file editing edit file auto save autosave save automatically editor"
@@ -623,6 +626,12 @@ enum ExternalEditorOptionsState {
     Loaded,
 }
 
+struct ExternalToolInput {
+    input: Entity<components::TextInput>,
+    _subscription: gpui::Subscription,
+    save_error: Option<String>,
+}
+
 pub(crate) struct SettingsWindowView {
     extension_window: Option<extension_host::SettingsExtensions>,
     window_gates: Option<super::window_gates::WindowGates>,
@@ -677,6 +686,7 @@ pub(crate) struct SettingsWindowView {
     terminal_status: Option<TerminalSettingsStatus>,
     diff_content_mode: DiffContentMode,
     diff_whitespace_mode: DiffWhitespaceMode,
+    diff_case_mode: DiffCaseMode,
     diff_engine: DiffEngine,
     diff_view_mode: DiffViewMode,
     diff_reveal_whitespace_chars: bool,
@@ -740,6 +750,8 @@ pub(crate) struct SettingsWindowView {
     git_executable_mode: GitExecutableMode,
     git_custom_path_draft: String,
     git_executable_input: Entity<components::TextInput>,
+    external_diff: ExternalToolInput,
+    external_merge: ExternalToolInput,
     external_editor_setting: Option<ExternalCodeEditorSetting>,
     external_editor_custom_path_draft: String,
     external_editor_custom_arguments_draft: String,
@@ -913,6 +925,7 @@ fn settings_window_options_for_scale(
         ),
         icon: crate::assets::window_icon(),
         is_movable: true,
+        app_owns_titlebar_drag: true,
         is_resizable: true,
         ..Default::default()
     })
@@ -1116,6 +1129,7 @@ impl SettingsWindowView {
         let diff_scroll_sync = ui_preferences.diff.scroll_sync;
         let diff_content_mode = ui_preferences.diff.content_mode;
         let diff_whitespace_mode = ui_preferences.diff.whitespace_mode;
+        let diff_case_mode = ui_preferences.diff.case_mode;
         let diff_engine = ui_preferences.diff.engine;
         let diff_view_mode = ui_preferences.diff.view_mode;
         let diff_reveal_whitespace_chars = ui_preferences.diff.reveal_whitespace_chars;
@@ -1291,32 +1305,19 @@ impl SettingsWindowView {
                 cx.notify();
             });
 
-        let external_editor_custom_path_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "/path/to/editor".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
-        external_editor_custom_path_input.update(cx, |input, cx| {
-            input.set_text(external_editor_custom_path_draft.clone(), cx);
-        });
-        let external_editor_custom_arguments_input = cx.new(|cx| {
-            components::TextInput::new(
-                components::TextInputOptions {
-                    placeholder: "--reuse-window {path}".into(),
-                    ..Default::default()
-                },
-                window,
-                cx,
-            )
-        });
-        external_editor_custom_arguments_input.update(cx, |input, cx| {
-            input.set_text(external_editor_custom_arguments_draft.clone(), cx);
-        });
+        ExternalTool::initialize(&ui_session, cx);
+        let external_editor_custom_path_input = Self::tool_input(
+            "/path/to/editor",
+            external_editor_custom_path_draft.clone(),
+            window,
+            cx,
+        );
+        let external_editor_custom_arguments_input = Self::tool_input(
+            "--reuse-window {path}",
+            external_editor_custom_arguments_draft.clone(),
+            window,
+            cx,
+        );
         let external_editor_custom_path_input_subscription =
             cx.observe(&external_editor_custom_path_input, |this, input, cx| {
                 let next = input.read(cx).text().to_string();
@@ -1532,6 +1533,7 @@ impl SettingsWindowView {
             terminal_status: None,
             diff_content_mode,
             diff_whitespace_mode,
+            diff_case_mode,
             diff_engine,
             diff_view_mode,
             diff_reveal_whitespace_chars,
@@ -1595,6 +1597,8 @@ impl SettingsWindowView {
             git_custom_path_draft,
             git_executable_input,
             external_editor_setting,
+            external_diff: Self::external_tool_input(ExternalTool::Diff, window, cx),
+            external_merge: Self::external_tool_input(ExternalTool::Merge, window, cx),
             external_editor_custom_path_draft,
             external_editor_custom_arguments_draft,
             external_editor_custom_path_input,
