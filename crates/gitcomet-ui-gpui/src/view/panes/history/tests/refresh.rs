@@ -1920,6 +1920,50 @@ fn graph_column_width_holds_through_bootstrap_and_indexed_publish(cx: &mut gpui:
 }
 
 #[gpui::test]
+fn cached_indexed_selection_paints_the_lane_with_its_row(cx: &mut gpui::TestAppContext) {
+    let (index, commits) = indexed_fixture_with_width(600, 2, false);
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits.clone(), None)));
+    install_index(&mut state, index);
+    let repo = &mut state.repos[0];
+    repo.head_branch = Loadable::Ready("flow".into());
+    repo.head_branch_rev += 1;
+    repo.branches = Loadable::Ready(Arc::new(vec![
+        branch("flow", commits[0].id.as_ref()),
+        branch("curves", commits[1].id.as_ref()),
+    ]));
+    repo.branches_rev += 1;
+    repo.history_state.selected_commit = Some(commits[0].id.clone());
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    set_history_view_state_for_tests(cx, &view, Arc::new(state.clone()));
+    wait_until(cx, "indexed rows", |cx| {
+        cx.debug_bounds("indexed_history_viewport").is_some()
+    });
+    cx.update(|_, app| {
+        let history = view.read(app).main_pane.read(app).history_view.clone();
+        history.update(app, |history, cx| {
+            let window = history.indexed.window.as_ref().unwrap();
+            let rows = window.cache.base.graph_rows.clone();
+            assert_ne!(rows[0].node_col, rows[1].node_col);
+            for (ix, name) in [(1, "curves"), (2, "flow"), (3, "curves")] {
+                state.repos[0].history_state.selected_commit = Some(commits[ix].id.clone());
+                state.repos[0].history_state.selected_commit_rev += 1;
+                history.state = Arc::new(state.clone());
+                history.prepare_indexed_window(cx);
+                let window = history.indexed.window.as_ref().unwrap();
+                assert!(Arc::ptr_eq(&rows, &window.cache.base.graph_rows));
+                let selection = window.selected_lane.as_ref().unwrap();
+                assert_eq!(selection.lane.col, rows[ix].node_col);
+                assert_eq!(selection.branch.as_deref(), Some(name));
+            }
+            history.history_highlight_commit_chain = false;
+            history.prepare_indexed_window(cx);
+            let window = history.indexed.window.as_ref().unwrap();
+            assert!(window.selected_lane.is_none());
+        });
+    });
+}
+
+#[gpui::test]
 fn indexed_history_unrelated_updates_reuse_text_and_graph_windows(cx: &mut gpui::TestAppContext) {
     let (index, commits) = indexed_fixture(5000);
     let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits[..200].to_vec(), None)));

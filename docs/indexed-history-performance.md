@@ -57,6 +57,11 @@ pixel. The painter checks the selected column directly before choosing
 the last eligible line at the edge. The sidebar matches the branch
 that owns the selected lane, even when its tip has scrolled out of view.
 
+For a cached commit, a binary search of the lane spans and a lookup in
+the shared branch decorations let the row and its lane change in the same
+frame. The worker resolves selections outside the cache. Returning to a
+cached row cancels an obsolete selection request for the same graph.
+
 The merge node keeps the receiving branch's color. Each line to a parent
 uses the color of that parent, even when it takes over a lane at a branch
 tip or sits outside the current window. The graph walk records color

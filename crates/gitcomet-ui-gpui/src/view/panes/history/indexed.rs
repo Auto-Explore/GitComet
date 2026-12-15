@@ -11,7 +11,8 @@ use gitcomet_state::history_filter::HistoryFilterMsg;
 use gitcomet_state::indexed_history::{HistoryViewport, IndexedHistoryMsg as Event};
 use std::rc::Rc;
 
-type PreparedDecorations = ((bool, u64), Arc<FxHashMap<usize, HistoryDecorationRowVm>>);
+type DecorationsByRow = Arc<FxHashMap<usize, HistoryDecorationRowVm>>;
+type PreparedDecorations = ((bool, u64), DecorationsByRow);
 
 pub(in crate::view) struct Presentation {
     pub key: HistoryBaseCacheRequest,
@@ -39,6 +40,25 @@ fn empty_decoration() -> HistoryDecorationRowVm {
 }
 
 impl Presentation {
+    fn selection_target(
+        &self,
+        repo: &RepoState,
+        worktrees: &[WorktreeDirtySummary],
+    ) -> Option<(usize, Option<bool>)> {
+        let projection = &self.graph.projection;
+        match history_primary_selection(repo)? {
+            HistoryPrimarySelection::Commit(id) => Some((projection.position(id.as_ref())?, None)),
+            HistoryPrimarySelection::WorkingTree => {
+                Some((projection.position(self.head.as_deref()?)?, None))
+            }
+            HistoryPrimarySelection::Worktree(path) => {
+                let worktree = worktrees.iter().find(|summary| summary.path == path)?;
+                let row = projection.position(worktree.head.as_ref()?.as_ref())?;
+                Some((row, Some(worktree.branch.is_some() && !worktree.detached)))
+            }
+        }
+    }
+
     fn window_selection(
         &self,
         key: &WindowKey,
@@ -81,11 +101,7 @@ impl Presentation {
         }
     }
 
-    fn decorations(
-        &self,
-        revision: (bool, u64),
-        tags: &[Tag],
-    ) -> Arc<FxHashMap<usize, HistoryDecorationRowVm>> {
+    fn decorations(&self, revision: (bool, u64), tags: &[Tag]) -> DecorationsByRow {
         let mut cache = self.decorations.lock().unwrap();
         if let Some((key, rows)) = &*cache
             && *key == revision
@@ -154,10 +170,30 @@ pub(in crate::view) struct WindowCache {
     pub loaded: Vec<bool>,
     pub labels: Arc<[Option<SharedString>]>,
     pub selected_lane: Option<HistoryLaneSelection>,
+    decorations: DecorationsByRow,
     key: WindowKey,
     // Keep pointer-based dependency identities alive for the lifetime of the cache.
-    _presentation: Arc<Presentation>,
+    presentation: Arc<Presentation>,
     _blocks: Vec<Arc<gitcomet_core::history_index::HistoryRange>>,
+}
+
+impl WindowCache {
+    fn select_cached_row(&mut self, selection: Option<(usize, Option<bool>)>) {
+        let lane = selection.and_then(|(anchor, on_branch)| {
+            let row = self
+                .cache
+                .base
+                .graph_rows
+                .get(anchor.checked_sub(self.start)?)?;
+            let lane = self.presentation.graph.lane_for_row(anchor, row, on_branch);
+            Some(lane.relative_to(self.start))
+        });
+        self.selected_lane =
+            history_lane_selection(lane, self.presentation.head_branch.as_deref(), |row| {
+                self.decorations.get(&row)
+            });
+        self.key.selection = lane.and(selection);
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -222,6 +258,25 @@ impl RetainedTab {
 }
 
 impl IndexedViewState {
+    fn sync_selection(
+        &mut self,
+        shown: &Arc<Presentation>,
+        selection: Option<(usize, Option<bool>)>,
+    ) {
+        if let Some(window) = self.window.as_mut()
+            && window.key.selection != selection
+            && Arc::ptr_eq(&window.presentation, shown)
+            && let Some(cache) = Rc::get_mut(window)
+        {
+            cache.select_cached_row(selection);
+        }
+        if let Some((_, token)) = self.window_building.take_if(|(request, _)| {
+            request.presentation == Arc::as_ptr(shown) as usize && request.selection != selection
+        }) {
+            token.cancel();
+        }
+    }
+
     fn repo_id(&self) -> Option<RepoId> {
         self.presentation
             .as_ref()
@@ -333,7 +388,7 @@ impl HistoryView {
         let logical = scroll.logical.as_ref()?;
         let (first, last) = window_commit_range(shown, &self.indexed.plan, logical);
         let loaded = self.indexed.window.as_ref().is_some_and(|window| {
-            Arc::ptr_eq(&window._presentation, shown)
+            Arc::ptr_eq(&window.presentation, shown)
                 && window.start <= first
                 && (first..last).all(|row| window.loaded.get(row - window.start) == Some(&true))
         });
@@ -919,9 +974,6 @@ impl HistoryView {
         let Some(logical) = self.scroll_interaction.borrow().logical.clone() else {
             return;
         };
-        if self.indexed.pending.is_some() && !self.scroll_interaction.borrow().dragging {
-            return;
-        }
         self.prepare_window_for(
             shown,
             self.indexed.plan.clone(),
@@ -957,6 +1009,22 @@ impl HistoryView {
         handoff: bool,
         cx: &mut gpui::Context<Self>,
     ) {
+        let Some(repo) = self.active_repo_index.get(&self.state) else {
+            return;
+        };
+        let selection = if self.history_highlight_commit_chain
+            && repo.history_state.multi_selection.row_count() <= 1
+        {
+            shown.selection_target(repo, &worktrees)
+        } else {
+            None
+        };
+        if !handoff {
+            self.indexed.sync_selection(&shown, selection);
+            if self.indexed.pending.is_some() && !self.scroll_interaction.borrow().dragging {
+                return;
+            }
+        }
         let (first, last) = window_commit_range(&shown, &plan, &logical);
         let viewport = viewport_blocks(&shown.graph.projection, first..last, &logical);
         let snapshot = shown.graph.projection.index.snapshot.clone();
@@ -977,44 +1045,12 @@ impl HistoryView {
                     retry: false,
                 }));
         }
-        let Some(repo) = self.active_repo() else {
-            return;
-        };
         let start = first / HISTORY_BLOCK_SIZE * HISTORY_BLOCK_SIZE;
         let end = (last.div_ceil(HISTORY_BLOCK_SIZE) * HISTORY_BLOCK_SIZE)
             .min(shown.graph.projection.len());
         // Author runs of the edge rows depend on commits just outside the window.
         let context = start.saturating_sub(HISTORY_AUTHOR_RUN_MAX_LINK_ROWS)
             ..(end + HISTORY_AUTHOR_RUN_MAX_LINK_ROWS).min(shown.graph.projection.len());
-        let selection = if self.history_highlight_commit_chain
-            && repo.history_state.multi_selection.row_count() <= 1
-        {
-            match self.history_navigation_selection(repo) {
-                Some(HistoryPrimarySelection::Commit(id)) => shown
-                    .graph
-                    .projection
-                    .position(id.as_ref())
-                    .map(|row| (row, None)),
-                Some(HistoryPrimarySelection::WorkingTree) => shown
-                    .head
-                    .as_ref()
-                    .and_then(|head| shown.graph.projection.position(head))
-                    .map(|row| (row, None)),
-                Some(HistoryPrimarySelection::Worktree(path)) => worktrees
-                    .iter()
-                    .find(|summary| summary.path == path)
-                    .and_then(|summary| {
-                        shown
-                            .graph
-                            .projection
-                            .position(summary.head.as_ref()?.as_ref())
-                            .map(|row| (row, Some(summary.branch.is_some() && !summary.detached)))
-                    }),
-                None => None,
-            }
-        } else {
-            None
-        };
         let key = WindowKey {
             presentation: Arc::as_ptr(&shown) as usize,
             start,
@@ -1120,6 +1156,7 @@ impl HistoryView {
                                 })
                                 .collect();
                             cached.cache.decorations.request.tags_rev = task_key.tags_rev;
+                            cached.decorations = sparse;
                         }
                         cached.key = task_key;
                         return Ok(cached);
@@ -1294,7 +1331,8 @@ impl HistoryView {
                         loaded,
                         labels: graph.labels[window_rows].into(),
                         selected_lane: shown.window_selection(&task_key, &sparse, &cancellation)?,
-                        _presentation: shown,
+                        decorations: sparse,
+                        presentation: shown,
                         _blocks: task_key
                             .blocks
                             .iter()
@@ -2008,8 +2046,9 @@ mod cancellation_tests {
         });
     }
 
-    #[gpui::test]
-    fn cancelled_window_completion_preserves_a_same_key_replacement(cx: &mut gpui::TestAppContext) {
+    fn indexed_history(
+        cx: &mut gpui::TestAppContext,
+    ) -> (gpui::Entity<HistoryView>, &mut gpui::VisualTestContext) {
         let (index, commits) = refresh::indexed_fixture(500);
         let (view, cx, mut state, store) = refresh::mount(
             cx,
@@ -2030,9 +2069,83 @@ mod cancellation_tests {
         cx.run_until_parked();
         cx.update(|_, app| history.update(app, |history, cx| history.apply_indexed_history(cx)));
         cx.run_until_parked();
+        cx.update(|_, app| history.update(app, |history, cx| history.apply_indexed_history(cx)));
+        (history, cx)
+    }
+
+    #[gpui::test]
+    fn displayed_selection_changes_while_a_new_window_loads(cx: &mut gpui::TestAppContext) {
+        let (history, cx) = indexed_history(cx);
+        let (next, _) = refresh::indexed_fixture(510);
+        cx.update(|_, app| {
+            history.update(app, |history, cx| {
+                let mut state = (*history.state).clone();
+                install_index(&mut state, next);
+                history.state = Arc::new(state);
+                history.scroll_interaction.borrow_mut().dragging = true;
+                history.ensure_indexed_history(cx);
+            });
+        });
+        cx.run_until_parked();
+        cx.update(|_, app| {
+            history.update(app, |history, cx| {
+                history.scroll_interaction.borrow_mut().dragging = false;
+                history.apply_indexed_history(cx);
+                let pending = history.indexed.pending.as_ref().unwrap();
+                let mapping = pending.cancellation.clone();
+                let loading = history.indexed.window_building.as_ref().unwrap().1.clone();
+                let window = history.indexed.window.as_ref().unwrap();
+                assert!(window.selected_lane.is_none());
+                let id = window.cache.page.commits[1].id.clone();
+                let mut state = (*history.state).clone();
+                state.repos[0].history_state.selected_commit = Some(id);
+                history.state = Arc::new(state);
+                history.prepare_indexed_window(cx);
+                let window = history.indexed.window.as_ref().unwrap();
+                assert!(window.selected_lane.is_some());
+                assert!(!mapping.is_cancelled());
+                assert!(!loading.is_cancelled());
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn returning_to_a_visible_row_cancels_the_offscreen_request(cx: &mut gpui::TestAppContext) {
+        let (history, cx) = indexed_history(cx);
+        cx.update(|_, app| {
+            history.update(app, |history, cx| {
+                let select =
+                    |history: &mut HistoryView, cx: &mut gpui::Context<HistoryView>, ix| {
+                        let shown = history.indexed.presentation.as_ref().unwrap();
+                        let mut state = (*history.state).clone();
+                        state.repos[0].history_state.selected_commit =
+                            shown.graph.projection.commit_id(ix);
+                        history.state = Arc::new(state);
+                        history.prepare_indexed_window(cx);
+                        history
+                            .indexed
+                            .window
+                            .as_ref()
+                            .unwrap()
+                            .selected_lane
+                            .clone()
+                    };
+                let first = select(history, cx, 1).unwrap();
+                assert!(history.indexed.window_building.is_none());
+                assert!(select(history, cx, 450).is_none());
+                let task = history.indexed.window_building.as_ref().unwrap().1.clone();
+                assert_eq!(select(history, cx, 1), Some(first));
+                assert!(task.is_cancelled());
+                assert!(history.indexed.window_building.is_none());
+            });
+        });
+    }
+
+    #[gpui::test]
+    fn cancelled_window_completion_preserves_a_same_key_replacement(cx: &mut gpui::TestAppContext) {
+        let (history, cx) = indexed_history(cx);
         let shown = cx.update(|_, app| {
             history.update(app, |history, cx| {
-                history.apply_indexed_history(cx);
                 let shown = history
                     .indexed
                     .window

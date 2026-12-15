@@ -619,15 +619,24 @@ impl IndexedGraph {
         on_branch: Option<bool>,
         cancellation: &CancellationToken,
     ) -> Result<Option<crate::view::rows::history_graph_paint::SelectedLane>> {
-        use crate::view::rows::history_graph_paint::{self as paint, SelectedLane};
         let saved_geometry = self.geometry_cache.lock().unwrap().take();
         let saved = self.window_cache.lock().unwrap().take();
         let window = self.window(anchor..anchor + 1, cancellation)?;
         *self.window_cache.lock().unwrap() = saved;
         *self.geometry_cache.lock().unwrap() = saved_geometry;
-        let Some(row) = window.rows.first() else {
-            return Ok(None);
-        };
+        Ok(window
+            .rows
+            .first()
+            .map(|row| self.lane_for_row(anchor, row, on_branch)))
+    }
+
+    pub(super) fn lane_for_row(
+        &self,
+        anchor: usize,
+        row: &history_graph::GraphRow,
+        on_branch: Option<bool>,
+    ) -> crate::view::rows::history_graph_paint::SelectedLane {
+        use crate::view::rows::history_graph_paint::{self as paint, SelectedLane};
         let (col, color) = paint::selection_target(row, on_branch);
         let start = if row
             .lanes_now
@@ -652,7 +661,7 @@ impl IndexedGraph {
         });
         let mut selected = SelectedLane::span(col, color, first, last);
         selected.from_merge = span.is_some_and(|span| span.from_merge);
-        Ok(Some(selected))
+        selected
     }
 
     pub fn window(
