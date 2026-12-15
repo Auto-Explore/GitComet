@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui::test]
-fn external_merge_command_and_reset_appear_beside_diff_settings(cx: &mut gpui::TestAppContext) {
+fn external_commands_appear_at_the_bottom_of_diff_settings(cx: &mut gpui::TestAppContext) {
     let (settings, cx) = cx.add_window_view(SettingsWindowView::new);
     cx.simulate_resize(size(
         px(SETTINGS_WINDOW_MIN_WIDTH_PX),
@@ -9,14 +9,21 @@ fn external_merge_command_and_reset_appear_beside_diff_settings(cx: &mut gpui::T
     ));
     cx.update(|window, app| {
         settings.update(app, |settings, cx| {
-            settings.select_category(SettingsCategory::Diff, cx)
+            settings.set_expanded_section(Some(SettingsSection::Diff), cx);
+            settings.settings_window_scroll.scroll_to_bottom();
         });
         let _ = window.draw(app);
     });
-    for selector in [
+    let [scroll_sync_options, diff, merge] = [
+        "settings_window_diff_scroll_sync_list_container",
         "settings_window_external_diff_tool",
-        "settings_window_external_diff_reset",
         "settings_window_external_merge_tool",
+    ]
+    .map(|selector| cx.debug_bounds(selector).expect(selector));
+    assert!(scroll_sync_options.bottom() <= diff.top());
+    assert!(diff.bottom() <= merge.top());
+    for selector in [
+        "settings_window_external_diff_reset",
         "settings_window_external_merge_reset",
     ] {
         assert!(cx.debug_bounds(selector).is_some(), "{selector}");
@@ -43,6 +50,7 @@ fn external_merge_command_updates_and_resets_independently(cx: &mut gpui::TestAp
     cx.update(|_, app| {
         settings.update(app, |settings, cx| {
             settings.select_category(SettingsCategory::Diff, cx);
+            settings.settings_window_scroll.scroll_to_bottom();
             settings
                 .external_diff
                 .input
@@ -109,6 +117,7 @@ fn external_diff_reset_clears_the_override_and_the_input(cx: &mut gpui::TestAppC
     cx.update(|_, app| {
         settings.update(app, |settings, cx| {
             settings.select_category(SettingsCategory::Diff, cx);
+            settings.settings_window_scroll.scroll_to_bottom();
             settings
                 .external_diff
                 .input

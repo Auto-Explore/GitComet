@@ -1063,7 +1063,6 @@ impl SettingsWindowView {
     }
 
     fn diff_card(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {
-        let no_separator = gpui::rgba(0x00000000);
         let diff_scroll_sync_row = self
             .summary_row(
                 "settings_window_diff_scroll_sync",
@@ -1072,7 +1071,6 @@ impl SettingsWindowView {
                 self.expanded_section == Some(SettingsSection::Diff),
                 theme,
             )
-            .border_color(no_separator)
             .on_activate(
                 false,
                 controls::ControlActivation::Action,
@@ -1194,9 +1192,7 @@ impl SettingsWindowView {
                 );
             }
         }
-        diff_card = diff_card
-            .children(self.external_tool_settings(theme, cx))
-            .child(diff_content_mode_row);
+        diff_card = diff_card.child(diff_content_mode_row);
 
         if self.expanded_section == Some(SettingsSection::DiffContentMode) {
             let list = uniform_list(
@@ -1356,7 +1352,7 @@ impl SettingsWindowView {
                 theme,
             ));
         }
-        diff_card
+        diff_card.children(self.external_tool_settings(theme, cx))
     }
 
     fn diff_engine_row(
