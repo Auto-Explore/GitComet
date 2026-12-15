@@ -39,6 +39,30 @@ fn empty_decoration() -> HistoryDecorationRowVm {
 }
 
 impl Presentation {
+    fn window_base(
+        &self,
+        request: HistoryBaseCacheRequest,
+        page: &LogPage,
+        rows: &[history_graph::GraphRow],
+        row_vms: Vec<HistoryBaseRowVm>,
+    ) -> HistoryBaseCache {
+        HistoryBaseCache {
+            request,
+            visible_indices: HistoryVisibleIndices::all(page.commits.len()),
+            visible_ix_by_commit: Arc::new(
+                page.commits
+                    .iter()
+                    .enumerate()
+                    .map(|(ix, commit)| (commit.id.clone(), ix))
+                    .collect(),
+            ),
+            graph_rows: rows.into(),
+            graph_columns: self.graph.column_count(),
+            graph_routes: self.graph.routes.clone(),
+            row_vms,
+        }
+    }
+
     fn decorations(
         &self,
         revision: (bool, u64),
@@ -1232,21 +1256,12 @@ impl HistoryView {
                     for (row, interior) in row_vms.iter_mut().zip(&interiors[window_rows.clone()]) {
                         row.author_run_interior = *interior;
                     }
-                    let base = HistoryBaseCache {
-                        request: request.clone(),
-                        visible_indices: HistoryVisibleIndices::all(page.commits.len()),
-                        visible_ix_by_commit: Arc::new(
-                            page.commits
-                                .iter()
-                                .enumerate()
-                                .map(|(ix, commit)| (commit.id.clone(), ix))
-                                .collect(),
-                        ),
-                        graph_rows: graph.rows[window_rows.clone()].into(),
-                        graph_columns: shown.graph.column_count(),
-                        graph_routes: shown.graph.routes.clone(),
+                    let base = shown.window_base(
+                        request.clone(),
+                        &page,
+                        &graph.rows[window_rows.clone()],
                         row_vms,
-                    };
+                    );
                     let sparse =
                         shown.decorations((task_key.tags_visible, task_key.tags_rev), &tags);
                     let decorations = HistoryDecorationCache {

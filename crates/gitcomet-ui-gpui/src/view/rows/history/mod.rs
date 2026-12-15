@@ -1,6 +1,6 @@
 use super::diff_canvas;
 use super::diff_text::*;
-use super::history_canvas;
+use super::history_canvas::{self, HistoryCanvasColumnVisibility, HistoryCanvasColumnWidths};
 use super::*;
 use crate::kit::click::PointerClickExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
@@ -74,14 +74,22 @@ impl HistoryView {
         } else {
             0.0
         };
-        let col_branch = this.history_ref_column_width();
+        let widths = HistoryCanvasColumnWidths {
+            branch: this.history_ref_column_width(),
+            graph: this.history_col_graph,
+            author: this.history_col_author,
+            date: this.history_col_date,
+            sha: this.history_col_sha,
+        };
+        let (graph, author, date, sha) = this.history_visible_columns();
+        let visible = HistoryCanvasColumnVisibility {
+            graph,
+            author,
+            date,
+            sha,
+        };
         let branch_names = this.history_branch_names;
-        let col_graph = this.history_col_graph;
-        let col_author = this.history_col_author;
-        let col_date = this.history_col_date;
-        let col_sha = this.history_col_sha;
         let ui_scale = this.ui_scale();
-        let (show_graph, show_author, show_date, show_sha) = this.history_visible_columns();
         let display_key = HistoryDisplayKey::new(
             this.date_time_format,
             this.timezone,
@@ -144,15 +152,8 @@ impl HistoryView {
                             theme,
                             ui_scale,
                             row_top(list_ix),
-                            col_branch,
-                            col_graph,
-                            col_author,
-                            col_date,
-                            col_sha,
-                            show_graph,
-                            show_author,
-                            show_date,
-                            show_sha,
+                            widths,
+                            visible,
                             graph_row,
                             graph_ix,
                             cache.base.graph_routes.row(visible_ix, graph_columns),
@@ -180,15 +181,8 @@ impl HistoryView {
                             theme,
                             ui_scale,
                             row_top(list_ix),
-                            col_branch,
-                            col_graph,
-                            col_author,
-                            col_date,
-                            col_sha,
-                            show_graph,
-                            show_author,
-                            show_date,
-                            show_sha,
+                            widths,
+                            visible,
                             worktree_node_color_ix,
                             graph_columns,
                             selected_lane,
@@ -293,15 +287,8 @@ impl HistoryView {
                         ui_scale,
                         row_top(list_ix),
                         branch_names,
-                        col_branch,
-                        col_graph,
-                        col_author,
-                        col_date,
-                        col_sha,
-                        show_graph,
-                        show_author,
-                        show_date,
-                        show_sha,
+                        widths,
+                        visible,
                         show_graph_color_marker,
                         graph_fade_opacity,
                         list_ix,
@@ -556,15 +543,8 @@ fn history_table_row(
     ui_scale: ui_scale::UiScale,
     row_top: Option<Pixels>,
     branch_names: HistoryBranchNamesMode,
-    col_branch: Pixels,
-    col_graph: Pixels,
-    col_author: Pixels,
-    col_date: Pixels,
-    col_sha: Pixels,
-    show_graph: bool,
-    show_author: bool,
-    show_date: bool,
-    show_sha: bool,
+    widths: HistoryCanvasColumnWidths,
+    visible: HistoryCanvasColumnVisibility,
     show_graph_color_marker: bool,
     graph_fade_opacity: f32,
     ix: usize,
@@ -642,15 +622,8 @@ fn history_table_row(
         ix,
         repo_id,
         commit.id.clone(),
-        col_branch,
-        col_graph,
-        col_author,
-        col_date,
-        col_sha,
-        show_graph,
-        show_author,
-        show_date,
-        show_sha,
+        widths,
+        visible,
         show_graph_color_marker,
         graph_fade_opacity,
         is_stash_node,
@@ -799,9 +772,9 @@ fn history_table_row(
                 .flex()
                 .items_center()
                 .px_2()
-                .child(div().w(col_branch).flex_none())
-                .when(show_graph, |layer| {
-                    layer.child(div().w(col_graph).flex_none())
+                .child(div().w(widths.branch).flex_none())
+                .when(visible.graph, |layer| {
+                    layer.child(div().w(widths.graph).flex_none())
                 })
                 .child(
                     div()
@@ -825,13 +798,15 @@ fn history_table_row(
                                 .children(more_chip),
                         ),
                 )
-                .when(show_author, |layer| {
-                    layer.child(div().w(col_author).flex_none())
+                .when(visible.author, |layer| {
+                    layer.child(div().w(widths.author).flex_none())
                 })
-                .when(show_date, |layer| {
-                    layer.child(div().w(col_date).flex_none())
+                .when(visible.date, |layer| {
+                    layer.child(div().w(widths.date).flex_none())
                 })
-                .when(show_sha, |layer| layer.child(div().w(col_sha).flex_none())),
+                .when(visible.sha, |layer| {
+                    layer.child(div().w(widths.sha).flex_none())
+                }),
         );
     }
 
@@ -914,15 +889,8 @@ fn worktree_uncommitted_history_row(
     theme: AppTheme,
     ui_scale: ui_scale::UiScale,
     row_top: Option<Pixels>,
-    col_branch: Pixels,
-    col_graph: Pixels,
-    col_author: Pixels,
-    col_date: Pixels,
-    col_sha: Pixels,
-    show_graph: bool,
-    show_author: bool,
-    show_date: bool,
-    show_sha: bool,
+    widths: HistoryCanvasColumnWidths,
+    visible: HistoryCanvasColumnVisibility,
     graph_row: &history_graph::GraphRow,
     // Index of the commit row the band sits on top of, whose lanes it draws.
     visible_ix: usize,
@@ -1105,17 +1073,17 @@ fn worktree_uncommitted_history_row(
         )
         .child(
             div()
-                .w(col_branch)
+                .w(widths.branch)
                 .flex_none()
                 .text_size(theme.ui_text(12.0))
                 .line_clamp(1)
                 .whitespace_nowrap()
                 .child(div()),
         )
-        .when(show_graph, |row| {
+        .when(visible.graph, |row| {
             row.child(
                 div()
-                    .w(col_graph)
+                    .w(widths.graph)
                     .flex_none()
                     .h_full()
                     .overflow_hidden()
@@ -1155,11 +1123,15 @@ fn worktree_uncommitted_history_row(
             }
             summary.child(div().flex_1().min_w(px(0.0))).child(badge)
         })
-        .when(show_author, |row| {
-            row.child(div().w(col_author).flex_none())
+        .when(visible.author, |row| {
+            row.child(div().w(widths.author).flex_none())
         })
-        .when(show_date, |row| row.child(div().w(col_date).flex_none()))
-        .when(show_sha, |row| row.child(div().w(col_sha).flex_none()));
+        .when(visible.date, |row| {
+            row.child(div().w(widths.date).flex_none())
+        })
+        .when(visible.sha, |row| {
+            row.child(div().w(widths.sha).flex_none())
+        });
 
     place_history_row(row, row_top).into_any_element()
 }
@@ -1169,15 +1141,8 @@ fn working_tree_summary_history_row(
     theme: AppTheme,
     ui_scale: ui_scale::UiScale,
     row_top: Option<Pixels>,
-    col_branch: Pixels,
-    col_graph: Pixels,
-    col_author: Pixels,
-    col_date: Pixels,
-    col_sha: Pixels,
-    show_graph: bool,
-    show_author: bool,
-    show_date: bool,
-    show_sha: bool,
+    widths: HistoryCanvasColumnWidths,
+    visible: HistoryCanvasColumnVisibility,
     node_color_ix: history_graph::LaneColorIx,
     graph_columns: usize,
     selected_lane: Option<super::history_graph_paint::SelectedLane>,
@@ -1315,7 +1280,7 @@ fn working_tree_summary_history_row(
         .map(|row| row_paint.apply(row))
         .child(
             div()
-                .w(col_branch)
+                .w(widths.branch)
                 .flex_none()
                 .text_size(theme.ui_text(12.0))
                 .text_color(theme.colors.foreground.secondary)
@@ -1323,10 +1288,10 @@ fn working_tree_summary_history_row(
                 .whitespace_nowrap()
                 .child(div()),
         )
-        .when(show_graph, |row| {
+        .when(visible.graph, |row| {
             row.child(
                 div()
-                    .w(col_graph)
+                    .w(widths.graph)
                     .flex_none()
                     .h_full()
                     .flex()
@@ -1369,13 +1334,13 @@ fn working_tree_summary_history_row(
             }
             summary
         })
-        .when(show_author, |row| {
-            row.child(div().w(col_author).flex_none())
+        .when(visible.author, |row| {
+            row.child(div().w(widths.author).flex_none())
         })
-        .when(show_date, |row| {
+        .when(visible.date, |row| {
             row.child(
                 div()
-                    .w(col_date)
+                    .w(widths.date)
                     .flex_none()
                     .flex()
                     .justify_end()
@@ -1387,7 +1352,9 @@ fn working_tree_summary_history_row(
                     .child("Click to review"),
             )
         })
-        .when(show_sha, |row| row.child(div().w(col_sha).flex_none()))
+        .when(visible.sha, |row| {
+            row.child(div().w(widths.sha).flex_none())
+        })
         .on_activate(
             false,
             controls::ControlActivation::Composite,

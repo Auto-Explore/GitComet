@@ -36,6 +36,25 @@ struct WalkState {
     labels: SmallVec<[Option<(u16, u32)>; 8]>,
 }
 
+impl WalkState {
+    fn checkpoint(&self, reusable: Option<&Checkpoint>) -> Checkpoint {
+        let mut labels = Vec::with_capacity(self.labels.iter().flatten().count());
+        labels.extend(self.labels.iter().enumerate().filter_map(|(col, label)| {
+            label.map(|(label, seeded)| SavedLabel {
+                column: col as u16,
+                label,
+                seeded,
+            })
+        }));
+        Checkpoint {
+            walk: reusable
+                .map(|old| old.walk.clone())
+                .unwrap_or_else(|| Arc::new(self.walk.checkpoint())),
+            labels,
+        }
+    }
+}
+
 type GeometryWindow = (std::ops::Range<usize>, Arc<[history_graph::GraphRow]>);
 type SelectedSpan = (
     (usize, Option<bool>),
@@ -395,20 +414,8 @@ impl IndexedGraph {
         for row in 0..graph.projection.len() {
             if row.is_multiple_of(CHECKPOINT_STRIDE) {
                 cancellation.check_cancelled()?;
-                let mut labels = Vec::with_capacity(state.labels.iter().flatten().count());
-                labels.extend(state.labels.iter().enumerate().filter_map(|(col, label)| {
-                    label.map(|(label, seeded)| SavedLabel {
-                        column: col as u16,
-                        label,
-                        seeded,
-                    })
-                }));
-                graph.checkpoints.push(Checkpoint {
-                    walk: reusable
-                        .map(|old| old.checkpoints[row / CHECKPOINT_STRIDE].walk.clone())
-                        .unwrap_or_else(|| Arc::new(state.walk.checkpoint())),
-                    labels,
-                });
+                let saved = reusable.map(|old| &old.checkpoints[row / CHECKPOINT_STRIDE]);
+                graph.checkpoints.push(state.checkpoint(saved));
             }
             if graph.plain_step(row, &mut state, routes.as_mut()).is_some() {
                 continue;

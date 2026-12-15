@@ -37,20 +37,20 @@ const COMPARISON_MARK_CHIP_MAX_CELL_FRACTION: f32 = 0.5;
 const HISTORY_TEXT_LAYOUT_CACHE_MAX_ENTRIES: usize = 8_192;
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct HistoryCanvasColumnWidths {
-    branch: Pixels,
-    graph: Pixels,
-    author: Pixels,
-    date: Pixels,
-    sha: Pixels,
+pub(super) struct HistoryCanvasColumnWidths {
+    pub(super) branch: Pixels,
+    pub(super) graph: Pixels,
+    pub(super) author: Pixels,
+    pub(super) date: Pixels,
+    pub(super) sha: Pixels,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
-struct HistoryCanvasColumnVisibility {
-    graph: bool,
-    author: bool,
-    date: bool,
-    sha: bool,
+pub(super) struct HistoryCanvasColumnVisibility {
+    pub(super) graph: bool,
+    pub(super) author: bool,
+    pub(super) date: bool,
+    pub(super) sha: bool,
 }
 
 #[derive(Clone, Copy, Debug, PartialEq)]
@@ -1732,15 +1732,8 @@ pub(super) fn history_commit_row_canvas(
     row_id: usize,
     repo_id: RepoId,
     commit_id: CommitId,
-    col_branch: Pixels,
-    col_graph: Pixels,
-    col_author: Pixels,
-    col_date: Pixels,
-    col_sha: Pixels,
-    show_graph: bool,
-    show_author: bool,
-    show_date: bool,
-    show_sha: bool,
+    widths: HistoryCanvasColumnWidths,
+    visible: HistoryCanvasColumnVisibility,
     show_graph_color_marker: bool,
     graph_fade_opacity: f32,
     is_stash_node: bool,
@@ -1878,19 +1871,8 @@ pub(super) fn history_commit_row_canvas(
             let column_layout = history_canvas_column_layout(
                 bounds,
                 window.rem_size() * 0.5,
-                HistoryCanvasColumnWidths {
-                    branch: col_branch,
-                    graph: col_graph,
-                    author: col_author,
-                    date: col_date,
-                    sha: col_sha,
-                },
-                HistoryCanvasColumnVisibility {
-                    graph: show_graph,
-                    author: show_author,
-                    date: show_date,
-                    sha: show_sha,
-                },
+                widths,
+                visible,
                 |value| window.pixel_snap(value),
             );
             let branch_bounds = column_layout.branch;
@@ -1899,12 +1881,12 @@ pub(super) fn history_commit_row_canvas(
             let author_bounds = column_layout.author;
             let date_bounds = column_layout.date;
             let sha_bounds = column_layout.sha;
-            let selection = if show_graph {
+            let selection = if visible.graph {
                 super::history_node::selection_progress(element_id, selected, window, cx)
             } else {
                 0.0
             };
-            let graph_grid = show_graph.then(|| {
+            let graph_grid = visible.graph.then(|| {
                 super::history_graph_paint::GraphGrid::new(window, scale)
                     .fitted(graph_bounds.size.width, graph_layout.columns)
             });
@@ -2192,7 +2174,7 @@ pub(super) fn history_commit_row_canvas(
             //
             // `graph_bounds.right()` is exactly `message_left`, so the
             // gradient ends where the border begins.
-            if show_graph && show_graph_color_marker {
+            if visible.graph && show_graph_color_marker {
                 super::history_graph_paint::paint_graph_fade(
                     node_color,
                     graph_bounds,
@@ -2243,7 +2225,9 @@ pub(super) fn history_commit_row_canvas(
                     size(
                         (branch_bounds.size.width
                             - cell_pad_x * 2.0
-                            - if show_graph && (!branch_chips.is_empty() || !tag_names.is_empty()) {
+                            - if visible.graph
+                                && (!branch_chips.is_empty() || !tag_names.is_empty())
+                            {
                                 scaled_px(12.0)
                             } else {
                                 px(0.0)
@@ -2441,14 +2425,14 @@ pub(super) fn history_commit_row_canvas(
             )> = None;
             let mut date_hover_bounds: Option<Bounds<Pixels>> = None;
 
-            if show_author && !author.is_empty() {
+            if visible.author && !author.is_empty() {
                 let avatar_d = scale.ui_text(components::AVATAR_DIAMETER_PX);
                 let avatar_gap = scaled_px(6.0);
                 // Matches the header's extra left inset that clears the
                 // column resize handle.
                 let avatar_left = author_bounds.left() + cell_pad_x * 2.0;
                 let identity_color = components::author_color(theme, author.as_ref());
-                if !show_graph && author_bounds.size.width >= avatar_d + cell_pad_x * 2.0 {
+                if !visible.graph && author_bounds.size.width >= avatar_d + cell_pad_x * 2.0 {
                     let avatar_top = author_bounds.top()
                         + (author_bounds.size.height - avatar_d).max(px(0.0)) * 0.5;
                     let avatar = super::history_shapes::paint_disc(
@@ -2490,7 +2474,7 @@ pub(super) fn history_commit_row_canvas(
                     })
                     .unwrap_or((None, false));
                 let signature_glyph = scaled_px(12.0);
-                let text_left = if show_graph {
+                let text_left = if visible.graph {
                     avatar_left
                 } else {
                     avatar_left + avatar_d + avatar_gap
@@ -2559,7 +2543,7 @@ pub(super) fn history_commit_row_canvas(
                 );
             }
 
-            if show_date && !when.is_empty() {
+            if visible.date && !when.is_empty() {
                 date_hover_bounds = Some(date_bounds);
                 let date_text_bounds = Bounds::new(
                     point(date_bounds.left() + cell_pad_x, date_bounds.top()),
@@ -2598,7 +2582,7 @@ pub(super) fn history_commit_row_canvas(
                 );
             }
 
-            if show_sha && !short_sha.is_empty() {
+            if visible.sha && !short_sha.is_empty() {
                 let sha_text_bounds = Bounds::new(
                     point(sha_bounds.left() + cell_pad_x, sha_bounds.top()),
                     size(
