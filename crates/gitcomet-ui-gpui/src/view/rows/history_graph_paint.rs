@@ -32,23 +32,6 @@ fn x_key(x: Pixels) -> u32 {
     f32::from(x).to_bits()
 }
 
-/// The first column [`graph_col_x`] pins to the edge x; every column from here
-/// on draws at that one x.
-fn pinned_from_col(margin_x: Pixels, col_gap: Pixels, edge_x: Pixels) -> usize {
-    let natural = |col: usize| margin_x + col_gap * (col as f32);
-    if col_gap <= px(0.0) {
-        return if natural(0) >= edge_x { 0 } else { usize::MAX };
-    }
-    let mut col = ((edge_x - margin_x) / col_gap).max(0.0).ceil() as usize;
-    while col > 0 && natural(col - 1) >= edge_x {
-        col -= 1;
-    }
-    while col < usize::from(u16::MAX) && natural(col) < edge_x {
-        col += 1;
-    }
-    col
-}
-
 type LaneItem = (usize, history_graph::LanePaint);
 
 /// [`coalesced`] over a dense lane array without visiting every lane.
@@ -187,8 +170,7 @@ pub(super) fn graph_node_bounds(
     } else {
         grid.even(super::history_node::author_diameter(scale, initials_reveal))
     };
-    let x = grid.snap(bounds.left())
-        + grid.col_x(usize::from(row.node_col), grid.edge_x(bounds.size.width));
+    let x = grid.snap(bounds.left()) + grid.columns(bounds.size.width).x(usize::from(row.node_col));
     let (_, y, _) = grid.row_ys(bounds);
     Bounds::new(
         point(x - diameter * 0.5, y - diameter * 0.5),
@@ -234,24 +216,22 @@ pub(super) fn paint_history_graph(
 
     let scale = ui_scale::UiScale::from_window(window).with_appearance(theme.metrics);
     let scaled_px = ui_scale::scaler(scale);
-    let col_gap = grid.col_gap;
-    let margin_x = grid.margin_x;
 
     let (y_top, y_center, y_bottom) = grid.row_ys(bounds);
 
     // Columns past the edge all land on the edge x, icons included.
-    let edge_x = grid.edge_x(bounds.size.width);
-    let x_for_col = |col: usize| grid.col_x(col, edge_x);
+    let columns = grid.columns(bounds.size.width);
+    let edge_x = columns.edge;
     let left = grid.snap(bounds.left());
 
-    let node_x = x_for_col(usize::from(row.node_col));
+    let node_x = columns.x(usize::from(row.node_col));
     let node_color = row_visual.lane;
     let row_background = row_visual.background;
     // Beside a node on the edge line, the line matches the node's dot and
     // gradient; elsewhere on it the selected lane is painted on top.
     let segment_color = |col: usize, identity, color| {
         if col != usize::from(row.node_col)
-            && edge_takes_node_colour(node_x, x_for_col(col), edge_x)
+            && edge_takes_node_colour(node_x, columns.x(col), edge_x)
         {
             node_color
         } else {
@@ -259,11 +239,11 @@ pub(super) fn paint_history_graph(
         }
     };
     let paints_last = |col: usize, color_ix| {
-        edge_paint_last(same_x(x_for_col(col), edge_x), || {
+        edge_paint_last(same_x(columns.x(col), edge_x), || {
             selected_lane.is_some_and(|lane| lane.covers(theme, row_ix, color_ix))
         })
     };
-    let pin_col = pinned_from_col(margin_x, col_gap, edge_x);
+    let pin_col = columns.pin_col;
     let selection_possible = selected_lane.is_some_and(|lane| lane.covers_row(row_ix));
 
     let enters_from_top = |col: usize, lane: history_graph::LanePaint| {
@@ -284,7 +264,7 @@ pub(super) fn paint_history_graph(
     let joins_out_of = |col: usize| {
         row.joins_in.iter().any(|edge| {
             usize::from(edge.from_col) == col
-                && !same_x(x_for_col(col), x_for_col(usize::from(edge.to_col)))
+                && !same_x(columns.x(col), columns.x(usize::from(edge.to_col)))
         })
     };
 
@@ -300,7 +280,7 @@ pub(super) fn paint_history_graph(
         (None, None),
     );
     for (col, lane_paint) in incoming {
-        let x = x_for_col(col);
+        let x = columns.x(col);
         above.vertical(
             left + x,
             segment_color(
@@ -318,7 +298,7 @@ pub(super) fn paint_history_graph(
     // tips, so the old horizontal fork stubs no longer need to be painted.
     for edge in &row.joins_in {
         let from = usize::from(edge.from_col);
-        let x = x_for_col(from);
+        let x = columns.x(from);
         if has_incoming_vertical(from) && !same_x(x, node_x) {
             above.turn(
                 left + x,
@@ -351,7 +331,7 @@ pub(super) fn paint_history_graph(
         leaves_node,
     );
     for (out_col, lane_paint) in continuing {
-        let x_out = x_for_col(out_col);
+        let x_out = columns.x(out_col);
         let color = segment_color(
             out_col,
             lane_paint.color_ix,
@@ -366,7 +346,7 @@ pub(super) fn paint_history_graph(
     }
 
     let mut separated = SmallVec::<[u16; 2]>::new();
-    for link in layout.merge_lanes(pin_col, grid.fits_merge_lane(scale)) {
+    for link in layout.merge_lanes(columns.full_gaps, grid.fits_merge_lane(scale)) {
         let x = left + grid.gap_x(link.gap);
         let color = lane(link.identity, link.color);
         if link.starts {
@@ -385,7 +365,7 @@ pub(super) fn paint_history_graph(
             continue;
         }
         let col = usize::from(edge.to_col);
-        let x = x_for_col(col);
+        let x = columns.x(col);
         if !same_x(node_x, x) {
             below.turn(
                 left + x,
@@ -402,7 +382,7 @@ pub(super) fn paint_history_graph(
             && leaves_node(col, next)
         {
             below.turn(
-                left + x_for_col(col),
+                left + columns.x(col),
                 lane(next.color_ix, layout.outgoing(col, next.color_ix)),
                 row.node_dotted,
             );
@@ -872,15 +852,13 @@ pub(super) fn paint_history_graph_band(
 
     let scale = ui_scale::UiScale::from_window(window).with_appearance(theme.metrics);
     let scaled_px = ui_scale::scaler(scale);
-    let grid = GraphGrid::new(window, scale).fitted(bounds.size.width, layout.columns);
-    let col_gap = grid.col_gap;
-    let margin_x = grid.margin_x;
+    let grid = GraphGrid::new(window, scale);
 
     let left = grid.snap(bounds.left());
     let (y_top, y_center, y_bottom) = grid.row_ys(bounds);
     // Same edge pinning as the commit rows, or the edge line breaks at a band.
-    let edge_x = grid.edge_x(bounds.size.width);
-    let x_for_col = |col: usize| grid.col_x(col, edge_x);
+    let columns = grid.columns(bounds.size.width);
+    let edge_x = columns.edge;
 
     // The same wash the commit rows carry into their message border, painted
     // before the lanes so the strokes stay crisp on top of it.
@@ -896,11 +874,11 @@ pub(super) fn paint_history_graph_band(
 
     // A pushed-out node sits one column past the last lane, which in a narrow
     // column is the edge x.
-    let node_x_offset = x_for_col(usize::from(node.col));
+    let node_x_offset = columns.x(usize::from(node.col));
 
     // The same halves `band_lane_segments` describes, resolved lane by lane so
     // a wide frontier costs the band only its displayed columns.
-    let pin_col = pinned_from_col(margin_x, col_gap, edge_x);
+    let pin_col = columns.pin_col;
     let selection_possible = selected_lane.is_some_and(|lane| lane.covers_row(row_ix));
     let node_col = usize::from(node.col);
     let passes_through = |col: usize, lane: history_graph::LanePaint| {
@@ -917,7 +895,7 @@ pub(super) fn paint_history_graph_band(
                 lane.is_active() && (passes_through(col, lane) || (!top && col == node_col))
             },
             |col, lane| {
-                edge_paint_last(same_x(x_for_col(col), edge_x), || {
+                edge_paint_last(same_x(columns.x(col), edge_x), || {
                     selected_lane
                         .is_some_and(|lane_sel| lane_sel.covers(theme, row_ix, lane.color_ix))
                 })
@@ -925,7 +903,7 @@ pub(super) fn paint_history_graph_band(
             (None, None),
         );
         for (col, lane) in winners {
-            let x = x_for_col(col);
+            let x = columns.x(col);
             // The lane's own colour, not the node's: a branch head keeps the
             // descendant lane's colour above the node, and the commit below
             // paints its matching stub the same way -- including its wash, or the
@@ -951,7 +929,7 @@ pub(super) fn paint_history_graph_band(
                 window,
             );
         }
-        for link in layout.merge_lanes(pin_col, grid.fits_merge_lane(scale)) {
+        for link in layout.merge_lanes(columns.full_gaps, grid.fits_merge_lane(scale)) {
             if !link.starts {
                 half.vertical(
                     left + grid.gap_x(link.gap),
@@ -962,7 +940,7 @@ pub(super) fn paint_history_graph_band(
             }
         }
         if !top && let Some(exit_col) = node.exit_col {
-            half.turn(left + x_for_col(usize::from(exit_col)), node.color, true);
+            half.turn(left + columns.x(usize::from(exit_col)), node.color, true);
         }
         half.paint(row_background, window);
     }
@@ -979,15 +957,23 @@ pub(super) fn paint_history_graph_band(
     );
 }
 
-/// Where column `col` is drawn, in pixels from the graph cell's left edge.
-fn graph_col_x(col: usize, margin_x: Pixels, col_gap: Pixels, edge_x: Pixels) -> Pixels {
-    (margin_x + col_gap * (col as f32)).min(edge_x)
+#[derive(Clone, Copy, Debug)]
+pub(super) struct LaneColumns {
+    margin: Pixels,
+    pitch: Pixels,
+    edge: Pixels,
+    pin_col: usize,
+    full_gaps: usize,
 }
 
-/// The right-most x a lane or node is drawn at: `margin_right` in from the edge,
-/// clear of the message border, but never left of column 0.
-fn graph_edge_x(margin_x: Pixels, margin_right: Pixels, width: Pixels) -> Pixels {
-    (width - margin_right).max(margin_x)
+impl LaneColumns {
+    pub(super) fn x(self, col: usize) -> Pixels {
+        if col >= self.pin_col {
+            self.edge
+        } else {
+            self.margin + self.pitch * col as f32
+        }
+    }
 }
 
 /// Design width of a lane stroke.
@@ -1002,7 +988,6 @@ pub(super) struct GraphGrid {
     pub(super) margin_x: Pixels,
     pub(super) col_gap: Pixels,
     margin_right: Pixels,
-    last_x: Pixels,
     pub(super) tangent_length: Pixels,
 }
 
@@ -1022,31 +1007,21 @@ impl GraphGrid {
             margin_x,
             col_gap,
             margin_right: snap(scale.px(HISTORY_GRAPH_MARGIN_RIGHT_PX) + growth * 0.5),
-            last_x: margin_x + col_gap * ((HISTORY_GRAPH_FULL_WIDTH_LANES - 1) as f32),
             tangent_length: scale.px(HISTORY_GRAPH_TANGENT_PX),
         }
     }
 
-    pub(super) fn fitted(mut self, width: Pixels, columns: usize) -> Self {
-        let available = self.edge_x(width) - self.margin_x;
-        let steps = columns
-            .saturating_sub(1)
-            .min(HISTORY_GRAPH_FULL_WIDTH_LANES - 1);
-        if self.col_gap * (steps as f32) <= available {
-            return self;
+    pub(super) fn columns(self, width: Pixels) -> LaneColumns {
+        let edge = self.snap(width - self.margin_right).max(self.margin_x);
+        let device_px = |value: Pixels| (f32::from(value) * self.scale_factor).round();
+        let slots = device_px(edge - self.margin_x) / device_px(self.col_gap);
+        LaneColumns {
+            margin: self.margin_x,
+            pitch: self.col_gap,
+            edge,
+            pin_col: slots.round() as usize,
+            full_gaps: slots as usize,
         }
-        let min_gap = self.col_gap / 3.0;
-        let steps = steps.min((available / min_gap).floor() as usize);
-        if steps > 0 {
-            let device_pixels = f32::from(available) * self.scale_factor;
-            self.col_gap = px((device_pixels / steps as f32).floor() / self.scale_factor);
-        }
-        self.last_x = self.margin_x + self.col_gap * (steps as f32);
-        self
-    }
-
-    pub(super) fn compact(self, scale: ui_scale::UiScale) -> bool {
-        self.col_gap < super::history_node::author_diameter(scale, 1.0) + self.stroke_width * 2.0
     }
 
     fn fits_merge_lane(self, scale: ui_scale::UiScale) -> bool {
@@ -1058,7 +1033,7 @@ impl GraphGrid {
     }
 
     fn icon_diameter(self, scale: ui_scale::UiScale) -> Pixels {
-        self.even(super::history_node::icon_diameter(scale).min(self.col_gap * 1.4))
+        self.even(super::history_node::icon_diameter(scale))
     }
 
     pub(super) fn snap(self, value: Pixels) -> Pixels {
@@ -1067,15 +1042,6 @@ impl GraphGrid {
 
     fn even(self, value: Pixels) -> Pixels {
         even_device_px(value, self.scale_factor)
-    }
-
-    pub(super) fn edge_x(self, width: Pixels) -> Pixels {
-        self.snap(graph_edge_x(self.margin_x, self.margin_right, width))
-            .min(self.last_x)
-    }
-
-    pub(super) fn col_x(self, col: usize, edge_x: Pixels) -> Pixels {
-        graph_col_x(col, self.margin_x, self.col_gap, edge_x)
     }
 
     /// The row's top, lane centre line and bottom.

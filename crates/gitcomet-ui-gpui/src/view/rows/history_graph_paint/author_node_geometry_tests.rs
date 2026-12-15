@@ -194,7 +194,7 @@ fn author_nodes_fit_resized_graphs_at_fractional_scales() {
                         assert!(node.top() >= cell.top());
                         assert!(node.bottom() <= cell.bottom());
                         if col >= 14 {
-                            let edge = grid.snap(cell.left()) + grid.edge_x(cell.size.width);
+                            let edge = grid.snap(cell.left()) + grid.columns(cell.size.width).edge;
                             assert!(
                                 (node.center().x - edge).abs() < px(0.001),
                                 "the node center must stay on the pinned edge"

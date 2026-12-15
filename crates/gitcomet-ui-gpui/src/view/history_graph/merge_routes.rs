@@ -37,15 +37,13 @@ pub(in crate::view) struct MergeLane {
 
 #[derive(Default)]
 pub(in crate::view) struct RowLayout {
-    pub columns: usize,
     row: u32,
     routes: Arc<MergeRoutes>,
 }
 
 impl MergeRoutes {
-    pub fn row(self: &Arc<Self>, row: usize, columns: usize) -> RowLayout {
+    pub fn row(self: &Arc<Self>, row: usize) -> RowLayout {
         RowLayout {
-            columns,
             row: row as u32,
             routes: self.clone(),
         }
@@ -67,14 +65,14 @@ impl MergeRoutes {
 impl RowLayout {
     pub fn merge_lanes(
         &self,
-        last: usize,
+        full_gaps: usize,
         room_for_vertical: bool,
     ) -> impl Iterator<Item = MergeLane> + '_ {
         let row = self.row;
         self.routes
             .gaps
             .iter()
-            .take(if room_for_vertical { last } else { 0 })
+            .take(if room_for_vertical { full_gaps } else { 0 })
             .enumerate()
             .flat_map(move |(gap, links)| {
                 let first = links.partition_point(|edge| edge.end < row);

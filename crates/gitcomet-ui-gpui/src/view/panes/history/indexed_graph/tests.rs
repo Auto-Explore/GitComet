@@ -196,10 +196,16 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
             &[],
             &[],
         );
-        assert_eq!(graph.column_count(), base.graph_columns);
+        let graph_columns = base
+            .graph_rows
+            .iter()
+            .map(|row| row.lanes_now.len().max(row.lanes_next.len()))
+            .max()
+            .unwrap();
+        assert_eq!(graph.lane_spans.len(), graph_columns);
         assert_eq!(graph.routes, base.graph_routes);
         if linear {
-            assert_eq!(base.graph_columns, width + 1);
+            assert_eq!(graph_columns, width + 1);
         }
         if width == 2 {
             assert!(base.graph_rows[33].is_merge);

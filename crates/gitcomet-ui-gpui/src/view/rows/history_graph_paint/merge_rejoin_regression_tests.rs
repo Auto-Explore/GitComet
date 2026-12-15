@@ -242,7 +242,7 @@ fn the_merge_stroke_keeps_the_parent_hue_and_one_tone_across_row_boundaries(
                 cx,
                 theme,
                 graph_row,
-                (row, routes.row(row, 3), selection),
+                (row, routes.row(row), selection),
                 |grid| {
                     if selection.is_none() {
                         grid.margin_x + grid.col_gap + grid.margin_right
@@ -292,14 +292,10 @@ fn a_shared_parent_gets_a_separate_line_all_the_way_to_its_node(cx: &mut gpui::T
     );
     let theme = AppTheme::gitcomet_dark();
     let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
-    let (quads, xs, _) = paint_row_with(
-        &view,
-        cx,
-        theme,
-        &rows[2],
-        (2, routes.row(2, 2), None),
-        |_| px(200.0),
-    );
+    let (quads, xs, _) =
+        paint_row_with(&view, cx, theme, &rows[2], (2, routes.row(2), None), |_| {
+            px(200.0)
+        });
     let middle = (xs[0] + xs[1]) * 0.5;
     assert_eq!(straight_runs_at(&quads, middle), 2);
     let dev = lane_wash_color(theme, rows[3].node_color_ix, 2, None);
@@ -315,10 +311,22 @@ fn a_shared_parent_gets_a_separate_line_all_the_way_to_its_node(cx: &mut gpui::T
             cx,
             theme,
             &rows[row],
-            (row, routes.row(row, 2), None),
+            (row, routes.row(row), None),
             |_| px(200.0),
         );
         assert_eq!(paths, expect);
+    }
+    for (width, paths, runs) in [(45.0, 0, 0), (52.0, 1, 0), (61.0, 1, 0), (62.0, 1, 2)] {
+        let (_, _, turns) =
+            paint_row_with(&view, cx, theme, &rows[1], (1, routes.row(1), None), |_| {
+                px(width)
+            });
+        assert_eq!(turns, paths, "merge at {width}px");
+        let (quads, _, _) =
+            paint_row_with(&view, cx, theme, &rows[2], (2, routes.row(2), None), |_| {
+                px(width)
+            });
+        assert_eq!(straight_runs_at(&quads, middle), runs, "gap at {width}px");
     }
 }
 
@@ -352,8 +360,8 @@ fn paint_row_with(
                 super::super::history::history_row_height(scale),
             ),
         );
-        let col_left =
-            |col: usize| grid.snap(cell.left()) + grid.col_x(col, grid.edge_x(cell.size.width));
+        let columns = grid.columns(cell.size.width);
+        let col_left = |col: usize| grid.snap(cell.left()) + columns.x(col);
         let xs: Vec<f32> = (0..row.lanes_now.len().max(row.lanes_next.len()))
             .map(|col| f32::from(col_left(col)))
             .collect();

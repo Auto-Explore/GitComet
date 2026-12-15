@@ -35,7 +35,6 @@ pub(super) struct HistoryBaseCache {
     /// called during layout, where a scan of a 50k-commit page is a scan too many.
     pub(super) visible_ix_by_commit: Arc<FxHashMap<CommitId, usize>>,
     pub(super) graph_rows: Arc<[history_graph::GraphRow]>,
-    pub(super) graph_columns: usize,
     pub(super) graph_routes: Arc<history_graph::MergeRoutes>,
     pub(super) row_vms: Vec<HistoryBaseRowVm>,
 }
@@ -323,6 +322,7 @@ impl HistoryListPlan {
         hasher.finish()
     }
 
+    #[cfg(test)]
     pub(in crate::view) fn worktree_row_count(&self) -> usize {
         self.anchors.len()
     }

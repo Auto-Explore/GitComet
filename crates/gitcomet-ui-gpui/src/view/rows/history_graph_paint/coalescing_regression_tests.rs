@@ -146,9 +146,8 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
 ) {
     use gitcomet_core::history_perf::{self, Work};
     let cx = cx.add_empty_window();
-    for pixels in [32.0, 80.0, 240.0] {
+    for (pixels, displayed) in [(32.0, 1), (80.0, 3), (104.0, 4), (240.0, 8), (398.0, 14)] {
         for band in [false, true] {
-            let mut counts = Vec::new();
             for width in [64, 512, 5261] {
                 let row = history_graph::GraphRow {
                     lanes_now: (0..width)
@@ -184,8 +183,7 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                                         theme,
                                         &row.lanes_now,
                                         10,
-                                        &Arc::new(history_graph::MergeRoutes::default())
-                                            .row(10, row.lanes_now.len()),
+                                        &Arc::new(history_graph::MergeRoutes::default()).row(10),
                                         None,
                                         true,
                                         selected,
@@ -209,9 +207,8 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                                 } else {
                                     let scale = ui_scale::UiScale::from_window(window)
                                         .with_appearance(theme.metrics);
-                                    let grid = GraphGrid::new(window, scale)
-                                        .fitted(bounds.size.width, row.lanes_now.len());
-                                    let reveal = if grid.compact(scale) { 0.0 } else { 1.0 };
+                                    let grid = GraphGrid::new(window, scale);
+                                    let reveal = 1.0;
                                     paint_history_graph(
                                         theme,
                                         &row,
@@ -247,14 +244,12 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                     u64::from(band),
                     "pixels={pixels} band={band} width={width}"
                 );
-                counts.push(history_perf::count(Work::PaintSegmentQuad));
+                assert_eq!(
+                    history_perf::count(Work::PaintSegmentQuad),
+                    2 * displayed,
+                    "pixels={pixels} band={band} width={width}"
+                );
             }
-            assert!(counts[0] > 0);
-            assert!(
-                counts.iter().all(|count| *count == counts[0]),
-                "pixels={pixels} band={band}: {counts:?}"
-            );
-            assert!(counts[0] <= 40, "bounded displayed geometry: {counts:?}");
         }
     }
 }

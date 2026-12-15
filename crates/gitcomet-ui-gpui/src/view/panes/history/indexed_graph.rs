@@ -157,10 +157,6 @@ pub(in crate::view) struct GraphWindow {
 }
 
 impl IndexedGraph {
-    pub(super) fn column_count(&self) -> usize {
-        self.lane_spans.len()
-    }
-
     #[cfg(any(test, feature = "benchmarks"))]
     pub fn checkpoint_bytes(&self) -> usize {
         self.checkpoints.capacity() * std::mem::size_of::<Checkpoint>()

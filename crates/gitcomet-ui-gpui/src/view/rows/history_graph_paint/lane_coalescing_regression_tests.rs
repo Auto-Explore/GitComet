@@ -14,9 +14,7 @@ fn xorshift(state: &mut u64) -> u64 {
 /// with sub-pixel edges, joins, connectors, node positions and selections.
 #[test]
 fn displayed_column_coalescing_matches_generic_coalescing() {
-    let margin_x = px(HISTORY_GRAPH_MARGIN_X_PX);
-    let col_gap = px(HISTORY_GRAPH_COL_GAP_PX);
-    let margin_right = px(HISTORY_GRAPH_MARGIN_RIGHT_PX);
+    let grid = GraphGrid::for_scale(1.0, ui_scale::UiScale::from_percent(100));
     let mut state = 0x9e37_79b9_7f4a_7c15u64;
     for case in 0..4000usize {
         let len = (xorshift(&mut state) % 48) as usize + if case % 9 == 0 { 400 } else { 0 };
@@ -31,9 +29,10 @@ fn displayed_column_coalescing_matches_generic_coalescing() {
             })
             .collect();
         let width = px((xorshift(&mut state) % 8000) as f32 / 10.0 + 4.0);
-        let edge_x = graph_edge_x(margin_x, margin_right, width);
-        let x_for_col = |col: usize| graph_col_x(col, margin_x, col_gap, edge_x);
-        let pin_col = pinned_from_col(margin_x, col_gap, edge_x);
+        let columns = grid.columns(width);
+        let edge_x = columns.edge;
+        let x_for_col = |col: usize| columns.x(col);
+        let pin_col = columns.pin_col;
         for col in 0..len.max(pin_col.saturating_add(2).min(len + 2)) {
             assert_eq!(
                 x_for_col(col) == edge_x,
@@ -175,14 +174,8 @@ fn displayed_column_coalescing_matches_generic_coalescing() {
 /// frontier no longer costs every lane, in either pass, selected or not.
 #[test]
 fn displayed_column_coalescing_visits_only_displayed_columns_and_the_edge_winner() {
-    let margin_x = px(HISTORY_GRAPH_MARGIN_X_PX);
-    let col_gap = px(HISTORY_GRAPH_COL_GAP_PX);
-    let edge_x = graph_edge_x(
-        margin_x,
-        px(HISTORY_GRAPH_MARGIN_RIGHT_PX),
-        px(crate::view::HISTORY_COL_GRAPH_PX),
-    );
-    let pin_col = pinned_from_col(margin_x, col_gap, edge_x);
+    let grid = GraphGrid::for_scale(1.0, ui_scale::UiScale::from_percent(100));
+    let pin_col = grid.columns(px(HISTORY_COL_GRAPH_PX)).pin_col;
     assert!(
         pin_col < 8,
         "default width shows a handful of columns: {pin_col}"

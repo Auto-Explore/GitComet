@@ -1886,13 +1886,10 @@ pub(super) fn history_commit_row_canvas(
             } else {
                 0.0
             };
-            let graph_grid = visible.graph.then(|| {
-                super::history_graph_paint::GraphGrid::new(window, scale)
-                    .fitted(graph_bounds.size.width, graph_layout.columns)
-            });
-            let initials_reveal = if graph_grid.is_some_and(|grid| grid.compact(scale)) {
-                0.0
-            } else if author_run_interior
+            let graph_grid = visible
+                .graph
+                .then(|| super::history_graph_paint::GraphGrid::new(window, scale));
+            let initials_reveal = if author_run_interior
                 && branch_chips.is_empty()
                 && tag_names.is_empty()
                 && connect_from_top_col.is_none()

@@ -7,40 +7,52 @@ const HALF_ROW: f32 = 14.0;
 /// Half a 16px node icon.
 const ICON_HALF: Pixels = px(8.0);
 
+fn columns(width: Pixels) -> LaneColumns {
+    GraphGrid::for_scale(1.0, ui_scale::UiScale::from_percent(100)).columns(width)
+}
+
 fn edge_x(width: Pixels) -> Pixels {
-    graph_edge_x(
-        px(HISTORY_GRAPH_MARGIN_X_PX),
-        px(HISTORY_GRAPH_MARGIN_RIGHT_PX),
-        width,
-    )
+    columns(width).edge
 }
 
 /// Design-scale x of column `col` in a graph cell `width` wide.
 fn col_x(col: usize, width: Pixels) -> Pixels {
-    graph_col_x(
-        col,
-        px(HISTORY_GRAPH_MARGIN_X_PX),
-        px(HISTORY_GRAPH_COL_GAP_PX),
-        edge_x(width),
-    )
+    columns(width).x(col)
 }
 
 #[test]
-fn eight_lanes_fit_the_default_width_on_the_device_pixel_grid() {
-    for device in [1.0, 1.25, 1.5, 2.0] {
-        for percent in [100, 125, 150] {
-            let scale = ui_scale::UiScale::from_percent(percent);
-            let width = scale.px(HISTORY_COL_GRAPH_PX);
-            let grid = GraphGrid::for_scale(device, scale).fitted(width, 8);
-            let edge = grid.edge_x(width);
-            let xs: Vec<_> = (0..8).map(|col| grid.col_x(col, edge)).collect();
-            for pair in xs.windows(2) {
-                assert!(pair[1] - pair[0] >= scale.px(8.0), "{xs:?} at {device}x");
-                let x = f32::from(pair[1]) * device;
-                assert!((x.round() - x).abs() < 0.001);
-            }
-            assert!(xs[7] <= edge);
+fn resizing_keeps_full_lane_spacing_and_overflow_tracks_the_right_edge() {
+    for width in [34.0, 62.0, 90.0, 104.0, 110.0, 118.0, 132.0, 202.0, 398.0] {
+        let width = px(width);
+        let lanes = columns(width);
+        assert_eq!(lanes.edge, width - px(18.0));
+        for col in 0..=14 {
+            let natural = px(16.0 + 28.0 * col as f32);
+            assert_eq!(
+                lanes.x(col),
+                natural.min(lanes.edge),
+                "column {col} at {width:?}"
+            );
         }
+        assert_eq!(lanes.x(5260), lanes.edge);
+    }
+}
+
+#[test]
+fn partial_lanes_share_the_edge_until_there_is_room_for_a_node() {
+    for (width, pin, gaps) in [
+        (90, 2, 2),
+        (91, 2, 2),
+        (103, 2, 2),
+        (104, 3, 2),
+        (117, 3, 2),
+        (118, 3, 3),
+    ] {
+        let lanes = columns(px(width as f32));
+        assert_eq!(lanes.x(pin), px((width - 18) as f32));
+        assert_eq!(lanes.x(pin + 1), lanes.x(pin));
+        assert_eq!(lanes.x(pin - 1), px(16.0 + 28.0 * (pin - 1) as f32));
+        assert_eq!(lanes.full_gaps, gaps);
     }
 }
 
@@ -48,32 +60,30 @@ fn eight_lanes_fit_the_default_width_on_the_device_pixel_grid() {
 fn narrow_grids_keep_nodes_clear_of_the_next_lane_and_bound_the_overflow() {
     let scale = ui_scale::UiScale::from_percent(100);
     for device in [1.0, 1.25, 1.5, 2.0] {
-        let normal = GraphGrid::for_scale(device, scale);
+        let grid = GraphGrid::for_scale(device, scale);
+        let diameter = grid
+            .even(super::super::history_node::author_diameter(scale, 1.0))
+            .max(grid.icon_diameter(scale));
         for width in HISTORY_COL_GRAPH_MIN_PX as usize..=HISTORY_COL_GRAPH_MAX_PX as usize {
             let width = px(width as f32);
-            let grid = normal.fitted(width, 5261);
-            let edge = grid.edge_x(width);
-            let pin = pinned_from_col(grid.margin_x, grid.col_gap, edge);
+            let lanes = grid.columns(width);
             assert!(
-                pin < HISTORY_GRAPH_FULL_WIDTH_LANES,
+                lanes.pin_col < HISTORY_GRAPH_FULL_WIDTH_LANES,
                 "{grid:?} at {width:?}"
             );
-            assert_eq!(grid.col_x(5260, edge), edge);
-            let reveal = if grid.compact(scale) { 0.0 } else { 1.0 };
-            let diameter = grid
-                .even(super::super::history_node::author_diameter(scale, reveal))
-                .max(grid.icon_diameter(scale));
-            for col in 0..pin {
-                let gap = grid.col_x(col + 1, edge) - grid.col_x(col, edge);
+            assert_eq!(lanes.x(5260), lanes.edge);
+            for col in 0..lanes.pin_col {
+                assert_eq!(lanes.x(col), grid.margin_x + grid.col_gap * col as f32);
+                let gap = lanes.x(col + 1) - lanes.x(col);
                 assert!(
                     gap > (diameter + grid.stroke_width) * 0.5,
                     "{grid:?} at {width:?}"
                 );
             }
+            for gap in 0..lanes.full_gaps {
+                assert!(grid.gap_x(gap) + diameter * 0.5 < lanes.edge);
+            }
         }
-        let wide = normal.fitted(px(HISTORY_COL_GRAPH_MAX_PX), 8);
-        assert_eq!(wide.col_gap, normal.col_gap);
-        assert!(!wide.compact(scale));
     }
 }
 
@@ -83,9 +93,8 @@ fn rounding_at_small_ui_scales_never_squeezes_an_extra_lane_onto_the_edge() {
         let scale = ui_scale::UiScale::from_percent(percent);
         let width = scale.px(HISTORY_COL_GRAPH_MAX_PX);
         for device in [1.0, 1.25, 1.5, 2.0] {
-            let grid = GraphGrid::for_scale(device, scale).fitted(width, 15);
-            let edge = grid.edge_x(width);
-            assert_eq!(grid.col_x(13, edge), grid.col_x(14, edge), "{grid:?}");
+            let lanes = GraphGrid::for_scale(device, scale).columns(width);
+            assert_eq!(lanes.x(13), lanes.x(14), "{lanes:?}");
         }
     }
 }
@@ -266,9 +275,9 @@ fn lanes_sit_on_the_device_pixel_grid() {
 
             // Graph cells are laid out on whole device pixels.
             for width in [41.0, 160.0, 333.0] {
-                let edge = grid.edge_x(from_device(width * scale_factor));
+                let lanes = grid.columns(from_device(width * scale_factor));
                 for col in 0..24 {
-                    let x = device(grid.col_x(col, edge));
+                    let x = device(lanes.x(col));
                     assert!(
                         whole(x - stroke / 2.0) && whole(x + stroke / 2.0),
                         "{label}: column {col} at {x} with stroke {stroke}"

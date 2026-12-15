@@ -57,7 +57,6 @@ impl Presentation {
                     .collect(),
             ),
             graph_rows: rows.into(),
-            graph_columns: self.graph.column_count(),
             graph_routes: self.graph.routes.clone(),
             row_vms,
         }

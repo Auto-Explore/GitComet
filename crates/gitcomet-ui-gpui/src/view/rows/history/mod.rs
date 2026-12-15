@@ -105,8 +105,6 @@ impl HistoryView {
         .filter(|cache| cache.base.request.repo_id == repo.id);
         let worktree_node_color_ix =
             history_worktree_node_color_ix(cache.map(|cache| cache.base.graph_rows.as_ref()));
-        let graph_columns = cache.map_or(1, |cache| cache.base.graph_columns)
-            + usize::from(plan.worktree_row_count() > 0);
 
         let worktree_dirty = if indexed {
             Some(this.indexed.worktrees.clone())
@@ -156,7 +154,7 @@ impl HistoryView {
                             visible,
                             graph_row,
                             graph_ix,
-                            cache.base.graph_routes.row(visible_ix, graph_columns),
+                            cache.base.graph_routes.row(visible_ix),
                             connect_from_top_col,
                             plan.show_working_tree_summary_row(),
                             selected_lane,
@@ -184,7 +182,6 @@ impl HistoryView {
                             widths,
                             visible,
                             worktree_node_color_ix,
-                            graph_columns,
                             selected_lane,
                             show_graph_color_marker,
                             graph_fade_opacity,
@@ -296,7 +293,7 @@ impl HistoryView {
                         commit,
                         Arc::clone(&cache.base.graph_rows),
                         graph_ix,
-                        cache.base.graph_routes.row(visible_ix, graph_columns),
+                        cache.base.graph_routes.row(visible_ix),
                         connect_from_top_col,
                         plan.show_working_tree_summary_row(),
                         Arc::clone(&decoration_row_vm.tag_names),
@@ -1144,7 +1141,6 @@ fn working_tree_summary_history_row(
     widths: HistoryCanvasColumnWidths,
     visible: HistoryCanvasColumnVisibility,
     node_color_ix: history_graph::LaneColorIx,
-    graph_columns: usize,
     selected_lane: Option<super::history_graph_paint::SelectedLane>,
     show_graph_color_marker: bool,
     graph_fade_opacity: f32,
@@ -1231,10 +1227,12 @@ fn working_tree_summary_history_row(
             let grid = super::history_graph_paint::GraphGrid::new(
                 window,
                 ui_scale::UiScale::from_window(window).with_appearance(theme.metrics),
-            )
-            .fitted(bounds.size.width, graph_columns);
+            );
             let (_, center_y, bottom) = grid.row_ys(bounds);
-            let center = gpui::point(grid.snap(bounds.left()) + grid.margin_x, center_y);
+            let center = gpui::point(
+                grid.snap(bounds.left()) + grid.columns(bounds.size.width).x(0),
+                center_y,
+            );
             let selection =
                 super::history_node::selection_progress(element_id, selected, window, cx);
 
