@@ -988,7 +988,9 @@ impl PopoverHost {
                 Some(explorer_settings::model(self, *repo_id))
             }
             PopoverKind::MergetoolSettingsMenu => Some(mergetool_settings::model(self, cx)),
-            PopoverKind::DiffContentModeSettings => Some(diff_content_mode_settings::model(self)),
+            PopoverKind::DiffContentModeSettings => Some(diff_content_mode_settings::model(
+                self.diff_renderer.read(cx).diff_content_mode,
+            )),
             PopoverKind::TextFormatMenu { section } => {
                 Some(text_format_menu::model(self, *section, cx))
             }

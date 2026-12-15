@@ -2,6 +2,39 @@ use super::*;
 use gitcomet_core::domain::{CommitId, RepoSpec};
 use gitcomet_state::model::{AppState, AutoFetchStatus, Loadable, RepoState};
 
+#[gpui::test]
+fn diff_mode_menu_follows_the_pane_when_the_preference_differs(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.popover_host.update(cx, |host, cx| {
+                host.diff_content_mode = DiffContentMode::Collapsed;
+                host.diff_renderer.update(cx, |pane, cx| {
+                    pane.set_diff_content_mode(DiffContentMode::Full, cx);
+                });
+                let menu = host
+                    .context_menu_model(&PopoverKind::DiffContentModeSettings, cx)
+                    .expect("diff mode menu");
+                let checked: Vec<_> = menu
+                    .items
+                    .iter()
+                    .filter_map(|item| match item {
+                        ContextMenuItem::Entry {
+                            label,
+                            icon: Some(_),
+                            ..
+                        } => Some(label.as_ref()),
+                        _ => None,
+                    })
+                    .collect();
+                assert_eq!(checked, [DiffContentMode::Full.label()]);
+            });
+        });
+    });
+}
+
 fn open_repository() -> AppState {
     let mut repo = RepoState::new_opening(
         RepoId(1),
