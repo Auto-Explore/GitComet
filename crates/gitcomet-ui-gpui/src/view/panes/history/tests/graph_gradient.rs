@@ -49,6 +49,45 @@ fn graph_paint(cx: &mut gpui::VisualTestContext, area: Bounds<Pixels>) -> GraphP
     })
 }
 
+#[gpui::test]
+fn a_cached_row_releases_hover_when_the_pointer_leaves_after_scrolling(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_, commits) = refresh::indexed_fixture(80);
+    let (view, cx, ..) = refresh::mount(cx, Arc::new(log_page(commits, None)));
+    let row = cx.debug_bounds("history_row_3").unwrap();
+    let painted_row = cx.update(|window, _| row.scale(window.scale_factor()));
+    let header = cx.debug_bounds("history_message_header_cell").unwrap();
+    let at = point(header.center().x, row.center().y);
+    let _guard = crate::view::enable_stable_cached_views_for_test();
+    cx.update(|window, _| window.refresh());
+    let highlighted = |cx: &mut gpui::VisualTestContext| {
+        graph_paint(cx, row)
+            .quads
+            .iter()
+            .any(|q| q.bounds == painted_row && !q.background.is_transparent())
+    };
+    assert!(!highlighted(cx));
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+    assert!(highlighted(cx));
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), -row.size.height * 30.0)),
+        ..Default::default()
+    });
+    assert!(highlighted(cx));
+    cx.update(|_, app| {
+        let history = view.read(app).main_pane.read(app).history_view.read(app);
+        let offset = history.history_scroll.0.borrow().base_handle.offset().y;
+        assert!(offset <= -row.size.height * 4.0);
+    });
+    cx.simulate_mouse_move(header.center(), None, gpui::Modifiers::default());
+    assert!(
+        !highlighted(cx),
+        "the row scrolled under the pointer kept its hover"
+    );
+}
+
 fn assert_graph_gradient_changes_only_the_fade(cx: &mut gpui::TestAppContext, indexed: bool) {
     cx.update(crate::appearance::pin_compact_for_test);
     let (index, commits) = refresh::indexed_fixture(6);
