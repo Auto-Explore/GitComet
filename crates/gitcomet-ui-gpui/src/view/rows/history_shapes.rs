@@ -138,20 +138,12 @@ pub(super) fn paint_dashed_vertical(
     }
 }
 
-/// A polyline segment's ends and length.
-type DashSegment = (Point<Pixels>, Point<Pixels>, f32);
-
-/// Dashes spread evenly along an open polyline, such as a lane's elbow, each
-/// centred in its pitch and bending with the line. Axis-aligned dashes are
-/// pixel-snapped quads; the rest share one stroke path. Points stay on the
-/// stack for the short polylines lanes draw.
-pub(super) fn paint_dashed_polyline(
+pub(super) fn append_dashed_curve(
+    path: &mut gpui::PathBuilder,
     points: &[Point<Pixels>],
     width: Pixels,
-    color: Rgba,
-    window: &mut Window,
 ) {
-    let segments: smallvec::SmallVec<[DashSegment; 16]> = points
+    let segments: smallvec::SmallVec<[_; 16]> = points
         .windows(2)
         .filter(|pair| pair[0] != pair[1])
         .map(|pair| (pair[0], pair[1], segment_length(pair[0], pair[1])))
@@ -161,71 +153,29 @@ pub(super) fn paint_dashed_polyline(
         return;
     }
     let (count, spacing, dash) = dash_layout(length, width, LANE_DASH, 1);
-    let lerp = |a: Point<Pixels>, b: Point<Pixels>, t: f32| {
-        let t = t.clamp(0.0, 1.0);
-        point(a.x + (b.x - a.x) * t, a.y + (b.y - a.y) * t)
-    };
-    let half_width = width * 0.5;
-    let mut curved: Option<gpui::PathBuilder> = None;
+    let mut segments = segments.into_iter().peekable();
+    let mut walked = 0.0;
     for index in 0..count {
         let center = (index as f32 + 0.5) * spacing;
         let (from, to) = (center - dash * 0.5, (center + dash * 0.5).min(length));
-        // The dash's ends and the polyline's own vertices between them.
-        let mut run: smallvec::SmallVec<[Point<Pixels>; 16]> = smallvec::SmallVec::new();
-        let mut walked = 0.0;
-        for &(a, b, len) in &segments {
+        let mut started = false;
+        while let Some(&(a, b, len)) = segments.peek() {
             let end = walked + len;
-            if end > from && walked < to {
-                if run.is_empty() {
-                    run.push(lerp(a, b, (from - walked) / len));
+            let at = |distance: f32| a + (b - a) * ((distance - walked) / len).clamp(0.0, 1.0);
+            if end > from {
+                if !started {
+                    path.move_to(at(from));
+                    started = true;
                 }
-                run.push(if end < to {
-                    b
-                } else {
-                    lerp(a, b, (to - walked) / len)
-                });
+                if end >= to {
+                    path.line_to(at(to));
+                    break;
+                }
+                path.line_to(b);
             }
             walked = end;
-            if walked >= to {
-                break;
-            }
+            segments.next();
         }
-        let (Some(&first), Some(&last)) = (run.first(), run.last()) else {
-            continue;
-        };
-        gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintSegmentQuad);
-        let vertical = run.iter().all(|p| (p.x - first.x).abs() < px(0.01));
-        let horizontal = run.iter().all(|p| (p.y - first.y).abs() < px(0.01));
-        if vertical || horizontal {
-            let (top_left, bottom_right) = if vertical {
-                (
-                    point(first.x - half_width, first.y.min(last.y)),
-                    point(first.x + half_width, first.y.max(last.y)),
-                )
-            } else {
-                (
-                    point(first.x.min(last.x), first.y - half_width),
-                    point(first.x.max(last.x), first.y + half_width),
-                )
-            };
-            let bounds = Bounds::from_corners(
-                window.pixel_snap_point(top_left),
-                window.pixel_snap_point(bottom_right),
-            );
-            window.paint_quad(gpui::PaintQuad::new(bounds).background(color));
-        } else {
-            let path = curved.get_or_insert_with(|| gpui::PathBuilder::stroke(width));
-            path.move_to(first);
-            for &p in &run[1..] {
-                path.line_to(p);
-            }
-        }
-    }
-    if let Some(path) = curved
-        && let Ok(path) = path.build()
-    {
-        gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintPath);
-        window.paint_path(path, color);
     }
 }
 
@@ -366,6 +316,28 @@ mod tests {
 
     /// A dashed lane run, painted on every scrolled row, is evenly spaced
     /// pixel-snapped quads and no path.
+    #[test]
+    fn uneven_curve_samples_do_not_skip_or_connect_dashes() {
+        let points =
+            [0.0, 3.0, 6.0, 6.0, 12.0, 22.0, 26.0, 62.0, 70.0].map(|x| point(px(x), px(0.0)));
+        let mut path = gpui::PathBuilder::stroke(px(2.0));
+        append_dashed_curve(&mut path, &points, px(2.0));
+        let mut ranges = [(f32::INFINITY, f32::NEG_INFINITY); 5];
+        for triangle in path.build().unwrap().vertices.chunks_exact(3) {
+            let dash = (f32::from(triangle[0].xy_position.x) / 14.0) as usize;
+            for vertex in triangle {
+                let x = f32::from(vertex.xy_position.x);
+                assert_eq!((x / 14.0) as usize, dash);
+                ranges[dash].0 = ranges[dash].0.min(x);
+                ranges[dash].1 = ranges[dash].1.max(x);
+            }
+        }
+        for (dash, (start, end)) in ranges.into_iter().enumerate() {
+            assert!((start - (3.0 + 14.0 * dash as f32)).abs() < 0.001);
+            assert!((end - start - 8.0).abs() < 0.001);
+        }
+    }
+
     #[gpui::test]
     fn dashed_vertical_lane_is_quads_without_a_path(cx: &mut gpui::TestAppContext) {
         use gitcomet_core::history_perf::{self, Work};

@@ -280,3 +280,36 @@ fn indexed_history_coincident_paths_keep_last_winning_color_in_each_pass() {
         }
     }
 }
+
+#[gpui::test]
+fn one_path_per_color_for_a_fan_of_merge_connections(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::history_perf::{self, Work};
+    let cx = cx.add_empty_window();
+    for dotted in [false, true] {
+        let _capture = history_perf::capture();
+        cx.draw(
+            point(px(0.0), px(0.0)),
+            size(
+                gpui::AvailableSpace::Definite(px(250.0)),
+                gpui::AvailableSpace::Definite(px(40.0)),
+            ),
+            |_, _| {
+                gpui::canvas(
+                    |_, _, _| (),
+                    move |_, (), window, _| {
+                        let grid = GraphGrid::new(window, ui_scale::UiScale::from_window(window));
+                        let mut above = HalfRow::new(point(px(16.0), px(20.0)), px(0.0), grid);
+                        for col in 1..=7 {
+                            above.turn(px(16.0 + 28.0 * col as f32), gpui::rgb(0x67acbe), dotted);
+                        }
+                        above.turn(px(240.0), gpui::rgb(0xabcdef), dotted);
+                        above.paint(gpui::rgb(0), window);
+                    },
+                )
+                .w(px(250.0))
+                .h(px(40.0))
+            },
+        );
+        assert_eq!(history_perf::count(Work::PaintPath), 2);
+    }
+}

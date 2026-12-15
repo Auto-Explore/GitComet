@@ -56,41 +56,57 @@ impl HalfRow {
         let left = self.turns.partition_point(|turn| turn.x < self.node.x);
         let right = self.turns.partition_point(|turn| turn.x <= self.node.x);
         let width = self.grid.stroke_width;
-        for (i, turn) in self.turns.iter().enumerate() {
-            let end = point(turn.x, self.boundary);
-            if same_x(self.node.x, turn.x) {
-                if turn.dotted {
-                    paint_lane_vertical(
-                        turn.x,
-                        self.node.y.min(end.y),
-                        self.node.y.max(end.y),
-                        width,
-                        turn.color,
-                        true,
-                        window,
-                    );
+        let mut start = 0;
+        for group in self.turns.chunk_by(|a, b| a.color == b.color) {
+            let mut path = None;
+            for (offset, turn) in group.iter().enumerate() {
+                let i = start + offset;
+                let end = point(turn.x, self.boundary);
+                if same_x(self.node.x, turn.x) {
+                    if turn.dotted {
+                        paint_lane_vertical(
+                            turn.x,
+                            self.node.y.min(end.y),
+                            self.node.y.max(end.y),
+                            width,
+                            turn.color,
+                            true,
+                            window,
+                        );
+                    } else {
+                        paint_straight_connector(self.node, end, width, turn.color, window);
+                    }
+                    continue;
+                }
+                let (rank, count) = if i < left {
+                    (left - i - 1, left)
                 } else {
-                    paint_straight_connector(self.node, end, width, turn.color, window);
+                    (i - right, self.turns.len() - right)
+                };
+                let curve = Curve::new(self.node, end, self.grid.tangent_length, rank, count);
+                for &x in &self.verticals {
+                    if let Some(y) = curve.crossing(x) {
+                        let radius = width * 1.5;
+                        let bounds = gpui::Bounds::from_corners(
+                            point(x - radius, y - radius),
+                            point(x + radius, y + radius),
+                        );
+                        super::super::history_shapes::paint_disc(bounds, background, window);
+                    }
                 }
-                continue;
+                curve.append(
+                    path.get_or_insert_with(|| gpui::PathBuilder::stroke(width)),
+                    width,
+                    turn.dotted,
+                );
             }
-            let (rank, count) = if i < left {
-                (left - i - 1, left)
-            } else {
-                (i - right, self.turns.len() - right)
-            };
-            let curve = Curve::new(self.node, end, self.grid.tangent_length, rank, count);
-            for &x in &self.verticals {
-                if let Some(y) = curve.crossing(x) {
-                    let radius = width * 1.5;
-                    let bounds = gpui::Bounds::from_corners(
-                        point(x - radius, y - radius),
-                        point(x + radius, y + radius),
-                    );
-                    super::super::history_shapes::paint_disc(bounds, background, window);
-                }
+            start += group.len();
+            if let Some(path) = path
+                && let Ok(path) = path.build()
+            {
+                gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintPath);
+                window.paint_path(path, group[0].color);
             }
-            curve.paint(width, turn.color, turn.dotted, window);
         }
     }
 }
@@ -154,18 +170,13 @@ impl Curve {
         Some(self.at((low + high) * 0.5).y)
     }
 
-    fn paint(&self, width: Pixels, color: Rgba, dotted: bool, window: &mut Window) {
+    fn append(&self, path: &mut gpui::PathBuilder, width: Pixels, dotted: bool) {
         if dotted {
             let points: [_; 13] = std::array::from_fn(|i| self.at(i as f32 / 12.0));
-            super::super::history_shapes::paint_dashed_polyline(&points, width, color, window);
-            return;
-        }
-        let mut path = gpui::PathBuilder::stroke(width);
-        path.move_to(self.node);
-        path.cubic_bezier_to(self.end, self.near, self.far);
-        if let Ok(path) = path.build() {
-            gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintPath);
-            window.paint_path(path, color);
+            super::super::history_shapes::append_dashed_curve(path, &points, width);
+        } else {
+            path.move_to(self.node);
+            path.cubic_bezier_to(self.end, self.near, self.far);
         }
     }
 }

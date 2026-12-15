@@ -29,7 +29,9 @@ from branch labels use the same device-pixel grid.
 
 Straight runs use quads. At a junction, each half of a row orders the turns
 on each side by distance and draws a cubic curve per distinct destination.
-Small gaps in unrelated vertical lines distinguish crossings from joins.
+Consecutive turns of the same color share one path submission. Dashes
+follow the curve in a single pass through its sampled points. Small gaps
+in unrelated vertical lines distinguish crossings from joins.
 The rightmost line keeps selected-lane precedence and node-color overrides.
 Nodes retain their own layer above the curves.
 
