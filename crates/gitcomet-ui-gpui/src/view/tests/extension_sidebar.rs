@@ -492,7 +492,7 @@ fn two_decorators_decorating_a_worktree_both_show(cx: &mut gpui::TestAppContext)
 }
 
 #[gpui::test]
-fn a_worktree_decoration_follows_the_time_on_the_second_line(cx: &mut gpui::TestAppContext) {
+fn a_worktree_decoration_is_a_note_on_the_rows_one_line(cx: &mut gpui::TestAppContext) {
     let clicks = Rc::new(Cell::new(0));
     let (_view, cx, pane) = open_decorated(
         cx,
@@ -511,18 +511,19 @@ fn a_worktree_decoration_follows_the_time_on_the_second_line(cx: &mut gpui::Test
                 .unwrap()
         })
     });
-    let detail_line = cx
-        .debug_bounds(format!("worktree_detail_{ix}").leak())
+    let name = cx
+        .debug_bounds(format!("worktree_path_label_{ix}").leak())
         .unwrap();
     let time = cx
         .debug_bounds(format!("worktree_activity_{ix}").leak())
         .unwrap();
     let extension = cx
         .debug_bounds(format!("worktree_extension_detail_{ix}").leak())
-        .expect("the extension's detail on the second line");
+        .expect("the extension's detail as a note after the name");
     assert!(extension.size.width > px(0.0));
-    assert!(time.right() <= extension.left());
-    assert!(detail_line.top() <= extension.top() && extension.bottom() <= detail_line.bottom());
+    // After the name and before the time, and on their line, not under it.
+    assert!(name.right() <= extension.left() && extension.right() <= time.left());
+    assert!(extension.top() < time.bottom() && time.top() < extension.bottom());
 }
 
 /// A section with a button and a menu on its row, and a decorator adding to

@@ -135,28 +135,59 @@ pub(super) fn upstream_badge_colors(palette: WorktreeBadgePalette) -> WorktreeBa
     worktree_badge_colors(palette, true)
 }
 
+/// What a worktree has checked out. An open tab's live HEAD wins over the
+/// listing, which can lag behind it.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::view::rows) enum WorktreeHead {
+    Branch(SharedString),
+    Detached,
+    /// Neither the tab nor the listing says.
+    Unknown,
+}
+
+impl WorktreeHead {
+    pub(in crate::view::rows) fn of(
+        branch: Option<&SharedString>,
+        detached: bool,
+        open_repo: Option<&RepoState>,
+    ) -> Self {
+        if let Some(open_repo) = open_repo {
+            if open_repo.detached_head_commit.is_some() {
+                return Self::Detached;
+            }
+            match &open_repo.head_branch {
+                Loadable::Ready(head_branch) if head_branch != "HEAD" => {
+                    return Self::Branch(SharedString::new(head_branch.as_str()));
+                }
+                Loadable::Ready(_) if detached => return Self::Detached,
+                _ => {}
+            }
+        }
+        match branch {
+            Some(branch) => Self::Branch(branch.clone()),
+            None if detached => Self::Detached,
+            None => Self::Unknown,
+        }
+    }
+
+    pub(in crate::view::rows) fn branch(&self) -> Option<&SharedString> {
+        match self {
+            Self::Branch(branch) => Some(branch),
+            Self::Detached | Self::Unknown => None,
+        }
+    }
+}
+
 pub(in crate::view::rows) fn worktree_branch_badge_label(
     branch: Option<&SharedString>,
     detached: bool,
     open_repo: Option<&RepoState>,
 ) -> Option<SharedString> {
-    if let Some(open_repo) = open_repo {
-        if open_repo.detached_head_commit.is_some() {
-            return Some("(detached)".into());
-        }
-
-        match &open_repo.head_branch {
-            Loadable::Ready(head_branch) if head_branch != "HEAD" => {
-                return Some(SharedString::new(head_branch.as_str()));
-            }
-            Loadable::Ready(_) if detached => return Some("(detached)".into()),
-            _ => {}
-        }
+    match WorktreeHead::of(branch, detached, open_repo) {
+        WorktreeHead::Branch(branch) => Some(branch),
+        WorktreeHead::Detached => Some("(detached)".into()),
+        WorktreeHead::Unknown => None,
     }
-
-    branch
-        .cloned()
-        .or_else(|| detached.then(|| "(detached)".into()))
 }
 
 /// `"{branch} · {folder}"` — the branch says what is checked out, the folder says

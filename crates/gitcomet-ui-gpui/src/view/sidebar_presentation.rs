@@ -164,7 +164,19 @@ fn row_height(
                 RowHeight::Line
             }
         }
-        Some(SidebarRowOverride::Decorate(patch)) if patch.detail.is_some() => RowHeight::TwoLine,
+        // A worktree, stash or submodule row shows a decoration's detail as a
+        // note on its own line; the other rows still put it on a second one.
+        Some(SidebarRowOverride::Decorate(patch))
+            if patch.detail.is_some()
+                && !matches!(
+                    row,
+                    BranchSidebarRow::WorktreeItem { .. }
+                        | BranchSidebarRow::StashItem { .. }
+                        | BranchSidebarRow::SubmoduleItem { .. }
+                ) =>
+        {
+            RowHeight::TwoLine
+        }
         _ => row.height(),
     }
 }

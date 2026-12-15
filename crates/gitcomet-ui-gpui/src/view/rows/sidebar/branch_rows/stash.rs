@@ -50,7 +50,7 @@ impl SidebarPaneView {
             theme.colors.foreground.primary
         };
         let age: SharedString = created_at
-            .map(|at| date_time::format_relative_time(unix_seconds(at), ctx.now).into())
+            .map(|at| date_time::format_relative_time_short(unix_seconds(at), ctx.now).into())
             .unwrap_or_default();
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Stash(id.clone());
         let patch = ctx
@@ -88,13 +88,12 @@ impl SidebarPaneView {
             ),
             None => name_line,
         };
-        let detail_height = sidebar_detail_line_height(ctx.ui_scale_percent);
         let secondary = theme.colors.foreground.secondary;
         let detail_line = div()
             .id(("stash_detail", index))
             .debug_selector(move || format!("stash_detail_{index}"))
-            .h(detail_height)
-            .line_height(detail_height)
+            // The detail shares the row's one line and takes what the name leaves.
+            .flex_1()
             .min_w(px(0.0))
             .flex()
             .items_center()
@@ -172,7 +171,8 @@ impl SidebarPaneView {
                     .flex_1()
                     .min_w(px(0.0))
                     .flex()
-                    .flex_col()
+                    .items_center()
+                    .gap(ctx.part_gap())
                     .child(name_line)
                     .child(detail_line),
             )

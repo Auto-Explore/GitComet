@@ -1863,15 +1863,36 @@ fn branch_reveal_closes_open_history_refs_hover_without_reentrant_root_update(
 }
 
 #[test]
-fn a_worktree_row_names_its_folder_and_shows_where_it_sits() {
-    let (name, location) = super::branch_rows::worktree_name_and_location(std::path::Path::new(
-        "/tmp/demo/repo-canvas",
+fn a_folder_named_after_its_branch_adds_nothing_to_the_row() {
+    use super::branch_rows::folder_repeats_branch as repeats;
+    // The usual shapes: `repo-leaf`, the bare leaf, the flattened branch.
+    assert!(repeats(
+        "GitComet-commit-header-badges",
+        "feat/commit-header-badges"
     ));
+    assert!(repeats("commit-header-badges", "feat/commit-header-badges"));
+    assert!(repeats(
+        "feat-commit-header-badges",
+        "feat/commit-header-badges"
+    ));
+    assert!(repeats(
+        "repo_Commit.Header badges",
+        "feat/commit-header-badges"
+    ));
+    // A folder that only ends like the leaf, or is named otherwise, says something.
+    assert!(!repeats("GitComet", "dev"));
+    assert!(!repeats("GitComet-docs", "docs/shortcuts"));
+    assert!(!repeats("overbadges", "badges"));
+    assert!(!repeats("anything", ""));
+    assert!(!repeats("anything", "feat/"));
+}
+
+#[test]
+fn a_worktree_folder_name_is_its_last_component_or_the_whole_path() {
+    let name = super::branch_rows::worktree_folder_name;
     assert_eq!(
-        (name.as_ref(), location.as_ref()),
-        ("repo-canvas", "/tmp/demo")
+        name(std::path::Path::new("/tmp/demo/repo-canvas")).as_ref(),
+        "repo-canvas"
     );
-    let (name, location) =
-        super::branch_rows::worktree_name_and_location(std::path::Path::new("/"));
-    assert_eq!((name.as_ref(), location.as_ref()), ("/", "/"));
+    assert_eq!(name(std::path::Path::new("/")).as_ref(), "/");
 }

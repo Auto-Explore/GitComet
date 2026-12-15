@@ -283,7 +283,7 @@ impl SidebarPaneView {
                 branch: branch.as_ref().map(|name| name.to_string()),
             },
         );
-        let (name, path_label) = worktree_name_and_location(&path);
+        let name = worktree_folder_name(&path);
         let listed = this.listed_worktree(&path);
         let missing = listed.is_some_and(|worktree| worktree.missing);
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Worktree(path.clone());
@@ -300,7 +300,7 @@ impl SidebarPaneView {
                 let secs = at
                     .duration_since(std::time::UNIX_EPOCH)
                     .map_or(0, |since| since.as_secs() as i64);
-                date_time::format_relative_time(secs, ctx.now).into()
+                date_time::format_relative_time_short(secs, ctx.now).into()
             })
             .unwrap_or_default();
         let context_menu_invoker: SharedString =
@@ -308,41 +308,13 @@ impl SidebarPaneView {
         let context_menu_active =
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
         let open_worktree_repo = this.open_repo_for_workdir(&path);
-        let worktree_tab_open = open_worktree_repo.is_some();
-        let branch_badge_label =
-            worktree_branch_badge_label(branch.as_ref(), detached, open_worktree_repo);
-        let branch_menu_invoker: SharedString =
-            format!("worktree_branch_menu_{}_{}", repo_id.0, path.display()).into();
-        let branch_menu_active = ctx.active_menu() == Some(&branch_menu_invoker);
+        let head = WorktreeHead::of(branch.as_ref(), detached, open_worktree_repo);
         let lane = ctx.lane_colors.listed_worktree(listed, open_worktree_repo);
-        let branch_badge_colors = ctx
-            .lane_badge_colors(
-                lane,
-                ctx.worktree_badge_tone(&path, selected),
-                worktree_badge_colors(ctx.worktree_badge_palette, worktree_tab_open),
-            )
-            .with_menu_open(theme, branch_menu_active);
         let row_group: SharedString = format!("worktree_row_{}_{}", repo_id.0, ix).into();
         let row_debug_selector = row_group.as_ref().to_owned();
-        let selected_icon = selected.then(|| {
-            let index = lane.unwrap_or_else(|| {
-                crate::view::lane_colors::preferred_color(path.as_os_str().as_encoded_bytes())
-            });
-            lane_rgba(theme, index, LaneTone::Full)
-        });
         let row_state = components::InteractiveRowState::default()
             .selected(selected, selected_branch_row_bg(theme))
             .open(context_menu_active);
-        let (icon_path, icon_color) = if missing {
-            ("icons/warning.svg", theme.colors.status.warning.foreground)
-        } else if is_active {
-            (CURRENT_WORKTREE_ICON_PATH, branch_badge_colors.icon)
-        } else {
-            (
-                WORKTREE_ICON_PATH,
-                selected_icon.unwrap_or(ctx.icon_primary),
-            )
-        };
         // The checked-out branch's push and pull state, as on its branch row.
         let worktree_sync_marks = this.worktree_sync_marks(ctx, ix, branch.as_deref(), detached);
         // Uncommitted changes, counted as the log's worktree changes row counts them.
@@ -353,7 +325,48 @@ impl SidebarPaneView {
             theme.colors.foreground.primary
         };
 
+        // One line: what is checked out names the row, and the folder follows
+        // only when it says something the branch has not.
+        let attached = head.branch();
+        let label: SharedString = attached.cloned().unwrap_or_else(|| name.clone());
+        let folder_note = attached
+            .filter(|branch| !folder_repeats_branch(&name, branch))
+            .map(|_| name.clone());
+        let state_note: Option<(SharedString, gpui::Rgba)> = if missing {
+            Some((
+                "folder missing".into(),
+                theme.colors.status.warning.foreground,
+            ))
+        } else if attached.is_none() {
+            Some(("detached".into(), theme.colors.foreground.secondary))
+        } else {
+            None
+        };
+        let note = |selector: String, text: SharedString, color: gpui::Rgba| {
+            div()
+                .debug_selector(move || selector.clone())
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .flex()
+                .items_center()
+                .gap(ctx.gap())
+                .text_size(theme.ui_text(12.0))
+                .text_color(theme.colors.foreground.secondary)
+                .child("\u{b7}")
+                .child(
+                    components::TruncatedText::new(text.clone(), theme.ui_text(12.0))
+                        .highlights(search_label_highlights(
+                            &ctx.filter_query,
+                            &text,
+                            theme.colors.accent.foreground,
+                        ))
+                        // Explicit: TruncatedText's deferred measure misses ancestor colours.
+                        .text_color(color)
+                        .render(cx),
+                )
+        };
         let name_line = div()
+            .flex_1()
             .min_w(px(0.0))
             .text_size(theme.ui_text(14.0))
             .flex()
@@ -363,146 +376,94 @@ impl SidebarPaneView {
             .child(
                 div()
                     .debug_selector(move || format!("worktree_path_label_{ix}"))
-                    .flex_1()
                     .min_w(px(0.0))
                     .overflow_hidden()
                     .child(
-                        components::TruncatedText::new(name.clone(), theme.ui_text(14.0))
+                        components::TruncatedText::new(label.clone(), theme.ui_text(14.0))
                             .id(("worktree_path_text", ix))
                             .highlights(search_label_highlights(
                                 &ctx.filter_query,
-                                &name,
+                                &label,
                                 theme.colors.accent.foreground,
                             ))
-                            // Set the color explicitly: TruncatedText
-                            // resolves an unset color from the ambient text
-                            // style inside a deferred measure closure, which
-                            // doesn't see ancestor `text_color` — so in the
-                            // collapsed popover it would render near-black.
+                            // Explicit: TruncatedText's deferred measure misses ancestor colours.
                             .text_color(name_color)
                             .render(cx),
                     ),
             )
-            // Push and pull marks sit before the badge, as on a branch row.
-            .children(worktree_sync_marks)
-            .when_some(branch_badge_label, |row, badge_label| {
-                let (menu, key) = match &branch {
-                    Some(branch) if !detached => (
-                        PopoverKind::BranchMenu {
-                            repo_id,
-                            target: BranchMenuTarget::local(branch.as_ref()),
-                        },
-                        None,
-                    ),
-                    _ => (worktree_menu.clone(), Some(menu_key.clone())),
-                };
-                row.child(
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap(ctx.px(3.0))
-                        .px(ctx.px(6.0))
-                        .h(worktree_badge_height(
-                            ui_scale::UiScale::from_percent(ctx.ui_scale_percent)
-                                .with_appearance(theme.metrics),
-                        ))
-                        // Same control radius as the branch
-                        // rows' worktree badge; the two are
-                        // the same chip in two lists.
-                        .rounded(px(theme.radii.control))
-                        .border_1()
-                        .border_color(branch_badge_colors.border)
-                        .bg(branch_badge_colors.bg)
-                        .text_size(theme.ui_text(11.0))
-                        .text_color(branch_badge_colors.text)
-                        .id(("worktree_branch_badge", ix))
-                        .debug_selector(move || format!("worktree_branch_badge_{ix}"))
-                        .max_w_1_2()
-                        .min_w(px(0.0))
-                        .overflow_hidden()
-                        .child(ctx.svg_icon("icons/git_branch.svg", branch_badge_colors.icon, 9.0))
-                        .child(
-                            div()
-                                .debug_selector(move || format!("worktree_branch_badge_label_{ix}"))
-                                .min_w(px(0.0))
-                                .overflow_hidden()
-                                .child(
-                                    components::TruncatedText::new(
-                                        badge_label.clone(),
-                                        theme.ui_text(11.0),
-                                    )
-                                    .id(("worktree_branch_badge_text", ix))
-                                    .highlights(search_label_highlights(
-                                        &ctx.filter_query,
-                                        &badge_label,
-                                        theme.colors.accent.foreground,
-                                    ))
-                                    // Explicit color: TruncatedText resolves an
-                                    // unset color from the ambient text style in
-                                    // a deferred measure closure that misses the
-                                    // pill's `.text_color`, rendering near-black
-                                    // in the collapsed popover.
-                                    .text_color(branch_badge_colors.text)
-                                    .full_text_tooltip(this.tooltip_host.clone())
-                                    .render(cx),
-                                ),
-                        )
-                        .on_pointer_click(
-                            MouseButton::Right,
-                            sidebar_menu_click(menu.invoked_by(branch_menu_invoker), key, cx),
-                        ),
-                )
-            });
-        let name_line = match &patch {
-            Some(patch) => name_line.children(
-                ctx.trailing_spans(&patch.trailing, format!("worktree_extension_spans_{ix}")),
-            ),
-            None => name_line,
-        };
-        // The row's extra height is this line's; the default line height overflows it.
-        let detail_height = sidebar_detail_line_height(ctx.ui_scale_percent);
-        let detail_line = div()
-            .id(("worktree_detail", ix))
-            .debug_selector(move || format!("worktree_detail_{ix}"))
-            .h(detail_height)
-            .line_height(detail_height)
-            .min_w(px(0.0))
+            .when_some(folder_note, |line, folder| {
+                line.child(note(
+                    format!("worktree_folder_note_{ix}"),
+                    folder,
+                    theme.colors.foreground.secondary,
+                ))
+            })
+            .when_some(state_note, |line, (text, color)| {
+                line.child(note(format!("worktree_state_note_{ix}"), text, color))
+            })
+            // An extension's detail reads as one more note, e.g. a merge state.
+            .when_some(
+                patch.as_ref().and_then(|patch| patch.detail.as_ref()),
+                |line, detail| {
+                    line.child(
+                        ctx.detail_spans(&detail.spans, format!("worktree_extension_detail_{ix}"))
+                            .text_size(theme.ui_text(12.0))
+                            .text_color(theme.colors.foreground.secondary),
+                    )
+                },
+            );
+        let trailing = div()
+            .flex_none()
             .flex()
             .items_center()
-            .gap(ctx.gap())
+            .gap(ctx.part_gap())
             .text_size(theme.ui_text(12.0))
             .text_color(theme.colors.foreground.secondary)
-            .child(
-                div().flex_1().min_w(px(0.0)).overflow_hidden().child(
-                    components::TruncatedText::path(path_label.clone(), theme.ui_text(12.0))
-                        .id(("worktree_path_detail_text", ix))
-                        .highlights(search_label_highlights(
-                            &ctx.filter_query,
-                            &path_label,
-                            theme.colors.accent.foreground,
-                        ))
-                        // Explicit: TruncatedText's deferred measure misses ancestor colours.
-                        .text_color(theme.colors.foreground.secondary)
-                        .render(cx),
-                ),
-            )
             .children(dirty_counts)
+            // Push and pull marks sit nearest the time, as on a branch row.
+            .children(worktree_sync_marks)
+            .children(patch.as_ref().and_then(|patch| {
+                ctx.trailing_spans(&patch.trailing, format!("worktree_extension_spans_{ix}"))
+            }))
             .child(
                 div()
                     .debug_selector(move || format!("worktree_activity_{ix}"))
                     .flex_none()
                     .whitespace_nowrap()
                     .child(activity.clone()),
-            )
-            // An extension's detail follows the host's time, e.g. a merge state.
-            .when_some(
-                patch.as_ref().and_then(|patch| patch.detail.as_ref()),
-                |line, detail| {
-                    line.child(
-                        ctx.detail_spans(&detail.spans, format!("worktree_extension_detail_{ix}")),
-                    )
-                },
             );
+        // The lead column says what the row is: this tab's worktree, a missing
+        // folder, a detached HEAD, or a branch in its lane colour.
+        let lane_color = lane_rgba(
+            theme,
+            lane.unwrap_or_else(|| {
+                crate::view::lane_colors::preferred_color(path.as_os_str().as_encoded_bytes())
+            }),
+            ctx.worktree_badge_tone(&path, selected)
+                .unwrap_or(LaneTone::Full),
+        );
+        let lead = if missing {
+            ctx.tree_icon_slot(
+                "icons/warning.svg",
+                theme.colors.status.warning.foreground,
+                BRANCH_TREE_ICON_PX,
+            )
+        } else if is_active {
+            ctx.tree_icon_slot("icons/check.svg", lane_color, BRANCH_TREE_ICON_PX)
+        } else if attached.is_none() {
+            ctx.tree_icon_slot(
+                "icons/git_commit.svg",
+                ctx.icon_primary,
+                BRANCH_TREE_ICON_PX,
+            )
+        } else {
+            ctx.icon_slot(
+                div()
+                    .size(ctx.px(WORKTREE_LANE_DOT_PX))
+                    .rounded_full()
+                    .bg(lane_color),
+            )
+        };
 
         div()
             .id(("worktree_item", ix))
@@ -558,19 +519,9 @@ impl SidebarPaneView {
                     )
                 }
             })
-            .child(
-                ctx.tree_icon_slot(icon_path, icon_color, BRANCH_TREE_ICON_PX)
-                    .debug_selector(move || format!("worktree_icon_{ix}")),
-            )
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .child(name_line)
-                    .child(detail_line),
-            )
+            .child(lead.debug_selector(move || format!("worktree_icon_{ix}")))
+            .child(name_line)
+            .child(trailing)
             .on_activate(
                 false,
                 controls::ControlActivation::Composite,
@@ -612,9 +563,11 @@ impl SidebarPaneView {
     }
 }
 
-/// The worktree this tab is in: a folder with a check, in place of the plain
-/// worktree icon and the background it used to be marked with.
+/// The worktree this tab is in, in a tooltip: a folder with a check.
 const CURRENT_WORKTREE_ICON_PATH: &str = "icons/folder_check.svg";
+
+/// The dot that stands for a worktree's branch, in that branch's lane colour.
+const WORKTREE_LANE_DOT_PX: f32 = 7.0;
 
 /// A worktree row's tooltip, styled like the log's branch hover: its name in
 /// bold, its full path, when it was last used, a warning when its directory is

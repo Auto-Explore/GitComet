@@ -213,12 +213,11 @@ impl SidebarPaneView {
             ),
             None => name_line,
         };
-        let detail_height = sidebar_detail_line_height(ctx.ui_scale_percent);
         let detail_line = div()
             .id(("submodule_detail", ix))
             .debug_selector(move || format!("submodule_detail_{ix}"))
-            .h(detail_height)
-            .line_height(detail_height)
+            // The detail shares the row's one line and takes what the name leaves.
+            .flex_1()
             .min_w(px(0.0))
             .flex()
             .items_center()
@@ -331,7 +330,8 @@ impl SidebarPaneView {
                     .flex_1()
                     .min_w(px(0.0))
                     .flex()
-                    .flex_col()
+                    .items_center()
+                    .gap(ctx.part_gap())
                     .child(name_line)
                     .child(detail_line),
             )

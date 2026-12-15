@@ -105,7 +105,7 @@ fn branch_worktree_badge_aligns_to_edge_and_branch_menu_opens_on_right_click(
 }
 
 #[gpui::test]
-fn worktree_branch_badge_shows_full_tooltip_when_truncated(cx: &mut gpui::TestAppContext) {
+fn a_cut_worktree_branch_name_is_whole_in_the_rows_tooltip(cx: &mut gpui::TestAppContext) {
     // Measures Compact layout; a fresh session now defaults to Comfortable.
     cx.update(crate::appearance::pin_compact_for_test);
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
@@ -153,21 +153,25 @@ fn worktree_branch_badge_shows_full_tooltip_when_truncated(cx: &mut gpui::TestAp
     sync_view_for_tests(cx, &view);
     click_debug_selector(cx, debug_selector("worktrees_section", section_ix), 1);
 
-    let label_ix = wait_for_debug_index(cx, &view, "worktree_branch_badge_label", 128);
+    // The branch names the row; where the row cuts it, its tooltip has it whole.
+    let label_ix = wait_for_debug_index(cx, &view, "worktree_path_label", 128);
     let label_bounds = cx
-        .debug_bounds(debug_selector("worktree_branch_badge_label", label_ix))
-        .expect("expected worktree branch badge label to render");
+        .debug_bounds(debug_selector("worktree_path_label", label_ix))
+        .expect("expected the worktree's name to render");
     cx.simulate_mouse_move(label_bounds.center(), None, Modifiers::default());
     view::test_support::wait_for_native_tooltip(cx);
 
-    assert_eq!(
-        view::test_support::tooltip_text(cx, &view).map(|text| text.to_string()),
-        Some(branch)
+    let tooltip = view::test_support::tooltip_text(cx, &view).map(|text| text.to_string());
+    assert!(
+        tooltip
+            .as_deref()
+            .is_some_and(|text| text.lines().any(|line| line == branch)),
+        "expected the whole branch name in the row's tooltip, got {tooltip:?}"
     );
 }
 
 #[gpui::test]
-fn worktree_row_puts_name_and_branch_over_path_and_activity(cx: &mut gpui::TestAppContext) {
+fn worktree_row_is_one_line_from_its_icon_to_its_activity_time(cx: &mut gpui::TestAppContext) {
     // Measures Compact layout; a fresh session now defaults to Comfortable.
     cx.update(crate::appearance::pin_compact_for_test);
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
@@ -218,85 +222,47 @@ fn worktree_row_puts_name_and_branch_over_path_and_activity(cx: &mut gpui::TestA
     sync_view_for_tests(cx, &view);
     click_debug_selector(cx, debug_selector("worktrees_section", section_ix), 1);
 
-    let row_ix = wait_for_debug_index(cx, &view, "worktree_branch_badge", 128);
+    let row_ix = wait_for_debug_index(cx, &view, "worktree_path_label", 128);
     let row_selector = Box::leak(format!("worktree_row_{}_{}", repo_id.0, row_ix).into_boxed_str());
-    let branch_selector = debug_selector("worktree_branch_badge", row_ix);
-    let branch_label_selector = debug_selector("worktree_branch_badge_label", row_ix);
-    let path_selector = debug_selector("worktree_path_label", row_ix);
 
     sync_view_for_tests(cx, &view);
+    let bounds = |cx: &mut gpui::VisualTestContext, name: &'static str| {
+        cx.debug_bounds(debug_selector(name, row_ix))
+            .unwrap_or_else(|| panic!("expected {name} bounds"))
+    };
     let row_bounds = cx
         .debug_bounds(row_selector)
         .expect("expected worktree row bounds");
-    let branch_bounds = cx
-        .debug_bounds(branch_selector)
-        .expect("expected worktree branch badge bounds");
-    let branch_label_bounds = cx
-        .debug_bounds(branch_label_selector)
-        .expect("expected worktree branch badge label bounds");
-    let path_bounds = cx
-        .debug_bounds(path_selector)
-        .expect("expected worktree path label bounds");
+    let icon_bounds = bounds(cx, "worktree_icon");
+    let name_bounds = bounds(cx, "worktree_path_label");
+    let folder_bounds = bounds(cx, "worktree_folder_note");
+    let activity_bounds = bounds(cx, "worktree_activity");
 
-    // The name and its branch share the first line, above the detail line.
-    let detail_bounds = cx
-        .debug_bounds(debug_selector("worktree_detail", row_ix))
-        .expect("expected worktree detail line bounds");
-    assert_eq!(
-        path_bounds.center().y,
-        branch_bounds.center().y,
-        "expected path label {path_bounds:?} and branch badge {branch_bounds:?} on one line",
-    );
+    // Icon, name, folder note and time, in that order, on the row's one line.
     assert!(
-        row_bounds.top() <= branch_bounds.top()
-            && branch_bounds.bottom() <= detail_bounds.top()
-            && detail_bounds.bottom() <= row_bounds.bottom(),
-        "expected the name line above the detail line inside {row_bounds:?}: \
-         badge {branch_bounds:?}, detail {detail_bounds:?}",
+        icon_bounds.right() <= name_bounds.left()
+            && name_bounds.right() <= folder_bounds.left()
+            && folder_bounds.right() <= activity_bounds.left()
+            && activity_bounds.right() <= row_bounds.right(),
+        "expected icon {icon_bounds:?}, name {name_bounds:?}, folder {folder_bounds:?} and \
+         time {activity_bounds:?} left to right in {row_bounds:?}",
     );
-    assert!(
-        path_bounds.right() <= branch_bounds.left(),
-        "expected path label {path_bounds:?} to stay to the left of branch badge {branch_bounds:?}",
-    );
-    // The activity time ends the detail line; the icon centres on both lines.
-    let activity_bounds = cx
-        .debug_bounds(debug_selector("worktree_activity", row_ix))
-        .expect("expected worktree activity bounds");
-    let icon_bounds = cx
-        .debug_bounds(debug_selector("worktree_icon", row_ix))
-        .expect("expected worktree icon bounds");
-    assert!(
-        activity_bounds.size.width > px(0.0)
-            && activity_bounds.right() == detail_bounds.right()
-            && detail_bounds.top() <= activity_bounds.top()
-            && activity_bounds.bottom() <= detail_bounds.bottom(),
-        "expected activity {activity_bounds:?} at the end of detail line {detail_bounds:?}",
-    );
+    for part in [icon_bounds, name_bounds, folder_bounds, activity_bounds] {
+        assert!(
+            row_bounds.top() <= part.top() && part.bottom() <= row_bounds.bottom(),
+            "expected {part:?} inside the one-line row {row_bounds:?}",
+        );
+    }
+    assert!(activity_bounds.size.width > px(0.0));
     assert_eq!(
         icon_bounds.center().y,
         row_bounds.center().y,
         "expected icon {icon_bounds:?} centred in row {row_bounds:?}",
     );
-    assert!(
-        branch_bounds.right() - branch_bounds.left() > px(104.0),
-        "expected branch badge {branch_bounds:?} to grow beyond the old fixed cap",
-    );
-    let available_label_width = row_bounds.right() - path_bounds.left();
-    assert!(
-        branch_bounds.right() - branch_bounds.left() <= (available_label_width / 2.0) + px(1.0),
-        "expected branch badge {branch_bounds:?} to stay within half of the available label width {available_label_width:?}",
-    );
 
-    cx.simulate_mouse_move(branch_label_bounds.center(), None, Modifiers::default());
+    cx.simulate_mouse_move(name_bounds.center(), None, Modifiers::default());
     view::test_support::wait_for_native_tooltip(cx);
-    // A truncated badge would show its full label alone; the row's own
-    // tooltip (name, path, branch) is what hovering an untruncated one shows.
     let tooltip = view::test_support::tooltip_text(cx, &view).map(|text| text.to_string());
-    assert_ne!(
-        tooltip.as_deref(),
-        Some("feature/badge-expands"),
-        "expected branch badge label to fit without truncation when the row has room"
-    );
     assert!(
         tooltip
             .as_deref()
@@ -619,7 +585,9 @@ fn worktree_badge_moves_when_worktree_branch_renames(cx: &mut gpui::TestAppConte
 }
 
 #[gpui::test]
-fn worktree_branch_badge_hidden_for_detached_worktree_item(cx: &mut gpui::TestAppContext) {
+fn a_detached_worktree_item_is_named_by_its_folder_and_says_detached(
+    cx: &mut gpui::TestAppContext,
+) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
     let store_for_test = store.clone();
     let (view, cx) = cx.add_window_view(|window, cx| {
@@ -661,8 +629,8 @@ fn worktree_branch_badge_hidden_for_detached_worktree_item(cx: &mut gpui::TestAp
     );
 
     assert!(
-        find_debug_index(cx, "worktree_branch_badge", 128).is_some(),
-        "expected branch badge on detached worktree item showing (detached)"
+        find_debug_index(cx, "worktree_state_note", 128).is_some(),
+        "expected a detached worktree item to say so after its folder's name"
     );
 }
 

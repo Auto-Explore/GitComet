@@ -57,6 +57,8 @@ const BRANCH_LABEL_MIN_W_PX: f32 = 44.0;
 /// The expanded sidebar adds its content inset here so full-width
 /// backgrounds still leave room for the overlay scrollbar.
 const BRANCH_ROW_TRAILING_PAD_PX: f32 = 4.0;
+/// Between the parts of a one-line row: its name group, its counts and its time.
+const ROW_PART_GAP_PX: f32 = 8.0;
 
 /// What every row of one `render_sidebar_rows` call shares, built once per
 /// call. Its methods are the shared row pieces (icons, slots, indents).
@@ -358,6 +360,10 @@ impl SidebarRowContext {
 
     fn tree_icon_slot(&self, path: &'static str, color: gpui::Rgba, size_px: f32) -> gpui::Div {
         self.icon_slot(self.svg_icon(path, color, size_px))
+    }
+
+    pub(in crate::view) fn part_gap(&self) -> Pixels {
+        self.px(ROW_PART_GAP_PX)
     }
 
     pub(in crate::view) fn gap(&self) -> Pixels {
@@ -1268,19 +1274,32 @@ fn tone_color(theme: AppTheme, tone: gitcomet_extension_api::SidebarTone) -> gpu
     }
 }
 
-/// A worktree row's two labels: its folder's name, and on line 2 where that
-/// folder sits, since the name already says which folder it is.
-pub(in crate::view::rows) fn worktree_name_and_location(
-    path: &std::path::Path,
-) -> (SharedString, SharedString) {
+/// Whether a worktree's folder is named after its branch, as `repo-leaf`,
+/// `leaf` or the branch with its slashes flattened: such a folder says nothing
+/// the branch has not said, so the row leaves it out.
+pub(in crate::view::rows) fn folder_repeats_branch(folder: &str, branch: &str) -> bool {
+    let tidy = |text: &str| -> String {
+        text.chars()
+            .map(|c| match c {
+                '_' | '.' | ' ' | '/' => '-',
+                c => c.to_ascii_lowercase(),
+            })
+            .collect()
+    };
+    let folder = tidy(folder);
+    let leaf = tidy(branch.rsplit('/').next().unwrap_or(branch));
+    let ends_with_name = |name: &str| {
+        folder
+            .strip_suffix(name)
+            .is_some_and(|rest| rest.is_empty() || rest.ends_with('-'))
+    };
+    !leaf.is_empty() && (ends_with_name(&leaf) || ends_with_name(&tidy(branch)))
+}
+
+/// The name of a worktree's folder, or its whole path when it has none.
+pub(in crate::view::rows) fn worktree_folder_name(path: &std::path::Path) -> SharedString {
     match path.file_name() {
-        Some(name) => (
-            name.to_string_lossy().into_owned().into(),
-            crate::view::path_display::home_relative_display(path.parent().unwrap_or(path)),
-        ),
-        None => {
-            let whole = crate::view::path_display::home_relative_display(path);
-            (whole.clone(), whole)
-        }
+        Some(name) => name.to_string_lossy().into_owned().into(),
+        None => crate::view::path_display::home_relative_display(path),
     }
 }

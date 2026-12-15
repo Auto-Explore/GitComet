@@ -549,22 +549,17 @@ mod tests {
 
     #[test]
     fn rows_taller_than_a_line_move_everything_below_them() {
-        let worktree = || BranchSidebarRow::WorktreeItem {
-            path: "/tmp/w".into(),
-            branch: None,
-            detached: false,
-            is_active: false,
-        };
+        // A decorated row's detail line and an empty section's card are the
+        // rows taller than a line.
+        use branch_sidebar::RowHeight;
         let rows = [
-            BranchSidebarRow::SectionSpacer,
-            worktree(),
-            worktree(),
-            BranchSidebarRow::EmptyCard {
-                section: branch_sidebar::EmptySection::Worktrees,
-            },
-            BranchSidebarRow::SectionSpacer,
+            RowHeight::Line,
+            RowHeight::TwoLine,
+            RowHeight::TwoLine,
+            RowHeight::Card,
+            RowHeight::Line,
         ];
-        let heights: Vec<_> = rows.iter().map(BranchSidebarRow::height).collect();
+        let heights = rows.to_vec();
         let tops = RowTops::new(
             &heights,
             RowMetrics {

@@ -461,10 +461,8 @@ impl BranchSidebarRow {
         match self {
             Self::EmptyCard { section } if section.has_action() => RowHeight::Card,
             Self::EmptyCard { .. } => RowHeight::ShortCard,
-            Self::WorktreeItem { .. }
-            | Self::StashItem { .. }
-            | Self::SubmoduleItem { .. }
-            | Self::ContributionItem { two_line: true, .. } => RowHeight::TwoLine,
+            // Built-in rows are one line; only an extension's detail adds a second.
+            Self::ContributionItem { two_line: true, .. } => RowHeight::TwoLine,
             _ => RowHeight::Line,
         }
     }

@@ -126,10 +126,10 @@ fn sidebar_stash_row_click_reveals_the_stash_commit(cx: &mut gpui::TestAppContex
     );
 }
 
-/// Stash and submodule rows are two lines, like worktree rows: the name, then
-/// `stash@{N}` with branch and age, or folder, SHA and branch.
+/// Stash and submodule rows are one line, like worktree rows: the name, then
+/// on the same line the branch and age, or folder, SHA and branch.
 #[gpui::test]
-fn stash_and_submodule_rows_are_two_lines(cx: &mut gpui::TestAppContext) {
+fn stash_and_submodule_rows_are_one_line(cx: &mut gpui::TestAppContext) {
     let mut state = stash_fixture();
     {
         let repo = &mut Arc::make_mut(&mut state).repos[0];
@@ -175,16 +175,13 @@ fn stash_and_submodule_rows_are_two_lines(cx: &mut gpui::TestAppContext) {
     cx.simulate_resize(gpui::size(px(1100.0), px(1400.0)));
     test_support::redraw(cx);
 
-    let (line, detail) = cx.update(|_window, app| {
+    let line = cx.update(|_window, app| {
         let percent = crate::ui_scale::current(app).percent;
-        (
-            crate::view::rows::sidebar::sidebar_list_row_height(AppTheme::current(app), percent),
-            crate::view::rows::sidebar::sidebar_detail_line_height(percent),
-        )
+        crate::view::rows::sidebar::sidebar_list_row_height(AppTheme::current(app), percent)
     });
     let newest = cx.debug_bounds("stash_sidebar_row_0").expect("stash row 0");
     let older = cx.debug_bounds("stash_sidebar_row_1").expect("stash row 1");
-    assert_eq!(newest.size.height, line + detail);
+    assert_eq!(newest.size.height, line);
     assert_eq!(older.top(), newest.bottom());
     assert!(cx.debug_bounds("stash_branch_0").is_some());
     assert!(cx.debug_bounds("stash_age_0").is_some());
@@ -195,7 +192,7 @@ fn stash_and_submodule_rows_are_two_lines(cx: &mut gpui::TestAppContext) {
                 .map(|bounds| (ix, bounds))
         })
         .expect("the submodule row is painted");
-    assert_eq!(submodule.size.height, line + detail);
+    assert_eq!(submodule.size.height, line);
     for cell in ["parent", "sha", "branch"] {
         assert!(
             cx.debug_bounds(format!("submodule_{cell}_{ix}").leak())

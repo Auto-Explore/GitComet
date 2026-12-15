@@ -2063,10 +2063,10 @@ fn the_empty_stashes_card_has_no_action_line(cx: &mut gpui::TestAppContext) {
     assert_eq!(card.size.height, row_height * 2.0);
 }
 
-/// A worktree row is a line plus a detail line, and the row after it starts
-/// at its bottom: the list places rows by their own heights.
+/// A worktree row is one line, and the row after it starts at its bottom:
+/// the list places rows by their own heights.
 #[gpui::test]
-fn worktree_rows_are_two_lines_and_stack_by_their_heights(cx: &mut gpui::TestAppContext) {
+fn worktree_rows_are_one_line_and_stack_by_their_heights(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
     let (view, cx) = cx
@@ -2103,21 +2103,18 @@ fn worktree_rows_are_two_lines_and_stack_by_their_heights(cx: &mut gpui::TestApp
                 .expect("expected the worktree rows")
         })
     });
-    let (line, detail) = cx.update(|_window, app| {
+    let line = cx.update(|_window, app| {
         let percent = crate::ui_scale::current(app).percent;
-        (
-            crate::view::rows::sidebar::sidebar_list_row_height(AppTheme::current(app), percent),
-            crate::view::rows::sidebar::sidebar_detail_line_height(percent),
-        )
+        crate::view::rows::sidebar::sidebar_list_row_height(AppTheme::current(app), percent)
     });
     let row = |cx: &mut gpui::VisualTestContext, ix: usize| {
         cx.debug_bounds(format!("worktree_row_1_{ix}").leak())
             .expect("expected a worktree row")
     };
     let (upper, lower) = (row(cx, first), row(cx, first + 1));
-    assert_eq!(upper.size.height, line + detail);
+    assert_eq!(upper.size.height, line);
     assert_eq!(lower.top(), upper.bottom());
-    assert_eq!(lower.size.height, line + detail);
+    assert_eq!(lower.size.height, line);
 }
 
 /// Flat sections (worktrees, stashes, tags) have nothing to toggle, so their
@@ -3638,8 +3635,10 @@ fn clicking_a_branch_or_clean_worktree_distinguishes_rows_at_the_same_commit(
     }
 }
 
+/// A worktree row has one menu wherever it is right-clicked; its branch's own
+/// menu is on that branch's row.
 #[gpui::test]
-fn worktree_row_right_click_opens_the_badges_branch_menu_or_the_worktree_menu(
+fn worktree_row_right_click_opens_the_worktree_menu_everywhere_on_the_row(
     cx: &mut gpui::TestAppContext,
 ) {
     use crate::test_support::painted_control_quads as paint;
@@ -3663,10 +3662,8 @@ fn worktree_row_right_click_opens_the_badges_branch_menu_or_the_worktree_menu(
     let branch_ix = sidebar_row_index(cx, &view, |row| {
         matches!(row, BranchSidebarRow::Branch { .. })
     });
-    let branch_badge: &'static str = format!("worktree_branch_badge_{ix}").leak();
     let worktree_badge: &'static str = format!("branch_worktree_badge_{branch_ix}").leak();
     let worktree_row: &'static str = format!("worktree_row_1_{ix}").leak();
-    let branch_rest = paint(cx, branch_badge);
     let worktree_rest = paint(cx, worktree_badge);
     let row_rest = paint(cx, worktree_row);
 
@@ -3679,17 +3676,6 @@ fn worktree_row_right_click_opens_the_badges_branch_menu_or_the_worktree_menu(
         test_support::right_click_menu(cx, &view, selector)
     };
 
-    assert_eq!(
-        right_click(cx, branch_badge),
-        Some(PopoverKind::BranchMenu {
-            repo_id: RepoId(1),
-            target: BranchMenuTarget::local("feature"),
-        })
-    );
-    test_support::assert_active_badge(cx, branch_badge);
-    assert_eq!(paint(cx, worktree_badge), worktree_rest);
-    assert_eq!(paint(cx, worktree_row), row_rest);
-
     let menu = PopoverKind::worktree(
         RepoId(1),
         WorktreePopoverKind::Menu {
@@ -3699,23 +3685,76 @@ fn worktree_row_right_click_opens_the_badges_branch_menu_or_the_worktree_menu(
     );
     assert_eq!(right_click(cx, worktree_badge), Some(menu.clone()));
     test_support::assert_active_badge(cx, worktree_badge);
-    assert_eq!(paint(cx, branch_badge), branch_rest);
     assert_eq!(paint(cx, worktree_row), row_rest);
 
     for elsewhere in [
         format!("worktree_path_label_{ix}"),
-        format!("worktree_detail_{ix}"),
+        format!("worktree_activity_{ix}"),
         format!("worktree_icon_{ix}"),
     ] {
         assert_eq!(right_click(cx, elsewhere.leak()), Some(menu.clone()));
         assert_ne!(paint(cx, worktree_row), row_rest);
         assert_eq!(paint(cx, worktree_badge), worktree_rest);
-        assert_eq!(paint(cx, branch_badge), branch_rest);
     }
 }
 
+/// A worktree row is named by its branch. Its folder follows as a note only
+/// when the folder is not named after that branch, and a missing folder says so.
 #[gpui::test]
-fn detached_badge_highlights_for_its_worktree_menu(cx: &mut gpui::TestAppContext) {
+fn a_worktree_row_adds_its_folder_only_when_it_differs_from_the_branch(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let notes = |cx: &mut gpui::VisualTestContext, ix: usize| {
+        (
+            cx.debug_bounds(format!("worktree_folder_note_{ix}").leak())
+                .is_some(),
+            cx.debug_bounds(format!("worktree_state_note_{ix}").leak())
+                .is_some(),
+        )
+    };
+    // Each case gets its own revision, or the view keeps the rows it has.
+    let with_worktree = |path: &str, missing: bool, rev: u64| {
+        let mut state = state_with_linked_worktree("c0ffee");
+        let Loadable::Ready(worktrees) = &mut state.repos[0].worktrees else {
+            unreachable!()
+        };
+        let linked = &mut Arc::make_mut(worktrees)[0];
+        linked.path = PathBuf::from(path);
+        linked.missing = missing;
+        state.repos[0].worktrees_rev = rev;
+        state
+    };
+    // `/tmp/linked-worktree` on `feature`: the folder says something new.
+    let ix = draw_worktree_row(
+        cx,
+        &store,
+        &view,
+        with_worktree("/tmp/linked-worktree", false, 2),
+    );
+    assert_eq!(notes(cx, ix), (true, false));
+    // `/tmp/repo-feature` on `feature`: the folder only repeats the branch.
+    let ix = draw_worktree_row(
+        cx,
+        &store,
+        &view,
+        with_worktree("/tmp/repo-feature", false, 3),
+    );
+    assert_eq!(notes(cx, ix), (false, false));
+    let ix = draw_worktree_row(
+        cx,
+        &store,
+        &view,
+        with_worktree("/tmp/repo-feature", true, 4),
+    );
+    assert_eq!(notes(cx, ix), (false, true));
+}
+
+/// A detached worktree says so in a note, and that note is part of the row.
+#[gpui::test]
+fn a_detached_worktree_row_says_so_and_opens_the_worktree_menu(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
@@ -3734,12 +3773,11 @@ fn detached_badge_highlights_for_its_worktree_menu(cx: &mut gpui::TestAppContext
         },
     );
     let ix = draw_worktree_row(cx, &store, &view, state);
-    let selector: &'static str = format!("worktree_branch_badge_{ix}").leak();
+    let selector: &'static str = format!("worktree_state_note_{ix}").leak();
     assert_eq!(
         test_support::right_click_menu(cx, &view, selector),
         Some(menu)
     );
-    test_support::assert_active_badge(cx, selector);
 }
 
 /// The Stashes and Tags headers open their own section menus on right-click,

@@ -144,7 +144,7 @@ The [sidebar heading](../crates/gitcomet-ui-gpui/src/view/panes/sidebar/header.r
 
 ## Branch sidebar list
 
-The branch sidebar is one [virtualized list](../crates/gitcomet-ui-kit/src/variable_height_list.rs) that builds only the rows in view; a row is one line, two lines (worktrees, stashes, submodules, and any row an extension gives a detail line) or a three-line empty-section card.
+The branch sidebar is one [virtualized list](../crates/gitcomet-ui-kit/src/variable_height_list.rs) that builds only the rows in view; a row is one line, two lines (a contributed row with a detail line, or a tag or git-annex row an extension gives one) or a three-line empty-section card. Worktree, stash and submodule rows stay one line: an extension's detail for them reads as a note after the name.
 
 Extensions add to it from data, never views:
 

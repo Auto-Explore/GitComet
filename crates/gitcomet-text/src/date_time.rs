@@ -432,6 +432,36 @@ pub fn format_relative_time(unix_secs: i64, now: std::time::SystemTime) -> Strin
     }
 }
 
+/// An age in at most three characters plus a unit, for a narrow column:
+/// `now`, `45s`, `22m`, `12h`, `6d`, `3w`, `5mo`, `2y`. The breakpoints
+/// match [`format_relative_time`], so the two never disagree about the unit.
+pub fn format_relative_time_short(unix_secs: i64, now: std::time::SystemTime) -> String {
+    let now_secs = match now.duration_since(std::time::UNIX_EPOCH) {
+        Ok(d) => d.as_secs() as i64,
+        Err(e) => -(e.duration().as_secs() as i64),
+    };
+    // Saturate: the timestamp is untrusted, as in `format_relative_time`.
+    let delta = now_secs.saturating_sub(unix_secs);
+    let days = delta / 86_400;
+    if delta < 10 {
+        "now".to_string()
+    } else if delta < 60 {
+        format!("{delta}s")
+    } else if delta < 3_600 {
+        format!("{}m", delta / 60)
+    } else if delta < 86_400 {
+        format!("{}h", delta / 3_600)
+    } else if days < 7 {
+        format!("{days}d")
+    } else if days < 30 {
+        format!("{}w", days / 7)
+    } else if days < 365 {
+        format!("{}mo", days / 30)
+    } else {
+        format!("{}y", days / 365)
+    }
+}
+
 /// An age that reads at a glance: relative within a week, "last week" for
 /// the week before, then the day ("Oct 4"), with its year once it is not
 /// this year's ("Dec 21, 2025").
@@ -665,6 +695,28 @@ mod tests {
         assert_eq!(at(60 * 86_400), "2 months ago");
         assert_eq!(at(365 * 86_400), "1 year ago");
         assert_eq!(at(800 * 86_400), "2 years ago");
+    }
+
+    #[test]
+    fn format_relative_time_short_covers_all_breakpoints_and_extremes() {
+        let now = UNIX_EPOCH + Duration::from_secs(10_000_000_000);
+        let at = |secs_ago: i64| format_relative_time_short(10_000_000_000_i64 - secs_ago, now);
+
+        assert_eq!(at(-50), "now");
+        assert_eq!(at(9), "now");
+        assert_eq!(at(45), "45s");
+        assert_eq!(at(22 * 60), "22m");
+        assert_eq!(at(3_599), "59m");
+        assert_eq!(at(12 * 3_600), "12h");
+        assert_eq!(at(6 * 86_400), "6d");
+        assert_eq!(at(7 * 86_400), "1w");
+        assert_eq!(at(29 * 86_400), "4w");
+        assert_eq!(at(30 * 86_400), "1mo");
+        assert_eq!(at(364 * 86_400), "12mo");
+        assert_eq!(at(800 * 86_400), "2y");
+        // An untrusted timestamp at either extreme must not overflow.
+        assert!(format_relative_time_short(i64::MIN, now).ends_with('y'));
+        assert_eq!(format_relative_time_short(i64::MAX, now), "now");
     }
 
     #[test]
