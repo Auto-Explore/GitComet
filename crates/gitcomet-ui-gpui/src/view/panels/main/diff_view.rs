@@ -440,28 +440,8 @@ impl DiffRenderer {
                     .dispatch(Msg::CloseInlineSubmoduleDiff { repo_id });
                 handled = true;
             }
-            if !handled
-                && self.diff_panel_focus_handle.is_focused(window)
-                && self
-                    .commands
-                    .navigation
-                    .as_ref()
-                    .is_some_and(|nav| nav.can_focus_review_files(window, cx))
-            {
-                self.commands.defer(
-                    DiffCommand::FocusReviewFiles {
-                        window: window.window_handle(),
-                    },
-                    cx,
-                );
-                handled = true;
-            }
-            if !handled
-                && self.store.policy.escape_clears_target
-                && let Some(repo_id) = self.active_repo_id()
-            {
-                self.close_diff_on_escape(repo_id, window, cx);
-                handled = true;
+            if !handled {
+                handled = self.escape_from_diff(window, cx);
             }
         }
 

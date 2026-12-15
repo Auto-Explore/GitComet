@@ -134,17 +134,19 @@ impl GitCometView {
         window.focus(&focus, cx);
     }
 
+    /// Returns whether it ran: not while an overlay, a prompt or the terminal
+    /// holds `window`'s keyboard.
     pub(in crate::view) fn navigate_review(
         &mut self,
         navigation: ReviewNavigation,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
-    ) {
+    ) -> bool {
         if self.view_mode != GitCometViewMode::Normal
             || self.background_hovers_blocked(cx)
             || self.focused_terminal_viewport(window, cx).is_some()
         {
-            return;
+            return false;
         }
         self.dismiss_hover_popovers(cx);
         match navigation {
@@ -213,5 +215,6 @@ impl GitCometView {
             }
         }
         cx.notify();
+        true
     }
 }

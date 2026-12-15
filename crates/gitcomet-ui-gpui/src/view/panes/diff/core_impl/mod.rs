@@ -216,19 +216,37 @@ impl DiffRenderer {
         });
     }
 
-    /// Escape's last step closes the diff, except in a window of its own:
-    /// there Escape closes only the diff's search and menus, never the window.
-    pub(in crate::view) fn close_diff_on_escape(
+    /// Escape's last steps, once the diff's search and inline submodule are
+    /// closed: from the focused diff to its files, or else close the diff.
+    /// A diff in a window of its own stays open, and Escape anywhere in that
+    /// window gives the keyboard back to the main window, at its files.
+    pub(in crate::view) fn escape_from_diff(
         &mut self,
-        repo_id: RepoId,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
-    ) {
-        if self.effective_placement() == DiffPlacement::ExternalWindow {
-            return;
+    ) -> bool {
+        let to_files = self.effective_placement() == DiffPlacement::ExternalWindow
+            || (self.diff_panel_focus_handle.is_focused(window)
+                && self
+                    .commands
+                    .navigation
+                    .as_ref()
+                    .is_some_and(|nav| nav.can_focus_review_files(window, cx)));
+        if to_files {
+            let window = window.window_handle();
+            self.commands
+                .defer(DiffCommand::FocusReviewFiles { window }, cx);
+            return true;
         }
+        let Some(repo_id) = self
+            .active_repo_id()
+            .filter(|_| self.store.policy.escape_clears_target)
+        else {
+            return false;
+        };
         self.clear_status_multi_selection(repo_id, cx);
         self.close_diff_or_cancel(repo_id, window, cx);
+        true
     }
 
     pub(in crate::view) fn clear_diff_selection_or_exit(

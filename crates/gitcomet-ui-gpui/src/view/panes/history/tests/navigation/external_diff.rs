@@ -280,7 +280,7 @@ fn the_window_stays_while_the_diff_changes(cx: &mut gpui::TestAppContext) {
 /// The diff's ×, the window's own close and a diff closed from elsewhere
 /// each close the window and the diff. The placement stays, so the next
 /// diff opens a window again. Escape is not one of them: see
-/// `keys::escape_never_closes_the_window`.
+/// `keys::escape_in_the_diff_window_returns_the_keyboard_to_the_files`.
 #[gpui::test]
 fn every_way_of_closing_closes_the_diff_and_its_window(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);

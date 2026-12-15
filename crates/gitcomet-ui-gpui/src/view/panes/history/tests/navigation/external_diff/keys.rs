@@ -220,29 +220,56 @@ fn the_title_bar_close_closes_the_diff(cx: &mut gpui::TestAppContext) {
     );
 }
 
-/// Escape closes the diff window's search, but never the window or its
-/// diff, wherever the keyboard is in it.
+/// Escape in the diff's window closes its search first. Otherwise it brings
+/// the main window forward with the keyboard on the changed files, from
+/// wherever the keyboard was in the diff's window, and leaves the diff and
+/// its window open. `Enter`'s step, to the diff, crosses back.
 #[gpui::test]
-fn escape_never_closes_the_window(cx: &mut gpui::TestAppContext) {
+fn escape_in_the_diff_window_returns_the_keyboard_to_the_files(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
-    let window = fixture.open_external(cx, 0);
+    let _ = open_files(&fixture, cx);
+    let window = fixture.external_window(cx).expect("detached diff");
+    let main = cx.update(|window, _| window.window_handle());
+    let active = |cx: &mut gpui::VisualTestContext| cx.cx.update(|app| app.active_window());
+    let files_focused = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, app| {
+            fixture
+                .root
+                .read(app)
+                .details_pane
+                .read(app)
+                .review_file_focus(crate::view::rows::FileListId::CommitFiles)
+                .is_focused(window)
+        })
+    };
     // A close would reach the store on its own thread: give it the time.
-    let still_open = |cx: &mut gpui::VisualTestContext, what: &str| {
+    let back_on_the_files = |cx: &mut gpui::VisualTestContext, what: &str| {
         for _ in 0..20 {
             sync_view_with_store(cx, &fixture.root);
             std::thread::sleep(Duration::from_millis(10));
         }
         assert_eq!(fixture.external_window(cx), Some(window), "{what}");
         assert!(fixture.shown_diff().is_some(), "{what}: the diff stays");
+        assert_eq!(
+            active(cx),
+            Some(main),
+            "{what}: the main window comes forward"
+        );
+        assert!(files_focused(cx), "{what}: the keyboard is on the files");
     };
-    let mut external = drawn(window, cx);
-    external.update(|window, app| {
-        let focus = fixture.diff.read(app).diff_panel_focus_handle.clone();
-        window.focus(&focus, app);
-    });
-    external.simulate_keystrokes("escape");
-    still_open(cx, "Escape on the diff");
+    let into_the_diff = |cx: &mut gpui::VisualTestContext| {
+        fixture.navigate(cx, ReviewNavigation::Diff);
+        let mut external = drawn(window, cx);
+        assert_eq!(fixture.focused_stop(&mut external), MainStop::Diff);
+        assert_eq!(active(cx), Some(window));
+        external
+    };
 
+    let mut external = into_the_diff(cx);
+    external.simulate_keystrokes("escape");
+    back_on_the_files(cx, "Escape on the diff");
+
+    let mut external = into_the_diff(cx);
     external.simulate_keystrokes("secondary-f");
     let mut external = drawn(window, cx);
     assert!(external.debug_bounds("diff_search_overlay").is_some());
@@ -252,13 +279,199 @@ fn escape_never_closes_the_window(cx: &mut gpui::TestAppContext) {
         external.debug_bounds("diff_search_overlay").is_none(),
         "Escape closes the search"
     );
+    assert_eq!(
+        active(cx),
+        Some(window),
+        "and leaves the keyboard in the diff"
+    );
     external.simulate_keystrokes("escape");
-    still_open(cx, "Escape after the search closed");
+    back_on_the_files(cx, "Escape after the search closed");
 
+    let mut external = into_the_diff(cx);
     external.update(|window, app| {
         crate::app::install_global_diff_shortcut_fallback_for_test(app);
         window.blur(app);
     });
     external.simulate_keystrokes("escape");
-    still_open(cx, "Escape with nothing focused");
+    back_on_the_files(cx, "Escape with nothing focused");
+}
+
+/// A commit's diffs read with the keyboard alone, across both windows:
+/// History, its files, the diff in its own window, and back to History for
+/// the next commit, with the diff's window open throughout.
+#[gpui::test]
+fn the_keyboard_alone_walks_history_files_and_the_diff_window(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let _ = open_files(&fixture, cx);
+    let window = fixture.external_window(cx).expect("detached diff");
+    let main = cx.update(|window, _| window.window_handle());
+    let active = |cx: &mut gpui::VisualTestContext| cx.cx.update(|app| app.active_window());
+    let files_focused = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, app| {
+            fixture
+                .root
+                .read(app)
+                .details_pane
+                .read(app)
+                .review_file_focus(crate::view::rows::FileListId::CommitFiles)
+                .is_focused(window)
+        })
+    };
+
+    fixture.focus_stop(cx, MainStop::History);
+    cx.simulate_keystrokes("enter");
+    sync_view_with_store(cx, &fixture.root);
+    assert!(files_focused(cx), "Enter in History: to the files");
+
+    cx.simulate_keystrokes("enter");
+    sync_view_with_store(cx, &fixture.root);
+    let mut external = drawn(window, cx);
+    assert_eq!(
+        active(cx),
+        Some(window),
+        "Enter on a file: to the diff's window"
+    );
+    assert_eq!(fixture.focused_stop(&mut external), MainStop::Diff);
+
+    external.simulate_keystrokes("escape");
+    sync_view_with_store(cx, &fixture.root);
+    assert_eq!(
+        active(cx),
+        Some(main),
+        "Escape in the diff: back to the main window"
+    );
+    assert!(files_focused(cx), "at the files");
+
+    cx.simulate_keystrokes("escape");
+    sync_view_with_store(cx, &fixture.root);
+    assert_eq!(
+        fixture.focused_stop(cx),
+        MainStop::History,
+        "Escape again: History"
+    );
+    cx.simulate_keystrokes("down");
+    sync_view_with_store(cx, &fixture.root);
+    fixture.assert_commit(cx, 1);
+    assert_eq!(
+        fixture.external_window(cx),
+        Some(window),
+        "the diff's window stays"
+    );
+    assert!(fixture.shown_diff().is_some(), "and its diff");
+}
+
+/// Escape typed in the diff's window takes the keyboard to the files even
+/// when the main window's terminal had it last. An open command palette
+/// there keeps the main window back: the diff's window stays in front.
+#[gpui::test]
+fn escape_in_the_diff_window_passes_a_terminal_but_not_the_palette(cx: &mut gpui::TestAppContext) {
+    use crate::view::mod_helpers::{RepoTerminalSession, TerminalInstance};
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let _ = open_files(&fixture, cx);
+    let window = fixture.external_window(cx).expect("detached diff");
+    let main = cx.update(|window, _| window.window_handle());
+    let active = |cx: &mut gpui::VisualTestContext| cx.cx.update(|app| app.active_window());
+    let files_focused = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, app| {
+            fixture
+                .root
+                .read(app)
+                .details_pane
+                .read(app)
+                .review_file_focus(crate::view::rows::FileListId::CommitFiles)
+                .is_focused(window)
+        })
+    };
+    let terminal_focused = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|window, app| {
+            fixture
+                .root
+                .read(app)
+                .focused_terminal_viewport(window, app)
+                .is_some()
+        })
+    };
+    let into_the_diff = |cx: &mut gpui::VisualTestContext| {
+        let mut external = drawn(window, cx);
+        external.update(|window, app| {
+            let focus = fixture.diff.read(app).diff_panel_focus_handle.clone();
+            window.focus(&focus, app);
+            window.activate();
+        });
+        external.run_until_parked();
+        assert_eq!(active(cx), Some(window));
+        external
+    };
+    cx.update(|window, app| {
+        fixture.root.update(app, |root, cx| {
+            let focus = cx.focus_handle();
+            let viewport_focus = focus.clone();
+            let viewport = cx.new(move |cx| {
+                gitcomet_ui_terminal::TerminalViewportView::with_backend(
+                    viewport_focus,
+                    None,
+                    None,
+                    cx,
+                )
+            });
+            let instance = TerminalInstance {
+                focus_handle: focus.clone(),
+                pty_sender: None,
+                child_pid: None,
+                events_rx: None,
+                connected: true,
+                viewport,
+                session_seq: 1,
+                title: "terminal".into(),
+                pending_input: None,
+            };
+            root.terminal_sessions.insert(
+                RepoId(1),
+                RepoTerminalSession {
+                    workdir: PathBuf::from("/repository"),
+                    repo_name: "repository".into(),
+                    instances: vec![instance],
+                    active_index: 0,
+                },
+            );
+            root.active_bottom_panel.insert(
+                RepoId(1),
+                crate::view::mod_helpers::BottomPanelTab::Terminal,
+            );
+            window.focus(&focus, cx);
+            cx.notify();
+        });
+    });
+    sync_view_with_store(cx, &fixture.root);
+
+    assert!(
+        terminal_focused(cx),
+        "the main window's keyboard is in its terminal"
+    );
+
+    // Losing the keyboard to the diff's window clears the main window's focus,
+    // terminal and all, so the terminal never stands in Escape's way.
+    let mut external = into_the_diff(cx);
+    sync_view_with_store(cx, &fixture.root);
+    assert!(cx.update(|window, app| window.focused(app).is_none()));
+    external.simulate_keystrokes("escape");
+    sync_view_with_store(cx, &fixture.root);
+    assert_eq!(active(cx), Some(main), "the main window comes forward");
+    assert!(files_focused(cx), "with the keyboard on the files");
+    assert!(!terminal_focused(cx), "not in the terminal");
+
+    cx.update(|_, app| {
+        fixture
+            .root
+            .update(app, |root, _| root.command_palette_open = true)
+    });
+    let mut external = into_the_diff(cx);
+    external.simulate_keystrokes("escape");
+    sync_view_with_store(cx, &fixture.root);
+    assert_eq!(
+        active(cx),
+        Some(window),
+        "the palette keeps the main window"
+    );
+    assert_eq!(fixture.focused_stop(&mut external), MainStop::Diff);
 }

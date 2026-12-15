@@ -16,19 +16,33 @@ fn with_root_in_window(
     });
 }
 
+/// Escape's step from the diff to its files. From the diff's own window the
+/// keyboard goes back to the window that opened it, whose files these are.
+/// That window comes forward only once the keyboard is there: not over an
+/// overlay or prompt that holds it.
+fn focus_review_files(
+    root: &WeakEntity<GitCometView>,
+    origin: gpui::AnyWindowHandle,
+    cx: &mut App,
+) {
+    let Some(main) = root.upgrade().map(|root| root.read(cx).window_handle) else {
+        return;
+    };
+    let files = super::review_navigation::ReviewNavigation::Files { from_graph: false };
+    with_root_in_window(root, main, cx, |root, window, cx| {
+        if root.navigate_review(files, window, cx) && origin != main {
+            window.activate();
+        }
+    });
+}
+
 pub(super) fn for_window(root: WeakEntity<GitCometView>) -> DiffCommands {
     let navigation = Rc::new(WindowNavigation(root.clone()));
     DiffCommands {
         navigation: Some(navigation),
         dispatch: Some(Rc::new(move |command, cx| {
             if let DiffCommand::FocusReviewFiles { window } = command {
-                with_root_in_window(&root, window, cx, |root, window, cx| {
-                    root.navigate_review(
-                        super::review_navigation::ReviewNavigation::Files { from_graph: false },
-                        window,
-                        cx,
-                    );
-                });
+                focus_review_files(&root, window, cx);
                 return;
             }
             if let DiffCommand::OpenHostedMenu {

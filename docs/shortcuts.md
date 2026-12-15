@@ -246,8 +246,16 @@ remembers its choice, the divider height, and the external window's position and
 size. Closing the external window closes the diff. The next diff opens in a new
 window in the saved position, or over the main window if none is saved yet. A
 window closed in full screen comes back at its normal size and position.
-`Escape` in the external window closes its search or menu but never the window:
-close it with its close button or the diff's ×.
+
+With the external window, the same `Enter` and `Escape` steps cross between the
+two windows:
+
+- `Enter` on a changed file brings the diff's window forward with the keyboard
+  in the diff.
+- `Escape` in the diff's window closes its search or menu first. Otherwise it
+  brings the main window forward with the keyboard on the changed files, or on
+  History when no file can take it. The diff's window stays open; close it with
+  its close button or the diff's ×.
 
 In a split:
 
