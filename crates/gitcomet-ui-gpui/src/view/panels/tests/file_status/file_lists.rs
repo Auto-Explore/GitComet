@@ -173,7 +173,7 @@ fn commit_details_file_right_click_only_opens_menu_for_added_modified_and_delete
         let _ = window.draw(app);
     });
 
-    for (ix, (path, _kind)) in files.iter().enumerate() {
+    for (ix, (path, kind)) in files.iter().enumerate() {
         let row_selector = format!("commit_file_{}_{}", repo_id.0, ix);
         let row_bounds = cx
             .debug_bounds(Box::leak(row_selector.into_boxed_str()))
@@ -205,10 +205,14 @@ fn commit_details_file_right_click_only_opens_menu_for_added_modified_and_delete
 
         assert_eq!(
             popover_kind,
-            Some(PopoverKind::CommitFileMenu {
+            Some(PopoverKind::ChangeFileMenu {
                 repo_id,
-                commit_id: gitcomet_core::domain::CommitId(commit_sha.clone().into()),
-                path: path.clone(),
+                target: gitcomet_core::domain::DiffTarget::commit(
+                    gitcomet_core::domain::CommitId(commit_sha.clone().into()),
+                    path.clone()
+                ),
+                kind: *kind,
+                is_submodule: false,
             })
         );
         assert_eq!(diff_target, Some(initial_target.clone()));

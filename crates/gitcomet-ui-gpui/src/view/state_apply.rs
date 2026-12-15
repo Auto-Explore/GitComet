@@ -398,6 +398,56 @@ impl GitCometView {
         FeedbackProgress { hooks, operations }
     }
 
+    fn show_command_results(
+        &mut self,
+        next_repo: &RepoState,
+        entries: &[gitcomet_state::model::CommandLogEntry],
+        error_reports: &mut Vec<ErrorReport>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        for entry in entries {
+            cx.emit(CommandResultShown {
+                repo_id: next_repo.id,
+                entry: entry.clone(),
+            });
+            if entry.source == gitcomet_state::model::CommandSource::Background
+                || entry.command.starts_with("telemetry.")
+                || entry.handled_by_prompt
+            {
+                continue;
+            }
+
+            if entry.failure_id == Some(gitcomet_core::error::GitFailureId::MergetoolNotConfigured)
+            {
+                self.push_toast(components::ToastKind::Warning, "Set merge.tool or merge.guitool in Git, or enter a command in Settings → Diff.".into(), cx);
+                super::external_tools::open_settings(cx);
+                continue;
+            }
+
+            if let Some(operation_id) = entry.hook_operation_id {
+                let outer_failure_after_hooks = !entry.ok
+                    && next_repo
+                        .feedback
+                        .hook_activity
+                        .iter()
+                        .find(|operation| operation.id == operation_id)
+                        .is_some_and(outer_failure_after_hooks);
+                if outer_failure_after_hooks {
+                    error_reports.push(ErrorReport::command_failure(next_repo.id, entry));
+                }
+                continue;
+            }
+
+            if entry.ok {
+                if entry.announce_success {
+                    self.push_command_success(next_repo.id, entry, cx);
+                }
+            } else {
+                error_reports.push(ErrorReport::command_failure(next_repo.id, entry));
+            }
+        }
+    }
+
     fn consume_store_feedback(
         &mut self,
         previous_notifications_seq: Option<u64>,
@@ -464,40 +514,7 @@ impl GitCometView {
                 error_reports.push(ErrorReport::message(Some(next_repo.id), msg));
             }
 
-            for entry in new_command_entries {
-                cx.emit(CommandResultShown {
-                    repo_id: next_repo.id,
-                    entry: entry.clone(),
-                });
-                if entry.source == gitcomet_state::model::CommandSource::Background
-                    || entry.command.starts_with("telemetry.")
-                    || entry.handled_by_prompt
-                {
-                    continue;
-                }
-
-                if let Some(operation_id) = entry.hook_operation_id {
-                    let outer_failure_after_hooks = !entry.ok
-                        && next_repo
-                            .feedback
-                            .hook_activity
-                            .iter()
-                            .find(|operation| operation.id == operation_id)
-                            .is_some_and(outer_failure_after_hooks);
-                    if outer_failure_after_hooks {
-                        error_reports.push(ErrorReport::command_failure(next_repo.id, entry));
-                    }
-                    continue;
-                }
-
-                if entry.ok {
-                    if entry.announce_success {
-                        self.push_command_success(next_repo.id, entry, cx);
-                    }
-                } else {
-                    error_reports.push(ErrorReport::command_failure(next_repo.id, entry));
-                }
-            }
+            self.show_command_results(next_repo, new_command_entries, &mut error_reports, cx);
 
             for operation in next_repo.feedback.hook_activity.iter().filter(|operation| {
                 // Hook activity is retained history, not an unacknowledged

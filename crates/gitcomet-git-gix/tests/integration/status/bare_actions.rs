@@ -132,6 +132,9 @@ fn direct_worktree_mutations_and_reads_refuse_bare_without_changing_git_data() {
     reject!(repo.checkout_conflict_base(Path::new("config")));
     reject!(repo.accept_conflict_deletion(Path::new("config")));
     reject!(repo.launch_mergetool(Path::new("config")));
+    let tool =
+        gitcomet_core::external_tool::MergetoolCommand::parse("kdiff3 $1 $2 $3 -o $4").unwrap();
+    reject!(repo.launch_mergetool_with_command(Path::new("config"), &tool));
     reject!(repo.list_worktree_files());
     reject!(repo.diff_unified(&target));
     reject!(repo.diff_parsed(&target, None, &cancel));

@@ -493,7 +493,7 @@ fn retry_msg_for_repo_command(repo_id: RepoId, command: RepoCommandKind) -> Opti
         RepoCommandKind::CheckoutConflictBase { path } => {
             Msg::CheckoutConflictBase { repo_id, path }
         }
-        RepoCommandKind::LaunchMergetool { path } => Msg::LaunchMergetool { repo_id, path },
+        RepoCommandKind::LaunchMergetool { merge } => Msg::LaunchMergetool { repo_id, merge },
         RepoCommandKind::ExportPatch { commit_id, dest } => Msg::ExportPatch {
             repo_id,
             commit_id,

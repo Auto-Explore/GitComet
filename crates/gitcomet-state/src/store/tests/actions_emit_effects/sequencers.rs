@@ -189,7 +189,10 @@ fn continue_and_abort_wait_only_for_sequencer_commands() {
         &mut state,
         Msg::LaunchMergetool {
             repo_id,
-            path: PathBuf::from("conflicted.txt"),
+            merge: crate::msg::MergetoolRequest {
+                path: PathBuf::from("conflicted.txt"),
+                command: None,
+            },
         },
     );
     assert!(state.repos[0].local_actions_in_flight > 0);

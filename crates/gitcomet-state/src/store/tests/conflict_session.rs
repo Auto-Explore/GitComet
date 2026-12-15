@@ -2742,7 +2742,10 @@ fn repo_command_finished_launch_mergetool_clears_conflict_context() {
         Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
             repo_id,
             command: RepoCommandKind::LaunchMergetool {
-                path: PathBuf::from("file.txt"),
+                merge: crate::msg::MergetoolRequest {
+                    path: PathBuf::from("file.txt"),
+                    command: None,
+                },
             },
             result: Ok(CommandOutput::empty_success("mergetool (dummy)")),
         }),
@@ -4362,7 +4365,10 @@ fn clearing_conflict_context_drops_pending_restore_session() {
         Msg::Internal(crate::msg::InternalMsg::RepoCommandFinished {
             repo_id,
             command: RepoCommandKind::LaunchMergetool {
-                path: PathBuf::from("file.txt"),
+                merge: crate::msg::MergetoolRequest {
+                    path: PathBuf::from("file.txt"),
+                    command: None,
+                },
             },
             result: Ok(CommandOutput::empty_success("git mergetool file.txt")),
         }),

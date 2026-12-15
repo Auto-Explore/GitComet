@@ -1440,6 +1440,12 @@ pub struct ApplyFileChangeIndexEntry {
     pub version: Option<(u16, CommitId)>,
 }
 
+#[derive(Debug)]
+pub struct ExternalDiffFiles {
+    pub old: PathBuf,
+    pub new: PathBuf,
+}
+
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 pub enum DiffPreviewTextSide {
     Old,

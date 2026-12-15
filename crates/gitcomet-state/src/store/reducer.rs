@@ -2015,11 +2015,11 @@ fn reduce_inner(
                 RepoCommandEffect::CheckoutConflictBase { repo_id, path },
             )]
         }
-        Msg::LaunchMergetool { repo_id, path } => {
+        Msg::LaunchMergetool { repo_id, merge } => {
             begin_local_action(state, repo_id);
             vec![Effect::RepoCommand(RepoCommandEffect::LaunchMergetool {
                 repo_id,
-                path,
+                merge,
             })]
         }
         Msg::RecordConflictAutosolveTelemetry {

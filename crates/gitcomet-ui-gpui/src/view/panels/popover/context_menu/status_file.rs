@@ -3,6 +3,7 @@
     reason = "tells a folder entry from a file while the menu is built"
 )]
 use super::*;
+use gitcomet_core::domain::FileStatusKind;
 use gitcomet_core::permalink;
 
 use crate::kit::components::secondary_shortcut;
@@ -12,6 +13,7 @@ pub(super) fn model(
     repo_id: RepoId,
     area: DiffArea,
     path: &std::path::Path,
+    row_kind: Option<FileStatusKind>,
     cx: &gpui::Context<PopoverHost>,
 ) -> ContextMenuModel {
     let (use_selection, selected_count) = {
@@ -27,66 +29,40 @@ pub(super) fn model(
         (use_selection, selected_count)
     };
 
-    // A file git reports as deleted has nothing on disk to open in the editor.
-    let is_deleted = this
-        .state
-        .repos
-        .iter()
-        .find(|r| r.id == repo_id)
-        .is_some_and(|repo| {
-            matches!(
-                repo.status_entry_for_path(area, path).map(|s| s.kind),
-                Some(gitcomet_core::domain::FileStatusKind::Deleted)
-            )
-        });
+    let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
+    let kind = |requested| {
+        if requested == area && row_kind.is_some() {
+            return row_kind;
+        }
+        repo.and_then(|repo| repo.status_entry_for_path(requested, path))
+            .map(|entry| entry.kind)
+    };
+    let unstaged = kind(DiffArea::Unstaged);
+    let staged = kind(DiffArea::Staged);
+    let change = match area {
+        DiffArea::Staged => staged,
+        DiffArea::Unstaged => unstaged,
+    };
+    let is_deleted = change == Some(FileStatusKind::Deleted);
+    let is_unstaged_conflicted = unstaged == Some(FileStatusKind::Conflicted);
+    let is_conflicted = is_unstaged_conflicted || staged == Some(FileStatusKind::Conflicted);
+    let file_type = repo.and_then(|repo| worktree_file_type(repo, path));
 
-    let (is_conflicted, is_unstaged_conflicted) = this
-        .state
-        .repos
-        .iter()
-        .find(|r| r.id == repo_id)
-        .map(|repo| {
-            let unstaged_kind = repo
-                .status_entry_for_path(DiffArea::Unstaged, path)
-                .map(|status| status.kind);
-            let staged_kind = repo
-                .status_entry_for_path(DiffArea::Staged, path)
-                .map(|status| status.kind);
+    let submodule_menu_state = change.and_then(|kind| {
+        if kind == FileStatusKind::Untracked {
+            return None;
+        }
 
-            (
-                matches!(
-                    unstaged_kind,
-                    Some(gitcomet_core::domain::FileStatusKind::Conflicted)
-                ) || matches!(
-                    staged_kind,
-                    Some(gitcomet_core::domain::FileStatusKind::Conflicted)
-                ),
-                matches!(
-                    unstaged_kind,
-                    Some(gitcomet_core::domain::FileStatusKind::Conflicted)
-                ),
-            )
-        })
-        .unwrap_or((false, false));
-
-    let submodule_menu_state = this
-        .state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .and_then(|repo| {
-            let status_entry = repo.status_entry_for_path(area, path)?;
-            if status_entry.kind == gitcomet_core::domain::FileStatusKind::Untracked {
-                return None;
-            }
-
-            let menu_state = submodule::menu_state(this, repo_id, path);
-            if menu_state.status.is_some() || repo.spec.workdir.join(path).is_dir() {
-                Some(menu_state)
-            } else {
-                None
-            }
-        });
+        let menu_state = submodule::menu_state(this, repo_id, path);
+        if menu_state.status.is_some()
+            || (file_type.is_some_and(|kind| kind.is_dir())
+                && (menu_state.can_open || (area == DiffArea::Unstaged && !is_deleted)))
+        {
+            Some(menu_state)
+        } else {
+            None
+        }
+    });
 
     if let Some(submodule_menu_state) = submodule_menu_state {
         return submodule_status_model(
@@ -129,6 +105,14 @@ pub(super) fn model(
                 path: path.to_path_buf(),
             }),
         });
+        if area == DiffArea::Unstaged && is_unstaged_conflicted {
+            items.push(external_merge_entry(
+                repo_id,
+                path,
+                use_selection,
+                file_type,
+            ));
+        }
     }
 
     items.push(ContextMenuItem::Entry {
@@ -191,6 +175,13 @@ pub(super) fn model(
             }),
         });
     }
+    if !is_conflicted && let Some(kind) = change {
+        items.push(external_diff_entry(
+            repo_id,
+            DiffTarget::working_tree(path.to_path_buf(), area),
+            kind,
+        ));
+    }
     items.push(ContextMenuItem::Entry {
         label: "File history".into(),
         icon: Some("icons/refresh.svg".into()),
@@ -203,15 +194,7 @@ pub(super) fn model(
     });
     if is_conflicted {
         items.push(ContextMenuItem::Separator);
-        push_conflict_resolve_entries(
-            &mut items,
-            repo_id,
-            area,
-            path,
-            use_selection,
-            selected_count,
-            is_unstaged_conflicted,
-        );
+        push_conflict_resolve_entries(&mut items, repo_id, area, path, selected_count);
     } else {
         match area {
             DiffArea::Unstaged => items.push(ContextMenuItem::Entry {
@@ -283,7 +266,7 @@ pub(super) fn model(
         });
     }
 
-    if let Some(repo) = this.state.repos.iter().find(|r| r.id == repo_id) {
+    if let Some(repo) = repo {
         let paths = if use_selection {
             this.details_pane
                 .read(cx)
@@ -294,10 +277,7 @@ pub(super) fn model(
         } else {
             vec![path.to_path_buf()]
         };
-        let is_untracked = matches!(
-            repo.status_entry_for_path(area, path).map(|s| s.kind),
-            Some(gitcomet_core::domain::FileStatusKind::Untracked)
-        );
+        let is_untracked = change == Some(FileStatusKind::Untracked);
         items.extend(super::large_file::status_file_items(
             &this.state,
             repo,
@@ -388,17 +368,18 @@ pub(super) fn conflict_model(
     cx: &gpui::Context<PopoverHost>,
 ) -> ContextMenuModel {
     let Some(repo) = this.state.repos.iter().find(|r| r.id == repo_id) else {
-        return model(this, repo_id, area, path, cx);
+        return model(this, repo_id, area, path, None, cx);
     };
     let is_unstaged_conflicted = matches!(
         repo.status_entry_for_path(DiffArea::Unstaged, path)
             .map(|status| status.kind),
         Some(gitcomet_core::domain::FileStatusKind::Conflicted)
     );
+    let file_type = worktree_file_type(repo, path);
     let is_submodule = submodule::menu_state(this, repo_id, path).status.is_some()
-        || repo.spec.workdir.join(path).is_dir();
+        || file_type.is_some_and(|kind| kind.is_dir());
     if !is_unstaged_conflicted || is_submodule {
-        return model(this, repo_id, area, path, cx);
+        return model(this, repo_id, area, path, None, cx);
     }
 
     let selection_len = {
@@ -424,15 +405,15 @@ pub(super) fn conflict_model(
         components::ContextMenuText::path_single_line(path.display().to_string()),
     ));
     items.push(ContextMenuItem::Separator);
-    push_conflict_resolve_entries(
-        &mut items,
-        repo_id,
-        area,
-        path,
-        use_selection,
-        selected_count,
-        true,
-    );
+    push_conflict_resolve_entries(&mut items, repo_id, area, path, selected_count);
+    if area == DiffArea::Unstaged {
+        items.push(external_merge_entry(
+            repo_id,
+            path,
+            use_selection,
+            file_type,
+        ));
+    }
     items.push(ContextMenuItem::Separator);
     items.push(discard_changes_entry(
         repo_id,
@@ -445,18 +426,25 @@ pub(super) fn conflict_model(
     ContextMenuModel::new(items)
 }
 
-/// Ours, theirs and mergetool: shared by the row menu and the "Resolve…"
-/// menu so the two cannot drift apart. Opening the resolver is the row's
-/// left click, so this does not offer it.
+fn worktree_file_type(repo: &RepoState, path: &std::path::Path) -> Option<std::fs::FileType> {
+    repo.spec
+        .workdir
+        .join(path)
+        .symlink_metadata()
+        .ok()
+        .map(|metadata| metadata.file_type())
+}
+
+/// Ours and theirs, shared by the row menu and the "Resolve…" menu. Opening
+/// the resolver is the row's left click, so this does not offer it.
 fn push_conflict_resolve_entries(
     items: &mut Vec<ContextMenuItem>,
     repo_id: RepoId,
     area: DiffArea,
     path: &std::path::Path,
-    use_selection: bool,
     selected_count: usize,
-    is_unstaged_conflicted: bool,
 ) {
+    let use_selection = selected_count > 1;
     let n = selected_count;
     items.push(ContextMenuItem::Entry {
         label: if use_selection {
@@ -490,23 +478,27 @@ fn push_conflict_resolve_entries(
             side: gitcomet_core::services::ConflictSide::Theirs,
         }),
     });
+}
 
-    if area == DiffArea::Unstaged && is_unstaged_conflicted {
-        let can_launch_external_mergetool = !use_selection;
-        items.push(ContextMenuItem::Entry {
-            label: if can_launch_external_mergetool {
-                "Open external mergetool".into()
-            } else {
-                "Open external mergetool (select 1 file)".into()
-            },
-            icon: Some("icons/open_external.svg".into()),
-            shortcut: None,
-            disabled: !can_launch_external_mergetool,
-            action: Box::new(ContextMenuAction::LaunchMergetool {
-                repo_id,
-                path: path.to_path_buf(),
-            }),
-        });
+fn external_merge_entry(
+    repo_id: RepoId,
+    path: &std::path::Path,
+    use_selection: bool,
+    file_type: Option<std::fs::FileType>,
+) -> ContextMenuItem {
+    ContextMenuItem::Entry {
+        label: if use_selection {
+            format!("{EXTERNAL_MERGE_LABEL} (select 1 file)").into()
+        } else {
+            EXTERNAL_MERGE_LABEL.into()
+        },
+        icon: Some("icons/open_external.svg".into()),
+        shortcut: None,
+        disabled: use_selection || file_type.is_some_and(|kind| kind.is_symlink()),
+        action: Box::new(ContextMenuAction::LaunchMergetool {
+            repo_id,
+            path: path.to_path_buf(),
+        }),
     }
 }
 

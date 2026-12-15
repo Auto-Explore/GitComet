@@ -6,6 +6,38 @@ use gitcomet_git_gix::GixBackend;
 use std::{fs, path::Path};
 
 #[test]
+fn reftable_external_diff_uses_the_staged_rename() {
+    if !formats::reftable_available() {
+        return;
+    }
+    for hash in ["sha1", "sha256"] {
+        let repo = fixture(hash, "reftable");
+        let root = repo.path();
+        commit_file(root, "first", "add");
+        git(root, &["mv", "file.txt", "renamed.txt"]);
+        fs::write(root.join("renamed.txt"), "unstaged").unwrap();
+        let opened = GixBackend.open(root).unwrap();
+        let token = CancellationToken::new();
+        let status = opened.status(&token).unwrap();
+        let entry = &status.staged[0];
+        assert_eq!(entry.kind, gitcomet_core::domain::FileStatusKind::Renamed);
+        let directory = tempfile::tempdir().unwrap();
+        let files = opened
+            .write_external_diff(
+                &DiffTarget::working_tree(entry.path.clone(), DiffArea::Staged),
+                entry.kind,
+                directory.path(),
+                &token,
+            )
+            .unwrap();
+        assert!(files.old.ends_with("file.txt"));
+        assert!(files.new.ends_with("renamed.txt"));
+        assert_eq!(fs::read(files.old).unwrap(), b"first");
+        assert_eq!(fs::read(files.new).unwrap(), b"first");
+    }
+}
+
+#[test]
 fn reftable_open_stage_commit_and_uncommitted_blame() {
     if !formats::reftable_available() {
         return;
