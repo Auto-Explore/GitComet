@@ -2549,7 +2549,10 @@ fn annex_section_and_repository_menus_follow_repo_state(cx: &mut gpui::TestAppCo
         annex_support(false),
         AnnexPopoverKind::SectionMenu,
     );
-    assert_eq!(fresh, ["Initialize git-annex in this clone"]);
+    assert_eq!(
+        fresh,
+        ["Initialize git-annex in this clone", "Hide git-annex"]
+    );
 
     let section = annex_menu_labels(
         cx,

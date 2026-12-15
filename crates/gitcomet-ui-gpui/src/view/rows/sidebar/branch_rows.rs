@@ -403,6 +403,38 @@ impl SidebarRowContext {
             .debug_selector(move || format!("sidebar_header_toggle_{ix}"))
     }
 
+    /// The hover group of one section header.
+    fn section_row_group(&self, ix: usize) -> SharedString {
+        format!("sidebar_section_row_{}_{ix}", self.repo_id.0).into()
+    }
+
+    /// The "⋮" that ends a section header and opens the header's menu, shown
+    /// while the pointer is on the header or the menu is open. Its slot is
+    /// always there, so the title and the count stay where they are. A
+    /// section without a menu has no button.
+    fn section_actions(
+        &self,
+        this: &SidebarPaneView,
+        ix: usize,
+        section_key: &str,
+        cx: &mut gpui::Context<SidebarPaneView>,
+    ) -> gpui::Div {
+        let section = CollapsedSidebarSection::for_key(section_key);
+        let Some((invoker, kind)) = this.section_header_menu(&section, self.repo_id) else {
+            return div();
+        };
+        let menu_open = self.active_menu.as_ref() == Some(&invoker);
+        self.time_or_actions(
+            format!("sidebar_section_{ix}"),
+            self.section_row_group(ix),
+            None,
+            menu_open,
+            kind.invoked_by(invoker),
+            None,
+            cx,
+        )
+    }
+
     /// A section header's title, then its item count once the list is loaded.
     fn section_title(
         &self,
@@ -420,6 +452,7 @@ impl SidebarRowContext {
             .child(
                 div()
                     .min_w(px(0.0))
+                    .debug_selector(move || format!("sidebar_section_title_{ix}"))
                     .text_size(theme.ui_text(14.0))
                     .line_clamp(1)
                     .whitespace_nowrap()

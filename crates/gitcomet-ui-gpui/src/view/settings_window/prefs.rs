@@ -14,6 +14,8 @@ impl SettingsWindowView {
         let mut settings = session::UiSettings {
             repo_picker_sort: None,
             repo_picker_collapsed_sections: None,
+            // Saved by `publish_hidden_sections`, which a sidebar menu also calls.
+            sidebar_hidden_sections: None,
             window_width: None,
             window_height: None,
             sidebar_width: None,
@@ -387,7 +389,7 @@ impl SettingsWindowView {
         change: PreferenceChange,
         cx: &mut gpui::Context<Self>,
     ) {
-        crate::view::preference_sync::apply_to_main_windows_after_this_update(change, cx);
+        crate::view::preference_sync::apply_to_windows_after_this_update(change, cx);
     }
 }
 
@@ -1265,6 +1267,45 @@ impl SettingsWindowView {
         self.persist_preferences(cx);
         self.broadcast_preference(PreferenceChange::PullFetchScope(scope), cx);
         cx.notify();
+    }
+
+    /// Shows or hides one sidebar section in every repository and window.
+    pub(super) fn set_sidebar_section_shown(
+        &mut self,
+        key: &str,
+        shown: bool,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let mut hidden = (*self.sidebar_hidden_sections).clone();
+        let changed = if shown {
+            hidden.remove(key)
+        } else {
+            hidden.insert(key.to_owned())
+        };
+        if !changed {
+            return;
+        }
+        self.sidebar_hidden_sections = Arc::new(hidden);
+        crate::view::panes::hidden_sections::publish_hidden_sections(
+            Arc::clone(&self.sidebar_hidden_sections),
+            cx,
+        );
+        cx.notify();
+    }
+
+    /// Takes a change a main window can make as well as this window. Every
+    /// other preference changes only here, and is already applied.
+    pub(in crate::view) fn apply_preference_change(
+        &mut self,
+        change: &PreferenceChange,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if let PreferenceChange::SidebarHiddenSections(hidden) = change
+            && self.sidebar_hidden_sections != *hidden
+        {
+            self.sidebar_hidden_sections = Arc::clone(hidden);
+            cx.notify();
+        }
     }
 
     pub(super) fn set_recommend_repo_maintenance(

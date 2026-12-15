@@ -600,6 +600,18 @@ impl PopoverHost {
             PopoverKind::SidebarAncestorMenu { repo_id, section } => {
                 self.context_menu_view(PopoverKind::SidebarAncestorMenu { repo_id, section }, cx)
             }
+            PopoverKind::SidebarSectionMenu {
+                repo_id,
+                section_key,
+                title,
+            } => self.context_menu_view(
+                PopoverKind::SidebarSectionMenu {
+                    repo_id,
+                    section_key,
+                    title,
+                },
+                cx,
+            ),
             PopoverKind::DeleteBranchesConfirm {
                 repo_id,
                 section,

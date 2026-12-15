@@ -1792,7 +1792,7 @@ impl GitCometView {
 
     /// The rail's sections changed: draw them, and close the popover of a
     /// section that is no longer one.
-    fn collapsed_rail_changed(&mut self, cx: &mut gpui::Context<Self>) {
+    pub(super) fn collapsed_rail_changed(&mut self, cx: &mut gpui::Context<Self>) {
         if let Some(open) = &self.sidebar_collapsed_popover
             && !self
                 .sidebar_pane

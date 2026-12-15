@@ -2,6 +2,7 @@
 
 use super::*;
 use gitcomet_core::domain::{Remote, RepoSpec, RepoStatus, StashEntry, Submodule, SubmoduleStatus};
+use std::collections::BTreeSet;
 
 const REPO: RepoId = RepoId(4711);
 
@@ -311,4 +312,363 @@ fn a_submodule_menu_explains_its_status_and_offers_the_recorded_commit(
     let (disabled, reason, _) = entry(&unloaded, "Reveal in file manager");
     assert!(disabled);
     assert_eq!(reason.map(AsRef::as_ref), Some("Load the submodule first"));
+}
+
+/// Every section header menu, with its section's key and title.
+fn section_menus() -> Vec<(PopoverKind, &'static str, &'static str)> {
+    use crate::view::branch_sidebar as keys;
+    vec![
+        (
+            PopoverKind::worktree(REPO, WorktreePopoverKind::SectionMenu),
+            keys::worktrees_section_storage_key(),
+            "Worktrees",
+        ),
+        (
+            PopoverKind::BranchSectionMenu {
+                repo_id: REPO,
+                section: BranchSection::Local,
+            },
+            keys::local_section_storage_key(),
+            "Local Branches",
+        ),
+        (
+            PopoverKind::BranchSectionMenu {
+                repo_id: REPO,
+                section: BranchSection::Remote,
+            },
+            keys::remote_section_storage_key(),
+            "Remote Branches",
+        ),
+        (
+            PopoverKind::submodule(REPO, SubmodulePopoverKind::SectionMenu),
+            keys::submodules_section_storage_key(),
+            "Submodules",
+        ),
+        (
+            PopoverKind::annex(REPO, AnnexPopoverKind::SectionMenu),
+            keys::annex_section_storage_key(),
+            "git-annex",
+        ),
+        (
+            PopoverKind::StashSectionMenu { repo_id: REPO },
+            keys::stash_section_storage_key(),
+            "Stashes",
+        ),
+        (
+            PopoverKind::TagSectionMenu { repo_id: REPO },
+            keys::tags_section_storage_key(),
+            "Tags",
+        ),
+    ]
+}
+
+#[gpui::test]
+fn every_section_menu_ends_with_hiding_its_section(cx: &mut gpui::TestAppContext) {
+    for (kind, key, title) in section_menus() {
+        let model = menu_model(cx, |_| {}, kind);
+        let label = format!("Hide {title}");
+        let Some(ContextMenuItem::Entry {
+            label: last,
+            disabled,
+            action,
+            ..
+        }) = model.items.last()
+        else {
+            panic!("{title}: the menu ends with an entry");
+        };
+        assert_eq!(last.as_ref(), label);
+        assert!(!disabled, "{title}");
+        assert!(
+            **action
+                == ContextMenuAction::HideSidebarSection {
+                    section_key: key.into()
+                },
+            "{title}: it hides its own section"
+        );
+        // Apart from the menu's own entries, when it has any.
+        let entries = model.entry_labels().len();
+        let before = &model.items[model.items.len() - 2];
+        if entries > 1 {
+            assert!(
+                matches!(before, ContextMenuItem::Separator),
+                "{title}: a separator sets it apart"
+            );
+        } else {
+            assert!(
+                matches!(before, ContextMenuItem::Header(_)),
+                "{title}: alone it follows the header"
+            );
+        }
+        assert_eq!(
+            model
+                .entry_labels()
+                .iter()
+                .filter(|entry| entry.starts_with("Hide "))
+                .count(),
+            1,
+            "{title}"
+        );
+    }
+    // No other menu hides a section.
+    let model = menu_model(
+        cx,
+        |_| {},
+        PopoverKind::ExplorerSettingsMenu { repo_id: REPO },
+    );
+    assert!(
+        !model
+            .entry_labels()
+            .iter()
+            .any(|entry| entry.starts_with("Hide ")),
+        "{:?}",
+        model.entry_labels()
+    );
+}
+
+#[gpui::test]
+fn the_hide_entry_hides_its_section_from_the_list_and_the_rail(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            let mut repo = RepoState::new_opening(
+                REPO,
+                RepoSpec {
+                    workdir: std::env::temp_dir().join("gitcomet_ui_test_hide_section"),
+                },
+            );
+            repo.stashes = Loadable::Ready(Arc::new(vec![stash(0, "aaaa", "On main: x")]));
+            let state = Arc::new(AppState {
+                repos: vec![repo],
+                active_repo: Some(REPO),
+                ..AppState::test_default()
+            });
+            this.state = Arc::clone(&state);
+            this.ui_model
+                .update(cx, |model, cx| model.set_state(state, cx));
+        });
+    });
+    let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
+    let stash_key = crate::view::branch_sidebar::stash_section_storage_key();
+    // Whether the list has the Stashes header, a stash row, and a rail icon.
+    let shown = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                let presentation = pane.branch_sidebar_presentation_cached().unwrap();
+                (
+                    presentation.structure.headers.contains_key(stash_key),
+                    presentation
+                        .rows
+                        .iter()
+                        .any(|row| matches!(row, BranchSidebarRow::StashItem { .. })),
+                    pane.collapsed_sidebar_items()
+                        .iter()
+                        .any(|item| item.section == CollapsedSidebarSection::Stashes),
+                )
+            })
+        })
+    };
+    assert_eq!(shown(cx), (true, true, true));
+
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host.update(cx, |host, cx| {
+                let model = host
+                    .context_menu_model(&PopoverKind::StashSectionMenu { repo_id: REPO }, cx)
+                    .unwrap();
+                let (_, _, action) = entry(&model, "Hide Stashes");
+                host.context_menu_activate_action(action.clone(), window, cx);
+            })
+        })
+    });
+    // The change goes to every window once this update is over.
+    cx.run_until_parked();
+    assert_eq!(shown(cx), (false, false, false));
+    cx.update(|_, app| {
+        assert_eq!(
+            **pane.read(app).hidden_sections(),
+            BTreeSet::from([stash_key.to_string()])
+        );
+        assert_eq!(
+            *view
+                .read(app)
+                .ui_model
+                .read(app)
+                .preferences
+                .sidebar
+                .hidden_sections,
+            BTreeSet::from([stash_key.to_string()]),
+            "a window opened later starts from the same set"
+        );
+    });
+}
+
+/// An extension that adds one section, as GitComet Pro's coding agents do.
+struct Agents;
+
+impl gitcomet_extension_api::Extension for Agents {
+    fn id(&self) -> gitcomet_extension_api::ExtensionId {
+        gitcomet_extension_api::ExtensionId::new("com.example.agents").unwrap()
+    }
+
+    fn register(&self, r: &mut gitcomet_extension_api::Registrar) {
+        use gitcomet_extension_api::{
+            HostedAction, SidebarProvider, SidebarRow, SidebarSectionRows, SlotSignal,
+        };
+        r.sidebar_provider(
+            "agents",
+            SidebarProvider::new(SlotSignal::default(), |_, _| {
+                vec![SidebarSectionRows::new(
+                    "agents",
+                    "Coding agents",
+                    vec![SidebarRow::new(
+                        "one",
+                        "one",
+                        HostedAction::new("Open", |_| {}),
+                    )],
+                )]
+            }),
+        );
+    }
+}
+
+#[gpui::test]
+fn a_contributed_section_gets_a_menu_that_hides_it_by_its_id(cx: &mut gpui::TestAppContext) {
+    use crate::view::panes::hidden_sections;
+
+    cx.update(|cx| {
+        crate::view::extension_host::install(
+            gitcomet_extension_api::Registry::build(vec![Box::new(Agents)]).unwrap(),
+            cx,
+        )
+    });
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let mut repo = RepoState::new_opening(
+        REPO,
+        RepoSpec {
+            workdir: "/tmp/gitcomet_ui_test_contributed_section_menu".into(),
+        },
+    );
+    repo.open = Loadable::Ready(());
+    repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
+    let state = Arc::new(AppState {
+        active_repo: Some(REPO),
+        repos: vec![repo],
+        ..AppState::test_default()
+    });
+    cx.update(|_, cx| {
+        view.update(cx, |view, cx| {
+            crate::view::test_support::push_test_state(view, state, cx)
+        });
+        crate::view::extension_host::window_opened(&view, cx);
+    });
+    cx.run_until_parked();
+    crate::view::test_support::redraw(cx);
+    let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
+    let sections = cx.update(|_, app| pane.read(app).contributed_hideable_sections());
+    let [section] = sections.as_slice() else {
+        panic!("one contributed section: {sections:?}");
+    };
+    assert_eq!(section.title.as_ref(), "Coding agents");
+    assert!(
+        section
+            .key
+            .starts_with("section:extension:com.example.agents"),
+        "{}",
+        section.key
+    );
+    let key = section.key.clone();
+    let menu = PopoverKind::SidebarSectionMenu {
+        repo_id: REPO,
+        section_key: key.clone(),
+        title: "Coding agents".into(),
+    };
+    // The pane hands out that menu for the section, and none for a section
+    // no extension has any more: there is no title to hide it by.
+    cx.update(|_, app| {
+        let pane = pane.read(app);
+        assert_eq!(
+            pane.section_header_menu(&CollapsedSidebarSection::for_key(&key), REPO)
+                .map(|(_, kind)| kind),
+            Some(menu.clone())
+        );
+        assert_eq!(
+            pane.section_header_menu(
+                &CollapsedSidebarSection::for_key("section:extension:com.example.gone/gone"),
+                REPO
+            ),
+            None
+        );
+        assert_eq!(
+            pane.section_header_menu(&CollapsedSidebarSection::Stashes, REPO)
+                .map(|(_, kind)| kind),
+            Some(PopoverKind::StashSectionMenu { repo_id: REPO })
+        );
+    });
+
+    // A right-click on the header and its "⋮" both open the section's menu.
+    assert_eq!(
+        crate::view::test_support::right_click_menu(cx, &view, "sidebar_contribution_header_0"),
+        Some(menu.clone())
+    );
+    let header_ix = cx.update(|_, app| {
+        pane.update(app, |pane, _| {
+            pane.branch_sidebar_presentation_cached()
+                .unwrap()
+                .structure
+                .headers[&key]
+        })
+    });
+    assert!(
+        cx.debug_bounds(format!("sidebar_section_{header_ix}_actions").leak())
+            .is_some()
+    );
+
+    // The menu holds the one entry, straight under its header.
+    cx.update(|window, app| {
+        view.update(app, |this, cx| {
+            this.popover_host.update(cx, |host, cx| {
+                let model = host.context_menu_model(&menu, cx).unwrap();
+                assert_eq!(model.entry_labels(), ["Hide Coding agents"]);
+                assert_eq!(model.items.len(), 2);
+                assert!(
+                    matches!(&model.items[0], ContextMenuItem::Header(title) if title.as_ref() == "Coding agents")
+                );
+                let (_, _, action) = entry(&model, "Hide Coding agents");
+                host.context_menu_activate_action(action.clone(), window, cx);
+            })
+        })
+    });
+    cx.run_until_parked();
+    cx.update(|_, app| {
+        pane.update(app, |pane, _| {
+            assert_eq!(**pane.hidden_sections(), BTreeSet::from([key.to_string()]));
+            let presentation = pane.branch_sidebar_presentation_cached().unwrap();
+            assert!(!presentation.rows.iter().any(|row| matches!(
+                row,
+                BranchSidebarRow::ContributionHeader { .. }
+                    | BranchSidebarRow::ContributionItem { .. }
+            )));
+            assert!(
+                !pane
+                    .collapsed_sidebar_items()
+                    .iter()
+                    .any(|item| item.section == CollapsedSidebarSection::Contributed(key.clone())),
+                "the rail does not offer it"
+            );
+        });
+    });
+    // Settings still has its name to show it again by. Asked outside the
+    // window's own update, as the settings window asks.
+    assert_eq!(
+        cx.cx
+            .update(|app| hidden_sections::known_contributed_sections(app)),
+        [hidden_sections::HideableSection {
+            key,
+            title: "Coding agents".into()
+        }]
+    );
 }

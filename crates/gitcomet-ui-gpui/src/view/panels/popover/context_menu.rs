@@ -885,6 +885,11 @@ impl PopoverHost {
                 }
                 Some(ContextMenuModel::new(items))
             }
+            PopoverKind::SidebarSectionMenu { title, .. } => {
+                Some(ContextMenuModel::new(vec![ContextMenuItem::Header(
+                    title.clone().into(),
+                )]))
+            }
             PopoverKind::BrowseHistoryMenu { repo_id } => {
                 Some(browse_history::model(self, *repo_id))
             }
@@ -1019,10 +1024,15 @@ impl PopoverHost {
             } => Some(terminal::model(*repo_id, *session_seq, *context, cx)),
             _ => None,
         }?;
-        Some(
-            self.gate_bare_menu(model)
-                .with_extension_entries(self.extension_menu_items.clone()),
-        )
+        let model = self
+            .gate_bare_menu(model)
+            .with_extension_entries(self.extension_menu_items.clone());
+        // A section header's menu ends with hiding the section.
+        let section = crate::view::panes::hidden_sections::section_of_menu(kind, &self.state.repos);
+        Some(match section {
+            Some(section) => model.with_hide_section(section.key, &section.title),
+            None => model,
+        })
     }
 
     /// What an "Add to .gitignore" action on `path` would cover, or `None` when

@@ -62,6 +62,8 @@ pub(in crate::view) enum PreferenceChange {
     PullFetchScope(gitcomet_core::services::PullFetchScope),
     AutoFetch(gitcomet_state::model::AutoFetchSettings),
     MaintenanceRecommendations(bool),
+    /// The sidebar sections hidden in every repository.
+    SidebarHiddenSections(std::sync::Arc<std::collections::BTreeSet<String>>),
     GitActivityAutoOpen(gitcomet_state::model::GitActivityAutoOpen),
     ResetHistoryColumnWidths,
     /// A new Git executable was probed; the window's signing probe restarts.

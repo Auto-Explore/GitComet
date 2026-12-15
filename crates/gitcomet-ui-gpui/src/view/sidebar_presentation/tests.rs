@@ -160,6 +160,7 @@ fn section_gaps_precede_every_section_except_the_first_row() {
         &state,
         &empty,
         &pins,
+        &Default::default(),
         "",
         Default::default(),
         Some(branch_sidebar::local_section_storage_key()),
@@ -178,11 +179,14 @@ fn section_gaps_precede_every_section_except_the_first_row() {
 fn review_sidebar_requests_follow_the_visible_top_level_sections() {
     let (state, _) = review_cache_fixture();
     let empty = BTreeMap::new();
-    let (_, hidden) = active_sidebar_data_request(&state, &empty, false, "").unwrap();
+    let (_, hidden) =
+        active_sidebar_data_request(&state, &empty, &BTreeSet::new(), false, "").unwrap();
     assert!(!hidden.submodules && !hidden.stashes);
-    let (_, visible) = active_sidebar_data_request(&state, &empty, true, "").unwrap();
+    let (_, visible) =
+        active_sidebar_data_request(&state, &empty, &BTreeSet::new(), true, "").unwrap();
     let rows = branch_sidebar::expanded_sidebar_rows(
         &state.repos[0],
+        &BTreeSet::new(),
         &BTreeSet::new(),
         "",
         &mut Default::default(),
@@ -297,6 +301,7 @@ fn a_folded_section_shows_only_its_header_until_search_or_the_flyout_asks() {
             &state,
             &folds,
             &empty,
+            &Default::default(),
             "",
             Default::default(),
             Some(scope),
@@ -324,9 +329,15 @@ fn a_folded_lazy_section_is_not_requested_until_it_unfolds() {
     let tags = branch_sidebar::tags_section_storage_key();
     let submodules = branch_sidebar::submodules_section_storage_key();
     let searched = |folds: &[&str], expanded_visible, query: &str| {
-        active_sidebar_data_request(&state, &folded(&state, folds), expanded_visible, query)
-            .unwrap()
-            .1
+        active_sidebar_data_request(
+            &state,
+            &folded(&state, folds),
+            &BTreeSet::new(),
+            expanded_visible,
+            query,
+        )
+        .unwrap()
+        .1
     };
     let request = |folds: &[&str], expanded_visible| searched(folds, expanded_visible, "");
     let all = request(&[], true);
@@ -338,20 +349,238 @@ fn a_folded_lazy_section_is_not_requested_until_it_unfolds() {
     assert!(!none.stashes && !none.tags && !none.submodules);
     // Unfolding changes the request, which is what sends the load.
     assert_ne!(
-        sidebar_request_fingerprint(&state, &folded(&state, &[stash]), true, ""),
-        sidebar_request_fingerprint(&state, &folded(&state, &[]), true, ""),
+        sidebar_request_fingerprint(
+            &state,
+            &folded(&state, &[stash]),
+            &BTreeSet::new(),
+            true,
+            ""
+        ),
+        sidebar_request_fingerprint(&state, &folded(&state, &[]), &BTreeSet::new(), true, ""),
     );
     // A live search looks inside folded sections, so it asks for their data.
     let live = searched(&[stash, tags, submodules], true, " v1 ");
     assert!(live.stashes && live.tags && live.submodules);
     assert!(!searched(&[tags], true, "  ").tags, "blank is no search");
     assert_ne!(
-        sidebar_request_fingerprint(&state, &folded(&state, &[tags]), true, "v1"),
-        sidebar_request_fingerprint(&state, &folded(&state, &[tags]), true, ""),
+        sidebar_request_fingerprint(
+            &state,
+            &folded(&state, &[tags]),
+            &BTreeSet::new(),
+            true,
+            "v1"
+        ),
+        sidebar_request_fingerprint(&state, &folded(&state, &[tags]), &BTreeSet::new(), true, ""),
     );
     // The rail goes by its own keys, whatever the sidebar folded.
     let rail = request(&[stash], false);
     assert!(!rail.stashes && !rail.tags && !rail.submodules);
+}
+
+/// The hidden set holding `sections`.
+fn hiding(sections: &[&str]) -> Arc<BTreeSet<String>> {
+    Arc::new(sections.iter().map(|key| key.to_string()).collect())
+}
+
+fn build_hiding(
+    cache: &mut SidebarPresentationCache,
+    state: &AppState,
+    pins: &BTreeMap<PathBuf, BTreeSet<String>>,
+    hidden: &Arc<BTreeSet<String>>,
+    query: &str,
+) -> SidebarPresentation {
+    build_sidebar_presentation_scoped(
+        cache,
+        state,
+        &BTreeMap::new(),
+        pins,
+        hidden,
+        query,
+        Default::default(),
+        None,
+        None,
+    )
+    .unwrap()
+}
+
+fn has_section(presentation: &SidebarPresentation, key: &str) -> bool {
+    presentation.structure.headers.contains_key(key)
+}
+
+#[test]
+fn a_hidden_section_has_no_rows_and_a_search_does_not_look_in_it() {
+    let state = foldable_fixture();
+    let empty = BTreeMap::new();
+    let local = branch_sidebar::local_section_storage_key();
+    let stash = branch_sidebar::stash_section_storage_key();
+    let tags = branch_sidebar::tags_section_storage_key();
+    let mut cache = SidebarPresentationCache::default();
+    let all = build_hiding(&mut cache, &state, &empty, &hiding(&[]), "");
+    assert_eq!(item_counts(&all), (2, 2, 3));
+
+    // One cache serves every hidden set: a change rebuilds the list.
+    let hidden = hiding(&[stash, tags]);
+    let some = build_hiding(&mut cache, &state, &empty, &hidden, "");
+    assert_eq!(item_counts(&some), (2, 0, 0));
+    assert!(!has_section(&some, stash) && !has_section(&some, tags));
+    assert!(has_section(&some, local));
+    assert_eq!(
+        some.structure.sections.len(),
+        all.structure.sections.len() - 2,
+        "a hidden section has no header"
+    );
+    assert_eq!(
+        some.rows
+            .iter()
+            .filter(|row| matches!(row, BranchSidebarRow::SectionSpacer))
+            .count(),
+        some.structure.sections.len() - 1,
+        "and leaves no gap behind"
+    );
+    assert_eq!(some.heights.len(), some.rows.len());
+    assert!(
+        !some.rows.contains(&BranchSidebarRow::EmptyCard {
+            section: branch_sidebar::EmptySection::AllHidden
+        }),
+        "sections are still shown, so nothing says they are hidden"
+    );
+    let again = build_hiding(&mut cache, &state, &empty, &hiding(&[stash, tags]), "");
+    assert!(
+        Rc::ptr_eq(&some.rows, &again.rows),
+        "an equal set reuses the list"
+    );
+
+    // Hidden means gone: a query finds nothing there.
+    for (query, found) in [
+        ("feat/A", (1, 0, 0)),
+        ("stash 1", (0, 0, 0)),
+        ("v2", (0, 0, 0)),
+    ] {
+        let searched = build_hiding(&mut cache, &state, &empty, &hidden, query);
+        assert_eq!(item_counts(&searched), found, "{query}");
+        assert_eq!(searched.match_count, found.0, "{query}");
+    }
+
+    // Showing a section again brings its rows back.
+    let back = build_hiding(&mut cache, &state, &empty, &hiding(&[tags]), "");
+    assert_eq!(item_counts(&back), (2, 2, 0));
+}
+
+#[test]
+fn a_hidden_section_is_not_requested_but_worktrees_always_are() {
+    let state = foldable_fixture();
+    let stash = branch_sidebar::stash_section_storage_key();
+    let tags = branch_sidebar::tags_section_storage_key();
+    let submodules = branch_sidebar::submodules_section_storage_key();
+    let worktrees = branch_sidebar::worktrees_section_storage_key();
+    // On the rail a section opened there is asked for, unless it is hidden.
+    let rail_open = BTreeMap::from([(
+        state.repos[0].spec.workdir.clone(),
+        [stash, tags, submodules]
+            .into_iter()
+            .filter_map(branch_sidebar::expanded_default_section_storage_key)
+            .collect::<BTreeSet<_>>(),
+    )]);
+    let request = |hidden: &[&str], expanded_visible, query: &str| {
+        active_sidebar_data_request(&state, &rail_open, &hiding(hidden), expanded_visible, query)
+            .unwrap()
+            .1
+    };
+    for expanded_visible in [true, false] {
+        let all = request(&[], expanded_visible, "");
+        assert!(all.worktrees && all.submodules && all.stashes && all.tags);
+        let some = request(&[stash, tags, worktrees], expanded_visible, "");
+        assert!(!some.stashes && !some.tags, "{some:?}");
+        assert!(some.submodules, "a shown section still loads");
+        assert!(
+            some.worktrees,
+            "branch rows badge their worktrees with the section hidden"
+        );
+        let none = request(&[stash, tags, submodules], expanded_visible, "v1");
+        assert!(
+            !none.stashes && !none.tags && !none.submodules,
+            "a search does not load what is hidden: {none:?}"
+        );
+    }
+    assert_ne!(
+        sidebar_request_fingerprint(&state, &rail_open, &hiding(&[tags]), true, ""),
+        sidebar_request_fingerprint(&state, &rail_open, &hiding(&[]), true, ""),
+        "showing a section again sends a new request"
+    );
+}
+
+#[test]
+fn branch_rows_keep_their_worktree_badges_with_worktrees_hidden() {
+    let mut repo = repo_state(RepoId(1), "/tmp/repo");
+    repo.worktrees = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Worktree {
+        bare: false,
+        path: PathBuf::from("/tmp/repo-feature"),
+        head: None,
+        branch: Some("feature".to_string()),
+        detached: false,
+        last_activity: None,
+        missing: false,
+    }]));
+    let state = AppState {
+        active_repo: Some(repo.id),
+        repos: vec![repo],
+        ..AppState::test_default()
+    };
+    let hidden = hiding(&[branch_sidebar::worktrees_section_storage_key()]);
+    let presentation = build_hiding(
+        &mut SidebarPresentationCache::default(),
+        &state,
+        &BTreeMap::new(),
+        &hidden,
+        "",
+    );
+    assert!(!presentation.rows.iter().any(|row| matches!(
+        row,
+        BranchSidebarRow::WorktreesHeader { .. } | BranchSidebarRow::WorktreeItem { .. }
+    )));
+    assert_eq!(
+        presentation.worktree_badges.listed_path("feature"),
+        Some(&PathBuf::from("/tmp/repo-feature"))
+    );
+}
+
+#[test]
+fn with_every_section_hidden_the_list_says_so_under_the_pins() {
+    let (state, pins) = review_cache_fixture();
+    let every: Vec<&str> = [
+        branch_sidebar::worktrees_section_storage_key(),
+        branch_sidebar::local_section_storage_key(),
+        branch_sidebar::remote_section_storage_key(),
+        branch_sidebar::submodules_section_storage_key(),
+        branch_sidebar::annex_section_storage_key(),
+        branch_sidebar::stash_section_storage_key(),
+        branch_sidebar::tags_section_storage_key(),
+    ]
+    .to_vec();
+    let all_hidden = BranchSidebarRow::EmptyCard {
+        section: branch_sidebar::EmptySection::AllHidden,
+    };
+    let mut cache = SidebarPresentationCache::default();
+    let p = build_hiding(&mut cache, &state, &BTreeMap::new(), &hiding(&every), "");
+    assert_eq!(
+        *p.rows,
+        *std::slice::from_ref(&all_hidden),
+        "one row: the card"
+    );
+    assert_eq!(*p.heights, [branch_sidebar::RowHeight::Card]);
+    assert!(p.structure.sections.is_empty());
+
+    // Hiding Local Branches leaves the pinned branches in place.
+    let mut cache = SidebarPresentationCache::default();
+    let p = build_hiding(&mut cache, &state, &pins, &hiding(&every), "");
+    assert!(!p.pins.is_empty());
+    assert_eq!(p.rows.len(), p.pins.len() + 1);
+    assert_eq!(p.rows.last(), Some(&all_hidden));
+
+    // One shown section, and the card is gone.
+    let p = build_hiding(&mut cache, &state, &pins, &hiding(&every[1..]), "");
+    assert!(!p.rows.contains(&all_hidden));
+    assert_eq!(p.structure.sections.len(), 1);
 }
 
 #[test]
@@ -393,6 +622,7 @@ fn scoped_flyout_keeps_nested_folder_state_and_shares_section_rows() {
         &state,
         &collapsed,
         &empty,
+        &Default::default(),
         "",
         Default::default(),
         Some(scope),
@@ -417,6 +647,7 @@ fn scoped_flyout_keeps_nested_folder_state_and_shares_section_rows() {
         &state,
         &collapsed,
         &empty,
+        &Default::default(),
         "",
         Default::default(),
         Some(scope),
@@ -488,13 +719,29 @@ fn combined_pins_keep_distinct_identity_and_share_filtered_group_context() {
         ..Default::default()
     };
     let filtered = build_sidebar_presentation_scoped(
-        &mut cache, &state, &empty, &pins, "A$", options, None, None,
+        &mut cache,
+        &state,
+        &empty,
+        &pins,
+        &Default::default(),
+        "A$",
+        options,
+        None,
+        None,
     )
     .unwrap();
     assert_eq!(filtered.pins.len(), 3);
     assert_eq!(filtered.match_count, 3);
     let again = build_sidebar_presentation_scoped(
-        &mut cache, &state, &empty, &pins, "A$", options, None, None,
+        &mut cache,
+        &state,
+        &empty,
+        &pins,
+        &Default::default(),
+        "A$",
+        options,
+        None,
+        None,
     )
     .unwrap();
     assert!(Rc::ptr_eq(&filtered.rows, &again.rows));
@@ -628,7 +875,8 @@ fn active_sidebar_data_request_always_requests_worktrees() {
     };
 
     let (_, request) =
-        active_sidebar_data_request(&state, &BTreeMap::new(), false, "").expect("request exists");
+        active_sidebar_data_request(&state, &BTreeMap::new(), &BTreeSet::new(), false, "")
+            .expect("request exists");
 
     assert!(request.worktrees);
     assert!(!request.submodules);
@@ -657,7 +905,8 @@ fn active_sidebar_data_request_respects_repo_collapse_state() {
     )]);
 
     let (_, request) =
-        active_sidebar_data_request(&state, &collapsed_items, false, "").expect("request exists");
+        active_sidebar_data_request(&state, &collapsed_items, &BTreeSet::new(), false, "")
+            .expect("request exists");
 
     assert!(request.worktrees);
     assert!(request.submodules);
@@ -673,7 +922,7 @@ fn active_sidebar_data_request_requests_tags_when_visible_or_expanded() {
     };
     let tags = |collapsed: BTreeSet<String>, visible| {
         let items = BTreeMap::from([(PathBuf::from("/tmp/repo"), collapsed)]);
-        active_sidebar_data_request(&state, &items, visible, "")
+        active_sidebar_data_request(&state, &items, &BTreeSet::new(), visible, "")
             .expect("request exists")
             .1
             .tags
@@ -1286,6 +1535,7 @@ mod contributed {
             state,
             collapsed,
             &BTreeMap::new(),
+            &Default::default(),
             query,
             Default::default(),
             scope,
@@ -1510,6 +1760,73 @@ mod contributed {
         assert_eq!(items(&p), 2);
         let p = build(&mut cache, &state, &folded, "", None, 1, &sections);
         assert_eq!(items(&p), 0, "and the sidebar has it folded again");
+    }
+
+    #[test]
+    fn a_contributed_section_hides_by_its_id() {
+        let (state, _) = review_cache_fixture();
+        let sections = [
+            section("deploys", SidebarPlacement::End, &["one", "two"]),
+            section("agents", SidebarPlacement::End, &["three"]),
+        ];
+        let build_hiding = |hidden: &[&str], query: &str| {
+            build_sidebar_presentation_scoped(
+                &mut SidebarPresentationCache::default(),
+                &state,
+                &BTreeMap::new(),
+                &BTreeMap::new(),
+                &hiding(hidden),
+                query,
+                Default::default(),
+                None,
+                Some(ContributedSections {
+                    revision: 1,
+                    sections: &sections,
+                    replacing: &[],
+                    overrides: &SidebarOverrides::default(),
+                }),
+            )
+            .unwrap()
+        };
+        let labels = |p: &SidebarPresentation| {
+            p.rows
+                .iter()
+                .filter_map(|row| match row {
+                    BranchSidebarRow::ContributionItem { label, .. } => Some(label.to_string()),
+                    _ => None,
+                })
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(labels(&build_hiding(&[], "")), ["one", "two", "three"]);
+        let p = build_hiding(&[sections[0].id.as_ref()], "");
+        assert_eq!(labels(&p), ["three"]);
+        assert!(!p.structure.headers.contains_key(&sections[0].id));
+        assert!(p.structure.headers.contains_key(&sections[1].id));
+        assert!(
+            labels(&build_hiding(&[sections[0].id.as_ref()], "one")).is_empty(),
+            "a search does not look in it"
+        );
+        // Hidden along with every built-in section, nothing is left to show.
+        let mut every: Vec<&str> = sections.iter().map(|section| section.id.as_ref()).collect();
+        every.extend([
+            branch_sidebar::worktrees_section_storage_key(),
+            branch_sidebar::local_section_storage_key(),
+            branch_sidebar::remote_section_storage_key(),
+            branch_sidebar::submodules_section_storage_key(),
+            branch_sidebar::stash_section_storage_key(),
+            branch_sidebar::tags_section_storage_key(),
+        ]);
+        let p = build_hiding(&every, "");
+        assert_eq!(
+            *p.rows,
+            [BranchSidebarRow::EmptyCard {
+                section: branch_sidebar::EmptySection::AllHidden
+            }]
+        );
+        // A shown contributed section is a section: no card.
+        let p = build_hiding(&every[1..], "");
+        assert_eq!(labels(&p), ["one", "two"]);
+        assert_eq!(p.rows.len(), 3, "its header and its two rows");
     }
 
     #[test]
@@ -1821,6 +2138,7 @@ mod contributed {
             &state,
             &BTreeMap::new(),
             &pins,
+            &Default::default(),
             "",
             Default::default(),
             None,

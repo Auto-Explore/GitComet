@@ -739,6 +739,7 @@ fn popover_is_context_menu(kind: &PopoverKind) -> bool {
             | PopoverKind::BranchGroupMenu { .. }
             | PopoverKind::SidebarPinnedOverflow { .. }
             | PopoverKind::SidebarAncestorMenu { .. }
+            | PopoverKind::SidebarSectionMenu { .. }
             | PopoverKind::BrowseHistoryMenu { .. }
             | PopoverKind::NavigationMenu { .. }
     )
@@ -1318,6 +1319,7 @@ pub(in super::super) fn popover_width_spec(kind: &PopoverKind) -> Option<Popover
         | PopoverKind::BranchGroupMenu { .. }
         | PopoverKind::SidebarPinnedOverflow { .. }
         | PopoverKind::SidebarAncestorMenu { .. }
+        | PopoverKind::SidebarSectionMenu { .. }
         | PopoverKind::ReflogEntryMenu { .. }
         | PopoverKind::FileHistoryCommitMenu { .. }
         | PopoverKind::FileListFolderMenu { .. }

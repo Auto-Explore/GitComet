@@ -262,6 +262,11 @@ impl PopoverHost {
                     pane.set_active_repo_collapse_key(collapse_key, collapsed, cx);
                 });
             }
+            ContextMenuAction::HideSidebarSection { section_key } => {
+                self.sidebar_pane.update(cx, |pane, cx| {
+                    pane.hide_section(&section_key, cx);
+                });
+            }
             ContextMenuAction::SetBranchGroupCollapsedRecursive {
                 section,
                 remote,

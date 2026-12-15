@@ -333,6 +333,13 @@ impl Default for MaintenancePreferences {
     }
 }
 
+/// What the branch sidebar leaves out in every repository.
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(super) struct SidebarPreferences {
+    /// Keys of the hidden sections; every other section shows.
+    pub(super) hidden_sections: Arc<std::collections::BTreeSet<String>>,
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(super) struct ActivityPreferences {
     pub(super) auto_open: gitcomet_state::model::GitActivityAutoOpen,
@@ -358,6 +365,7 @@ pub(super) struct UiPreferences {
     pub(super) repository: RepositoryPreferences,
     pub(super) remotes: RemotePreferences,
     pub(super) maintenance: MaintenancePreferences,
+    pub(super) sidebar: SidebarPreferences,
     pub(super) activity: ActivityPreferences,
     pub(super) terminal: TerminalPreferences,
     pub(super) large_files: gitcomet_state::model::LargeFileSettings,
@@ -524,6 +532,9 @@ impl UiPreferences {
             },
             maintenance: MaintenancePreferences {
                 recommend: session.recommend_repo_maintenance.unwrap_or(true),
+            },
+            sidebar: SidebarPreferences {
+                hidden_sections: Arc::new(session.sidebar_hidden_sections.clone()),
             },
             activity: ActivityPreferences {
                 auto_open: session.git_activity_auto_open.unwrap_or_default(),

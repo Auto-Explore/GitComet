@@ -157,7 +157,7 @@ impl SidebarPaneView {
             .is_some();
         let explorer_settings = self
             .active_repo_id()
-            .and_then(|repo_id| CollapsedSidebarSection::Files.section_menu(repo_id));
+            .and_then(|repo_id| self.section_header_menu(&CollapsedSidebarSection::Files, repo_id));
         let explorer_settings_open = explorer_settings
             .as_ref()
             .is_some_and(|(invoker, _)| self.active_context_menu_invoker.as_ref() == Some(invoker));

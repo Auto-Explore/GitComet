@@ -470,6 +470,7 @@ fn filter_rows(query: &str, section: CollapsedSidebarSection) -> Vec<BranchSideb
         &state,
         &BTreeMap::new(),
         &BTreeMap::new(),
+        &Default::default(),
         query,
         Default::default(),
         section.storage_key(),

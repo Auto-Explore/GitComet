@@ -304,6 +304,8 @@ pub struct SidebarFileSet {
 #[derive(Clone)]
 #[non_exhaustive]
 pub struct SidebarSectionRows {
+    /// Keep it stable: the user's saved choices for the section, such as
+    /// folding or hiding it, are kept under it.
     pub id: SharedString,
     pub title: SharedString,
     pub rows: Vec<SidebarRow>,

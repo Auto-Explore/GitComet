@@ -131,6 +131,7 @@ impl PopoverKind {
             | Self::BranchGroupMenu { .. }
             | Self::SidebarPinnedOverflow { .. }
             | Self::SidebarAncestorMenu { .. }
+            | Self::SidebarSectionMenu { .. }
             | Self::DeleteBranchesConfirm { .. }
             | Self::CommitFileMenu { .. }
             | Self::WorktreeFileMenu { .. }
@@ -315,6 +316,7 @@ impl PopoverHost {
             | ContextMenuAction::ToggleFileBrowserDir { .. }
             | ContextMenuAction::ToggleSidebarCollapseKey { .. }
             | ContextMenuAction::SetSidebarCollapseKey { .. }
+            | ContextMenuAction::HideSidebarSection { .. }
             | ContextMenuAction::SetBranchGroupCollapsedRecursive { .. }
             | ContextMenuAction::UnpinAllBranches { .. }
             | ContextMenuAction::ConfirmDeleteBranchGroup { .. }

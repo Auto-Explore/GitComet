@@ -145,6 +145,7 @@ impl SidebarPaneView {
         let builtins: Vec<(BuiltinSection, CollapsedSidebarSection)> = CollapsedSidebarSection::ALL
             .into_iter()
             .filter(|section| section.is_available(repo))
+            .filter(|section| !self.section_is_hidden(section))
             .filter_map(|section| Some((section.builtin_section()?, section)))
             .collect();
         let mut items: Vec<CollapsedSidebarItem> = match &self.contributions {
@@ -161,6 +162,9 @@ impl SidebarPaneView {
                             .builtin_item(),
                         RailSection::Contributed(section) => {
                             let data = contributions.sections.get(section)?;
+                            if self.hidden_sections.contains(data.id.as_ref()) {
+                                return None;
+                            }
                             Some(CollapsedSidebarItem {
                                 section: CollapsedSidebarSection::Contributed(data.id.clone()),
                                 icon: self.contributed_section_icon(section),
@@ -181,6 +185,13 @@ impl SidebarPaneView {
         };
         items.extend(CollapsedSidebarSection::Files.builtin_item());
         items
+    }
+
+    /// Whether the user hid this section in Settings or from its header menu.
+    fn section_is_hidden(&self, section: &CollapsedSidebarSection) -> bool {
+        section
+            .storage_key()
+            .is_some_and(|key| self.hidden_sections.contains(key))
     }
 
     /// The title over a section's rows in the rail's popover.

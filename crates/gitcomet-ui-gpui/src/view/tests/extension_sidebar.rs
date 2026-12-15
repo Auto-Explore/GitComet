@@ -776,8 +776,8 @@ fn a_contributed_section_opens_from_its_icon_in_the_collapsed_rail(cx: &mut gpui
         "the popover's own title stands in for the section's header"
     );
     assert!(
-        cx.debug_bounds("collapsed_popover_section_menu").is_none(),
-        "a contributed section has no section menu"
+        cx.debug_bounds("collapsed_popover_section_menu").is_some(),
+        "a contributed section's menu holds Hide, as the built-in sections' do"
     );
     cx.update(|_, app| {
         assert_eq!(

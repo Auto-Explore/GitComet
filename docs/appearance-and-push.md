@@ -166,6 +166,25 @@ too, and loads their lists while it does. The minimized sidebar's section
 popovers show a section's rows whether or not it is folded. The locate
 buttons unfold the section that holds the item they scroll to.
 
+## Hiding sidebar sections
+
+While the pointer is on a section's header, a **⋮** button shows at the
+header's right end. It opens the section's menu, the one a right-click on the
+header opens, and it stays while that menu is open. The title and the count do
+not move.
+
+The last entry of every section menu hides the section: **Hide Worktrees**,
+**Hide Tags** and so on. A section an extension adds has the same entry. A
+hidden section is gone from the Branches tab of every repository and every
+window: it has no header and no rows, the minimized sidebar has no icon for
+it, search does not look in it, and its list is not loaded. Branch rows still
+show their worktree badges when Worktrees is hidden, and pinned branches stay
+when Local Branches or Remote Branches is hidden.
+
+**Settings → Sidebar** lists the sections with a switch each. Turn a switch on
+to show its section again, or off to hide it. When every section is hidden,
+the sidebar says so and offers a button that opens that page.
+
 ## Stashes, submodules and tags in the sidebar
 
 Stash and submodule rows are one line, as worktree rows are. After its name a

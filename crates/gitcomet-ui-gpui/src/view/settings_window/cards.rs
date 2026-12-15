@@ -24,6 +24,7 @@ impl SettingsWindowView {
             SettingsCategory::Workspaces => self.workspaces_card(theme, cx),
             SettingsCategory::SecurityPrivacy => self.security_privacy_card(theme, cx),
             SettingsCategory::Terminal => self.terminal_card(theme, cx),
+            SettingsCategory::Sidebar => self.sidebar_card(theme, cx),
             SettingsCategory::ChangeTracking => self.change_tracking_card(theme, cx),
             SettingsCategory::Diff => self.diff_card(theme, cx),
             SettingsCategory::FileEditing => self.file_editing_card(theme, cx),
@@ -2142,6 +2143,63 @@ impl SettingsWindowView {
                         name = crate::view::product_name()
                     )),
             )
+    }
+
+    /// One switch per sidebar section: on is shown. The built-in sections
+    /// come first, then the ones extensions add to an open window, then any
+    /// hidden one no open window can name.
+    fn sidebar_card(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {
+        use crate::view::panes::hidden_sections;
+        let mut sections = hidden_sections::builtin_hideable_sections();
+        sections.extend(hidden_sections::known_contributed_sections(cx));
+        for key in self.sidebar_hidden_sections.iter() {
+            if !sections.iter().any(|section| section.key.as_ref() == key) {
+                // Its extension is not loaded, so only its key is known.
+                sections.push(hidden_sections::HideableSection {
+                    key: key.clone().into(),
+                    title: key.clone().into(),
+                });
+            }
+        }
+        let no_separator = gpui::rgba(0x00000000);
+        let last = sections.len().saturating_sub(1);
+        let mut card = self
+            .card("settings_window_sidebar_card", "Sidebar", theme)
+            .child(self.subsection_heading(
+                "settings_window_sidebar_sections",
+                "Visible sections",
+                theme,
+            ));
+        for (ix, section) in sections.into_iter().enumerate() {
+            let shown = !self.sidebar_hidden_sections.contains(section.key.as_ref());
+            let key = section.key.clone();
+            card = card.child(
+                self.toggle_row(
+                    format!("settings_window_sidebar_section_{}", section.key),
+                    section.title,
+                    shown,
+                    theme,
+                )
+                .when(ix == last, |row| row.border_color(no_separator))
+                .on_activate(
+                    false,
+                    controls::ControlActivation::Action,
+                    cx.listener(move |this, _e: &ClickEvent, _window, cx| {
+                        this.set_sidebar_section_shown(&key, !shown, cx);
+                    }),
+                ),
+            );
+        }
+        card.child(
+            div()
+                .px_2()
+                .pb_2()
+                .text_size(theme.ui_text(12.0))
+                .text_color(theme.colors.foreground.secondary)
+                .child(
+                    "A hidden section is left out of the sidebar's Branches tab in every repository, and is not loaded or searched. A section's header menu hides it too.",
+                ),
+        )
     }
 
     fn git_activity_card(

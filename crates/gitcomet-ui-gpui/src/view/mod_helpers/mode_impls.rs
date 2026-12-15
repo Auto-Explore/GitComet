@@ -481,6 +481,13 @@ pub(crate) enum PopoverKind {
         repo_id: RepoId,
         section: BranchSection,
     },
+    /// The header menu of a sidebar section that has no menu of its own,
+    /// such as one an extension contributes. `section_key` is its header's.
+    SidebarSectionMenu {
+        repo_id: RepoId,
+        section_key: SharedString,
+        title: SharedString,
+    },
     /// Confirms deleting every branch in a group. Carries the resolved member
     /// list so the dialog names what it is about to remove, rather than
     /// re-deriving it and risking a different answer than the menu showed.

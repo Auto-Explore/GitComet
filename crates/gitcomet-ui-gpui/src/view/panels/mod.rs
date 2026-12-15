@@ -210,6 +210,11 @@ pub(in crate::view) enum ContextMenuAction {
         collapse_key: SharedString,
         collapsed: bool,
     },
+    /// Hide a sidebar section, by its header's key, in every repository.
+    /// Settings > Sidebar shows it again.
+    HideSidebarSection {
+        section_key: SharedString,
+    },
     /// Open or close a branch group together with every group beneath it.
     SetBranchGroupCollapsedRecursive {
         section: BranchSection,
@@ -822,6 +827,26 @@ impl ContextMenuModel {
             groups: Vec::new(),
             extension_slot: None,
         }
+    }
+
+    /// Ends the menu with "Hide <title>", under a separator when the menu
+    /// has other entries.
+    fn with_hide_section(mut self, section_key: SharedString, title: &str) -> Self {
+        if self
+            .items
+            .iter()
+            .any(|item| matches!(item, ContextMenuItem::Entry { .. }))
+        {
+            self.items.push(ContextMenuItem::Separator);
+        }
+        self.items.push(ContextMenuItem::Entry {
+            label: crate::view::panes::hidden_sections::hide_section_label(title),
+            icon: Some("icons/eye_off.svg".into()),
+            shortcut: None,
+            disabled: false,
+            action: Box::new(ContextMenuAction::HideSidebarSection { section_key }),
+        });
+        self
     }
 
     fn with_extension_slot(mut self, index: usize) -> Self {

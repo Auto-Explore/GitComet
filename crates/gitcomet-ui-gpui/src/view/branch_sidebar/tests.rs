@@ -593,7 +593,13 @@ fn pinned_branches_keep_their_tree_copies_without_extra_headers() {
     ]);
     let pins = expanded_pinned_rows(&repo, &pinned, &BTreeSet::new());
     assert_eq!(pins.len(), 2);
-    let tree = expanded_sidebar_rows(&repo, &BTreeSet::new(), "", &mut Default::default());
+    let tree = expanded_sidebar_rows(
+        &repo,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        "",
+        &mut Default::default(),
+    );
     for pin in pins {
         let BranchSidebarRow::Branch { target, .. } = pin else {
             panic!("expected a branch pin")
@@ -1046,7 +1052,13 @@ fn tag_names(rows: &[BranchSidebarRow]) -> Vec<String> {
 fn tag_rows_for(tags: Loadable<Arc<Vec<gitcomet_core::domain::Tag>>>) -> Vec<BranchSidebarRow> {
     let mut repo = populated_repo();
     repo.tags = tags;
-    expanded_sidebar_rows(&repo, &BTreeSet::new(), "", &mut Default::default())
+    expanded_sidebar_rows(
+        &repo,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        "",
+        &mut Default::default(),
+    )
 }
 
 fn tag(name: &str) -> gitcomet_core::domain::Tag {
@@ -1351,7 +1363,13 @@ const FOLDABLE_SECTIONS: [(&str, usize); 6] = [
 #[test]
 fn a_section_header_counts_its_items_not_its_rows() {
     let repo = foldable_repo();
-    let rows = expanded_sidebar_rows(&repo, &BTreeSet::new(), "", &mut Default::default());
+    let rows = expanded_sidebar_rows(
+        &repo,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        "",
+        &mut Default::default(),
+    );
     for (key, items) in FOLDABLE_SECTIONS {
         let (_, collapsed, count) = rows
             .iter()
@@ -1372,7 +1390,13 @@ fn a_section_header_counts_its_items_not_its_rows() {
     unloaded.stashes = Loadable::NotLoaded;
     unloaded.tags = Loadable::Loading;
     unloaded.branches = Loadable::Error("boom".into());
-    let rows = expanded_sidebar_rows(&unloaded, &BTreeSet::new(), "", &mut Default::default());
+    let rows = expanded_sidebar_rows(
+        &unloaded,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        "",
+        &mut Default::default(),
+    );
     for key in [STASH_SECTION_KEY, TAGS_SECTION_KEY, LOCAL_SECTION_KEY] {
         let (.., count) = rows
             .iter()
@@ -1386,10 +1410,22 @@ fn a_section_header_counts_its_items_not_its_rows() {
 #[test]
 fn a_folded_section_leaves_only_its_header() {
     let repo = foldable_repo();
-    let open = expanded_sidebar_rows(&repo, &BTreeSet::new(), "", &mut Default::default());
+    let open = expanded_sidebar_rows(
+        &repo,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        "",
+        &mut Default::default(),
+    );
     for (key, items) in FOLDABLE_SECTIONS {
         let folded = BTreeSet::from([section_fold_storage_key(key)]);
-        let rows = expanded_sidebar_rows(&repo, &folded, "", &mut Default::default());
+        let rows = expanded_sidebar_rows(
+            &repo,
+            &folded,
+            &BTreeSet::new(),
+            "",
+            &mut Default::default(),
+        );
         let header = rows
             .iter()
             .position(|row| section_header(row).is_some_and(|(candidate, ..)| candidate == key))
@@ -1423,9 +1459,88 @@ fn a_folded_section_leaves_only_its_header() {
 }
 
 #[test]
+fn a_hidden_section_has_no_rows_at_all() {
+    let repo = foldable_repo();
+    let none = BTreeSet::new();
+    let open = expanded_sidebar_rows(&repo, &none, &none, "", &mut Default::default());
+    for (key, items) in FOLDABLE_SECTIONS {
+        let hidden = BTreeSet::from([key.to_string()]);
+        let rows = expanded_sidebar_rows(&repo, &none, &hidden, "", &mut Default::default());
+        assert!(
+            !rows
+                .iter()
+                .any(|row| section_header(row).is_some_and(|(candidate, ..)| candidate == key)),
+            "{key}: no header"
+        );
+        // Everything from the header to the next section's gap is gone.
+        let header = open
+            .iter()
+            .position(|row| section_header(row).is_some_and(|(candidate, ..)| candidate == key))
+            .unwrap();
+        let len = 1 + open[header + 1..]
+            .iter()
+            .position(|row| matches!(row, BranchSidebarRow::SectionSpacer))
+            .unwrap_or(open.len() - header - 1);
+        assert!(len > items, "{key}");
+        let mut expected = open.clone();
+        expected.drain(header..header + len);
+        assert_eq!(rows, expected, "{key}: the other sections are as they were");
+        // The rail's flyout tree and a search leave it out too.
+        assert_eq!(
+            flyout_sidebar_rows(&repo, &none, &hidden, &mut Default::default()),
+            rows,
+            "{key}"
+        );
+        let searched = expanded_sidebar_rows(&repo, &none, &hidden, "a", &mut Default::default());
+        assert!(
+            !searched
+                .iter()
+                .any(|row| section_header(row).is_some_and(|(candidate, ..)| candidate == key)),
+            "{key}: a search does not bring it back"
+        );
+    }
+    // With all of them hidden only gaps are left.
+    let all: BTreeSet<String> = FOLDABLE_SECTIONS
+        .iter()
+        .map(|(key, _)| key.to_string())
+        .collect();
+    let rows = expanded_sidebar_rows(&repo, &none, &all, "", &mut Default::default());
+    assert!(
+        rows.iter()
+            .all(|row| matches!(row, BranchSidebarRow::SectionSpacer)),
+        "{rows:?}"
+    );
+}
+
+#[test]
+fn hiding_local_branches_keeps_the_checked_out_branchs_upstream_mark() {
+    let repo = populated_repo();
+    let none = BTreeSet::new();
+    let hidden = BTreeSet::from([LOCAL_SECTION_KEY.to_string()]);
+    let rows = expanded_sidebar_rows(&repo, &none, &hidden, "", &mut Default::default());
+    assert!(
+        rows.iter().any(|row| matches!(
+            row,
+            BranchSidebarRow::Branch {
+                section: BranchSection::Remote,
+                is_upstream: true,
+                ..
+            }
+        )),
+        "origin/main is still marked as the head's upstream"
+    );
+}
+
+#[test]
 fn the_flyout_tree_ignores_section_folds() {
     let repo = foldable_repo();
-    let open = expanded_sidebar_rows(&repo, &BTreeSet::new(), "", &mut Default::default());
+    let open = expanded_sidebar_rows(
+        &repo,
+        &BTreeSet::new(),
+        &BTreeSet::new(),
+        "",
+        &mut Default::default(),
+    );
     let folded: BTreeSet<String> = FOLDABLE_SECTIONS
         .iter()
         .map(|(key, _)| section_fold_storage_key(key))
@@ -1436,7 +1551,7 @@ fn the_flyout_tree_ignores_section_folds() {
         "group:local:feat".to_string(),
     ])));
     assert_eq!(
-        flyout_sidebar_rows(&repo, &folded, &mut Default::default()),
+        flyout_sidebar_rows(&repo, &folded, &BTreeSet::new(), &mut Default::default()),
         open
     );
 }

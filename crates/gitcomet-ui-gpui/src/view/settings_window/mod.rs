@@ -388,6 +388,7 @@ enum SettingsCategory {
     Workspaces,
     SecurityPrivacy,
     Terminal,
+    Sidebar,
     ChangeTracking,
     Diff,
     FileEditing,
@@ -409,6 +410,8 @@ impl SettingsCategory {
         SettingsCategory::Workspaces,
         SettingsCategory::SecurityPrivacy,
         SettingsCategory::Terminal,
+        // First of the pages about one pane each.
+        SettingsCategory::Sidebar,
         SettingsCategory::ChangeTracking,
         SettingsCategory::Diff,
         SettingsCategory::FileEditing,
@@ -430,6 +433,7 @@ impl SettingsCategory {
             Self::Workspaces => "Workspaces",
             Self::SecurityPrivacy => "Security / Privacy",
             Self::Terminal => "Terminal",
+            Self::Sidebar => "Sidebar",
             Self::ChangeTracking => "Change tracking",
             Self::Diff => "Diff",
             Self::FileEditing => "File editing",
@@ -452,6 +456,7 @@ impl SettingsCategory {
             Self::Workspaces => "icons/folder.svg",
             Self::SecurityPrivacy => "icons/file_icons/lock.svg",
             Self::Terminal => "icons/terminal.svg",
+            Self::Sidebar => "icons/side_panel_left.svg",
             Self::ChangeTracking => "icons/file.svg",
             Self::Diff => "icons/swap.svg",
             Self::FileEditing => "icons/pencil.svg",
@@ -474,6 +479,7 @@ impl SettingsCategory {
             Self::Workspaces => "settings_window_nav_workspaces",
             Self::SecurityPrivacy => "settings_window_nav_security_privacy",
             Self::Terminal => "settings_window_nav_terminal",
+            Self::Sidebar => "settings_window_nav_sidebar",
             Self::ChangeTracking => "settings_window_nav_change_tracking",
             Self::Diff => "settings_window_nav_diff",
             Self::FileEditing => "settings_window_nav_file_editing",
@@ -513,6 +519,10 @@ impl SettingsCategory {
                  automatically check updates startup"
             }
             Self::Terminal => "terminal external terminal button opens status bar",
+            Self::Sidebar => {
+                "sidebar side panel sections visible show hide hidden worktrees local branches \
+                 remote branches submodules git-annex stashes tags"
+            }
             Self::ChangeTracking => {
                 "change tracking untracked files open next file automatically stage unstage discard last change"
             }
@@ -719,6 +729,8 @@ pub(crate) struct SettingsWindowView {
     hidden_ref_prefix_error: Option<gitcomet_state::model::HiddenRefPrefixError>,
     _hidden_ref_prefix_subscriptions: Vec<gpui::Subscription>,
     recommend_repo_maintenance: bool,
+    /// Sidebar section keys hidden in every repository.
+    sidebar_hidden_sections: Arc<std::collections::BTreeSet<String>>,
     current_view: SettingsView,
     selected_category: SettingsCategory,
     /// Extension pages, fixed when the window opens; empty without extensions.
@@ -827,6 +839,23 @@ pub(crate) fn open_settings_window_to_workspace(
         view.current_view = SettingsView::Root;
         view.select_category(SettingsCategory::Workspaces, cx);
         view.select_workspace(workspace_id, cx);
+        cx.notify();
+    });
+}
+
+/// Opens Settings on the Sidebar page, where hidden sections come back.
+pub(in crate::view) fn open_settings_window_to_sidebar(cx: &mut App) {
+    open_settings_window(cx);
+    let Some(window) = cx
+        .windows()
+        .into_iter()
+        .find_map(|window| window.downcast::<SettingsWindowView>())
+    else {
+        return;
+    };
+    let _ = window.update(cx, |view, _window, cx| {
+        view.current_view = SettingsView::Root;
+        view.select_category(SettingsCategory::Sidebar, cx);
         cx.notify();
     });
 }
@@ -1161,6 +1190,7 @@ impl SettingsWindowView {
         let large_file_settings = ui_preferences.large_files;
         let hidden_ref_settings = ui_preferences.history.hidden_ref_settings.clone();
         let recommend_repo_maintenance = ui_preferences.maintenance.recommend;
+        let sidebar_hidden_sections = Arc::clone(&ui_preferences.sidebar.hidden_sections);
         let external_editor_setting = initial_external_editor_setting(&ui_session);
         // Only the saved editor's entry is needed to render the summary row;
         // installed editors are detected once the row is expanded, see
@@ -1587,6 +1617,7 @@ impl SettingsWindowView {
             hidden_ref_prefix_error: None,
             _hidden_ref_prefix_subscriptions: hidden_ref_prefix_subscriptions,
             recommend_repo_maintenance,
+            sidebar_hidden_sections,
             current_view: SettingsView::Root,
             selected_category: SettingsCategory::General,
             extension_pages: extension_pages::extension_pages(cx),

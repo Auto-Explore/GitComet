@@ -74,6 +74,7 @@ impl SidebarPaneView {
             .flex()
             .items_center()
             .gap(ctx.gap())
+            .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
             .child(ctx.section_toggle_slot(ix, collapsed))
             .child(
@@ -81,6 +82,7 @@ impl SidebarPaneView {
                     .debug_selector(move || format!("sidebar_header_icon_{ix}")),
             )
             .child(ctx.section_title(ix, label, count))
+            .child(ctx.section_actions(this, ix, &collapse_key, cx))
             .gitcomet_tooltip(theme, tooltip.clone())
             .on_activate(
                 false,
@@ -152,6 +154,7 @@ impl SidebarPaneView {
             .flex()
             .items_center()
             .gap(ctx.gap())
+            .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
             .child(ctx.section_toggle_slot(ix, collapsed))
             .child(ctx.tree_icon_slot(STASH_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX))
@@ -163,6 +166,7 @@ impl SidebarPaneView {
                         .child(ctx.svg_spinner(("stash_spinner", repo_id.0), ctx.icon_muted, 12.0)),
                 )
             })
+            .child(ctx.section_actions(this, ix, &collapse_key, cx))
             .gitcomet_tooltip(theme, "Stashes (Right-click for actions)".into())
             .on_activate(
                 false,
@@ -233,6 +237,7 @@ impl SidebarPaneView {
             .flex()
             .items_center()
             .gap(ctx.gap())
+            .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
             .child(ctx.section_toggle_slot(ix, collapsed))
             .child(ctx.tree_icon_slot("icons/tag.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX))
@@ -244,6 +249,7 @@ impl SidebarPaneView {
                         .child(ctx.svg_spinner(("tags_spinner", repo_id.0), ctx.icon_muted, 12.0)),
                 )
             })
+            .child(ctx.section_actions(this, ix, &collapse_key, cx))
             .gitcomet_tooltip(theme, "Tags (Right-click for actions)".into())
             .on_activate(
                 false,
@@ -303,6 +309,14 @@ impl SidebarPaneView {
         let toggle_key = fold_key.clone();
         let action = this.contributed_section_header_action(section);
         let tooltip = action.as_ref().map(|action| action.label().clone());
+        // Only "Hide"; an extension gives a section no menu entries.
+        let menu = this.section_header_menu(
+            &CollapsedSidebarSection::Contributed(collapse_key.clone()),
+            ctx.repo_id,
+        );
+        let row_state = components::InteractiveRowState::default().open(menu.as_ref().is_some_and(
+            |(invoker, _)| this.active_context_menu_invoker.as_ref() == Some(invoker),
+        ));
 
         div()
             .id(collapse_key.clone())
@@ -315,7 +329,8 @@ impl SidebarPaneView {
             .flex()
             .items_center()
             .gap(ctx.gap())
-            .interactive_row(row_style, components::InteractiveRowState::default())
+            .group(ctx.section_row_group(ix))
+            .interactive_row(row_style, row_state)
             .child(
                 ctx.section_toggle_slot(ix, collapsed)
                     .id(("sidebar_section_toggle", ix))
@@ -333,6 +348,21 @@ impl SidebarPaneView {
                     .debug_selector(move || format!("sidebar_contribution_header_icon_{section}")),
             )
             .child(ctx.section_title(ix, title, count))
+            .child(ctx.section_actions(this, ix, &collapse_key, cx))
+            .when_some(menu, |row, (invoker, kind)| {
+                row.on_pointer_click(
+                    MouseButton::Right,
+                    cx.listener(move |this, e: &MouseDownEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.open_popover_at(
+                            kind.clone().invoked_by(invoker.clone()),
+                            e.position,
+                            window,
+                            cx,
+                        );
+                    }),
+                )
+            })
             .on_activate(
                 false,
                 ctx.header_activation,
@@ -396,6 +426,7 @@ impl SidebarPaneView {
             .flex()
             .items_center()
             .gap(ctx.gap())
+            .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
             .child(ctx.section_toggle_slot(ix, collapsed))
             .child(ctx.tree_icon_slot(WORKTREE_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX))
@@ -411,6 +442,7 @@ impl SidebarPaneView {
                         )),
                 )
             })
+            .child(ctx.section_actions(this, ix, &collapse_key, cx))
             .gitcomet_tooltip(theme, "Worktrees (Add / Refresh / Open / Remove)".into())
             .on_activate(
                 false,
@@ -482,6 +514,7 @@ impl SidebarPaneView {
             .flex()
             .items_center()
             .gap(ctx.gap())
+            .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
             .child(ctx.section_toggle_slot(ix, collapsed))
             .child(ctx.tree_icon_slot("icons/box.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX))
@@ -497,6 +530,7 @@ impl SidebarPaneView {
                         )),
                 )
             })
+            .child(ctx.section_actions(this, ix, &collapse_key, cx))
             .gitcomet_tooltip(theme, "Submodules (Add / Update / Open / Remove)".into())
             .on_activate(
                 false,

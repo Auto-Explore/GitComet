@@ -37,6 +37,7 @@ mod hidden_refs;
 mod large_file_tools_lifecycle;
 mod preferences;
 mod restoration;
+mod sidebar;
 mod terminal;
 mod workspaces;
 

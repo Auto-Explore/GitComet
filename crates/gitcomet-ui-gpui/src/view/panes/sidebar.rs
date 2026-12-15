@@ -1,5 +1,6 @@
 mod contributions;
 mod header;
+pub(in crate::view) mod hidden_sections;
 
 pub(in crate::view) struct SidebarHeaderChanged;
 
@@ -289,12 +290,9 @@ impl CollapsedSidebarSection {
         })
     }
 
-    /// The menu the expanded sidebar hangs off this section's header. A
-    /// contributed section has none.
-    pub(in crate::view) fn section_menu(
-        &self,
-        repo_id: RepoId,
-    ) -> Option<(SharedString, PopoverKind)> {
+    /// A built-in section's own menu. Ask [`SidebarPaneView::section_header_menu`]
+    /// instead: it also knows the contributed sections, by their titles.
+    fn builtin_menu(&self, repo_id: RepoId) -> Option<(SharedString, PopoverKind)> {
         let (invoker, kind): (String, PopoverKind) = match self {
             Self::Contributed(_) => return None,
             Self::Local => (
@@ -461,6 +459,8 @@ pub(in super::super) struct SidebarPaneView {
     path_display_cache: std::cell::RefCell<path_display::PathDisplayCache>,
     sidebar_collapsed_items_by_repo: BTreeMap<std::path::PathBuf, BTreeSet<String>>,
     sidebar_pinned_branches_by_repo: BTreeMap<std::path::PathBuf, BTreeSet<String>>,
+    /// Section keys hidden in every repository; a global preference.
+    hidden_sections: Arc<BTreeSet<String>>,
     root_view: WeakEntity<GitCometView>,
     pub(in crate::view) tooltip_host: WeakEntity<TooltipHost>,
     notify_fingerprint: SidebarNotifyFingerprint,
@@ -586,6 +586,7 @@ impl SidebarPaneView {
         cx: &mut gpui::Context<Self>,
     ) -> Self {
         let state = Arc::clone(&ui_model.read(cx).state);
+        let hidden_sections = Arc::clone(&ui_model.read(cx).preferences.sidebar.hidden_sections);
         let documents = ui_model.read(cx).documents.clone();
         let documents_subscription = cx.observe(documents.changes(), |_, _, cx| cx.notify());
         cx.observe_global::<crate::view::lane_colors::SelectedLaneColors>(|_, cx| cx.notify())
@@ -782,6 +783,7 @@ impl SidebarPaneView {
             path_display_cache: std::cell::RefCell::new(path_display::PathDisplayCache::default()),
             sidebar_collapsed_items_by_repo,
             sidebar_pinned_branches_by_repo,
+            hidden_sections,
             extension_tabs: None,
             file_history: None,
             file_history_selected: false,
@@ -1481,6 +1483,7 @@ impl SidebarPaneView {
         let next = sidebar_presentation::sidebar_request_fingerprint(
             self.state.as_ref(),
             &self.sidebar_collapsed_items_by_repo,
+            &self.hidden_sections,
             expanded_visible,
             &self.branch_filter_query,
         );
@@ -1492,6 +1495,7 @@ impl SidebarPaneView {
         let Some((repo_id, request)) = sidebar_presentation::active_sidebar_data_request(
             self.state.as_ref(),
             &self.sidebar_collapsed_items_by_repo,
+            &self.hidden_sections,
             expanded_visible,
             &self.branch_filter_query,
         ) else {
@@ -1510,6 +1514,7 @@ impl SidebarPaneView {
             self.state.as_ref(),
             &self.sidebar_collapsed_items_by_repo,
             &self.sidebar_pinned_branches_by_repo,
+            &self.hidden_sections,
             &self.branch_filter_query,
             self.branch_search_options,
             self.collapsed_popover_section
@@ -1708,7 +1713,7 @@ impl SidebarPaneView {
         // would be out of reach while the sidebar is collapsed.
         let section_menu = self
             .active_repo_id()
-            .and_then(|repo_id| section.section_menu(repo_id));
+            .and_then(|repo_id| self.section_header_menu(&section, repo_id));
         let section_menu_active = section_menu
             .as_ref()
             .is_some_and(|(invoker, _)| self.active_context_menu_invoker.as_ref() == Some(invoker));
@@ -1792,6 +1797,7 @@ impl SidebarPaneView {
             self.state.as_ref(),
             &self.sidebar_collapsed_items_by_repo,
             &self.sidebar_pinned_branches_by_repo,
+            &self.hidden_sections,
             &self.branch_filter_query,
             self.branch_search_options,
             section.storage_key(),
@@ -2746,3 +2752,6 @@ mod explorer_settings_tests;
 mod file_browser_view;
 #[cfg(test)]
 mod repository_preferences_tests;
+
+#[cfg(test)]
+mod hidden_sections_tests;

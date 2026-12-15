@@ -41,6 +41,7 @@ impl SidebarPaneView {
             .flex()
             .items_center()
             .gap(ctx.gap())
+            .group(ctx.section_row_group(ix))
             .interactive_row(row_style, row_state)
             .child(ctx.section_toggle_slot(ix, collapsed))
             .child(ctx.tree_icon_slot("icons/disk.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX))
@@ -54,6 +55,7 @@ impl SidebarPaneView {
                         .child(summary),
                 )
             })
+            .child(ctx.section_actions(this, ix, &collapse_key, cx))
             .gitcomet_tooltip(
                 theme,
                 "git-annex repositories and special remotes (right-click for sync, remotes and more)".into(),

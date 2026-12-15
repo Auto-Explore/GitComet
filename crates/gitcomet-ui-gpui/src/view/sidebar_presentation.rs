@@ -82,6 +82,8 @@ pub(in crate::view) struct SidebarPresentationCache {
     /// Whether `branch_rows` was built for the rail's flyout, which ignores
     /// section folds.
     flyout_tree: bool,
+    /// The hidden sections `branch_rows` was built without.
+    hidden_sections: Arc<BTreeSet<String>>,
 }
 
 /// Extension sections and changes for the active repository. `revision`
@@ -296,6 +298,7 @@ pub(in crate::view) struct SidebarRequestFingerprint {
 pub(in crate::view) fn active_sidebar_data_request(
     state: &AppState,
     collapsed_items_by_repo: &BTreeMap<PathBuf, BTreeSet<String>>,
+    hidden_sections: &BTreeSet<String>,
     expanded_visible: bool,
     branch_filter: &str,
 ) -> Option<(RepoId, SidebarDataRequest)> {
@@ -306,9 +309,12 @@ pub(in crate::view) fn active_sidebar_data_request(
         .get(&repo.spec.workdir)
         .unwrap_or(&empty);
     // The expanded sidebar shows a section unless it is folded, and a search
-    // shows them all; the rail goes by its own keys.
+    // shows them all; the rail goes by its own keys. A hidden section is in
+    // neither, so nothing loads for it.
     let shown = |section_key: &str| {
-        if expanded_visible {
+        if hidden_sections.contains(section_key) {
+            false
+        } else if expanded_visible {
             !branch_sidebar::is_section_folded(
                 effective_folds(collapsed_items, branch_filter),
                 section_key,
@@ -320,6 +326,7 @@ pub(in crate::view) fn active_sidebar_data_request(
     Some((
         repo_id,
         SidebarDataRequest {
+            // Branch rows badge their worktrees whether or not the section shows.
             worktrees: true,
             submodules: shown(branch_sidebar::submodules_section_storage_key()),
             stashes: shown(branch_sidebar::stash_section_storage_key()),
@@ -331,12 +338,14 @@ pub(in crate::view) fn active_sidebar_data_request(
 pub(in crate::view) fn sidebar_request_fingerprint(
     state: &AppState,
     collapsed_items_by_repo: &BTreeMap<PathBuf, BTreeSet<String>>,
+    hidden_sections: &BTreeSet<String>,
     expanded_visible: bool,
     branch_filter: &str,
 ) -> SidebarRequestFingerprint {
     let (active_repo_id, request) = active_sidebar_data_request(
         state,
         collapsed_items_by_repo,
+        hidden_sections,
         expanded_visible,
         branch_filter,
     )
@@ -362,6 +371,7 @@ pub(in crate::view) fn build_sidebar_presentation(
         state,
         collapsed_items_by_repo,
         pinned_branches_by_repo,
+        &Arc::default(),
         branch_filter,
         TextSearchOptions::default(),
         None,
@@ -374,11 +384,17 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
     state: &AppState,
     collapsed_items_by_repo: &BTreeMap<PathBuf, BTreeSet<String>>,
     pinned_branches_by_repo: &BTreeMap<PathBuf, BTreeSet<String>>,
+    hidden_sections: &Arc<BTreeSet<String>>,
     branch_filter: &str,
     options: TextSearchOptions,
     scope: Option<&str>,
     contributed: Option<ContributedSections<'_>>,
 ) -> Option<SidebarPresentation> {
+    // Every cached list below was built without the sections hidden then.
+    if cache.hidden_sections != *hidden_sections {
+        cache.branch_rows = None;
+        cache.hidden_sections = Arc::clone(hidden_sections);
+    }
     if !cache.search.as_ref().is_some_and(|search| {
         search.query == branch_filter.trim() && search.matcher.options() == options
     }) {
@@ -416,6 +432,7 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
         &mut cache.tag_rows,
         repo,
         collapsed_items,
+        hidden_sections,
         flyout,
     );
     let contributed = contributed.filter(|contributed| !contributed.is_empty());
@@ -443,6 +460,7 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
             raw_pins,
             contributed,
             collapsed_items,
+            hidden_sections,
             !search.matcher.is_empty(),
             flyout,
         ),
@@ -502,6 +520,16 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
             combined.push(BranchSidebarRow::SectionSpacer);
         }
         combined.push(row);
+    }
+    // With every section hidden the list says so and offers the way back.
+    let is_section = |row: &BranchSidebarRow| {
+        super::sidebar_sticky::header_key(row)
+            .is_some_and(|key| branch_sidebar::is_top_level_collapse_key(key))
+    };
+    if scope.is_none() && !hidden_sections.is_empty() && !tree.iter().any(is_section) {
+        combined.push(BranchSidebarRow::EmptyCard {
+            section: branch_sidebar::EmptySection::AllHidden,
+        });
     }
     let rows: Rc<[BranchSidebarRow]> = combined.into();
     let structure = Rc::new(super::sidebar_sticky::SidebarStructure::with_pins(
@@ -578,6 +606,7 @@ fn spliced_tree_cached(
     pins: Rc<[BranchSidebarRow]>,
     contributed: ContributedSections<'_>,
     collapsed_items: &BTreeSet<String>,
+    hidden_sections: &BTreeSet<String>,
     searching: bool,
     flyout: bool,
 ) -> (Rc<[BranchSidebarRow]>, Rc<[BranchSidebarRow]>) {
@@ -589,8 +618,15 @@ fn spliced_tree_cached(
     {
         return (Rc::clone(&cached.rows), Rc::clone(&cached.shown_pins));
     }
-    let rows: Rc<[BranchSidebarRow]> =
-        splice_contributed(&tree, contributed, collapsed_items, searching, flyout).into();
+    let rows: Rc<[BranchSidebarRow]> = splice_contributed(
+        &tree,
+        contributed,
+        collapsed_items,
+        hidden_sections,
+        searching,
+        flyout,
+    )
+    .into();
     let shown_pins: Rc<[BranchSidebarRow]> = if contributed.overrides.is_empty() {
         Rc::clone(&pins)
     } else {
@@ -675,6 +711,7 @@ fn splice_contributed(
     tree: &[BranchSidebarRow],
     contributed: ContributedSections<'_>,
     collapsed_items: &BTreeSet<String>,
+    hidden_sections: &BTreeSet<String>,
     searching: bool,
     flyout: bool,
 ) -> Vec<BranchSidebarRow> {
@@ -747,7 +784,10 @@ fn splice_contributed(
         }
         rows
     };
-    let shows = section_shows;
+    // A section the user hid is not drawn, like one with nothing to show.
+    let shows = |data: &SidebarSectionRows| {
+        section_shows(data) && !hidden_sections.contains(data.id.as_ref())
+    };
     // `inserts[ix]` goes before `tree[ix]`; the last entry is the end.
     let mut inserts: Vec<Vec<BranchSidebarRow>> = vec![Vec::new(); tree.len() + 1];
     for (section, data) in sections.iter().enumerate() {
@@ -944,6 +984,7 @@ fn branch_sidebar_rows_cached(
     tag_rows: &mut branch_sidebar::SortedTagRows,
     repo: &RepoState,
     collapsed_items: &BTreeSet<String>,
+    hidden_sections: &BTreeSet<String>,
     flyout: bool,
 ) -> Rc<[BranchSidebarRow]> {
     let fingerprint = BranchSidebarFingerprint::from_repo(repo);
@@ -974,9 +1015,9 @@ fn branch_sidebar_rows_cached(
     }
 
     let rows: Rc<[BranchSidebarRow]> = if flyout {
-        branch_sidebar::flyout_sidebar_rows(repo, collapsed_items, tag_rows)
+        branch_sidebar::flyout_sidebar_rows(repo, collapsed_items, hidden_sections, tag_rows)
     } else {
-        branch_sidebar::expanded_sidebar_rows(repo, collapsed_items, "", tag_rows)
+        branch_sidebar::expanded_sidebar_rows(repo, collapsed_items, hidden_sections, "", tag_rows)
     }
     .into();
 

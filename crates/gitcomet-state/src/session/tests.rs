@@ -1291,6 +1291,59 @@ fn show_repo_tab_close_button_round_trips_and_survives_other_writers() {
 }
 
 #[test]
+fn sidebar_hidden_sections_round_trip_and_default_to_none_hidden() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    // No file, and a file written before the setting existed: all shown.
+    assert!(load_from_path(&path).sidebar_hidden_sections.is_empty());
+    fs::write(
+        &path,
+        format!(r#"{{"version":{CURRENT_SESSION_FILE_VERSION},"open_repos":[]}}"#),
+    )
+    .unwrap();
+    assert!(load_from_path(&path).sidebar_hidden_sections.is_empty());
+
+    let hidden = BTreeSet::from([
+        "section:tags".to_string(),
+        "section:extension:pro/agents".to_string(),
+    ]);
+    persist_ui_settings_to_path(
+        UiSettings {
+            sidebar_hidden_sections: Some(hidden.clone()),
+            ..UiSettings::default()
+        },
+        &path,
+    )
+    .unwrap();
+    let json: serde_json::Value = serde_json::from_slice(&fs::read(&path).unwrap()).unwrap();
+    assert_eq!(
+        json["sidebar_hidden_sections"],
+        serde_json::json!(["section:extension:pro/agents", "section:tags"])
+    );
+    // A writer that does not own the setting leaves it alone.
+    persist_ui_settings_to_path(
+        UiSettings {
+            show_timezone: Some(true),
+            ..UiSettings::default()
+        },
+        &path,
+    )
+    .unwrap();
+    assert_eq!(load_from_path(&path).sidebar_hidden_sections, hidden);
+
+    // Showing everything again writes the empty set, not "unchanged".
+    persist_ui_settings_to_path(
+        UiSettings {
+            sidebar_hidden_sections: Some(BTreeSet::new()),
+            ..UiSettings::default()
+        },
+        &path,
+    )
+    .unwrap();
+    assert!(load_from_path(&path).sidebar_hidden_sections.is_empty());
+}
+
+#[test]
 fn history_hidden_refs_round_trip_and_survive_other_writers() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("session.json");

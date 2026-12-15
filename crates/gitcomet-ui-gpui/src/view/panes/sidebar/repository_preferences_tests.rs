@@ -26,7 +26,7 @@ fn wait_for_preferences(store: &AppStore, ready: impl Fn(&SharedRepositoryPrefer
 }
 
 /// Waits for the data request the sidebar last sent the store to satisfy `ready`.
-fn wait_for_sidebar_request(
+pub(super) fn wait_for_sidebar_request(
     store: &AppStore,
     ready: &dyn Fn(SidebarDataRequest) -> bool,
 ) -> SidebarDataRequest {

@@ -40,6 +40,8 @@ pub(super) enum EmptySection {
     Worktrees,
     Submodules,
     Stashes,
+    /// Not a section: every section is hidden, and Settings brings them back.
+    AllHidden,
 }
 
 impl EmptySection {
@@ -1618,6 +1620,7 @@ pub(super) fn branch_sidebar_rows(
     rows.extend(sidebar_rows(
         repo,
         collapsed_items,
+        &BTreeSet::new(),
         branch_filter,
         SectionFolds::RailKeys,
         &mut SortedTagRows::default(),
@@ -1625,17 +1628,20 @@ pub(super) fn branch_sidebar_rows(
     rows
 }
 
-/// Base tree of the expanded sidebar: a folded section keeps only its header.
+/// Base tree of the expanded sidebar: a folded section keeps only its header,
+/// and a section whose key is in `hidden_sections` has no rows at all.
 /// The shared presentation adds pins and search results.
 pub(super) fn expanded_sidebar_rows(
     repo: &RepoState,
     collapsed_items: &BTreeSet<String>,
+    hidden_sections: &BTreeSet<String>,
     branch_filter: &str,
     tag_rows: &mut SortedTagRows,
 ) -> Vec<BranchSidebarRow> {
     sidebar_rows(
         repo,
         collapsed_items,
+        hidden_sections,
         branch_filter,
         SectionFolds::Saved,
         tag_rows,
@@ -1647,9 +1653,17 @@ pub(super) fn expanded_sidebar_rows(
 pub(super) fn flyout_sidebar_rows(
     repo: &RepoState,
     collapsed_items: &BTreeSet<String>,
+    hidden_sections: &BTreeSet<String>,
     tag_rows: &mut SortedTagRows,
 ) -> Vec<BranchSidebarRow> {
-    sidebar_rows(repo, collapsed_items, "", SectionFolds::Open, tag_rows)
+    sidebar_rows(
+        repo,
+        collapsed_items,
+        hidden_sections,
+        "",
+        SectionFolds::Open,
+        tag_rows,
+    )
 }
 
 pub(super) fn is_top_level_collapse_key(key: &str) -> bool {
@@ -1672,6 +1686,7 @@ pub(super) fn is_top_level_collapse_key(key: &str) -> bool {
 fn sidebar_rows(
     repo: &RepoState,
     collapsed_items: &BTreeSet<String>,
+    hidden_sections: &BTreeSet<String>,
     branch_filter: &str,
     folds: SectionFolds,
     tag_rows: &mut SortedTagRows,
@@ -1685,11 +1700,20 @@ fn sidebar_rows(
     let filter = branch_filter.trim().to_ascii_lowercase();
     let filtering = !filter.is_empty();
     let closes = |section_key: &str| folds.closes(collapsed_items, section_key);
-    let local_collapsed = !filtering && closes(local_section_storage_key());
-    let remote_collapsed = !filtering && closes(remote_section_storage_key());
-    let worktrees_collapsed = closes(worktrees_section_storage_key());
-    let submodules_collapsed = closes(submodules_section_storage_key());
-    let stash_collapsed = closes(stash_section_storage_key());
+    // A hidden section builds like a closed one, and then has no header
+    // either; not even a search opens it.
+    let hidden = |section_key: &str| hidden_sections.contains(section_key);
+    let local_hidden = hidden(local_section_storage_key());
+    let remote_hidden = hidden(remote_section_storage_key());
+    let worktrees_hidden = hidden(worktrees_section_storage_key());
+    let submodules_hidden = hidden(submodules_section_storage_key());
+    let stash_hidden = hidden(stash_section_storage_key());
+    let tags_hidden = hidden(tags_section_storage_key());
+    let local_collapsed = local_hidden || (!filtering && closes(local_section_storage_key()));
+    let remote_collapsed = remote_hidden || (!filtering && closes(remote_section_storage_key()));
+    let worktrees_collapsed = worktrees_hidden || closes(worktrees_section_storage_key());
+    let submodules_collapsed = submodules_hidden || closes(submodules_section_storage_key());
+    let stash_collapsed = stash_hidden || closes(stash_section_storage_key());
     let visible_rows = if local_collapsed {
         0
     } else {
@@ -1737,12 +1761,14 @@ fn sidebar_rows(
     }
 
     // Worktrees come first: they are where the work happens.
-    rows.push(BranchSidebarRow::WorktreesHeader {
-        top_border: false,
-        collapsed: worktrees_collapsed,
-        collapse_key: worktrees_section_storage_key().into(),
-        count: loaded_count(&repo.worktrees),
-    });
+    if !worktrees_hidden {
+        rows.push(BranchSidebarRow::WorktreesHeader {
+            top_border: false,
+            collapsed: worktrees_collapsed,
+            collapse_key: worktrees_section_storage_key().into(),
+            count: loaded_count(&repo.worktrees),
+        });
+    }
 
     if !worktrees_collapsed {
         match &repo.worktrees {
@@ -1777,15 +1803,17 @@ fn sidebar_rows(
 
     rows.push(BranchSidebarRow::SectionSpacer);
 
-    rows.push(BranchSidebarRow::SectionHeader {
-        section: BranchSection::Local,
-        top_border: true,
-        collapsed: local_collapsed,
-        collapse_key: local_section_storage_key().into(),
-        count: shown_branch_count(repo, &repo.branches, |branch| {
-            head != Some(branch.name.as_str()) && repo.hides_annex_ref(&branch.name)
-        }),
-    });
+    if !local_hidden {
+        rows.push(BranchSidebarRow::SectionHeader {
+            section: BranchSection::Local,
+            top_border: true,
+            collapsed: local_collapsed,
+            collapse_key: local_section_storage_key().into(),
+            count: shown_branch_count(repo, &repo.branches, |branch| {
+                head != Some(branch.name.as_str()) && repo.hides_annex_ref(&branch.name)
+            }),
+        });
+    }
 
     if !local_collapsed {
         match &repo.branches {
@@ -1851,15 +1879,17 @@ fn sidebar_rows(
 
     rows.push(BranchSidebarRow::SectionSpacer);
 
-    rows.push(BranchSidebarRow::SectionHeader {
-        section: BranchSection::Remote,
-        top_border: true,
-        collapsed: remote_collapsed,
-        collapse_key: remote_section_storage_key().into(),
-        count: shown_branch_count(repo, &repo.remote_branches, |branch| {
-            repo.hides_annex_ref(&branch.name)
-        }),
-    });
+    if !remote_hidden {
+        rows.push(BranchSidebarRow::SectionHeader {
+            section: BranchSection::Remote,
+            top_border: true,
+            collapsed: remote_collapsed,
+            collapse_key: remote_section_storage_key().into(),
+            count: shown_branch_count(repo, &repo.remote_branches, |branch| {
+                repo.hides_annex_ref(&branch.name)
+            }),
+        });
+    }
 
     if !remote_collapsed {
         let known_remote_count = match &repo.remotes {
@@ -1954,12 +1984,14 @@ fn sidebar_rows(
 
     rows.push(BranchSidebarRow::SectionSpacer);
 
-    rows.push(BranchSidebarRow::SubmodulesHeader {
-        top_border: true,
-        collapsed: submodules_collapsed,
-        collapse_key: submodules_section_storage_key().into(),
-        count: loaded_count(&repo.submodules),
-    });
+    if !submodules_hidden {
+        rows.push(BranchSidebarRow::SubmodulesHeader {
+            top_border: true,
+            collapsed: submodules_collapsed,
+            collapse_key: submodules_section_storage_key().into(),
+            count: loaded_count(&repo.submodules),
+        });
+    }
 
     if !submodules_collapsed {
         match &repo.submodules {
@@ -1994,14 +2026,18 @@ fn sidebar_rows(
 
     rows.push(BranchSidebarRow::SectionSpacer);
 
-    push_annex_section_rows(repo, closes(annex_section_storage_key()), &mut rows);
+    if !hidden(annex_section_storage_key()) {
+        push_annex_section_rows(repo, closes(annex_section_storage_key()), &mut rows);
+    }
 
-    rows.push(BranchSidebarRow::StashHeader {
-        top_border: true,
-        collapsed: stash_collapsed,
-        collapse_key: stash_section_storage_key().into(),
-        count: loaded_count(&repo.stashes),
-    });
+    if !stash_hidden {
+        rows.push(BranchSidebarRow::StashHeader {
+            top_border: true,
+            collapsed: stash_collapsed,
+            collapse_key: stash_section_storage_key().into(),
+            count: loaded_count(&repo.stashes),
+        });
+    }
 
     if !stash_collapsed {
         match &repo.stashes {
@@ -2034,13 +2070,15 @@ fn sidebar_rows(
     }
 
     rows.push(BranchSidebarRow::SectionSpacer);
-    let tags_collapsed = closes(tags_section_storage_key());
-    rows.push(BranchSidebarRow::TagsHeader {
-        top_border: true,
-        collapsed: tags_collapsed,
-        collapse_key: tags_section_storage_key().into(),
-        count: loaded_count(&repo.tags),
-    });
+    let tags_collapsed = tags_hidden || closes(tags_section_storage_key());
+    if !tags_hidden {
+        rows.push(BranchSidebarRow::TagsHeader {
+            top_border: true,
+            collapsed: tags_collapsed,
+            collapse_key: tags_section_storage_key().into(),
+            count: loaded_count(&repo.tags),
+        });
+    }
     if !tags_collapsed {
         match &repo.tags {
             Loadable::Ready(tags) if tags.is_empty() => {
