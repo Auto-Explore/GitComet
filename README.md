@@ -194,25 +194,6 @@ cargo run -p gitcomet --features ui-gpui,gix -- /path/to/repo
 
 Developer setup, workspace layout, testing, and coverage docs live in `CONTRIBUTING.md`.
 
-### Opening a diff or merge in another tool
-
-In **Settings → Diff**, set **External diff command** and **External merge command** independently. Clear either field or select **Use Git default** to return to Git’s configuration for that tool. These preferences leave your Git config unchanged.
-
-| Setting | Example | Files | Git default |
-| --- | --- | --- | --- |
-| External diff command | `meld $1 $2` | `$1` old, `$2` new | `diff.guitool`, then `diff.tool` |
-| External merge command | `kdiff3 $1 $2 $3 -o $4` | `$1` base, `$2` ours, `$3` theirs, `$4` working file | `merge.tool` or `merge.guitool` according to `mergetool.guiDefault` |
-
-Include every file placeholder and quote executable paths containing spaces. You can reorder the inputs. For example, `meld $2 $1 $3 --output=$4` opens the base in the middle pane. Use a command that waits for the tool to close, such as `code --wait --diff $1 $2`. On Windows, a name such as `code` can resolve to a `.exe`, `.cmd`, or `.bat` launcher on `PATH`. If neither Git nor GitComet has a tool configured, the action opens **Settings → Diff**.
-
-**Compare files.** Right-click a file and choose **View diff in external tool**. This works in **Committed files**, **Staged**, **Unstaged**, and revision comparisons. You can edit the temporary copies without changing your checkout. An addition or deletion has an empty file on the missing side. GitComet removes the copies when the command exits or GitComet quits. In Git’s `difftool.<name>.cmd`, the copies are `"$LOCAL"` and `"$REMOTE"`.
-
-Stored versions use Git’s [checkout filters](docs/filtered-files.md) and line endings. GitComet uses local Git LFS and git-annex content and reports missing versions before opening the tool.
-
-**Resolve a conflict.** Right-click an unresolved file and choose **Open in external merge tool**. The first three files are temporary copies of the conflict stages. An absent stage is empty. Save the resolution to `$4`. For a Settings command, GitComet stages the result when the command exits successfully, the working file has changed, and no conflict markers remain. Closing without saving leaves the conflict unresolved.
-
-A repository can select Git’s built-in tools. Review repository-specific commands and executable paths before granting consent. A repository’s checkout filter needs separate approval even when you chose the diff viewer in Settings.
-
 ### Using as a Git difftool / mergetool
 
 GitComet can be used as a standalone diff and merge tool invoked by `git difftool` and `git mergetool`. It supports both headless (algorithm-only) and GUI (interactive GPUI window) modes.
