@@ -135,6 +135,37 @@ impl SidebarPaneView {
             cx,
         );
         let badge_gap_px = ctx.px(BRANCH_BADGE_GAP_PX);
+        let toggle = ctx.details_toggle(slot, || {
+            crate::view::sidebar_details::DetailsOwner::Branch(target.clone())
+        });
+        let pin_marker = surface == SidebarRowSurface::Pins && depth == 0;
+        // The fold arrow takes the slot while the pointer is on the row; a
+        // pin's marker gives it the room.
+        let toggle_slot = ctx
+            .tree_toggle_slot(None)
+            .relative()
+            .h_full()
+            .when(pin_marker, |toggle_slot| {
+                toggle_slot
+                    .debug_selector(move || format!("sidebar_pin_marker_{ix}"))
+                    .child(
+                        div()
+                            .flex()
+                            .when(toggle.is_some(), |marker| {
+                                marker.group_hover_style(row_group.clone(), |marker| {
+                                    marker.invisible()
+                                })
+                            })
+                            .child(ctx.svg_icon("icons/pin.svg", ctx.icon_primary, 12.0)),
+                    )
+            })
+            .when_some(toggle.as_ref(), |toggle_slot, toggle| {
+                toggle_slot.child(div().absolute().inset_0().child(ctx.fold_hint(
+                    toggle.ix,
+                    ctx.details_open(toggle.ix),
+                    row_group.clone(),
+                )))
+            });
         let row_state = components::InteractiveRowState::default()
             .selected(branch_selected, selected_branch_row_bg(theme))
             .open(context_menu_active);
@@ -158,13 +189,7 @@ impl SidebarPaneView {
             })
             .text_color(branch_text_color)
             .children(focus_eye)
-            .child(ctx.tree_toggle_slot(None).when(
-                surface == SidebarRowSurface::Pins && depth == 0,
-                |slot| {
-                    slot.debug_selector(move || format!("sidebar_pin_marker_{ix}"))
-                        .child(ctx.svg_icon("icons/pin.svg", ctx.icon_primary, 12.0))
-                },
-            ))
+            .child(toggle_slot)
             .child(
                 ctx.tree_icon_slot(
                     "icons/git_branch.svg",
@@ -332,24 +357,16 @@ impl SidebarPaneView {
                     };
                     match click {
                         controls::RowClick::Single => {
-                            let Some(target) = this.active_repo().and_then(|repo| {
-                                branch_click_history_reveal_target(
-                                    repo,
-                                    &target_for_reveal,
-                                    is_head,
-                                )
-                            }) else {
+                            if toggle
+                                .as_ref()
+                                .is_some_and(|toggle| this.click_row_details(toggle, cx))
+                            {
                                 return;
-                            };
-                            this.select_branch_and_reveal_tip(
-                                repo_id,
-                                target_for_reveal.clone(),
-                                target.commit_id,
-                                target.fallback_scope,
-                                pin_key.clone(),
-                                cx,
-                            );
-                            this.retain_sidebar_click_target(ix, surface, e);
+                            }
+                            if this.reveal_branch(&target_for_reveal, is_head, pin_key.clone(), cx)
+                            {
+                                this.retain_sidebar_click_target(ix, surface, e);
+                            }
                         }
                         controls::RowClick::Double => match section {
                             BranchSection::Local => this.run_local_branch_double_click(

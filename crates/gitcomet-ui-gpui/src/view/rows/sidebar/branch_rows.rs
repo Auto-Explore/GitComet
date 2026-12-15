@@ -7,6 +7,7 @@ use gitcomet_state::history_filter::HistoryFilterMsg;
 
 mod annex;
 mod branch;
+mod details;
 mod empty_card;
 mod headers;
 mod items;
@@ -137,6 +138,11 @@ pub(in crate::view) struct SidebarRowContext {
     overrides: Option<std::rc::Rc<gitcomet_extension_api::SidebarOverrides>>,
     /// The row whose context menu is open, which draws as open.
     active_menu: Option<SharedString>,
+    /// The list's rows, to tell which items have their details open.
+    rows: std::rc::Rc<[BranchSidebarRow]>,
+    /// How details write a full date.
+    date_time_format: date_time::DateTimeFormat,
+    show_timezone: bool,
 }
 
 /// `tooltip`, with an extension's text for the row as a muted last line.
@@ -207,6 +213,9 @@ impl SidebarRowContext {
             tree.branch.clone().filter(|_| !tree.detached)
         });
         Self {
+            rows: std::rc::Rc::clone(&presentation.rows),
+            date_time_format: this.date_time_format,
+            show_timezone: this.show_timezone,
             repo_id,
             surface,
             theme,
@@ -437,6 +446,7 @@ impl SidebarRowContext {
             self.section_row_group(ix),
             None,
             menu_open,
+            false,
             kind.invoked_by(invoker),
             None,
             cx,
@@ -901,6 +911,73 @@ impl SidebarRowContext {
         )
     }
 
+    /// Whether item row `ix` has its details open under it.
+    pub(in crate::view) fn details_open(&self, ix: usize) -> bool {
+        matches!(
+            self.rows.get(ix + 1),
+            Some(BranchSidebarRow::ItemDetails { .. })
+        )
+    }
+
+    /// What a click on an item row does to its details. `None` in the
+    /// rail's flyout and for a copy held at the list's edge: neither opens
+    /// details, since they would open out of sight.
+    fn details_toggle(
+        &self,
+        slot: SidebarRowSlot,
+        owner: impl FnOnce() -> crate::view::sidebar_details::DetailsOwner,
+    ) -> Option<crate::view::panes::DetailsToggle> {
+        if self.surface == SidebarRowSurface::Rail || slot.stuck {
+            return None;
+        }
+        Some(crate::view::panes::DetailsToggle {
+            ix: slot.ix,
+            key: self.row_keys.get(slot.ix)?.clone(),
+            owner: owner(),
+        })
+    }
+
+    /// The arrow that shows an item row folds its details, while the pointer
+    /// is on the row: right while they are closed, down while open. It fills
+    /// the slot a folder's chevron takes.
+    fn fold_hint(&self, ix: usize, open: bool, row_group: SharedString) -> gpui::Div {
+        div()
+            .size_full()
+            .flex()
+            .items_center()
+            .justify_center()
+            .invisible()
+            .group_hover_style(row_group, |hint| hint.visible())
+            .child(
+                div()
+                    .debug_selector(move || {
+                        let state = if open { "open" } else { "closed" };
+                        format!("sidebar_fold_{state}_{ix}")
+                    })
+                    .flex()
+                    .child(self.svg_collapse(!open)),
+            )
+    }
+
+    /// [`Self::fold_hint`] for a flat section's row, in the chevron column
+    /// left of its icon. `None` for a row that opens no details.
+    fn leaf_fold_hint(
+        &self,
+        toggle: Option<&crate::view::panes::DetailsToggle>,
+        row_group: SharedString,
+    ) -> Option<gpui::Div> {
+        let toggle = toggle?;
+        Some(
+            div()
+                .absolute()
+                .top_0()
+                .bottom_0()
+                .left(self.header_indent_px())
+                .w(self.px(BRANCH_TREE_TOGGLE_SLOT_PX))
+                .child(self.fold_hint(toggle.ix, self.details_open(toggle.ix), row_group)),
+        )
+    }
+
     fn row_slot(
         &self,
         surface: SidebarRowSurface,
@@ -1109,12 +1186,15 @@ impl SidebarRowContext {
     /// The end of an item row: its time, which gives way to the row's actions
     /// button while the pointer is on the row or its menu is open. The two
     /// share one slot, so nothing in the row moves.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::view) fn time_or_actions(
         &self,
         time_selector: String,
         row_group: SharedString,
         time: Option<SharedString>,
         menu_open: bool,
+        // The row's details are open, which keeps the button shown too.
+        details_open: bool,
         menu: PopoverRequest,
         extension_key: Option<gitcomet_extension_api::BuiltinRowKey>,
         cx: &mut gpui::Context<SidebarPaneView>,
@@ -1134,6 +1214,7 @@ impl SidebarRowContext {
             row_group,
             time,
             menu_open,
+            details_open,
             menu,
             extension_key,
             cx,
@@ -1142,12 +1223,14 @@ impl SidebarRowContext {
 
     /// [`Self::time_or_actions`] for any text that ends a row, such as a
     /// submodule's SHA.
+    #[allow(clippy::too_many_arguments)]
     pub(in crate::view) fn end_or_actions(
         &self,
         actions_selector: String,
         row_group: SharedString,
         end: Option<gpui::Div>,
         menu_open: bool,
+        details_open: bool,
         menu: PopoverRequest,
         extension_key: Option<gitcomet_extension_api::BuiltinRowKey>,
         cx: &mut gpui::Context<SidebarPaneView>,
@@ -1184,7 +1267,7 @@ impl SidebarRowContext {
             .flex()
             .items_center()
             .child(button);
-        let (end, actions) = if menu_open {
+        let (end, actions) = if menu_open || details_open {
             (end.map(|end| end.invisible()), actions)
         } else {
             (
@@ -1490,6 +1573,9 @@ impl SidebarPaneView {
                 target,
                 created,
             } => Self::sidebar_tag_item_row(this, ctx, slot, name, target, created, cx),
+            BranchSidebarRow::ItemDetails { lines } => {
+                Self::sidebar_item_details_row(ctx, slot, lines, cx)
+            }
             BranchSidebarRow::Placeholder {
                 section: _,
                 message,

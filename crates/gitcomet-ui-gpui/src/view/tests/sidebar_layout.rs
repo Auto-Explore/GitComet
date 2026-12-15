@@ -3619,6 +3619,15 @@ fn clicking_a_branch_or_clean_worktree_distinguishes_rows_at_the_same_commit(
     ] {
         let at = cx.debug_bounds(selector).unwrap().center();
         cx.simulate_click(at, gpui::Modifiers::default());
+        // The click also opens the row's details; fold them so the rows keep
+        // the indices this test's selectors name.
+        cx.update(|_, app| {
+            let pane = view.read(app).sidebar_pane.clone();
+            pane.update(app, |pane, cx| {
+                pane.open_details.fold_all();
+                cx.notify();
+            })
+        });
         cx.simulate_mouse_move(
             point(px(800.0), px(550.0)),
             None,

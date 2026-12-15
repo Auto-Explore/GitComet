@@ -156,6 +156,132 @@ impl StickyContext {
     }
 }
 
+/// Whether `presentation` keeps `context`'s rows up to and including `row`,
+/// so `row` and every row above it are where they were.
+fn only_rows_below_changed(
+    context: &StickyContext,
+    presentation: &SidebarPresentation,
+    row: usize,
+) -> bool {
+    context.row_keys.get(..=row) == presentation.row_keys.get(..=row)
+        && context.heights.get(..=row) == presentation.heights.get(..=row)
+}
+
+/// What a sticky context is built from besides the list's rows.
+struct StickyInputs {
+    head: Option<String>,
+    current: Option<BranchMenuTarget>,
+    selected: Option<BranchMenuTarget>,
+    selected_pin_key: Option<SharedString>,
+    anchor: Option<(SharedString, f32)>,
+    metrics: Option<RowMetrics>,
+    click_guard: Option<StickyClickGuard>,
+}
+
+/// The rows that may stick in `presentation` with these inputs. Resolved once
+/// per model or selection change, never while scrolling.
+fn sticky_context_for(presentation: &SidebarPresentation, inputs: StickyInputs) -> StickyContext {
+    let StickyInputs {
+        head,
+        current,
+        selected,
+        selected_pin_key,
+        anchor,
+        metrics,
+        click_guard,
+    } = inputs;
+    // Only visible branch rows qualify: filtering or a closed ancestor
+    // removes the leaf as well as its sticky path. Pinned copies of the
+    // same branch are distinguished by their root-specific row keys.
+    let selected_row = selected.as_ref().and_then(|selected| {
+        presentation
+            .rows
+            .iter()
+            .enumerate()
+            .position(|(ix, row)| {
+                let pin_key = (ix < presentation.pins.len()).then(|| &presentation.row_keys[ix]);
+                pin_key == selected_pin_key.as_ref()
+                    && matches!(row, BranchSidebarRow::Branch { target, .. } if target == selected)
+            })
+            .map(|ix| (ix, presentation.row_keys[ix].clone()))
+    });
+    let mut priority_rows = presentation.structure.sections.clone();
+    if let Some((ix, _)) = &selected_row
+        && presentation.structure.pin_roots.binary_search(ix).is_err()
+    {
+        priority_rows.push(*ix);
+        priority_rows.sort_unstable();
+    }
+    let mut eligible_rows = priority_rows.clone();
+    for target in current
+        .iter()
+        .chain(selected.iter().filter(|_| selected_pin_key.is_none()))
+    {
+        eligible_rows.extend(presentation.structure.active_path(
+            &presentation.rows,
+            target,
+            &presentation.search,
+        ));
+    }
+    eligible_rows.sort_unstable();
+    eligible_rows.dedup();
+    // Stuck rows are drawn one line tall and stack line by line.
+    eligible_rows.retain(|ix| presentation.heights[*ix] == branch_sidebar::RowHeight::Line);
+    StickyContext {
+        rows: Rc::clone(&presentation.rows),
+        heights: Rc::clone(&presentation.heights),
+        head,
+        selected,
+        selected_pin_key,
+        pin_roots: presentation.structure.pin_roots.clone().into(),
+        row_keys: Rc::clone(&presentation.row_keys),
+        layout_cache: Default::default(),
+        eligible_rows: eligible_rows.into(),
+        priority_rows: priority_rows.into(),
+        sections: presentation.structure.sections.clone().into(),
+        selected_row,
+        anchor,
+        metrics,
+        tops: Default::default(),
+        click_guard,
+    }
+}
+
+/// Whether `next` would draw the clicked row away from where it was clicked.
+fn guard_row_moves(next: &StickyContext, guard: StickyClickGuard) -> bool {
+    if next
+        .selected_row
+        .as_ref()
+        .is_none_or(|(ix, _)| *ix != guard.row)
+        || next.metrics != Some(guard.metrics)
+    {
+        return false;
+    }
+    let Some(tops) = next.tops() else {
+        return false;
+    };
+    let layout = next.layout(
+        f32::from(guard.viewport.size.height),
+        -f32::from(guard.scroll_offset.y),
+    );
+    let Some(rank) = layout
+        .slots
+        .iter()
+        .position(|slot| matches!(slot, sidebar_sticky::StickySlot::Row(ix) if *ix == guard.row))
+    else {
+        return false;
+    };
+    let y = sidebar_sticky::row_y(
+        &tops,
+        guard.row,
+        rank,
+        layout.slots.len(),
+        -f32::from(guard.scroll_offset.y),
+        f32::from(guard.viewport.size.height),
+    );
+    (px(y) + guard.viewport.top() - guard.bounds.top()).abs() > px(0.5)
+}
+
 const HEADER_SCROLL_DURATION: std::time::Duration = std::time::Duration::from_millis(150);
 
 pub(super) struct ScrollAnimation {
@@ -312,17 +438,31 @@ impl SidebarPaneView {
                     && tip == repo.history_state.selected_commit
             })
             .map(|selected| &selected.target);
+        let same_rows = self
+            .sticky_context
+            .as_ref()
+            .is_some_and(|context| Rc::ptr_eq(&context.rows, &presentation.rows));
         let click_guard = self.sticky_context.as_ref().and_then(|context| {
             context.click_guard.filter(|guard| {
                 let handle = self.branches_scroll.0.borrow();
-                Rc::ptr_eq(&context.rows, &presentation.rows)
+                (same_rows || only_rows_below_changed(context, presentation, guard.row))
                     && context.head.as_deref() == head
                     && self.pending_sidebar_navigation.is_none()
                     && guard.viewport == handle.base_handle.bounds()
                     && guard.scroll_offset == handle.base_handle.offset()
             })
         });
-        if click_guard.is_some_and(|guard| guard.held) {
+        // Rows that changed below the clicked one, as its details opening,
+        // move nothing up to it: the guard moves to the new rows as it is.
+        let click_guard = if same_rows {
+            click_guard
+        } else {
+            click_guard.map(|guard| StickyClickGuard {
+                held: false,
+                ..guard
+            })
+        };
+        if same_rows && click_guard.is_some_and(|guard| guard.held) {
             return;
         }
         // A clicked branch counts as selected only once the history selects
@@ -332,7 +472,7 @@ impl SidebarPaneView {
             .is_some_and(|selected| selected.repo_id == repo.id)
             && tip.is_some()
             && tip != repo.history_state.selected_commit;
-        if click_guard.is_some() && selection_pending {
+        if same_rows && click_guard.is_some() && selection_pending {
             return;
         }
         if let Some(context) = &self.sticky_context
@@ -352,47 +492,6 @@ impl SidebarPaneView {
             })
             .map(BranchMenuTarget::local);
         let head = head.map(str::to_owned);
-        let selected = selected.cloned();
-        // Only visible branch rows qualify: filtering or a closed ancestor
-        // removes the leaf as well as its sticky path. Pinned copies of the
-        // same branch are distinguished by their root-specific row keys.
-        // Resolve once per model/selection change, never while scrolling.
-        let selected_row = selected.as_ref().and_then(|selected| {
-            presentation
-                .rows
-                .iter()
-                .enumerate()
-                .position(|(ix, row)| {
-                    let pin_key =
-                        (ix < presentation.pins.len()).then(|| &presentation.row_keys[ix]);
-                    pin_key == self.selected_branch_pin_key.as_ref()
-                        && matches!(row, BranchSidebarRow::Branch { target, .. } if target == selected)
-                })
-                .map(|ix| (ix, presentation.row_keys[ix].clone()))
-        });
-        let mut priority_rows = presentation.structure.sections.clone();
-        if let Some((ix, _)) = &selected_row
-            && presentation.structure.pin_roots.binary_search(ix).is_err()
-        {
-            priority_rows.push(*ix);
-            priority_rows.sort_unstable();
-        }
-        let mut eligible_rows = priority_rows.clone();
-        for target in current.iter().chain(
-            selected
-                .iter()
-                .filter(|_| self.selected_branch_pin_key.is_none()),
-        ) {
-            eligible_rows.extend(presentation.structure.active_path(
-                &presentation.rows,
-                target,
-                &presentation.search,
-            ));
-        }
-        eligible_rows.sort_unstable();
-        eligible_rows.dedup();
-        // Stuck rows are drawn one line tall and stack line by line.
-        eligible_rows.retain(|ix| presentation.heights[*ix] == branch_sidebar::RowHeight::Line);
         let anchor = self.sticky_context.as_ref().and_then(|old| {
             if old.anchor.is_some() || Rc::ptr_eq(&old.rows, &presentation.rows) {
                 return old.anchor.clone();
@@ -400,61 +499,78 @@ impl SidebarPaneView {
             old.capture_anchor(&self.branches_scroll)
         });
         let metrics = self.sticky_context.as_ref().and_then(|old| old.metrics);
-        let next = StickyContext {
-            rows: Rc::clone(&presentation.rows),
-            heights: Rc::clone(&presentation.heights),
-            head,
-            selected,
-            selected_pin_key: self.selected_branch_pin_key.clone(),
-            pin_roots: presentation.structure.pin_roots.clone().into(),
-            row_keys: Rc::clone(&presentation.row_keys),
-            layout_cache: Default::default(),
-            eligible_rows: eligible_rows.into(),
-            priority_rows: priority_rows.into(),
-            sections: presentation.structure.sections.clone().into(),
-            selected_row,
-            anchor,
-            metrics,
-            tops: Default::default(),
-            click_guard,
+        // New rows under a pending click keep the old paths, as unchanged
+        // rows do above.
+        let (selected, selected_pin_key) = match &self.sticky_context {
+            Some(old) if click_guard.is_some() && selection_pending => {
+                (old.selected.clone(), old.selected_pin_key.clone())
+            }
+            _ => (selected.cloned(), self.selected_branch_pin_key.clone()),
         };
+        let next = sticky_context_for(
+            presentation,
+            StickyInputs {
+                head: head.clone(),
+                current: current.clone(),
+                selected,
+                selected_pin_key,
+                anchor: anchor.clone(),
+                metrics,
+                click_guard,
+            },
+        );
+        // A guard comes from the old context, so there is one to hold.
         if let Some(guard) = click_guard
-            && next
-                .selected_row
-                .as_ref()
-                .is_some_and(|(ix, _)| *ix == guard.row)
-            && next.metrics == Some(guard.metrics)
-            && let Some(tops) = next.tops()
-            && let layout = next.layout(
-                f32::from(guard.viewport.size.height),
-                -f32::from(guard.scroll_offset.y),
-            )
-            && let Some(rank) = layout.slots.iter().position(
-                |slot| matches!(slot, sidebar_sticky::StickySlot::Row(ix) if *ix == guard.row),
-            )
+            && guard_row_moves(&next, guard)
+            && let Some(old) = self.sticky_context.as_mut()
         {
-            let y = sidebar_sticky::row_y(
-                &tops,
-                guard.row,
-                rank,
-                layout.slots.len(),
-                -f32::from(guard.scroll_offset.y),
-                f32::from(guard.viewport.size.height),
-            );
-            if (px(y) + guard.viewport.top() - guard.bounds.top()).abs() > px(0.5) {
+            let guard = StickyClickGuard {
+                held: true,
+                ..guard
+            };
+            if same_rows {
                 // Cache this decision: waiting for another input must not
                 // rebuild the branch paths on each hover/redraw frame.
-                self.sticky_context
-                    .as_mut()
-                    .unwrap()
-                    .click_guard
-                    .as_mut()
-                    .unwrap()
-                    .held = true;
+                old.click_guard = Some(guard);
                 return;
             }
+            // New rows, such as the clicked row's details: lay them out with
+            // the paths that were stuck before, until the pointer leaves.
+            let held = sticky_context_for(
+                presentation,
+                StickyInputs {
+                    head,
+                    current,
+                    selected: old.selected.clone(),
+                    selected_pin_key: old.selected_pin_key.clone(),
+                    anchor,
+                    metrics,
+                    click_guard: Some(guard),
+                },
+            );
+            *old = held;
+            return;
         }
         self.sticky_context = Some(next);
+    }
+
+    /// Keeps row `ix` where it is drawn when the rows next change, such as
+    /// its details opening or folding under it.
+    pub(super) fn keep_sidebar_row_in_place(&mut self, ix: usize) {
+        let scroll = -f32::from(self.branches_scroll.0.borrow().base_handle.offset().y);
+        let Some(context) = &mut self.sticky_context else {
+            return;
+        };
+        let Some(tops) = context.tops() else {
+            return;
+        };
+        // At the top nothing above can move it; the list stays put.
+        if scroll <= 0.0 || tops.line() <= 0.0 {
+            return;
+        }
+        if let Some(key) = context.row_keys.get(ix).cloned() {
+            context.anchor = Some((key, (tops.top(ix) - scroll) / tops.line()));
+        }
     }
 
     #[cfg(test)]

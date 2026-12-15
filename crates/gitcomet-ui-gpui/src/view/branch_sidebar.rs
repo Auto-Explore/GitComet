@@ -63,6 +63,8 @@ pub(super) enum RowHeight {
     Card,
     /// An empty section's card without an action: a title and a pitch.
     ShortCard,
+    /// An item's details: this many detail lines and the gap under them.
+    Details { lines: u8 },
 }
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
@@ -465,6 +467,10 @@ pub(super) enum BranchSidebarRow {
         target: CommitId,
         created: Option<std::time::SystemTime>,
     },
+    /// The details open under the item row just before it.
+    ItemDetails {
+        lines: std::rc::Rc<[super::sidebar_details::DetailLine]>,
+    },
 }
 
 impl BranchSidebarRow {
@@ -474,6 +480,9 @@ impl BranchSidebarRow {
             Self::EmptyCard { .. } => RowHeight::ShortCard,
             // Built-in rows are one line; only an extension's detail adds a second.
             Self::ContributionItem { two_line: true, .. } => RowHeight::TwoLine,
+            Self::ItemDetails { lines } => RowHeight::Details {
+                lines: u8::try_from(lines.len()).unwrap_or(u8::MAX),
+            },
             _ => RowHeight::Line,
         }
     }

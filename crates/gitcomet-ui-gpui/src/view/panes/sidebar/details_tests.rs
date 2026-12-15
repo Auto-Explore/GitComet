@@ -1,0 +1,483 @@
+//! A click on an item row opens its details under it; these drive the real
+//! sidebar with simulated pointer input.
+
+use super::*;
+use crate::view::test_support::{self, TestBackend};
+use gitcomet_core::domain::{StashEntry, Tag};
+
+fn stash_id(index: usize) -> CommitId {
+    CommitId(format!("c0ffee{index}").into())
+}
+
+fn details_fixture() -> Arc<AppState> {
+    let mut state = long_list_tests::branch_fixture(2);
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    repo.stashes = Loadable::Ready(Arc::new(
+        (0..3)
+            .map(|index| StashEntry {
+                index,
+                id: stash_id(index),
+                message: format!("On main: stash {index}").into(),
+                created_at: None,
+            })
+            .collect(),
+    ));
+    repo.tags = Loadable::Ready(Arc::new(vec![Tag {
+        name: "v1".into(),
+        target: CommitId("7a9".into()),
+        created: None,
+    }]));
+    state
+}
+
+type Opened<'a> = (
+    AppStore,
+    Entity<GitCometView>,
+    Entity<SidebarPaneView>,
+    &'a mut gpui::VisualTestContext,
+);
+
+fn open_sidebar(cx: &mut gpui::TestAppContext) -> Opened<'_> {
+    let state = details_fixture();
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    store.replace_snapshot_for_test(state.clone());
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            test_support::push_test_state(view, state, cx);
+            view.set_sidebar_collapsed(false, cx);
+        })
+    });
+    cx.simulate_resize(gpui::size(px(1100.0), px(1100.0)));
+    test_support::redraw(cx);
+    let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
+    (store, view, pane, cx)
+}
+
+fn rows(pane: &Entity<SidebarPaneView>, cx: &mut gpui::VisualTestContext) -> SidebarPresentation {
+    cx.update(|_, app| pane.update(app, |pane, _| pane.branch_sidebar_presentation_cached()))
+        .expect("the branch list is built")
+}
+
+fn stash_ix(
+    pane: &Entity<SidebarPaneView>,
+    cx: &mut gpui::VisualTestContext,
+    index: usize,
+) -> usize {
+    rows(pane, cx)
+        .rows
+        .iter()
+        .position(
+            |row| matches!(row, BranchSidebarRow::StashItem { index: ix, .. } if *ix == index),
+        )
+        .expect("the stash is listed")
+}
+
+/// Whether the row after `ix` is its details.
+fn has_details(
+    pane: &Entity<SidebarPaneView>,
+    cx: &mut gpui::VisualTestContext,
+    ix: usize,
+) -> bool {
+    matches!(
+        rows(pane, cx).rows.get(ix + 1),
+        Some(BranchSidebarRow::ItemDetails { .. })
+    )
+}
+
+fn bounds(cx: &mut gpui::VisualTestContext, selector: String) -> Option<Bounds<Pixels>> {
+    cx.debug_bounds(selector.leak())
+}
+
+fn stash_row(cx: &mut gpui::VisualTestContext, index: usize) -> Bounds<Pixels> {
+    bounds(cx, format!("stash_sidebar_row_{index}")).expect("the stash row is painted")
+}
+
+fn click(cx: &mut gpui::VisualTestContext, at: Point<Pixels>, click_count: usize) {
+    cx.simulate_event(MouseDownEvent {
+        position: at,
+        modifiers: gpui::Modifiers::default(),
+        button: MouseButton::Left,
+        click_count,
+        first_mouse: false,
+    });
+    cx.simulate_event(gpui::MouseUpEvent {
+        position: at,
+        modifiers: gpui::Modifiers::default(),
+        button: MouseButton::Left,
+        click_count,
+    });
+    cx.run_until_parked();
+    test_support::redraw(cx);
+}
+
+/// Every action bumps it, so a change counts an action run.
+fn ops_rev(store: &AppStore) -> u64 {
+    store.snapshot().repos[0].ops_rev
+}
+
+/// The commit the history was last asked to reveal, once the store has it.
+fn revealed(store: &AppStore, id: &CommitId) -> bool {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        if store.snapshot().repos[0]
+            .history_state
+            .reveal_target
+            .as_ref()
+            == Some(id)
+        {
+            return true;
+        }
+        if std::time::Instant::now() > deadline {
+            return false;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
+#[gpui::test]
+fn a_click_opens_the_details_under_the_row_and_still_reveals_its_commit(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, _view, pane, cx) = open_sidebar(cx);
+    let ix = stash_ix(&pane, cx, 0);
+    let row = stash_row(cx, 0);
+    assert!(!has_details(&pane, cx, ix));
+
+    click(cx, row.center(), 1);
+    assert!(has_details(&pane, cx, ix), "the click opens the details");
+    assert_eq!(stash_row(cx, 0), row, "the row stays where it was");
+    let details = bounds(cx, format!("sidebar_item_details_{}", ix + 1)).expect("details drawn");
+    assert_eq!(details.top(), row.bottom(), "they open right under the row");
+    assert!(
+        revealed(&store, &stash_id(0)),
+        "and the click reveals as before"
+    );
+
+    // The next stash moved down by exactly the details' height.
+    let next = stash_row(cx, 1);
+    assert_eq!(next.top(), details.bottom());
+}
+
+#[gpui::test]
+fn a_click_on_an_open_rows_line_folds_its_details(cx: &mut gpui::TestAppContext) {
+    let (_store, _view, pane, cx) = open_sidebar(cx);
+    let ix = stash_ix(&pane, cx, 0);
+    let row = stash_row(cx, 0);
+    let next = stash_row(cx, 1);
+    click(cx, row.center(), 1);
+    assert!(has_details(&pane, cx, ix));
+
+    click(cx, row.center(), 1);
+    assert!(!has_details(&pane, cx, ix), "the row's own line folds them");
+    assert_eq!(stash_row(cx, 0), row);
+    assert_eq!(stash_row(cx, 1), next, "the rows below move back");
+}
+
+#[gpui::test]
+fn several_rows_stay_open_and_a_click_in_details_selects_their_row_again(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, _view, pane, cx) = open_sidebar(cx);
+    let first = stash_ix(&pane, cx, 0);
+    let at = stash_row(cx, 0).center();
+    click(cx, at, 1);
+    let at = stash_row(cx, 1).center();
+    click(cx, at, 1);
+    let second = stash_ix(&pane, cx, 1);
+    assert!(
+        has_details(&pane, cx, first),
+        "opening one keeps the other open"
+    );
+    assert!(has_details(&pane, cx, second));
+    assert!(revealed(&store, &stash_id(1)));
+
+    // Off its buttons, at the left of its first line.
+    let details = bounds(cx, format!("sidebar_item_details_{}", first + 1)).unwrap();
+    click(
+        cx,
+        point(details.left() + px(4.0), details.top() + px(6.0)),
+        1,
+    );
+    assert!(
+        revealed(&store, &stash_id(0)),
+        "a click in the details reveals their row's commit again"
+    );
+    assert!(has_details(&pane, cx, first), "and folds nothing");
+    assert!(has_details(&pane, cx, second));
+}
+
+#[gpui::test]
+fn a_double_click_runs_the_rows_action_and_leaves_the_row_under_the_pointer(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, _view, pane, cx) = open_sidebar(cx);
+    let ix = stash_ix(&pane, cx, 1);
+    let row = stash_row(cx, 1);
+    let at = row.center();
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+    let idle = ops_rev(&store);
+
+    click(cx, at, 1);
+    assert_eq!(stash_row(cx, 1), row, "the first click moves nothing");
+    click(cx, at, 2);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while ops_rev(&store) == idle {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the double click applies the stash"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert!(
+        has_details(&pane, cx, ix),
+        "the second click of a double click does not fold"
+    );
+    assert_eq!(stash_row(cx, 1), row);
+    assert!(stash_row(cx, 1).contains(&at), "still under the pointer");
+}
+
+#[gpui::test]
+fn the_fold_arrow_shows_on_hover_and_points_by_the_rows_state(cx: &mut gpui::TestAppContext) {
+    let (_store, _view, pane, cx) = open_sidebar(cx);
+    let ix = stash_ix(&pane, cx, 0);
+    let row = stash_row(cx, 0);
+    let closed = format!("sidebar_fold_closed_{ix}");
+    let open = format!("sidebar_fold_open_{ix}");
+    assert!(
+        bounds(cx, closed.clone()).is_none(),
+        "no arrow without the pointer"
+    );
+
+    cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::default());
+    test_support::redraw(cx);
+    let arrow = bounds(cx, closed.clone()).expect("a closed row's arrow points right");
+    assert!(arrow.right() <= row.left() + px(40.0), "at the row's left");
+    assert!(bounds(cx, open.clone()).is_none());
+
+    click(cx, row.center(), 1);
+    assert!(
+        bounds(cx, open.clone()).is_some(),
+        "an open row's points down"
+    );
+    assert!(bounds(cx, closed).is_none());
+
+    // Off the row, over its details, the arrow goes.
+    let details = bounds(cx, format!("sidebar_item_details_{}", ix + 1)).unwrap();
+    cx.simulate_mouse_move(details.center(), None, gpui::Modifiers::default());
+    test_support::redraw(cx);
+    assert!(bounds(cx, open).is_none());
+}
+
+#[gpui::test]
+fn an_open_rows_actions_button_stays_shown_without_the_pointer(cx: &mut gpui::TestAppContext) {
+    let (_store, view, pane, cx) = open_sidebar(cx);
+    let ix = stash_ix(&pane, cx, 0);
+    let at = stash_row(cx, 0).center();
+    click(cx, at, 1);
+    assert!(has_details(&pane, cx, ix));
+    let actions = bounds(cx, "stash_age_0_actions".to_owned()).expect("the button's slot");
+
+    // Take the pointer off the row, then press where the button is without
+    // moving there first: only a button already shown takes the press.
+    let elsewhere = bounds(cx, format!("sidebar_item_details_{}", ix + 1)).unwrap();
+    cx.simulate_mouse_move(elsewhere.center(), None, gpui::Modifiers::default());
+    test_support::redraw(cx);
+    cx.simulate_mouse_down(
+        actions.center(),
+        MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    cx.simulate_mouse_up(
+        actions.center(),
+        MouseButton::Left,
+        gpui::Modifiers::default(),
+    );
+    cx.run_until_parked();
+    assert!(
+        matches!(
+            cx.update(|_, app| test_support::popover_kind(view.read(app), app)),
+            Some(PopoverKind::StashMenu { index: 0, .. })
+        ),
+        "the shown button opens the stash's menu"
+    );
+    assert!(has_details(&pane, cx, ix), "and the press folds nothing");
+}
+
+#[gpui::test]
+fn the_details_of_an_item_that_goes_away_are_dropped(cx: &mut gpui::TestAppContext) {
+    let (_store, view, pane, cx) = open_sidebar(cx);
+    let at = stash_row(cx, 2).center();
+    click(cx, at, 1);
+    let workdir = PathBuf::from("/tmp/gitcomet-long-sidebar");
+    let open = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| pane.read(app).open_details.open_keys(&workdir))
+    };
+    assert_eq!(open(cx).len(), 1);
+
+    let mut state = details_fixture();
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    if let Loadable::Ready(stashes) = &mut repo.stashes {
+        Arc::make_mut(stashes).truncate(2);
+    }
+    repo.stashes_rev += 1;
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            test_support::push_test_state(view, state, cx)
+        })
+    });
+    test_support::redraw(cx);
+    assert!(open(cx).is_empty(), "the dropped stash's entry is gone");
+    assert!(
+        !rows(&pane, cx)
+            .rows
+            .iter()
+            .any(|row| matches!(row, BranchSidebarRow::ItemDetails { .. }))
+    );
+}
+
+#[gpui::test]
+fn a_details_button_runs_its_menu_entrys_command(cx: &mut gpui::TestAppContext) {
+    let (store, _view, pane, cx) = open_sidebar(cx);
+    let ix = stash_ix(&pane, cx, 0);
+    let at = stash_row(cx, 0).center();
+    click(cx, at, 1);
+    let idle = ops_rev(&store);
+
+    let apply = bounds(cx, format!("sidebar_details_{}_action_0", ix + 1)).expect("Apply");
+    click(cx, apply.center(), 1);
+    let copy = bounds(cx, format!("sidebar_details_{}_copy", ix + 1)).expect("copy");
+    click(cx, copy.center(), 1);
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    while ops_rev(&store) == idle {
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the apply reached the store"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+    assert_eq!(
+        cx.update(|_, app| pane.update(app, |_, cx| crate::clipboard::read_text(cx))),
+        Some(stash_id(0).0.to_string()),
+        "the SHA is on the clipboard"
+    );
+    assert!(
+        has_details(&pane, cx, ix),
+        "neither button folds the details"
+    );
+}
+
+/// A row scrolled partly out of sight at the top: opening its details keeps
+/// it where it is, not the first row below it.
+#[gpui::test]
+fn opening_a_row_cut_by_the_top_edge_keeps_that_row_in_place(cx: &mut gpui::TestAppContext) {
+    let (_store, view, pane, cx) = open_sidebar(cx);
+    let mut state = details_fixture();
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    repo.stashes = Loadable::Ready(Arc::new(
+        (0..60)
+            .map(|index| StashEntry {
+                index,
+                id: stash_id(index),
+                message: format!("On main: stash {index}").into(),
+                created_at: None,
+            })
+            .collect(),
+    ));
+    repo.stashes_rev += 1;
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            test_support::push_test_state(view, state, cx)
+        })
+    });
+    test_support::redraw(cx);
+    let ix = stash_ix(&pane, cx, 30);
+    // Two pixels of the row above the viewport's top.
+    cx.update(|_, app| {
+        pane.update(app, |pane, cx| {
+            let top = pane.sidebar_row_tops_for_test().top(ix);
+            pane.branches_scroll
+                .0
+                .borrow()
+                .base_handle
+                .set_offset(point(px(0.0), px(-(top + 2.0))));
+            cx.notify();
+        })
+    });
+    test_support::redraw(cx);
+    let drawn_y = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let pane = pane.read(app);
+            let scroll = -f32::from(pane.branches_scroll.0.borrow().base_handle.offset().y);
+            pane.sidebar_row_tops_for_test().top(ix) - scroll
+        })
+    };
+    assert_eq!(drawn_y(cx), -2.0);
+
+    let key = rows(&pane, cx).row_keys[ix].clone();
+    cx.update(|_, app| {
+        pane.update(app, |pane, cx| {
+            pane.click_row_details(
+                &DetailsToggle {
+                    ix,
+                    key,
+                    owner: crate::view::sidebar_details::DetailsOwner::Stash(stash_id(30)),
+                },
+                cx,
+            );
+        })
+    });
+    test_support::redraw(cx);
+    test_support::redraw(cx);
+    assert!(has_details(&pane, cx, ix));
+    assert_eq!(drawn_y(cx), -2.0, "the opened row did not move");
+}
+
+/// In a 220px sidebar a submodule's buttons sit side by side whole: no
+/// label is cut, and none runs past its line.
+#[gpui::test]
+fn a_narrow_sidebar_cuts_no_details_button(cx: &mut gpui::TestAppContext) {
+    // Real glyph widths: the test shaper gives every glyph one width.
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let (_store, view, pane, cx) = open_sidebar(cx);
+    let mut state = details_fixture();
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    repo.submodules = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Submodule {
+        path: "vendor/lib".into(),
+        recorded_head: CommitId("1111111aaaa".into()),
+        checked_out_head: Some(CommitId("2222222bbbb".into())),
+        status: gitcomet_core::domain::SubmoduleStatus::HeadMismatch,
+        branch: None,
+        url: None,
+    }]));
+    repo.submodules_rev += 1;
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            test_support::push_test_state(view, state, cx);
+            test_support::set_sidebar_width_for_test(view, px(220.0), cx);
+        })
+    });
+    test_support::redraw(cx);
+    let ix = rows(&pane, cx)
+        .rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::SubmoduleItem { .. }))
+        .expect("the submodule is listed");
+    let row = bounds(cx, format!("submodule_row_{ix}")).expect("the submodule row");
+    click(cx, row.center(), 1);
+    assert!(has_details(&pane, cx, ix));
+    let details = bounds(cx, format!("sidebar_item_details_{}", ix + 1)).unwrap();
+    assert!(details.size.width <= px(222.0), "{details:?}");
+    // Status, recorded, checked out, then Open and the recorded commit's.
+    let buttons = format!("sidebar_details_{}_line_3", ix + 1);
+    let line = bounds(cx, buttons).expect("the action line");
+    for n in 0..2 {
+        let button = bounds(cx, format!("sidebar_details_{}_action_{n}", ix + 1))
+            .expect("both buttons are drawn");
+        assert!(
+            button.right() <= line.right() && button.left() >= line.left(),
+            "button {n} {button:?} runs past its line {line:?}"
+        );
+    }
+}

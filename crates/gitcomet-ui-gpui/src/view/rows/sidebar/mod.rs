@@ -73,5 +73,18 @@ pub(in crate::view) fn sidebar_detail_line_height(ui_scale_percent: u32) -> gpui
     ui_scale::design_px_from_percent(SIDEBAR_DETAIL_LINE_PX, ui_scale_percent)
 }
 
+/// One line of an item's details: room for a small button.
+const SIDEBAR_DETAILS_LINE_PX: f32 = 22.0;
+/// The gap between an item's last detail line and the next row.
+const SIDEBAR_DETAILS_GAP_PX: f32 = 6.0;
+
+pub(in crate::view) fn sidebar_details_line_height(ui_scale_percent: u32) -> gpui::Pixels {
+    ui_scale::design_px_from_percent(SIDEBAR_DETAILS_LINE_PX, ui_scale_percent)
+}
+
+pub(in crate::view) fn sidebar_details_gap(ui_scale_percent: u32) -> gpui::Pixels {
+    ui_scale::design_px_from_percent(SIDEBAR_DETAILS_GAP_PX, ui_scale_percent)
+}
+
 #[cfg(test)]
 mod tests;

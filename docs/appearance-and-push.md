@@ -235,7 +235,7 @@ rest, such as a stash's base commit or a submodule's recorded commit and URL.
 While the pointer is on a worktree, stash, submodule or tag row, an actions
 button takes the place of the time, or of a submodule's SHA, at the row's end.
 It opens the menu that a right-click on the row opens, and it stays while that
-menu is open. Nothing else in the row moves.
+menu or the row's details are open. Nothing else in the row moves.
 
 Right-click the **Stashes** header to stash changes, apply, pop or drop a
 stash, or reload the list. Right-click a stash to apply, pop, branch from,
@@ -249,6 +249,46 @@ remote's.
 
 Selecting a stash shows **Stash details**, with a **Stash** pill whose menu
 holds the stash's actions.
+
+## Item details in the sidebar
+
+Click a worktree, branch, stash, submodule or tag row to open its details
+under it. The click still selects the row and shows its commit or worktree in
+the history, as before. Click the row again to fold the details. A click in
+the details selects the row again and folds nothing. A double-click still runs
+the row's action, such as checking out a branch or applying a stash.
+
+Details open one by one and stay open until you fold them, so several can be
+open at once and opening one never moves another row you are pointing at.
+While the pointer is on a row that has details, an arrow shows at its left: it
+points right when the details are closed and down when they are open.
+
+Each detail is one line. A long path or branch name is cut with an ellipsis
+when the sidebar is narrow; dates, states and button labels always show whole.
+
+| Row | Details |
+| --- | --- |
+| Worktree | **Folder missing** when it is gone, its folder with a copy button, its branch's upstream with ↑ and ↓ counts, its uncommitted changes by kind, and **Open in new tab**, or **Remove worktree…** for a missing folder |
+| Local branch | Its upstream with ↑ and ↓ counts, the worktree it is checked out in, and **Checkout** or **Open worktree** |
+| Remote branch | Its remote, the current branch it is the upstream of, and **Checkout…** |
+| Stash | Its `stash@{n}` and commit with a copy button, the full date, the branch it was made on, and **Apply** and **Pop** |
+| Submodule | Its state, its recorded commit with a copy button, the commit and branch it has checked out, and whichever of **Open**, **Load** and **Use recorded** apply |
+| Tag | Its commit with a copy button, and the full date |
+
+The buttons run the same commands as the row's menu entries, which their
+tooltips name; **Use recorded** is **Check out recorded commit**. Hover a short
+state such as **Folder missing** or **Checked out ≠ recorded** to read what it
+means.
+
+- The full date follows the date format and timezone in Settings.
+- Details hold no commit message or author: the commit details pane shows
+  those for the selected row.
+- A search shows the details of open rows it matches. A folded section hides
+  them until it opens.
+- Details stay open per window and repository while the app runs. A pinned
+  branch opens apart from its copy in the tree.
+- The minimized sidebar's section popovers open no details, and neither does
+  a row held at the top or bottom edge of the list.
 
 ## Push with tags
 

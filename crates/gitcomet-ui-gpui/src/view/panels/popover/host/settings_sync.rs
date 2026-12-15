@@ -199,6 +199,9 @@ impl PopoverHost {
         self.reflog_pane.update(cx, |pane, cx| {
             pane.set_date_settings(format, timezone, show_timezone, cx);
         });
+        self.sidebar_pane.update(cx, |pane, cx| {
+            pane.set_date_settings(format, timezone, show_timezone, cx);
+        });
     }
 
     /// Track the global theme preference, which `schedule_ui_settings_persist`

@@ -1522,6 +1522,22 @@ impl PopoverHost {
         }
     }
 
+    /// Runs a menu entry's action for a control outside any menu, such as a
+    /// sidebar row's details, so both run one command. A dialog it opens is
+    /// placed at `at`.
+    pub(in crate::view) fn run_menu_action_at(
+        &mut self,
+        action: ContextMenuAction,
+        at: gpui::Point<gpui::Pixels>,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if self.popover.is_none() {
+            self.popover_anchor = Some(super::super::PopoverAnchor::Point(at));
+        }
+        self.context_menu_activate_action(action, window, cx);
+    }
+
     pub(super) fn context_menu_activate_model_entry(
         &mut self,
         model: &ContextMenuModel,

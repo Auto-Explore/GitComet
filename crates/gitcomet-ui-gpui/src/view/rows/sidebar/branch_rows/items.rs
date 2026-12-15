@@ -1,6 +1,7 @@
 //! Leaf rows of the tag and worktree sections.
 
 use super::*;
+use crate::view::sidebar_details::DetailsOwner;
 
 impl SidebarPaneView {
     /// One tag; click reveals its commit, right-click opens the tag actions.
@@ -50,6 +51,7 @@ impl SidebarPaneView {
             name: Some(name.to_string()),
         };
         let patch = ctx.patch_for(gitcomet_extension_api::BuiltinRowKey::Tag(name.to_string()));
+        let toggle = ctx.details_toggle(slot, || DetailsOwner::Tag(name.clone()));
         let row = div()
             .id(("tag_sidebar_row", ix))
             .debug_selector(move || format!("tag_sidebar_row_{ix}"))
@@ -64,6 +66,7 @@ impl SidebarPaneView {
             .w_full()
             .interactive_row(row_style, row_state)
             .children(focus_eye)
+            .children(ctx.leaf_fold_hint(toggle.as_ref(), row_group.clone()))
             .child(ctx.tree_icon_slot("icons/tag.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX))
             .child(
                 div()
@@ -88,6 +91,7 @@ impl SidebarPaneView {
                 row_group.clone(),
                 age.map(SharedString::from),
                 context_menu_active,
+                ctx.details_open(ix),
                 tag_menu.clone().invoked_by(context_menu_invoker.clone()),
                 Some(menu_key.clone()),
                 cx,
@@ -97,6 +101,12 @@ impl SidebarPaneView {
                 controls::ControlActivation::Composite,
                 cx.listener(move |this, e: &ClickEvent, _w, cx| {
                     if !e.standard_click() || e.click_count() != 1 {
+                        return;
+                    }
+                    if toggle
+                        .as_ref()
+                        .is_some_and(|toggle| this.click_row_details(toggle, cx))
+                    {
                         return;
                     }
                     this.reveal_tag_commit(
@@ -155,36 +165,13 @@ impl SidebarPaneView {
         ctx.sync_marks("worktree", ix, ahead, behind, upstream)
     }
 
-    /// A worktree's uncommitted changes as (added, modified, deleted): the
-    /// repository's own status for the worktree this tab is in, the per-worktree
-    /// scan for a linked one. `None` while they are unknown.
+    /// A worktree's uncommitted changes as (added, modified, deleted), or
+    /// `None` while they are unknown.
     pub(in crate::view) fn worktree_change_counts(
         &self,
         path: &std::path::Path,
     ) -> Option<(usize, usize, usize)> {
-        let repo = self.active_repo()?;
-        if path == repo.spec.workdir {
-            let count = |entries: Option<&[gitcomet_core::domain::FileStatus]>| {
-                entries.map_or((0, 0, 0), gitcomet_core::domain::count_file_statuses)
-            };
-            if repo.worktree_status_entries().is_none() && repo.staged_status_entries().is_none() {
-                return None;
-            }
-            let (unstaged, staged) = (
-                count(repo.worktree_status_entries()),
-                count(repo.staged_status_entries()),
-            );
-            return Some((
-                unstaged.0 + staged.0,
-                unstaged.1 + staged.1,
-                unstaged.2 + staged.2,
-            ));
-        }
-        repo.worktree_dirty
-            .ready()?
-            .iter()
-            .find(|summary| summary.path == path)
-            .map(|summary| (summary.added, summary.modified, summary.deleted))
+        crate::view::sidebar_details::worktree_change_counts(self.active_repo()?, path)
     }
 
     fn worktree_dirty_counts(
@@ -331,6 +318,7 @@ impl SidebarPaneView {
         let lane = ctx.lane_colors.listed_worktree(listed, open_worktree_repo);
         let row_group: SharedString = format!("worktree_row_{}_{}", repo_id.0, ix).into();
         let row_debug_selector = row_group.as_ref().to_owned();
+        let toggle = ctx.details_toggle(slot, || DetailsOwner::Worktree(path.clone()));
         let row_state = components::InteractiveRowState::default()
             .selected(selected, selected_branch_row_bg(theme))
             .open(context_menu_active);
@@ -482,6 +470,7 @@ impl SidebarPaneView {
             row_group.clone(),
             Some(activity.clone()),
             context_menu_active,
+            ctx.details_open(ix),
             worktree_menu
                 .clone()
                 .invoked_by(context_menu_invoker.clone()),
@@ -521,6 +510,7 @@ impl SidebarPaneView {
             )
         };
 
+        let row_group_for_hint = row_group.clone();
         div()
             .id(("worktree_item", ix))
             .debug_selector(move || row_debug_selector.clone())
@@ -576,6 +566,7 @@ impl SidebarPaneView {
                     )
                 }
             })
+            .children(ctx.leaf_fold_hint(toggle.as_ref(), row_group_for_hint))
             .child(lead.debug_selector(move || format!("worktree_icon_{ix}")))
             .child(line)
             .child(time)
@@ -588,6 +579,12 @@ impl SidebarPaneView {
                         // to this worktree and select its row, without
                         // leaving the tab.
                         Some(controls::RowClick::Single) => {
+                            if toggle
+                                .as_ref()
+                                .is_some_and(|toggle| this.click_row_details(toggle, cx))
+                            {
+                                return;
+                            }
                             this.reveal_worktree_in_history(
                                 repo_id,
                                 path_for_open.clone(),

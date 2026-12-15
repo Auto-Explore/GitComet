@@ -1,4 +1,6 @@
 mod contributions;
+mod details;
+pub(in crate::view) use details::DetailsToggle;
 mod header;
 pub(in crate::view) mod hidden_sections;
 
@@ -37,7 +39,8 @@ mod file_browser_status;
 use file_browser_status::FileBrowserStatusCache;
 // File rows borrow the branch tree's row height: one rhythm for both lists.
 use crate::view::rows::sidebar::{
-    sidebar_detail_line_height, sidebar_list_row_height, sidebar_list_row_height_px,
+    sidebar_detail_line_height, sidebar_details_gap, sidebar_details_line_height,
+    sidebar_list_row_height, sidebar_list_row_height_px,
 };
 
 type FileBrowserRowsCache = std::cell::RefCell<
@@ -470,6 +473,11 @@ pub(in super::super) struct SidebarPaneView {
     clicked_worktree: Option<(RepoId, PathBuf)>,
     /// The day a tag's age falls on is read in this timezone.
     pub(in super::super) timezone: date_time::Timezone,
+    /// How an item's details write a full date.
+    pub(in crate::view) date_time_format: date_time::DateTimeFormat,
+    pub(in crate::view) show_timezone: bool,
+    /// The item rows whose details are open, per repository.
+    pub(in crate::view) open_details: crate::view::sidebar_details::OpenDetails,
     // A branch can appear in several pinned groups and as an individual pin.
     // Keep the clicked copy's stable row key; None selects the tree copy.
     selected_branch_pin_key: Option<SharedString>,
@@ -587,6 +595,12 @@ impl SidebarPaneView {
     ) -> Self {
         let state = Arc::clone(&ui_model.read(cx).state);
         let hidden_sections = Arc::clone(&ui_model.read(cx).preferences.sidebar.hidden_sections);
+        let appearance = &ui_model.read(cx).preferences.appearance;
+        let (timezone, date_time_format, show_timezone) = (
+            appearance.timezone,
+            appearance.date_time_format,
+            appearance.show_timezone,
+        );
         let documents = ui_model.read(cx).documents.clone();
         let documents_subscription = cx.observe(documents.changes(), |_, _, cx| cx.notify());
         cx.observe_global::<crate::view::lane_colors::SelectedLaneColors>(|_, cx| cx.notify())
@@ -794,7 +808,10 @@ impl SidebarPaneView {
             active_context_menu_invoker: None,
             selected_branch: None,
             clicked_worktree: None,
-            timezone: date_time::Timezone::default(),
+            timezone,
+            date_time_format,
+            show_timezone,
+            open_details: Default::default(),
             selected_branch_pin_key: None,
             file_search_options: TextSearchOptions::default(),
             file_browser_rows_cache: std::cell::RefCell::new(None),
@@ -974,13 +991,19 @@ impl SidebarPaneView {
         self.active_repo_index.get(&self.state)
     }
 
-    pub(in super::super) fn set_timezone(
+    pub(in super::super) fn set_date_settings(
         &mut self,
+        format: date_time::DateTimeFormat,
         timezone: date_time::Timezone,
+        show_timezone: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        if self.timezone != timezone {
+        if (self.date_time_format, self.timezone, self.show_timezone)
+            != (format, timezone, show_timezone)
+        {
+            self.date_time_format = format;
             self.timezone = timezone;
+            self.show_timezone = show_timezone;
             cx.notify();
         }
     }
@@ -1509,7 +1532,11 @@ impl SidebarPaneView {
     pub(in super::super) fn branch_sidebar_presentation_cached(
         &mut self,
     ) -> Option<SidebarPresentation> {
-        let presentation = sidebar_presentation::build_sidebar_presentation_scoped(
+        let repo = self.active_repo_index.get(&self.state);
+        if let Some(repo) = repo {
+            self.open_details.prune(repo);
+        }
+        let presentation = sidebar_presentation::build_sidebar_presentation_with_details(
             &mut self.sidebar_presentation_cache,
             self.state.as_ref(),
             &self.sidebar_collapsed_items_by_repo,
@@ -1523,6 +1550,7 @@ impl SidebarPaneView {
             self.contributions
                 .as_ref()
                 .map(contributions::SidebarContributions::sections),
+            repo.map(|repo| self.open_details.input(repo)),
         )?;
         self.update_sticky_context(&presentation);
         Some(presentation)
@@ -2202,6 +2230,10 @@ impl SidebarPaneView {
         let metrics = sidebar_sticky::RowMetrics {
             line: f32::from(window.pixel_snap(sidebar_list_row_height(theme, ui_scale_percent))),
             detail: f32::from(window.pixel_snap(sidebar_detail_line_height(ui_scale_percent))),
+            details_line: f32::from(
+                window.pixel_snap(sidebar_details_line_height(ui_scale_percent)),
+            ),
+            details_gap: f32::from(window.pixel_snap(sidebar_details_gap(ui_scale_percent))),
         };
         let tops = self.sidebar_row_tops(&presentation, metrics);
         let list = variable_height_list(
@@ -2731,6 +2763,8 @@ mod long_list_tests;
 mod search;
 mod sticky;
 
+#[cfg(test)]
+mod details_tests;
 #[cfg(test)]
 mod row_fit_tests;
 #[cfg(test)]

@@ -29,6 +29,9 @@ pub(super) struct RowMetrics {
     pub(super) line: f32,
     /// Added to a line for a [`RowHeight::TwoLine`] row.
     pub(super) detail: f32,
+    /// One line of an item's details, and the gap under the last one.
+    pub(super) details_line: f32,
+    pub(super) details_gap: f32,
 }
 
 impl RowMetrics {
@@ -40,6 +43,7 @@ impl RowMetrics {
             RowHeight::TwoLine => self.line + self.detail,
             RowHeight::Card => self.line * Self::CARD_LINES,
             RowHeight::ShortCard => self.line * (Self::CARD_LINES - 1.0),
+            RowHeight::Details { lines } => self.details_line * f32::from(lines) + self.details_gap,
         }
     }
 }
@@ -280,6 +284,8 @@ pub(super) fn row_key(row: &BranchSidebarRow) -> SharedString {
         BranchSidebarRow::AnnexRepositoryItem { uuid, .. } => format!("annex:{uuid}").into(),
         BranchSidebarRow::StashItem { id, .. } => format!("stash:{}", id.0).into(),
         BranchSidebarRow::TagItem { name, .. } => format!("tag:{name}").into(),
+        // The list keys a details row by its item's key; this is a fallback.
+        BranchSidebarRow::ItemDetails { .. } => "details".into(),
         _ => header_key(row)
             .cloned()
             .unwrap_or_else(|| format!("{row:?}").into()),
@@ -565,6 +571,8 @@ mod tests {
             RowMetrics {
                 line: 24.0,
                 detail: 16.0,
+                details_line: 20.0,
+                details_gap: 6.0,
             },
         );
         assert_eq!(

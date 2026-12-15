@@ -21,7 +21,7 @@ impl SidebarPaneView {
         stash: StashRowData,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let SidebarRowSlot { row_style, .. } = slot;
+        let SidebarRowSlot { ix, row_style, .. } = slot;
         let StashRowData {
             id,
             index,
@@ -60,6 +60,9 @@ impl SidebarPaneView {
         let patch = ctx
             .patch_for(gitcomet_extension_api::BuiltinRowKey::Stash(id.clone()))
             .cloned();
+        let toggle = ctx.details_toggle(slot, || {
+            crate::view::sidebar_details::DetailsOwner::Stash(id.clone())
+        });
 
         let secondary = theme.colors.foreground.secondary;
         // Short of room, the branch note gives way before the title shortens;
@@ -139,6 +142,7 @@ impl SidebarPaneView {
                     )
                 }
             })
+            .children(ctx.leaf_fold_hint(toggle.as_ref(), row_group.clone()))
             .child(ctx.tree_icon_slot(STASH_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX))
             .child(line)
             .child(ctx.time_or_actions(
@@ -146,6 +150,7 @@ impl SidebarPaneView {
                 row_group,
                 Some(age.clone()),
                 context_menu_active,
+                ctx.details_open(ix),
                 stash_menu.clone().invoked_by(context_menu_invoker.clone()),
                 Some(menu_key.clone()),
                 cx,
@@ -157,6 +162,12 @@ impl SidebarPaneView {
                     let id = id.clone();
                     move |this, e: &ClickEvent, _w, cx| match controls::RowClick::from_event(e) {
                         Some(controls::RowClick::Single) => {
+                            if toggle
+                                .as_ref()
+                                .is_some_and(|toggle| this.click_row_details(toggle, cx))
+                            {
+                                return;
+                            }
                             this.reveal_ref_commit(repo_id, id.clone(), cx);
                         }
                         Some(controls::RowClick::Double) => {

@@ -836,6 +836,14 @@ fn sticky_sidebar_pinned_branch_interactions_highlight_only_the_clicked_copy(
         ] {
             let bounds = cx.debug_bounds(clicked_selector).unwrap();
             cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+            // The click also opens the row's details; fold them so the rows
+            // stay the cached ones this test compares.
+            cx.update(|_, app| {
+                pane.update(app, |pane, cx| {
+                    pane.open_details.fold_all();
+                    cx.notify();
+                })
+            });
             cx.simulate_mouse_move(
                 point(px(1000.0), px(1000.0)),
                 None,

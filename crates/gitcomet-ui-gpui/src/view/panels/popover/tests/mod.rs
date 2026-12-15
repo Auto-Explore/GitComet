@@ -62,6 +62,7 @@ mod picker;
 mod refs;
 mod repository_switcher;
 mod section_menus;
+mod sidebar_details;
 mod stash;
 mod status;
 mod submodule;

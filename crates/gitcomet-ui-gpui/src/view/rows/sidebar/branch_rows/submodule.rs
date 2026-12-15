@@ -142,6 +142,9 @@ impl SidebarPaneView {
         let patch = ctx.patch_for(menu_key.clone()).cloned();
         let menu =
             PopoverKind::submodule(repo_id, SubmodulePopoverKind::Menu { path: path.clone() });
+        let toggle = ctx.details_toggle(slot, || {
+            crate::view::sidebar_details::DetailsOwner::Submodule(path.clone())
+        });
 
         // Short of room, the branch gives way first, then the folder, then
         // the name shortens. The SHA ends every row in one column.
@@ -314,6 +317,7 @@ impl SidebarPaneView {
                     with_extension_tooltip_line(tooltip, extension.as_ref())
                 }
             })
+            .children(ctx.leaf_fold_hint(toggle.as_ref(), row_group.clone()))
             .child(ctx.tree_icon_slot("icons/box.svg", icon_color, BRANCH_TREE_ICON_PX))
             .child(line)
             .child(ctx.end_or_actions(
@@ -321,6 +325,7 @@ impl SidebarPaneView {
                 row_group.clone(),
                 sha,
                 context_menu_active,
+                ctx.details_open(ix),
                 menu.clone().invoked_by(context_menu_invoker.clone()),
                 Some(menu_key.clone()),
                 cx,
@@ -328,10 +333,14 @@ impl SidebarPaneView {
             .on_activate(
                 false,
                 controls::ControlActivation::Composite,
-                cx.listener(move |_this, e: &ClickEvent, window, cx| {
-                    if controls::RowClick::from_event(e) != Some(controls::RowClick::Double)
-                        || !can_open
+                cx.listener(move |this, e: &ClickEvent, window, cx| {
+                    let click = controls::RowClick::from_event(e);
+                    if click == Some(controls::RowClick::Single)
+                        && let Some(toggle) = &toggle
                     {
+                        this.click_row_details(toggle, cx);
+                    }
+                    if click != Some(controls::RowClick::Double) || !can_open {
                         return;
                     }
                     let Some(base) = repo_workdir_for_open.clone() else {

@@ -84,6 +84,15 @@ pub(in crate::view) struct SidebarPresentationCache {
     flyout_tree: bool,
     /// The hidden sections `branch_rows` was built without.
     hidden_sections: Arc<BTreeSet<String>>,
+    /// `projection`'s rows with the open details put in.
+    detailed: Option<DetailedRows>,
+}
+
+/// A presentation with item details inserted, and what it was built from.
+struct DetailedRows {
+    base_rows: Rc<[BranchSidebarRow]>,
+    stamp: (u64, u64),
+    presentation: SidebarPresentation,
 }
 
 /// Extension sections and changes for the active repository. `revision`
@@ -379,6 +388,8 @@ pub(in crate::view) fn build_sidebar_presentation(
     )
 }
 
+/// The list without item details.
+#[cfg(test)]
 pub(in crate::view) fn build_sidebar_presentation_scoped(
     cache: &mut SidebarPresentationCache,
     state: &AppState,
@@ -389,6 +400,34 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
     options: TextSearchOptions,
     scope: Option<&str>,
     contributed: Option<ContributedSections<'_>>,
+) -> Option<SidebarPresentation> {
+    build_sidebar_presentation_with_details(
+        cache,
+        state,
+        collapsed_items_by_repo,
+        pinned_branches_by_repo,
+        hidden_sections,
+        branch_filter,
+        options,
+        scope,
+        contributed,
+        None,
+    )
+}
+
+/// The list, with `details` inserted under their open items.
+#[allow(clippy::too_many_arguments)]
+pub(in crate::view) fn build_sidebar_presentation_with_details(
+    cache: &mut SidebarPresentationCache,
+    state: &AppState,
+    collapsed_items_by_repo: &BTreeMap<PathBuf, BTreeSet<String>>,
+    pinned_branches_by_repo: &BTreeMap<PathBuf, BTreeSet<String>>,
+    hidden_sections: &Arc<BTreeSet<String>>,
+    branch_filter: &str,
+    options: TextSearchOptions,
+    scope: Option<&str>,
+    contributed: Option<ContributedSections<'_>>,
+    details: Option<super::sidebar_details::DetailsInput<'_>>,
 ) -> Option<SidebarPresentation> {
     // Every cached list below was built without the sections hidden then.
     if cache.hidden_sections != *hidden_sections {
@@ -467,19 +506,157 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
         None => (tree, raw_pins),
     };
     let badges = worktree_badges_cached(&mut cache.worktree_badges, repo, state.repos.as_slice());
-    if let Some(cached) = &cache.projection
-        && Rc::ptr_eq(&tree, &cached.tree)
-        && Rc::ptr_eq(&raw_pins, &cached.pins)
-        && Rc::ptr_eq(&search, &cached.presentation.search)
-        && cached.scope.as_deref() == scope
+    let base = match &cache.projection {
+        Some(cached)
+            if Rc::ptr_eq(&tree, &cached.tree)
+                && Rc::ptr_eq(&raw_pins, &cached.pins)
+                && Rc::ptr_eq(&search, &cached.presentation.search)
+                && cached.scope.as_deref() == scope =>
+        {
+            cached.presentation.clone()
+        }
+        _ => {
+            let presentation = project_rows(
+                &tree,
+                &raw_pins,
+                search,
+                scope,
+                hidden_sections,
+                contributed,
+                badges.clone(),
+            );
+            cache.projection = Some(SidebarProjection {
+                tree,
+                pins: raw_pins,
+                scope: scope.map(str::to_owned),
+                presentation: presentation.clone(),
+            });
+            presentation
+        }
+    };
+    let base = SidebarPresentation {
+        worktree_badges: badges,
+        ..base
+    };
+    // Only the expanded sidebar opens details; the rail's flyout does not.
+    let open = details.filter(|_| scope.is_none()).and_then(|details| {
+        let rows = details.rows.filter(|rows| !rows.is_empty())?;
+        Some((details.stamp(repo), rows))
+    });
+    let Some((stamp, open)) = open else {
+        return Some(base);
+    };
+    Some(with_open_details(
+        &mut cache.detailed,
+        base,
+        repo,
+        stamp,
+        open,
+    ))
+}
+
+/// `base` with each open item's details inserted after it. Reused while the
+/// rows and the open set stay; rebuilt from `base`, so opening details never
+/// searches or keys the rows again.
+fn with_open_details(
+    cache: &mut Option<DetailedRows>,
+    base: SidebarPresentation,
+    repo: &RepoState,
+    stamp: (u64, u64),
+    open: &FxHashMap<SharedString, super::sidebar_details::DetailsOwner>,
+) -> SidebarPresentation {
+    if let Some(cached) = cache
+        && Rc::ptr_eq(&cached.base_rows, &base.rows)
+        && cached.stamp == stamp
     {
-        return Some(SidebarPresentation {
-            worktree_badges: badges,
+        return SidebarPresentation {
+            worktree_badges: base.worktree_badges,
             ..cached.presentation.clone()
-        });
+        };
     }
-    let mut pins = search.project(&raw_pins);
-    let mut rows = search.project(&tree);
+    let presentation = insert_details(&base, repo, open);
+    *cache = Some(DetailedRows {
+        base_rows: Rc::clone(&base.rows),
+        stamp,
+        presentation: presentation.clone(),
+    });
+    presentation
+}
+
+/// Inserts a details row after each open item of `base` that has details.
+/// One key lookup per row; only open rows build their details.
+fn insert_details(
+    base: &SidebarPresentation,
+    repo: &RepoState,
+    open: &FxHashMap<SharedString, super::sidebar_details::DetailsOwner>,
+) -> SidebarPresentation {
+    let opened: Vec<(usize, Rc<[super::sidebar_details::DetailLine]>)> = base
+        .row_keys
+        .iter()
+        .enumerate()
+        .filter(|(_, key)| open.contains_key(*key))
+        .filter_map(|(ix, _)| {
+            Some((
+                ix,
+                super::sidebar_details::item_details(repo, &base.rows[ix])?,
+            ))
+        })
+        .collect();
+    if opened.is_empty() {
+        return base.clone();
+    }
+    let len = base.rows.len() + opened.len();
+    let mut rows = Vec::with_capacity(len);
+    let mut row_keys = Vec::with_capacity(len);
+    let mut heights = Vec::with_capacity(len);
+    let mut pin_count = base.pins.len();
+    let mut start = 0;
+    for (ix, lines) in opened {
+        rows.extend_from_slice(&base.rows[start..=ix]);
+        row_keys.extend_from_slice(&base.row_keys[start..=ix]);
+        heights.extend_from_slice(&base.heights[start..=ix]);
+        let row = BranchSidebarRow::ItemDetails { lines };
+        heights.push(row.height());
+        rows.push(row);
+        row_keys.push(format!("details:{}", base.row_keys[ix]).into());
+        if ix < base.pins.len() {
+            pin_count += 1;
+        }
+        start = ix + 1;
+    }
+    rows.extend_from_slice(&base.rows[start..]);
+    row_keys.extend_from_slice(&base.row_keys[start..]);
+    heights.extend_from_slice(&base.heights[start..]);
+    let rows: Rc<[BranchSidebarRow]> = rows.into();
+    SidebarPresentation {
+        pins: if pin_count == base.pins.len() {
+            Rc::clone(&base.pins)
+        } else {
+            rows[..pin_count].into()
+        },
+        structure: Rc::new(super::sidebar_sticky::SidebarStructure::with_pins(
+            &rows, pin_count,
+        )),
+        rows,
+        row_keys: row_keys.into(),
+        heights: heights.into(),
+        ..base.clone()
+    }
+}
+
+/// The searched tree and pins as the list's rows: pins first, a gap before
+/// each section, a key and a height for every row.
+fn project_rows(
+    tree: &Rc<[BranchSidebarRow]>,
+    raw_pins: &Rc<[BranchSidebarRow]>,
+    search: Rc<SidebarSearch>,
+    scope: Option<&str>,
+    hidden_sections: &BTreeSet<String>,
+    contributed: Option<ContributedSections<'_>>,
+    badges: WorktreeBadgeIndex,
+) -> SidebarPresentation {
+    let mut pins = search.project(raw_pins);
+    let mut rows = search.project(tree);
     if let Some(scope) = scope {
         pins.retain(|row| match row {
             BranchSidebarRow::Branch { section, .. }
@@ -580,7 +757,7 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
         .count();
     let overrides = contributed.map(|contributed| contributed.overrides);
     let heights = rows.iter().map(|row| row_height(row, overrides)).collect();
-    let presentation = SidebarPresentation {
+    SidebarPresentation {
         rows,
         pins,
         structure,
@@ -589,14 +766,7 @@ pub(in crate::view) fn build_sidebar_presentation_scoped(
         match_count,
         worktree_badges: badges,
         heights,
-    };
-    cache.projection = Some(SidebarProjection {
-        tree,
-        pins: raw_pins,
-        scope: scope.map(str::to_owned),
-        presentation: presentation.clone(),
-    });
-    Some(presentation)
+    }
 }
 
 /// The tree and pins with extension sections placed and hidden rows gone.

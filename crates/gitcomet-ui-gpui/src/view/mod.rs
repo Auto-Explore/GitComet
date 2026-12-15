@@ -340,6 +340,7 @@ pub(crate) mod scenario_driver;
 pub(crate) mod settings_window;
 mod shell_policy;
 pub(crate) mod shortcut_labels;
+mod sidebar_details;
 mod sidebar_presentation;
 mod sidebar_search;
 mod sidebar_sticky;

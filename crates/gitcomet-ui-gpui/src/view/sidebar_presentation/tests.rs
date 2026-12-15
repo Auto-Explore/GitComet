@@ -2405,3 +2405,5 @@ mod contributed {
         assert_eq!(moved.rows.len(), a.rows.len() + 1);
     }
 }
+
+mod details;
