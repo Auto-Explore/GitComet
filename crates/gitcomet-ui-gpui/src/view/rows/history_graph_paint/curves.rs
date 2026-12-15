@@ -87,11 +87,7 @@ impl HalfRow {
                         point(x - radius, y - radius),
                         point(x + radius, y + radius),
                     );
-                    window.paint_quad(
-                        gpui::PaintQuad::new(bounds)
-                            .background(background)
-                            .corner_radii(radius),
-                    );
+                    super::super::history_shapes::paint_disc(bounds, background, window);
                 }
             }
             curve.paint(width, turn.color, turn.dotted, window);
