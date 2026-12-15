@@ -940,12 +940,7 @@ pub(super) fn open_gitcomet_window(
                     close_window_or_warn(window, cx);
                     false
                 });
-                cx.new(|cx| {
-                    let view =
-                        GitCometView::new_with_bootstrap(store, events, bootstrap, window, cx);
-                    GitCometView::temp_capture(window, cx);
-                    view
-                })
+                cx.new(|cx| GitCometView::new_with_bootstrap(store, events, bootstrap, window, cx))
             },
         )
     })
