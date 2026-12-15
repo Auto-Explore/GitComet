@@ -13,6 +13,34 @@ mod items;
 mod stash;
 mod submodule;
 
+/// The "⋮" button that opens a menu, for a section header and for an item
+/// row: one glyph and one open state. Callers add [`MORE_ACTIONS_TOOLTIP`].
+pub(in crate::view) fn more_actions_button(
+    id: impl Into<SharedString>,
+    theme: AppTheme,
+    ui_scale_percent: u32,
+    open: bool,
+) -> components::Button {
+    let glyph = if open {
+        theme.colors.foreground.primary
+    } else {
+        theme.colors.foreground.secondary
+    };
+    components::Button::new(id, "")
+        .borderless()
+        .style(components::ButtonStyle::Subtle)
+        .open(open)
+        .selected_bg(with_alpha(
+            theme.colors.accent.foreground,
+            if theme.is_dark { 0.34 } else { 0.24 },
+        ))
+        .start_slot(crate::view::icons::svg_icon(
+            "icons/more_vertical.svg",
+            glyph,
+            ui_scale::scaler(ui_scale_percent)(MORE_ACTIONS_GLYPH_PX),
+        ))
+}
+
 fn sidebar_menu_click(
     request: PopoverRequest,
     extension_key: Option<gitcomet_extension_api::BuiltinRowKey>,
@@ -59,6 +87,8 @@ const BRANCH_LABEL_MIN_W_PX: f32 = 44.0;
 const BRANCH_ROW_TRAILING_PAD_PX: f32 = 4.0;
 /// Between the parts of a one-line row: its name group, its counts and its time.
 const ROW_PART_GAP_PX: f32 = 8.0;
+const MORE_ACTIONS_GLYPH_PX: f32 = 15.0;
+pub(in crate::view) const MORE_ACTIONS_TOOLTIP: &str = "More actions";
 
 /// What every row of one `render_sidebar_rows` call shares, built once per
 /// call. Its methods are the shared row pieces (icons, slots, indents).
@@ -867,6 +897,82 @@ impl SidebarRowContext {
             );
         }
         marks
+    }
+
+    /// The end of an item row: its time, which gives way to the row's actions
+    /// button while the pointer is on the row or its menu is open. The two
+    /// share one slot, so nothing in the row moves.
+    pub(in crate::view) fn time_or_actions(
+        &self,
+        time_selector: String,
+        row_group: SharedString,
+        time: Option<SharedString>,
+        menu_open: bool,
+        menu: PopoverRequest,
+        extension_key: Option<gitcomet_extension_api::BuiltinRowKey>,
+        cx: &mut gpui::Context<SidebarPaneView>,
+    ) -> gpui::Div {
+        let theme = self.theme;
+        let slot = components::control_height(self.scale);
+        let actions_selector = format!("{time_selector}_actions");
+        let button = more_actions_button(
+            actions_selector.clone(),
+            theme,
+            self.ui_scale_percent,
+            menu_open,
+        )
+        .on_click(
+            theme,
+            cx,
+            move |this: &mut SidebarPaneView, e, window, cx| {
+                cx.stop_propagation();
+                let mut menu = menu.clone();
+                if let Some(key) = &extension_key {
+                    menu = menu.with_extension_items(this.extension_row_menu(key.clone(), cx));
+                }
+                this.open_popover_at(menu, e.position(), window, cx);
+            },
+        )
+        .w(slot)
+        .h(slot)
+        .gitcomet_tooltip(theme, MORE_ACTIONS_TOOLTIP.into());
+        let time = time.map(|time| {
+            div()
+                .debug_selector(move || time_selector.clone())
+                .whitespace_nowrap()
+                .text_size(theme.ui_text(12.0))
+                .text_color(theme.colors.foreground.secondary)
+                .child(time)
+        });
+        let actions = div()
+            .debug_selector(move || actions_selector.clone())
+            .absolute()
+            .right_0()
+            .top_0()
+            .bottom_0()
+            .flex()
+            .items_center()
+            .child(button);
+        let (time, actions) = if menu_open {
+            (time.map(|time| time.invisible()), actions)
+        } else {
+            (
+                time.map(|time| time.group_hover_style(row_group.clone(), |time| time.invisible())),
+                actions
+                    .invisible()
+                    .group_hover_style(row_group, |actions| actions.visible()),
+            )
+        };
+        div()
+            .relative()
+            .flex_none()
+            .min_w(slot)
+            .h(slot)
+            .flex()
+            .items_center()
+            .justify_end()
+            .children(time)
+            .child(actions)
     }
 
     /// Push and pull counts are plain coloured text, no chip.

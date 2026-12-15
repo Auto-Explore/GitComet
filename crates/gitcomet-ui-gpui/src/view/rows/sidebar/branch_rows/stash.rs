@@ -53,6 +53,11 @@ impl SidebarPaneView {
             .map(|at| date_time::format_relative_time_short(unix_seconds(at), ctx.now).into())
             .unwrap_or_default();
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Stash(id.clone());
+        let stash_menu = PopoverKind::StashMenu {
+            repo_id,
+            index,
+            message: message.to_string(),
+        };
         let patch = ctx
             .patch_for(gitcomet_extension_api::BuiltinRowKey::Stash(id.clone()))
             .cloned();
@@ -121,13 +126,15 @@ impl SidebarPaneView {
                         .render(cx),
                     ),
             )
-            .child(
-                div()
-                    .debug_selector(move || format!("stash_age_{index}"))
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .child(age.clone()),
-            )
+            .child(ctx.time_or_actions(
+                format!("stash_age_{index}"),
+                row_group.clone(),
+                Some(age.clone()),
+                context_menu_active,
+                stash_menu.clone().invoked_by(context_menu_invoker.clone()),
+                Some(menu_key.clone()),
+                cx,
+            ))
             .when_some(
                 patch.as_ref().and_then(|patch| patch.detail.as_ref()),
                 |line, detail| {
@@ -137,7 +144,6 @@ impl SidebarPaneView {
                 },
             );
 
-        let message_for_menu = message.to_string();
         div()
             .id(("stash_sidebar_row", index))
             .debug_selector(move || format!("stash_sidebar_row_{index}"))
@@ -198,13 +204,10 @@ impl SidebarPaneView {
                 cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     this.open_popover_at(
-                        (PopoverKind::StashMenu {
-                            repo_id,
-                            index,
-                            message: message_for_menu.clone(),
-                        })
-                        .invoked_by(context_menu_invoker.clone())
-                        .with_extension_items(this.extension_row_menu(menu_key.clone(), cx)),
+                        stash_menu
+                            .clone()
+                            .invoked_by(context_menu_invoker.clone())
+                            .with_extension_items(this.extension_row_menu(menu_key.clone(), cx)),
                         e.position,
                         window,
                         cx,

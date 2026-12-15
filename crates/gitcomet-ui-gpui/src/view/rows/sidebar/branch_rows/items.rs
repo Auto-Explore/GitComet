@@ -44,6 +44,11 @@ impl SidebarPaneView {
         );
 
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Tag(name.to_string());
+        let tag_menu = PopoverKind::TagMenu {
+            repo_id,
+            commit_id: target.clone(),
+            name: Some(name.to_string()),
+        };
         let patch = ctx.patch_for(gitcomet_extension_api::BuiltinRowKey::Tag(name.to_string()));
         let row = div()
             .id(("tag_sidebar_row", ix))
@@ -84,17 +89,15 @@ impl SidebarPaneView {
                 .render(ctx.ui_scale_percent)
                 .flex_1(),
             )
-            .when_some(age, |row, age| {
-                row.child(
-                    div()
-                        .debug_selector(move || format!("tag_age_{ix}"))
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .text_size(theme.ui_text(12.0))
-                        .text_color(theme.colors.foreground.secondary)
-                        .child(age),
-                )
-            })
+            .child(ctx.time_or_actions(
+                format!("tag_age_{ix}"),
+                row_group.clone(),
+                age.map(SharedString::from),
+                context_menu_active,
+                tag_menu.clone().invoked_by(context_menu_invoker.clone()),
+                Some(menu_key.clone()),
+                cx,
+            ))
             .on_activate(
                 false,
                 controls::ControlActivation::Composite,
@@ -115,13 +118,10 @@ impl SidebarPaneView {
                 cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                     cx.stop_propagation();
                     this.open_popover_at(
-                        (PopoverKind::TagMenu {
-                            repo_id,
-                            commit_id: target.clone(),
-                            name: Some(name.to_string()),
-                        })
-                        .invoked_by(context_menu_invoker.clone())
-                        .with_extension_items(this.extension_row_menu(menu_key.clone(), cx)),
+                        tag_menu
+                            .clone()
+                            .invoked_by(context_menu_invoker.clone())
+                            .with_extension_items(this.extension_row_menu(menu_key.clone(), cx)),
                         e.position,
                         window,
                         cx,
@@ -426,11 +426,17 @@ impl SidebarPaneView {
                 ctx.trailing_spans(&patch.trailing, format!("worktree_extension_spans_{ix}"))
             }))
             .child(
-                div()
-                    .debug_selector(move || format!("worktree_activity_{ix}"))
-                    .flex_none()
-                    .whitespace_nowrap()
-                    .child(activity.clone()),
+                ctx.time_or_actions(
+                    format!("worktree_activity_{ix}"),
+                    row_group.clone(),
+                    Some(activity.clone()),
+                    context_menu_active,
+                    worktree_menu
+                        .clone()
+                        .invoked_by(context_menu_invoker.clone()),
+                    Some(menu_key.clone()),
+                    cx,
+                ),
             );
         // The lead column says what the row is: this tab's worktree, a missing
         // folder, a detached HEAD, or a branch in its lane colour.
@@ -469,6 +475,7 @@ impl SidebarPaneView {
             .id(("worktree_item", ix))
             .debug_selector(move || row_debug_selector.clone())
             .relative()
+            .group(row_group)
             .size_full()
             .flex()
             .items_center()

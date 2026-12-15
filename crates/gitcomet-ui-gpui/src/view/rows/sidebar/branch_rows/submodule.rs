@@ -138,6 +138,7 @@ impl SidebarPaneView {
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
         let row_state = components::InteractiveRowState::default().open(context_menu_active);
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Submodule(path.clone());
+        let row_group: SharedString = format!("submodule_row_{}_{ix}", repo_id.0).into();
         let patch = ctx.patch_for(menu_key.clone()).cloned();
         let menu =
             PopoverKind::submodule(repo_id, SubmodulePopoverKind::Menu { path: path.clone() });
@@ -300,6 +301,7 @@ impl SidebarPaneView {
             .gap(ctx.gap())
             .pl(ctx.leaf_indent_px())
             .pr(ctx.trailing_pad())
+            .group(row_group.clone())
             .interactive_row(row_style, row_state)
             .gitcomet_rich_tooltip(theme, {
                 // Built when the tooltip opens, from the listing at that moment.
@@ -335,6 +337,15 @@ impl SidebarPaneView {
                     .child(name_line)
                     .child(detail_line),
             )
+            .child(ctx.time_or_actions(
+                format!("submodule_end_{ix}"),
+                row_group.clone(),
+                None,
+                context_menu_active,
+                menu.clone().invoked_by(context_menu_invoker.clone()),
+                Some(menu_key.clone()),
+                cx,
+            ))
             .on_activate(
                 false,
                 controls::ControlActivation::Composite,

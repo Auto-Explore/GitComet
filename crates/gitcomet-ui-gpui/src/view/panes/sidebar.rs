@@ -1726,35 +1726,27 @@ impl SidebarPaneView {
             .child(self.render_section_locator(section.clone(), cx))
             .when_some(section_menu.clone(), |header, (invoker, kind)| {
                 header.child(
-                    components::Button::new("collapsed_popover_section_menu", "")
-                        .borderless()
-                        .style(components::ButtonStyle::Subtle)
-                        .open(section_menu_active)
-                        .selected_bg(with_alpha(
-                            theme.colors.accent.foreground,
-                            if theme.is_dark { 0.34 } else { 0.24 },
-                        ))
-                        .start_slot(crate::view::icons::svg_icon(
-                            "icons/more_vertical.svg",
-                            if section_menu_active {
-                                theme.colors.foreground.primary
-                            } else {
-                                theme.colors.foreground.secondary
-                            },
-                            scaled_px(15.0),
-                        ))
-                        .on_click(theme, cx, move |this, e, window, cx| {
-                            this.open_popover_at(
-                                kind.clone().invoked_by(invoker.clone()),
-                                e.position(),
-                                window,
-                                cx,
-                            );
-                        })
-                        .w(components::control_height(ui_scale))
-                        .h(components::control_height(ui_scale))
-                        .gitcomet_tooltip(theme, "More actions".into())
-                        .debug_selector(|| "collapsed_popover_section_menu".to_string()),
+                    crate::view::rows::sidebar::branch_rows::more_actions_button(
+                        "collapsed_popover_section_menu",
+                        theme,
+                        ui_scale_percent,
+                        section_menu_active,
+                    )
+                    .on_click(theme, cx, move |this, e, window, cx| {
+                        this.open_popover_at(
+                            kind.clone().invoked_by(invoker.clone()),
+                            e.position(),
+                            window,
+                            cx,
+                        );
+                    })
+                    .w(components::control_height(ui_scale))
+                    .h(components::control_height(ui_scale))
+                    .gitcomet_tooltip(
+                        theme,
+                        crate::view::rows::sidebar::branch_rows::MORE_ACTIONS_TOOLTIP.into(),
+                    )
+                    .debug_selector(|| "collapsed_popover_section_menu".to_string()),
                 )
             });
 

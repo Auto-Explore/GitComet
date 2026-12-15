@@ -151,6 +151,11 @@ folder, the short SHA of its checked-out commit, in the warning colour when it
 differs from the recorded one, and its branch. Hover a row for the rest, such
 as a stash's base commit or a submodule's recorded commit and URL.
 
+While the pointer is on a worktree, stash, submodule or tag row, an actions
+button takes the place of the time at the row's end. It opens the menu that a
+right-click on the row opens, and it stays while that menu is open. Nothing
+else in the row moves.
+
 Right-click the **Stashes** header to stash changes, apply, pop or drop a
 stash, or reload the list. Right-click a stash to apply, pop, branch from,
 compare, copy or drop it. **Create branch from stash…** runs `git stash

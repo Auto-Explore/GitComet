@@ -3698,6 +3698,52 @@ fn worktree_row_right_click_opens_the_worktree_menu_everywhere_on_the_row(
     }
 }
 
+/// The actions button takes the time's place at the end of a row and opens
+/// the menu a right-click on the row opens, and the row's status does not move.
+#[gpui::test]
+fn a_worktree_rows_actions_button_opens_its_menu_in_the_times_place(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let store_for_view = store.clone();
+    let (view, cx) = cx
+        .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
+    let ix = draw_worktree_row(cx, &store, &view, state_with_linked_worktree("c0ffee"));
+    let time: &'static str = format!("worktree_activity_{ix}").leak();
+    let actions: &'static str = format!("worktree_activity_{ix}_actions").leak();
+    let row: &'static str = format!("worktree_row_1_{ix}").leak();
+
+    let row_bounds = cx.debug_bounds(row).expect("row");
+    let time_bounds = cx.debug_bounds(time).expect("time");
+    let actions_bounds = cx.debug_bounds(actions).expect("actions");
+    assert_eq!(actions_bounds.right(), time_bounds.right());
+    assert!(actions_bounds.top() >= row_bounds.top());
+    assert!(actions_bounds.bottom() <= row_bounds.bottom());
+
+    let at = actions_bounds.center();
+    let modifiers = gpui::Modifiers::default();
+    cx.simulate_mouse_move(at, None, modifiers);
+    cx.simulate_mouse_down(at, gpui::MouseButton::Left, modifiers);
+    cx.simulate_mouse_up(at, gpui::MouseButton::Left, modifiers);
+    cx.run_until_parked();
+    test_support::redraw(cx);
+
+    assert_eq!(
+        cx.update(|_, app| test_support::popover_kind(view.read(app), app)),
+        Some(PopoverKind::worktree(
+            RepoId(1),
+            WorktreePopoverKind::Menu {
+                path: PathBuf::from("/tmp/linked-worktree"),
+                branch: Some("feature".to_string()),
+            },
+        ))
+    );
+    let time_after = cx.debug_bounds(time).expect("time keeps its place");
+    assert_eq!(
+        (time_after.left(), time_after.right()),
+        (time_bounds.left(), time_bounds.right())
+    );
+    assert_eq!(cx.debug_bounds(actions), Some(actions_bounds));
+}
+
 /// A worktree row is named by its branch. Its folder follows as a note only
 /// when the folder is not named after that branch, and a missing folder says so.
 #[gpui::test]
