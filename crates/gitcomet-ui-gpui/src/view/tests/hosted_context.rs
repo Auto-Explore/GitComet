@@ -6,6 +6,67 @@ use gitcomet_extension_api::{DiffLayout, DiffLineRange, DiffSelectionAction};
 mod capture;
 
 #[gpui::test]
+fn hosted_comparison_menu_keeps_the_merge_base_and_rename_source(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::FileStatusKind;
+    use gitcomet_core::services::ComparisonOptions;
+
+    let dir = repository_with_edits();
+    let root = dir.path();
+    let base = CommitId(head(root).into());
+    git(root, &["commit", "-qam", "main changes both files"]);
+    let from = CommitId(head(root).into());
+    git(root, &["checkout", "-qb", "topic", "HEAD^"]);
+    git(root, &["mv", "a.rs", "renamed.rs"]);
+    git(root, &["commit", "-qm", "rename on topic"]);
+    let tip = CommitId(head(root).into());
+    let (_dir, store, view, app_cx) = open_repository_in(cx, Arc::new(TestBackend), dir);
+    let list = app_cx.update(|_, app| {
+        let host = view.read(app).extension_window.as_ref().unwrap().host();
+        let repository = host.active_repository(app).unwrap().unwrap();
+        host.create_file_list(
+            &repository,
+            ChangeSource::comparison(from, Some(tip.clone()), ComparisonOptions::merge_base()),
+            |_, _, _| {},
+            app,
+        )
+        .unwrap()
+    });
+    settle(app_cx, &view, &store, "the topic changes", |cx| {
+        cx.update(|_, app| !list.is_loading(app))
+    });
+    let id = store.snapshot().repos[0]
+        .change_lists
+        .keys()
+        .next()
+        .unwrap()
+        .0;
+    let (_holder, cx) = cx.add_window_view(|_, _| PaneHolder(list.view()));
+    cx.update(|window, app| {
+        let _ = window.draw(app);
+    });
+    let row = selector(format!("hosted_file_list_{id}_file_renamed.rs"));
+    let center = cx.debug_bounds(row).unwrap().center();
+    cx.simulate_mouse_down(center, gpui::MouseButton::Right, gpui::Modifiers::default());
+    cx.simulate_mouse_up(center, gpui::MouseButton::Right, gpui::Modifiers::default());
+    cx.run_until_parked();
+    let menu = cx.update(|_, app| {
+        view.read(app)
+            .popover_host
+            .read(app)
+            .popover_kind_for_tests()
+    });
+    let Some(PopoverKind::ChangeFileMenu { target, kind, .. }) = menu else {
+        panic!("expected the comparison file menu")
+    };
+    assert_eq!(kind, FileStatusKind::Renamed);
+    assert_eq!(
+        target,
+        DiffTarget::commit_range(base, Some(tip), Some("renamed.rs".into()))
+    );
+    assert_eq!(target.old_file_path(), Some(Path::new("a.rs")));
+}
+
+#[gpui::test]
 fn context_actions_target_the_clicked_side_or_its_selection_and_reject_stale_menus(
     cx: &mut gpui::TestAppContext,
 ) {

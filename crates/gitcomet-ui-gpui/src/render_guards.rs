@@ -281,7 +281,9 @@ mod tests {
             // Lists, scrollbars and gutters built on the handles, and reads
             // of their width or pitch.
             ("view/panels/main/diff.rs", 1),
-            ("view/panels/main/diff_text.rs", 14),
+            // The bottom gutter checks horizontal overflow on the inline
+            // list and on both split columns.
+            ("view/panels/main/diff_text.rs", 17),
             ("view/panels/main/diff_view.rs", 4),
             ("view/rows/diff/file_rows.rs", 6),
             ("view/panes/diff/hosted_views.rs", 3),

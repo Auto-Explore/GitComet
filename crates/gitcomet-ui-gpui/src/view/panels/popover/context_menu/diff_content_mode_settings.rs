@@ -1,11 +1,6 @@
 use super::*;
 
-pub(super) fn model(host: &PopoverHost) -> ContextMenuModel {
-    let stream = host.state.diff_selection_mode == gitcomet_state::model::DiffSelectionMode::Stream;
-    model_for_mode(host.diff_content_mode, stream)
-}
-
-fn model_for_mode(mode: DiffContentMode, stream: bool) -> ContextMenuModel {
+pub(super) fn model(mode: DiffContentMode, stream: bool) -> ContextMenuModel {
     let check = |enabled: bool| enabled.then_some("icons/check.svg".into());
 
     ContextMenuModel::new(vec![
@@ -49,7 +44,7 @@ mod tests {
 
     #[test]
     fn model_marks_current_mode() {
-        let model = super::model_for_mode(DiffContentMode::Collapsed, false);
+        let model = super::model(DiffContentMode::Collapsed, false);
 
         assert!(model.items.iter().any(|item| {
             matches!(

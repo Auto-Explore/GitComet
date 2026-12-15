@@ -5,6 +5,12 @@ use gitcomet_core::services::{
 };
 use std::path::PathBuf;
 
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct MergetoolRequest {
+    pub path: PathBuf,
+    pub command: Option<std::sync::Arc<gitcomet_core::external_tool::MergetoolCommand>>,
+}
+
 /// How the command log and toasts name what a new worktree checks out.
 pub(crate) fn worktree_checkout_label(checkout: &WorktreeCheckout) -> String {
     match checkout {
@@ -183,7 +189,7 @@ pub enum RepoCommandKind {
         path: PathBuf,
     },
     LaunchMergetool {
-        path: PathBuf,
+        merge: MergetoolRequest,
     },
     SaveWorktreeFile {
         path: PathBuf,

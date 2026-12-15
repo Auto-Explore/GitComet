@@ -130,6 +130,7 @@ pub enum GitFailureId {
     CommandFailed,
     Timeout,
     BranchAlreadyExists,
+    MergetoolNotConfigured,
     StashApplyConflict,
     /// `git apply --3way` left the file conflicted in the index and worktree.
     ApplyChangeConflict,

@@ -1063,7 +1063,6 @@ impl SettingsWindowView {
     }
 
     fn diff_card(&self, theme: AppTheme, cx: &mut gpui::Context<Self>) -> Stateful<gpui::Div> {
-        let no_separator = gpui::rgba(0x00000000);
         let diff_scroll_sync_row = self
             .summary_row(
                 "settings_window_diff_scroll_sync",
@@ -1072,7 +1071,6 @@ impl SettingsWindowView {
                 self.expanded_section == Some(SettingsSection::Diff),
                 theme,
             )
-            .border_color(no_separator)
             .on_activate(
                 false,
                 controls::ControlActivation::Action,
@@ -1167,22 +1165,9 @@ impl SettingsWindowView {
             |this, cx| this.set_italic_comments(!this.appearance_metrics.italic_comments, cx),
         );
 
-        let mut diff_card = self.card("settings_window_diff_card", "Diff", theme).child(
-            self.summary_row(
-                "settings_window_diff_engine",
-                "Diff engine",
-                self.diff_engine.label().into(),
-                self.expanded_section == Some(SettingsSection::DiffEngine),
-                theme,
-            )
-            .on_activate(
-                false,
-                controls::ControlActivation::Action,
-                cx.listener(|this, _: &ClickEvent, _, cx| {
-                    this.toggle_section(SettingsSection::DiffEngine, cx)
-                }),
-            ),
-        );
+        let mut diff_card = self
+            .card("settings_window_diff_card", "Diff", theme)
+            .child(self.diff_engine_row(theme, cx));
         if self.expanded_section == Some(SettingsSection::DiffEngine) {
             for engine in DiffEngine::ALL {
                 let detail = match engine {
@@ -1367,7 +1352,116 @@ impl SettingsWindowView {
                 theme,
             ));
         }
-        diff_card
+        diff_card.children(self.external_tool_settings(theme, cx))
+    }
+
+    fn diff_engine_row(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        self.summary_row(
+            "settings_window_diff_engine",
+            "Diff engine",
+            self.diff_engine.label().into(),
+            self.expanded_section == Some(SettingsSection::DiffEngine),
+            theme,
+        )
+        .on_activate(
+            false,
+            controls::ControlActivation::Action,
+            cx.listener(|this, _: &ClickEvent, _, cx| {
+                this.toggle_section(SettingsSection::DiffEngine, cx)
+            }),
+        )
+    }
+
+    fn external_tool_settings(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> [Stateful<gpui::Div>; 2] {
+        [ExternalTool::Diff, ExternalTool::Merge]
+            .map(|kind| self.external_tool_row(kind, theme, cx))
+    }
+
+    fn external_tool_row(
+        &self,
+        kind: ExternalTool,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Stateful<gpui::Div> {
+        use gitcomet_core::external_tool::{DifftoolCommand, MergetoolCommand};
+        let command = kind.current(cx);
+        let (field, id, reset_id, label, hint) = match kind {
+            ExternalTool::Diff => (
+                &self.external_diff,
+                "settings_window_external_diff_tool",
+                "settings_window_external_diff_reset",
+                "External diff command",
+                if command.is_none() {
+                    "Uses Git’s diff.guitool, then diff.tool. Enter a command such as meld $1 $2 to override it."
+                } else {
+                    "$1 is the old file and $2 is the new file. Use a command that waits until you close the comparison."
+                },
+            ),
+            ExternalTool::Merge => (
+                &self.external_merge,
+                "settings_window_external_merge_tool",
+                "settings_window_external_merge_reset",
+                "External merge command",
+                if command.is_none() {
+                    "Uses Git’s merge.tool or merge.guitool. Enter a command such as kdiff3 $1 $2 $3 -o $4 to override it."
+                } else {
+                    "$1 is base, $2 is ours and $3 is theirs. Write the result to $4 and wait until the merge is complete."
+                },
+            ),
+        };
+        let error = field.save_error.as_deref().or_else(|| {
+            command.and_then(|text| match kind {
+                ExternalTool::Diff => DifftoolCommand::parse(text).err(),
+                ExternalTool::Merge => MergetoolCommand::parse(text).err(),
+            })
+        });
+        let input = field.input.clone();
+        let reset = components::Button::new(reset_id, "Use Git default")
+            .style(components::ButtonStyle::Outlined)
+            .disabled(command.is_none())
+            .on_click(theme, cx, move |_, _, _, cx| {
+                input.update(cx, |input, cx| input.set_text("", cx));
+            });
+        self.detail_container(id, theme)
+            .child(
+                div()
+                    .px_2()
+                    .pt_1()
+                    .text_size(theme.ui_text(14.0))
+                    .child(label),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .py_1()
+                    .w_full()
+                    .min_w(px(0.0))
+                    .flex()
+                    .items_center()
+                    .gap_2()
+                    .child(div().flex_1().min_w(px(0.0)).child(field.input.clone()))
+                    .child(reset),
+            )
+            .child(
+                div()
+                    .px_2()
+                    .pb_1()
+                    .text_size(theme.ui_text(12.0))
+                    .text_color(if error.is_some() {
+                        theme.colors.status.danger.foreground
+                    } else {
+                        theme.colors.foreground.secondary
+                    })
+                    .child(error.unwrap_or(hint).to_owned()),
+            )
     }
 
     fn file_editing_card(

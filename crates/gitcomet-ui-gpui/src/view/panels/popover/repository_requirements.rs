@@ -132,9 +132,8 @@ impl PopoverKind {
             | Self::SidebarPinnedOverflow { .. }
             | Self::SidebarAncestorMenu { .. }
             | Self::DeleteBranchesConfirm { .. }
-            | Self::CommitFileMenu { .. }
+            | Self::ChangeFileMenu { .. }
             | Self::WorktreeFileMenu { .. }
-            | Self::CommitRangeFileMenu { .. }
             | Self::FileBrowserFileMenu { .. }
             | Self::FileBrowserFolderMenu { .. }
             | Self::ExplorerSettingsMenu { .. }
@@ -223,19 +222,13 @@ impl PopoverHost {
             | ContextMenuAction::ApplyWorktreePatch { repo_id, .. }
             | ContextMenuAction::StageHunk { repo_id, .. }
             | ContextMenuAction::UnstageHunk { repo_id, .. } => Some(*repo_id),
-            ContextMenuAction::SelectDiff { repo_id, target } => match target {
-                DiffTarget::WorkingTree { worktree: None, .. }
-                | DiffTarget::CommitRange {
-                    to_commit_id: None, ..
-                } => Some(*repo_id),
-                DiffTarget::WorkingTree {
-                    worktree: Some(_), ..
+            ContextMenuAction::SelectDiff { repo_id, target }
+            | ContextMenuAction::LaunchDifftool { repo_id, target, .. } => match target {
+                DiffTarget::WorkingTree { worktree, .. } => worktree.is_none().then_some(*repo_id),
+                DiffTarget::CommitRange { to_commit_id, .. } => {
+                    to_commit_id.is_none().then_some(*repo_id)
                 }
-                | DiffTarget::Commit { .. }
-                | DiffTarget::CommitRange {
-                    to_commit_id: Some(_),
-                    ..
-                } => None,
+                DiffTarget::Commit { .. } => None,
             },
             ContextMenuAction::OpenFileContent {
                 repo_id, source, ..

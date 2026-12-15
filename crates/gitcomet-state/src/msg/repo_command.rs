@@ -369,7 +369,7 @@ pub enum RepoCommandEffect {
     },
     LaunchMergetool {
         repo_id: RepoId,
-        path: PathBuf,
+        merge: super::MergetoolRequest,
     },
 }
 
@@ -917,8 +917,8 @@ impl RepoCommandEffect {
             RepoCommandEffect::CheckoutConflictBase { repo_id, path } => {
                 Some(RepoCommandKind::CheckoutConflictBase { path }.finished(repo_id, Err(error)))
             }
-            RepoCommandEffect::LaunchMergetool { repo_id, path } => {
-                Some(RepoCommandKind::LaunchMergetool { path }.finished(repo_id, Err(error)))
+            RepoCommandEffect::LaunchMergetool { repo_id, merge } => {
+                Some(RepoCommandKind::LaunchMergetool { merge }.finished(repo_id, Err(error)))
             }
         }
     }

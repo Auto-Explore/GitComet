@@ -506,10 +506,10 @@ fn programmatic_selection_reveals_and_scrolls_a_folded_file(cx: &mut gpui::TestA
 fn file_rows_open_the_native_context_menu(cx: &mut gpui::TestAppContext) {
     let (list, entity, shell, cx) = mount_changes(
         cx,
-        vec![CommitFileChange::new(
-            PathBuf::from("a.rs"),
-            FileStatusKind::Modified,
-        )],
+        vec![
+            CommitFileChange::new(PathBuf::from("a.rs"), FileStatusKind::Renamed)
+                .with_old_path(Some("before.rs".into())),
+        ],
         None,
     );
     let id = list_id(cx, &entity);
@@ -519,7 +519,7 @@ fn file_rows_open_the_native_context_menu(cx: &mut gpui::TestAppContext) {
     cx.simulate_mouse_up(center, gpui::MouseButton::Right, gpui::Modifiers::default());
     cx.run_until_parked();
     assert!(
-        matches!(shell_popover(cx, shell), Some(PopoverKind::CommitFileMenu { path, .. }) if path == Path::new("a.rs"))
+        matches!(shell_popover(cx, shell), Some(PopoverKind::ChangeFileMenu { target, kind: FileStatusKind::Renamed, .. }) if target.file_path() == Some(Path::new("a.rs")) && target.old_file_path() == Some(Path::new("before.rs")))
     );
     assert!(
         cx.update(|_, app| list.selected(app)).is_none(),

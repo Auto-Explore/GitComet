@@ -1608,8 +1608,8 @@ fn summarize_command(
         RepoCommandKind::CheckoutConflictBase { path } => {
             format!("Resolved using base → {}", path.display())
         }
-        RepoCommandKind::LaunchMergetool { path } => {
-            format!("Mergetool: Resolved {}", path.display())
+        RepoCommandKind::LaunchMergetool { merge } => {
+            format!("Mergetool: Resolved {}", merge.path.display())
         }
         RepoCommandKind::SaveWorktreeFile { path, stage } => {
             if *stage {

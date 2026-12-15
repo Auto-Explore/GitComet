@@ -39,6 +39,66 @@ fn fallback_font_order_round_trips_and_can_be_cleared() {
 }
 
 #[test]
+fn external_merge_command_survives_diff_changes_and_unrelated_writes() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    let merge = r#""/opt/Merge Files" $1 $2 $3 --output=$4"#;
+    let save_merge = |value| {
+        persist_ui_settings_to_path(
+            UiSettings {
+                external_merge_command: Some(value),
+                ..Default::default()
+            },
+            &path,
+        )
+        .unwrap();
+    };
+    save_merge(Some(merge.to_owned()));
+    persist_ui_settings_to_path(
+        UiSettings {
+            external_diff_command: Some(Some("meld $1 $2".into())),
+            ..Default::default()
+        },
+        &path,
+    )
+    .unwrap();
+    persist_ui_settings_to_path(UiSettings::default(), &path).unwrap();
+    assert_eq!(
+        load_from_path(&path).external_merge_command.as_deref(),
+        Some(merge)
+    );
+    save_merge(None);
+    let session = load_from_path(&path);
+    assert_eq!(session.external_merge_command, None);
+    assert_eq!(session.external_diff_command.as_deref(), Some("meld $1 $2"));
+}
+
+#[test]
+fn external_diff_command_round_trips_survives_other_writes_and_can_be_cleared() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    let command = r#""/opt/Compare Files" --wait "$1" "$2""#;
+    let save = |value| {
+        persist_ui_settings_to_path(
+            UiSettings {
+                external_diff_command: value,
+                ..Default::default()
+            },
+            &path,
+        )
+        .unwrap();
+    };
+    save(Some(Some(command.to_owned())));
+    save(None);
+    assert_eq!(
+        load_from_path(&path).external_diff_command.as_deref(),
+        Some(command)
+    );
+    save(Some(None));
+    assert_eq!(load_from_path(&path).external_diff_command, None);
+}
+
+#[test]
 fn image_sampling_settings_round_trip_and_survive_other_writers() {
     let dir_guard = tempfile::tempdir().expect("create tempdir");
     let dir = dir_guard.path().to_path_buf();
