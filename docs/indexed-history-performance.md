@@ -35,7 +35,8 @@ lines the renderer sets the curve tolerance to a quarter of a device pixel.
 Dashed turns use twelve points, spaced more closely near the bend into
 the vertical lane. Dashes follow those points in a single pass. Small gaps
 in unrelated vertical lines distinguish crossings from joins.
-The rightmost line keeps selected-lane precedence and node-color overrides.
+When several branches share the edge, the selected branch takes precedence
+on both straight runs and curves. A node on the edge colors its own line.
 Nodes retain their own layer above the curves.
 
 The merge node keeps the receiving branch's color. Each line to a parent

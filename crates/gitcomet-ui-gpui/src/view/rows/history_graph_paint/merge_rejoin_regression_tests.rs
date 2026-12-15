@@ -330,6 +330,78 @@ fn a_shared_parent_gets_a_separate_line_all_the_way_to_its_node(cx: &mut gpui::T
     }
 }
 
+#[gpui::test]
+fn the_selected_curve_wins_when_several_joins_share_the_edge(cx: &mut gpui::TestAppContext) {
+    let commits = [
+        commit("main", &["base"]),
+        commit("first", &["base"]),
+        commit("near", &["base"]),
+        commit("solid", &["base"]),
+        commit("dashed", &["base"]),
+        commit("base", &[]),
+    ];
+    let (rows, routes) = history_graph::compute_graph_lanes_styled(
+        &commits,
+        ["near", "solid", "dashed"],
+        Some("main"),
+        &[false, false, false, false, true],
+        &rustc_hash::FxHashMap::from_iter([("near", 6), ("solid", 6), ("dashed", 7)]),
+    );
+    let theme = AppTheme::gitcomet_dark();
+    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let base = &rows[5];
+    assert_eq!(base.joins_in.len(), 4);
+    assert!(!base.lanes_now[3].dotted());
+    assert!(base.lanes_now[4].dotted());
+    for (chosen, paths) in [(None, 3), (Some(7), 3), (Some(6), 2)] {
+        let selection = chosen.map(|color| SelectedLane::span(color, 0, 5));
+        let (_, xs, batches) = paint_row_with(
+            &view,
+            cx,
+            theme,
+            base,
+            (5, routes.row(5), selection),
+            |_| px(HISTORY_COL_GRAPH_PX),
+        );
+        assert_eq!(xs[3], xs[4]);
+        assert_eq!(
+            batches, paths,
+            "only the solid edge batches with its neighbor, {chosen:?}"
+        );
+    }
+}
+
+#[gpui::test]
+fn thousands_of_joins_emit_only_the_visible_curves(cx: &mut gpui::TestAppContext) {
+    let count = 5261u16;
+    let color = |col: u16| (col % 12) as u8;
+    let row = history_graph::GraphRow {
+        node_col: 0,
+        node_color_ix: 0,
+        node_dotted: false,
+        is_merge: false,
+        lanes_now: (0..count)
+            .map(|col| history_graph::LanePaint::lane(color(col), true, false))
+            .collect(),
+        lanes_next: Default::default(),
+        joins_in: (1..count)
+            .map(|from_col| history_graph::GraphEdge {
+                from_col,
+                to_col: 0,
+                color_ix: color(from_col),
+            })
+            .collect(),
+        edges_out: Default::default(),
+        from_node_cols: Default::default(),
+    };
+    let theme = AppTheme::gitcomet_dark();
+    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    for (width, visible) in [(34.0, 0), (104.0, 3), (398.0, 13)] {
+        let (_, _, paths) = paint_row(&view, cx, theme, &row, |_| px(width));
+        assert_eq!(paths, visible, "graph width {width}px");
+    }
+}
+
 fn paint_row(
     view: &gpui::Entity<GraphPaintView>,
     cx: &mut gpui::VisualTestContext,

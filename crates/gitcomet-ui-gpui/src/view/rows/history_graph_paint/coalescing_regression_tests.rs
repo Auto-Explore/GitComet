@@ -34,7 +34,7 @@ fn straight_connectors_and_node_exits_do_not_tessellate(cx: &mut gpui::TestAppCo
                         }
                         let mut below =
                             HalfRow::new(p(40.0, 10.0), grid.snap(px(30.0 * scale)), grid);
-                        below.turn(grid.snap(px(40.0 * scale)), colour, false);
+                        below.turn(grid.snap(px(40.0 * scale)), colour, false, false);
                         below.paint(colour, window);
                         // Degenerate strokes contribute no geometry.
                         paint_straight_connector(p(5.0, 5.0), p(5.0, 5.0), px(1.6), colour, window);
@@ -128,7 +128,7 @@ fn nearly_collinear_connectors_keep_their_endpoints(cx: &mut gpui::TestAppContex
                 |_, (), window, _| {
                     let grid = GraphGrid::new(window, ui_scale::UiScale::from_window(window));
                     let mut below = HalfRow::new(point(px(20.0), px(10.0)), px(30.0), grid);
-                    below.turn(px(20.25), gpui::rgb(0xabcdef), false);
+                    below.turn(px(20.25), gpui::rgb(0xabcdef), false, false);
                     below.paint(gpui::rgb(0), window);
                 },
             )
@@ -296,9 +296,14 @@ fn one_path_per_color_for_a_fan_of_merge_connections(cx: &mut gpui::TestAppConte
                         let grid = GraphGrid::new(window, ui_scale::UiScale::from_window(window));
                         let mut above = HalfRow::new(point(px(16.0), px(20.0)), px(0.0), grid);
                         for col in 1..=7 {
-                            above.turn(px(16.0 + 28.0 * col as f32), gpui::rgb(0x67acbe), dotted);
+                            above.turn(
+                                px(16.0 + 28.0 * col as f32),
+                                gpui::rgb(0x67acbe),
+                                dotted,
+                                false,
+                            );
                         }
-                        above.turn(px(240.0), gpui::rgb(0xabcdef), dotted);
+                        above.turn(px(240.0), gpui::rgb(0xabcdef), dotted, false);
                         above.paint(gpui::rgb(0), window);
                     },
                 )

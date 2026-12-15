@@ -8,6 +8,7 @@ struct Turn {
     x: Pixels,
     color: Rgba,
     dotted: bool,
+    selected: bool,
 }
 
 pub(super) struct HalfRow {
@@ -42,11 +43,18 @@ impl HalfRow {
         );
     }
 
-    pub(super) fn turn(&mut self, x: Pixels, color: Rgba, dotted: bool) {
-        let turn = Turn { x, color, dotted };
+    pub(super) fn turn(&mut self, x: Pixels, color: Rgba, dotted: bool, selected: bool) {
+        let turn = Turn {
+            x,
+            color,
+            dotted,
+            selected,
+        };
         let index = self.turns.partition_point(|other| other.x < x);
-        if self.turns.get(index).is_some_and(|other| other.x == x) {
-            self.turns[index] = turn;
+        if let Some(other) = self.turns.get_mut(index).filter(|other| other.x == x) {
+            if selected || !other.selected {
+                *other = turn;
+            }
         } else {
             self.turns.insert(index, turn);
         }
@@ -199,6 +207,28 @@ impl Curve {
 mod tests {
     use super::*;
     use gpui::px;
+
+    #[test]
+    fn coincident_turns_keep_the_selected_color_and_dash_pattern() {
+        let grid = GraphGrid::for_scale(1.0, crate::ui_scale::UiScale::from_percent(100));
+        let selected = gpui::rgb(0x67acbe);
+        let other = gpui::rgb(0xabcdef);
+        for selected_first in [true, false] {
+            for dotted in [true, false] {
+                let mut half = HalfRow::new(point(px(16.0), px(20.0)), px(0.0), grid);
+                for chosen in [selected_first, !selected_first] {
+                    if chosen {
+                        half.turn(px(86.0), selected, dotted, true);
+                    } else {
+                        half.turn(px(86.0), other, !dotted, false);
+                    }
+                }
+                assert_eq!(half.turns.len(), 1);
+                assert_eq!(half.turns[0].color, selected);
+                assert_eq!(half.turns[0].dotted, dotted);
+            }
+        }
+    }
 
     #[test]
     fn solid_curves_use_fewer_vertices_at_lower_pixel_densities() {

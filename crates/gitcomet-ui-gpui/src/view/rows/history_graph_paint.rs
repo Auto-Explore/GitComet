@@ -239,7 +239,7 @@ pub(super) fn paint_history_graph(
         }
     };
     let paints_last = |col: usize, color_ix| {
-        edge_paint_last(same_x(columns.x(col), edge_x), || {
+        edge_paint_last(col >= columns.pin_col, || {
             selected_lane.is_some_and(|lane| lane.covers(theme, row_ix, color_ix))
         })
     };
@@ -261,11 +261,14 @@ pub(super) fn paint_history_graph(
     // A join whose source column also has an incoming vertical is drawn as one
     // continuous curve, so the plain vertical pass must not draw it twice. A join
     // collapsed onto one x is no bend; the vertical pass draws its lane.
+    debug_assert!(row.joins_in.is_sorted_by_key(|edge| edge.from_col));
     let joins_out_of = |col: usize| {
-        row.joins_in.iter().any(|edge| {
-            usize::from(edge.from_col) == col
-                && !same_x(columns.x(col), columns.x(usize::from(edge.to_col)))
-        })
+        !row.joins_in.is_empty()
+            && !same_x(columns.x(col), node_x)
+            && row
+                .joins_in
+                .binary_search_by_key(&col, |edge| usize::from(edge.from_col))
+                .is_ok()
     };
 
     let node = point(left + node_x, y_center);
@@ -304,6 +307,7 @@ pub(super) fn paint_history_graph(
                 left + x,
                 lane(edge.color_ix, layout.incoming(from, edge.color_ix)),
                 row.lanes_now[from].dotted() || !row.lanes_now[from].incoming(),
+                paints_last(from, edge.color_ix),
             );
         }
     }
@@ -339,7 +343,12 @@ pub(super) fn paint_history_graph(
         );
         let dotted = lane_paint.dotted() || lane_paint.reserved();
         if lane_paint.starts_at_node() {
-            below.turn(left + x_out, color, dotted);
+            below.turn(
+                left + x_out,
+                color,
+                dotted,
+                paints_last(out_col, lane_paint.color_ix),
+            );
         } else {
             below.vertical(left + x_out, color, dotted, window);
         }
@@ -351,9 +360,9 @@ pub(super) fn paint_history_graph(
         let color = lane(link.identity, link.color);
         if link.starts {
             separated.push(link.target);
-            below.turn(x, color, link.dotted);
+            below.turn(x, color, link.dotted, false);
         } else if link.ends {
-            above.turn(x, color, link.dotted);
+            above.turn(x, color, link.dotted, false);
         } else {
             above.vertical(x, color, link.dotted, window);
             below.vertical(x, color, link.dotted, window);
@@ -371,6 +380,7 @@ pub(super) fn paint_history_graph(
                 left + x,
                 lane(edge.color_ix, layout.shared_color(edge)),
                 row.node_dotted,
+                paints_last(col, edge.color_ix),
             );
         }
     }
@@ -379,12 +389,15 @@ pub(super) fn paint_history_graph(
         if let Some(&next) = row.lanes_next.get(col)
             && next.is_active()
             && (draw_reserved || !next.reserved())
-            && leaves_node(col, next)
+            && row.is_merge
+            && !next.starts_at_node()
+            && !same_x(columns.x(col), node_x)
         {
             below.turn(
                 left + columns.x(col),
                 lane(next.color_ix, layout.outgoing(col, next.color_ix)),
                 row.node_dotted,
+                paints_last(col, next.color_ix),
             );
         }
     }
@@ -940,7 +953,12 @@ pub(super) fn paint_history_graph_band(
             }
         }
         if !top && let Some(exit_col) = node.exit_col {
-            half.turn(left + columns.x(usize::from(exit_col)), node.color, true);
+            half.turn(
+                left + columns.x(usize::from(exit_col)),
+                node.color,
+                true,
+                false,
+            );
         }
         half.paint(row_background, window);
     }

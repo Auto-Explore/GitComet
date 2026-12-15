@@ -639,6 +639,11 @@ fn generated_histories_keep_lane_columns_stable() {
         ] {
             assert_eq!(graph.len(), commits.len(), "seed {seed} ({label})");
             assert_columns_are_stable(&graph);
+            assert!(
+                graph
+                    .iter()
+                    .all(|row| row.joins_in.is_sorted_by_key(|edge| edge.from_col))
+            );
 
             let width = drawn_width(&graph);
             let peak = peak_active_lane_count(&graph);
