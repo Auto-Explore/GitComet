@@ -2,11 +2,12 @@ use super::{
     AMBER_DARK_THEME_KEY, AppTheme, DEFAULT_DARK_THEME_KEY, DEFAULT_LIGHT_THEME_KEY,
     EMBEDDED_THEME_FILES, GRAPH_LANE_PALETTE_SIZE, GraphLanePalette, HexColor, Rgba,
     THEME_SCHEMA_VERSION, ThemeColor, UNFILLED_COLOR_TOKENS, available_themes, bundled_theme_keys,
-    composite_over, content_header_bg, derived_syntax_color, fill_missing_color_tokens,
-    has_theme_key, hsla_from_hue_fraction, layer_over, load_theme_specs_from_json,
-    merged_theme_options, resolved_runtime_themes_dir, runtime_theme_issues_with_dir,
-    runtime_theme_lookups_for_test, runtime_themes_with_dir, test_theme_bundle_value,
-    test_theme_json_with_syntax, theme_label, theme_preview_colors, with_alpha,
+    composite_over, content_header_bg, contrast_ratio, derived_syntax_color,
+    fill_missing_color_tokens, has_theme_key, hsla_from_hue_fraction, layer_over,
+    load_theme_specs_from_json, merged_theme_options, relative_luminance,
+    resolved_runtime_themes_dir, runtime_theme_issues_with_dir, runtime_theme_lookups_for_test,
+    runtime_themes_with_dir, test_theme_bundle_value, test_theme_json_with_syntax, theme_label,
+    theme_preview_colors, with_alpha,
 };
 use palette::IntoColor;
 use std::{fs, path::PathBuf};
@@ -209,26 +210,6 @@ fn strip_json_line_comments(json_with_comments: &str) -> String {
     }
 
     out
-}
-
-fn relative_luminance(color: Rgba) -> f32 {
-    fn linear_channel(channel: f32) -> f32 {
-        if channel <= 0.04045 {
-            channel / 12.92
-        } else {
-            ((channel + 0.055) / 1.055).powf(2.4)
-        }
-    }
-
-    0.2126 * linear_channel(color.red)
-        + 0.7152 * linear_channel(color.green)
-        + 0.0722 * linear_channel(color.blue)
-}
-
-fn contrast_ratio(a: Rgba, b: Rgba) -> f32 {
-    let a = relative_luminance(a);
-    let b = relative_luminance(b);
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
 }
 
 fn assert_min_contrast(
@@ -678,6 +659,31 @@ fn short_custom_lane_palettes_wrap_instead_of_painting_transparent_lanes() {
         let color = palette.color_at(ix);
         assert_eq!(color, palette.as_slice()[usize::from(ix) % 3]);
         assert!(color.alpha > 0.0, "lane {ix} would be invisible");
+    }
+}
+
+#[test]
+fn neutral_lane_colours_use_the_generated_colour_at_the_same_index() {
+    for is_dark in [true, false] {
+        let colours = [
+            0x808080ff, 0x0080ffff, 0x90949aff, 0x000000ff, 0xffffffff, 0xff000000,
+        ];
+        let palette = GraphLanePalette::from_theme_colors(
+            is_dark,
+            Some(
+                colours
+                    .map(|rgba| ThemeColor::Hex(HexColor(gpui::rgba(rgba))))
+                    .to_vec(),
+            ),
+            None,
+        );
+        let generated = GraphLanePalette::generated(is_dark);
+        assert_eq!(palette.as_slice().len(), colours.len());
+        assert_eq!(palette.color_at(1), gpui::rgba(colours[1]));
+        for index in [0, 2, 3, 4, 5] {
+            assert_eq!(palette.color_at(index), generated.color_at(index));
+        }
+        assert_eq!(palette.color_at(6), palette.color_at(0));
     }
 }
 

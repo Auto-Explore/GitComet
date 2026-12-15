@@ -6,6 +6,7 @@ use crate::kit::click::PointerClickExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::kit::interaction_paint::InteractionPaint;
 use crate::view::caches::{HistoryListRow, HistoryNodeWorktree, HistoryWorktreeChip};
+use crate::view::lane_colors::BranchLaneColors;
 use palette::IntoColor;
 
 use crate::view::markdown_preview::{
@@ -59,6 +60,8 @@ impl HistoryView {
         // One lane keeps full colour; the rest wash out. Resolved once here rather
         // than per row -- it is a scan of the page behind a memo.
         let selected_lane = this.history_lane_highlight().lane();
+        let highlight = |ix, row| selected_lane.as_ref().map(|lane| lane.on_row(ix, row));
+        let summary_highlight = selected_lane.as_ref().map(|lane| lane.summary());
         let find_query = this.history_find_query().cloned();
 
         let Some(repo) = this.active_repo() else {
@@ -95,16 +98,18 @@ impl HistoryView {
             this.history_cache.as_ref()
         }
         .filter(|cache| cache.base.request.repo_id == repo.id);
-        let worktree_node_color_ix =
-            history_worktree_node_color_ix(cache.map(|cache| cache.base.graph_rows.as_ref()));
+        let refs = this.history_graph_refs(repo);
+        let worktree_node_color_ix = history_worktree_node_color_ix(
+            cache.map(|cache| cache.base.graph_rows.as_ref()),
+            refs.colors.current_worktree(repo),
+        );
 
         let worktree_dirty = if indexed {
-            Some(this.indexed.worktrees.clone())
+            this.indexed.worktrees.as_slice()
         } else {
-            match &repo.worktree_dirty {
-                Loadable::Ready(dirty) => Some(Arc::clone(dirty)),
-                _ => None,
-            }
+            repo.worktree_dirty
+                .ready()
+                .map_or(&[][..], |rows| rows.as_slice())
         };
         range
             .map(|list_ix| {
@@ -116,7 +121,7 @@ impl HistoryView {
                     } = row
                     {
                         let cache = cache?;
-                        let summary = worktree_dirty.as_ref()?.get(worktree_ix)?;
+                        let summary = worktree_dirty.get(worktree_ix)?;
                         let selected = matches!(
                             &primary_selection,
                             Some(super::HistoryPrimarySelection::Worktree(path))
@@ -132,9 +137,7 @@ impl HistoryView {
                         super::history_graph_paint::worktree_band_connect_from_top_col_in_window(
                             &plan,
                             cache.base.graph_rows.as_ref(),
-                            worktree_dirty
-                                .as_ref()
-                                .map_or(&[][..], |dirty| dirty.as_slice()),
+                            worktree_dirty,
                             list_ix,
                             graph_start,
                         );
@@ -152,10 +155,9 @@ impl HistoryView {
                             show_date,
                             show_sha,
                             graph_row,
-                            graph_ix,
                             connect_from_top_col,
                             plan.show_working_tree_summary_row(),
-                            selected_lane,
+                            highlight(graph_ix, graph_row),
                             show_graph_color_marker,
                             graph_fade_opacity,
                             repo.id,
@@ -163,16 +165,15 @@ impl HistoryView {
                             selected,
                             find_query.is_some() && !selected,
                             summary,
+                            &refs.colors,
                             this.active_context_menu_invoker.as_ref(),
                             cx,
                         ));
                     }
 
                     if matches!(row, HistoryListRow::WorkingTreeSummary) {
-                        let selected = match repo.shown_working_tree_selection() {
-                            Some(SelectedWorkingTree::Own) => true,
-                            None => false,
-                        };
+                        let selected =
+                            repo.shown_working_tree_selection() == Some(SelectedWorkingTree::Own);
                         return Some(working_tree_summary_history_row(
                             theme,
                             ui_scale,
@@ -187,7 +188,7 @@ impl HistoryView {
                             show_date,
                             show_sha,
                             worktree_node_color_ix,
-                            selected_lane,
+                            summary_highlight.filter(|_| !selected),
                             show_graph_color_marker,
                             graph_fade_opacity,
                             repo.id,
@@ -208,7 +209,7 @@ impl HistoryView {
                     let graph_ix = visible_ix.checked_sub(graph_start)?;
                     let commit_ix = cache.base.visible_indices.get(graph_ix)?;
                     let commit = page.commits.get(commit_ix)?;
-                    cache.base.graph_rows.get(graph_ix)?;
+                    let graph_row = cache.base.graph_rows.get(graph_ix)?;
                     let base_row_vm = cache.base.row_vms.get(graph_ix)?;
                     let decoration_row_vm = cache.decorations.row_vms.get(graph_ix)?;
                     // A synthetic row above connects down into this commit, so this
@@ -219,9 +220,7 @@ impl HistoryView {
                         super::history_graph_paint::worktree_band_connect_from_top_col_in_window(
                             &plan,
                             cache.base.graph_rows.as_ref(),
-                            worktree_dirty
-                                .as_ref()
-                                .map_or(&[][..], |dirty| dirty.as_slice()),
+                            worktree_dirty,
                             list_ix,
                             graph_start,
                         );
@@ -264,9 +263,7 @@ impl HistoryView {
                             crate::view::caches::history_commit_worktree_chips(
                                 &worktrees.chips,
                                 &commit.id,
-                                worktree_dirty
-                                    .as_deref()
-                                    .map_or(&[], |dirty| dirty.as_slice()),
+                                worktree_dirty,
                             )
                         })
                         .unwrap_or_default();
@@ -309,9 +306,10 @@ impl HistoryView {
                         plan.show_working_tree_summary_row(),
                         Arc::clone(&decoration_row_vm.tag_names),
                         Arc::clone(&decoration_row_vm.branch_chips),
+                        Arc::clone(&refs.colors),
                         Arc::clone(&decoration_row_vm.ref_items),
                         selected_branch,
-                        selected_lane,
+                        highlight(graph_ix, graph_row),
                         lane_branch_name,
                         base_row_vm.author.clone(),
                         base_row_vm.author_run_interior,
@@ -490,13 +488,32 @@ fn history_lane_chip_style(
     }
 }
 
+fn worktree_chip_style(
+    theme: AppTheme,
+    chips: &[HistoryWorktreeChip],
+    colors: &BranchLaneColors,
+    head: &CommitId,
+    selected: Option<super::history_graph_paint::LaneHighlight>,
+) -> Option<super::sidebar::LaneChipStyle> {
+    let color = colors.worktree(chips.first()?.branch.as_deref(), Some(head))?;
+    Some(history_lane_chip_style(
+        theme,
+        super::history_graph_paint::lane_wash_color(theme, color, selected),
+        selected.map(|lane| lane.node == Some(color)),
+    ))
+}
+
 /// Widest a worktree row's badge may grow before its branch label truncates.
 /// Matches the sidebar's branch-row worktree pill.
 const HISTORY_WORKTREE_BADGE_MAX_W_PX: f32 = 200.0;
 
 fn history_worktree_node_color_ix(
     graph_rows: Option<&[history_graph::GraphRow]>,
+    worktree_color: Option<history_graph::LaneColorIx>,
 ) -> history_graph::LaneColorIx {
+    if let Some(color) = worktree_color {
+        return color;
+    }
     graph_rows
         .and_then(|rows| rows.first())
         .and_then(|row| {
@@ -571,11 +588,10 @@ fn history_table_row(
     draw_reserved: bool,
     tag_names: Arc<[HistoryTextVm]>,
     branch_chips: Arc<[HistoryBranchChipVm]>,
+    branch_colors: Arc<BranchLaneColors>,
     ref_items: Arc<[HistoryRefListItem]>,
     selected_branch: Option<SelectedHistoryBranch>,
-    // Colour index of the lane the selection sits on; every other lane washes
-    // out. A property of the lane, not of this row.
-    selected_lane: Option<super::history_graph_paint::SelectedLane>,
+    selected_lane: Option<super::history_graph_paint::LaneHighlight>,
     // Branch this commit belongs to, shown as a faded badge while the row is
     // hovered. Inherited down the lane, so unlabelled commits have one too.
     lane_branch_name: Option<SharedString>,
@@ -616,17 +632,12 @@ fn history_table_row(
     let row_paint = InteractionPaint::new(row_style, row_state);
     // The chips prepaint before the canvas needs their message cutoff and menu bounds.
     let worktree_chip_bounds = (!worktree_chips.is_empty()).then(Default::default);
-    let node_color_ix = graph_rows[graph_row_ix].node_color_ix;
-    let node_color = super::history_graph_paint::lane_wash_color(
+    let chip_style = worktree_chip_style(
         theme,
-        node_color_ix,
-        graph_row_ix,
+        &worktree_chips,
+        &branch_colors,
+        &commit.id,
         selected_lane,
-    );
-    let chip_style = history_lane_chip_style(
-        theme,
-        node_color,
-        selected_lane.map(|lane| lane.covers(theme, graph_row_ix, node_color_ix)),
     );
     let commit_row = history_canvas::history_commit_row_canvas(
         theme,
@@ -654,6 +665,7 @@ fn history_table_row(
         graph_row_ix,
         tag_names,
         branch_chips,
+        branch_colors,
         ref_items,
         selected_branch,
         selected_lane,
@@ -729,7 +741,7 @@ fn history_table_row(
         );
     }
 
-    if let Some(chip_bounds) = worktree_chip_bounds {
+    if let (Some(chip_bounds), Some(chip_style)) = (worktree_chip_bounds, chip_style) {
         // A layer over the canvas, with the row's columns, puts the chips at the
         // end of the message cell as the worktree rows do. One chip, and "+N" for
         // a menu of them all, in at most half the cell.
@@ -937,11 +949,9 @@ fn worktree_uncommitted_history_row(
     show_date: bool,
     show_sha: bool,
     graph_row: &history_graph::GraphRow,
-    // Index of the commit row the band sits on top of, whose lanes it draws.
-    visible_ix: usize,
     connect_from_top_col: Option<usize>,
     draw_reserved: bool,
-    selected_lane: Option<super::history_graph_paint::SelectedLane>,
+    selected_lane: Option<super::history_graph_paint::LaneHighlight>,
     show_graph_color_marker: bool,
     graph_fade_opacity: f32,
     repo_id: RepoId,
@@ -949,26 +959,19 @@ fn worktree_uncommitted_history_row(
     selected: bool,
     find_dimmed: bool,
     summary: &gitcomet_core::domain::WorktreeDirtySummary,
+    colors: &BranchLaneColors,
     active_context_menu_invoker: Option<&SharedString>,
     cx: &mut gpui::Context<HistoryView>,
 ) -> AnyElement {
     let scaled_px = crate::ui_scale::scaler(ui_scale);
     let cell_pad_x = scaled_px(HISTORY_COL_HANDLE_PX / 2.0);
-    let band_node = super::history_graph_paint::band_node_for(
-        graph_row,
-        summary.branch.is_some() && !summary.detached,
-    );
+    let band_node = super::history_graph_paint::worktree_band_node(graph_row, summary, colors);
     // The node washes with its lane, like every other node in the graph -- the
     // text beside it still follows the row's relation to the selection.
-    let node_color = super::history_graph_paint::lane_wash_color(
-        theme,
-        band_node.color_ix,
-        visible_ix,
-        selected_lane,
-    );
+    let node_color =
+        super::history_graph_paint::lane_wash_color(theme, band_node.color_ix, selected_lane);
     // Everything on the row washes with the lane it sits on, text included.
-    let on_selected_lane =
-        selected_lane.map(|selected| selected.covers(theme, visible_ix, band_node.color_ix));
+    let on_selected_lane = selected_lane.map(|selected| selected.node == Some(band_node.color_ix));
     let label_color = history_canvas::selection_related_summary_color(theme, on_selected_lane);
 
     // A pass-through band: whatever entered the commit below from above runs
@@ -1002,7 +1005,6 @@ fn worktree_uncommitted_history_row(
             super::history_graph_paint::paint_history_graph_band(
                 theme,
                 &band_lanes,
-                visible_ix,
                 connect_from_top_col,
                 draw_reserved,
                 selected_lane,
@@ -1184,7 +1186,7 @@ fn working_tree_summary_history_row(
     show_date: bool,
     show_sha: bool,
     node_color_ix: history_graph::LaneColorIx,
-    selected_lane: Option<super::history_graph_paint::SelectedLane>,
+    selected_lane: Option<super::history_graph_paint::LaneHighlight>,
     show_graph_color_marker: bool,
     graph_fade_opacity: f32,
     repo_id: RepoId,
@@ -1199,8 +1201,8 @@ fn working_tree_summary_history_row(
     // the label still follows the row's relation to the selection.
     // The pinned row sits above the newest commit, so it shares row 0's lanes.
     let node_color =
-        super::history_graph_paint::lane_wash_color(theme, node_color_ix, 0, selected_lane);
-    let on_selected_lane = selected_lane.map(|selected| selected.covers(theme, 0, node_color_ix));
+        super::history_graph_paint::lane_wash_color(theme, node_color_ix, selected_lane);
+    let on_selected_lane = selected_lane.map(|lane| lane.node == Some(node_color_ix));
     let label_color = history_canvas::selection_related_summary_color(theme, on_selected_lane);
     let icon_count = |icon_path: &'static str, color: gpui::Rgba, count: usize| {
         div()

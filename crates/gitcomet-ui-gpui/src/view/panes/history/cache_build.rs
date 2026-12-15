@@ -12,8 +12,8 @@ use super::{
     build_history_visible_indices, history_graph, history_ref_items_from_displayed_refs,
     next_history_stash_tip_for_commit_ix, related_commit_contains,
 };
-use crate::view::caches::HistoryRemoteRefs;
-use crate::view::caches::HistoryStashTip;
+use crate::view::caches::{HistoryGraphStyle, HistoryStashTip};
+use crate::view::lane_colors::INTEGRATION_BRANCH_NAMES;
 
 #[cfg(test)]
 pub(super) fn is_probable_stash_tip(commit: &Commit) -> bool {
@@ -90,7 +90,6 @@ impl HistoryPageGraph<'_> {
     }
 }
 
-#[allow(clippy::too_many_arguments)]
 pub(in crate::view) fn build_history_page_graph<'a>(
     history_scope: LogScope,
     history_focus: &gitcomet_core::domain::HistoryFocusSet,
@@ -100,31 +99,7 @@ pub(in crate::view) fn build_history_page_graph<'a>(
     remote_branches: &'a [RemoteBranch],
     stashes: &'a [StashEntry],
     commits: &'a [Commit],
-) -> HistoryPageGraph<'a> {
-    build_history_page_graph_styled(
-        history_scope,
-        history_focus,
-        detached_head_commit,
-        head_branch,
-        branches,
-        remote_branches,
-        stashes,
-        commits,
-        None,
-    )
-}
-
-#[allow(clippy::too_many_arguments)]
-fn build_history_page_graph_styled<'a>(
-    history_scope: LogScope,
-    history_focus: &gitcomet_core::domain::HistoryFocusSet,
-    detached_head_commit: Option<&'a CommitId>,
-    head_branch: Option<&'a str>,
-    branches: &'a [Branch],
-    remote_branches: &'a [RemoteBranch],
-    stashes: &'a [StashEntry],
-    commits: &'a [Commit],
-    line_refs: Option<&FxHashSet<CommitId>>,
+    style: &HistoryGraphStyle,
 ) -> HistoryPageGraph<'a> {
     let stash_analysis = analyze_history_stashes(commits, stashes);
     let stash_helper_ids = stash_analysis.stash_helper_ids;
@@ -139,19 +114,14 @@ fn build_history_page_graph_styled<'a>(
         commits,
     );
     let branch_heads = graph_branch_heads(history_scope, branches, remote_branches);
-    let dotted = line_refs
-        .map(|tips| HistoryRemoteRefs::dotted_page(tips, commits, &visible_indices))
-        .unwrap_or_default();
-    let tip_colors =
-        crate::view::lane_colors::BranchLaneColors::new(branches, remote_branches, head_branch)
-            .tip_colors(branches, remote_branches, head_branch);
+    let dotted = style.dotted_page(commits, &visible_indices);
     let rows = if stash_helper_ids.is_empty() {
         history_graph::compute_graph_lanes_styled(
             commits,
             branch_heads,
             head_target,
             &dotted,
-            &tip_colors,
+            &style.tip_colors,
         )
         .into()
     } else {
@@ -164,7 +134,7 @@ fn build_history_page_graph_styled<'a>(
             branch_heads,
             head_target,
             &dotted,
-            &tip_colors,
+            &style.tip_colors,
         )
         .into()
     };
@@ -186,7 +156,7 @@ pub(super) fn build_history_base_cache(
     remote_branches: &[RemoteBranch],
     stashes: &[StashEntry],
 ) -> HistoryBaseCache {
-    request.line_tips = HistoryRemoteRefs::new(remote_branches).tips;
+    request.graph_style = Arc::new(HistoryGraphStyle::for_branches(branches, remote_branches));
     build_history_base_cache_styled(
         request,
         page,
@@ -210,7 +180,7 @@ pub(super) fn build_history_base_cache_styled(
         visible_indices,
         head_target,
         rows: graph_rows,
-    } = build_history_page_graph_styled(
+    } = build_history_page_graph(
         request.history_scope,
         &request.history_focus,
         request.detached_head_commit.as_ref(),
@@ -219,7 +189,7 @@ pub(super) fn build_history_base_cache_styled(
         remote_branches,
         stashes,
         &page.commits,
-        Some(&request.line_tips),
+        &request.graph_style,
     );
     let has_stash_tips = !stash_tips.is_empty();
     let mut author_cache: FxHashMap<&str, HistoryAuthorVm> =
@@ -552,12 +522,6 @@ pub(super) fn integration_branch_tips(
     }
     found
 }
-
-/// Branch names that conventionally carry shared history. A commit sitting on
-/// one of these belongs to it, not to whatever short-lived branch happens to be
-/// parked on the same commit.
-pub(super) const INTEGRATION_BRANCH_NAMES: [&str; 5] =
-    ["main", "master", "dev", "develop", "trunk"];
 
 /// Which of several branch refs on one commit names the history *below* it.
 ///

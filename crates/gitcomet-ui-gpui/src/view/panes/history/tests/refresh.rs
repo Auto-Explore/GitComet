@@ -724,10 +724,7 @@ fn indexed_tab_round_trip_reuses_the_presented_graph_without_a_bootstrap_frame(
 
 /// The lane the sidebar fades `repo`'s badges beside.
 fn published_lane(cx: &mut gpui::VisualTestContext, repo: RepoId) -> LaneFocus {
-    cx.update(|_, app| {
-        app.try_global::<crate::view::lane_colors::SelectedLaneColors>()
-            .map_or(LaneFocus::Nothing, |colors| colors.for_repo(repo))
-    })
+    cx.update(|_, app| crate::view::lane_colors::LaneSelection::current(repo, app).focus)
 }
 
 /// The repository whose log the history view has built.
@@ -837,20 +834,19 @@ fn returning_to_a_tab_keeps_its_published_lane_while_its_log_rebuilds(
     assert_eq!(published_lane(cx, RepoId(2)), lane);
 }
 
-/// A tab opened for the first time has no lane from its log yet. Its default
-/// selection is HEAD, whose branch tip the log draws in the HEAD colour, so
-/// the sidebar fades its badges against that lane from the first frame.
 #[gpui::test]
 fn a_first_opened_tab_fades_badges_against_head_before_its_log_is_built(
     cx: &mut gpui::TestAppContext,
 ) {
-    use crate::view::lane_colors::HEAD_LANE_COLOR;
     let (view, cx, mut state, store) = mount(cx, three_commit_page());
     let mut other = other_tab(&state);
     other.head_branch = Loadable::Ready("main".into());
     other.head_branch_rev += 1;
     other.branches = Loadable::Ready(Arc::new(vec![branch("main", "tip")]));
     other.branches_rev += 1;
+    let main = lane_colors::BranchLaneColors::for_repo(&other)
+        .local("main")
+        .unwrap();
     state.repos.push(other);
 
     state.active_repo = Some(RepoId(2));
@@ -861,17 +857,14 @@ fn a_first_opened_tab_fades_badges_against_head_before_its_log_is_built(
         Some(RepoId(2)),
         "the log is not built yet"
     );
-    assert_eq!(
-        published_lane(cx, RepoId(2)),
-        LaneFocus::Lane(HEAD_LANE_COLOR)
-    );
+    assert_eq!(published_lane(cx, RepoId(2)), LaneFocus::Lane(main));
 
     wait_until(cx, "second tab's log", |cx| {
         shown_log_repo(cx, &view) == Some(RepoId(2))
     });
     assert_eq!(
         published_lane(cx, RepoId(2)),
-        LaneFocus::Lane(HEAD_LANE_COLOR),
+        LaneFocus::Lane(main),
         "the built log highlights the lane that was guessed"
     );
 }
@@ -921,21 +914,24 @@ fn clean_unguessable_tab(state: &AppState, log: Loadable<Arc<LogPage>>) -> RepoS
     other
 }
 
-/// The washed `Unknown` must settle even when the log draws no rows at all,
-/// or the tab's badges would stay washed for good.
+/// A pending log washes the badges. Once an empty page arrives, the first
+/// frame can restore them without waiting for the background graph.
 #[gpui::test]
 fn a_first_opened_tab_with_an_empty_log_settles_its_washed_badges(cx: &mut gpui::TestAppContext) {
     let (view, cx, mut state, store) = mount(cx, three_commit_page());
-    let empty = Loadable::Ready(Arc::new(log_page(Vec::new(), None)));
-    state.repos.push(clean_unguessable_tab(&state, empty));
+    state
+        .repos
+        .push(clean_unguessable_tab(&state, Loadable::Loading));
     state.active_repo = Some(RepoId(2));
     store.replace_snapshot_for_test(Arc::new(state.clone()));
     draw_first_frame_of_tab(cx, &view, &state);
     assert_eq!(published_lane(cx, RepoId(2)), LaneFocus::Unknown);
 
-    wait_until(cx, "the empty log settles the tab", |cx| {
-        published_lane(cx, RepoId(2)) == LaneFocus::Nothing
-    });
+    state.repos[1].history_state.log = Loadable::Ready(Arc::new(log_page(Vec::new(), None)));
+    state.repos[1].history_state.log_rev += 1;
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    draw_first_frame_of_tab(cx, &view, &state);
+    assert_eq!(published_lane(cx, RepoId(2)), LaneFocus::Nothing);
 }
 
 /// A log that failed to load will not say which lane it highlights, so the

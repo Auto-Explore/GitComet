@@ -8,6 +8,148 @@ fn raw(row: usize) -> [u8; 20] {
     raw
 }
 
+fn branch(name: &str, target: CommitId) -> Branch {
+    Branch {
+        name: name.into(),
+        target,
+        upstream: None,
+        divergence: None,
+        publication: Default::default(),
+        committed_at: None,
+    }
+}
+
+#[test]
+fn a_merge_lane_and_a_branch_using_the_same_slot_stay_separate_across_windows() {
+    let cancel = CancellationToken::new();
+    let mut builder = HistoryIndexBuilder::new(
+        HistorySnapshot("overlapping-lanes".into()),
+        LogScope::AllBranches,
+        20,
+    )
+    .unwrap();
+    let parents: &[&[usize]] = &[&[1, 2], &[5], &[5], &[4], &[6], &[], &[]];
+    for (row, parents) in parents.iter().enumerate() {
+        let ids = parents.iter().copied().map(raw).collect::<Vec<_>>();
+        builder
+            .push(&raw(row), ids.iter().map(|id| id.as_slice()), false)
+            .unwrap();
+    }
+    let index = builder.finish(&cancel).unwrap();
+    // Reserve the entire palette. The unnamed second parent can now draw
+    // the same colour as a branch that starts further down the page.
+    let mut branches = vec![
+        branch("main", index.commit_id(0).unwrap()),
+        branch("feature-18", index.commit_id(3).unwrap()),
+    ];
+    for ix in branches.len()..crate::theme::GRAPH_LANE_PALETTE_SIZE {
+        let name = format!("z{ix}");
+        branches.push(branch(&name, CommitId(name.clone().into())));
+    }
+    for head in &branches[..2] {
+        let graph = IndexedGraph::build(
+            index.clone(),
+            &branches,
+            &[],
+            &[],
+            Some(&head.name),
+            Some(head.target.as_ref()),
+            &cancel,
+        )
+        .unwrap();
+        let window = graph.window(0..parents.len(), &cancel).unwrap();
+        let rows = &window.rows;
+        let color = rows[2].node_color_ix;
+        assert_eq!(color, rows[3].node_color_ix);
+        assert_ne!(rows[2].node_col, rows[3].node_col);
+        for anchor in [2, 3, 6] {
+            for start in [0, 2, 3, 4, 6] {
+                let selection = graph
+                    .selected_lane(anchor, None, start, &cancel)
+                    .unwrap()
+                    .unwrap();
+                assert_eq!(
+                    graph.tip_on_lane(&branches[1].target, &selection),
+                    Some(anchor != 2),
+                    "the sidebar badge follows the branch even when its tip is offscreen"
+                );
+                for (offset, row) in rows[start..].iter().enumerate() {
+                    let highlighted = selection.on_row(offset, row);
+                    let expected = if anchor == 2 {
+                        start + offset == 2
+                    } else {
+                        matches!(start + offset, 3 | 4 | 6)
+                    };
+                    assert_eq!(
+                        highlighted.node == Some(row.node_color_ix),
+                        expected,
+                        "head {} anchor {anchor} start {start} offset {offset}",
+                        head.name
+                    );
+                }
+            }
+        }
+    }
+}
+
+#[test]
+fn switching_worktrees_preserves_colours_and_the_selected_lane_across_a_checkpoint() {
+    let cancel = CancellationToken::new();
+    let mut builder = HistoryIndexBuilder::new(
+        HistorySnapshot("worktrees".into()),
+        LogScope::AllBranches,
+        20,
+    )
+    .unwrap();
+    let main = CHECKPOINT_STRIDE + 1;
+    let root = main + 2;
+    for row in 0..=root {
+        let parent = (row < root).then(|| raw(if row == main - 1 { main + 1 } else { row + 1 }));
+        builder
+            .push(&raw(row), parent.iter().map(|id| id.as_slice()), false)
+            .unwrap();
+    }
+    let index = builder.finish(&cancel).unwrap();
+    let branches = [
+        branch("feature", index.commit_id(0).unwrap()),
+        branch("main", index.commit_id(main).unwrap()),
+    ];
+    let main_color = preferred_color(b"main");
+    let feature_color = preferred_color(b"feature");
+    let start = CHECKPOINT_STRIDE;
+    for head in &branches {
+        let graph = IndexedGraph::build(
+            index.clone(),
+            &branches,
+            &[],
+            &[],
+            Some(&head.name),
+            Some(head.target.as_ref()),
+            &cancel,
+        )
+        .unwrap();
+        let window = graph.window(start..root + 1, &cancel).unwrap();
+        let colors = window
+            .rows
+            .iter()
+            .map(|row| row.node_color_ix)
+            .collect::<Vec<_>>();
+        assert_eq!(colors, [feature_color, main_color, main_color, main_color]);
+        let selected = graph
+            .selected_lane(main, None, start, &cancel)
+            .unwrap()
+            .unwrap();
+        assert!(
+            selected
+                .on_row(root - start, &window.rows[root - start])
+                .node
+                == Some(main_color),
+            "{}",
+            head.name
+        );
+    }
+}
+
 #[test]
 fn branch_line_style_uses_remote_branch_presence_and_survives_checkpoints() {
     use gitcomet_core::domain::Upstream;
@@ -77,7 +219,7 @@ fn branch_line_style_uses_remote_branch_presence_and_survives_checkpoints() {
         Some(head.as_ref()),
         &cancellation,
         None,
-        &HistoryRemoteRefs::new(&remotes).tips,
+        &HistoryGraphStyle::for_branches(&branches, &remotes),
     )
     .unwrap();
     let tip = graph.window(0..2, &cancellation).unwrap();
@@ -138,22 +280,8 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
         }
         let index = builder.finish(&CancellationToken::new()).unwrap();
         let branches = vec![
-            Branch {
-                name: "main".into(),
-                target: commits[0].id.clone(),
-                upstream: None,
-                divergence: None,
-                publication: Default::default(),
-                committed_at: None,
-            },
-            Branch {
-                name: "feature".into(),
-                target: commits[35].id.clone(),
-                upstream: None,
-                divergence: None,
-                publication: Default::default(),
-                committed_at: None,
-            },
+            branch("main", commits[0].id.clone()),
+            branch("feature", commits[35].id.clone()),
         ];
         let graph = IndexedGraph::build(
             index,
@@ -177,7 +305,7 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
             branches_rev: 0,
             remote_branches: Default::default(),
             stashes_rev: 0,
-            line_tips: Default::default(),
+            graph_style: Default::default(),
         };
         let page = LogPage {
             commits,
@@ -219,23 +347,21 @@ fn checkpoint_windows_match_continuous_graph_and_attribution() {
             );
             for anchor in [0, 35, 1025, 3700] {
                 use crate::view::rows::history_graph_paint as paint;
-                for branch in [None, Some(false), Some(true)] {
-                    let color = branch.map_or(base.graph_rows[anchor].node_color_ix, |on_branch| {
-                        paint::band_node_for(&base.graph_rows[anchor], on_branch).color_ix
-                    });
+                for branch_color in [
+                    None,
+                    Some(preferred_color(b"feature")),
+                    Some(preferred_color(b"another")),
+                ] {
+                    let color = branch_color.unwrap_or(base.graph_rows[anchor].node_color_ix);
                     let expected = paint::selected_lane_at(&base.graph_rows, anchor, color);
                     let actual = graph
-                        .selected_lane(anchor, branch, start, &CancellationToken::new())
+                        .selected_lane(anchor, branch_color, start, &CancellationToken::new())
                         .unwrap();
-                    for row in 0..window.rows.len() {
-                        for color in 0..8 {
-                            assert_eq!(
-                                actual.map(|lane| lane.covers(theme, row, color)),
-                                expected.map(|lane| lane.covers(theme, start + row, color)),
-                                "anchor={anchor} window={start} branch={branch:?}"
-                            );
-                        }
-                    }
+                    assert_eq!(
+                        actual,
+                        expected.map(|lane| lane.relative_to(start)),
+                        "anchor={anchor} window={start} branch={branch_color:?}"
+                    );
                 }
             }
             for (ix, label) in window.labels.iter().enumerate() {
@@ -374,16 +500,7 @@ fn plain_rows_build_the_graph_the_general_path_builds() {
             drop(capture);
             assert_eq!(painted, 0, "the labels alone are worked out");
             PLAIN_STEPS_OFF.set(false);
-            let spans: Vec<Vec<_>> = graph
-                .lane_spans
-                .iter()
-                .map(|column| {
-                    column
-                        .iter()
-                        .map(|span| (span.first, span.last, span.color))
-                        .collect()
-                })
-                .collect();
+            let spans = graph.lane_spans.clone();
             let checkpoints = format!("{:?}", graph.checkpoints);
             (graph, (checkpoints, spans, windows, again))
         };
@@ -433,9 +550,9 @@ fn the_lane_through_a_branch_tip_takes_its_colour_in_every_scope() {
         };
         let branches = [branch("feature", 0), branch("dev", 2)];
         let head = index.commit_id(0).unwrap();
-        let dev = crate::view::lane_colors::BranchLaneColors::new(&branches, &[], Some("feature"))
-            .local("dev")
-            .unwrap();
+        let colors = crate::view::lane_colors::BranchLaneColors::new(&branches, &[]);
+        let dev = colors.local("dev").unwrap();
+        let feature = colors.local("feature").unwrap();
         let graph = IndexedGraph::build(
             index,
             &branches,
@@ -448,7 +565,7 @@ fn the_lane_through_a_branch_tip_takes_its_colour_in_every_scope() {
         .unwrap();
         let window = graph.window(0..count, &cancel).unwrap();
         let colours: Vec<_> = window.rows.iter().map(|row| row.node_color_ix).collect();
-        assert_eq!(colours, [0, 0, dev, dev, dev, dev], "{scope:?}");
+        assert_eq!(colours, [feature, feature, dev, dev, dev, dev], "{scope:?}");
         assert!(
             window
                 .rows

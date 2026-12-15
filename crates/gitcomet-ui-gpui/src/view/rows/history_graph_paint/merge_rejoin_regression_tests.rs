@@ -223,7 +223,6 @@ fn paint_row(
                 paint_history_graph(
                     theme,
                     row,
-                    0,
                     None,
                     true,
                     false,
@@ -231,7 +230,6 @@ fn paint_row(
                     history_canvas::HistoryRowVisual::new(
                         theme,
                         row,
-                        0,
                         None,
                         theme.colors.surface.canvas,
                     ),

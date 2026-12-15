@@ -82,6 +82,28 @@ borders, branch colors, and history mode intact.
 When on, the gradient follows each window's effective theme. Theme authors can
 adjust or disable it with [`graph_fade_opacity`](themes.md#graph-gradient).
 
+GitComet picks a lane colour from the branch name. Switching worktrees can
+move a branch to the leftmost lane without changing its colour. Local and
+remote branches of the same name share a colour.
+
+When several branches point to one commit, each badge keeps its branch’s
+colour. The commit dot keeps the same colour whichever worktree is active.
+A detached worktree gets its badge and changes row colour from the checked-out
+commit ID. Colours can repeat when the palette fills up. Highlighting a
+commit still follows its lane even when another lane has the same colour.
+
+Selected worktree and branch icons use their lane colour. The rows keep
+the theme’s usual selection colour. The checked folder marks the
+current worktree. It matches the worktree and branch icons in the top bar.
+All three icons fade with the current worktree’s lane when you highlight
+another lane. Other unselected rows keep their grey icons.
+
+The active repository tab’s initials match the current worktree icon.
+Inactive tabs show a faded version of their own worktree colour.
+
+Commits on no remote branch have dashed lanes and hollow dots. Commits on a
+remote branch have solid dots.
+
 ### Push and pull counts on branch pills
 
 A local branch shows an arrow and a count when it has commits to push or pull,
@@ -103,12 +125,6 @@ sidebar shows its branch's arrows too.
 
 In the sidebar, a branch with no upstream whose commits are all on a remote
 shows a struck-through cloud where the ↑ would be.
-
-Lanes from commits that are on no remote branch are dashed, and their commit
-dots are hollow rings; a commit a remote has keeps a solid dot. Each branch
-keeps one lane colour, picked from its name, so its log lane and its sidebar
-badges match before the log has loaded. A remote branch shares its local
-branch's colour.
 
 ## History context menu
 

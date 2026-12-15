@@ -3517,6 +3517,128 @@ fn worktree_row_is_selected_while_its_head_is_the_selected_commit(cx: &mut gpui:
 }
 
 #[gpui::test]
+fn a_clean_checkout_highlights_its_worktree_and_branch_until_another_row_is_selected(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let theme = cx.update(|_, app| AppTheme::current(app));
+    let mut state = state_with_linked_worktree("deadbeef");
+    let repo = &mut state.repos[0];
+    repo.spec.workdir = "/tmp/linked-worktree".into();
+    repo.head_branch = Loadable::Ready("feature".into());
+    repo.branches = Loadable::Ready(Arc::new(vec![Branch {
+        name: "feature".into(),
+        target: CommitId("deadbeef".into()),
+        upstream: None,
+        divergence: None,
+        publication: Default::default(),
+        committed_at: None,
+    }]));
+    repo.branches_rev += 1;
+    repo.history_state.selected_commit = None;
+
+    let worktree = draw_worktree_row(cx, &store, &view, state.clone());
+    let branch = sidebar_row_index(cx, &view, |row| {
+        matches!(row, BranchSidebarRow::Branch { .. })
+    });
+    let worktree: &'static str = format!("worktree_row_1_{worktree}").leak();
+    let branch: &'static str = format!("branch_row_1_{branch}").leak();
+    for row in [worktree, branch] {
+        assert!(
+            crate::test_support::painted_control_quads(cx, row)
+                .iter()
+                .any(|(fill, _)| *fill == selected_branch_row_bg(theme).into()),
+            "{row}"
+        );
+    }
+
+    state.repos[0].history_state.selected_commit = Some(CommitId("elsewhere".into()));
+    state.repos[0].history_state.selected_commit_rev += 1;
+    draw_worktree_row(cx, &store, &view, state);
+    for row in [worktree, branch] {
+        assert!(
+            !crate::test_support::painted_control_quads(cx, row)
+                .iter()
+                .any(|(fill, _)| *fill == selected_branch_row_bg(theme).into()),
+            "{row}"
+        );
+        for (fill, _) in crate::test_support::painted_control_quads(cx, row) {
+            assert_eq!(fill, theme.colors.surface.chrome.into(), "{row}");
+        }
+    }
+}
+
+#[gpui::test]
+fn clicking_a_branch_or_clean_worktree_distinguishes_rows_at_the_same_commit(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let mut state = state_with_linked_worktree("deadbeef");
+    let repo = &mut state.repos[0];
+    let branches = ["feature", "side"].map(|name| Branch {
+        name: name.into(),
+        target: CommitId("deadbeef".into()),
+        upstream: None,
+        divergence: None,
+        publication: Default::default(),
+        committed_at: None,
+    });
+    let linked = &repo.worktrees.ready().unwrap()[0];
+    let side = Worktree {
+        path: "/tmp/side".into(),
+        branch: Some("side".into()),
+        ..linked.clone()
+    };
+    repo.worktrees = Loadable::Ready(Arc::new(vec![linked.clone(), side]));
+    repo.worktree_dirty = Loadable::Ready(Arc::new(Vec::new()));
+    repo.branches = Loadable::Ready(Arc::new(branches.into()));
+    repo.branches_rev += 1;
+    draw_worktree_row(cx, &store, &view, state);
+    let theme = cx.update(|_, app| AppTheme::current(app));
+    let rows = ["feature", "side"].map(|name| {
+        let branch = sidebar_row_index(cx, &view, |row| {
+            matches!(row, BranchSidebarRow::Branch { target, .. } if target == &BranchMenuTarget::local(name))
+        });
+        let tree = sidebar_row_index(cx, &view, |row| {
+            matches!(row, BranchSidebarRow::WorktreeItem { branch, .. } if branch.as_deref() == Some(name))
+        });
+        let branch: &'static str = format!("branch_row_1_{branch}").leak();
+        let tree: &'static str = format!("worktree_row_1_{tree}").leak();
+        (branch, tree)
+    });
+    for (selector, selected) in [
+        (rows[1].0, 1),
+        (rows[0].1, 0),
+        (rows[1].1, 1),
+        (rows[0].0, 0),
+    ] {
+        let at = cx.debug_bounds(selector).unwrap().center();
+        cx.simulate_click(at, gpui::Modifiers::default());
+        cx.simulate_mouse_move(
+            point(px(800.0), px(550.0)),
+            None,
+            gpui::Modifiers::default(),
+        );
+        test_support::redraw(cx);
+        for (index, (branch, tree)) in rows.into_iter().enumerate() {
+            for row in [branch, tree] {
+                assert_eq!(
+                    crate::test_support::painted_control_quads(cx, row)
+                        .iter()
+                        .any(|(fill, _)| *fill == selected_branch_row_bg(theme).into()),
+                    index == selected,
+                    "{row} after {selector}"
+                );
+            }
+        }
+    }
+}
+
+#[gpui::test]
 fn worktree_row_right_click_opens_the_badges_branch_menu_or_the_worktree_menu(
     cx: &mut gpui::TestAppContext,
 ) {

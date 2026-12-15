@@ -124,7 +124,7 @@ struct WindowKey {
     start: usize,
     end: usize,
     blocks: Vec<(usize, usize)>,
-    selection: Option<(usize, Option<bool>)>,
+    selection: Option<(usize, Option<history_graph::LaneColorIx>)>,
     tags_rev: u64,
     tags_visible: bool,
 }
@@ -309,12 +309,12 @@ impl HistoryView {
             history_author_filter: repo.history_state.history_author_filter.clone(),
             history_focus: repo.history_state.history_focus.clone(),
             head_branch_rev: repo.head_branch_rev,
-            detached_head_commit: repo.detached_head_commit.clone(),
+            detached_head_commit: lane_colors::detached_head(repo).cloned(),
             head_branch_target: Self::attached_head_target_for_repo(repo),
             branches_rev: repo.branches_rev,
             remote_branches: HistoryRemoteBranchesKey::of(repo),
             stashes_rev: repo.stashes_rev,
-            line_tips: self.history_remote_refs(repo).tips.clone(),
+            graph_style: self.history_graph_refs(repo).style.clone(),
         }
     }
 
@@ -457,7 +457,7 @@ impl HistoryView {
             _ => None,
         };
         let head = match head_branch.as_deref() {
-            Some("HEAD") => repo
+            Some("HEAD") => key
                 .detached_head_commit
                 .as_ref()
                 .map(|id| id.as_ref().to_owned())
@@ -495,7 +495,7 @@ impl HistoryView {
                             && old.branches == branches
                             && old.remotes == remotes
                             && old.stashes == stashes
-                            && old.key.line_tips == task_key.line_tips
+                            && old.key.graph_style == task_key.graph_style
                     });
                     let graph = match reusable {
                         Some(old) => old.graph.clone(),
@@ -508,7 +508,7 @@ impl HistoryView {
                             head.as_deref(),
                             &cancellation,
                             previous.as_ref().map(|old| old.graph.as_ref()),
-                            &task_key.line_tips,
+                            &task_key.graph_style,
                         )?),
                     };
                     let presentation = Arc::new(Presentation {
@@ -906,6 +906,40 @@ impl HistoryView {
             .get(cache.base.visible_indices.get(visible)?)
     }
 
+    fn indexed_lane_selection(
+        &self,
+        repo: &RepoState,
+        shown: &Presentation,
+        worktrees: &[WorktreeDirtySummary],
+    ) -> Option<(usize, Option<history_graph::LaneColorIx>)> {
+        if !self.history_highlight_commit_chain
+            || repo.history_state.multi_selection.row_count() > 1
+        {
+            return None;
+        }
+        let refs = self.history_graph_refs(repo);
+        let (row, color) = match self.history_navigation_selection(repo)? {
+            HistoryPrimarySelection::Commit(id) => {
+                (shown.graph.projection.position(id.as_ref())?, None)
+            }
+            HistoryPrimarySelection::WorkingTree => (
+                shown.graph.projection.position(shown.head.as_deref()?)?,
+                refs.colors.current_worktree(repo),
+            ),
+            HistoryPrimarySelection::Worktree(path) => {
+                let summary = worktrees.iter().find(|summary| summary.path == path)?;
+                (
+                    shown
+                        .graph
+                        .projection
+                        .position(summary.head.as_ref()?.as_ref())?,
+                    refs.colors.linked_worktree(summary),
+                )
+            }
+        };
+        Some((row, color))
+    }
+
     fn prepare_window_for(
         &mut self,
         shown: Arc<Presentation>,
@@ -944,35 +978,7 @@ impl HistoryView {
         // Author runs of the edge rows depend on commits just outside the window.
         let context = start.saturating_sub(HISTORY_AUTHOR_RUN_MAX_LINK_ROWS)
             ..(end + HISTORY_AUTHOR_RUN_MAX_LINK_ROWS).min(shown.graph.projection.len());
-        let selection = if self.history_highlight_commit_chain
-            && repo.history_state.multi_selection.row_count() <= 1
-        {
-            match self.history_navigation_selection(repo) {
-                Some(HistoryPrimarySelection::Commit(id)) => shown
-                    .graph
-                    .projection
-                    .position(id.as_ref())
-                    .map(|row| (row, None)),
-                Some(HistoryPrimarySelection::WorkingTree) => shown
-                    .head
-                    .as_ref()
-                    .and_then(|head| shown.graph.projection.position(head))
-                    .map(|row| (row, None)),
-                Some(HistoryPrimarySelection::Worktree(path)) => worktrees
-                    .iter()
-                    .find(|summary| summary.path == path)
-                    .and_then(|summary| {
-                        shown
-                            .graph
-                            .projection
-                            .position(summary.head.as_ref()?.as_ref())
-                            .map(|row| (row, Some(summary.branch.is_some() && !summary.detached)))
-                    }),
-                None => None,
-            }
-        } else {
-            None
-        };
+        let selection = self.indexed_lane_selection(repo, &shown, &worktrees);
         let key = WindowKey {
             presentation: Arc::as_ptr(&shown) as usize,
             start,
@@ -1067,11 +1073,12 @@ impl HistoryView {
                         cancellation.check_cancelled()?;
                         if cached.key.selection != selection {
                             cached.selected_lane = match selection {
-                                Some((row, branch)) => {
-                                    shown
-                                        .graph
-                                        .selected_lane(row, branch, start, &cancellation)?
-                                }
+                                Some((row, worktree_color)) => shown.graph.selected_lane(
+                                    row,
+                                    worktree_color,
+                                    start,
+                                    &cancellation,
+                                )?,
                                 None => None,
                             };
                         }
@@ -1101,10 +1108,10 @@ impl HistoryView {
                     let graph = shown.graph.window(context.clone(), &cancellation)?;
                     let window_rows = start - context.start..end - context.start;
                     let selected_lane = match selection {
-                        Some((row, branch)) => {
+                        Some((row, worktree_color)) => {
                             shown
                                 .graph
-                                .selected_lane(row, branch, start, &cancellation)?
+                                .selected_lane(row, worktree_color, start, &cancellation)?
                         }
                         None => None,
                     };
@@ -1886,7 +1893,7 @@ mod cache_regressions {
                 hidden: Default::default(),
             },
             stashes_rev: 1,
-            line_tips: Default::default(),
+            graph_style: Default::default(),
         };
         let presentation = Presentation {
             key,

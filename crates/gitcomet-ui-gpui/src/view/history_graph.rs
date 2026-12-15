@@ -1,3 +1,4 @@
+use super::lane_colors::{LanePriority, LaneSeed, TipColors};
 use crate::theme::{AppTheme, GRAPH_LANE_PALETTE_SIZE};
 use gitcomet_core::domain::{Commit, CommitId};
 use gpui::Rgba;
@@ -16,6 +17,12 @@ const INLINE_EDGE_CAPACITY: usize = 2;
 type LanePaints = SmallVec<[LanePaint; INLINE_LANE_CAPACITY]>;
 type GraphEdges = SmallVec<[GraphEdge; INLINE_EDGE_CAPACITY]>;
 pub(in crate::view) type LaneColorIx = u8;
+
+pub(in crate::view) struct GraphRowStyle {
+    pub branch_head: bool,
+    pub dotted: bool,
+    pub tip_color: Option<LaneColorIx>,
+}
 
 #[cfg(test)]
 #[derive(Clone, Copy, Debug, Eq, PartialEq, Hash)]
@@ -146,6 +153,19 @@ pub struct GraphRow {
 
 pub(in crate::view) type FromNodeCols = SmallVec<[u16; 2]>;
 
+impl GraphRow {
+    /// The incoming edge whose colour continues below this node in a new column.
+    pub(in crate::view) fn continuing_join(&self, outgoing: LanePaint) -> Option<GraphEdge> {
+        if !outgoing.is_active() || outgoing.starts_at_node() {
+            return None;
+        }
+        self.joins_in
+            .iter()
+            .copied()
+            .find(|edge| edge.color_ix == outgoing.color_ix)
+    }
+}
+
 /// [`GraphRow::from_node_cols`] read back from a dense `lanes_next`, for rows
 /// the tests build outside the frontier walk.
 #[cfg(test)]
@@ -209,37 +229,28 @@ fn single_lane_paints(lane: LanePaint) -> LanePaints {
 
 fn compute_linear_visible_history_fast_path<C: GraphCommitLike>(
     commits: &[C],
-    has_branch_heads: bool,
     active_head_target: Option<&str>,
     dotted_rows: &[bool],
+    color: LaneColorIx,
 ) -> Option<Vec<GraphRow>> {
-    let Some(first_commit) = commits.first() else {
-        return Some(Vec::new());
-    };
-
-    if has_branch_heads {
-        return None;
-    }
-    if active_head_target.is_some_and(|target| target != first_commit.id_str()) {
+    if active_head_target.is_some_and(|target| target != commits[0].id_str()) {
         return None;
     }
 
-    let first_row_lane = LanePaint::lane(0, false, false);
-    let continuing_lane = LanePaint::lane(0, true, false);
-    // Continues down its own column, so not `from_node`.
-    let next_lane = LanePaint::lane(0, false, false);
+    let first_row_lane = LanePaint::lane(color, false, false);
+    let continuing_lane = LanePaint::lane(color, true, false);
 
     let dotted = |ix| dotted_rows.get(ix).copied().unwrap_or(false);
 
     if commits.len() == 1 {
-        return (first_commit.parent_ids().len() <= 1).then(|| {
+        return (commits[0].parent_ids().len() <= 1).then(|| {
             vec![GraphRow {
                 lanes_now: single_lane_paints(first_row_lane),
                 lanes_next: LanePaints::new(),
                 joins_in: GraphEdges::new(),
                 edges_out: GraphEdges::new(),
                 node_col: 0,
-                node_color_ix: 0,
+                node_color_ix: color,
                 node_dotted: dotted(0),
                 is_merge: false,
                 from_node_cols: FromNodeCols::new(),
@@ -262,11 +273,11 @@ fn compute_linear_visible_history_fast_path<C: GraphCommitLike>(
             } else {
                 continuing_lane.with_dotted(dotted(ix - 1))
             }),
-            lanes_next: single_lane_paints(next_lane.with_dotted(dotted(ix))),
+            lanes_next: single_lane_paints(first_row_lane.with_dotted(dotted(ix))),
             joins_in: GraphEdges::new(),
             edges_out: GraphEdges::new(),
             node_col: 0,
-            node_color_ix: 0,
+            node_color_ix: color,
             node_dotted: dotted(ix),
             is_merge: false,
             from_node_cols: FromNodeCols::new(),
@@ -283,7 +294,7 @@ fn compute_linear_visible_history_fast_path<C: GraphCommitLike>(
         joins_in: GraphEdges::new(),
         edges_out: GraphEdges::new(),
         node_col: 0,
-        node_color_ix: 0,
+        node_color_ix: color,
         node_dotted: dotted(commits.len() - 1),
         is_merge: false,
         from_node_cols: FromNodeCols::new(),
@@ -308,7 +319,7 @@ where
         branch_heads,
         active_head_target,
         &[],
-        &FxHashMap::default(),
+        &TipColors::default(),
     )
 }
 
@@ -317,27 +328,32 @@ pub(in crate::view) fn compute_graph_lanes_styled<'a, C, I>(
     branch_heads: I,
     active_head_target: Option<&str>,
     dotted_rows: &[bool],
-    // The colour each branch tip's lane takes, by commit id.
-    tip_colors: &FxHashMap<&str, LaneColorIx>,
+    tips: &TipColors,
 ) -> Vec<GraphRow>
 where
     C: GraphCommitLike,
     I: IntoIterator<Item = &'a str>,
 {
+    if commits.is_empty() {
+        return Vec::new();
+    }
+    let seed = |row: usize| tips.seed(commits[row].id_str());
     let branch_heads: SmallVec<[&str; 8]> = branch_heads.into_iter().collect();
     let has_branch_heads = !branch_heads.is_empty();
     // Below the first row, a branch tip changes its lane's colour.
-    let tips_below = !tip_colors.is_empty()
+    let tips_below = !has_branch_heads
+        && !tips.by_commit.is_empty()
         && commits
             .iter()
             .skip(1)
-            .any(|commit| tip_colors.contains_key(commit.id_str()));
-    if !tips_below
+            .any(|commit| tips.by_commit.contains_key(commit.id_str()));
+    if !has_branch_heads
+        && !tips_below
         && let Some(graph) = compute_linear_visible_history_fast_path(
             commits,
-            has_branch_heads,
             active_head_target,
             dotted_rows,
+            tips.priority.assign(seed(0), |_| true),
         )
     {
         return graph;
@@ -391,7 +407,7 @@ where
     };
     let main_target_ix = active_head_target
         .and_then(|id| id_to_index.get(id).copied())
-        .or_else(|| (!commits.is_empty()).then_some(0));
+        .unwrap_or(0);
     let mut branch_head_mask = Vec::new();
     if has_branch_heads {
         branch_head_mask.resize(commits.len(), false);
@@ -402,7 +418,8 @@ where
         }
     }
 
-    let mut walk = GraphWalk::new(main_target_ix);
+    let main = tips.first_lane(main_target_ix, commits[main_target_ix].id_str());
+    let mut walk = GraphWalk::new(Some(main));
     let mut rows = Vec::with_capacity(commits.len());
     let mut parent_ixs: SmallVec<[usize; 4]> = SmallVec::new();
     for (commit_ix, commit) in commits.iter().enumerate() {
@@ -424,11 +441,14 @@ where
                 commit_ix,
                 &parent_ixs,
                 is_merge,
-                is_branch_head,
                 true,
-                dotted_rows.get(commit_ix).copied().unwrap_or(false),
-                // A tip colours its lane even where branch heads fork none.
-                tip_colors.get(commit.id_str()).copied(),
+                GraphRowStyle {
+                    branch_head: is_branch_head,
+                    dotted: dotted_rows.get(commit_ix).copied().unwrap_or(false),
+                    tip_color: tips.by_commit.get(commit.id_str()).copied(),
+                },
+                &tips.priority,
+                seed,
             )
             .paint,
         );

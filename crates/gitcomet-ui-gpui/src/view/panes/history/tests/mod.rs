@@ -336,7 +336,7 @@ fn lane_branch_labels(
         branches_rev: 0,
         remote_branches: Default::default(),
         stashes_rev: 0,
-        line_tips: Default::default(),
+        graph_style: Default::default(),
     };
     let base = build_history_base_cache(
         base_request.clone(),

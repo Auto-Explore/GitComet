@@ -1,7 +1,8 @@
 use super::*;
 use crate::kit::interaction_paint::InteractionPaint;
+use crate::theme::contrast_ratio;
 use crate::view::caches::{HistoryBranchSync, HistoryNodeWorktree};
-use crate::view::lane_colors::{ChipColors, LaneChipColors};
+use crate::view::lane_colors::{BranchLaneColors, ChipColors, LaneChipColors, LaneTone, lane_rgba};
 use crate::view::panes::HistoryRowHoverArea;
 use gitcomet_extension_api::{MarkEdge, MarkTarget, RowGlyph, RowMark};
 use gitcomet_state::msg::CommitSelectMode;
@@ -455,26 +456,6 @@ struct HistoryChipVisual {
     unpushed: gpui::Rgba,
 }
 
-fn relative_luminance(color: gpui::Rgba) -> f32 {
-    let linear_channel = |channel: f32| {
-        if channel <= 0.04045 {
-            channel / 12.92
-        } else {
-            ((channel + 0.055) / 1.055).powf(2.4)
-        }
-    };
-
-    0.2126 * linear_channel(color.red)
-        + 0.7152 * linear_channel(color.green)
-        + 0.0722 * linear_channel(color.blue)
-}
-
-fn contrast_ratio(a: gpui::Rgba, b: gpui::Rgba) -> f32 {
-    let a = relative_luminance(a);
-    let b = relative_luminance(b);
-    (a.max(b) + 0.05) / (a.min(b) + 0.05)
-}
-
 /// Keeps the semantic foreground when it is readable on the actual chip fill.
 /// A custom theme can provide valid solid/selection pairs that stop being valid
 /// after the accent is reduced to a wash, so fall back to its strongest body
@@ -511,26 +492,56 @@ pub(super) struct HistoryRowVisual {
     pub(super) lane: gpui::Rgba,
     pub(super) background: gpui::Rgba,
     related_to_selection: Option<bool>,
+    selected_on_row: Option<history_graph::LaneColorIx>,
 }
 
 impl HistoryRowVisual {
     pub(super) fn new(
         theme: AppTheme,
         row: &history_graph::GraphRow,
-        row_ix: usize,
-        selected_lane: Option<super::history_graph_paint::SelectedLane>,
+        selected_lane: Option<super::history_graph_paint::LaneHighlight>,
         background: gpui::Rgba,
     ) -> Self {
         Self {
             lane: super::history_graph_paint::lane_wash_color(
                 theme,
                 row.node_color_ix,
-                row_ix,
                 selected_lane,
             ),
             background,
-            related_to_selection: selected_lane
-                .map(|lane| lane.covers(theme, row_ix, row.node_color_ix)),
+            related_to_selection: selected_lane.map(|lane| lane.node == Some(row.node_color_ix)),
+            selected_on_row: selected_lane.and_then(|lane| lane.node),
+        }
+    }
+
+    fn for_chip(
+        self,
+        theme: AppTheme,
+        chip: &HistoryBranchChipVm,
+        commit_id: &CommitId,
+        colors: &BranchLaneColors,
+    ) -> Self {
+        let color = match &chip.kind {
+            HistoryBranchChipKind::DetachedHead => {
+                crate::view::lane_colors::commit_color(commit_id.as_ref())
+            }
+            HistoryBranchChipKind::Branch { targets, .. } => match targets.first() {
+                Some(target) => colors.branch(target.branch_name()),
+                None => return self,
+            },
+        };
+        let related_to_selection = self
+            .related_to_selection
+            .map(|_| self.selected_on_row == Some(color));
+        let tone = if related_to_selection == Some(false) {
+            LaneTone::Washed
+        } else {
+            LaneTone::Full
+        };
+        Self {
+            lane: lane_rgba(theme, color, tone),
+            related_to_selection,
+            ..self
         }
     }
 }
@@ -1401,6 +1412,7 @@ fn layout_history_ref_chips(
     commit_id: &CommitId,
     tag_names: &[HistoryTextVm],
     branch_chips: &[HistoryBranchChipVm],
+    branch_colors: &BranchLaneColors,
     selected_branch: Option<&SelectedHistoryBranch>,
     active_context_menu_invoker: Option<&SharedString>,
     base_style: &gpui::TextStyle,
@@ -1521,26 +1533,24 @@ fn layout_history_ref_chips(
         } else {
             px(0.0)
         };
-        let (name, icons, style_kind, target) = match entry {
+        let (name, icons, style_kind, target, chip_row) = match entry {
             ChipEntry::Tag(name) => (
                 name,
                 smallvec::smallvec![HistoryBranchChipIcon::Tag],
                 HistoryChipStyleKind::Tag,
                 HistoryMenuChip::Tag(name.shared().clone()),
+                row_visual,
             ),
             ChipEntry::Branch(chip) => (
                 &chip.text,
                 history_branch_chip_icons(chip),
                 history_branch_chip_style_kind(chip, selected_branch),
                 HistoryMenuChip::Branch(chip.text.shared().clone()),
+                row_visual.for_chip(theme, chip, commit_id, branch_colors),
             ),
         };
-        let visual = history_chip_visual(
-            theme,
-            row_visual,
-            style_kind,
-            open_chip == Some(target.key()),
-        );
+        let visual =
+            history_chip_visual(theme, chip_row, style_kind, open_chip == Some(target.key()));
         // Counts take their room before the name truncates.
         let counts: SmallVec<[gpui::ShapedLine; 2]> = icons
             .iter()
@@ -1805,9 +1815,10 @@ pub(super) fn history_commit_row_canvas(
     graph_row_ix: usize,
     tag_names: Arc<[HistoryTextVm]>,
     branch_chips: Arc<[HistoryBranchChipVm]>,
+    branch_colors: Arc<BranchLaneColors>,
     ref_items: Arc<[HistoryRefListItem]>,
     selected_branch: Option<SelectedHistoryBranch>,
-    selected_lane: Option<super::history_graph_paint::SelectedLane>,
+    selected_lane: Option<super::history_graph_paint::LaneHighlight>,
     lane_branch_name: Option<SharedString>,
     author: HistoryAuthorVm,
     author_run_interior: bool,
@@ -2227,13 +2238,7 @@ pub(super) fn history_commit_row_canvas(
             // message border, the fade wash and the hover badge -- washes with
             // that lane, so a row never shows two different strengths of the
             // same colour.
-            let row_visual = HistoryRowVisual::new(
-                theme,
-                graph_row,
-                graph_row_ix,
-                selected_lane,
-                row_background,
-            );
+            let row_visual = HistoryRowVisual::new(theme, graph_row, selected_lane, row_background);
             let related_to_selection = row_visual.related_to_selection;
             let node_color = row_visual.lane;
 
@@ -2254,8 +2259,8 @@ pub(super) fn history_commit_row_canvas(
                 );
             }
 
-            let mut summary_text_left =
-                summary_bounds.left() + scaled_px(history_message_text_left_px(false));
+            let summary_text_left = summary_bounds.left()
+                + scaled_px(history_message_text_left_px(show_graph_color_marker));
             if show_graph_color_marker {
                 // A lane-coloured border down the left edge of the message cell,
                 // where the graph column's fade lands. Full row height, so it
@@ -2268,8 +2273,6 @@ pub(super) fn history_commit_row_canvas(
                     ))
                     .background(node_color),
                 );
-                summary_text_left =
-                    summary_bounds.left() + scaled_px(history_message_text_left_px(true));
             }
 
             let summary_content_bounds = Bounds::new(
@@ -2359,6 +2362,7 @@ pub(super) fn history_commit_row_canvas(
                 &commit_id,
                 &tag_names,
                 &branch_chips,
+                &branch_colors,
                 selected_branch.as_ref(),
                 active_context_menu_invoker.as_ref(),
                 &base_style,
@@ -2404,7 +2408,6 @@ pub(super) fn history_commit_row_canvas(
                             super::history_graph_paint::paint_history_graph(
                                 theme,
                                 graph_row,
-                                graph_row_ix,
                                 connect_from_top_col,
                                 draw_reserved,
                                 is_stash_node,

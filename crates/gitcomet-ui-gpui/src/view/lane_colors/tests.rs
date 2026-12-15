@@ -21,23 +21,41 @@ fn remote(name: &str, target: &str) -> RemoteBranch {
 }
 
 #[test]
-fn the_current_branch_and_its_remote_take_the_head_colour() {
-    let colors = BranchLaneColors::new(
-        &[branch("main", "a"), branch("side", "b")],
-        &[remote("main", "c")],
-        Some("main"),
-    );
-    assert_eq!(colors.local("main"), Some(HEAD_LANE_COLOR));
-    assert_eq!(colors.remote("main"), Some(HEAD_LANE_COLOR));
-    assert_ne!(colors.local("side"), Some(HEAD_LANE_COLOR));
+fn worktrees_agree_on_branch_colours_even_when_the_palette_overflows() {
+    use gitcomet_core::domain::RepoSpec;
+    use gitcomet_state::model::Loadable;
+
+    let mut branches: Vec<_> = (0..=GRAPH_LANE_PALETTE_SIZE)
+        .map(|ix| branch(&format!("feature/{ix}"), "a"))
+        .collect();
+    let mut cache = BranchLaneColorsCache::default();
+    let mut colours = |id, head: &str, branches: &[Branch]| {
+        let mut repo = RepoState::new_opening(
+            RepoId(id),
+            RepoSpec {
+                workdir: head.into(),
+            },
+        );
+        repo.head_branch = Loadable::Ready(head.into());
+        repo.branches = Loadable::Ready(Arc::new(branches.to_vec()));
+        repo.remote_branches = Loadable::Ready(Arc::new(vec![remote("feature/0", "b")]));
+        cache.get(&repo)
+    };
+    let first = colours(1, "feature/0", &branches);
+    branches.reverse();
+    let second = colours(2, "feature/1", &branches);
+    let detached = colours(3, "HEAD", &branches);
+    assert_eq!(first, second);
+    assert_eq!(first, detached);
+    assert_eq!(first.local("feature/0"), second.remote("feature/0"));
 }
 
 #[test]
 fn branches_keep_distinct_colours_while_the_palette_lasts() {
-    let branches: Vec<_> = (0..GRAPH_LANE_PALETTE_SIZE - 1)
+    let branches: Vec<_> = (0..GRAPH_LANE_PALETTE_SIZE)
         .map(|ix| branch(&format!("feature/{ix}"), "a"))
         .collect();
-    let colors = BranchLaneColors::new(&branches, &[], Some("main"));
+    let colors = BranchLaneColors::new(&branches, &[]);
     let mut seen: Vec<_> = branches
         .iter()
         .map(|branch| colors.local(&branch.name).unwrap())
@@ -45,18 +63,17 @@ fn branches_keep_distinct_colours_while_the_palette_lasts() {
     seen.sort_unstable();
     seen.dedup();
     assert_eq!(seen.len(), branches.len());
-    assert!(!seen.contains(&HEAD_LANE_COLOR));
+    assert!(seen.contains(&0));
 }
 
 /// A branch's colour does not move when unrelated branches come and go, unless
 /// one of them holds its hashed colour first.
 #[test]
 fn a_branch_colour_is_its_names_hash_not_its_position() {
-    let alone = BranchLaneColors::new(&[branch("topic", "a")], &[], Some("main"));
+    let alone = BranchLaneColors::new(&[branch("topic", "a")], &[]);
     let among = BranchLaneColors::new(
         &[branch("zzz-later", "b"), branch("topic", "a")],
         &[remote("elsewhere", "c")],
-        Some("main"),
     );
     assert_eq!(alone.local("topic"), among.local("topic"));
 }
@@ -66,7 +83,6 @@ fn a_remote_branch_shares_its_local_branchs_colour() {
     let colors = BranchLaneColors::new(
         &[branch("topic", "a")],
         &[remote("topic", "b"), remote("remote-only", "c")],
-        Some("main"),
     );
     assert_eq!(colors.remote("topic"), colors.local("topic"));
     assert!(colors.remote("remote-only").is_some());
@@ -74,18 +90,53 @@ fn a_remote_branch_shares_its_local_branchs_colour() {
 }
 
 #[test]
-fn a_shared_tip_goes_to_the_current_branch_then_local_then_by_name() {
+fn filtering_a_remote_keeps_the_visible_branch_in_its_sidebar_colour() {
+    use gitcomet_core::domain::RepoSpec;
+    use gitcomet_state::model::Loadable;
+
+    let mut repo = RepoState::new_opening(
+        RepoId(1),
+        RepoSpec {
+            workdir: "repo".into(),
+        },
+    );
+    let mut visible = remote("feature-19", "visible");
+    visible.remote = "upstream".into();
+    repo.remote_branches = Loadable::Ready(Arc::new(vec![remote("feature", "hidden"), visible]));
+    crate::view::test_support::hide_remotes_in_history(&mut repo, &["origin"]);
+    let colors = BranchLaneColors::for_repo(&repo);
+    let style = crate::view::caches::HistoryGraphStyle::for_repo(&repo, &colors);
+    assert_ne!(colors.remote("feature"), colors.remote("feature-19"));
+    assert_eq!(
+        style.tip_colors.by_commit["visible"],
+        colors.remote("feature-19").unwrap()
+    );
+    assert!(!style.tip_colors.by_commit.contains_key("hidden"));
+    assert!(style.remote_tips.contains(&CommitId("hidden".into())));
+}
+
+#[test]
+fn indexed_and_hex_commit_ids_seed_the_same_colour() {
+    for len in [20, 32] {
+        let raw: Vec<u8> = (0..len).collect();
+        let hex = gitcomet_core::hex::encode(&raw);
+        assert_eq!(commit_color(&hex), preferred_color(&raw));
+    }
+}
+
+#[test]
+fn shared_tips_prefer_local_then_integration_then_name() {
     let branches = [
         branch("b-local", "x"),
         branch("main", "y"),
         branch("a-local", "y"),
     ];
     let remotes = [remote("a-remote", "x"), remote("zz", "z")];
-    let colors = BranchLaneColors::new(&branches, &remotes, Some("main"));
-    let tips = colors.tip_colors(&branches, &remotes, Some("main"));
-    assert_eq!(tips["x"], colors.local("b-local").unwrap());
-    assert_eq!(tips["y"], HEAD_LANE_COLOR);
-    assert_eq!(tips["z"], colors.remote("zz").unwrap());
+    let colors = BranchLaneColors::new(&branches, &remotes);
+    let tips = colors.tip_colors(&branches, &remotes);
+    assert_eq!(tips.by_commit["x"], colors.local("b-local").unwrap());
+    assert_eq!(tips.by_commit["y"], colors.local("main").unwrap());
+    assert_eq!(tips.by_commit["z"], colors.remote("zz").unwrap());
 }
 
 #[test]
@@ -114,6 +165,147 @@ fn commit(id: &str, parents: &[&str]) -> gitcomet_core::domain::Commit {
     }
 }
 
+#[test]
+fn changing_worktrees_moves_the_left_column_without_recolouring_the_history() {
+    let commits = [
+        commit("feature", &["f"]),
+        commit("main", &["m", "merged"]),
+        commit("merged", &["base"]),
+        commit("m", &["base"]),
+        commit("f", &["base"]),
+        commit("base", &["root"]),
+        commit("root", &[]),
+    ];
+    let branches = [branch("main", "main"), branch("feature", "feature")];
+    let tips = BranchLaneColors::new(&branches, &[]).tip_colors(&branches, &[]);
+    let graph = |head| {
+        crate::view::history_graph::compute_graph_lanes_styled(
+            &commits,
+            ["main", "feature"],
+            Some(head),
+            &[],
+            &tips,
+        )
+    };
+    let main = graph("main");
+    let feature = graph("feature");
+    assert_eq!(main[1].node_col, 0);
+    assert_eq!(feature[0].node_col, 0);
+    let main_colour = main[1].node_color_ix;
+    let feature_colour = feature[0].node_color_ix;
+    assert_ne!(main_colour, feature_colour);
+    assert_eq!(main[0].lanes_now[0].color_ix, main_colour);
+    for (ix, commit) in commits.iter().enumerate() {
+        assert_eq!(
+            main[ix].node_color_ix,
+            feature[ix].node_color_ix,
+            "commit {}",
+            commit.id.as_ref()
+        );
+    }
+    for rows in [main, feature] {
+        let selected =
+            crate::view::rows::history_graph_paint::selected_lane_at(&rows, 1, main_colour)
+                .unwrap();
+        let last = rows.len() - 1;
+        assert_eq!(selected.on_row(last, &rows[last]).node, Some(main_colour));
+    }
+}
+
+#[test]
+fn reserving_a_later_head_does_not_change_an_unnamed_merge_lane_with_a_full_palette() {
+    let commits = [
+        commit("tip", &["first", "feature-19"]),
+        commit("feature-19", &["base"]),
+        commit("other", &["base"]),
+        commit("first", &["base"]),
+        commit("base", &[]),
+    ];
+    let mut branches = vec![branch("main", "tip"), branch("feature", "other")];
+    for ix in branches.len()..GRAPH_LANE_PALETTE_SIZE {
+        let name = format!("z{ix}");
+        branches.push(branch(&name, &name));
+    }
+    let colors = BranchLaneColors::new(&branches, &[]);
+    let tips = colors.tip_colors(&branches, &[]);
+    assert_eq!(colors.local("feature"), Some(commit_color("feature-19")));
+    let graph = |head| {
+        crate::view::history_graph::compute_graph_lanes_styled(
+            &commits,
+            ["tip", "other"],
+            Some(head),
+            &[],
+            &tips,
+        )
+    };
+    let main = graph("tip");
+    let other = graph("other");
+    assert_eq!(main[1].node_color_ix, other[1].node_color_ix);
+    for rows in [main, other] {
+        let color = rows[1].node_color_ix;
+        assert_eq!(rows[2].node_color_ix, color);
+        assert_ne!(rows[1].node_col, rows[2].node_col);
+        for (anchor, unrelated) in [(1, 2), (2, 1)] {
+            let selected =
+                crate::view::rows::history_graph_paint::selected_lane_at(&rows, anchor, color)
+                    .unwrap();
+            assert_eq!(selected.on_row(anchor, &rows[anchor]).node, Some(color));
+            assert_eq!(selected.on_row(unrelated, &rows[unrelated]).node, None);
+        }
+    }
+}
+
+#[test]
+fn a_detached_head_on_an_existing_lane_does_not_recolour_its_ancestors() {
+    let commits = [
+        commit("tip", &["first", "feature"]),
+        commit("feature", &["topic"]),
+        commit("topic", &["base"]),
+        commit("first", &["base"]),
+        commit("base", &[]),
+    ];
+    let branches = [branch("main", "tip")];
+    let tips = BranchLaneColors::new(&branches, &[]).tip_colors(&branches, &[]);
+    let graph = |head| {
+        crate::view::history_graph::compute_graph_lanes_styled(
+            &commits,
+            ["tip"],
+            Some(head),
+            &[],
+            &tips,
+        )
+    };
+    let main = graph("tip");
+    let detached = graph("topic");
+    assert_eq!(main[2].node_color_ix, detached[2].node_color_ix);
+    assert_eq!(main[4].node_color_ix, detached[4].node_color_ix);
+}
+
+#[test]
+fn a_linear_log_uses_the_first_tips_colour_even_without_forks() {
+    let branches = [branch("main", "tip")];
+    let tips = BranchLaneColors::new(&branches, &[]).tip_colors(&branches, &[]);
+    let commits = [commit("tip", &["parent"]), commit("parent", &[])];
+    for page in [&commits[..1], &commits[..]] {
+        let rows = crate::view::history_graph::compute_graph_lanes_styled(
+            page,
+            [],
+            Some("tip"),
+            &[],
+            &tips,
+        );
+        for row in rows {
+            assert_eq!(row.node_color_ix, 42);
+            assert!(
+                row.lanes_now
+                    .iter()
+                    .chain(&row.lanes_next)
+                    .all(|lane| lane.color_ix == 42)
+            );
+        }
+    }
+}
+
 /// The log draws each branch's lane in the colour the sidebar gives its badges,
 /// even where the walk would have picked another.
 #[test]
@@ -131,8 +323,8 @@ fn the_graph_draws_each_branch_tip_in_its_assigned_colour() {
         branch("topic", "t1"),
         branch("other", "o1"),
     ];
-    let colors = BranchLaneColors::new(&branches, &[], Some("main"));
-    let tips = colors.tip_colors(&branches, &[], Some("main"));
+    let colors = BranchLaneColors::new(&branches, &[]);
+    let tips = colors.tip_colors(&branches, &[]);
     let rows = crate::view::history_graph::compute_graph_lanes_styled(
         &commits,
         ["m2", "t1", "o1"],
@@ -140,7 +332,7 @@ fn the_graph_draws_each_branch_tip_in_its_assigned_colour() {
         &[],
         &tips,
     );
-    assert_eq!(rows[0].node_color_ix, HEAD_LANE_COLOR);
+    assert_eq!(rows[0].node_color_ix, colors.local("main").unwrap());
     assert_eq!(rows[1].node_color_ix, colors.local("topic").unwrap());
     assert_eq!(rows[2].node_color_ix, colors.local("other").unwrap());
 }
@@ -165,8 +357,8 @@ fn a_tip_where_lanes_converge_takes_its_branchs_colour() {
         branch("dev", "d"),
         branch("main", "h"),
     ];
-    let colors = BranchLaneColors::new(&branches, &[], Some("main"));
-    let tips = colors.tip_colors(&branches, &[], Some("main"));
+    let colors = BranchLaneColors::new(&branches, &[]);
+    let tips = colors.tip_colors(&branches, &[]);
     let rows = crate::view::history_graph::compute_graph_lanes_styled(
         &commits,
         ["a1", "b1", "d", "h"],
@@ -190,7 +382,7 @@ fn a_tip_where_lanes_converge_takes_its_branchs_colour() {
         colors.local("a").unwrap(),
         "the lane arriving from the fork above keeps the fork's colour"
     );
-    assert_eq!(rows[3].node_color_ix, HEAD_LANE_COLOR);
+    assert_eq!(rows[3].node_color_ix, colors.local("main").unwrap());
 }
 
 /// The same on the checked-out branch's lane: it is that branch's down to
@@ -207,8 +399,8 @@ fn the_main_lane_takes_the_colour_of_each_branch_tip_it_passes() {
     ];
     let branches = [branch("feature", "f2")];
     let remotes = [remote("main", "m")];
-    let colors = BranchLaneColors::new(&branches, &remotes, Some("feature"));
-    let tips = colors.tip_colors(&branches, &remotes, Some("feature"));
+    let colors = BranchLaneColors::new(&branches, &remotes);
+    let tips = colors.tip_colors(&branches, &remotes);
     let rows = crate::view::history_graph::compute_graph_lanes_styled(
         &commits,
         ["f2", "m"],
@@ -217,10 +409,11 @@ fn the_main_lane_takes_the_colour_of_each_branch_tip_it_passes() {
         &tips,
     );
     let main = colors.remote("main").unwrap();
-    assert_ne!(main, HEAD_LANE_COLOR);
+    let feature = colors.local("feature").unwrap();
+    assert_ne!(main, feature);
     assert_eq!(
         [0, 1, 2, 3].map(|row| rows[row].node_color_ix),
-        [HEAD_LANE_COLOR, HEAD_LANE_COLOR, main, main]
+        [feature, feature, main, main]
     );
     assert_eq!(
         [0, 1, 2, 3].map(|row| rows[row].node_col),
@@ -243,8 +436,8 @@ fn a_current_branch_view_colours_its_lane_at_each_tip() {
     ];
     let branches = [branch("feature", "f2"), branch("dev", "dev")];
     let remotes = [remote("main", "m")];
-    let colors = BranchLaneColors::new(&branches, &remotes, Some("feature"));
-    let tips = colors.tip_colors(&branches, &remotes, Some("feature"));
+    let colors = BranchLaneColors::new(&branches, &remotes);
+    let tips = colors.tip_colors(&branches, &remotes);
     let rows = crate::view::history_graph::compute_graph_lanes_styled(
         &commits,
         [],
@@ -255,8 +448,8 @@ fn a_current_branch_view_colours_its_lane_at_each_tip() {
     assert_eq!(
         [0, 1, 2, 3].map(|row| rows[row].node_color_ix),
         [
-            HEAD_LANE_COLOR,
-            HEAD_LANE_COLOR,
+            colors.local("feature").unwrap(),
+            colors.local("feature").unwrap(),
             colors.local("dev").unwrap(),
             colors.remote("main").unwrap(),
         ]
@@ -274,24 +467,30 @@ fn a_current_branch_view_colours_its_lane_at_each_tip() {
 fn each_repository_keeps_its_own_selected_lane() {
     use gitcomet_state::model::RepoId;
     let mut selected = SelectedLaneColors::default();
-    assert!(selected.set(RepoId(1), LaneFocus::Lane(5)));
-    assert!(!selected.set(RepoId(1), LaneFocus::Lane(5)));
-    assert_eq!(selected.for_repo(RepoId(2)), LaneFocus::Nothing);
+    let mut first = LaneSelection {
+        focus: LaneFocus::Lane(5),
+        worktree: Some(LaneTone::Full),
+        ..Default::default()
+    };
+    let pending = LaneSelection {
+        focus: LaneFocus::Unknown,
+        ..Default::default()
+    };
+    let idle = LaneSelection::default();
+    assert!(selected.set(RepoId(1), first.clone()));
+    assert!(!selected.set(RepoId(1), first.clone()));
+    assert_eq!(selected.for_repo(RepoId(2)), idle);
     assert!(!selected.is_settled(RepoId(2)));
-    assert!(selected.set(RepoId(2), LaneFocus::Unknown));
-    assert!(
-        !selected.is_settled(RepoId(2)),
-        "a tab still waiting on its log"
-    );
-    assert!(
-        selected.set(RepoId(2), LaneFocus::Nothing),
-        "repo 2's log now says it highlights nothing"
-    );
-    assert!(selected.is_settled(RepoId(2)) && selected.holds(RepoId(2), LaneFocus::Nothing));
-    assert!(!selected.set(RepoId(2), LaneFocus::Nothing));
-    assert_eq!(selected.for_repo(RepoId(1)), LaneFocus::Lane(5));
-    assert!(selected.set(RepoId(1), LaneFocus::Nothing));
-    assert_eq!(selected.for_repo(RepoId(1)), LaneFocus::Nothing);
+    assert!(selected.set(RepoId(2), pending));
+    assert!(!selected.is_settled(RepoId(2)));
+    assert!(selected.set(RepoId(2), idle.clone()));
+    assert!(selected.is_settled(RepoId(2)) && selected.holds(RepoId(2), &idle));
+    assert!(!selected.set(RepoId(2), idle.clone()));
+    assert_eq!(selected.for_repo(RepoId(1)), first);
+    first.worktree = Some(LaneTone::Washed);
+    assert!(selected.set(RepoId(1), first.clone()));
+    assert!(selected.set(RepoId(1), idle.clone()));
+    assert!(selected.holds(RepoId(1), &idle));
 }
 
 #[test]

@@ -109,7 +109,13 @@ impl SidebarPaneView {
         } else {
             ctx.branch_tree_color(section)
         };
-        let branch_selected_bg = selected_branch_row_bg(theme);
+        let selected_icon = branch_selected.then(|| {
+            lane_rgba(
+                theme,
+                ctx.lane_colors.branch(target.branch_name()),
+                LaneTone::Full,
+            )
+        });
         let branch_selected_label_color = if in_history_focus {
             history_focus_color
         } else if branch_selected {
@@ -117,13 +123,11 @@ impl SidebarPaneView {
         } else {
             branch_text_color
         };
-        let branch_icon_color = if is_head {
-            ctx.icon_current
-        } else if muted {
+        let branch_icon_color = selected_icon.unwrap_or(if muted {
             ctx.icon_muted
         } else {
             ctx.icon_primary
-        };
+        });
         let focus_eye = ctx.ref_focus_eye(
             ix,
             in_history_focus,
@@ -131,19 +135,8 @@ impl SidebarPaneView {
             cx,
         );
         let badge_gap_px = ctx.px(BRANCH_BADGE_GAP_PX);
-        let head_highlight = with_alpha(
-            theme.colors.accent.foreground,
-            if theme.is_dark { 0.18 } else { 0.12 },
-        );
         let row_state = components::InteractiveRowState::default()
-            .selected(
-                is_head || branch_selected,
-                if branch_selected {
-                    branch_selected_bg
-                } else {
-                    head_highlight
-                },
-            )
+            .selected(branch_selected, selected_branch_row_bg(theme))
             .open(context_menu_active);
 
         let mut row = div()
@@ -461,8 +454,8 @@ impl SidebarPaneView {
         let worktree_badge_tooltip: SharedString = worktree_badge_path.display().to_string().into();
         let badge_colors = ctx
             .lane_badge_colors(
-                LaneBranch::Local(name),
-                row_selected,
+                ctx.lane_colors.local(name),
+                ctx.worktree_badge_tone(&worktree_badge_path, row_selected),
                 worktree_badge_colors(ctx.worktree_badge_palette, has_active_worktree),
             )
             .with_menu_open(theme, worktree_menu_active);

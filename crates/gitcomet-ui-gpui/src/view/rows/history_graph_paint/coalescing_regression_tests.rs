@@ -194,12 +194,15 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                             move |bounds, (), window, app| {
                                 let theme = AppTheme::gitcomet_dark();
                                 let background = gpui::rgba(0x202020ff);
-                                let selected = Some(SelectedLane::span(1, 0, 100));
+                                let selected = Some(LaneHighlight {
+                                    node: None,
+                                    incoming: Some(1),
+                                    outgoing: Some(1),
+                                });
                                 if band {
                                     paint_history_graph_band(
                                         theme,
                                         &row.lanes_now,
-                                        10,
                                         None,
                                         true,
                                         selected,
@@ -208,7 +211,6 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                                             color: lane_wash_color(
                                                 theme,
                                                 row.node_color_ix,
-                                                10,
                                                 selected,
                                             ),
                                             exit_col: None,
@@ -224,13 +226,12 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                                     paint_history_graph(
                                         theme,
                                         &row,
-                                        10,
                                         None,
                                         true,
                                         false,
                                         selected,
                                         history_canvas::HistoryRowVisual::new(
-                                            theme, &row, 10, selected, background,
+                                            theme, &row, selected, background,
                                         ),
                                         &HistoryAuthorVm::new("Ada Lovelace".into()),
                                         1.0,

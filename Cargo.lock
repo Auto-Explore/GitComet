@@ -2923,6 +2923,7 @@ dependencies = [
  "alacritty_terminal",
  "anyhow",
  "criterion",
+ "fnv",
  "futures",
  "gitcomet-conflict-resolver",
  "gitcomet-core",

@@ -3,16 +3,120 @@
 
 use super::history_graph::LaneColorIx;
 use crate::theme::AppTheme;
-use gitcomet_core::domain::{Branch, RemoteBranch};
+use gitcomet_core::domain::{Branch, CommitId, RemoteBranch, Worktree, WorktreeDirtySummary};
 use gitcomet_state::model::{RepoId, RepoState};
 use gitcomet_ui_kit::theme::GRAPH_LANE_PALETTE_SIZE;
 use gpui::Rgba;
 use rustc_hash::FxHashMap;
-use std::hash::{Hash as _, Hasher as _};
+use std::hash::Hasher as _;
 use std::sync::Arc;
 
-/// The current branch's colour, which the log's main lane always takes.
-pub(in crate::view) const HEAD_LANE_COLOR: LaneColorIx = 0;
+pub(in crate::view) const INTEGRATION_BRANCH_NAMES: [&str; 5] =
+    ["main", "master", "dev", "develop", "trunk"];
+
+/// An all-branches log can start at any tip. Git's worktree list also records
+/// the checked-out commit when the log didn't supply a detached HEAD.
+pub(in crate::view) fn detached_head(repo: &RepoState) -> Option<&CommitId> {
+    repo.detached_head_commit.as_ref().or_else(|| {
+        if repo.head_branch.ready()? != "HEAD" {
+            return None;
+        }
+        repo.worktrees
+            .ready()?
+            .iter()
+            .find(|tree| tree.detached && tree.path == repo.spec.workdir)?
+            .head
+            .as_ref()
+    })
+}
+
+/// FNV-1a on the name or raw Git object ID gives every worktree the same
+/// starting slot. Fold the high bits in before indexing a short palette.
+pub(in crate::view) fn preferred_color(key: &[u8]) -> LaneColorIx {
+    let mut hash = fnv::FnvHasher::default();
+    hash.write(key);
+    let bits = hash.finish();
+    ((bits ^ (bits >> 32)) % GRAPH_LANE_PALETTE_SIZE as u64) as LaneColorIx
+}
+
+pub(in crate::view) fn commit_color(id: &str) -> LaneColorIx {
+    match id.len() {
+        40 => gitcomet_core::hex::decode_array::<20>(id).map(|bytes| preferred_color(&bytes)),
+        64 => gitcomet_core::hex::decode_array::<32>(id).map(|bytes| preferred_color(&bytes)),
+        _ => None,
+    }
+    .unwrap_or_else(|| preferred_color(id.as_bytes()))
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(in crate::view) struct TipColors {
+    pub(in crate::view) by_commit: FxHashMap<Arc<str>, LaneColorIx>,
+    pub(in crate::view) priority: LanePriority,
+    /// Only the uncommitted changes connector above the first edge into HEAD.
+    pub(in crate::view) worktree: Option<LaneColorIx>,
+}
+
+impl TipColors {
+    pub(in crate::view) fn seed(&self, id: &str) -> LaneSeed {
+        self.by_commit
+            .get(id)
+            .copied()
+            .map_or_else(|| LaneSeed::Commit(commit_color(id)), LaneSeed::Branch)
+    }
+
+    pub(in crate::view) fn first_lane(&self, row: usize, id: &str) -> (usize, LaneColorIx) {
+        let color = self
+            .worktree
+            .filter(|_| row > 0)
+            .unwrap_or_else(|| self.priority.assign(self.seed(id), |_| true));
+        (row, color)
+    }
+}
+
+pub(in crate::view) enum LaneSeed {
+    Branch(LaneColorIx),
+    Commit(LaneColorIx),
+}
+
+/// At a join, prefer an integration branch, then another named lane, then an
+/// unnamed one. The palette index breaks ties independently of column order.
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(in crate::view) struct LanePriority([u8; GRAPH_LANE_PALETTE_SIZE]);
+
+impl Default for LanePriority {
+    fn default() -> Self {
+        Self([u8::MAX; GRAPH_LANE_PALETTE_SIZE])
+    }
+}
+
+impl LanePriority {
+    pub(in crate::view) fn rank(&self, color: LaneColorIx) -> (u8, LaneColorIx) {
+        (self.0[usize::from(color)], color)
+    }
+
+    pub(in crate::view) fn assign(
+        &self,
+        seed: LaneSeed,
+        free: impl Fn(LaneColorIx) -> bool,
+    ) -> LaneColorIx {
+        let preferred = match seed {
+            LaneSeed::Branch(color) => return color,
+            LaneSeed::Commit(preferred) => preferred,
+        };
+        let mut fallback = None;
+        for offset in 0..GRAPH_LANE_PALETTE_SIZE {
+            let color =
+                ((usize::from(preferred) + offset) % GRAPH_LANE_PALETTE_SIZE) as LaneColorIx;
+            if free(color) {
+                if self.0[usize::from(color)] == u8::MAX {
+                    return color;
+                }
+                fallback.get_or_insert(color);
+            }
+        }
+        fallback.unwrap_or(preferred)
+    }
+}
 
 /// How far a lane off the selection mixes toward the muted text colour, so it
 /// recedes with the unrelated rows' text.
@@ -33,18 +137,10 @@ pub(in crate::view) struct BranchLaneColors {
 }
 
 impl BranchLaneColors {
-    pub(in crate::view) fn new(
-        branches: &[Branch],
-        remotes: &[RemoteBranch],
-        head_branch: Option<&str>,
-    ) -> Self {
+    pub(in crate::view) fn new(branches: &[Branch], remotes: &[RemoteBranch]) -> Self {
         let mut by_name =
             FxHashMap::with_capacity_and_hasher(branches.len() + remotes.len(), Default::default());
         let mut taken = [false; GRAPH_LANE_PALETTE_SIZE];
-        taken[usize::from(HEAD_LANE_COLOR)] = true;
-        if let Some(head) = head_branch.filter(|head| *head != "HEAD") {
-            by_name.insert(head.to_owned(), HEAD_LANE_COLOR);
-        }
         let mut locals: Vec<&str> = branches.iter().map(|branch| branch.name.as_str()).collect();
         locals.sort_unstable();
         let mut remote_names: Vec<&str> =
@@ -63,9 +159,7 @@ impl BranchLaneColors {
     /// The hashed colour, or the next free one after it. With every colour
     /// taken the hash stands and two branches share.
     fn claim(name: &str, taken: &mut [bool; GRAPH_LANE_PALETTE_SIZE]) -> LaneColorIx {
-        let mut hasher = rustc_hash::FxHasher::default();
-        name.hash(&mut hasher);
-        let preferred = (hasher.finish() % GRAPH_LANE_PALETTE_SIZE as u64) as usize;
+        let preferred = usize::from(preferred_color(name.as_bytes()));
         let color = (0..GRAPH_LANE_PALETTE_SIZE)
             .map(|offset| (preferred + offset) % GRAPH_LANE_PALETTE_SIZE)
             .find(|color| !taken[*color])
@@ -84,41 +178,94 @@ impl BranchLaneColors {
         self.by_name.get(branch).copied()
     }
 
-    /// The colour of the lane born at each branch tip. Where several branches
-    /// sit on one commit the current branch owns it, then local branches by
-    /// name, then remote ones.
+    pub(in crate::view) fn branch(&self, branch: &str) -> LaneColorIx {
+        self.local(branch)
+            .unwrap_or_else(|| preferred_color(branch.as_bytes()))
+    }
+
+    pub(in crate::view) fn worktree(
+        &self,
+        branch: Option<&str>,
+        head: Option<&CommitId>,
+    ) -> Option<LaneColorIx> {
+        branch
+            .filter(|name| *name != "HEAD")
+            .map(|name| self.branch(name))
+            .or_else(|| head.map(|id| commit_color(id.as_ref())))
+    }
+
+    pub(in crate::view) fn current_worktree(&self, repo: &RepoState) -> Option<LaneColorIx> {
+        self.worktree(
+            repo.head_branch.ready().map(String::as_str),
+            detached_head(repo),
+        )
+    }
+
+    pub(in crate::view) fn linked_worktree(
+        &self,
+        summary: &WorktreeDirtySummary,
+    ) -> Option<LaneColorIx> {
+        self.worktree(
+            summary.branch.as_deref().filter(|_| !summary.detached),
+            summary.head.as_ref(),
+        )
+    }
+
+    pub(in crate::view) fn listed_worktree(
+        &self,
+        listed: Option<&Worktree>,
+        open: Option<&RepoState>,
+    ) -> Option<LaneColorIx> {
+        open.and_then(|repo| self.current_worktree(repo))
+            .or_else(|| {
+                let tree = listed?;
+                self.worktree(
+                    tree.branch.as_deref().filter(|_| !tree.detached),
+                    tree.head.as_ref(),
+                )
+            })
+    }
+
+    pub(in crate::view) fn for_repo(repo: &RepoState) -> Self {
+        Self::new(
+            repo.branches.ready().map_or(&[], |rows| rows.as_slice()),
+            repo.remote_branches
+                .ready()
+                .map_or(&[], |rows| rows.as_slice()),
+        )
+    }
+
     pub(in crate::view) fn tip_colors<'a>(
         &self,
         branches: &'a [Branch],
-        remotes: &'a [RemoteBranch],
-        head_branch: Option<&str>,
-    ) -> FxHashMap<&'a str, LaneColorIx> {
-        // Lowest rank owns the tip: current branch, then local, then by name.
-        type Rank<'a> = (bool, bool, &'a str);
-        let mut tips: FxHashMap<&str, (Rank<'a>, LaneColorIx)> =
-            FxHashMap::with_capacity_and_hasher(branches.len() + remotes.len(), Default::default());
-        let mut offer = |target: &'a str, remote: bool, name: &'a str| {
-            let Some(color) = self.by_name.get(name).copied() else {
-                return;
-            };
-            let rank = (remote || head_branch != Some(name), remote, name);
-            tips.entry(target)
-                .and_modify(|owner| {
-                    if rank < owner.0 {
-                        *owner = (rank, color);
-                    }
-                })
-                .or_insert((rank, color));
+        remotes: impl IntoIterator<Item = &'a RemoteBranch>,
+    ) -> TipColors {
+        let mut owners = FxHashMap::default();
+        let mut offer = |target: &'a Arc<str>, remote: bool, name: &'a str| {
+            let integration = INTEGRATION_BRANCH_NAMES.iter().position(|&n| n == name);
+            let rank = (
+                remote,
+                integration.unwrap_or(INTEGRATION_BRANCH_NAMES.len()),
+                name,
+            );
+            let owner = owners.entry(target).or_insert(rank);
+            *owner = (*owner).min(rank);
         };
         for branch in branches {
-            offer(branch.target.as_ref(), false, branch.name.as_str());
+            offer(&branch.target.0, false, &branch.name);
         }
         for remote in remotes {
-            offer(remote.target.as_ref(), true, remote.name.as_str());
+            offer(&remote.target.0, true, &remote.name);
         }
-        tips.into_iter()
-            .map(|(target, (_, color))| (target, color))
-            .collect()
+        let mut tips = TipColors::default();
+        tips.by_commit.reserve(owners.len());
+        for (target, (_, rank, name)) in owners {
+            let color = self.branch(name);
+            let priority = &mut tips.priority.0[usize::from(color)];
+            *priority = (*priority).min(rank as u8);
+            tips.by_commit.insert(target.clone(), color);
+        }
+        tips
     }
 }
 
@@ -128,11 +275,8 @@ struct BranchLaneColorsKey {
     lifetime: u64,
     branches_rev: u64,
     remote_branches_rev: u64,
-    head_branch_rev: u64,
 }
 
-/// One repository's [`BranchLaneColors`], rebuilt only when its branch lists
-/// or current branch change.
 #[derive(Default)]
 pub(in crate::view) struct BranchLaneColorsCache {
     cached: Option<(BranchLaneColorsKey, Arc<BranchLaneColors>)>,
@@ -145,37 +289,54 @@ impl BranchLaneColorsCache {
             lifetime: repo.lifetime(),
             branches_rev: repo.branches_rev,
             remote_branches_rev: repo.remote_branches_rev,
-            head_branch_rev: repo.head_branch_rev,
         };
         if let Some((cached, colors)) = &self.cached
             && *cached == key
         {
             return colors.clone();
         }
-        let colors = Arc::new(BranchLaneColors::new(
-            repo.branches
-                .ready()
-                .map_or(&[][..], |rows| rows.as_slice()),
-            repo.remote_branches
-                .ready()
-                .map_or(&[][..], |rows| rows.as_slice()),
-            repo.head_branch.ready().map(String::as_str),
-        ));
+        let colors = Arc::new(BranchLaneColors::for_repo(repo));
         self.cached = Some((key, colors.clone()));
         colors
     }
 }
 
-/// Which lane a repository's log highlights, as the sidebar fades by it.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+/// Which lane a repository's log highlights.
+#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) enum LaneFocus {
     /// No lane: every lane keeps its full colour.
+    #[default]
     Nothing,
     /// This lane keeps its colour and the rest wash out.
     Lane(LaneColorIx),
     /// The log has not said yet. Every lane washes until it does, so the lane
     /// it picks brightens instead of all the others dimming.
     Unknown,
+}
+
+#[derive(Clone, Debug, Default, Eq, PartialEq)]
+pub(in crate::view) struct LaneSelection {
+    pub(in crate::view) focus: LaneFocus,
+    pub(in crate::view) worktree: Option<LaneTone>,
+    /// Linked worktrees that share the selected colour but sit on a different lane.
+    pub(in crate::view) washed_worktrees: Vec<std::path::PathBuf>,
+}
+
+impl LaneSelection {
+    pub(in crate::view) fn current(repo_id: RepoId, cx: &gpui::App) -> Self {
+        cx.try_global::<SelectedLaneColors>()
+            .map(|selected| selected.for_repo(repo_id))
+            .unwrap_or_default()
+    }
+
+    pub(in crate::view) fn worktree_tone(&self, index: LaneColorIx) -> LaneTone {
+        self.worktree
+            .unwrap_or_else(|| LaneTone::beside(index, self.focus))
+    }
+
+    pub(in crate::view) fn worktree_color(&self, theme: AppTheme, index: LaneColorIx) -> Rgba {
+        lane_rgba(theme, index, self.worktree_tone(index))
+    }
 }
 
 impl From<Option<LaneColorIx>> for LaneFocus {
@@ -280,51 +441,43 @@ impl LaneChipColors {
     }
 }
 
-/// The lane each repository's log highlights, so the sidebar fades its badges
-/// the way the log fades its lanes. Every log view publishes its own
+/// The lane each repository's log highlights, so the sidebar and top bar
+/// fade with the log. Every log view publishes its own
 /// repository's entry; one shared value let a background tab's log, redrawn
 /// when the pointer left the window, clear the active repository's selection.
 /// A repository with no entry has no log that highlights lanes, and fades
 /// nothing.
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) struct SelectedLaneColors {
-    by_repo: FxHashMap<gitcomet_state::model::RepoId, LaneFocus>,
+    by_repo: FxHashMap<RepoId, LaneSelection>,
 }
 
 impl gpui::Global for SelectedLaneColors {}
 
 impl SelectedLaneColors {
-    pub(in crate::view) fn for_repo(&self, repo_id: gitcomet_state::model::RepoId) -> LaneFocus {
-        self.by_repo
-            .get(&repo_id)
-            .copied()
-            .unwrap_or(LaneFocus::Nothing)
+    pub(in crate::view) fn for_repo(&self, repo_id: RepoId) -> LaneSelection {
+        self.by_repo.get(&repo_id).cloned().unwrap_or_default()
     }
 
-    /// Whether `focus` is what is recorded for `repo_id`.
-    pub(in crate::view) fn holds(
-        &self,
-        repo_id: gitcomet_state::model::RepoId,
-        focus: LaneFocus,
-    ) -> bool {
-        self.by_repo.get(&repo_id) == Some(&focus)
+    pub(in crate::view) fn holds(&self, repo_id: RepoId, selection: &LaneSelection) -> bool {
+        self.by_repo.get(&repo_id) == Some(selection)
     }
 
     /// Whether a lane, or no lane, is recorded for `repo_id`: by its log, or by
     /// a guess the log will confirm.
-    pub(in crate::view) fn is_settled(&self, repo_id: gitcomet_state::model::RepoId) -> bool {
+    pub(in crate::view) fn is_settled(&self, repo_id: RepoId) -> bool {
         self.by_repo
             .get(&repo_id)
-            .is_some_and(|focus| *focus != LaneFocus::Unknown)
+            .is_some_and(|selection| selection.focus != LaneFocus::Unknown)
     }
 
     /// Records `repo_id`'s focus; `true` when that changed it.
-    pub(in crate::view) fn set(
-        &mut self,
-        repo_id: gitcomet_state::model::RepoId,
-        focus: LaneFocus,
-    ) -> bool {
-        self.by_repo.insert(repo_id, focus) != Some(focus)
+    pub(in crate::view) fn set(&mut self, repo_id: RepoId, selection: LaneSelection) -> bool {
+        if self.holds(repo_id, &selection) {
+            return false;
+        }
+        self.by_repo.insert(repo_id, selection);
+        true
     }
 }
 

@@ -46,26 +46,50 @@ pub(super) struct HistoryDecorationCache {
     pub(super) branch_names: Arc<[SharedString]>,
 }
 
-#[derive(Default)]
-pub(in crate::view) struct HistoryRemoteRefs {
-    pub(in crate::view) tips: Arc<FxHashSet<CommitId>>,
+#[derive(Debug, Default, Eq, PartialEq)]
+pub(in crate::view) struct HistoryGraphStyle {
+    pub(in crate::view) remote_tips: FxHashSet<CommitId>,
+    pub(in crate::view) tip_colors: lane_colors::TipColors,
 }
 
-impl HistoryRemoteRefs {
-    /// Only remote branches put a commit on a remote: a local branch's tip,
-    /// tracked or not, may hold commits it has not pushed.
-    pub(in crate::view) fn new(remotes: &[RemoteBranch]) -> Self {
+impl HistoryGraphStyle {
+    pub(in crate::view) fn for_repo(
+        repo: &RepoState,
+        colors: &lane_colors::BranchLaneColors,
+    ) -> Self {
+        let branches = repo
+            .branches
+            .ready()
+            .map_or(&[][..], |branches| branches.as_slice());
+        let remotes = repo
+            .remote_branches
+            .ready()
+            .map_or(&[][..], |remotes| remotes.as_slice());
+        let mut tips = colors.tip_colors(branches, repo.history_remote_branches_iter());
+        tips.worktree = colors.current_worktree(repo);
+        Self::new(remotes, tips)
+    }
+
+    #[cfg(any(test, feature = "benchmarks"))]
+    pub(in crate::view) fn for_branches(branches: &[Branch], remotes: &[RemoteBranch]) -> Self {
+        let colors = lane_colors::BranchLaneColors::new(branches, remotes);
+        Self::new(remotes, colors.tip_colors(branches, remotes))
+    }
+
+    fn new(remotes: &[RemoteBranch], tip_colors: lane_colors::TipColors) -> Self {
+        // Hidden remotes still tell us which commits are published.
         Self {
-            tips: Arc::new(remotes.iter().map(|remote| remote.target.clone()).collect()),
+            remote_tips: remotes.iter().map(|remote| remote.target.clone()).collect(),
+            tip_colors,
         }
     }
 
     pub(in crate::view) fn dotted_page(
-        tips: &FxHashSet<CommitId>,
+        &self,
         commits: &[Commit],
         visible_indices: &HistoryVisibleIndices,
     ) -> Vec<bool> {
-        if tips.is_empty() {
+        if self.remote_tips.is_empty() {
             return vec![true; visible_indices.len()];
         }
         let rows: FxHashMap<_, _> = commits
@@ -74,7 +98,7 @@ impl HistoryRemoteRefs {
             .map(|(row, commit)| (commit.id.as_ref(), row))
             .collect();
         let mut dotted = vec![true; commits.len()];
-        let mut pending: Vec<_> = tips.iter().map(AsRef::as_ref).collect();
+        let mut pending: Vec<_> = self.remote_tips.iter().map(AsRef::as_ref).collect();
         while let Some(id) = pending.pop() {
             if let Some(&row) = rows.get(id)
                 && std::mem::replace(&mut dotted[row], false)
@@ -99,7 +123,7 @@ pub(super) struct HistoryBaseCacheRequest {
     pub(super) branches_rev: u64,
     pub(super) remote_branches: HistoryRemoteBranchesKey,
     pub(super) stashes_rev: u64,
-    pub(super) line_tips: Arc<FxHashSet<CommitId>>,
+    pub(super) graph_style: Arc<HistoryGraphStyle>,
 }
 
 /// The remote branches the graph shows: the loaded list's revision and the

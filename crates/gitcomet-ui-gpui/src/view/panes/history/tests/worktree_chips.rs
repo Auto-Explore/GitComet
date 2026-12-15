@@ -17,6 +17,84 @@ fn worktree(path: impl Into<PathBuf>, head: Option<&str>, branch: Option<&str>) 
 }
 
 #[test]
+fn a_shared_tip_uses_the_worktrees_colour_only_above_the_commit() {
+    let branches = vec![branch("main", "shared"), branch("topic", "shared")];
+    let commits = [
+        commit("newer", &["shared"], "newer"),
+        commit("shared", &[], "shared"),
+    ];
+    let mut repo = RepoState::new_opening(
+        RepoId(1),
+        RepoSpec {
+            workdir: worktree_path("topic"),
+        },
+    );
+    repo.branches = Loadable::Ready(Arc::new(branches.clone()));
+    let colors = lane_colors::BranchLaneColors::for_repo(&repo);
+    for head in ["topic", "HEAD"] {
+        repo.head_branch = Loadable::Ready(head.into());
+        repo.detached_head_commit = (head == "HEAD").then(|| commits[1].id.clone());
+        let style = HistoryGraphStyle::for_repo(&repo, &colors);
+        let graph = build_history_page_graph(
+            LogScope::AllBranches,
+            &Default::default(),
+            repo.detached_head_commit.as_ref(),
+            Some(head),
+            &branches,
+            &[],
+            &[],
+            &commits,
+            &style,
+        );
+        let above = graph.row_for_commit_ix(0).unwrap().lanes_now[0];
+        assert!(above.reserved());
+        assert_eq!(
+            above.color_ix,
+            colors.current_worktree(&repo).unwrap(),
+            "{head}"
+        );
+        assert_eq!(
+            graph.row_for_commit_ix(1).unwrap().node_color_ix,
+            colors.branch("main")
+        );
+    }
+}
+
+#[test]
+fn a_detached_worktree_keeps_its_colour_when_it_becomes_active() {
+    let path = worktree_path("detached");
+    let listed = Worktree {
+        detached: true,
+        ..worktree(&path, Some("parent"), None)
+    };
+    let summary = WorktreeDirtySummary {
+        path: path.clone(),
+        head: listed.head.clone(),
+        detached: true,
+        ..Default::default()
+    };
+    let mut repo = RepoState::new_opening(RepoId(1), RepoSpec { workdir: path });
+    repo.head_branch = Loadable::Ready("HEAD".into());
+    repo.history_state.history_scope = LogScope::AllBranches;
+    repo.worktrees = Loadable::Ready(Arc::new(vec![
+        worktree(worktree_path("main"), Some("tip"), Some("main")),
+        listed,
+    ]));
+    let colors = lane_colors::BranchLaneColors::for_repo(&repo);
+    let expected = Some(lane_colors::commit_color("parent"));
+    let listed = repo.worktrees.ready().unwrap().get(1);
+    assert_eq!(colors.listed_worktree(listed, None), expected);
+    assert_eq!(colors.current_worktree(&repo), expected);
+    assert_eq!(colors.linked_worktree(&summary), expected);
+    assert_eq!(history_head(&repo), summary.head);
+    repo.detached_head_commit = Some(CommitId("moved".into()));
+    assert_eq!(
+        colors.listed_worktree(listed, Some(&repo)),
+        Some(lane_colors::commit_color("moved"))
+    );
+}
+
+#[test]
 fn other_worktrees_are_grouped_by_the_commit_they_have_checked_out() {
     let chips = history_worktree_chips_by_head(
         &[
@@ -89,7 +167,9 @@ fn mount<'a>(
     repo.history_state.history_scope = LogScope::AllBranches;
     repo.head_branch = Loadable::Ready("main".to_string());
     repo.head_branch_rev = 1;
-    repo.branches = Loadable::Ready(Arc::new(vec![branch("main", "tip")]));
+    let mut branches = vec![branch("main", "tip")];
+    branches.extend(others.iter().map(|(_, name)| branch(name, "base")));
+    repo.branches = Loadable::Ready(Arc::new(branches));
     repo.branches_rev = 1;
     repo.history_state.log = Loadable::Ready(Arc::clone(&page));
     repo.history_state.log_rev = 1;
@@ -168,6 +248,138 @@ fn wait_for_open(cx: &mut gpui::VisualTestContext, store: &AppStore, folder: &st
             .iter()
             .any(|repo| repo.spec.workdir == path)
     });
+}
+
+#[gpui::test]
+fn clean_and_dirty_worktrees_sharing_a_commit_keep_their_own_branch_colours(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::lane_colors::{BranchLaneColorsCache, LaneChipColors, LaneTone, lane_rgba};
+
+    let Mounted {
+        cx,
+        history,
+        base_row,
+        ..
+    } = mount(cx, &[("clean", "side"), ("dirty", "fix")], &["dirty"]);
+    let (theme, colours, selected) = cx.update(|_, app| {
+        history.update(app, |view, cx| {
+            let colours = BranchLaneColorsCache::default().get(view.active_repo().unwrap());
+            (
+                AppTheme::current(cx),
+                colours,
+                view.history_lane_highlight().lane(),
+            )
+        })
+    });
+    assert_ne!(colours.local("side"), colours.local("fix"));
+    for (name, selector) in [
+        ("side", format!("history_worktree_chip_{base_row}")),
+        ("fix", format!("history_worktree_badge_{}", base_row - 1)),
+    ] {
+        let colour = colours.local(name).unwrap();
+        let tone = LaneTone::beside(colour, selected.as_ref().map(|lane| lane.color_ix).into());
+        let expected = LaneChipColors::new(theme, lane_rgba(theme, colour, tone));
+        let quads = paint(cx, Box::leak(selector.into_boxed_str()));
+        assert!(
+            quads
+                .iter()
+                .any(|(_, border)| *border == expected.border.into()),
+            "{name}"
+        );
+    }
+}
+
+#[gpui::test]
+fn selecting_a_worktree_highlights_its_branch_even_if_another_owns_the_commit(
+    cx: &mut gpui::TestAppContext,
+) {
+    let Mounted {
+        cx, history, view, ..
+    } = mount(cx, &[("clean", "fix"), ("dirty", "side")], &["dirty"]);
+    let mut repo = cx.update(|_, app| history.read(app).active_repo().unwrap().clone());
+    repo.history_state.worktree_selection = Some(worktree_path("dirty"));
+    let repo_id = repo.id;
+    let colours = lane_colors::BranchLaneColors::for_repo(&repo);
+    ensure_history_cache_for_tests(
+        cx,
+        &view,
+        Arc::new(AppState {
+            active_repo: Some(repo.id),
+            repos: vec![repo],
+            ..AppState::test_default()
+        }),
+    );
+    cx.update(|_, app| {
+        history.update(app, |view, cx| {
+            let selected = view.history_lane_highlight().lane().unwrap();
+            let rows = &view.history_cache.as_ref().unwrap().base.graph_rows;
+            assert_eq!(Some(rows[1].node_color_ix), colours.local("fix"));
+            assert_eq!(Some(selected.color_ix), colours.local("side"));
+            assert_eq!(selected.on_row(1, &rows[1]).node, Some(selected.color_ix));
+            view.publish_lane_focus(cx);
+        })
+    });
+    cx.update(|_, app| {
+        let selection = lane_colors::LaneSelection::current(repo_id, app);
+        assert_eq!(selection.worktree, Some(lane_colors::LaneTone::Washed));
+        let theme = AppTheme::current(app);
+        let main = colours.branch("main");
+        assert_eq!(
+            selection.worktree_color(theme, main),
+            lane_colors::lane_rgba(theme, main, lane_colors::LaneTone::Washed)
+        );
+    });
+}
+
+#[gpui::test]
+fn worktrees_on_parallel_lanes_with_the_same_colour_fade_independently(
+    cx: &mut gpui::TestAppContext,
+) {
+    use lane_colors::LaneTone;
+
+    let Mounted {
+        cx, history, view, ..
+    } = mount(cx, &[("side", "zz-23")], &[]);
+    let mut repo = cx.update(|_, app| history.read(app).active_repo().unwrap().clone());
+    // zz-23 hashes to the same slot as main. Fill every slot before it chooses.
+    let mut branches = repo.branches.ready().unwrap().as_ref().clone();
+    for ix in 1..crate::theme::GRAPH_LANE_PALETTE_SIZE {
+        let name = format!("z{ix}");
+        branches.push(branch(&name, &name));
+    }
+    repo.branches = Loadable::Ready(Arc::new(branches));
+    repo.branches_rev += 1;
+    repo.history_state.log = Loadable::Ready(Arc::new(log_page(
+        vec![
+            commit("tip", &["root"], "main"),
+            commit("base", &["root"], "side"),
+            commit("root", &[], "root"),
+        ],
+        None,
+    )));
+    repo.history_state.log_rev += 1;
+    let colours = lane_colors::BranchLaneColors::for_repo(&repo);
+    assert_eq!(colours.local("main"), colours.local("zz-23"));
+    for (id, current, washed) in [
+        ("tip", LaneTone::Full, vec![worktree_path("side")]),
+        ("base", LaneTone::Washed, vec![]),
+    ] {
+        repo.history_state.selected_commit = Some(CommitId(id.into()));
+        ensure_history_cache_for_tests(
+            cx,
+            &view,
+            Arc::new(AppState {
+                active_repo: Some(repo.id),
+                repos: vec![repo.clone()],
+                ..AppState::test_default()
+            }),
+        );
+        cx.update(|_, app| history.update(app, |view, cx| view.publish_lane_focus(cx)));
+        let selection = cx.update(|_, app| lane_colors::LaneSelection::current(repo.id, app));
+        assert_eq!(selection.worktree, Some(current), "{id}");
+        assert_eq!(selection.washed_worktrees, washed, "{id}");
+    }
 }
 
 /// A clean worktree has no row of its own, so its chip sits on the commit it

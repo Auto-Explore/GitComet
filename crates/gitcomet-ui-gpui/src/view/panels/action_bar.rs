@@ -4,6 +4,9 @@ use crate::kit::click::PointerClickExt as _;
 use crate::kit::hold::HoldExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
+use crate::view::lane_colors::{
+    BranchLaneColorsCache, LaneSelection, SelectedLaneColors, detached_head,
+};
 use crate::view::repository_views::{MORE_VIEWS_INVOKER, RoutedArea, ViewTabs};
 use gitcomet_extension_api::{BarItemLocation, BuiltinBarItem};
 use rustc_hash::FxHasher;
@@ -262,6 +265,7 @@ pub(in super::super) struct ActionBarView {
     store: Arc<AppStore>,
     state: Arc<AppState>,
     active_repo_index: ActiveRepoIndex,
+    branch_lane_colors: BranchLaneColorsCache,
     _ui_model_subscription: gpui::Subscription,
     root_view: WeakEntity<GitCometView>,
     notify_fingerprint: u64,
@@ -285,6 +289,7 @@ impl ActionBarView {
             repo.repository_mode.hash(&mut hasher);
             std::mem::discriminant(&repo.bare_mode_conversion).hash(&mut hasher);
             repo.head_branch_rev.hash(&mut hasher);
+            detached_head(repo).hash(&mut hasher);
             repo.branches_rev.hash(&mut hasher);
             repo.remotes_rev.hash(&mut hasher);
             repo.remote_branches_rev.hash(&mut hasher);
@@ -312,6 +317,8 @@ impl ActionBarView {
         let state = Arc::clone(&ui_model.read(cx).state);
         let notify_fingerprint =
             Self::fingerprint_with_repo(&state, ui_model.read(cx).active_repo_index.get(&state));
+        cx.observe_global::<SelectedLaneColors>(|_, cx| cx.notify())
+            .detach();
         let subscription = cx.observe(&ui_model, |this, model, cx| {
             let next = Arc::clone(&model.read(cx).state);
             let next_fingerprint =
@@ -336,6 +343,7 @@ impl ActionBarView {
             store,
             state,
             active_repo_index: ui_model.read(cx).active_repo_index.clone(),
+            branch_lane_colors: BranchLaneColorsCache::default(),
             _ui_model_subscription: subscription,
             root_view,
             notify_fingerprint,
@@ -701,6 +709,14 @@ impl BarItemOwner for ActionBarView {
             "Abort merge"
         };
         let icon_primary = theme.colors.accent.foreground;
+        let head_icon_color = self
+            .active_repo_index
+            .get(&self.state)
+            .and_then(|repo| {
+                let color = self.branch_lane_colors.get(repo).current_worktree(repo)?;
+                Some(LaneSelection::current(repo.id, cx).worktree_color(theme, color))
+            })
+            .unwrap_or(icon_primary);
         let icon_muted = with_alpha(
             theme.colors.accent.foreground,
             if theme.is_dark { 0.72 } else { 0.82 },
@@ -883,7 +899,7 @@ impl BarItemOwner for ActionBarView {
                 .is_some_and(|id| id.as_ref() == invoker.as_ref());
             components::Button::new("worktree_badge", label.clone())
                 .truncate_label()
-                .start_slot(icon("icons/git_worktree.svg", icon_primary))
+                .start_slot(icon("icons/git_worktree.svg", head_icon_color))
                 .style(components::ButtonStyle::Subtle)
                 .open(is_active)
                 .selected_bg(menu_selected_bg)
@@ -934,7 +950,7 @@ impl BarItemOwner for ActionBarView {
             Some(
                 components::Button::new("branch_badge", label)
                     .truncate_label()
-                    .start_slot(icon("icons/git_branch.svg", icon_primary))
+                    .start_slot(icon("icons/git_branch.svg", head_icon_color))
                     .style(components::ButtonStyle::Subtle)
                     .open(is_active)
                     .selected_bg(menu_selected_bg)
@@ -1838,6 +1854,39 @@ mod tests {
         let after = ActionBarView::notify_fingerprint(&state);
 
         assert_ne!(before, after);
+    }
+
+    #[test]
+    fn action_bar_repaints_when_a_detached_worktrees_head_becomes_known_or_moves() {
+        let id = RepoId(1);
+        let mut repo = RepoState::new_opening(
+            id,
+            RepoSpec {
+                workdir: "repo".into(),
+            },
+        );
+        repo.head_branch = Loadable::Ready("HEAD".into());
+        let mut state = AppState {
+            repos: vec![repo],
+            active_repo: Some(id),
+            ..AppState::test_default()
+        };
+        let loading = ActionBarView::notify_fingerprint(&state);
+        state.repos[0].worktrees =
+            Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Worktree {
+                path: "repo".into(),
+                bare: false,
+                head: Some(CommitId("first".into())),
+                branch: None,
+                detached: true,
+                last_activity: None,
+                missing: false,
+            }]));
+        state.repos[0].worktrees_rev += 1;
+        let listed = ActionBarView::notify_fingerprint(&state);
+        assert_ne!(loading, listed);
+        state.repos[0].detached_head_commit = Some(CommitId("second".into()));
+        assert_ne!(listed, ActionBarView::notify_fingerprint(&state));
     }
 
     #[test]

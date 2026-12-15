@@ -76,7 +76,6 @@ fn history_nodes_paint_as_round_quads_centred_on_their_lane(cx: &mut gpui::TestA
                             paint_history_graph(
                                 theme,
                                 &row,
-                                0,
                                 None,
                                 true,
                                 false,
@@ -84,7 +83,6 @@ fn history_nodes_paint_as_round_quads_centred_on_their_lane(cx: &mut gpui::TestA
                                 history_canvas::HistoryRowVisual::new(
                                     theme,
                                     &row,
-                                    0,
                                     None,
                                     theme.colors.surface.canvas,
                                 ),

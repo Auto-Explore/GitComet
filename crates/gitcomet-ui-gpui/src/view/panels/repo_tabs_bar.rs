@@ -3,6 +3,9 @@ use super::*;
 use crate::kit::click::PointerClickExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 use crate::view::gitcomet_view_requests::{RootRequest, RootRequests as _};
+use crate::view::lane_colors::{
+    BranchLaneColorsCache, LaneSelection, LaneTone, SelectedLaneColors, detached_head, lane_rgba,
+};
 use gitcomet_core::domain::HeadTracking;
 use gitcomet_state::model::RepoIncomingState;
 use rustc_hash::FxHasher;
@@ -13,6 +16,7 @@ use std::rc::Rc;
 pub(in super::super) struct RepoTabsBarView {
     store: Arc<AppStore>,
     state: Arc<AppState>,
+    tab_colors: Vec<BranchLaneColorsCache>,
     _ui_model_subscription: gpui::Subscription,
     root_view: WeakEntity<GitCometView>,
     open_terminal_repo_ids: FxHashSet<RepoId>,
@@ -323,6 +327,11 @@ impl RepoTabsBarView {
         for repo in &state.repos {
             repo.id.hash(&mut hasher);
             repo.spec.workdir.hash(&mut hasher);
+            repo.lifetime().hash(&mut hasher);
+            repo.head_branch_rev.hash(&mut hasher);
+            repo.branches_rev.hash(&mut hasher);
+            repo.remote_branches_rev.hash(&mut hasher);
+            detached_head(repo).hash(&mut hasher);
             repo.feedback.missing_on_disk.hash(&mut hasher);
             Self::repo_tab_tracking(repo)
                 .map(|tracking| (tracking, repo.incoming_is_stale()))
@@ -344,6 +353,32 @@ impl RepoTabsBarView {
         // Busy is left out: it flips on every background refresh, and only
         // the delayed spinner shows it (see `shows_spinner`).
         hasher.finish()
+    }
+
+    fn tab_initials(
+        cache: &mut BranchLaneColorsCache,
+        repo: &RepoState,
+        label: &str,
+        active: bool,
+        cx: &App,
+    ) -> gpui::Div {
+        let theme = AppTheme::current(cx);
+        let color = cache.get(repo).current_worktree(repo).map(|index| {
+            if active {
+                LaneSelection::current(repo.id, cx).worktree_color(theme, index)
+            } else {
+                lane_rgba(theme, index, LaneTone::Washed)
+            }
+        });
+        let repo_id = repo.id;
+        components::repository_initials_box_with_color(
+            theme,
+            crate::view::chrome::chrome_scale(),
+            components::repository_initials(label).into(),
+            active,
+            color,
+        )
+        .debug_selector(move || format!("repo_tab_initials_{}", repo_id.0))
     }
 
     fn shows_spinner(&self, repo: &RepoState) -> bool {
@@ -516,6 +551,8 @@ impl RepoTabsBarView {
             .appearance
             .show_repo_tab_close_button;
         let notify_fingerprint = Self::notify_fingerprint(&state);
+        cx.observe_global::<SelectedLaneColors>(|_, cx| cx.notify())
+            .detach();
         let subscription = cx.observe(&ui_model, |this, model, cx| {
             let next = Arc::clone(&model.read(cx).state);
             let next_fingerprint = Self::notify_fingerprint(&next);
@@ -548,6 +585,7 @@ impl RepoTabsBarView {
         let mut this = Self {
             store,
             state,
+            tab_colors: Vec::new(),
             _ui_model_subscription: subscription,
             root_view,
             open_terminal_repo_ids: FxHashSet::default(),
@@ -964,6 +1002,8 @@ impl Render for RepoTabsBarView {
                 components::Tab::natural_width(content_width, tab_horizontal_padding)
             })
             .collect::<Vec<_>>();
+        self.tab_colors
+            .resize_with(self.state.repos.len(), BranchLaneColorsCache::default);
         let mut bar = components::TabBar::new("repo_tab_bar").scroll(self.tab_scroll.clone());
         for (ix, repo) in self.state.repos.iter().enumerate() {
             let repo_id = repo.id;
@@ -990,7 +1030,6 @@ impl Render for RepoTabsBarView {
             let is_pressed = self.pressed_repo_tab == Some(repo_id);
             let label = repo_tab_labels[ix].clone();
             let incoming_label = incoming_labels[ix].clone();
-            let initials: SharedString = components::repository_initials(label.as_ref()).into();
             let label_bg = controls::InteractionStyle::new(theme).resolved_background(
                 strip_bg,
                 controls::InteractionState::default().selected(
@@ -1130,15 +1169,13 @@ impl Render for RepoTabsBarView {
                             )
                         })
                         .when(show_initials, |d| {
-                            d.child(
-                                components::repository_initials_box(
-                                    theme,
-                                    crate::view::chrome::chrome_scale(),
-                                    initials.clone(),
-                                    is_active,
-                                )
-                                .debug_selector(move || format!("repo_tab_initials_{}", repo_id.0)),
-                            )
+                            d.child(Self::tab_initials(
+                                &mut self.tab_colors[ix],
+                                repo,
+                                &label,
+                                is_active,
+                                cx,
+                            ))
                         }),
                 )
                 .child(
@@ -1757,6 +1794,20 @@ mod tests {
             RepoTabsBarView::repo_tab_tooltip(&repo).contains("12345 commits behind"),
             "the tooltip keeps the exact count"
         );
+    }
+
+    #[test]
+    fn repo_tab_repaints_when_an_inactive_worktrees_lane_changes() {
+        let mut state = AppState {
+            repos: vec![repo_state("/tmp/repo")],
+            ..AppState::test_default()
+        };
+        let before = RepoTabsBarView::notify_fingerprint(&state);
+        state.repos[0].head_branch_rev += 1;
+        let switched = RepoTabsBarView::notify_fingerprint(&state);
+        assert_ne!(before, switched);
+        state.repos[0].detached_head_commit = Some(gitcomet_core::domain::CommitId("new".into()));
+        assert_ne!(switched, RepoTabsBarView::notify_fingerprint(&state));
     }
 
     #[test]

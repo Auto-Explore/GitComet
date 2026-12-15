@@ -1,4 +1,5 @@
 use super::*;
+use crate::view::lane_colors::commit_color;
 use gitcomet_core::domain::CommitId;
 use std::time::SystemTime;
 
@@ -14,38 +15,16 @@ fn commit(id: &str, parent_ids: Vec<&str>) -> Commit {
 
 #[test]
 fn new_lanes_avoid_reusing_active_lane_colors() {
-    let theme = AppTheme::gitcomet_dark();
-    let mut commits = Vec::new();
-
-    // Advance the internal color counter beyond the palette size using disconnected commits.
-    for i in 0..LANE_COLOR_PALETTE_SIZE {
-        commits.push(commit(&format!("e{i}"), Vec::new()));
-    }
-
-    // Create a long-lived lane (it stays active until we later reach p0).
-    commits.push(commit("head0", vec!["p0"]));
-
-    // Consume more colors while keeping the original lane active, until the counter wraps.
-    for i in 0..(LANE_COLOR_PALETTE_SIZE - 1) {
-        commits.push(commit(&format!("f{i}"), Vec::new()));
-    }
-
-    // This new lane would reuse the first color if we weren't skipping colors currently in use.
-    commits.push(commit("head1", vec!["p1"]));
-
-    // Parents, placed after the heads so the lanes stay active long enough.
-    commits.push(commit("p0", Vec::new()));
-    commits.push(commit("p1", Vec::new()));
-
-    let graph = compute_graph(&commits, theme, std::iter::empty::<&str>(), None);
-
-    let head1_ix = LANE_COLOR_PALETTE_SIZE + 1 + (LANE_COLOR_PALETTE_SIZE - 1);
-    let row = &graph[head1_ix];
-    assert_eq!(row.lanes_now.len(), 2);
-
-    let c0 = row.lanes_now[0].color_ix;
-    let c1 = row.lanes_now[1].color_ix;
-    assert_ne!(c0, c1);
+    assert_eq!(commit_color("feature"), commit_color("feature-19"));
+    let commits = [
+        commit("feature", vec!["p0"]),
+        commit("feature-19", vec!["p1"]),
+        commit("p0", Vec::new()),
+        commit("p1", Vec::new()),
+    ];
+    let rows = compute_graph_lanes(&commits, [], None);
+    assert_eq!(rows[1].lanes_now.len(), 2);
+    assert_ne!(rows[0].node_color_ix, rows[1].node_color_ix);
 }
 
 /// The whisker marks a head that is behind, but only where it can sit right
@@ -601,6 +580,52 @@ fn generated_history(seed: u64, len: usize) -> Vec<Commit> {
         ));
     }
     commits
+}
+
+#[test]
+fn switching_head_preserves_node_colours_across_generated_histories() {
+    use crate::view::lane_colors::BranchLaneColors;
+    use gitcomet_core::domain::Branch;
+
+    for seed in 1..=8u64 {
+        let commits = generated_history(seed.wrapping_mul(0x9E37_79B9_7F4A_7C15), 200);
+        let stride = if seed % 2 == 0 { 3 } else { 13 };
+        let branches = commits
+            .iter()
+            .step_by(stride)
+            .map(|commit| Branch {
+                name: format!("topic/{}", commit.id.as_ref()),
+                target: commit.id.clone(),
+                upstream: None,
+                divergence: None,
+                publication: Default::default(),
+                committed_at: None,
+            })
+            .collect::<Vec<_>>();
+        let mut tips = BranchLaneColors::new(&branches, &[]).tip_colors(&branches, &[]);
+        let mut graph = |head: &str| {
+            tips.worktree = Some(crate::view::lane_colors::commit_color(head));
+            compute_graph_lanes_styled(
+                &commits,
+                branches.iter().map(|branch| branch.target.as_ref()),
+                Some(head),
+                &[],
+                &tips,
+            )
+        };
+        let first = graph(branches[0].target.as_ref());
+        for head in &commits[1..] {
+            let rows = graph(head.id.as_ref());
+            for (ix, (a, b)) in first.iter().zip(&rows).enumerate() {
+                assert_eq!(
+                    a.node_color_ix,
+                    b.node_color_ix,
+                    "seed={seed} head={} row={ix}",
+                    head.id.as_ref()
+                );
+            }
+        }
+    }
 }
 
 #[test]

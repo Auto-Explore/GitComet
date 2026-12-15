@@ -1,10 +1,6 @@
 use super::*;
-use crate::view::lane_colors::HEAD_LANE_COLOR;
 use gitcomet_core::domain::{Branch, RemoteBranch};
 
-/// A branch badge on the commit card wears its lane, as the log's chip and
-/// the sidebar's worktree badge for that branch do; the checked-out branch
-/// is told apart by owning the head colour, not by an accent tint.
 #[test]
 fn commit_card_branch_badges_take_their_lane_colours() {
     let branch = |name: &str| Branch {
@@ -22,7 +18,6 @@ fn commit_card_branch_badges_take_their_lane_colours() {
             name: "feature".into(),
             target: CommitId("a".repeat(40).into()),
         }],
-        Some("main"),
     );
     for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
         let lane_chip = |color| {
@@ -37,12 +32,13 @@ fn commit_card_branch_badges_take_their_lane_colours() {
         };
         let style = |kind| RefPillStyle::of(&kind, &lanes, theme);
 
+        let main = lanes.local("main").unwrap();
         let head = style(RefPillKind::Branch(BranchMenuTarget::local("main")));
-        assert_eq!((head.icon_color, head.chip), lane_chip(HEAD_LANE_COLOR));
+        assert_eq!((head.icon_color, head.chip), lane_chip(main));
         assert_eq!(head.icon, "icons/git_branch.svg");
 
         let feature = lanes.local("feature").expect("feature owns a lane");
-        assert_ne!(feature, HEAD_LANE_COLOR);
+        assert_ne!(feature, main);
         let local = style(RefPillKind::Branch(BranchMenuTarget::local("feature")));
         assert_eq!((local.icon_color, local.chip), lane_chip(feature));
 
@@ -71,7 +67,7 @@ fn commit_card_branch_badges_take_their_lane_colours() {
             })
         };
         let here = upstream(UpstreamPlace::Here);
-        assert_eq!((here.icon_color, here.chip), lane_chip(HEAD_LANE_COLOR));
+        assert_eq!((here.icon_color, here.chip), lane_chip(main));
         assert_eq!(here.icon, "icons/cloud.svg");
         assert_eq!(
             upstream(UpstreamPlace::Elsewhere).chip,
@@ -100,7 +96,7 @@ fn commit_card_branch_badges_take_their_lane_colours() {
 /// kind of chip.
 #[test]
 fn every_commit_card_chip_shares_one_fill() {
-    let lanes = BranchLaneColors::new(&[], &[], Some("main"));
+    let lanes = BranchLaneColors::new(&[local("main", None, ON)], &[]);
     for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
         let fill = |kind| RefPillStyle::of(&kind, &lanes, theme).chip.bg;
         let fills = [

@@ -716,7 +716,15 @@ fn switching_same_graph_workspaces_highlights_the_new_heads_lane(cx: &mut gpui::
     });
     ensure_history_cache_for_tests(cx, &view, state_for(RepoId(1)));
 
-    cx.update(|_window, app| {
+    let node_colours = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            let history = view.read(app).main_pane.read(app).history_view.read(app);
+            let rows = &history.history_cache.as_ref().unwrap().base.graph_rows;
+            rows.iter().map(|row| row.node_color_ix).collect::<Vec<_>>()
+        })
+    };
+    let main_colours = node_colours(cx);
+    let main_lane = cx.update(|_window, app| {
         let history_view = view.read(app).main_pane.read(app).history_view.clone();
         history_view.update(app, |history, _cx| {
             history
@@ -763,13 +771,18 @@ fn switching_same_graph_workspaces_highlights_the_new_heads_lane(cx: &mut gpui::
     assert_eq!(cached_repo_id, RepoId(2));
     assert_eq!(
         memo_anchor,
-        Some(HistoryLaneAnchor::Commit(CommitId("feature-tip".into()))),
+        Some(HistoryLaneAnchor {
+            head: CommitId("feature-tip".into()),
+            worktree_color: None,
+        }),
         "the lane memo must be anchored to the newly active workspace's HEAD"
     );
     assert_eq!(
         feature_lane, expected_feature_lane,
         "the sibling workspace must not reuse the previous tab's lane"
     );
+    assert_eq!(node_colours(cx), main_colours);
+    assert_ne!(feature_lane.unwrap().color_ix, main_lane.color_ix);
 }
 
 #[gpui::test]

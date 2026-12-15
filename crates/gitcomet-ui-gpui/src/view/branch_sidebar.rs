@@ -93,6 +93,13 @@ impl BranchMenuTarget {
         }
     }
 
+    pub(super) fn branch_name(&self) -> &str {
+        match self {
+            Self::Local { name } => name,
+            Self::Remote { branch, .. } => branch,
+        }
+    }
+
     pub(super) fn display_name(&self) -> String {
         match self {
             Self::Local { name } => name.clone(),

@@ -314,6 +314,11 @@ Most color fields accept either:
 
 Use `graph_lane_palette` for an explicit list of colors, or `graph_lane_hues` for a list of hue values that GitComet turns into graph lane colors automatically.
 
+GitComet reserves gray for inactive icons. If a lane color is gray or nearly
+gray, GitComet uses the generated color at that position, keeping the other
+palette entries in place. The gap between the largest and smallest RGB
+channels, multiplied by alpha, must be at least 0.125 on a scale of 0 to 1.
+
 Syntax colors, graph lanes, and the documented radius extensions have fallbacks of
 their own — omitting `graph_lane_palette` and `graph_lane_hues` generates lane
 colors for your `appearance` rather than copying the bundled theme's. Every other

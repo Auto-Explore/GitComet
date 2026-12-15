@@ -2,6 +2,7 @@
 //! worktrees and submodules.
 
 use super::*;
+use crate::view::lane_colors::{LaneSelection, LaneTone, lane_rgba};
 use gitcomet_state::history_filter::HistoryFilterMsg;
 
 mod annex;
@@ -76,14 +77,12 @@ pub(in crate::view) struct SidebarRowContext {
     worktree_badge_palette: WorktreeBadgePalette,
     lane_colors: Arc<crate::view::lane_colors::BranchLaneColors>,
     /// The lane the log highlights; other lanes' badges fade beside it.
-    selected_lane: crate::view::lane_colors::LaneFocus,
+    lane_selection: LaneSelection,
     icon_primary: gpui::Rgba,
-    icon_current: gpui::Rgba,
     icon_muted: gpui::Rgba,
     selected_branch_commit_id: Option<CommitId>,
     selected_commit: Option<CommitId>,
-    /// The worktree whose changes row the history has selected, and the branch
-    /// it has checked out; both of their rows read as selected.
+    /// The worktree selected in history and its checked-out branch.
     selected_worktree: Option<std::path::PathBuf>,
     selected_worktree_branch: Option<String>,
     history_focus: gitcomet_core::domain::HistoryFocusSet,
@@ -100,23 +99,6 @@ pub(in crate::view) struct SidebarRowContext {
     active_menu: Option<SharedString>,
 }
 
-/// The worktree whose changes the history has selected: a linked worktree's
-/// changes row, or this tab's own uncommitted-changes row, which the history
-/// selects when no commit is and the tree has changes.
-fn selected_worktree_path(repo: &RepoState) -> Option<std::path::PathBuf> {
-    if let Some(path) = &repo.history_state.worktree_selection {
-        return Some(path.clone());
-    }
-    let has_changes = |entries: Option<&[gitcomet_core::domain::FileStatus]>| {
-        entries.is_some_and(|entries| !entries.is_empty())
-    };
-    (repo.history_state.selected_commit.is_none()
-        && !repo.is_bare()
-        && (has_changes(repo.worktree_status_entries())
-            || has_changes(repo.staged_status_entries())))
-    .then(|| repo.spec.workdir.clone())
-}
-
 /// `tooltip`, with an extension's text for the row as a muted last line.
 pub(super) fn with_extension_tooltip_line(
     tooltip: gitcomet_ui_kit::tooltip::RichTooltip,
@@ -128,13 +110,6 @@ pub(super) fn with_extension_tooltip_line(
             .text(text.clone(), gitcomet_ui_kit::tooltip::TooltipTone::Muted),
         None => tooltip,
     }
-}
-
-/// Which branch a badge belongs to, as its sidebar row names it.
-#[derive(Clone, Copy)]
-enum LaneBranch<'a> {
-    Local(&'a str),
-    Remote(&'a str),
 }
 
 /// What a row's eye shows.
@@ -170,6 +145,13 @@ impl SidebarRowContext {
             .active_repo()
             .map(|repo| repo.history_state.history_focus.clone())
             .unwrap_or_default();
+        let selected_worktree = this
+            .selected_worktree_path()
+            .map(std::path::Path::to_path_buf);
+        let selected_worktree_branch = selected_worktree.as_deref().and_then(|path| {
+            let tree = this.listed_worktree(path)?;
+            tree.branch.clone().filter(|_| !tree.detached)
+        });
         Self {
             repo_id,
             surface,
@@ -189,13 +171,8 @@ impl SidebarRowContext {
             repo_workdir: this.active_repo().map(|r| r.spec.workdir.clone()),
             worktree_badge_palette: worktree_badge_palette(theme),
             lane_colors: this.branch_lane_colors(),
-            selected_lane: cx
-                .try_global::<crate::view::lane_colors::SelectedLaneColors>()
-                .map_or(crate::view::lane_colors::LaneFocus::Nothing, |selected| {
-                    selected.for_repo(repo_id)
-                }),
+            lane_selection: LaneSelection::current(repo_id, cx),
             icon_primary: theme.colors.foreground.secondary,
-            icon_current: theme.colors.accent.foreground,
             icon_muted: with_alpha(
                 theme.colors.foreground.secondary,
                 if theme.is_dark { 0.70 } else { 0.78 },
@@ -204,13 +181,8 @@ impl SidebarRowContext {
             selected_commit: this
                 .active_repo()
                 .and_then(|repo| repo.history_state.selected_commit.clone()),
-            selected_worktree: this.active_repo().and_then(selected_worktree_path),
-            selected_worktree_branch: this.active_repo().and_then(|repo| {
-                let path = selected_worktree_path(repo)?;
-                let worktrees = repo.worktrees.ready()?;
-                let worktree = worktrees.iter().find(|worktree| worktree.path == path)?;
-                worktree.branch.clone().filter(|_| !worktree.detached)
-            }),
+            selected_worktree,
+            selected_worktree_branch,
             focus_eyes: !history_focus.is_empty() && !is_collapsed_popover,
             history_focus,
             content_inset: if is_collapsed_popover {
@@ -764,29 +736,28 @@ impl SidebarRowContext {
         )
     }
 
-    /// A branch badge's colours: the lane colour the branch owns in the log,
-    /// faded beside another highlighted lane as the log's lanes are. A
-    /// `highlighted` badge, on the selected row, keeps its full colour.
+    fn worktree_badge_tone(&self, path: &std::path::Path, selected: bool) -> Option<LaneTone> {
+        if self.repo_workdir.as_deref() == Some(path) {
+            self.lane_selection.worktree
+        } else if selected {
+            Some(LaneTone::Full)
+        } else {
+            self.lane_selection
+                .washed_worktrees
+                .iter()
+                .any(|tree| tree == path)
+                .then_some(LaneTone::Washed)
+        }
+    }
+
     fn lane_badge_colors(
         &self,
-        branch: LaneBranch<'_>,
-        highlighted: bool,
+        color: Option<crate::view::history_graph::LaneColorIx>,
+        tone: Option<LaneTone>,
         neutral: WorktreeBadgeColors,
     ) -> WorktreeBadgeColors {
-        use crate::view::lane_colors::{LaneTone, lane_rgba};
-        let color = match branch {
-            LaneBranch::Local(name) => self.lane_colors.local(name),
-            // A remote row is named `remote/branch`.
-            LaneBranch::Remote(name) => name
-                .split_once('/')
-                .and_then(|(_, branch)| self.lane_colors.remote(branch)),
-        };
         let lane = color.map(|color| {
-            let tone = if highlighted {
-                LaneTone::Full
-            } else {
-                LaneTone::beside(color, self.selected_lane)
-            };
+            let tone = tone.unwrap_or_else(|| LaneTone::beside(color, self.lane_selection.focus));
             (lane_rgba(self.theme, color, tone), tone)
         });
         lane_badge_colors(self.theme, neutral, lane)
@@ -928,8 +899,9 @@ impl SidebarRowContext {
         // one family.
         let colors = self
             .lane_badge_colors(
-                LaneBranch::Remote(name),
-                highlighted,
+                name.split_once('/')
+                    .and_then(|(_, branch)| self.lane_colors.remote(branch)),
+                highlighted.then_some(LaneTone::Full),
                 upstream_badge_colors(self.worktree_badge_palette),
             )
             .with_menu_open(self.theme, menu_open);

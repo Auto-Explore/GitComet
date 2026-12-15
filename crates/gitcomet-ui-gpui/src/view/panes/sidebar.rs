@@ -465,6 +465,7 @@ pub(in super::super) struct SidebarPaneView {
     sidebar_request_fingerprint: SidebarRequestFingerprint,
     pub(in super::super) active_context_menu_invoker: Option<SharedString>,
     selected_branch: Option<SelectedBranch>,
+    clicked_worktree: Option<(RepoId, PathBuf)>,
     /// The day a tag's age falls on is read in this timezone.
     pub(in super::super) timezone: date_time::Timezone,
     // A branch can appear in several pinned groups and as an individual pin.
@@ -585,7 +586,6 @@ impl SidebarPaneView {
         let state = Arc::clone(&ui_model.read(cx).state);
         let documents = ui_model.read(cx).documents.clone();
         let documents_subscription = cx.observe(documents.changes(), |_, _, cx| cx.notify());
-        // Badges fade and light up with the lane the log highlights.
         cx.observe_global::<crate::view::lane_colors::SelectedLaneColors>(|_, cx| cx.notify())
             .detach();
         let mut sidebar_presentation_cache = SidebarPresentationCache::default();
@@ -788,6 +788,7 @@ impl SidebarPaneView {
             sidebar_request_fingerprint: SidebarRequestFingerprint::default(),
             active_context_menu_invoker: None,
             selected_branch: None,
+            clicked_worktree: None,
             timezone: date_time::Timezone::default(),
             selected_branch_pin_key: None,
             file_search_options: TextSearchOptions::default(),
@@ -890,6 +891,7 @@ impl SidebarPaneView {
         }
         self.selected_branch = next;
         self.selected_branch_pin_key = pin_key;
+        self.clicked_worktree = None;
         cx.notify();
     }
 
@@ -921,8 +923,20 @@ impl SidebarPaneView {
             .filter(|_| self.selected_branch_pin_key.as_ref() == pin_key)
     }
 
-    /// The colour each of the active repository's branches owns in the log,
-    /// known from the branch lists before any commit has loaded.
+    pub(in crate::view) fn selected_worktree_path(&self) -> Option<&std::path::Path> {
+        let repo = self.active_repo()?;
+        if let Some(path) = &repo.history_state.worktree_selection {
+            return Some(path);
+        }
+        let Some(commit) = &repo.history_state.selected_commit else {
+            return (!repo.is_bare() && history_primary_selection(repo).is_some())
+                .then_some(&repo.spec.workdir);
+        };
+        let (id, path) = self.clicked_worktree.as_ref()?;
+        (*id == repo.id && self.listed_worktree(path)?.head.as_ref() == Some(commit))
+            .then_some(path)
+    }
+
     /// Remote branch tooltips date each tip from the ref metadata, which reads
     /// every ref's tip and so stays on demand: a remote row asks for it when
     /// the pointer enters, as a picker does when it opens.
@@ -936,6 +950,8 @@ impl SidebarPaneView {
         }
     }
 
+    /// The colour each of the active repository's branches owns in the log,
+    /// known from the branch lists before any commit has loaded.
     pub(in crate::view) fn branch_lane_colors(
         &mut self,
     ) -> Arc<crate::view::lane_colors::BranchLaneColors> {
@@ -2346,13 +2362,12 @@ impl SidebarPaneView {
         is_current: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        let head = self.active_repo().and_then(|repo| match &repo.worktrees {
-            Loadable::Ready(worktrees) => worktrees
-                .iter()
-                .find(|worktree| worktree.path == path)
-                .and_then(|worktree| worktree.head.clone()),
-            _ => None,
-        });
+        let head = self
+            .listed_worktree(&path)
+            .and_then(|tree| tree.head.clone());
+        self.selected_branch = None;
+        self.selected_branch_pin_key = None;
+        self.clicked_worktree = Some((repo_id, path.clone()));
         let root_view = self.root_view.clone();
         cx.defer(move |cx| {
             let _ = root_view.request(

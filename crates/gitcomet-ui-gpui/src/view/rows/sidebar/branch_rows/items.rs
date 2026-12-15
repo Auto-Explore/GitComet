@@ -242,6 +242,25 @@ impl SidebarPaneView {
         )
     }
 
+    fn worktree_row_selected(
+        &self,
+        ctx: &SidebarRowContext,
+        path: &std::path::Path,
+        head: Option<&CommitId>,
+        branch: Option<&str>,
+    ) -> bool {
+        if let Some(selected) = &ctx.selected_worktree {
+            return selected == path;
+        }
+        let Some(head) = head.filter(|head| ctx.selected_commit.as_ref() == Some(*head)) else {
+            return false;
+        };
+        ctx.selected_branch_commit_id.as_ref() != Some(head)
+            || self
+                .selected_branch()
+                .is_some_and(|selected| branch == Some(selected.target.branch_name()))
+    }
+
     /// One linked worktree with its branch pill; double-click opens it.
     pub(super) fn sidebar_worktree_item_row(
         this: &Self,
@@ -269,12 +288,12 @@ impl SidebarPaneView {
         let missing = listed.is_some_and(|worktree| worktree.missing);
         let menu_key = gitcomet_extension_api::BuiltinRowKey::Worktree(path.clone());
         let patch = ctx.patch_for(menu_key.clone()).cloned();
-        // Like a branch row, selected while the history's selected commit is
-        // this worktree's head, or its changes row is selected.
-        let selected = ctx.selected_worktree.as_ref() == Some(&path)
-            || listed
-                .and_then(|worktree| worktree.head.as_ref())
-                .is_some_and(|head| ctx.selected_commit.as_ref() == Some(head));
+        let selected = this.worktree_row_selected(
+            ctx,
+            &path,
+            listed.and_then(|tree| tree.head.as_ref()),
+            branch.as_deref().filter(|_| !detached),
+        );
         let activity: SharedString = listed
             .and_then(|worktree| worktree.last_activity)
             .map(|at| {
@@ -295,19 +314,35 @@ impl SidebarPaneView {
         let branch_menu_invoker: SharedString =
             format!("worktree_branch_menu_{}_{}", repo_id.0, path.display()).into();
         let branch_menu_active = ctx.active_menu() == Some(&branch_menu_invoker);
+        let lane = ctx.lane_colors.listed_worktree(listed, open_worktree_repo);
         let branch_badge_colors = ctx
             .lane_badge_colors(
-                LaneBranch::Local(branch.as_ref().map_or("", |name| name.as_ref())),
-                selected,
+                lane,
+                ctx.worktree_badge_tone(&path, selected),
                 worktree_badge_colors(ctx.worktree_badge_palette, worktree_tab_open),
             )
             .with_menu_open(theme, branch_menu_active);
         let row_group: SharedString = format!("worktree_row_{}_{}", repo_id.0, ix).into();
         let row_debug_selector = row_group.as_ref().to_owned();
-        // The current worktree is marked by its checked icon, not a background.
+        let selected_icon = selected.then(|| {
+            let index = lane.unwrap_or_else(|| {
+                crate::view::lane_colors::preferred_color(path.as_os_str().as_encoded_bytes())
+            });
+            lane_rgba(theme, index, LaneTone::Full)
+        });
         let row_state = components::InteractiveRowState::default()
             .selected(selected, selected_branch_row_bg(theme))
             .open(context_menu_active);
+        let (icon_path, icon_color) = if missing {
+            ("icons/warning.svg", theme.colors.status.warning.foreground)
+        } else if is_active {
+            (CURRENT_WORKTREE_ICON_PATH, branch_badge_colors.icon)
+        } else {
+            (
+                WORKTREE_ICON_PATH,
+                selected_icon.unwrap_or(ctx.icon_primary),
+            )
+        };
         // The checked-out branch's push and pull state, as on its branch row.
         let worktree_sync_marks = this.worktree_sync_marks(ctx, ix, branch.as_deref(), detached);
         // Uncommitted changes, counted as the log's worktree changes row counts them.
@@ -523,25 +558,9 @@ impl SidebarPaneView {
                     )
                 }
             })
-            // One icon centred on both lines: a warning when the directory is
-            // gone, a checked folder for the worktree this tab is in.
             .child(
-                if missing {
-                    ctx.tree_icon_slot(
-                        "icons/warning.svg",
-                        theme.colors.status.warning.foreground,
-                        BRANCH_TREE_ICON_PX,
-                    )
-                } else if is_active {
-                    ctx.tree_icon_slot(
-                        CURRENT_WORKTREE_ICON_PATH,
-                        ctx.icon_current,
-                        BRANCH_TREE_ICON_PX,
-                    )
-                } else {
-                    ctx.tree_icon_slot(WORKTREE_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX)
-                }
-                .debug_selector(move || format!("worktree_icon_{ix}")),
+                ctx.tree_icon_slot(icon_path, icon_color, BRANCH_TREE_ICON_PX)
+                    .debug_selector(move || format!("worktree_icon_{ix}")),
             )
             .child(
                 div()

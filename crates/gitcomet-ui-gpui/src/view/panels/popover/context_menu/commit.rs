@@ -20,6 +20,12 @@ fn multi_cherry_pick_plan(
     if !(selection.is_multi() && selection.contains(commit_id)) {
         return None;
     }
+    let lanes = crate::view::lane_colors::BranchLaneColors::for_repo(repo);
+    let style = crate::view::caches::HistoryGraphStyle::for_repo(repo, &lanes);
+    let initial_color = |id: &str| {
+        let tips = &style.tip_colors;
+        tips.priority.assign(tips.seed(id), |_| true)
+    };
     if let Some(index) = &repo.history_state.indexed.range_index {
         let mut selected: Vec<_> = selection
             .commits
@@ -47,7 +53,7 @@ fn multi_cherry_pick_plan(
                 .collect();
             let colors = selected
                 .iter()
-                .map(|(_, id)| (id.as_ref().to_owned(), 0))
+                .map(|(_, id)| (id.as_ref().to_owned(), initial_color(id.as_ref())))
                 .collect();
             return Some((entries, colors));
         }
@@ -75,12 +81,13 @@ fn multi_cherry_pick_plan(
     let graph = crate::view::panes::history::build_history_page_graph(
         repo.history_state.history_scope,
         &repo.history_state.history_focus,
-        repo.detached_head_commit.as_ref(),
+        crate::view::lane_colors::detached_head(repo),
         repo.head_branch.ready().map(String::as_str),
         branches,
         &remote_branches,
         stashes,
         &page.commits,
+        &style,
     );
     // Use reversed page order as the stable oldest-first baseline. Before the
     // editor becomes available, the repository-backed setup load follows the
@@ -104,7 +111,7 @@ fn multi_cherry_pick_plan(
         let color_ix = graph
             .row_for_commit_ix(page_ix)
             .map(|row| row.node_color_ix)
-            .unwrap_or(0);
+            .unwrap_or_else(|| initial_color(commit.id.as_ref()));
         source_colors.push((commit.id.as_ref().to_string(), color_ix));
     }
 

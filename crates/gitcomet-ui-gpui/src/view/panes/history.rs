@@ -1,6 +1,6 @@
 use super::super::*;
 use crate::view::caches::{
-    HistoryListPlan, HistoryListPlanCache, HistoryRemoteRefs, HistoryShortShaVm,
+    HistoryGraphStyle, HistoryListPlan, HistoryListPlanCache, HistoryShortShaVm,
     HistoryVisibleIndices, HistoryWhenVm, HistoryWorktreeChipsCache, HistoryWorktreeRowAnchor,
     analyze_history_stashes, build_history_branch_chips_by_target,
     build_history_branch_containment_bits, build_history_branch_ref_items_by_target,
@@ -33,11 +33,13 @@ pub(in crate::view) use cache_build::build_history_page_graph;
 use cache_build::*;
 pub(in crate::view) use columns::*;
 
-struct HistoryLineTipsCache {
+pub(in crate::view) struct HistoryGraphRefs {
     repo_id: RepoId,
-    remotes_rev: u64,
+    branches_rev: u64,
+    remotes: HistoryRemoteBranchesKey,
     lifetime: u64,
-    refs: Arc<HistoryRemoteRefs>,
+    pub(in crate::view) colors: Arc<lane_colors::BranchLaneColors>,
+    style: Arc<HistoryGraphStyle>,
 }
 
 #[derive(Clone, Debug, Eq, PartialEq)]
@@ -54,46 +56,42 @@ struct HistorySelectedListIndexCache {
     list_ix: usize,
 }
 
-/// Memo for [`HistoryView::history_selected_lane_color_ix`].
-/// What the lane highlight is anchored to.
+/// A worktree can have its own colour even when other branches share its HEAD.
 #[derive(Clone, Debug, Eq, PartialEq)]
-enum HistoryLaneAnchor {
-    /// A commit, highlighting the lane it is drawn on.
-    Commit(CommitId),
-    /// A linked worktree. Its HEAD locates the row, but the lane is the
-    /// *branch's* — which for a branch that has fallen behind is the fork lane
-    /// beside that commit rather than the commit's own.
-    Worktree { head: CommitId, on_branch: bool },
+struct HistoryLaneAnchor {
+    head: CommitId,
+    worktree_color: Option<history_graph::LaneColorIx>,
 }
 
-/// What the selection anchors the lane highlight to; `None` highlights nothing.
-fn history_lane_anchor(repo: &RepoState) -> Option<HistoryLaneAnchor> {
+fn history_lane_anchor(
+    repo: &RepoState,
+    colors: &lane_colors::BranchLaneColors,
+) -> Option<HistoryLaneAnchor> {
     if repo.history_state.multi_selection.row_count() > 1 {
         return None;
     }
-    match history_primary_selection(repo)? {
-        // A selected worktree row highlights that worktree's branch, not the
-        // commit underneath it -- the two differ whenever the branch is behind
-        // and has been given a lane of its own.
+    let (head, worktree_color) = match history_primary_selection(repo)? {
         HistoryPrimarySelection::Worktree(path) => {
-            let Loadable::Ready(dirty) = &repo.worktree_dirty else {
-                return None;
-            };
-            let summary = dirty.iter().find(|summary| summary.path == path)?;
-            Some(HistoryLaneAnchor::Worktree {
-                head: summary.head.clone()?,
-                on_branch: summary.branch.is_some() && !summary.detached,
-            })
+            let summary = repo
+                .worktree_dirty
+                .ready()?
+                .iter()
+                .find(|summary| summary.path == path)?;
+            (summary.head.clone()?, colors.linked_worktree(summary))
         }
         HistoryPrimarySelection::WorkingTree => {
-            Some(HistoryLaneAnchor::Commit(repo.head_commit_id()?))
+            (history_head(repo)?, colors.current_worktree(repo))
         }
-        HistoryPrimarySelection::Commit(commit_id) => Some(HistoryLaneAnchor::Commit(commit_id)),
-    }
+        HistoryPrimarySelection::Commit(commit_id) => (commit_id, None),
+    };
+    Some(HistoryLaneAnchor {
+        head,
+        worktree_color,
+    })
 }
 
 /// The lane the log highlights, once the log can say.
-#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+#[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::view) enum HistoryLaneHighlight {
     /// The active repository's log is not built yet.
     Pending,
@@ -275,6 +273,11 @@ impl PendingHistoryMembers {
     }
 }
 
+fn history_head(repo: &RepoState) -> Option<CommitId> {
+    repo.head_commit_id()
+        .or_else(|| lane_colors::detached_head(repo).cloned())
+}
+
 pub(in crate::view) fn history_primary_selection(
     repo: &RepoState,
 ) -> Option<HistoryPrimarySelection> {
@@ -286,7 +289,7 @@ pub(in crate::view) fn history_primary_selection(
     }
     match repo.shown_working_tree_selection() {
         Some(SelectedWorkingTree::Own) => Some(HistoryPrimarySelection::WorkingTree),
-        None => repo.head_commit_id().map(HistoryPrimarySelection::Commit),
+        None => history_head(repo).map(HistoryPrimarySelection::Commit),
     }
 }
 
@@ -644,7 +647,7 @@ pub(in super::super) struct HistoryView {
     pub(in crate::view) loading: loading::HistoryLoading,
     history_selected_lane_color_cache: Option<HistorySelectedLaneColorCache>,
     pub(in super::super) history_stash_ids_cache: Option<HistoryStashIdsCache>,
-    history_line_tips_cache: std::cell::RefCell<Option<HistoryLineTipsCache>>,
+    history_graph_refs_cache: std::cell::RefCell<Option<Arc<HistoryGraphRefs>>>,
     history_worktree_chips_cache: Option<HistoryWorktreeChipsCache>,
     pub(in super::super) history_scroll: UniformListScrollHandle,
     pub(in super::super) history_panel_focus_handle: FocusHandle,
@@ -1066,7 +1069,7 @@ impl HistoryView {
             loading: Default::default(),
             history_selected_lane_color_cache: None,
             history_stash_ids_cache: None,
-            history_line_tips_cache: Default::default(),
+            history_graph_refs_cache: Default::default(),
             history_worktree_chips_cache: None,
             history_scroll: UniformListScrollHandle::default(),
             history_panel_focus_handle,
@@ -1194,26 +1197,29 @@ impl HistoryView {
             .map(|branch| branch.target.clone())
     }
 
-    pub(in crate::view) fn history_remote_refs(&self, repo: &RepoState) -> Arc<HistoryRemoteRefs> {
-        let mut cache = self.history_line_tips_cache.borrow_mut();
+    pub(in crate::view) fn history_graph_refs(&self, repo: &RepoState) -> Arc<HistoryGraphRefs> {
+        let mut cache = self.history_graph_refs_cache.borrow_mut();
         if let Some(cached) = cache.as_ref()
             && cached.repo_id == repo.id
             && cached.lifetime == repo.lifetime()
-            && cached.remotes_rev == repo.remote_branches_rev
+            && cached.branches_rev == repo.branches_rev
+            && cached.remotes.rev == repo.remote_branches_rev
+            && &cached.remotes.hidden == repo.history_hidden_remotes()
+            && cached.style.tip_colors.worktree == cached.colors.current_worktree(repo)
         {
-            return cached.refs.clone();
+            return cached.clone();
         }
-        let remotes = repo
-            .remote_branches
-            .ready()
-            .map_or(&[][..], |rows| rows.as_slice());
-        let refs = Arc::new(HistoryRemoteRefs::new(remotes));
-        *cache = Some(HistoryLineTipsCache {
+        let colors = Arc::new(lane_colors::BranchLaneColors::for_repo(repo));
+        let style = HistoryGraphStyle::for_repo(repo, &colors);
+        let refs = Arc::new(HistoryGraphRefs {
             repo_id: repo.id,
             lifetime: repo.lifetime(),
-            remotes_rev: repo.remote_branches_rev,
-            refs: refs.clone(),
+            branches_rev: repo.branches_rev,
+            remotes: HistoryRemoteBranchesKey::of(repo),
+            colors,
+            style: Arc::new(style),
         });
+        *cache = Some(refs.clone());
         refs
     }
 
@@ -1232,7 +1238,7 @@ impl HistoryView {
             history_author_filter: repo.history_state.history_author_filter.clone(),
             history_focus: repo.history_state.history_focus.clone(),
             head_branch_rev: repo.head_branch_rev,
-            detached_head_commit: repo.detached_head_commit.clone(),
+            detached_head_commit: lane_colors::detached_head(repo).cloned(),
             head_branch_target: Self::attached_head_target_for_repo(repo),
             branches_rev: if current_branch { 0 } else { repo.branches_rev },
             remote_branches: if current_branch {
@@ -1241,7 +1247,7 @@ impl HistoryView {
                 HistoryRemoteBranchesKey::of(repo)
             },
             stashes_rev: repo.stashes_rev,
-            line_tips: self.history_remote_refs(repo).tips.clone(),
+            graph_style: self.history_graph_refs(repo).style.clone(),
         }
     }
 
@@ -1277,7 +1283,7 @@ impl HistoryView {
         HistoryDecorationCacheRequest {
             base_request: self.history_base_cache_request_for_repo(repo, page),
             head_branch_rev: repo.head_branch_rev,
-            detached_head_commit: repo.detached_head_commit.clone(),
+            detached_head_commit: lane_colors::detached_head(repo).cloned(),
             branches_rev: repo.branches_rev,
             remote_branches: HistoryRemoteBranchesKey::of(repo),
             tags_rev: if self.history_show_tags {
@@ -2007,14 +2013,8 @@ impl HistoryView {
 use gitcomet_core::domain::{LogPage, LogScope, RemoteBranch, StashEntry};
 
 impl HistoryView {
-    /// The sidebar's lane for a tab whose log has not published one: HEAD's,
-    /// while the selection is a checked-out branch's tip, which the log draws
-    /// in the HEAD colour; otherwise every lane washes until the log says.
-    /// Either way the badges never flash to full colour before the log is
-    /// built. Set here rather than mid-render, so the sidebar's first frame of
-    /// the tab already reads it.
     fn guess_unpublished_lane(&self, cx: &mut gpui::Context<Self>) {
-        use crate::view::lane_colors::{HEAD_LANE_COLOR, LaneFocus, SelectedLaneColors};
+        use crate::view::lane_colors::{LaneFocus, SelectedLaneColors};
         if !self.history_highlight_commit_chain {
             return;
         }
@@ -2027,42 +2027,117 @@ impl HistoryView {
         {
             return;
         }
-        let on_branch = repo.head_branch.ready().is_some_and(|head| head != "HEAD");
-        let head_selected = repo
-            .head_commit_id()
-            .filter(|_| on_branch)
-            .is_some_and(|head| history_lane_anchor(repo) == Some(HistoryLaneAnchor::Commit(head)));
-        let focus = if head_selected {
-            LaneFocus::Lane(HEAD_LANE_COLOR)
-        } else {
-            LaneFocus::Unknown
-        };
+        let refs = self.history_graph_refs(repo);
+        let focus = history_lane_anchor(repo, &refs.colors)
+            .and_then(|anchor| {
+                anchor.worktree_color.or_else(|| {
+                    refs.style
+                        .tip_colors
+                        .by_commit
+                        .get(anchor.head.as_ref())
+                        .copied()
+                })
+            })
+            .map_or(LaneFocus::Unknown, LaneFocus::Lane);
         let mut colors = cx
             .try_global::<SelectedLaneColors>()
             .cloned()
             .unwrap_or_default();
-        if colors.set(repo.id, focus) {
+        if colors.set(
+            repo.id,
+            lane_colors::LaneSelection {
+                focus,
+                ..Default::default()
+            },
+        ) {
             cx.set_global(colors);
         }
     }
 
-    /// Tells the sidebar which lane the active repository's log highlights.
+    fn worktree_lane_selection(
+        &self,
+        repo: &RepoState,
+        lane: &crate::view::rows::history_graph_paint::SelectedLane,
+    ) -> lane_colors::LaneSelection {
+        use lane_colors::{LaneFocus, LaneSelection, LaneTone};
+        let base = if self.indexed.presentation.is_some() {
+            self.indexed
+                .window
+                .as_ref()
+                .map(|window| &window.cache.base)
+        } else {
+            self.history_cache.as_ref().map(|cache| &cache.base)
+        };
+        let tone_at = |head: &CommitId, color| {
+            if color != lane.color_ix {
+                return Some(LaneTone::Washed);
+            }
+            let base = base?;
+            if let Some(&row) = base.visible_ix_by_commit.get(head) {
+                return Some(lane.on_row(row, base.graph_rows.get(row)?).tone(color));
+            }
+            let graph = &self.indexed.presentation.as_ref()?.graph;
+            Some(if graph.tip_on_lane(head, lane)? {
+                LaneTone::Full
+            } else {
+                LaneTone::Washed
+            })
+        };
+        let refs = self.history_graph_refs(repo);
+        let worktree = refs.colors.current_worktree(repo).and_then(|color| {
+            if repo.shown_working_tree_selection() == Some(SelectedWorkingTree::Own) {
+                return Some(LaneTone::Full);
+            }
+            if repo.shows_uncommitted_changes_row() {
+                return Some(lane.summary().tone(color));
+            }
+            let request = &base?.request;
+            let head = request
+                .head_branch_target
+                .as_ref()
+                .or(request.detached_head_commit.as_ref())?;
+            tone_at(head, color)
+        });
+        let mut washed_worktrees = Vec::new();
+        if let Some(trees) = repo.worktrees.ready() {
+            for tree in trees.iter() {
+                if tree.path != repo.spec.workdir
+                    && refs.colors.listed_worktree(Some(tree), None) == Some(lane.color_ix)
+                    && let Some(head) = &tree.head
+                    && tone_at(head, lane.color_ix) == Some(LaneTone::Washed)
+                {
+                    washed_worktrees.push(tree.path.clone());
+                }
+            }
+        }
+        LaneSelection {
+            focus: LaneFocus::Lane(lane.color_ix),
+            worktree,
+            washed_worktrees,
+        }
+    }
+
+    /// Tells the sidebar and top bar which lane the active log highlights.
     /// Called on every render, rows or not, so a log without rows still
     /// settles a guessed `Unknown`. Deferred: a global set mid-render would not
     /// reach the sidebar's observer. A pending log keeps what was recorded, so
     /// a tab switch does not flash the badges to full colour.
     pub(in super::super) fn publish_lane_focus(&mut self, cx: &mut gpui::Context<Self>) {
-        use crate::view::lane_colors::{LaneFocus, SelectedLaneColors};
-        let Some(repo_id) = self.active_repo_id() else {
-            return;
-        };
+        use crate::view::lane_colors::SelectedLaneColors;
         let HistoryLaneHighlight::Resolved(selected_lane) = self.history_lane_highlight() else {
             return;
         };
-        let focus = LaneFocus::from(selected_lane.map(|lane| lane.color_ix));
+        let Some(repo) = self.active_repo() else {
+            return;
+        };
+        let repo_id = repo.id;
+        let selection = selected_lane
+            .as_ref()
+            .map(|lane| self.worktree_lane_selection(repo, lane))
+            .unwrap_or_default();
         if cx
             .try_global::<SelectedLaneColors>()
-            .is_some_and(|current| current.holds(repo_id, focus))
+            .is_some_and(|current| current.holds(repo_id, &selection))
         {
             return;
         }
@@ -2071,7 +2146,7 @@ impl HistoryView {
                 .try_global::<SelectedLaneColors>()
                 .cloned()
                 .unwrap_or_default();
-            if colors.set(repo_id, focus) {
+            if colors.set(repo_id, selection) {
                 cx.set_global(colors);
             }
         });
@@ -2099,7 +2174,7 @@ impl HistoryView {
         }
         if self.indexed.presentation.is_some() {
             return match self.indexed.window.as_ref() {
-                Some(window) => HistoryLaneHighlight::Resolved(window.selected_lane),
+                Some(window) => HistoryLaneHighlight::Resolved(window.selected_lane.clone()),
                 None => HistoryLaneHighlight::Pending,
             };
         }
@@ -2107,8 +2182,17 @@ impl HistoryView {
         let Some(repo) = self.active_repo() else {
             return HistoryLaneHighlight::Resolved(None);
         };
+        // A complete, empty log already has its answer. Waiting for the
+        // background graph would repaint the tab during the next refresh.
+        if !self.indexed_is_building()
+            && let Loadable::Ready(page) = &repo.history_state.log
+            && page.commits.is_empty()
+            && page.next_cursor.is_none()
+        {
+            return HistoryLaneHighlight::Resolved(None);
+        }
         let repo_id = repo.id;
-        let anchor = history_lane_anchor(repo);
+        let anchor = history_lane_anchor(repo, &self.history_graph_refs(repo).colors);
         let log_failed = matches!(repo.history_state.log, Loadable::Error(_));
         let Some(cache) = self
             .history_cache
@@ -2130,30 +2214,19 @@ impl HistoryView {
             && memo.base_request == *base_request
             && memo.anchor == anchor
         {
-            return HistoryLaneHighlight::Resolved(memo.lane);
+            return HistoryLaneHighlight::Resolved(memo.lane.clone());
         }
 
-        let (head, on_branch) = match &anchor {
-            HistoryLaneAnchor::Commit(head) => (head, None),
-            HistoryLaneAnchor::Worktree { head, on_branch } => (head, Some(*on_branch)),
-        };
         let lane = cache
             .base
             .visible_ix_by_commit
-            .get(head)
+            .get(&anchor.head)
             .copied()
             .and_then(|anchor_row| {
                 let row = cache.base.graph_rows.get(anchor_row)?;
-                let color_ix = match on_branch {
-                    Some(on_branch) => {
-                        crate::view::rows::history_graph_paint::band_node_for(row, on_branch)
-                            .color_ix
-                    }
-                    None => row.node_color_ix,
-                };
-                // The colour alone would also match unrelated lanes elsewhere on
-                // the page that recycled the index; this resolves it to the one
-                // lane's row span.
+                let color_ix = anchor.worktree_color.unwrap_or(row.node_color_ix);
+                // Follow the anchor's column through joins. A passing lane
+                // can already be using the same colour on this very row.
                 crate::view::rows::history_graph_paint::selected_lane_at(
                     &cache.base.graph_rows,
                     anchor_row,
@@ -2165,7 +2238,7 @@ impl HistoryView {
         self.history_selected_lane_color_cache = Some(HistorySelectedLaneColorCache {
             base_request,
             anchor,
-            lane,
+            lane: lane.clone(),
         });
         HistoryLaneHighlight::Resolved(lane)
     }
