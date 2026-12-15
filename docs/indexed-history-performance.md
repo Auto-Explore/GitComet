@@ -29,8 +29,10 @@ from branch labels use the same device-pixel grid.
 
 Straight runs use quads. At a junction, each half of a row orders the turns
 on each side by distance and draws a cubic curve per distinct destination.
-Consecutive turns of the same color share one path submission. Dashes
-follow the curve in a single pass through its sampled points. Small gaps
+Consecutive turns of the same color share one path submission. For solid
+lines the renderer sets the curve tolerance to a quarter of a device pixel.
+Dashed turns use twelve points, spaced more closely near the bend into
+the vertical lane. Dashes follow those points in a single pass. Small gaps
 in unrelated vertical lines distinguish crossings from joins.
 The rightmost line keeps selected-lane precedence and node-color overrides.
 Nodes retain their own layer above the curves.

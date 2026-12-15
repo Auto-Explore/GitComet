@@ -52,6 +52,12 @@ impl HalfRow {
         }
     }
 
+    fn path_builder(&self) -> gpui::PathBuilder {
+        let stroke = gpui::StrokeOptions::tolerance(0.25 / self.grid.scale_factor)
+            .with_line_width(self.grid.stroke_width.into());
+        gpui::PathBuilder::default().with_style(gpui::PathStyle::Stroke(stroke))
+    }
+
     pub(super) fn paint(self, background: Rgba, window: &mut Window) {
         let left = self.turns.partition_point(|turn| turn.x < self.node.x);
         let right = self.turns.partition_point(|turn| turn.x <= self.node.x);
@@ -95,7 +101,7 @@ impl HalfRow {
                     }
                 }
                 curve.append(
-                    path.get_or_insert_with(|| gpui::PathBuilder::stroke(width)),
+                    path.get_or_insert_with(|| self.path_builder()),
                     width,
                     turn.dotted,
                 );
@@ -110,6 +116,8 @@ impl HalfRow {
         }
     }
 }
+
+const DASH_STEPS: usize = 11;
 
 struct Curve {
     node: Point<Pixels>,
@@ -170,10 +178,16 @@ impl Curve {
         Some(self.at((low + high) * 0.5).y)
     }
 
+    fn dash_points(&self) -> [Point<Pixels>; DASH_STEPS + 1] {
+        std::array::from_fn(|i| {
+            let u = (DASH_STEPS - i) as f32 / DASH_STEPS as f32;
+            self.at(1.0 - u * u.sqrt())
+        })
+    }
+
     fn append(&self, path: &mut gpui::PathBuilder, width: Pixels, dotted: bool) {
         if dotted {
-            let points: [_; 13] = std::array::from_fn(|i| self.at(i as f32 / 12.0));
-            super::super::history_shapes::append_dashed_curve(path, &points, width);
+            super::super::history_shapes::append_dashed_curve(path, &self.dash_points(), width);
         } else {
             path.move_to(self.node);
             path.cubic_bezier_to(self.end, self.near, self.far);
@@ -185,6 +199,54 @@ impl Curve {
 mod tests {
     use super::*;
     use gpui::px;
+
+    #[test]
+    fn solid_curves_use_fewer_vertices_at_lower_pixel_densities() {
+        let start = point(px(0.0), px(20.0));
+        let end = point(px(364.0), px(0.0));
+        let curve = Curve::new(start, end, px(6.0), 0, 1);
+        let vertices = |mut builder: gpui::PathBuilder| {
+            curve.append(&mut builder, px(2.0), false);
+            builder.build().unwrap().vertices.len()
+        };
+        let default = vertices(gpui::PathBuilder::stroke(px(2.0)));
+        let at_scale = |device| {
+            let grid = GraphGrid::for_scale(device, crate::ui_scale::UiScale::from_percent(100));
+            let builder = HalfRow::new(start, end.y, grid).path_builder();
+            let gpui::PathStyle::Stroke(stroke) = &builder.style else {
+                panic!("expected a stroked lane");
+            };
+            assert!((stroke.tolerance * device - 0.25).abs() <= f32::EPSILON);
+            assert_eq!(stroke.line_width, f32::from(grid.stroke_width));
+            vertices(builder)
+        };
+        let counts = [1.0, 1.25, 1.5, 2.0, 2.5].map(at_scale);
+        assert!(counts.windows(2).all(|pair| pair[0] < pair[1]));
+        assert!(counts[0] < default);
+        assert!(counts[4] >= default);
+    }
+
+    #[test]
+    fn dashes_follow_the_curve_to_a_quarter_pixel_at_standard_scale() {
+        let start = point(px(0.0), px(0.0));
+        for dx in [10.0, 14.0, 20.0, 56.0, 112.0, 364.0] {
+            for rank in 0..=6 {
+                let curve = Curve::new(start, point(px(dx), px(20.0)), px(6.0), rank, 7);
+                let samples = curve.dash_points();
+                for i in 1..256 {
+                    let p = curve.at(i as f32 / 256.0);
+                    let end = samples.partition_point(|s| s.x < p.x);
+                    let a = samples[end - 1];
+                    let ab = samples[end] - a;
+                    let ap = p - a;
+                    let cross =
+                        f32::from(ab.x) * f32::from(ap.y) - f32::from(ab.y) * f32::from(ap.x);
+                    let error = cross.abs() / f32::from(ab.x).hypot(f32::from(ab.y));
+                    assert!(error <= 0.25, "dx {dx}, rank {rank}, error {error}");
+                }
+            }
+        }
+    }
 
     #[test]
     fn curves_meet_the_lane_vertically_and_stay_inside_their_half_row() {
