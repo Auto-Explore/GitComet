@@ -67,8 +67,8 @@ pub struct SavedWindowFrame {
     pub height: u32,
 }
 
-/// Physical desktop coordinates of the Windows RemoteApp surface. WSLg
-/// reports a separate, compositor-local origin to the Linux client.
+/// Legacy coordinates of the Windows RemoteApp surface. WSLg X11 imports
+/// these once, then stores placement in the regular Linux window frame.
 #[derive(Clone, Copy, Debug, Deserialize, Eq, Hash, PartialEq, Serialize)]
 pub struct WslgWindowPosition {
     pub x: i32,

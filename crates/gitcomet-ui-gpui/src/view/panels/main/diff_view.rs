@@ -1112,6 +1112,14 @@ impl DiffRenderer {
         });
     }
 
+    fn show_diff_close_button(&self, window: &Window) -> bool {
+        // Closing the native external window already clears this diff.
+        // An embedded diff still needs a way to close just the panel.
+        self.store.policy.close_button
+            && !(self.effective_placement() == DiffPlacement::ExternalWindow
+                && crate::linux_gui_env::LinuxGuiEnvironment::has_native_title_bar(window))
+    }
+
     /// Opens the menu that places the diff; its icon shows the placement.
     fn diff_placement_button(
         &self,
@@ -2106,7 +2114,7 @@ impl DiffRenderer {
             );
         }
         if let Some(repo_id) = repo_id {
-            controls = controls.when(self.store.policy.close_button, |controls| {
+            controls = controls.when(self.show_diff_close_button(window), |controls| {
                 controls.child(
                     components::Button::new("diff_close", "")
                         .start_slot(

@@ -257,11 +257,6 @@ impl Render for GitCometView {
             .unwrap_or(CursorStyle::Arrow);
 
         let center_content = gate_content.unwrap_or_else(|| self.center_content(window, cx));
-        let show_custom_window_chrome =
-            crate::linux_gui_env::LinuxGuiEnvironment::should_render_custom_window_chrome(
-                decorations,
-            );
-
         let mut body = div()
             .flex()
             .flex_col()
@@ -281,12 +276,12 @@ impl Render for GitCometView {
                     .update(cx, |host, cx| host.dismiss(cx));
             }));
 
-        if show_custom_window_chrome {
-            body = body.child(stable_cached_fixed_height_view(
-                self.title_bar.clone(),
-                crate::kit::window_chrome::TITLE_BAR_HEIGHT,
-            ));
-        }
+        // Even with a native caption the main bar owns the repository tabs,
+        // workspace picker and application menu.
+        body = body.child(stable_cached_fixed_height_view(
+            self.title_bar.clone(),
+            crate::kit::window_chrome::TITLE_BAR_HEIGHT,
+        ));
 
         body = body.child(center_content);
 

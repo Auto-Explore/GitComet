@@ -1,26 +1,67 @@
 //! Window placement: saved frames, displays, and cascading restored windows.
 
 use super::*;
+#[cfg(target_os = "linux")]
+use crate::linux_gui_env::LinuxDisplay;
+
+/// WSLg needs the normal X11 window mapped before a maximize or fullscreen
+/// request. GPUI normally sends that request during creation, when WSLg
+/// still has a temporary origin of (0, 0) for the restore rectangle.
+pub(crate) fn open_placed_window<V: gpui::Render + 'static>(
+    cx: &mut App,
+    options: WindowOptions,
+    build: impl FnOnce(&mut Window, &mut App) -> gpui::Entity<V>,
+) -> anyhow::Result<gpui::WindowHandle<V>> {
+    #[cfg(target_os = "linux")]
+    if let Some(state @ (WindowBounds::Maximized(bounds) | WindowBounds::Fullscreen(bounds))) =
+        options.window_bounds
+        && LinuxDisplay::current() == Some(LinuxDisplay::WslgX11)
+    {
+        let options = WindowOptions {
+            window_bounds: Some(WindowBounds::Windowed(bounds)),
+            ..options
+        };
+        return cx.open_window(options, |window, cx| {
+            restore_after_x11_map(window, state, 10);
+            build(window, cx)
+        });
+    }
+    cx.open_window(options, build)
+}
+
+#[cfg(target_os = "linux")]
+fn restore_after_x11_map(window: &Window, state: WindowBounds, frames_left: u8) {
+    window.on_next_frame(move |window, _| {
+        if window.is_maximized() || window.is_fullscreen() {
+            return;
+        }
+        // A pop-out can paint before its first real ConfigureNotify. Wait
+        // for its normal frame, with a bound in case WSLg constrained it.
+        if frames_left > 0
+            && xwayland_frame(window.bounds(), window.scale_factor())
+                != frame_from_bounds(state.get_bounds())
+        {
+            restore_after_x11_map(window, state, frames_left - 1);
+        } else if matches!(state, WindowBounds::Fullscreen(_)) {
+            window.toggle_fullscreen();
+        } else {
+            window.zoom_window();
+        }
+    });
+}
 
 #[cfg(target_os = "linux")]
 /// WSLg sends a 0x0 Wayland configure on fullscreen exit, leaving the size
 /// up to the client. GPUI handles this for unmaximize, but on fullscreen
 /// exit it can leave the surface at desktop size without a bounds event.
 pub(super) fn prepare_wslg_fullscreen_exit(window: &Window, cx: &mut App) {
-    use raw_window_handle::{HasWindowHandle, RawWindowHandle};
     use std::time::Duration;
-    if !crate::view::wslg::active(cx) {
+    if LinuxDisplay::current() != Some(LinuxDisplay::WslgWayland) {
         return;
     }
     let WindowBounds::Fullscreen(normal) = window.window_bounds() else {
         return;
     };
-    if !matches!(
-        HasWindowHandle::window_handle(window).map(|h| h.as_raw()),
-        Ok(RawWindowHandle::Wayland(_))
-    ) {
-        return;
-    }
     let handle = window.window_handle();
     let fullscreen_size = window.bounds().size;
     cx.spawn(async move |cx| {
@@ -41,6 +82,35 @@ pub(super) fn prepare_wslg_fullscreen_exit(window: &Window, cx: &mut App) {
         }
     })
     .detach();
+}
+
+// XWayland maps the requested origin to the outside of its native frame,
+// while GPUI later reports the client origin. Account for the 6 px border,
+// 27 px title bar and GPUI's 2 device pixel adjustment in X11 CreateWindow.
+// Handle this in device space before rounding back to logical pixels.
+#[cfg(target_os = "linux")]
+fn xwayland_frame(mut bounds: Bounds<Pixels>, scale: f32) -> session::SavedWindowFrame {
+    bounds.origin.x -= px((6.0 + 2.0) / scale);
+    bounds.origin.y -= px(27.0 / scale);
+    frame_from_bounds(bounds)
+}
+
+#[cfg(target_os = "linux")]
+fn migrate_wslg_frame(
+    frame: session::SavedWindowFrame,
+    position: Option<session::WslgWindowPosition>,
+) -> session::SavedWindowFrame {
+    // Older sessions recorded the Windows proxy's outer corner, including
+    // XWayland's 32 px shadow. Consume it once, before the normal display
+    // rebase and offscreen clamp. No host window is moved after mapping.
+    match position {
+        Some(origin) => session::SavedWindowFrame {
+            x: origin.x.saturating_add(32 - 2),
+            y: origin.y.saturating_add(32),
+            ..frame
+        },
+        None => frame,
+    }
 }
 
 pub(super) fn frame_from_bounds(bounds: Bounds<Pixels>) -> session::SavedWindowFrame {
@@ -106,6 +176,12 @@ pub(crate) fn restored_window_bounds(
             WindowBounds::Windowed(Bounds::centered(display_id, fallback_size, cx)),
             display_id,
         );
+    };
+    #[cfg(target_os = "linux")]
+    let saved_frame = if LinuxDisplay::current() == Some(LinuxDisplay::WslgX11) {
+        migrate_wslg_frame(saved_frame, placement.wslg_position)
+    } else {
+        saved_frame
     };
     let current_visible = display
         .as_ref()
@@ -255,24 +331,19 @@ where
     } else {
         session::SavedWindowState::Windowed
     };
-    let reported_frame = frame_from_bounds(window.window_bounds().get_bounds());
-    let normal_frame = captured_normal_frame(state, reported_frame, previous);
-    // Xwayland adds the frame decorations to the restored local origin on
-    // every open. Once Windows supplies the position, keep the old local
-    // origin so it doesn't drift, but still capture the new client size.
+    let bounds = window.window_bounds().get_bounds();
+    let wslg_position = previous.and_then(|placement| placement.wslg_position);
     #[cfg(target_os = "linux")]
-    let normal_frame = if crate::view::wslg::active(app)
-        && let Some(previous) = previous.filter(|p| p.wslg_position.is_some())
-        && let Some(frame) = previous.normal_frame
+    let (reported_frame, wslg_position) = if state == session::SavedWindowState::Windowed
+        && LinuxDisplay::current() == Some(LinuxDisplay::WslgX11)
     {
-        session::SavedWindowFrame {
-            x: frame.x,
-            y: frame.y,
-            ..normal_frame
-        }
+        (xwayland_frame(bounds, window.scale_factor()), None)
     } else {
-        normal_frame
+        (frame_from_bounds(bounds), wslg_position)
     };
+    #[cfg(not(target_os = "linux"))]
+    let reported_frame = frame_from_bounds(bounds);
+    let normal_frame = captured_normal_frame(state, reported_frame, previous);
     let tiled = match window.window_decorations() {
         gpui::Decorations::Client { tiling }
             if tiling.top || tiling.left || tiling.right || tiling.bottom =>
@@ -288,9 +359,7 @@ where
     };
     session::PortableWindowPlacement {
         normal_frame: Some(normal_frame),
-        // A Linux bounds notification cannot tell us where Windows put the
-        // RemoteApp surface. Only the WSLg observer updates this coordinate.
-        wslg_position: previous.and_then(|placement| placement.wslg_position),
+        wslg_position,
         captured_visible_frame: display
             .as_ref()
             .map(|display| frame_from_bounds(display.visible_bounds())),
@@ -299,5 +368,56 @@ where
             .and_then(|display| display_uuid(display.as_ref())),
         state,
         tiled,
+    }
+}
+
+#[cfg(all(test, target_os = "linux"))]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn wslg_x11_reopening_each_window_preserves_its_origin_and_size() {
+        for (x, y, width, height) in [
+            (0, 0, 980, 680),
+            (1467, 393, 1031, 769),
+            (-950, 30, 850, 600),
+        ] {
+            let frame = session::SavedWindowFrame {
+                x,
+                y,
+                width,
+                height,
+            };
+            for scale in [1.0, 1.5, 2.0] {
+                let mut client = bounds_from_frame(frame);
+                // X11 ConfigureNotify reports the content inside the frame.
+                client.origin.x += px(8.0 / scale);
+                client.origin.y += px(27.0 / scale);
+                assert_eq!(xwayland_frame(client, scale), frame);
+            }
+        }
+    }
+
+    #[test]
+    fn wslg_legacy_proxy_position_is_imported_only_once() {
+        let frame = session::SavedWindowFrame {
+            x: 0,
+            y: 0,
+            width: 980,
+            height: 680,
+        };
+        let proxy = session::WslgWindowPosition { x: 310, y: 278 };
+        let migrated = migrate_wslg_frame(frame, Some(proxy));
+        assert_eq!(
+            migrated,
+            session::SavedWindowFrame {
+                x: 340,
+                y: 310,
+                ..frame
+            }
+        );
+        assert_eq!(migrate_wslg_frame(migrated, None), migrated);
+        let client = Bounds::new(point(px(348.0), px(337.0)), bounds_from_frame(frame).size);
+        assert_eq!(xwayland_frame(client, 1.0), migrated);
     }
 }

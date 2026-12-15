@@ -201,56 +201,6 @@ fn reopening_the_diff_restores_its_frame(cx: &mut gpui::TestAppContext) {
     assert_eq!(drawn(second, cx).update(|window, _| window.bounds()), frame);
 }
 
-/// The host can move either window without notifying GPUI, which can later
-/// report a resize with a completely different compositor-local origin.
-#[cfg(target_os = "linux")]
-#[gpui::test]
-fn wslg_remembers_each_window_independently_across_resizes_and_reopen(
-    cx: &mut gpui::TestAppContext,
-) {
-    use gitcomet_state::session::WslgWindowPosition;
-    let host = cx.update(crate::view::wslg::MockHost::install);
-    let (fixture, cx) = mount_navigation(cx, false, 6);
-    let main = cx.update(|window, _| window.window_handle());
-    let (_, move_main) = host.next_window(main);
-    let main_position = WslgWindowPosition { x: -1100, y: 120 };
-    cx.update(|_, app| move_main(main_position, app));
-    cx.simulate_resize(gpui::size(px(960.0), px(730.0)));
-
-    let first = fixture.open_external(cx, 0);
-    let (initial, move_first) = host.next_window(first);
-    assert_eq!(initial, None, "a new diff has no position of its own yet");
-    let mut external = drawn(first, cx);
-    let diff_position = WslgWindowPosition { x: 123, y: -640 };
-    external.update(|_, app| move_first(diff_position, app));
-    external.simulate_resize(gpui::size(px(740.0), px(420.0)));
-    external.run_until_parked();
-    external.update(|window, _| window.remove_window());
-    fixture.wait_for_closed_diff(cx, "closing the WSLg diff");
-
-    // The host can flush the final move in a drag after GPUI closes the
-    // surface. It still belongs to this diff until its replacement opens.
-    let final_position = WslgWindowPosition { x: 147, y: -611 };
-    cx.update(|_, app| move_first(final_position, app));
-    let second = fixture.open_external(cx, 1);
-    assert_eq!(host.next_window(second).0, Some(final_position));
-    // A report from the closed surface cannot move its replacement.
-    cx.update(|_, app| {
-        move_first(main_position, app);
-        let view = fixture.root.read(app);
-        assert_eq!(
-            view.window_placement.as_ref().unwrap().wslg_position,
-            Some(main_position)
-        );
-        let diff = view
-            .current_workspace_layout(app)
-            .external_diff_window
-            .unwrap();
-        assert_eq!(diff.wslg_position, Some(final_position));
-        assert_eq!(diff.normal_frame.unwrap().width, 740);
-    });
-}
-
 /// With no saved frame the window opens over the main window, which may be
 /// on another display than the primary one, and stays on its display.
 #[gpui::test]

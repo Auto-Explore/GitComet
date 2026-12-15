@@ -20,9 +20,7 @@ impl Render for SettingsWindowView {
         crate::theme::set_window_theme(cx, window.window_handle().window_id(), theme);
         let decorations = window.window_decorations();
         let show_custom_window_chrome =
-            crate::linux_gui_env::LinuxGuiEnvironment::should_render_custom_window_chrome(
-                decorations,
-            );
+            !crate::linux_gui_env::LinuxGuiEnvironment::has_native_title_bar(window);
         let frame_rounding = crate::kit::window_chrome::client_frame_corner_rounding(theme, window);
 
         #[cfg(test)]

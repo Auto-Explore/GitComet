@@ -4,6 +4,43 @@ use gitcomet_base::platform::detect_is_wsl;
 use gitcomet_base::platform::read_linux_osrelease;
 use gpui::Decorations;
 
+/// The window system selected when GPUI launches. A headless window has
+/// no native decorations, even when a test enables live animations.
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum LinuxDisplay {
+    Desktop,
+    WslgX11,
+    WslgWayland,
+}
+
+static DISPLAY: std::sync::OnceLock<LinuxDisplay> = std::sync::OnceLock::new();
+
+impl LinuxDisplay {
+    #[cfg(any(target_os = "linux", target_os = "freebsd"))]
+    pub fn install() {
+        DISPLAY.get_or_init(|| {
+            #[cfg(target_os = "linux")]
+            {
+                use gitcomet_base::platform::wslg;
+                match gpui::guess_compositor() {
+                    "X11" if wslg::x11() => return Self::WslgX11,
+                    "Wayland" if wslg::wayland() => return Self::WslgWayland,
+                    _ => {}
+                }
+            }
+            Self::Desktop
+        });
+    }
+
+    pub fn current() -> Option<Self> {
+        DISPLAY.get().copied()
+    }
+
+    fn suppress_frame(self, decorations: Decorations) -> bool {
+        matches!(decorations, Decorations::Server) || self != Self::Desktop
+    }
+}
+
 #[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
 pub struct LinuxGuiEnvironment {
     pub is_wsl: bool,
@@ -49,12 +86,16 @@ impl LinuxGuiEnvironment {
     }
 
     pub fn should_render_custom_window_chrome(decorations: Decorations) -> bool {
-        let _ = decorations;
-        true
+        !matches!(decorations, Decorations::Server) || LinuxDisplay::current().is_none()
+    }
+
+    pub fn has_native_title_bar(window: &gpui::Window) -> bool {
+        !Self::should_render_custom_window_chrome(window.window_decorations())
+            && !window.is_fullscreen()
     }
 
     pub fn should_suppress_custom_window_frame(decorations: Decorations) -> bool {
-        !Self::should_render_custom_window_chrome(decorations)
+        LinuxDisplay::current().is_some_and(|display| display.suppress_frame(decorations))
     }
 
     #[cfg(any(target_os = "linux", test))]
@@ -122,27 +163,34 @@ mod tests {
     }
 
     #[test]
-    fn suppresses_custom_window_frame_for_server_decorations() {
-        assert!(!LinuxGuiEnvironment::should_suppress_custom_window_frame(
-            Decorations::Server
-        ));
-        assert!(!LinuxGuiEnvironment::should_suppress_custom_window_frame(
-            Decorations::Client {
-                tiling: Tiling::default(),
-            }
-        ));
+    fn native_captions_and_wslg_surfaces_have_no_extra_outline() {
+        let client = Decorations::Client {
+            tiling: Tiling::default(),
+        };
+        assert!(LinuxDisplay::WslgX11.suppress_frame(Decorations::Server));
+        assert!(LinuxDisplay::WslgX11.suppress_frame(client));
+        assert!(LinuxDisplay::WslgWayland.suppress_frame(client));
+        assert!(LinuxDisplay::Desktop.suppress_frame(Decorations::Server));
+        assert!(!LinuxDisplay::Desktop.suppress_frame(client));
     }
 
     #[test]
-    fn custom_window_chrome_is_kept_for_server_decorations() {
-        assert!(LinuxGuiEnvironment::should_render_custom_window_chrome(
-            Decorations::Server
-        ));
-        assert!(LinuxGuiEnvironment::should_render_custom_window_chrome(
-            Decorations::Client {
-                tiling: Tiling::default(),
-            }
-        ));
+    fn live_animations_do_not_change_a_headless_windows_frame() {
+        use crate::ui_runtime::{UiRuntime, with_override};
+        for runtime in [UiRuntime::deterministic(), UiRuntime::live()] {
+            with_override(runtime, || {
+                for decorations in [
+                    Decorations::Server,
+                    Decorations::Client {
+                        tiling: Tiling::default(),
+                    },
+                ] {
+                    assert!(!LinuxGuiEnvironment::should_suppress_custom_window_frame(
+                        decorations
+                    ));
+                }
+            });
+        }
     }
 
     #[test]

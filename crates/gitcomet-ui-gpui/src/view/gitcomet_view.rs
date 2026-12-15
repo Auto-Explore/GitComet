@@ -1407,28 +1407,7 @@ impl GitCometView {
             window.focus(&focus, cx);
         }
 
-        #[cfg(target_os = "linux")]
-        view.watch_wslg_placement(cx);
-
         view
-    }
-
-    #[cfg(target_os = "linux")]
-    fn watch_wslg_placement(&self, cx: &mut gpui::Context<Self>) {
-        if self.view_mode == GitCometViewMode::Normal {
-            super::wslg::watch(
-                self.window_handle,
-                self.window_placement.as_ref(),
-                cx,
-                |this, position, cx| {
-                    if let Some(placement) =
-                        super::wslg::moved(this.window_placement.as_ref(), position)
-                    {
-                        this.record_main_window_placement(placement, cx);
-                    }
-                },
-            );
-        }
     }
 
     fn record_main_window_placement(
@@ -1436,6 +1415,18 @@ impl GitCometView {
         placement: session::PortableWindowPlacement,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.window_placement.as_ref() == Some(&placement) {
+            return;
+        }
+        if self
+            .window_placement
+            .as_ref()
+            .is_some_and(|p| p.state != placement.state)
+        {
+            // Fullscreen can hide a native caption without changing the
+            // cached tab row's width. Refresh its controls in either direction.
+            gpui::AppContext::notify(cx, self.title_bar.entity_id());
+        }
         self.window_placement = Some(placement.clone());
         crate::workspaces::record_window_placement(
             cx,
@@ -1895,15 +1886,15 @@ impl GitCometView {
         .detach();
     }
 
-    /// The cached bottom bar rounds its corners by the frame's tiling, which
-    /// it reads at render; a change that leaves its bounds alone would
-    /// otherwise replay the old corners.
+    /// Both cached bars depend on frame decorations. The compositor may
+    /// change them without changing either bar's bounds.
     pub(super) fn sync_frame_decorations(
         &mut self,
         decorations: gpui::Decorations,
         cx: &mut gpui::Context<Self>,
     ) {
         if self.frame_decorations.replace(decorations) != Some(decorations) {
+            gpui::AppContext::notify(cx, self.title_bar.entity_id());
             gpui::AppContext::notify(cx, self.bottom_status_bar.entity_id());
         }
     }

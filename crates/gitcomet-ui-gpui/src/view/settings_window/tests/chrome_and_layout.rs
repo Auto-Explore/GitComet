@@ -108,7 +108,7 @@ fn settings_window_options_request_client_chrome_and_resize_behavior() {
     );
     assert_eq!(
         options.window_decorations,
-        Some(WindowDecorations::Client),
+        Some(gpui::WindowDecorations::Client),
         "settings window should request client-side decorations"
     );
     assert!(

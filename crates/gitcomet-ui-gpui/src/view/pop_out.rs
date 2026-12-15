@@ -8,7 +8,7 @@ use crate::kit::window_chrome::{TitleBarState, TitledWindow};
 use gitcomet_extension_api::{
     HostError, OnWindowClosed, PopOutWindow, WindowContent, host::PopOutImpl,
 };
-use gpui::{DisplayId, WindowBounds, WindowDecorations, WindowOptions};
+use gpui::{DisplayId, WindowBounds, WindowOptions};
 use std::rc::Rc;
 
 const POP_OUT_DEFAULT_WIDTH_PX: f32 = 960.0;
@@ -71,9 +71,7 @@ impl Render for PopOutView {
             .flex()
             .flex_col()
             .when(
-                crate::linux_gui_env::LinuxGuiEnvironment::should_render_custom_window_chrome(
-                    decorations,
-                ),
+                !crate::linux_gui_env::LinuxGuiEnvironment::has_native_title_bar(window),
                 |body| {
                     body.child(crate::kit::window_chrome::title_bar(
                         self.title.clone(),
@@ -135,7 +133,7 @@ fn window_options(
     min_size: Size<Pixels>,
     focus: bool,
 ) -> WindowOptions {
-    crate::app::with_main_window_background(WindowOptions {
+    crate::app::with_window_appearance(WindowOptions {
         window_bounds: Some(bounds),
         display_id,
         window_min_size: Some(min_size),
@@ -144,7 +142,6 @@ fn window_options(
             gitcomet_core::identity::current()
                 .window_app_id(gitcomet_core::identity::WindowKind::Main),
         ),
-        window_decorations: Some(WindowDecorations::Client),
         icon: crate::assets::window_icon(),
         is_movable: true,
         is_resizable: true,
@@ -211,40 +208,39 @@ pub(in crate::view) fn open_window(
     )
     .into();
     let options = window_options(title.clone(), bounds, display_id, min_size, focus);
-    let handle = cx
-        .open_window(options, move |window, cx| {
-            // Renders at its main window's zoom and theme, and changes with them.
-            crate::ui_scale::follow_window(cx, window.window_handle().window_id(), main);
-            crate::theme::follow_window_theme(cx, window.window_handle().window_id(), main);
-            crate::ui_scale::apply_to_window(window, percent);
-            let popped = window.window_handle();
-            let content = content(window, cx);
-            let view = cx.new(|cx| PopOutView {
-                window: popped.window_id(),
-                title,
-                content,
-                title_bar: TitleBarState::default(),
-                closed_while_active: false,
-                on_closed: Some(on_closed),
-                _main_closed: cx.on_window_closed(move |cx, closed| {
-                    if closed == main {
-                        let _ = popped.update(cx, |_, window, _| window.remove_window());
-                    }
-                }),
-                _released: cx.on_release(|this: &mut PopOutView, cx| {
-                    if let Some(on_closed) = this.on_closed.take() {
-                        on_closed(this.window, this.closed_while_active, cx);
-                    }
-                }),
-            });
-            let closing = view.downgrade();
-            window.on_window_should_close(cx, move |window, cx| {
-                let _ = closing.update(cx, |view, cx| view.note_close_request(window, cx));
-                true
-            });
-            view
-        })
-        .ok()?;
+    let handle = crate::app::open_placed_window(cx, options, move |window, cx| {
+        // Renders at its main window's zoom and theme, and changes with them.
+        crate::ui_scale::follow_window(cx, window.window_handle().window_id(), main);
+        crate::theme::follow_window_theme(cx, window.window_handle().window_id(), main);
+        crate::ui_scale::apply_to_window(window, percent);
+        let popped = window.window_handle();
+        let content = content(window, cx);
+        let view = cx.new(|cx| PopOutView {
+            window: popped.window_id(),
+            title,
+            content,
+            title_bar: TitleBarState::default(),
+            closed_while_active: false,
+            on_closed: Some(on_closed),
+            _main_closed: cx.on_window_closed(move |cx, closed| {
+                if closed == main {
+                    let _ = popped.update(cx, |_, window, _| window.remove_window());
+                }
+            }),
+            _released: cx.on_release(|this: &mut PopOutView, cx| {
+                if let Some(on_closed) = this.on_closed.take() {
+                    on_closed(this.window, this.closed_while_active, cx);
+                }
+            }),
+        });
+        let closing = view.downgrade();
+        window.on_window_should_close(cx, move |window, cx| {
+            let _ = closing.update(cx, |view, cx| view.note_close_request(window, cx));
+            true
+        });
+        view
+    })
+    .ok()?;
     Some(handle.into())
 }
 
@@ -279,7 +275,7 @@ mod tests {
         );
         assert_eq!(
             options.window_decorations,
-            Some(WindowDecorations::Client),
+            Some(gpui::WindowDecorations::Client),
             "a compositor without server-side decorations would leave the window bare"
         );
         assert_eq!(

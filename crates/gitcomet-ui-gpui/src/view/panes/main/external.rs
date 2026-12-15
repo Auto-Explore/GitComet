@@ -15,9 +15,6 @@ use gpui::{App, Entity, MouseDownEvent, MouseMoveEvent, WeakEntity, Window, div}
 pub(super) struct ExternalDiff {
     main_window: gpui::AnyWindowHandle,
     window: Option<gpui::AnyWindowHandle>,
-    /// The last Windows move can arrive after GPUI closes the surface.
-    #[cfg(target_os = "linux")]
-    last_wslg_window: Option<gpui::WindowId>,
     pub(super) placement: Option<session::PortableWindowPlacement>,
     /// A window gate covers the app.
     blocked: bool,
@@ -31,8 +28,6 @@ impl ExternalDiff {
         Self {
             main_window,
             window: None,
-            #[cfg(target_os = "linux")]
-            last_wslg_window: None,
             placement: None,
             blocked: false,
             closed: None,
@@ -345,31 +340,10 @@ impl MainPaneView {
                 {
                     self.record_external_diff_placement(initial, cx);
                 }
-                #[cfg(target_os = "linux")]
-                self.watch_wslg_diff(window, cx);
             }
             // Never leave the diff with nowhere to draw.
             None => self.set_diff_placement(DiffPlacement::FullScreen, cx),
         }
-    }
-
-    #[cfg(target_os = "linux")]
-    fn watch_wslg_diff(&mut self, window: gpui::AnyWindowHandle, cx: &mut gpui::Context<Self>) {
-        let id = window.window_id();
-        self.external.last_wslg_window = Some(id);
-        crate::view::wslg::watch(
-            window,
-            self.external.placement.as_ref(),
-            cx,
-            move |this, position, cx| {
-                if this.external.last_wslg_window == Some(id)
-                    && let Some(placement) =
-                        crate::view::wslg::moved(this.external.placement.as_ref(), position)
-                {
-                    this.record_external_diff_placement(placement, cx);
-                }
-            },
-        );
     }
 
     fn save_external_diff_bounds(&mut self, window: &Window, cx: &mut gpui::Context<Self>) {

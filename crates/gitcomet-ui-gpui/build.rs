@@ -4,6 +4,9 @@ use std::env;
 use std::fs;
 use std::path::PathBuf;
 
+#[path = "build/wslg.rs"]
+mod wslg;
+
 const SPLASH_BACKDROP_RASTER_WIDTH_PX: f32 = 960.0;
 const SPLASH_BACKDROP_MAX_EDGE_PX: f32 = 1024.0;
 
@@ -53,6 +56,9 @@ fn main() {
     let manifest_dir =
         PathBuf::from(env::var_os("CARGO_MANIFEST_DIR").expect("CARGO_MANIFEST_DIR missing"));
     let out_dir = PathBuf::from(env::var_os("OUT_DIR").expect("OUT_DIR missing"));
+    if env::var("CARGO_CFG_TARGET_OS").as_deref() == Ok("linux") {
+        wslg::build(&manifest_dir, &out_dir);
+    }
     for variant in ["dark", "light"] {
         let asset = format!("splash_backdrop_{variant}");
         let svg_path = manifest_dir.join(format!("../../assets/{asset}.svg"));

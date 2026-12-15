@@ -1,16 +1,12 @@
-//! WSLg presents each Linux surface as a separate Windows RemoteApp window.
-//! Neither Wayland nor Xwayland exposes its desktop position, and WSLg can
-//! ignore activation requests. Use one optional interop process for both.
+//! WSLg exposes Linux windows as Windows RemoteApp surfaces. Its X window
+//! manager rejects focus changes outside the compositor. Use Windows interop
+//! only for explicit keyboard transfers and returning an unsolicited preview.
 
 use super::{GitCometView, GitCometViewMode, pop_out::PopOutView};
-use gitcomet_state::session::{PortableWindowPlacement, SavedWindowState, WslgWindowPosition};
-use gpui::{AnyWindowHandle, App, AsyncApp, Context, WindowId};
+use gpui::{AnyWindowHandle, App, AsyncApp, WindowId};
 use smol::channel::{Receiver, Sender, unbounded};
 use smol::process::Child;
 use std::cell::Cell;
-use std::collections::HashMap;
-use std::hash::{BuildHasher, RandomState};
-use std::time::Instant;
 
 mod host;
 
@@ -24,20 +20,7 @@ struct Bridge {
 
 impl gpui::Global for Bridge {}
 
-type OnMove = Box<dyn Fn(WslgWindowPosition, &mut App)>;
-
-struct Watch {
-    handle: AnyWindowHandle,
-    tag: String,
-    restore: Option<WslgWindowPosition>,
-    bound_at: Option<Instant>,
-    on_move: OnMove,
-}
-
-type Watches = HashMap<WindowId, Watch>;
-
 enum Request {
-    Watch(Watch),
     Forget(WindowId),
     Focus(Focus),
 }
@@ -65,31 +48,22 @@ impl Focus {
     }
 }
 
-/// Overlap interop startup with renderer initialization. The first HWND
-/// cannot be identified until WSLg maps the main window.
-pub(crate) fn prepare(mode: GitCometViewMode) -> Option<impl FnOnce(&mut App)> {
+pub(crate) fn initialize(mode: GitCometViewMode, cx: &mut App) {
+    use crate::linux_gui_env::LinuxDisplay;
     if mode != GitCometViewMode::Normal
         || !crate::ui_runtime::current().launches_applications()
         || std::env::var_os("WSL_INTEROP").is_none_or(|path| path.is_empty())
-        || std::env::var("WSL2_GUI_APPS_ENABLED").as_deref() != Ok("1")
+        || host::PROGRAM.is_empty()
+        || !matches!(
+            LinuxDisplay::current(),
+            Some(LinuxDisplay::WslgX11 | LinuxDisplay::WslgWayland)
+        )
     {
-        return None;
+        return;
     }
-    let sockets = host::display_sockets()?;
-    let starting =
-        smol::unblock(move || host::same_socket(&sockets.0, sockets.1).then(host::spawn));
-    Some(move |cx: &mut App| {
-        let receiver = install(cx);
-        cx.spawn(async move |cx| {
-            if let Some(first) = starting.await {
-                host::run(receiver, first, cx).await;
-            } else {
-                // A nested compositor or X server can inherit WSLg's environment.
-                cx.update(|cx| cx.remove_global::<Bridge>());
-            }
-        })
+    let requests = install(cx);
+    cx.spawn(async move |cx| host::run(requests, cx).await)
         .detach();
-    })
 }
 
 fn install(cx: &mut App) -> Receiver<Request> {
@@ -115,51 +89,9 @@ fn install(cx: &mut App) -> Receiver<Request> {
     receiver
 }
 
-pub(super) fn watch<V: 'static>(
-    handle: AnyWindowHandle,
-    previous: Option<&PortableWindowPlacement>,
-    cx: &mut Context<V>,
-    on_move: impl Fn(&mut V, WslgWindowPosition, &mut Context<V>) + 'static,
-) {
-    if !cx.has_global::<Bridge>() {
-        return;
-    }
-    let owner = cx.weak_entity();
-    send(
-        Request::Watch(Watch {
-            handle,
-            tag: format!("{:016x}", RandomState::new().hash_one(handle.window_id())),
-            restore: previous.and_then(|p| p.wslg_position),
-            bound_at: None,
-            on_move: Box::new(move |position, cx| {
-                let _ = owner.update(cx, |view, cx| on_move(view, position, cx));
-            }),
-        }),
-        cx,
-    );
-}
-
-pub(super) fn moved(
-    placement: Option<&PortableWindowPlacement>,
-    position: WslgWindowPosition,
-) -> Option<PortableWindowPlacement> {
-    let placement = placement?;
-    if placement.state != SavedWindowState::Windowed || placement.wslg_position == Some(position) {
-        return None;
-    }
-    Some(PortableWindowPlacement {
-        wslg_position: Some(position),
-        ..placement.clone()
-    })
-}
-
 pub(super) fn input_serial(cx: &App) -> Option<u64> {
     cx.try_global::<Bridge>()
         .map(|bridge| bridge.input_serial.get())
-}
-
-pub(crate) fn active(cx: &App) -> bool {
-    cx.has_global::<Bridge>()
 }
 
 /// Starting the interop process may take longer than the interval between
@@ -209,18 +141,6 @@ impl MockHost {
             }
         }
         None
-    }
-
-    pub(super) fn next_window(
-        &self,
-        handle: AnyWindowHandle,
-    ) -> (Option<WslgWindowPosition>, OnMove) {
-        loop {
-            if let Request::Watch(watch) = self.0.try_recv().expect("window registration") {
-                assert_eq!(watch.handle, handle);
-                return (watch.restore, watch.on_move);
-            }
-        }
     }
 }
 
@@ -277,24 +197,4 @@ fn remap_can_reach_the_target_before_windows_activates_it(cx: &mut gpui::TestApp
         .update(cx, |_, window, _| window.remove_window())
         .unwrap();
     assert!(!cx.update(|app| fresh.current(app)));
-}
-
-#[cfg(test)]
-#[test]
-fn host_moves_only_update_the_normal_position() {
-    let position = WslgWindowPosition { x: -850, y: 30 };
-    let origin = WslgWindowPosition { x: 0, y: 0 };
-    let mut placement = PortableWindowPlacement {
-        wslg_position: Some(position),
-        ..Default::default()
-    };
-    assert!(moved(Some(&placement), position).is_none());
-    assert_eq!(
-        moved(Some(&placement), origin).unwrap().wslg_position,
-        Some(origin)
-    );
-    for state in [SavedWindowState::Maximized, SavedWindowState::Fullscreen] {
-        placement.state = state;
-        assert!(moved(Some(&placement), origin).is_none());
-    }
 }

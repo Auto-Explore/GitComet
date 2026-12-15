@@ -183,11 +183,10 @@ pub fn window_top_left_corner(window: &Window) -> Point<Pixels> {
 
 /// The decoration inset the client-side frame pads around the window surface, per
 /// side: `inset` on every edge the compositor has not tiled, nothing for a
-/// native or suppressed frame. `window_frame` pads by it and popovers fit
-/// inside it.
+/// native frame. A square client frame still needs its resize band.
 pub fn frame_insets(decorations: Decorations, inset: Pixels) -> gpui::Edges<Pixels> {
     match decorations {
-        Decorations::Client { tiling } if !should_suppress_window_frame(decorations) => {
+        Decorations::Client { tiling } => {
             let side = |tiled: bool| if tiled { px(0.0) } else { inset };
             gpui::Edges {
                 top: side(tiling.top),
@@ -415,10 +414,18 @@ pub fn window_frame(
 ) -> AnyElement {
     let suppress_frame = should_suppress_window_frame(decorations);
     let insets = frame_insets(decorations, window_frame_visual_inset(ui_scale_percent));
+    // WSLg passes pointer input straight through fully transparent pixels.
+    // Give just the Wayland resize band the lowest nonzero alpha. With a
+    // native title bar XWayland owns resizing and there is no band.
+    let band = if suppress_frame && matches!(decorations, Decorations::Client { .. }) {
+        gpui::rgba(0x00000001)
+    } else {
+        gpui::rgba(0x00000000)
+    };
     let outer = div()
         .id("window_frame")
         .size_full()
-        .bg(gpui::rgba(0x00000000))
+        .bg(band)
         .pt(insets.top)
         .pb(insets.bottom)
         .pl(insets.left)

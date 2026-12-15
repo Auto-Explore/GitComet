@@ -60,6 +60,36 @@ pub(super) struct TitleBarView {
     repo_picker_toggle_bounds: Rc<Cell<Option<Bounds<Pixels>>>>,
 }
 
+fn main_window_controls(
+    theme: AppTheme,
+    window: &Window,
+    cx: &mut gpui::Context<TitleBarView>,
+) -> (Vec<AnyElement>, Vec<AnyElement>) {
+    let is_maximized = window.is_maximized();
+    let control_layout = crate::kit::window_chrome::controls::resolve_visibility(
+        crate::kit::window_chrome::controls::current(cx).mode,
+        cx.button_layout(),
+        cfg!(any(target_os = "linux", target_os = "freebsd")),
+        window.window_decorations(),
+        is_maximized,
+    );
+    let mut render = |button| main_window_control(button, is_maximized, theme, cx);
+    (
+        control_layout
+            .left
+            .into_iter()
+            .flatten()
+            .map(&mut render)
+            .collect::<Vec<_>>(),
+        control_layout
+            .right
+            .into_iter()
+            .flatten()
+            .map(render)
+            .collect::<Vec<_>>(),
+    )
+}
+
 fn main_window_control(
     button: gpui::WindowButton,
     is_maximized: bool,
@@ -544,32 +574,12 @@ impl Render for TitleBarView {
                 }
             }));
 
-        let is_maximized = window.is_maximized();
-        let control_layout = crate::kit::window_chrome::controls::resolve_visibility(
-            crate::kit::window_chrome::controls::current(cx).mode,
-            cx.button_layout(),
-            cfg!(any(target_os = "linux", target_os = "freebsd")),
-            window.window_decorations(),
-            is_maximized,
-        );
-        let (left_controls, right_controls) = if is_macos {
+        let native_title_bar =
+            crate::linux_gui_env::LinuxGuiEnvironment::has_native_title_bar(window);
+        let (left_controls, right_controls) = if is_macos || native_title_bar {
             (Vec::new(), Vec::new())
         } else {
-            let mut render = |button| main_window_control(button, is_maximized, theme, cx);
-            (
-                control_layout
-                    .left
-                    .into_iter()
-                    .flatten()
-                    .map(&mut render)
-                    .collect::<Vec<_>>(),
-                control_layout
-                    .right
-                    .into_iter()
-                    .flatten()
-                    .map(render)
-                    .collect::<Vec<_>>(),
-            )
+            main_window_controls(theme, window, cx)
         };
         let has_left_controls = !left_controls.is_empty();
 
@@ -600,9 +610,8 @@ impl Render for TitleBarView {
                 d.child(repo_picker_toggle)
             });
 
-        // Browser-style: when repositories are open, the repo tabs live in the
-        // title bar's middle. Keep a fixed draggable strip beside them so the
-        // window can still be moved by the empty title-bar area.
+        // Reserve a drag strip only when the app provides the title bar.
+        // A native title bar leaves the full row available for tabs.
         let repo_tabs = if repo_tabs_enabled {
             self.root_view
                 .upgrade()
@@ -625,13 +634,15 @@ impl Render for TitleBarView {
                         .overflow_hidden()
                         .child(repo_tabs),
                 )
-                .child(
-                    div()
-                        .flex()
-                        .flex_none()
-                        .w(px(REPO_TABS_TRAILING_DRAG_WIDTH_PX))
-                        .h_full(),
-                )
+                .when(!native_title_bar, |row| {
+                    row.child(
+                        div()
+                            .flex()
+                            .flex_none()
+                            .w(px(REPO_TABS_TRAILING_DRAG_WIDTH_PX))
+                            .h_full(),
+                    )
+                })
                 .into_any_element()
         } else {
             div().flex_1().h_full().into_any_element()

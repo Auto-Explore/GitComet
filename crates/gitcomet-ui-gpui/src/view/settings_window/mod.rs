@@ -15,7 +15,7 @@ use gitcomet_state::model::{
     AutoFetchInterval, AutoFetchSettings, DefaultTagType, GitLogTagFetchMode,
 };
 use gitcomet_state::session::ExternalCodeEditorSetting;
-use gpui::{Stateful, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions};
+use gpui::{Stateful, TitlebarOptions, WindowBounds, WindowOptions};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
@@ -903,7 +903,7 @@ fn settings_window_options_for_scale(
     bounds: Bounds<Pixels>,
     ui_scale_percent: u32,
 ) -> WindowOptions {
-    crate::app::with_main_window_background(WindowOptions {
+    crate::app::with_window_appearance(WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(settings_window_min_size_for_percent(ui_scale_percent)),
         titlebar: Some(settings_window_titlebar_options()),
@@ -911,7 +911,6 @@ fn settings_window_options_for_scale(
             gitcomet_core::identity::current()
                 .window_app_id(gitcomet_core::identity::WindowKind::Settings),
         ),
-        window_decorations: Some(WindowDecorations::Client),
         icon: crate::assets::window_icon(),
         is_movable: true,
         is_resizable: true,
