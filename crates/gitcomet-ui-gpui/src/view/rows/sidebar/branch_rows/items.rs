@@ -66,28 +66,22 @@ impl SidebarPaneView {
             .children(focus_eye)
             .child(ctx.tree_icon_slot("icons/tag.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX))
             .child(
-                components::FadingText::new(
-                    div()
-                        .text_size(theme.ui_text(14.0))
-                        .text_color(label_color)
-                        .child(filtered_label_element(
+                div()
+                    .debug_selector(move || format!("tag_label_{ix}"))
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .child(
+                        ref_name_text(
                             name.clone(),
                             None,
                             &ctx.filter_query,
                             label_color,
                             theme.colors.accent.foreground,
-                            theme.ui_text(14.0).into(),
-                            FontWeight::NORMAL,
-                            cx,
-                        )),
-                    row_style.resolved_background(row_state),
-                )
-                .hover_bg(
-                    row_group.clone(),
-                    row_style.resolved_hover_background(row_state),
-                )
-                .render(ctx.ui_scale_percent)
-                .flex_1(),
+                            theme.ui_text(14.0),
+                        )
+                        .render(cx),
+                    ),
             )
             .child(ctx.time_or_actions(
                 format!("tag_age_{ix}"),
@@ -198,15 +192,12 @@ impl SidebarPaneView {
         ctx: &SidebarRowContext,
         ix: usize,
         path: &std::path::Path,
-    ) -> Option<AnyElement> {
+    ) -> Option<WorktreeChanges> {
         let (added, modified, deleted) = self.worktree_change_counts(path)?;
         let theme = ctx.theme;
+        let warning = theme.colors.status.warning.foreground;
         let counts = [
-            (
-                "icons/pencil.svg",
-                theme.colors.status.warning.foreground,
-                modified,
-            ),
+            ("icons/pencil.svg", warning, modified),
             (
                 "icons/plus.svg",
                 theme.colors.status.success.foreground,
@@ -218,28 +209,56 @@ impl SidebarPaneView {
                 deleted,
             ),
         ];
-        if counts.iter().all(|(_, _, count)| *count == 0) {
-            return None;
-        }
-        Some(
+        let count = |(icon, color, count): (&'static str, gpui::Rgba, usize)| {
             div()
-                .debug_selector(move || format!("worktree_dirty_counts_{ix}"))
-                .flex_none()
                 .flex()
                 .items_center()
-                .gap(ctx.px(6.0))
-                .children(counts.into_iter().filter(|(_, _, count)| *count > 0).map(
-                    |(icon, color, count)| {
-                        div()
-                            .flex()
-                            .items_center()
-                            .gap(ctx.px(2.0))
-                            .child(ctx.svg_icon(icon, color, 11.0))
-                            .child(count.to_string())
-                    },
-                ))
+                .gap(ctx.px(2.0))
+                .child(ctx.svg_icon(icon, color, 11.0))
+                .child(count.to_string())
+        };
+        let kinds = counts.iter().filter(|(_, _, count)| *count > 0).count();
+        if kinds == 0 {
+            return None;
+        }
+        let breakdown = div()
+            .debug_selector(move || format!("worktree_dirty_counts_{ix}"))
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(ctx.px(6.0))
+            .children(
+                counts
+                    .into_iter()
+                    .filter(|(_, _, count)| *count > 0)
+                    .map(count),
+            );
+        if kinds == 1 {
+            return Some(WorktreeChanges {
+                counts: breakdown.into_any_element(),
+                total: None,
+            });
+        }
+        // Several kinds fold to their total where the breakdown does not fit.
+        // The total's place is sized by its digits, with no text measured.
+        let total = added + modified + deleted;
+        let digits = total.checked_ilog10().unwrap_or(0) + 1;
+        let place_width = ctx.px(WORKTREE_CHANGE_TOTAL_MARK_PX + 7.0 * digits as f32);
+        let fold = components::FoldPlace::default();
+        let short = div().size_full().flex().items_center().child(
+            count(("icons/pencil.svg", warning, total))
+                .debug_selector(move || format!("worktree_dirty_total_{ix}")),
+        );
+        Some(WorktreeChanges {
+            counts: fold
+                .fold(breakdown.ml(-(place_width + ctx.part_gap())), short)
                 .into_any_element(),
-        )
+            total: Some((
+                fold.mark(div().flex_none().w(place_width).h_full())
+                    .into_any_element(),
+                place_width,
+            )),
+        })
     }
 
     fn worktree_row_selected(
@@ -326,7 +345,8 @@ impl SidebarPaneView {
         };
 
         // One line: what is checked out names the row, and the folder follows
-        // only when it says something the branch has not.
+        // only when it says something the branch has not. Detached or missing
+        // leads the status at the row's end.
         let attached = head.branch();
         let label: SharedString = attached.cloned().unwrap_or_else(|| name.clone());
         let folder_note = attached
@@ -342,33 +362,25 @@ impl SidebarPaneView {
         } else {
             None
         };
-        let note = |selector: String, text: SharedString, color: gpui::Rgba| {
-            div()
-                .debug_selector(move || selector.clone())
-                .min_w(px(0.0))
-                .overflow_hidden()
-                .flex()
-                .items_center()
-                .gap(ctx.gap())
-                .text_size(theme.ui_text(12.0))
-                .text_color(theme.colors.foreground.secondary)
-                .child("\u{b7}")
-                .child(
-                    components::TruncatedText::new(text.clone(), theme.ui_text(12.0))
-                        .highlights(search_label_highlights(
-                            &ctx.filter_query,
-                            &text,
-                            theme.colors.accent.foreground,
-                        ))
-                        // Explicit: TruncatedText's deferred measure misses ancestor colours.
-                        .text_color(color)
-                        .render(cx),
-                )
+        let note_text = |text: SharedString, color: gpui::Rgba| {
+            components::TruncatedText::new(text.clone(), theme.ui_text(12.0))
+                .highlights(search_label_highlights(
+                    &ctx.filter_query,
+                    &text,
+                    theme.colors.accent.foreground,
+                ))
+                // Explicit: TruncatedText's deferred measure misses ancestor colours.
+                .text_color(color)
+                .render(cx)
         };
-        let name_line = div()
-            .flex_1()
-            .min_w(px(0.0))
-            .text_size(theme.ui_text(14.0))
+        // Short of room, the folder note takes only what the name leaves,
+        // then the name shortens to its floor. Then the status gives way to
+        // keep that much name, each step an inner line of the next: the
+        // state note first, since the row's icon says the same, then the
+        // changes fold to their total, then the arrows go, then the total.
+        let gap = ctx.part_gap();
+        let floor = || ctx.name_floor(&label, ROW_NAME_FLOOR_PX);
+        let mut middle = div()
             .flex()
             .items_center()
             .overflow_hidden()
@@ -379,65 +391,103 @@ impl SidebarPaneView {
                     .min_w(px(0.0))
                     .overflow_hidden()
                     .child(
-                        components::TruncatedText::new(label.clone(), theme.ui_text(14.0))
-                            .id(("worktree_path_text", ix))
-                            .highlights(search_label_highlights(
-                                &ctx.filter_query,
-                                &label,
-                                theme.colors.accent.foreground,
-                            ))
-                            // Explicit: TruncatedText's deferred measure misses ancestor colours.
-                            .text_color(name_color)
-                            .render(cx),
+                        ref_name_text(
+                            label.clone(),
+                            None,
+                            &ctx.filter_query,
+                            name_color,
+                            theme.colors.accent.foreground,
+                            theme.ui_text(14.0),
+                        )
+                        .id(("worktree_path_text", ix))
+                        .render(cx),
                     ),
             )
             .when_some(folder_note, |line, folder| {
-                line.child(note(
-                    format!("worktree_folder_note_{ix}"),
-                    folder,
-                    theme.colors.foreground.secondary,
-                ))
-            })
-            .when_some(state_note, |line, (text, color)| {
-                line.child(note(format!("worktree_state_note_{ix}"), text, color))
-            })
-            // An extension's detail reads as one more note, e.g. a merge state.
-            .when_some(
-                patch.as_ref().and_then(|patch| patch.detail.as_ref()),
-                |line, detail| {
+                line.child(
+                    ctx.gives_way(
+                        div()
+                            .debug_selector(move || format!("worktree_folder_note_{ix}"))
+                            .flex()
+                            .items_center()
+                            .gap(ctx.gap())
+                            .child(div().flex_none().child("\u{b7}"))
+                            .child(note_text(folder, theme.colors.foreground.secondary)),
+                        ctx.px(5.0),
+                    ),
+                )
+            });
+        let detail = patch.as_ref().and_then(|patch| patch.detail.as_ref());
+        if state_note.is_some() || detail.is_some() {
+            middle = ctx
+                .fitted_line(gap)
+                .child(ctx.lead_box(floor(), middle))
+                .when_some(state_note, |line, (text, color)| {
                     line.child(
-                        ctx.detail_spans(&detail.spans, format!("worktree_extension_detail_{ix}"))
-                            .text_size(theme.ui_text(12.0))
-                            .text_color(theme.colors.foreground.secondary),
+                        div()
+                            .debug_selector(move || format!("worktree_state_note_{ix}"))
+                            .flex_none()
+                            .child(note_text(text, color)),
                     )
-                },
-            );
-        let trailing = div()
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(ctx.part_gap())
+                })
+                // An extension's detail reads as one more note, e.g. a merge state.
+                .when_some(detail, |line, detail| {
+                    line.child(
+                        ctx.detail_spans(&detail.spans, format!("worktree_extension_detail_{ix}")),
+                    )
+                });
+        }
+        let mut outer_floor = floor();
+        let mut lone_count = None;
+        match dirty_counts {
+            Some(WorktreeChanges {
+                counts,
+                total: Some((place, place_width)),
+            }) => {
+                middle = ctx
+                    .fitted_line(gap)
+                    .child(ctx.lead_box(floor(), middle))
+                    .child(place)
+                    .child(counts);
+                // The outer line keeps room for the total, so the arrows
+                // go before it does.
+                outer_floor = div()
+                    .flex_none()
+                    .flex()
+                    .child(outer_floor)
+                    .child(div().flex_none().w(place_width + gap));
+            }
+            Some(WorktreeChanges {
+                counts,
+                total: None,
+            }) => lone_count = Some(counts),
+            None => {}
+        }
+        let line = ctx
+            .fitted_line(gap)
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
             .text_size(theme.ui_text(12.0))
             .text_color(theme.colors.foreground.secondary)
-            .children(dirty_counts)
+            .child(ctx.lead_box(outer_floor, middle))
+            .children(lone_count)
             // Push and pull marks sit nearest the time, as on a branch row.
             .children(worktree_sync_marks)
             .children(patch.as_ref().and_then(|patch| {
                 ctx.trailing_spans(&patch.trailing, format!("worktree_extension_spans_{ix}"))
-            }))
-            .child(
-                ctx.time_or_actions(
-                    format!("worktree_activity_{ix}"),
-                    row_group.clone(),
-                    Some(activity.clone()),
-                    context_menu_active,
-                    worktree_menu
-                        .clone()
-                        .invoked_by(context_menu_invoker.clone()),
-                    Some(menu_key.clone()),
-                    cx,
-                ),
-            );
+            }));
+        let time = ctx.time_or_actions(
+            format!("worktree_activity_{ix}"),
+            row_group.clone(),
+            Some(activity.clone()),
+            context_menu_active,
+            worktree_menu
+                .clone()
+                .invoked_by(context_menu_invoker.clone()),
+            Some(menu_key.clone()),
+            cx,
+        );
         // The lead column says what the row is: this tab's worktree, a missing
         // folder, a detached HEAD, or a branch in its lane colour.
         let lane_color = lane_rgba(
@@ -527,8 +577,8 @@ impl SidebarPaneView {
                 }
             })
             .child(lead.debug_selector(move || format!("worktree_icon_{ix}")))
-            .child(name_line)
-            .child(trailing)
+            .child(line)
+            .child(time)
             .on_activate(
                 false,
                 controls::ControlActivation::Composite,
@@ -572,6 +622,17 @@ impl SidebarPaneView {
 
 /// The worktree this tab is in, in a tooltip: a folder with a check.
 const CURRENT_WORKTREE_ICON_PATH: &str = "icons/folder_check.svg";
+
+/// A worktree's uncommitted changes as its row draws them.
+struct WorktreeChanges {
+    /// One count, or the breakdown that folds to its total.
+    counts: AnyElement,
+    /// The place the total takes on the line, and its width.
+    total: Option<(AnyElement, Pixels)>,
+}
+
+/// A change total's icon and the gap before its digits.
+const WORKTREE_CHANGE_TOTAL_MARK_PX: f32 = 14.0;
 
 /// The dot that stands for a worktree's branch, in that branch's lane colour.
 const WORKTREE_LANE_DOT_PX: f32 = 7.0;

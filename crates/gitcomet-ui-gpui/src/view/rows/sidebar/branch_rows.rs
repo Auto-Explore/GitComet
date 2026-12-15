@@ -77,9 +77,11 @@ const BRANCH_BADGE_GAP_PX: f32 = 3.0;
 /// narrow enough that the pill always fits the pane — which is what
 /// keeps every row's badge on one right edge.
 const BRANCH_WORKTREE_BADGE_MAX_W_PX: f32 = 140.0;
-/// The least a branch row keeps for its name beside its badges: about five
-/// characters, enough to tell sibling branches apart.
-const BRANCH_LABEL_MIN_W_PX: f32 = 44.0;
+/// The least a branch row keeps for its name before its worktree badge folds
+/// to its icon: about ten letters, enough to tell sibling branches apart.
+const BRANCH_NAME_FLOOR_PX: f32 = 80.0;
+/// A worktree badge folded to its icon: the icon, its padding and its border.
+const BRANCH_WORKTREE_ICON_BADGE_W_PX: f32 = 23.0;
 /// Gap between a row's trailing badge and the row's right edge, shared
 /// by every row (headers included) so the badges land on one edge.
 /// The expanded sidebar adds its content inset here so full-width
@@ -87,6 +89,12 @@ const BRANCH_LABEL_MIN_W_PX: f32 = 44.0;
 const BRANCH_ROW_TRAILING_PAD_PX: f32 = 4.0;
 /// Between the parts of a one-line row: its name group, its counts and its time.
 const ROW_PART_GAP_PX: f32 = 8.0;
+/// The least a note that gives way is drawn at: its mark, about four
+/// characters and an ellipsis. Narrower, it is left out whole.
+const ROW_NOTE_MIN_W_PX: f32 = 48.0;
+/// The least a name keeps before the status after it gives way: three letters
+/// at each end and the ellipsis between them.
+const ROW_NAME_FLOOR_PX: f32 = 60.0;
 const MORE_ACTIONS_GLYPH_PX: f32 = 15.0;
 pub(in crate::view) const MORE_ACTIONS_TOOLTIP: &str = "More actions";
 
@@ -484,6 +492,111 @@ impl SidebarRowContext {
 
     fn tree_icon_slot(&self, path: &'static str, color: gpui::Rgba, size_px: f32) -> gpui::Div {
         self.icon_slot(self.svg_icon(path, color, size_px))
+    }
+
+    /// The part of a one-line row that gives way first: it takes only the
+    /// room the parts before it leave, and is not drawn once that is too
+    /// little to read. Layout alone decides, so a row costs no measuring.
+    /// `gap` is the line's own gap: the part brings it along as a spacer, so
+    /// that, left out, it costs the line nothing.
+    pub(in crate::view) fn gives_way(
+        &self,
+        part: gpui::Div,
+        gap: Pixels,
+    ) -> components::PaintedWhen {
+        components::painted_when_at_least(
+            self.px(ROW_NOTE_MIN_W_PX) + gap,
+            div()
+                .flex_1()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .ml(-gap)
+                .flex()
+                .items_center()
+                .child(div().flex_none().w(gap))
+                .child(part.flex_1().min_w(px(0.0)).overflow_hidden()),
+        )
+    }
+
+    /// A line of a one-line row whose parts stay whole: a [`Self::lead_box`],
+    /// then the parts the caller adds. In a pane too narrow for them all, the
+    /// last parts wrap onto a second line the row never shows, and the lead
+    /// gets their room. Lines nest, a line as the next one's lead, and the
+    /// inner line's parts are then the first to go. Layout alone decides, so
+    /// a row costs no measuring.
+    pub(in crate::view) fn fitted_line(&self, gap: Pixels) -> gpui::Div {
+        div()
+            .flex()
+            .flex_wrap()
+            .content_start()
+            .items_center()
+            .overflow_hidden()
+            .gap_x(gap)
+            .gap_y(px(0.0))
+    }
+
+    /// The lead of a [`Self::fitted_line`]: it takes the room the line's
+    /// parts leave, and never less than `floor`, which is laid out in it.
+    /// `content` is laid over the box, so its own width asks for nothing.
+    pub(in crate::view) fn lead_box(&self, floor: gpui::Div, content: gpui::Div) -> gpui::Div {
+        div()
+            .relative()
+            .h_full()
+            .flex_1()
+            .flex()
+            .child(floor)
+            .child(content.absolute().inset_0())
+    }
+
+    /// The least room a row keeps for `name`: `floor`, or the name's own
+    /// width when that is less, taken from a copy of the name that is laid
+    /// out and never drawn.
+    pub(in crate::view) fn name_floor(&self, name: &SharedString, floor: f32) -> gpui::Div {
+        let strut = div().flex_none().h(px(0.0));
+        // No letter is under 3px wide, so a name this long is past the floor
+        // and needs no copy.
+        if name.len() as f32 * 3.0 > floor {
+            return strut.w(self.px(floor));
+        }
+        strut
+            .max_w(self.px(floor))
+            .overflow_hidden()
+            .whitespace_nowrap()
+            .text_size(self.theme.ui_text(14.0))
+            .child(components::painted_when(|| false, name.clone()))
+    }
+
+    /// The branch a stash was made on, or a submodule has checked out, as a
+    /// note: the branch mark and the name.
+    fn branch_note(
+        &self,
+        selector: String,
+        text_id: impl Into<gpui::ElementId>,
+        branch: Option<SharedString>,
+        cx: &gpui::Context<SidebarPaneView>,
+    ) -> gpui::Div {
+        let secondary = self.theme.colors.foreground.secondary;
+        div()
+            .debug_selector(move || selector.clone())
+            .flex()
+            .items_center()
+            .gap(self.px(3.0))
+            .child(
+                self.svg_icon("icons/git_branch.svg", secondary, 10.0)
+                    .flex_none(),
+            )
+            .child(
+                match branch {
+                    Some(branch) => {
+                        components::TruncatedText::new(branch, self.theme.ui_text(12.0))
+                            .profile(REF_NAME_TRUNCATION)
+                    }
+                    None => components::TruncatedText::new("detached", self.theme.ui_text(12.0)),
+                }
+                .id(text_id)
+                .text_color(secondary)
+                .render(cx),
+            )
     }
 
     pub(in crate::view) fn part_gap(&self) -> Pixels {
@@ -1007,8 +1120,40 @@ impl SidebarRowContext {
         cx: &mut gpui::Context<SidebarPaneView>,
     ) -> gpui::Div {
         let theme = self.theme;
-        let slot = components::control_height(self.scale);
         let actions_selector = format!("{time_selector}_actions");
+        let time = time.map(|time| {
+            div()
+                .debug_selector(move || time_selector.clone())
+                .whitespace_nowrap()
+                .text_size(theme.ui_text(12.0))
+                .text_color(theme.colors.foreground.secondary)
+                .child(time)
+        });
+        self.end_or_actions(
+            actions_selector,
+            row_group,
+            time,
+            menu_open,
+            menu,
+            extension_key,
+            cx,
+        )
+    }
+
+    /// [`Self::time_or_actions`] for any text that ends a row, such as a
+    /// submodule's SHA.
+    pub(in crate::view) fn end_or_actions(
+        &self,
+        actions_selector: String,
+        row_group: SharedString,
+        end: Option<gpui::Div>,
+        menu_open: bool,
+        menu: PopoverRequest,
+        extension_key: Option<gitcomet_extension_api::BuiltinRowKey>,
+        cx: &mut gpui::Context<SidebarPaneView>,
+    ) -> gpui::Div {
+        let theme = self.theme;
+        let slot = components::control_height(self.scale);
         let button = more_actions_button(
             actions_selector.clone(),
             theme,
@@ -1030,14 +1175,6 @@ impl SidebarRowContext {
         .w(slot)
         .h(slot)
         .gitcomet_tooltip(theme, MORE_ACTIONS_TOOLTIP.into());
-        let time = time.map(|time| {
-            div()
-                .debug_selector(move || time_selector.clone())
-                .whitespace_nowrap()
-                .text_size(theme.ui_text(12.0))
-                .text_color(theme.colors.foreground.secondary)
-                .child(time)
-        });
         let actions = div()
             .debug_selector(move || actions_selector.clone())
             .absolute()
@@ -1047,11 +1184,11 @@ impl SidebarRowContext {
             .flex()
             .items_center()
             .child(button);
-        let (time, actions) = if menu_open {
-            (time.map(|time| time.invisible()), actions)
+        let (end, actions) = if menu_open {
+            (end.map(|end| end.invisible()), actions)
         } else {
             (
-                time.map(|time| time.group_hover_style(row_group.clone(), |time| time.invisible())),
+                end.map(|end| end.group_hover_style(row_group.clone(), |end| end.invisible())),
                 actions
                     .invisible()
                     .group_hover_style(row_group, |actions| actions.visible()),
@@ -1065,7 +1202,7 @@ impl SidebarRowContext {
             .flex()
             .items_center()
             .justify_end()
-            .children(time)
+            .children(end)
             .child(actions)
     }
 

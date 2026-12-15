@@ -1,5 +1,5 @@
-//! Submodule rows: the folder name and status, then where it lives, the commit
-//! it has checked out and the branch.
+//! Submodule rows: the folder name, where it lives and its branch, then its
+//! status and the commit it has checked out.
 
 use super::*;
 
@@ -85,7 +85,7 @@ impl SidebarPaneView {
             .into_any_element()
     }
 
-    /// One submodule on two lines; double-click opens it.
+    /// One submodule; double-click opens it.
     pub(super) fn sidebar_submodule_item_row(
         this: &Self,
         ctx: &SidebarRowContext,
@@ -143,94 +143,18 @@ impl SidebarPaneView {
         let menu =
             PopoverKind::submodule(repo_id, SubmodulePopoverKind::Menu { path: path.clone() });
 
-        let name_line = div()
-            .min_w(px(0.0))
+        // Short of room, the branch gives way first, then the folder, then
+        // the name shortens. The SHA ends every row in one column.
+        let notes = div()
             .flex()
             .items_center()
-            .overflow_hidden()
-            .gap(ctx.px(5.0))
-            .child(
-                div()
-                    .debug_selector(move || format!("submodule_label_{ix}"))
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .child(
-                        components::TruncatedText::new(name.clone(), theme.ui_text(14.0))
-                            .id(("submodule_name_text", ix))
-                            .highlights(search_label_highlights(
-                                &ctx.filter_query,
-                                &name,
-                                theme.colors.accent.foreground,
-                            ))
-                            // Explicit: TruncatedText's deferred measure misses ancestor colours.
-                            .text_color(theme.colors.foreground.primary)
-                            .render(cx),
-                    ),
-            )
-            .when_some(badge_label, |line, badge_label| {
-                let invoker = format!("status_{context_menu_invoker}").into();
-                line.child(
-                    div()
-                        .id(("submodule_status", ix))
-                        .debug_selector(move || format!("submodule_status_{ix}"))
-                        .flex_none()
-                        .flex()
-                        .items_center()
-                        .px(ctx.px(4.0))
-                        .rounded(px(theme.radii.pill))
-                        .border_1()
-                        .border_color(with_alpha(
-                            secondary,
-                            if theme.is_dark { 0.32 } else { 0.24 },
-                        ))
-                        .bg(with_alpha(
-                            theme.colors.surface.panel,
-                            if theme.is_dark { 0.9 } else { 0.7 },
-                        ))
-                        .text_size(theme.ui_text(11.0))
-                        .text_color(secondary)
-                        .when(ctx.active_menu() == Some(&invoker), |badge| {
-                            let open = crate::view::lane_colors::ChipColors::menu_open(theme);
-                            badge
-                                .bg(open.bg)
-                                .border_color(open.border)
-                                .text_color(theme.colors.foreground.emphasis)
-                        })
-                        .on_pointer_click(
-                            MouseButton::Right,
-                            sidebar_menu_click(
-                                menu.clone().invoked_by(invoker),
-                                Some(menu_key.clone()),
-                                cx,
-                            ),
-                        )
-                        .child(badge_label),
-                )
-            });
-        let name_line = match &patch {
-            Some(patch) => name_line.children(
-                ctx.trailing_spans(&patch.trailing, format!("submodule_extension_spans_{ix}")),
-            ),
-            None => name_line,
-        };
-        let detail_line = div()
-            .id(("submodule_detail", ix))
-            .debug_selector(move || format!("submodule_detail_{ix}"))
-            // The detail shares the row's one line and takes what the name leaves.
-            .flex_1()
-            .min_w(px(0.0))
-            .flex()
-            .items_center()
-            .gap(ctx.gap())
-            .overflow_hidden()
+            .gap(ctx.part_gap())
             .text_size(theme.ui_text(12.0))
             .text_color(secondary)
-            .when_some(parent, |line, parent| {
-                line.child(
+            .when_some(parent, |notes, parent| {
+                notes.child(
                     div()
                         .debug_selector(move || format!("submodule_parent_{ix}"))
-                        .flex_1()
                         .min_w(px(0.0))
                         .overflow_hidden()
                         .child(
@@ -246,48 +170,112 @@ impl SidebarPaneView {
                         ),
                 )
             })
-            .when_some(sha, |line, sha| {
-                line.child(
-                    div()
-                        .debug_selector(move || format!("submodule_sha_{ix}"))
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .font_family(crate::view::UI_MONOSPACE_FONT_FAMILY)
-                        .text_color(sha_color)
-                        .child(sha),
-                )
-            })
             // Only a loaded submodule has a HEAD to name.
-            .when(checked_out_head.is_some(), |line| {
-                line.child(
-                    div()
-                        .debug_selector(move || format!("submodule_branch_{ix}"))
-                        .flex()
-                        .flex_shrink(1.0)
-                        .min_w(px(0.0))
-                        .items_center()
-                        .gap(ctx.px(3.0))
-                        .overflow_hidden()
-                        .child(ctx.svg_icon("icons/git_branch.svg", secondary, 10.0))
-                        .child(
-                            components::TruncatedText::new(
-                                branch.clone().unwrap_or_else(|| "detached".into()),
-                                theme.ui_text(12.0),
-                            )
-                            .id(("submodule_branch_text", ix))
-                            .text_color(secondary)
-                            .render(cx),
-                        ),
+            .when(checked_out_head.is_some(), |notes| {
+                notes.child(ctx.gives_way(
+                    ctx.branch_note(
+                        format!("submodule_branch_{ix}"),
+                        ("submodule_branch_text", ix),
+                        branch.clone(),
+                        cx,
+                    ),
+                    ctx.part_gap(),
+                ))
+            });
+        let status_badge = badge_label.map(|badge_label| {
+            let invoker = format!("status_{context_menu_invoker}").into();
+            div()
+                .id(("submodule_status", ix))
+                .debug_selector(move || format!("submodule_status_{ix}"))
+                .flex_none()
+                .flex()
+                .items_center()
+                .px(ctx.px(4.0))
+                .rounded(px(theme.radii.pill))
+                .border_1()
+                .border_color(with_alpha(
+                    secondary,
+                    if theme.is_dark { 0.32 } else { 0.24 },
+                ))
+                .bg(with_alpha(
+                    theme.colors.surface.panel,
+                    if theme.is_dark { 0.9 } else { 0.7 },
+                ))
+                .text_size(theme.ui_text(11.0))
+                .text_color(secondary)
+                .when(ctx.active_menu() == Some(&invoker), |badge| {
+                    let open = crate::view::lane_colors::ChipColors::menu_open(theme);
+                    badge
+                        .bg(open.bg)
+                        .border_color(open.border)
+                        .text_color(theme.colors.foreground.emphasis)
+                })
+                .on_pointer_click(
+                    MouseButton::Right,
+                    sidebar_menu_click(
+                        menu.clone().invoked_by(invoker),
+                        Some(menu_key.clone()),
+                        cx,
+                    ),
                 )
-            })
+                .child(badge_label)
+        });
+        let name_and_notes = div()
+            .gap(ctx.part_gap())
+            .child(
+                div()
+                    .debug_selector(move || format!("submodule_label_{ix}"))
+                    .min_w(px(0.0))
+                    .overflow_hidden()
+                    .child(
+                        components::TruncatedText::new(name.clone(), theme.ui_text(14.0))
+                            .id(("submodule_name_text", ix))
+                            .highlights(search_label_highlights(
+                                &ctx.filter_query,
+                                &name,
+                                theme.colors.accent.foreground,
+                            ))
+                            // Explicit: TruncatedText's deferred measure misses ancestor colours.
+                            .text_color(theme.colors.foreground.primary)
+                            .render(cx),
+                    ),
+            )
+            .children(patch.as_ref().and_then(|patch| {
+                ctx.trailing_spans(&patch.trailing, format!("submodule_extension_spans_{ix}"))
+            }))
+            .child(ctx.gives_way(notes, ctx.part_gap()));
+        // The status stays whole after them, unless the pane is too narrow
+        // for it and the name's first letters; then the icon's colour alone
+        // says the status.
+        let line = ctx
+            .fitted_line(ctx.part_gap())
+            .flex_1()
+            .min_w(px(0.0))
+            .h_full()
+            .child(ctx.lead_box(
+                ctx.name_floor(&name, ROW_NAME_FLOOR_PX),
+                name_and_notes.flex().items_center().overflow_hidden(),
+            ))
+            .children(status_badge)
             .when_some(
                 patch.as_ref().and_then(|patch| patch.detail.as_ref()),
                 |line, detail| {
                     line.child(
-                        ctx.detail_spans(&detail.spans, format!("submodule_extension_detail_{ix}")),
+                        ctx.detail_spans(&detail.spans, format!("submodule_extension_detail_{ix}"))
+                            .text_size(theme.ui_text(12.0))
+                            .text_color(secondary),
                     )
                 },
             );
+        let sha = sha.map(|sha| {
+            div()
+                .debug_selector(move || format!("submodule_sha_{ix}"))
+                .whitespace_nowrap()
+                .font_family(crate::view::UI_MONOSPACE_FONT_FAMILY)
+                .text_size(theme.ui_text(12.0))
+                .text_color(sha_color)
+                .child(sha)
+        });
 
         let repo_workdir_for_open = ctx.repo_workdir.clone();
         let path_for_open = path.clone();
@@ -327,20 +315,11 @@ impl SidebarPaneView {
                 }
             })
             .child(ctx.tree_icon_slot("icons/box.svg", icon_color, BRANCH_TREE_ICON_PX))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .flex()
-                    .items_center()
-                    .gap(ctx.part_gap())
-                    .child(name_line)
-                    .child(detail_line),
-            )
-            .child(ctx.time_or_actions(
-                format!("submodule_end_{ix}"),
+            .child(line)
+            .child(ctx.end_or_actions(
+                format!("submodule_end_{ix}_actions"),
                 row_group.clone(),
-                None,
+                sha,
                 context_menu_active,
                 menu.clone().invoked_by(context_menu_invoker.clone()),
                 Some(menu_key.clone()),

@@ -172,67 +172,49 @@ impl SidebarPaneView {
                     BRANCH_TREE_ICON_PX,
                 )
                 .debug_selector(move || format!("sidebar_branch_icon_{surface:?}_{ix}")),
-            )
-            .child(
-                // Long branch names run into the trailing badges;
-                // fade them into the row instead of slicing a glyph.
-                components::FadingText::new(
-                    div()
-                        .text_size(theme.ui_text(14.0))
-                        .text_color(branch_selected_label_color)
-                        .child(filtered_label_element(
-                            label,
-                            Some(&name),
-                            &ctx.filter_query,
-                            branch_selected_label_color,
-                            theme.colors.accent.foreground,
-                            gpui::rems(0.875).into(),
-                            FontWeight::NORMAL,
-                            cx,
-                        )),
-                    row_style.resolved_background(row_state),
-                )
-                .hover_bg(
-                    row_group.clone(),
-                    row_style.resolved_hover_background(row_state),
-                )
-                .render(ctx.ui_scale_percent)
-                .flex_1()
-                // The name is what the row is for: in a narrow pane the
-                // worktree badge gives way before the name's first letters do.
-                .min_w(ctx.px(BRANCH_LABEL_MIN_W_PX)),
             );
 
-        let show_branch_badges = divergence_behind.is_some()
-            || divergence_ahead.is_some()
-            || matches!(
-                upstream,
-                crate::view::branch_sidebar::SidebarUpstream::Gone
-                    | crate::view::branch_sidebar::SidebarUpstream::Unlinked
-            )
-            || (is_upstream && section == BranchSection::Remote)
-            || worktree_badge_path.is_some();
-        let mut end_accessories = div()
-            .ml_auto()
-            .flex_shrink(1.0)
+        // The name is what the row is for. Short of room it shortens to its
+        // floor; then the worktree badge folds to its icon, and what is
+        // left of the row's end goes, to keep that much name.
+        let mut line = ctx
+            .fitted_line(badge_gap_px)
+            .flex_1()
             .min_w(px(0.0))
-            .flex()
-            .items_center()
-            .gap(badge_gap_px);
-
-        end_accessories = end_accessories.children(ctx.sync_marks(
-            "branch",
-            ix,
-            divergence_ahead,
-            divergence_behind,
-            upstream,
-        ));
+            .h_full()
+            .child(
+                ctx.lead_box(
+                    ctx.name_floor(&label, BRANCH_NAME_FLOOR_PX),
+                    div()
+                        .debug_selector(move || format!("sidebar_branch_label_{ix}"))
+                        .flex()
+                        .items_center()
+                        .overflow_hidden()
+                        .child(
+                            ref_name_text(
+                                label,
+                                Some(&name),
+                                &ctx.filter_query,
+                                branch_selected_label_color,
+                                theme.colors.accent.foreground,
+                                gpui::rems(0.875),
+                            )
+                            .render(cx),
+                        ),
+                ),
+            )
+            // An extension's spans follow the name.
+            .children(patch.as_ref().and_then(|patch| {
+                ctx.trailing_spans(&patch.trailing, format!("branch_extension_spans_{ix}"))
+            }))
+            .children(ctx.sync_marks("branch", ix, divergence_ahead, divergence_behind, upstream));
 
         if is_upstream && section == BranchSection::Remote {
             let invoker = format!("upstream_{context_menu_invoker}").into();
             let open = ctx.active_menu() == Some(&invoker);
-            end_accessories = end_accessories.child(
+            line = line.child(
                 ctx.upstream_badge(&name, branch_selected, ix, open)
+                    .flex_none()
                     .on_pointer_click(
                         MouseButton::Right,
                         sidebar_menu_click(branch_menu.clone().invoked_by(invoker), None, cx),
@@ -241,28 +223,35 @@ impl SidebarPaneView {
         }
 
         if let Some(path) = worktree_badge_path.clone() {
-            let worktree_badge = Self::sidebar_branch_worktree_badge(
-                ctx,
-                ix,
-                &name,
-                path,
-                menu_prefix,
-                active_worktree_path.is_some(),
-                branch_selected,
-                cx,
-            );
-            end_accessories = end_accessories.child(worktree_badge);
+            let badge = |icon_only: bool, cx: &mut gpui::Context<Self>| {
+                Self::sidebar_branch_worktree_badge(
+                    ctx,
+                    ix,
+                    &name,
+                    path.clone(),
+                    menu_prefix,
+                    active_worktree_path.is_some(),
+                    branch_selected,
+                    icon_only,
+                    cx,
+                )
+            };
+            // The icon's place stays on the line; the whole badge lies over
+            // it and is the part that wraps away.
+            let icon_width = ctx.px(BRANCH_WORKTREE_ICON_BADGE_W_PX);
+            let fold = components::FoldPlace::default();
+            let whole = badge(false, cx).ml(-(icon_width + badge_gap_px));
+            let icon = div()
+                .size_full()
+                .flex()
+                .items_center()
+                .child(badge(true, cx));
+            line = line
+                .child(fold.mark(div().flex_none().w(icon_width).h_full()))
+                .child(fold.fold(whole, icon));
         }
+        row = row.child(line);
 
-        // An extension's spans follow the name; the name truncates first.
-        if let Some(patch) = &patch {
-            row = row.children(
-                ctx.trailing_spans(&patch.trailing, format!("branch_extension_spans_{ix}")),
-            );
-        }
-        if show_branch_badges {
-            row = row.child(end_accessories);
-        }
         // Built when the tooltip opens, from the state at that moment: a list
         // of rows pays only for the one being hovered.
         let tooltip = {
@@ -432,6 +421,8 @@ impl SidebarPaneView {
         menu_prefix: &str,
         has_active_worktree: bool,
         row_selected: bool,
+        // Folded to its icon, with the folder left to the tooltip.
+        icon_only: bool,
         cx: &mut gpui::Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
         let theme = ctx.theme;
@@ -459,9 +450,7 @@ impl SidebarPaneView {
                 worktree_badge_colors(ctx.worktree_badge_palette, has_active_worktree),
             )
             .with_menu_open(theme, worktree_menu_active);
-        div()
-            .id(("branch_worktree_badge", ix))
-            .debug_selector(move || format!("branch_worktree_badge_{ix}"))
+        let badge = div()
             .flex()
             .items_center()
             .gap(ctx.px(3.0))
@@ -478,33 +467,39 @@ impl SidebarPaneView {
             .border_color(badge_colors.border)
             .text_size(theme.ui_text(11.0))
             .text_color(badge_colors.text)
-            // A worktree folder can outrun the pane. Cap and
-            // truncate the pill rather than let it push the
-            // row's other badges off the trailing edge. An
-            // absolute cap, not a percentage: the pill's
-            // containing block is the accessory run, which is
-            // itself sized by this pill.
-            .max_w(ctx.px(BRANCH_WORKTREE_BADGE_MAX_W_PX))
-            // The only accessory that gives way when the row is too narrow.
-            .flex_shrink(1.0)
-            .min_w(px(0.0))
+            .flex_none()
             .overflow_hidden()
             .child(
                 ctx.svg_icon(WORKTREE_ICON_PATH, badge_colors.icon, 9.0)
                     .flex_none(),
-            )
-            .child(
-                div().min_w(px(0.0)).overflow_hidden().child(
-                    components::TruncatedText::new(worktree_badge_label, theme.ui_text(11.0))
-                        .id(("branch_worktree_badge_text", ix))
-                        // Explicit color: TruncatedText resolves an
-                        // unset one from the ambient text style in a
-                        // deferred measure closure that never sees the
-                        // pill's `.text_color`.
-                        .text_color(badge_colors.text)
-                        .render(cx),
-                ),
-            )
+            );
+        let badge = if icon_only {
+            badge
+                .id(("branch_worktree_badge_icon", ix))
+                .debug_selector(move || format!("branch_worktree_badge_icon_{ix}"))
+                .w(ctx.px(BRANCH_WORKTREE_ICON_BADGE_W_PX))
+                .justify_center()
+        } else {
+            badge
+                .id(("branch_worktree_badge", ix))
+                .debug_selector(move || format!("branch_worktree_badge_{ix}"))
+                // A worktree folder can outrun the pane. Cap and truncate
+                // the pill rather than let it take the name's room.
+                .max_w(ctx.px(BRANCH_WORKTREE_BADGE_MAX_W_PX))
+                .child(
+                    div().min_w(px(0.0)).overflow_hidden().child(
+                        components::TruncatedText::new(worktree_badge_label, theme.ui_text(11.0))
+                            .id(("branch_worktree_badge_text", ix))
+                            // Explicit color: TruncatedText resolves an
+                            // unset one from the ambient text style in a
+                            // deferred measure closure that never sees the
+                            // pill's `.text_color`.
+                            .text_color(badge_colors.text)
+                            .render(cx),
+                    ),
+                )
+        };
+        badge
             .control_interaction(
                 worktree_badge_interaction(theme, badge_colors),
                 controls::InteractionState::default()

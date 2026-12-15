@@ -164,6 +164,8 @@ fn stash_and_submodule_rows_are_one_line(cx: &mut gpui::TestAppContext) {
         view.update(app, |view, cx| {
             test_support::push_test_state(view, state.clone(), cx);
             view.set_sidebar_collapsed(false, cx);
+            // Wide enough for every part: a narrow row leaves its notes out.
+            view.set_sidebar_width_from_pixels(px(600.0));
             view.sidebar_pane.update(cx, |pane, cx| {
                 pane.toggle_active_repo_collapse_key(
                     crate::view::branch_sidebar::submodules_section_storage_key().into(),

@@ -7,6 +7,7 @@ mod button;
 mod containers;
 mod context_menu;
 mod diff_stat;
+mod folding;
 mod interactive_row;
 mod interstitial;
 mod list_layout;
@@ -56,12 +57,13 @@ pub use context_menu::{
     context_menu_separator,
 };
 pub use diff_stat::{diff_stat, diff_stat_optional};
+pub use folding::{FoldPlace, Folded};
 pub use interactive_row::{InteractiveRowExt, InteractiveRowState, InteractiveRowStyle};
 pub use interstitial::{INTERSTITIAL_CARD_MAX_WIDTH_PX, interstitial, interstitial_cta_button};
 pub use list_layout::{ListLayout, list_layout_button};
 pub use modal::{modal_scrim, modal_surface, popover_surface};
 pub use navigation::{BarTab, selectable_field};
-pub use painted_when::{PaintedWhen, painted_when};
+pub use painted_when::{PaintedWhen, painted_when, painted_when_at_least, painted_when_bounds};
 pub use panel_header::{PanelHeader, PanelHeaderMeasure};
 pub use panel_tab::{on_nested_control_click, panel_tab, panel_tab_close, panel_tab_text_color};
 /// Public field type of [`PickerPromptLayout::headers`], carried out of the

@@ -2732,6 +2732,8 @@ mod search;
 mod sticky;
 
 #[cfg(test)]
+mod row_fit_tests;
+#[cfg(test)]
 mod stash_row_tests;
 #[cfg(test)]
 mod sticky_tests;

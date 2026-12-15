@@ -588,6 +588,78 @@ fn end_truncation_uses_bounded_candidate_measurements(cx: &mut gpui::TestAppCont
     clear_truncated_layout_cache_for_test();
 }
 
+/// A ref name's cut keeps three letters at each end; in less room it is cut at
+/// the end, so its start stays readable.
+#[gpui::test]
+fn middle_or_end_truncation_cuts_the_end_once_three_letters_do_not_fit_each_side(
+    cx: &mut gpui::TestAppContext,
+) {
+    let text: SharedString = "feat/keyboard-navigation".into();
+    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+
+    cx.update(|window, app| {
+        let style = window.text_style();
+        let font_size = style.font_size.to_pixels(window.rem_size());
+        let mut cut = |room: &str| {
+            let room = display_width(window, room, &style, font_size);
+            shape_truncated_line_cached(
+                window,
+                app,
+                &style,
+                &text,
+                Some(room),
+                TextTruncationProfile::MiddleOrEnd { min_ends: 3 },
+                &[],
+                None,
+            )
+            .display_text
+            .to_string()
+        };
+        assert_eq!(cut("fea…ion"), "fea…ion");
+        // Room for two letters each side: the start instead.
+        assert_eq!(cut("fe…on"), "feat…");
+        assert_eq!(cut("f…"), "f…");
+    });
+    clear_truncated_layout_cache_for_test();
+}
+
+/// A middle cut walks only the cuts that nearly fill the width, so its cost
+/// follows the room the text has, not the text's length.
+#[gpui::test]
+fn middle_truncation_measurements_follow_the_width_not_the_text(cx: &mut gpui::TestAppContext) {
+    let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
+    let measurements = |cx: &mut gpui::VisualTestContext, len: usize| {
+        clear_truncated_layout_cache_for_test();
+        reset_measure_candidate_calls_for_test();
+        let text: SharedString = "ab".repeat(len / 2).into();
+        cx.update(|window, app| {
+            let style = window.text_style();
+            let font_size = style.font_size.to_pixels(window.rem_size());
+            let room = display_width(window, &"ab".repeat(15), &style, font_size);
+            let line = shape_truncated_line_cached(
+                window,
+                app,
+                &style,
+                &text,
+                Some(room),
+                TextTruncationProfile::Middle,
+                &[],
+                None,
+            );
+            assert!(line.truncated, "expected the line to truncate");
+        });
+        measure_candidate_calls_for_test()
+    };
+    let (short, long) = (measurements(cx, 64), measurements(cx, 4096));
+    // Room for 30 letters: about two cuts tried per letter kept.
+    assert!(short <= 80, "{short} measurements for 64 letters");
+    assert!(
+        long <= short + 16,
+        "{long} measurements for 4096 letters, {short} for 64"
+    );
+    clear_truncated_layout_cache_for_test();
+}
+
 #[gpui::test]
 fn start_truncation_uses_bounded_candidate_measurements(cx: &mut gpui::TestAppContext) {
     reset_measure_candidate_calls_for_test();
@@ -753,8 +825,41 @@ fn truncate_around_focus_handles_multibyte_focus_ranges_on_grapheme_boundaries(
     });
 }
 
+/// A middle cut keeps as much of its shorter side as fits before it grows
+/// wider: one letter of the start beside most of the end is the worse cut,
+/// even when it fills more of the width.
+#[test]
+fn middle_truncation_prefers_the_cut_that_keeps_both_ends() {
+    let text: SharedString = "feat/keyboard-navigation-for-collapsed-sidebar-sections".into();
+    let cut = |prefix: usize, suffix: usize, width: f32| MeasuredCandidate {
+        candidate: candidate_from_segments(
+            &text,
+            &[
+                SegmentSpec::Source(0..prefix),
+                SegmentSpec::Ellipsis(prefix..text.len() - suffix),
+                SegmentSpec::Source(text.len() - suffix..text.len()),
+            ],
+            &[],
+        ),
+        width: px(width),
+        ellipsis_x: None,
+    };
+    let lopsided = cut(1, 26, 200.0);
+    let balanced = cut(13, 13, 199.0);
+    assert_eq!(
+        compare_middle_measured_candidates(&balanced, &lopsided),
+        Ordering::Greater
+    );
+    // Between two cuts that keep as much of the shorter side, the wider.
+    let wider = cut(14, 13, 200.0);
+    assert_eq!(
+        compare_middle_measured_candidates(&wider, &balanced),
+        Ordering::Greater
+    );
+}
+
 #[gpui::test]
-fn middle_truncation_matches_width_maximizing_reference(cx: &mut gpui::TestAppContext) {
+fn middle_truncation_matches_an_exhaustive_search_of_every_cut(cx: &mut gpui::TestAppContext) {
     let text: SharedString = "WiWiWiWiWiWiWiWi".into();
     let (_view, cx) = cx.add_window_view(|_window, _cx| gpui::Empty);
 

@@ -13,8 +13,7 @@ pub(super) struct StashRowData {
 }
 
 impl SidebarPaneView {
-    /// One stash entry on two lines; click reveals its commit, double-click
-    /// applies it.
+    /// One stash entry; click reveals its commit, double-click applies it.
     pub(super) fn sidebar_stash_item_row(
         this: &Self,
         ctx: &SidebarRowContext,
@@ -62,16 +61,19 @@ impl SidebarPaneView {
             .patch_for(gitcomet_extension_api::BuiltinRowKey::Stash(id.clone()))
             .cloned();
 
-        let name_line = div()
+        let secondary = theme.colors.foreground.secondary;
+        // Short of room, the branch note gives way before the title shortens;
+        // the age keeps its place at the row's end.
+        let line = div()
+            .flex_1()
             .min_w(px(0.0))
             .flex()
             .items_center()
             .overflow_hidden()
-            .gap(ctx.px(5.0))
+            .gap(ctx.part_gap())
             .child(
                 div()
                     .debug_selector(move || format!("stash_title_{index}"))
-                    .flex_1()
                     .min_w(px(0.0))
                     .overflow_hidden()
                     .child(
@@ -86,60 +88,26 @@ impl SidebarPaneView {
                             .text_color(title_color)
                             .render(cx),
                     ),
-            );
-        let name_line = match &patch {
-            Some(patch) => name_line.children(
-                ctx.trailing_spans(&patch.trailing, format!("stash_extension_spans_{index}")),
-            ),
-            None => name_line,
-        };
-        let secondary = theme.colors.foreground.secondary;
-        let detail_line = div()
-            .id(("stash_detail", index))
-            .debug_selector(move || format!("stash_detail_{index}"))
-            // The detail shares the row's one line and takes what the name leaves.
-            .flex_1()
-            .min_w(px(0.0))
-            .flex()
-            .items_center()
-            .gap(ctx.gap())
-            .overflow_hidden()
-            .text_size(theme.ui_text(12.0))
-            .text_color(secondary)
-            .child(
-                div()
-                    .debug_selector(move || format!("stash_branch_{index}"))
-                    .flex()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .items_center()
-                    .gap(ctx.px(3.0))
-                    .overflow_hidden()
-                    .child(ctx.svg_icon("icons/git_branch.svg", secondary, 10.0))
-                    .child(
-                        components::TruncatedText::new(
-                            branch.clone().unwrap_or_else(|| "detached".into()),
-                            theme.ui_text(12.0),
-                        )
-                        .id(("stash_branch_text", index))
-                        .text_color(secondary)
-                        .render(cx),
-                    ),
             )
-            .child(ctx.time_or_actions(
-                format!("stash_age_{index}"),
-                row_group.clone(),
-                Some(age.clone()),
-                context_menu_active,
-                stash_menu.clone().invoked_by(context_menu_invoker.clone()),
-                Some(menu_key.clone()),
-                cx,
+            .children(patch.as_ref().and_then(|patch| {
+                ctx.trailing_spans(&patch.trailing, format!("stash_extension_spans_{index}"))
+            }))
+            .child(ctx.gives_way(
+                ctx.branch_note(
+                    format!("stash_branch_{index}"),
+                    ("stash_branch_text", index),
+                    branch.clone(),
+                    cx,
+                ),
+                ctx.part_gap(),
             ))
             .when_some(
                 patch.as_ref().and_then(|patch| patch.detail.as_ref()),
                 |line, detail| {
                     line.child(
-                        ctx.detail_spans(&detail.spans, format!("stash_extension_detail_{index}")),
+                        ctx.detail_spans(&detail.spans, format!("stash_extension_detail_{index}"))
+                            .text_size(theme.ui_text(12.0))
+                            .text_color(secondary),
                     )
                 },
             );
@@ -148,7 +116,7 @@ impl SidebarPaneView {
             .id(("stash_sidebar_row", index))
             .debug_selector(move || format!("stash_sidebar_row_{index}"))
             .relative()
-            .group(row_group)
+            .group(row_group.clone())
             .size_full()
             .flex()
             .items_center()
@@ -172,16 +140,16 @@ impl SidebarPaneView {
                 }
             })
             .child(ctx.tree_icon_slot(STASH_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .flex()
-                    .items_center()
-                    .gap(ctx.part_gap())
-                    .child(name_line)
-                    .child(detail_line),
-            )
+            .child(line)
+            .child(ctx.time_or_actions(
+                format!("stash_age_{index}"),
+                row_group,
+                Some(age.clone()),
+                context_menu_active,
+                stash_menu.clone().invoked_by(context_menu_invoker.clone()),
+                Some(menu_key.clone()),
+                cx,
+            ))
             .on_activate(
                 false,
                 controls::ControlActivation::Composite,

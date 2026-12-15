@@ -94,13 +94,51 @@ commit still follows its lane even when another lane has the same colour.
 
 A worktree row in the sidebar is one line, named by the branch it has checked
 out. Its folder follows the name only when the folder is not named after that
-branch, and a detached or missing worktree says so there. The dot before the
-name is the branch's lane colour, the same colour as its lane in the log; the
-current worktree has a check in that colour instead, a detached one the commit
-icon and a missing one a warning. The check and the top bar's worktree and
-branch icons share that colour, and fade with the current worktree’s lane when
-you highlight another lane. After the name come the number of uncommitted
-changes, the branch's arrows and how long ago the worktree was last used.
+branch. The dot before the name is the branch's lane colour, the same colour
+as its lane in the log; the current worktree has a check in that colour
+instead, a detached one the commit icon and a missing one a warning. The check
+and the top bar's worktree and branch icons share that colour, and fade with
+the current worktree’s lane when you highlight another lane. The row ends with
+its status: **detached** or **folder missing** when that applies, the number
+of uncommitted changes, the branch's arrows and how long ago the worktree was
+last used.
+
+### Rows in a narrow sidebar
+
+Every row of the Branches tab stays one line at any sidebar width. When a row
+is short of room its parts give way in a fixed order, and what ends the row
+keeps its width and its place, so the ends of a section's rows line up.
+
+| Row | Shortens first, in order | Gives way once the name is at its shortest | Always stays |
+| --- | --- | --- | --- |
+| Worktree | The folder, then the name | Detached or missing, the changes, the arrows | The time |
+| Branch | The name, down to about ten letters | The worktree badge, then the arrows | |
+| Stash | The branch it was made on, then the title | | The age |
+| Submodule | The branch, then the folder, then the name | The status | The SHA |
+| Tag | The name | | The age |
+
+A part that gives way shortens with an ellipsis, and is left out once only a
+few letters of it would fit. Branch, tag and worktree names are cut in the
+middle, since branches often share their first words and differ at the end:
+`feat/keyboard-navigation-for-collapsed-sidebar-sections` becomes
+`feat/keyboard-na…ebar-sections`. A cut name keeps at least three letters at
+each end; with less room than that it is cut at the end instead, so its start
+stays readable. Hover a row to read all of it.
+
+A name is not cut below that while the row still shows status. In a sidebar
+too narrow for both, the status in the third column gives way instead, a step
+at a time:
+
+- A branch's worktree badge folds to its icon. The icon opens the same menu,
+  and its tooltip names the folder.
+- A worktree's **detached** or **folder missing** goes first, since the row's
+  icon says the same. Then its changes fold to one total, such as ✎ 5 for one
+  modified, three added and one deleted file. Then its arrows go, then the
+  total.
+- A submodule's status, such as **Head mismatch**, is left out; the colours of
+  its icon and its SHA still show it.
+
+The time or the SHA at the end of a row always stays.
 
 A selected branch icon uses its lane colour. The rows keep the theme’s usual
 selection colour. Other unselected branch rows keep their grey icons.
@@ -188,15 +226,16 @@ the sidebar says so and offers a button that opens that page.
 ## Stashes, submodules and tags in the sidebar
 
 Stash and submodule rows are one line, as worktree rows are. After its name a
-stash shows the branch it was made on and its age. A submodule shows its
-folder, the short SHA of its checked-out commit, in the warning colour when it
-differs from the recorded one, and its branch. Hover a row for the rest, such
-as a stash's base commit or a submodule's recorded commit and URL.
+stash shows the branch it was made on, and its age ends the row. A submodule
+shows its folder and its branch after its name. Its status, when it has one to
+flag, and the short SHA of its checked-out commit end the row; the SHA is in
+the warning colour when it differs from the recorded one. Hover a row for the
+rest, such as a stash's base commit or a submodule's recorded commit and URL.
 
 While the pointer is on a worktree, stash, submodule or tag row, an actions
-button takes the place of the time at the row's end. It opens the menu that a
-right-click on the row opens, and it stays while that menu is open. Nothing
-else in the row moves.
+button takes the place of the time, or of a submodule's SHA, at the row's end.
+It opens the menu that a right-click on the row opens, and it stays while that
+menu is open. Nothing else in the row moves.
 
 Right-click the **Stashes** header to stash changes, apply, pop or drop a
 stash, or reload the list. Right-click a stash to apply, pop, branch from,

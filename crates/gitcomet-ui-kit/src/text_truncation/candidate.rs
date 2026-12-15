@@ -10,6 +10,7 @@ use smallvec::SmallVec;
 use std::cmp::Ordering;
 use std::ops::Range;
 use std::sync::Arc;
+use unicode_segmentation::UnicodeSegmentation as _;
 
 #[derive(Clone, Debug)]
 pub(super) struct CandidateLayout {
@@ -80,21 +81,31 @@ pub(super) fn candidate_edge_visible_lengths(candidate: &CandidateLayout) -> (us
     (prefix_visible, suffix_visible)
 }
 
+/// Prefers the cut that keeps the most of its shorter side, so the start and
+/// the end both stay readable and the ellipsis holds its place as the width
+/// changes; between equals, the wider one.
 pub(super) fn compare_middle_measured_candidates(
     candidate: &MeasuredCandidate,
     current: &MeasuredCandidate,
 ) -> Ordering {
     let (candidate_prefix, candidate_suffix) = candidate_edge_visible_lengths(&candidate.candidate);
     let (current_prefix, current_suffix) = candidate_edge_visible_lengths(&current.candidate);
-    let candidate_imbalance = candidate_prefix.abs_diff(candidate_suffix);
-    let current_imbalance = current_prefix.abs_diff(current_suffix);
 
-    compare_pixels(candidate.width, current.width)
+    candidate_prefix
+        .min(candidate_suffix)
+        .cmp(&current_prefix.min(current_suffix))
+        .then_with(|| compare_pixels(candidate.width, current.width))
         .then_with(|| {
             candidate_visible_source_len(&candidate.candidate)
                 .cmp(&candidate_visible_source_len(&current.candidate))
         })
-        .then_with(|| current_imbalance.cmp(&candidate_imbalance))
+}
+
+/// Whether a middle cut leaves at least `min_ends` characters at each end.
+fn keeps_both_ends(text: &str, candidate: &CandidateLayout, min_ends: usize) -> bool {
+    let (prefix, suffix) = candidate_edge_visible_lengths(candidate);
+    let letters = |part: &str| part.graphemes(true).take(min_ends).count() >= min_ends;
+    letters(&text[..prefix]) && letters(&text[text.len() - suffix..])
 }
 
 pub(super) fn compare_focus_measured_candidates(
@@ -280,6 +291,18 @@ pub(super) fn build_truncated_candidate(
         TextTruncationProfile::Middle => truncate_from_middle(
             window, cx, base_style, text, highlights, font_size, max_width,
         ),
+        TextTruncationProfile::MiddleOrEnd { min_ends } => {
+            let middle = truncate_from_middle(
+                window, cx, base_style, text, highlights, font_size, max_width,
+            );
+            if keeps_both_ends(text, &middle, usize::from(min_ends)) {
+                middle
+            } else {
+                truncate_from_end(
+                    window, cx, base_style, text, highlights, font_size, max_width,
+                )
+            }
+        }
         TextTruncationProfile::Path => truncate_path_like(
             window,
             cx,
