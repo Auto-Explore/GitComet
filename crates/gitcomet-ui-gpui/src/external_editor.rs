@@ -3,6 +3,9 @@
     reason = "scans desktop entries and PATH for installed editors"
 )]
 
+#[cfg(any(target_os = "linux", target_os = "freebsd"))]
+use gitcomet_core::external_tool::is_executable_program;
+use gitcomet_core::external_tool::{find_first_program, find_programs};
 use gitcomet_core::process::background_command;
 use gitcomet_state::session::{self, ExternalCodeEditorSetting};
 use std::collections::BTreeSet;
@@ -749,77 +752,23 @@ fn terminal_editor_launch_command(
 }
 
 fn custom_launch_args(raw: &str, target: &Path) -> Result<Vec<OsString>, ExternalEditorError> {
-    let (tokens, saw_placeholder) = parse_custom_argument_tokens(raw)?;
+    let tokens = gitcomet_core::command_words::split(raw).map_err(
+        |gitcomet_core::command_words::UnclosedQuote(q)| {
+            ExternalEditorError::InvalidCustomArguments(format!("unclosed {q} quote"))
+        },
+    )?;
+    let saw_placeholder = tokens
+        .iter()
+        .any(|token| token.contains(CUSTOM_PATH_PLACEHOLDER));
     let mut args = tokens
-        .into_iter()
-        .map(|token| custom_argument_token_to_os_string(&token, target))
+        .iter()
+        .filter(|token| !token.is_empty())
+        .map(|token| custom_argument_token_to_os_string(token, target))
         .collect::<Vec<_>>();
     if !saw_placeholder {
         args.push(target.as_os_str().to_os_string());
     }
     Ok(args)
-}
-
-fn parse_custom_argument_tokens(raw: &str) -> Result<(Vec<String>, bool), ExternalEditorError> {
-    let mut tokens = Vec::new();
-    let mut current = String::new();
-    let mut quote: Option<char> = None;
-    let mut saw_placeholder = false;
-
-    let mut chars = raw.chars().peekable();
-    while let Some(ch) = chars.next() {
-        if ch == '\\' && quote != Some('\'') {
-            let next = chars.peek().copied();
-            let after_next = chars.clone().nth(1);
-            if let Some(next) = next {
-                let quote_would_end_arg = quote == Some(next)
-                    && after_next.is_none_or(|after_quote| after_quote.is_whitespace());
-                if !quote_would_end_arg
-                    && (next == '\\' || next == '\'' || next == '"' || next.is_whitespace())
-                {
-                    current.push(chars.next().expect("peeked argument escape"));
-                    continue;
-                }
-            }
-        }
-
-        match quote {
-            Some(q) if ch == q => {
-                quote = None;
-            }
-            Some(_) => current.push(ch),
-            None if ch == '\'' || ch == '"' => {
-                quote = Some(ch);
-            }
-            None if ch.is_whitespace() => {
-                push_custom_argument_token(&mut tokens, &mut current, &mut saw_placeholder);
-            }
-            None => current.push(ch),
-        }
-    }
-
-    if let Some(q) = quote {
-        return Err(ExternalEditorError::InvalidCustomArguments(format!(
-            "unclosed {q} quote"
-        )));
-    }
-
-    push_custom_argument_token(&mut tokens, &mut current, &mut saw_placeholder);
-    Ok((tokens, saw_placeholder))
-}
-
-fn push_custom_argument_token(
-    tokens: &mut Vec<String>,
-    current: &mut String,
-    saw_placeholder: &mut bool,
-) {
-    if current.is_empty() {
-        return;
-    }
-    if current.contains(CUSTOM_PATH_PLACEHOLDER) {
-        *saw_placeholder = true;
-    }
-    tokens.push(std::mem::take(current));
 }
 
 fn custom_argument_token_to_os_string(token: &str, target: &Path) -> OsString {
@@ -915,67 +864,6 @@ fn macos_app_bundle_launch_command(
         program: PathBuf::from("open"),
         args,
     })
-}
-
-fn find_programs(path_dirs: &[PathBuf], names: &[&str]) -> Vec<PathBuf> {
-    let mut found = Vec::new();
-    for dir in path_dirs {
-        for name in names {
-            for candidate in program_candidates(dir, name) {
-                if is_executable_program(&candidate) && !found.iter().any(|p| p == &candidate) {
-                    found.push(candidate);
-                }
-            }
-        }
-    }
-    found
-}
-
-fn is_executable_program(path: &Path) -> bool {
-    #[cfg(unix)]
-    {
-        use std::os::unix::fs::PermissionsExt;
-
-        std::fs::metadata(path)
-            .is_ok_and(|metadata| metadata.is_file() && metadata.permissions().mode() & 0o111 != 0)
-    }
-
-    #[cfg(not(unix))]
-    {
-        path.is_file()
-    }
-}
-
-fn find_first_program(path_dirs: &[PathBuf], names: &[&str]) -> Option<PathBuf> {
-    find_programs(path_dirs, names).into_iter().next()
-}
-
-fn program_candidates(dir: &Path, name: &str) -> Vec<PathBuf> {
-    if Path::new(name).extension().is_some() {
-        return vec![dir.join(name)];
-    }
-
-    // Windows cannot execute extensionless files, so the bare launcher (e.g. a
-    // unix shell script shipped alongside the real `.exe`) must be ignored,
-    // otherwise the same editor is detected twice.
-    #[cfg(windows)]
-    {
-        vec![
-            dir.join(format!("{name}.exe")),
-            dir.join(format!("{name}.cmd")),
-            dir.join(format!("{name}.bat")),
-        ]
-    }
-
-    #[cfg(not(windows))]
-    {
-        vec![
-            dir.join(name),
-            dir.join(format!("{name}.exe")),
-            dir.join(format!("{name}.cmd")),
-            dir.join(format!("{name}.bat")),
-        ]
-    }
 }
 
 fn detect_terminal_launcher(env: &ExternalEditorDetectionEnv) -> Option<PathBuf> {

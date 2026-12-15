@@ -230,8 +230,8 @@ fn repo_command_context(command: &RepoCommandKind) -> Option<String> {
             format!("{} · {side}", path.display())
         }
         RepoCommandKind::AcceptConflictDeletion { path }
-        | RepoCommandKind::CheckoutConflictBase { path }
-        | RepoCommandKind::LaunchMergetool { path } => path.display().to_string(),
+        | RepoCommandKind::CheckoutConflictBase { path } => path.display().to_string(),
+        RepoCommandKind::LaunchMergetool { merge } => merge.path.display().to_string(),
         RepoCommandKind::SaveWorktreeFile { path, stage } => format!(
             "{}{}",
             path.display(),
@@ -2289,36 +2289,28 @@ fn schedule_launch_mergetool(
     repos: &RepositoryRuntimes,
     msg_tx: StoreWorkerSender,
     repo_id: RepoId,
-    path: PathBuf,
+    merge: crate::msg::MergetoolRequest,
 ) {
-    let command_path = path.clone();
     schedule_repo_command(
         executor,
         repos,
         msg_tx,
         repo_id,
-        RepoCommandKind::LaunchMergetool { path: command_path },
+        RepoCommandKind::LaunchMergetool {
+            merge: merge.clone(),
+        },
         move |repo| {
-            let result = repo.launch_mergetool(&path);
-            match result {
-                Ok(mergetool_result) => {
-                    if mergetool_result.success {
-                        Ok(CommandOutput {
-                            command: format!("mergetool ({})", mergetool_result.tool_name),
-                            stdout: mergetool_result.output.stdout,
-                            stderr: mergetool_result.output.stderr,
-                            exit_code: mergetool_result.output.exit_code,
-                        })
-                    } else {
-                        Err(gitcomet_core::error::Error::new(
-                            gitcomet_core::error::ErrorKind::Backend(format!(
-                                "Mergetool '{}' did not complete successfully",
-                                mergetool_result.tool_name
-                            )),
-                        ))
-                    }
-                }
-                Err(e) => Err(e),
+            let result = match merge.command {
+                Some(command) => repo.launch_mergetool_with_command(&merge.path, &command),
+                None => repo.launch_mergetool(&merge.path),
+            }?;
+            if result.success {
+                Ok(result.output)
+            } else {
+                Err(Error::new(ErrorKind::Backend(format!(
+                    "Mergetool '{}' did not complete successfully",
+                    result.tool_name
+                ))))
             }
         },
     );
@@ -2979,8 +2971,8 @@ pub(super) fn schedule(
         RepoCommandEffect::CheckoutConflictBase { repo_id, path } => {
             schedule_checkout_conflict_base(executor, repos, msg_tx, repo_id, path)
         }
-        RepoCommandEffect::LaunchMergetool { repo_id, path } => {
-            schedule_launch_mergetool(executor, repos, msg_tx, repo_id, path);
+        RepoCommandEffect::LaunchMergetool { repo_id, merge } => {
+            schedule_launch_mergetool(executor, repos, msg_tx, repo_id, merge);
         }
     }
 }

@@ -287,42 +287,19 @@ impl DetailsPaneView {
                 let source_ix = *projection.source_indices.get(ordinal.0)?;
                 let (f, presentation) =
                     details.files.get(source_ix).zip(file_rows.get(source_ix))?;
-                let commit_id = details.id.clone();
-
-                let context_menu_active = has_active_menu && {
-                    let invoker: SharedString = format!(
-                        "commit_file_menu_{}_{}_{}",
-                        repo_id.0,
-                        commit_id.as_ref(),
-                        f.path.display()
-                    )
-                    .into();
-                    this.active_context_menu_invoker.as_ref() == Some(&invoker)
-                };
+                let target = DiffTarget::commit_change(details.id.clone(), f);
+                let context_menu_active = has_active_menu
+                    && this.active_context_menu_invoker.as_ref()
+                        == Some(&change_file_menu_invoker(repo_id, &target));
                 let selected = match &multi_selected {
                     Some(paths) => paths.contains(f.path.as_path()),
-                    None => repo
-                        .diff_state
-                        .diff_target
-                        .as_ref()
-                        .is_some_and(|t| match t {
-                            DiffTarget::Commit {
-                                commit_id: t_commit_id,
-                                path: t_path,
-                                ..
-                            } => t_commit_id == &commit_id && t_path == &f.path,
-                            _ => false,
-                        }),
+                    None => repo.diff_state.diff_target.as_ref() == Some(&target),
                 };
                 let display_position = plan.display_position(ordinal);
-
-                let commit_id_for_click = commit_id.clone();
-                let commit_id_for_menu = commit_id.clone();
-                // One owned copy shared by both handlers instead of one each.
-                let path_for_click: Arc<std::path::PathBuf> = Arc::new(f.path.clone());
-                let path_for_menu = Arc::clone(&path_for_click);
-                // A rename's old side loads from where the file came from.
-                let old_path_for_click = f.old_path.clone();
+                let target_for_click = Arc::new(target);
+                let target_for_menu = Arc::clone(&target_for_click);
+                let kind = f.kind;
+                let is_submodule = f.is_submodule;
 
                 let (row, tooltip) = Self::changed_file_row(
                     ChangedFileRow {
@@ -355,18 +332,14 @@ impl DetailsPaneView {
                                 this,
                                 repo_id,
                                 list,
-                                &path_for_click,
+                                target_for_click.file_path().expect("commit file"),
                                 display_position,
                                 e.modifiers(),
                             ) {
                                 cx.notify();
                                 return;
                             }
-                            let target = DiffTarget::commit(
-                                commit_id_for_click.clone(),
-                                (*path_for_click).clone(),
-                            )
-                            .with_old_path(old_path_for_click.clone());
+                            let target = (*target_for_click).clone();
                             let selected = this.active_repo().is_some_and(|repo| {
                                 repo.id == repo_id
                                     && repo.diff_state.diff_target.as_ref() == Some(&target)
@@ -387,20 +360,14 @@ impl DetailsPaneView {
                     MouseButton::Right,
                     cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        let invoker: SharedString = format!(
-                            "commit_file_menu_{}_{}_{}",
-                            repo_id.0,
-                            commit_id_for_menu.as_ref(),
-                            path_for_menu.display()
-                        )
-                        .into();
+                        let menu = PopoverKind::ChangeFileMenu {
+                            repo_id,
+                            target: (*target_for_menu).clone(),
+                            kind,
+                            is_submodule,
+                        };
                         this.open_popover_at(
-                            (PopoverKind::CommitFileMenu {
-                                repo_id,
-                                commit_id: commit_id_for_menu.clone(),
-                                path: (*path_for_menu).clone(),
-                            })
-                            .invoked_by(invoker),
+                            menu.invoked_by(change_file_menu_invoker(repo_id, &target_for_menu)),
                             e.position,
                             window,
                             cx,
@@ -699,6 +666,8 @@ impl DetailsPaneView {
                 let source_ix = *projection.source_indices.get(ordinal.0)?;
                 let (f, presentation) = files.get(source_ix).zip(file_rows.get(source_ix))?;
                 let target = DiffTarget::commit_range(from.clone(), to.clone(), None).for_change(f);
+                let change_kind = f.kind;
+                let is_submodule = f.is_submodule;
                 let selected = match &multi_selected {
                     Some(paths) => paths.contains(f.path.as_path()),
                     None => repo.diff_state.diff_target.as_ref() == Some(&target),
@@ -707,7 +676,7 @@ impl DetailsPaneView {
                 let path_for_click = Arc::new(f.path.clone());
                 let context_menu_active = has_active_menu
                     && this.active_context_menu_invoker.as_ref()
-                        == Some(&range_file_menu_invoker(repo_id, &target));
+                        == Some(&change_file_menu_invoker(repo_id, &target));
                 // One owned copy shared by both handlers instead of one each.
                 let target_for_click = Arc::new(target);
                 let target_for_menu = Arc::clone(&target_for_click);
@@ -773,23 +742,14 @@ impl DetailsPaneView {
                     MouseButton::Right,
                     cx.listener(move |this, e: &MouseDownEvent, window, cx| {
                         cx.stop_propagation();
-                        let DiffTarget::CommitRange {
-                            from_commit_id,
-                            to_commit_id,
-                            path: Some(path),
-                            ..
-                        } = &*target_for_menu
-                        else {
-                            return;
-                        };
-                        let kind = PopoverKind::CommitRangeFileMenu {
+                        let kind = PopoverKind::ChangeFileMenu {
                             repo_id,
-                            from_commit_id: from_commit_id.clone(),
-                            to_commit_id: to_commit_id.clone(),
-                            path: path.clone(),
+                            target: (*target_for_menu).clone(),
+                            kind: change_kind,
+                            is_submodule,
                         };
                         this.open_popover_at(
-                            kind.invoked_by(range_file_menu_invoker(repo_id, &target_for_menu)),
+                            kind.invoked_by(change_file_menu_invoker(repo_id, &target_for_menu)),
                             e.position,
                             window,
                             cx,
@@ -836,28 +796,32 @@ fn select_file_list_row(
     modifiers.shift || modifiers.control || modifiers.platform
 }
 
-/// Identifies the comparison file row whose menu is open, so the row can show
-/// it as active.
-fn range_file_menu_invoker(repo_id: RepoId, target: &DiffTarget) -> SharedString {
-    let DiffTarget::CommitRange {
-        from_commit_id,
-        to_commit_id,
-        path,
-        ..
-    } = target
-    else {
-        return SharedString::default();
-    };
-    format!(
-        "range_file_menu_{}_{}_{}_{}",
-        repo_id.0,
-        from_commit_id.as_ref(),
-        to_commit_id.as_ref().map_or("worktree", |to| to.as_ref()),
-        path.as_deref()
-            .unwrap_or(std::path::Path::new(""))
-            .display()
-    )
-    .into()
+fn change_file_menu_invoker(repo_id: RepoId, target: &DiffTarget) -> SharedString {
+    match target {
+        DiffTarget::Commit {
+            commit_id, path, ..
+        } => format!(
+            "commit_file_menu_{}_{}_{}",
+            repo_id.0,
+            commit_id.as_ref(),
+            path.display()
+        )
+        .into(),
+        DiffTarget::CommitRange {
+            from_commit_id,
+            to_commit_id,
+            path: Some(path),
+            ..
+        } => format!(
+            "range_file_menu_{}_{}_{}_{}",
+            repo_id.0,
+            from_commit_id.as_ref(),
+            to_commit_id.as_ref().map_or("worktree", |to| to.as_ref()),
+            path.display()
+        )
+        .into(),
+        _ => SharedString::default(),
+    }
 }
 
 fn worktree_file_menu_invoker(

@@ -191,13 +191,10 @@ impl DiffRenderer {
                         .bg(theme.colors.stroke.default),
                 )
                 .child(
-                    components::Button::new("keep_delete_mergetool", "External Mergetool")
+                    components::Button::new("keep_delete_mergetool", EXTERNAL_MERGE_LABEL)
                         .style(components::ButtonStyle::Outlined)
-                        .on_click(theme, cx, move |this, _e, _w, _cx| {
-                            this.store.dispatch(Msg::LaunchMergetool {
-                                repo_id,
-                                path: mergetool_path.clone(),
-                            });
+                        .on_click(theme, cx, move |this, _e, _w, cx| {
+                            this.launch_external_merge(repo_id, mergetool_path.clone(), cx);
                         }),
                 )
             });

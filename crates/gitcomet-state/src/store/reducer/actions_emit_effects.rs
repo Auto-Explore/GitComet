@@ -1443,8 +1443,8 @@ fn resolution_command_path(command: &RepoCommandKind) -> Option<&std::path::Path
     match command {
         RepoCommandKind::CheckoutConflict { path, .. }
         | RepoCommandKind::CheckoutConflictBase { path }
-        | RepoCommandKind::AcceptConflictDeletion { path }
-        | RepoCommandKind::LaunchMergetool { path } => Some(path),
+        | RepoCommandKind::AcceptConflictDeletion { path } => Some(path),
+        RepoCommandKind::LaunchMergetool { merge } => Some(&merge.path),
         _ => None,
     }
 }

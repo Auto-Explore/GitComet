@@ -140,10 +140,14 @@ fn context_menu_default_actions_do_not_render_enter_shortcuts(cx: &mut gpui::Tes
             view.update(app, |this, cx| {
                 this.popover_host.update(cx, |host, cx| {
                     host.context_menu_model(
-                        &PopoverKind::CommitFileMenu {
+                        &PopoverKind::ChangeFileMenu {
                             repo_id,
-                            commit_id: commit_id.clone(),
-                            path: path.clone(),
+                            target: gitcomet_core::domain::DiffTarget::commit(
+                                commit_id.clone(),
+                                path.clone(),
+                            ),
+                            kind: gitcomet_core::domain::FileStatusKind::Modified,
+                            is_submodule: false,
                         },
                         cx,
                     )

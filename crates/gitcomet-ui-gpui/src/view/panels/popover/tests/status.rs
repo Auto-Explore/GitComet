@@ -312,7 +312,7 @@ fn status_file_menu_offers_resolve_actions_for_conflicts(cx: &mut gpui::TestAppC
         });
         let has_external_mergetool = model.items.iter().any(|item| match item {
             ContextMenuItem::Entry { label, action, .. }
-                if label.as_ref() == "Open external mergetool" =>
+                if label.as_ref() == "Open in external merge tool" =>
             {
                 matches!(
                     action.as_ref(),
@@ -329,6 +329,7 @@ fn status_file_menu_offers_resolve_actions_for_conflicts(cx: &mut gpui::TestAppC
         assert!(has_theirs);
         assert!(!has_manual);
         assert!(has_external_mergetool);
+        assert!(!model.entry_labels().contains(&"View diff in external tool"));
     });
 }
 
@@ -393,7 +394,7 @@ fn status_file_menu_hides_external_mergetool_for_staged_conflicts(cx: &mut gpui:
 
         let has_external_mergetool = model.items.iter().any(|item| match item {
             ContextMenuItem::Entry { label, .. } => {
-                label.as_ref().starts_with("Open external mergetool")
+                label.as_ref().starts_with("Open in external merge tool")
             }
             _ => false,
         });
@@ -649,7 +650,7 @@ fn status_menu_for(
     selection: &[&str],
     clicked: &str,
 ) -> ContextMenuModel {
-    status_menu_kind_for(cx, entries, selection, clicked, |repo_id, path| {
+    status_menu_kind_for(cx, entries, selection, clicked, |repo_id, path, _| {
         PopoverKind::StatusFileMenu {
             repo_id,
             area: DiffArea::Unstaged,
@@ -665,7 +666,7 @@ fn status_conflict_menu_for(
     selection: &[&str],
     clicked: &str,
 ) -> ContextMenuModel {
-    status_menu_kind_for(cx, entries, selection, clicked, |repo_id, path| {
+    status_menu_kind_for(cx, entries, selection, clicked, |repo_id, path, _| {
         PopoverKind::StatusConflictMenu {
             repo_id,
             area: DiffArea::Unstaged,
@@ -679,18 +680,17 @@ fn status_menu_kind_for(
     entries: &[(&str, gitcomet_core::domain::FileStatusKind)],
     selection: &[&str],
     clicked: &str,
-    kind: impl FnOnce(RepoId, std::path::PathBuf) -> PopoverKind,
+    kind: impl FnOnce(RepoId, std::path::PathBuf, &std::path::Path) -> PopoverKind,
 ) -> ContextMenuModel {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     let repo_id = RepoId(7);
-    let workdir = std::env::temp_dir().join(format!(
-        "gitcomet_ui_test_{}_gitignore_menu",
-        std::process::id()
-    ));
+    let dir = tempfile::tempdir().unwrap();
+    let workdir = dir.path().to_path_buf();
+    let menu = kind(repo_id, clicked.into(), dir.path());
 
-    let unstaged: Vec<_> = entries
+    let rows: Vec<_> = entries
         .iter()
         .map(|(path, kind)| gitcomet_core::domain::FileStatus {
             path: std::path::PathBuf::from(path),
@@ -698,6 +698,13 @@ fn status_menu_kind_for(
             conflict: None,
         })
         .collect();
+    let (staged, unstaged) = match menu {
+        PopoverKind::StatusFileMenu {
+            area: DiffArea::Staged,
+            ..
+        } => (rows, vec![]),
+        _ => (vec![], rows),
+    };
     let selection: Vec<std::path::PathBuf> =
         selection.iter().map(std::path::PathBuf::from).collect();
 
@@ -711,7 +718,7 @@ fn status_menu_kind_for(
             );
             repo.status = Loadable::Ready(
                 gitcomet_core::domain::RepoStatus {
-                    staged: std::sync::Arc::new(vec![]),
+                    staged: std::sync::Arc::new(staged),
                     unstaged: std::sync::Arc::new(unstaged),
                 }
                 .into(),
@@ -754,9 +761,8 @@ fn status_menu_kind_for(
 
     cx.update(|_window, app| {
         view.update(app, |this, cx| {
-            this.popover_host.update(cx, |host, cx| {
-                host.context_menu_model(&kind(repo_id, std::path::PathBuf::from(clicked)), cx)
-            })
+            this.popover_host
+                .update(cx, |host, cx| host.context_menu_model(&menu, cx))
         })
         .expect("expected status file context menu model")
     })
@@ -794,7 +800,7 @@ fn status_conflict_menu_offers_only_resolve_actions(cx: &mut gpui::TestAppContex
         [
             "Resolve using ours",
             "Resolve using theirs",
-            "Open external mergetool",
+            "Open in external merge tool",
             "Discard changes",
         ]
     );
@@ -812,6 +818,103 @@ fn status_conflict_menu_offers_only_resolve_actions(cx: &mut gpui::TestAppContex
                     } if path.as_path() == std::path::Path::new("conflict.txt")
                 )
     )));
+}
+
+#[gpui::test]
+fn staged_submodule_keeps_its_menu_before_the_sidebar_loads(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::FileStatusKind;
+    for initialized in [false, true] {
+        let model = status_menu_kind_for(
+            cx,
+            &[("lib", FileStatusKind::Modified)],
+            &[],
+            "lib",
+            |repo_id, path, root| {
+                std::fs::create_dir(root.join(&path)).unwrap();
+                if initialized {
+                    std::fs::write(
+                        root.join(&path).join(".git"),
+                        "gitdir: ../.git/modules/lib\n",
+                    )
+                    .unwrap();
+                }
+                PopoverKind::StatusFileMenu {
+                    repo_id,
+                    area: DiffArea::Staged,
+                    path,
+                }
+            },
+        );
+        let entries = menu_entries(&model);
+        assert_eq!(
+            entries.contains(&("Open submodule".into(), true)),
+            initialized
+        );
+        assert_eq!(
+            entries.contains(&("Change pointer…".into(), true)),
+            initialized
+        );
+        assert_eq!(
+            entries.contains(&("View diff in external tool".into(), true)),
+            !initialized
+        );
+    }
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn status_conflict_menu_treats_a_directory_link_as_a_file(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::FileStatusKind;
+
+    let model = status_menu_kind_for(
+        cx,
+        &[("link", FileStatusKind::Conflicted)],
+        &[],
+        "link",
+        |repo_id, path, root| {
+            std::os::unix::fs::symlink(".", root.join(&path)).unwrap();
+            PopoverKind::StatusConflictMenu {
+                repo_id,
+                area: DiffArea::Unstaged,
+                path,
+            }
+        },
+    );
+
+    assert_eq!(
+        menu_entries(&model),
+        [
+            ("Resolve using ours".into(), true),
+            ("Resolve using theirs".into(), true),
+            ("Open in external merge tool".into(), false),
+            ("Discard changes".into(), true),
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[gpui::test]
+fn status_file_menu_disables_external_merge_for_a_dangling_symlink(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::FileStatusKind;
+
+    let model = status_menu_kind_for(
+        cx,
+        &[("link", FileStatusKind::Conflicted)],
+        &[],
+        "link",
+        |repo_id, path, root| {
+            std::os::unix::fs::symlink("missing", root.join(&path)).unwrap();
+            PopoverKind::StatusFileMenu {
+                repo_id,
+                area: DiffArea::Unstaged,
+                path,
+            }
+        },
+    );
+    let entries = menu_entries(&model);
+    assert!(entries.contains(&("Open in external merge tool".into(), false)));
+    assert!(entries.contains(&("Resolve using ours".into(), true)));
+    assert!(entries.contains(&("Resolve using theirs".into(), true)));
 }
 
 #[gpui::test]
@@ -833,7 +936,10 @@ fn status_conflict_menu_counts_a_conflicted_selection(cx: &mut gpui::TestAppCont
         [
             ("Resolve selected using ours (2)".to_string(), true),
             ("Resolve selected using theirs (2)".to_string(), true),
-            ("Open external mergetool (select 1 file)".to_string(), false),
+            (
+                "Open in external merge tool (select 1 file)".to_string(),
+                false
+            ),
             ("Discard (2)".to_string(), true),
         ]
     );
