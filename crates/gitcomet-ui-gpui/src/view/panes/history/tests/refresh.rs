@@ -459,12 +459,13 @@ pub(in super::super) fn indexed_fixture(
     gitcomet_core::history_index::HistoryIndexHandle,
     Vec<Commit>,
 ) {
-    indexed_fixture_with_width(count, 1)
+    indexed_fixture_with_width(count, 1, false)
 }
 
 fn indexed_fixture_with_width(
     count: usize,
     width: usize,
+    merge_into_first: bool,
 ) -> (
     gitcomet_core::history_index::HistoryIndexHandle,
     Vec<Commit>,
@@ -485,10 +486,13 @@ fn indexed_fixture_with_width(
     let mut commits = Vec::new();
     for row in 0..count {
         let id = raw(count - row);
-        let parents: Vec<_> = (row + width < count)
-            .then(|| raw(count - row - width))
-            .into_iter()
-            .collect();
+        let mut parents = smallvec::SmallVec::<[_; 2]>::new();
+        if row + width < count {
+            parents.push(raw(count - row - width));
+            if merge_into_first && width > 1 && !row.is_multiple_of(width) {
+                parents.push(raw(count - row - width + row % width));
+            }
+        }
         builder
             .push(&id, parents.iter().map(|id| id.as_slice()), false)
             .unwrap();
@@ -2164,7 +2168,8 @@ fn indexed_history_real_frame_benchmark(cx: &mut gpui::TestAppContext) {
     cx.update(|app| {
         crate::ui_scale::set_default(app, scale);
     });
-    let (index, commits) = indexed_fixture_with_width(20_000, width);
+    let merges = std::env::var_os("GITCOMET_BENCH_GRAPH_MERGES").is_some();
+    let (index, commits) = indexed_fixture_with_width(20_000, width, merges);
     let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits[..200].to_vec(), None)));
     cx.update(|window, _| {
         // Test windows bypass the application's window creation hook.
@@ -2312,6 +2317,7 @@ fn indexed_history_real_frame_benchmark(cx: &mut gpui::TestAppContext) {
             "release"
         }),
     );
+    metrics.insert("merge_into_first".into(), serde_json::json!(merges));
     metrics.insert("warm_draw_p95_ms".into(), serde_json::json!(draws[95]));
     metrics.insert(
         "draw_ms_p50_p95_p99".into(),
@@ -2326,8 +2332,13 @@ fn indexed_history_real_frame_benchmark(cx: &mut gpui::TestAppContext) {
         serde_json::json!(paths.iter().max()),
     );
     allocations.append_to_payload(&mut metrics);
+    let suite = if merges {
+        "indexed_history_merge_frames"
+    } else {
+        "indexed_history_frames"
+    };
     let report = gitcomet_perf::sidecar::PerfSidecarReport::new(
-        format!("indexed_history_frames/{width}_columns/{graph_pixels}_pixels_{scale}_percent"),
+        format!("{suite}/{width}_columns/{graph_pixels}_pixels_{scale}_percent"),
         metrics,
     );
     gitcomet_perf::sidecar::write_criterion_sidecar(&report).unwrap();

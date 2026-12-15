@@ -141,6 +141,15 @@ frame probe. It records binary hashes, the 20k-commit fixture, the 38-row viewpo
 Use `--case 5261:28:100`, `5261:80:100`, `5261:240:100` and `5261:80:150` for
 minimum/default/wide graph cells and scaled UI; `--case` may be repeated. Compile
 both binaries before starting the samples.
+
+Set `GITCOMET_BENCH_GRAPH_MERGES=1` for both binaries to give every lane
+after the first a second parent in the first lane. Try `--case 8:239:100`
+for a busy graph with eight visible lanes or `--case 8:104:100` for the
+same history in a narrower column. Merge runs write sidecars under
+`indexed_history_merge_frames`. Leave the variable unset for parallel
+lanes. Set `GITCOMET_BENCH_CACHED_VIEWS=1` to enable view reuse as in the
+application.
+
 For archived-source builds, use separate `CARGO_TARGET_DIR` directories; the
 pairing scripts reject identical binaries and record their hashes.
 These measurements exercise GPUI
