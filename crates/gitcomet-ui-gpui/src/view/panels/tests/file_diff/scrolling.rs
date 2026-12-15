@@ -3350,9 +3350,9 @@ index 0000000..2222222
         new_text,
     );
     set_diff_content_mode_for_test(cx, view, DiffContentMode::Full);
+    let renderer = diff_renderer(cx, view);
     cx.update(|_window, app| {
-        let diff_renderer = view.read(app).diff_renderer.clone();
-        diff_renderer.update(app, |pane, cx| {
+        renderer.update(app, |pane, cx| {
             pane.diff_view = diff_view;
             cx.notify();
         });
@@ -3377,8 +3377,7 @@ index 0000000..2222222
 
     let last_ix = FILE_LINES - 1;
     cx.update(|_window, app| {
-        let diff_renderer = view.read(app).diff_renderer.clone();
-        diff_renderer.update(app, |pane, cx| {
+        renderer.update(app, |pane, cx| {
             pane.scroll_diff_to_item_strict(last_ix, gpui::ScrollStrategy::Bottom);
             cx.notify();
         });
@@ -3391,7 +3390,7 @@ index 0000000..2222222
         DiffViewMode::Split => DiffTextRegion::SplitRight,
     };
     let (last_row_bottom, horizontal_range) = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         let row = pane
             .diff_text_hitboxes
             .get(&(last_ix, region))
@@ -3545,9 +3544,9 @@ index 1111111..2222222 100644
         fixture_text("let value_1 = 1;"),
     );
     set_diff_content_mode_for_test(cx, &view, DiffContentMode::Full);
+    let renderer = diff_renderer(cx, &view);
     cx.update(|_window, app| {
-        let diff_renderer = view.read(app).diff_renderer.clone();
-        diff_renderer.update(app, |pane, cx| {
+        renderer.update(app, |pane, cx| {
             pane.diff_view = DiffViewMode::Split;
             cx.notify();
         });
@@ -3577,8 +3576,7 @@ index 1111111..2222222 100644
     );
 
     let last_ix = cx.update(|_window, app| {
-        let diff_renderer = view.read(app).diff_renderer.clone();
-        diff_renderer.update(app, |pane, cx| {
+        renderer.update(app, |pane, cx| {
             let last_ix = pane.diff_visible_len() - 1;
             pane.scroll_diff_to_item_strict(last_ix, gpui::ScrollStrategy::Bottom);
             cx.notify();
@@ -3589,7 +3587,7 @@ index 1111111..2222222 100644
     draw_and_drain_test_window(cx);
 
     let (old_bottom, new_bottom, new_range) = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         let bottom = |region: DiffTextRegion| {
             pane.diff_text_hitboxes
                 .get(&(last_ix, region))

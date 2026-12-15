@@ -495,12 +495,9 @@ impl DiffRenderer {
             return width;
         }
 
-        super::pane_content_width_for_layout(
+        super::pane_content_width_for_layout_from_non_main_width(
             self.last_window_size.width,
-            self.layout_sidebar_render_width,
-            self.layout_details_render_width,
-            self.layout_sidebar_collapsed,
-            self.layout_details_collapsed,
+            self.layout_side_panes_width,
         )
     }
 

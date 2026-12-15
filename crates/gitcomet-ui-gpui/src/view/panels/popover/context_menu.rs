@@ -1399,12 +1399,7 @@ impl PopoverHost {
         let current_selected = self.context_menu_selected_ix;
         let selected_for_render = current_selected.filter(|&ix| model.is_selectable(ix));
 
-        // Keep labels aligned across entries when only some of them (e.g. the
-        // checked option) carry an icon; icon-less menus stay compact.
-        let reserve_icon_column = model
-            .items
-            .iter()
-            .any(|item| matches!(item, ContextMenuItem::Entry { icon: Some(_), .. }));
+        let reserve_icon_column = model.reserves_icon_column();
 
         div()
             .flex()

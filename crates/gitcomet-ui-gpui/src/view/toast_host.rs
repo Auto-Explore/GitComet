@@ -589,10 +589,6 @@ impl ToastHost {
         self.push_text_toast(kind, None, message, actions, dismiss_behavior, ttl, cx)
     }
 
-    #[expect(
-        clippy::too_many_arguments,
-        reason = "the toast's parts, each its own value"
-    )]
     fn push_text_toast(
         &mut self,
         kind: components::ToastKind,
@@ -1715,6 +1711,80 @@ impl ToastHost {
             .into_any_element()
     }
 
+    /// A text toast's body: its title, the selectable message and the
+    /// action buttons under them.
+    fn render_text_toast_body(
+        theme: AppTheme,
+        ui_scale_percent: u32,
+        toast_id: u64,
+        title: Option<SharedString>,
+        input: Entity<components::TextInput>,
+        is_code_message: bool,
+        actions: &[ToastAction],
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        let scaled_px = crate::ui_scale::scaler(ui_scale_percent);
+        let message_scroll = div()
+            .id(("toast_message_scroll", toast_id))
+            .max_h(scaled_px(200.0))
+            .overflow_y_scroll()
+            .child(
+                div()
+                    .when(is_code_message, |this| {
+                        this.font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
+                            .bg(with_alpha(
+                                theme.colors.surface.canvas,
+                                if theme.is_dark { 0.28 } else { 0.75 },
+                            ))
+                            .rounded(px(theme.radii.row))
+                            .px_2()
+                            .py_1()
+                    })
+                    .child(input),
+            );
+
+        let action_buttons = (!actions.is_empty()).then(|| {
+            div()
+                .flex()
+                .items_center()
+                .gap_2()
+                .children(actions.iter().enumerate().map(|(ix, action)| {
+                    let style = action.button_style();
+                    let label = action.label();
+                    let action = action.clone();
+                    components::Button::new(format!("toast_action_{}_{}", toast_id, ix), label)
+                        .style(style)
+                        .on_click(theme, cx, move |this, _e, window, cx| {
+                            this.handle_toast_action(toast_id, action.clone(), window, cx);
+                        })
+                }))
+        });
+
+        // As tall as the badge, so a one-line message centres on it.
+        div()
+            .flex()
+            .flex_col()
+            .gap(scaled_px(8.0))
+            .child(
+                div()
+                    .min_h(scaled_px(components::TOAST_BADGE_PX))
+                    .flex()
+                    .flex_col()
+                    .justify_center()
+                    .gap(scaled_px(2.0))
+                    .when_some(title, |this, title| {
+                        this.child(
+                            div()
+                                .debug_selector(move || format!("toast_title_{toast_id}"))
+                                .font_weight(FontWeight::SEMIBOLD)
+                                .child(title),
+                        )
+                    })
+                    .child(message_scroll),
+            )
+            .when_some(action_buttons, |this, buttons| this.child(buttons))
+    }
+
     /// An error in brief: what failed, where the output starts, and Show for
     /// the rest.
     fn render_error_toast_body(
@@ -1952,93 +2022,26 @@ impl Render for ToastHost {
                     .debug_selector(move || format!("toast_close_{toast_id}"))
                     .gitcomet_tooltip(theme, "Dismiss notification".into());
 
-                let (title, input, is_code_message) = match &t.body {
+                let body = match &t.body {
                     ToastBody::Text {
                         title,
                         input,
                         is_code_message,
-                    } => (title.clone(), input.clone(), *is_code_message),
+                    } => Self::render_text_toast_body(
+                        theme,
+                        ui_scale_percent,
+                        toast_id,
+                        title.clone(),
+                        input.clone(),
+                        *is_code_message,
+                        &t.actions,
+                        cx,
+                    ),
                     ToastBody::Error(notice) => {
-                        let body = Self::render_error_toast_body(
-                            theme,
-                            ui_scale_percent,
-                            toast_id,
-                            notice,
-                            cx,
-                        );
-                        return Self::render_toast_frame(theme, ui_scale_percent, &t, body, close);
+                        Self::render_error_toast_body(theme, ui_scale_percent, toast_id, notice, cx)
                     }
                 };
-                let message_scroll = div()
-                    .id(("toast_message_scroll", t.id))
-                    .max_h(scaled_px(200.0))
-                    .overflow_y_scroll()
-                    .child(
-                        div()
-                            .when(is_code_message, |this| {
-                                this.font_family(
-                                    crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY,
-                                )
-                                .bg(with_alpha(
-                                    theme.colors.surface.canvas,
-                                    if theme.is_dark { 0.28 } else { 0.75 },
-                                ))
-                                .rounded(px(theme.radii.row))
-                                .px_2()
-                                .py_1()
-                            })
-                            .child(input),
-                    );
-
-                let action_buttons = (!t.actions.is_empty()).then(|| {
-                    div()
-                        .flex()
-                        .items_center()
-                        .gap_2()
-                        .children(t.actions.iter().enumerate().map(|(ix, action)| {
-                            let style = action.button_style();
-                            let label = action.label();
-                            let action = action.clone();
-                            components::Button::new(
-                                format!("toast_action_{}_{}", toast_id, ix),
-                                label,
-                            )
-                            .style(style)
-                            .on_click(
-                                theme,
-                                cx,
-                                move |this, _e, window, cx| {
-                                    this.handle_toast_action(toast_id, action.clone(), window, cx);
-                                },
-                            )
-                        }))
-                });
-
-                // As tall as the badge, so a one-line message centres on it.
-                let message = div()
-                    .flex()
-                    .flex_col()
-                    .gap(scaled_px(8.0))
-                    .child(
-                        div()
-                            .min_h(scaled_px(components::TOAST_BADGE_PX))
-                            .flex()
-                            .flex_col()
-                            .justify_center()
-                            .gap(scaled_px(2.0))
-                            .when_some(title, |this, title| {
-                                this.child(
-                                    div()
-                                        .debug_selector(move || format!("toast_title_{toast_id}"))
-                                        .font_weight(FontWeight::SEMIBOLD)
-                                        .child(title),
-                                )
-                            })
-                            .child(message_scroll),
-                    )
-                    .when_some(action_buttons, |this, buttons| this.child(buttons));
-
-                Self::render_toast_frame(theme, ui_scale_percent, &t, message, close)
+                Self::render_toast_frame(theme, ui_scale_percent, &t, body, close)
             })
             .collect::<Vec<_>>();
         children.extend(more_errors);

@@ -165,6 +165,98 @@ impl PopoverHost {
         })
     }
 
+    /// Takes the window's new state: follows hook output, closes prompts
+    /// the state made stale, and repaints the open popover when its
+    /// fingerprint changed.
+    fn observe_model(&mut self, model: Entity<AppUiModel>, cx: &mut gpui::Context<Self>) {
+        let hook_activity_repo_id = match self.popover.as_ref() {
+            Some(PopoverKind::HookActivity { repo_id, .. }) => Some(*repo_id),
+            _ => None,
+        };
+        let previous_hook_activity_rev = hook_activity_repo_id.and_then(|repo_id| {
+            self.state
+                .repos
+                .iter()
+                .find(|repo| repo.id == repo_id)
+                .map(|repo| repo.feedback.hook_activity_rev)
+        });
+        let follow_hook_output = hook_activity_repo_id.is_some()
+            && !self
+                .hook_activity_text
+                .is_interacting(hook_activity::TextSection::Output, cx)
+            && scroll_is_near_bottom(&self.hook_activity_output_scroll, px(24.0));
+        let follow_hook_list = hook_activity_repo_id.is_some()
+            && !self
+                .hook_activity_text
+                .is_interacting(hook_activity::TextSection::Hooks, cx)
+            && scroll_is_near_bottom(&self.hook_activity_hooks_scroll, px(24.0));
+
+        let shown_menu = self.open_menu_model(cx);
+        let next_state = Arc::clone(&model.read(cx).state);
+        let next_hook_activity_rev = hook_activity_repo_id.and_then(|repo_id| {
+            next_state
+                .repos
+                .iter()
+                .find(|repo| repo.id == repo_id)
+                .map(|repo| repo.feedback.hook_activity_rev)
+        });
+        self.state = next_state;
+        self.git_activity_auto_open = model.read(cx).preferences.activity.auto_open;
+        self.sync_bare_mode_confirmation(cx);
+        self.close_working_tree_prompt_in_bare_mode(cx);
+        self.follow_open_menu(shown_menu, cx);
+        self.sync_tag_push_previews(cx);
+        if matches!(
+            self.popover,
+            Some(PopoverKind::PushPicker | PopoverKind::PushSetUpstreamPrompt { .. })
+        ) {
+            cx.notify();
+        }
+        if follow_hook_output
+            && previous_hook_activity_rev.is_some()
+            && next_hook_activity_rev != previous_hook_activity_rev
+        {
+            self.hook_activity_output_scroll.scroll_to_bottom();
+        }
+        if follow_hook_list
+            && previous_hook_activity_rev.is_some()
+            && next_hook_activity_rev != previous_hook_activity_rev
+        {
+            self.hook_activity_hooks_scroll.scroll_to_bottom();
+        }
+        self.commit_prompt_message_drafts
+            .retain(|repo_id, _| self.state.repos.iter().any(|repo| repo.id == *repo_id));
+        self.advance_pending_commit_prompts(cx);
+
+        // Closing clears `self.popover`, so the per-event work below still
+        // runs and simply finds no popover to fingerprint.
+        match stale_checkout_remote_branch_prompt(&self.state, self.popover.as_ref()) {
+            Some(StaleCheckoutPrompt::BranchGone(branch)) => {
+                self.close_popover(cx);
+                self.push_toast(
+                    components::ToastKind::Warning,
+                    format!("Remote branch {branch} no longer exists."),
+                    cx,
+                );
+            }
+            Some(StaleCheckoutPrompt::RepoClosed) => self.close_popover(cx),
+            None => {}
+        }
+
+        self.sync_open_prompts(cx);
+
+        let Some(popover) = self.popover.as_ref() else {
+            return;
+        };
+
+        if self
+            .notify_fingerprint
+            .record(&self.state, popover, self.store.binding)
+        {
+            cx.notify();
+        }
+    }
+
     pub(in crate::view) fn new(
         store: Arc<AppStore>,
         ui_model: Entity<AppUiModel>,
@@ -199,94 +291,7 @@ impl PopoverHost {
         let diff_word_wrap = preferences.diff.word_wrap;
         let diff_show_line_numbers = preferences.diff.show_line_numbers;
         let state = Arc::clone(&ui_model.read(cx).state);
-        let subscription = cx.observe(&ui_model, |this, model, cx| {
-            let hook_activity_repo_id = match this.popover.as_ref() {
-                Some(PopoverKind::HookActivity { repo_id, .. }) => Some(*repo_id),
-                _ => None,
-            };
-            let previous_hook_activity_rev = hook_activity_repo_id.and_then(|repo_id| {
-                this.state
-                    .repos
-                    .iter()
-                    .find(|repo| repo.id == repo_id)
-                    .map(|repo| repo.feedback.hook_activity_rev)
-            });
-            let follow_hook_output = hook_activity_repo_id.is_some()
-                && !this
-                    .hook_activity_text
-                    .is_interacting(hook_activity::TextSection::Output, cx)
-                && scroll_is_near_bottom(&this.hook_activity_output_scroll, px(24.0));
-            let follow_hook_list = hook_activity_repo_id.is_some()
-                && !this
-                    .hook_activity_text
-                    .is_interacting(hook_activity::TextSection::Hooks, cx)
-                && scroll_is_near_bottom(&this.hook_activity_hooks_scroll, px(24.0));
-
-            let shown_menu = this.open_menu_model(cx);
-            let next_state = Arc::clone(&model.read(cx).state);
-            let next_hook_activity_rev = hook_activity_repo_id.and_then(|repo_id| {
-                next_state
-                    .repos
-                    .iter()
-                    .find(|repo| repo.id == repo_id)
-                    .map(|repo| repo.feedback.hook_activity_rev)
-            });
-            this.state = next_state;
-            this.git_activity_auto_open = model.read(cx).preferences.activity.auto_open;
-            this.sync_bare_mode_confirmation(cx);
-            this.close_working_tree_prompt_in_bare_mode(cx);
-            this.follow_open_menu(shown_menu, cx);
-            this.sync_tag_push_previews(cx);
-            if matches!(
-                this.popover,
-                Some(PopoverKind::PushPicker | PopoverKind::PushSetUpstreamPrompt { .. })
-            ) {
-                cx.notify();
-            }
-            if follow_hook_output
-                && previous_hook_activity_rev.is_some()
-                && next_hook_activity_rev != previous_hook_activity_rev
-            {
-                this.hook_activity_output_scroll.scroll_to_bottom();
-            }
-            if follow_hook_list
-                && previous_hook_activity_rev.is_some()
-                && next_hook_activity_rev != previous_hook_activity_rev
-            {
-                this.hook_activity_hooks_scroll.scroll_to_bottom();
-            }
-            this.commit_prompt_message_drafts
-                .retain(|repo_id, _| this.state.repos.iter().any(|repo| repo.id == *repo_id));
-            this.advance_pending_commit_prompts(cx);
-
-            // Closing clears `this.popover`, so the per-event work below still
-            // runs and simply finds no popover to fingerprint.
-            match stale_checkout_remote_branch_prompt(&this.state, this.popover.as_ref()) {
-                Some(StaleCheckoutPrompt::BranchGone(branch)) => {
-                    this.close_popover(cx);
-                    this.push_toast(
-                        components::ToastKind::Warning,
-                        format!("Remote branch {branch} no longer exists."),
-                        cx,
-                    );
-                }
-                Some(StaleCheckoutPrompt::RepoClosed) => this.close_popover(cx),
-                None => {}
-            }
-
-            this.sync_open_prompts(cx);
-
-            let Some(popover) = this.popover.as_ref() else {
-                return;
-            };
-
-            if this
-                .notify_fingerprint
-                .record(&this.state, popover, this.store.binding)
-            {
-                cx.notify();
-            }
-        });
+        let subscription = cx.observe(&ui_model, Self::observe_model);
 
         let clone_repo_url_input =
             single_line_input("https://example.com/org/repo.git", window, cx);

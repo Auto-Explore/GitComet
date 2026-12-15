@@ -2,6 +2,7 @@
 //! visible one is built, which keeps the render stack frame small in
 //! unoptimized builds.
 
+use super::rows::dropdown_option_list;
 use super::*;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 
@@ -133,25 +134,14 @@ impl SettingsWindowView {
             } else {
                 (
                     self.external_editor_options.len(),
-                    uniform_list(
-                        "settings_window_external_code_editor_list",
-                        self.external_editor_options.len(),
-                        cx.processor(Self::render_external_editor_option_rows),
-                    )
-                    .w_full()
-                    .min_w(px(0.0))
-                    .h_full()
-                    .min_h(px(0.0))
-                    .track_scroll(&self.external_editor_scroll)
-                    .on_scroll_wheel({
-                        let scroll = self.external_editor_scroll.clone();
-                        move |event, window, cx| {
-                            if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                                cx.stop_propagation();
-                            }
-                        }
-                    })
-                    .into_any_element(),
+                    dropdown_option_list(
+                        uniform_list(
+                            "settings_window_external_code_editor_list",
+                            self.external_editor_options.len(),
+                            cx.processor(Self::render_external_editor_option_rows),
+                        ),
+                        &self.external_editor_scroll,
+                    ),
                 )
             };
             general_card = general_card.child(self.dropdown_list_container(
@@ -311,25 +301,14 @@ impl SettingsWindowView {
             ))
             .child(date_format_row);
         if self.expanded_section == Some(SettingsSection::DateFormat) {
-            let list = uniform_list(
-                "settings_window_date_format_list",
-                DateTimeFormat::all().len(),
-                cx.processor(Self::render_date_format_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.date_format_scroll)
-            .on_scroll_wheel({
-                let scroll = self.date_format_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
+            let list = dropdown_option_list(
+                uniform_list(
+                    "settings_window_date_format_list",
+                    DateTimeFormat::all().len(),
+                    cx.processor(Self::render_date_format_option_rows),
+                ),
+                &self.date_format_scroll,
+            );
             general_card = general_card.child(self.dropdown_list_container(
                 "settings_window_date_format_list_container",
                 "settings_window_date_format_scrollbar",
@@ -344,25 +323,14 @@ impl SettingsWindowView {
 
         general_card = general_card.child(timezone_row);
         if self.expanded_section == Some(SettingsSection::Timezone) {
-            let list = uniform_list(
-                "settings_window_timezone_list",
-                Timezone::all().len(),
-                cx.processor(Self::render_timezone_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.timezone_scroll)
-            .on_scroll_wheel({
-                let scroll = self.timezone_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
+            let list = dropdown_option_list(
+                uniform_list(
+                    "settings_window_timezone_list",
+                    Timezone::all().len(),
+                    cx.processor(Self::render_timezone_option_rows),
+                ),
+                &self.timezone_scroll,
+            );
             general_card = general_card.child(self.dropdown_list_container(
                 "settings_window_timezone_list_container",
                 "settings_window_timezone_scrollbar",
@@ -762,25 +730,14 @@ impl SettingsWindowView {
             .child(allowed_remote_protocols_row);
 
         if self.expanded_section == Some(SettingsSection::AllowedRemoteProtocols) {
-            let list = uniform_list(
-                "settings_window_remote_protocols_list",
-                REMOTE_PROTOCOL_OPTIONS.len(),
-                cx.processor(Self::render_remote_protocol_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.remote_protocols_scroll)
-            .on_scroll_wheel({
-                let scroll = self.remote_protocols_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
+            let list = dropdown_option_list(
+                uniform_list(
+                    "settings_window_remote_protocols_list",
+                    REMOTE_PROTOCOL_OPTIONS.len(),
+                    cx.processor(Self::render_remote_protocol_option_rows),
+                ),
+                &self.remote_protocols_scroll,
+            );
             security_privacy_card = security_privacy_card.child(self.dropdown_list_container(
                 "settings_window_remote_protocols_list_container",
                 "settings_window_remote_protocols_scrollbar",
@@ -808,25 +765,14 @@ impl SettingsWindowView {
             .child(remote_markdown_images_row);
 
         if self.expanded_section == Some(SettingsSection::RemoteMarkdownImages) {
-            let list = uniform_list(
-                "settings_window_remote_markdown_images_list",
-                REMOTE_MARKDOWN_IMAGE_OPTIONS.len(),
-                cx.processor(Self::render_remote_markdown_image_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.remote_markdown_images_scroll)
-            .on_scroll_wheel({
-                let scroll = self.remote_markdown_images_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
+            let list = dropdown_option_list(
+                uniform_list(
+                    "settings_window_remote_markdown_images_list",
+                    REMOTE_MARKDOWN_IMAGE_OPTIONS.len(),
+                    cx.processor(Self::render_remote_markdown_image_option_rows),
+                ),
+                &self.remote_markdown_images_scroll,
+            );
             security_privacy_card = security_privacy_card.child(self.dropdown_list_container(
                 "settings_window_remote_markdown_images_list_container",
                 "settings_window_remote_markdown_images_scrollbar",
@@ -929,25 +875,14 @@ impl SettingsWindowView {
             .child(change_tracking_row);
 
         if self.expanded_section == Some(SettingsSection::ChangeTracking) {
-            let list = uniform_list(
-                "settings_window_change_tracking_list",
-                CHANGE_TRACKING_OPTIONS.len(),
-                cx.processor(Self::render_change_tracking_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.change_tracking_scroll)
-            .on_scroll_wheel({
-                let scroll = self.change_tracking_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
+            let list = dropdown_option_list(
+                uniform_list(
+                    "settings_window_change_tracking_list",
+                    CHANGE_TRACKING_OPTIONS.len(),
+                    cx.processor(Self::render_change_tracking_option_rows),
+                ),
+                &self.change_tracking_scroll,
+            );
             change_tracking_card = change_tracking_card.child(self.dropdown_list_container(
                 "settings_window_change_tracking_list_container",
                 "settings_window_change_tracking_scrollbar",
@@ -963,25 +898,14 @@ impl SettingsWindowView {
         change_tracking_card = change_tracking_card.child(file_list_layout_row);
 
         if self.expanded_section == Some(SettingsSection::FileListLayout) {
-            let list = uniform_list(
-                "settings_window_file_list_layout_list",
-                FILE_LIST_LAYOUT_OPTIONS.len(),
-                cx.processor(Self::render_file_list_layout_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.file_list_layout_scroll)
-            .on_scroll_wheel({
-                let scroll = self.file_list_layout_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
+            let list = dropdown_option_list(
+                uniform_list(
+                    "settings_window_file_list_layout_list",
+                    FILE_LIST_LAYOUT_OPTIONS.len(),
+                    cx.processor(Self::render_file_list_layout_option_rows),
+                ),
+                &self.file_list_layout_scroll,
+            );
             change_tracking_card = change_tracking_card.child(self.dropdown_list_container(
                 "settings_window_file_list_layout_list_container",
                 "settings_window_file_list_layout_scrollbar",
@@ -997,25 +921,14 @@ impl SettingsWindowView {
         change_tracking_card = change_tracking_card.child(file_list_sort_row);
 
         if self.expanded_section == Some(SettingsSection::FileListSort) {
-            let list = uniform_list(
-                "settings_window_file_list_sort_list",
-                FILE_LIST_SORT_OPTIONS.len(),
-                cx.processor(Self::render_file_list_sort_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.file_list_sort_scroll)
-            .on_scroll_wheel({
-                let scroll = self.file_list_sort_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
+            let list = dropdown_option_list(
+                uniform_list(
+                    "settings_window_file_list_sort_list",
+                    FILE_LIST_SORT_OPTIONS.len(),
+                    cx.processor(Self::render_file_list_sort_option_rows),
+                ),
+                &self.file_list_sort_scroll,
+            );
             change_tracking_card = change_tracking_card.child(self.dropdown_list_container(
                 "settings_window_file_list_sort_list_container",
                 "settings_window_file_list_sort_scrollbar",
@@ -1210,25 +1123,14 @@ impl SettingsWindowView {
         diff_card = diff_card.child(diff_content_mode_row);
 
         if self.expanded_section == Some(SettingsSection::DiffContentMode) {
-            let list = uniform_list(
-                "settings_window_diff_content_mode_list",
-                DIFF_CONTENT_MODE_OPTIONS.len(),
-                cx.processor(Self::render_diff_content_mode_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.diff_content_mode_scroll)
-            .on_scroll_wheel({
-                let scroll = self.diff_content_mode_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
+            let list = dropdown_option_list(
+                uniform_list(
+                    "settings_window_diff_content_mode_list",
+                    DIFF_CONTENT_MODE_OPTIONS.len(),
+                    cx.processor(Self::render_diff_content_mode_option_rows),
+                ),
+                &self.diff_content_mode_scroll,
+            );
             diff_card = diff_card.child(self.dropdown_list_container(
                 "settings_window_diff_content_mode_list_container",
                 "settings_window_diff_content_mode_scrollbar",
@@ -1260,25 +1162,14 @@ impl SettingsWindowView {
         diff_card = diff_card.child(diff_view_mode_row);
 
         if self.expanded_section == Some(SettingsSection::DiffViewMode) {
-            let list = uniform_list(
-                "settings_window_diff_view_mode_list",
-                DIFF_VIEW_MODE_OPTIONS.len(),
-                cx.processor(Self::render_diff_view_mode_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.diff_view_mode_scroll)
-            .on_scroll_wheel({
-                let scroll = self.diff_view_mode_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
+            let list = dropdown_option_list(
+                uniform_list(
+                    "settings_window_diff_view_mode_list",
+                    DIFF_VIEW_MODE_OPTIONS.len(),
+                    cx.processor(Self::render_diff_view_mode_option_rows),
+                ),
+                &self.diff_view_mode_scroll,
+            );
             diff_card = diff_card.child(self.dropdown_list_container(
                 "settings_window_diff_view_mode_list_container",
                 "settings_window_diff_view_mode_scrollbar",
@@ -1299,25 +1190,14 @@ impl SettingsWindowView {
             .child(diff_tab_size_row);
 
         if self.expanded_section == Some(SettingsSection::DiffTabSize) {
-            let list = uniform_list(
-                "settings_window_diff_tab_size_list",
-                DIFF_TAB_SIZE_OPTIONS.len(),
-                cx.processor(Self::render_diff_tab_size_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.diff_tab_size_scroll)
-            .on_scroll_wheel({
-                let scroll = self.diff_tab_size_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
+            let list = dropdown_option_list(
+                uniform_list(
+                    "settings_window_diff_tab_size_list",
+                    DIFF_TAB_SIZE_OPTIONS.len(),
+                    cx.processor(Self::render_diff_tab_size_option_rows),
+                ),
+                &self.diff_tab_size_scroll,
+            );
             diff_card = diff_card.child(self.dropdown_list_container(
                 "settings_window_diff_tab_size_list_container",
                 "settings_window_diff_tab_size_scrollbar",
@@ -1337,25 +1217,14 @@ impl SettingsWindowView {
         diff_card = diff_card.child(diff_scroll_sync_row);
 
         if self.expanded_section == Some(SettingsSection::Diff) {
-            let list = uniform_list(
-                "settings_window_diff_scroll_sync_list",
-                DIFF_SCROLL_SYNC_OPTIONS.len(),
-                cx.processor(Self::render_diff_scroll_sync_option_rows),
-            )
-            .w_full()
-            .min_w(px(0.0))
-            .h_full()
-            .min_h(px(0.0))
-            .track_scroll(&self.diff_scroll_sync_scroll)
-            .on_scroll_wheel({
-                let scroll = self.diff_scroll_sync_scroll.clone();
-                move |event, window, cx| {
-                    if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                        cx.stop_propagation();
-                    }
-                }
-            });
-            let list = restrict_scroll_to_vertical_axis(list).into_any_element();
+            let list = dropdown_option_list(
+                uniform_list(
+                    "settings_window_diff_scroll_sync_list",
+                    DIFF_SCROLL_SYNC_OPTIONS.len(),
+                    cx.processor(Self::render_diff_scroll_sync_option_rows),
+                ),
+                &self.diff_scroll_sync_scroll,
+            );
             diff_card = diff_card.child(self.dropdown_list_container(
                 "settings_window_diff_scroll_sync_list_container",
                 "settings_window_diff_scroll_sync_scrollbar",

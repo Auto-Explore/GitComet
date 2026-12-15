@@ -17,6 +17,7 @@ mod backend;
 mod background_fetch;
 mod blame;
 mod cherry_pick;
+#[cfg(unix)]
 mod commit_diff_header;
 mod commit_signature;
 mod comparison;

@@ -917,6 +917,14 @@ impl ContextMenuModel {
         self
     }
 
+    /// Once any entry has an icon, the icon-less ones keep its column so every
+    /// label starts at one edge; a menu with no icons stays compact.
+    fn reserves_icon_column(&self) -> bool {
+        self.items
+            .iter()
+            .any(|item| matches!(item, ContextMenuItem::Entry { icon: Some(_), .. }))
+    }
+
     fn is_selectable(&self, ix: usize) -> bool {
         matches!(
             self.items.get(ix),

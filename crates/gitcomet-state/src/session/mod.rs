@@ -492,11 +492,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
         open_repos,
         active_repo,
         recent_repos: parse_path_list(file.recent_repos.unwrap_or_default()),
-        recent_documents: parse_path_list(file.recent_documents.unwrap_or_default())
-            .into_iter()
-            .filter(|p| p.is_absolute())
-            .take(50)
-            .collect(),
+        recent_documents: parse_recent_documents(file.recent_documents.unwrap_or_default()),
         pinned_repos: parse_path_list(file.pinned_repos.unwrap_or_default()),
         repo_picker_sort: file.repo_picker_sort,
         repo_picker_collapsed_sections: file.repo_picker_collapsed_sections.unwrap_or_default(),
@@ -849,8 +845,10 @@ pub use paths::*;
 pub use repos::*;
 pub use settings::*;
 pub use survey::*;
+#[cfg(all(test, unix))]
+pub(crate) use test_support::TestSessionFilePathGuard;
 #[cfg(test)]
-pub(crate) use test_support::{TestSessionFilePathGuard, push_test_session_file_path_override};
+pub(crate) use test_support::push_test_session_file_path_override;
 pub use workspaces::*;
 
 pub(crate) use history_mode::persist_repo_history_modes_batch_to_path;

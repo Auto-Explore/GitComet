@@ -2,6 +2,7 @@
 //! density. Split into one function per section to keep the unoptimized
 //! render frame small.
 
+use super::rows::dropdown_option_list;
 use super::*;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
 
@@ -252,27 +253,14 @@ impl SettingsWindowView {
             let list = if self.font_pickers.ui_options.is_empty() {
                 self.empty_dropdown_list("No fonts available.", theme)
             } else {
-                restrict_scroll_to_vertical_axis(
+                dropdown_option_list(
                     uniform_list(
                         "settings_window_ui_font_list",
                         self.font_pickers.ui_options.len(),
                         cx.processor(Self::render_ui_font_option_rows),
-                    )
-                    .w_full()
-                    .min_w(px(0.0))
-                    .h_full()
-                    .min_h(px(0.0))
-                    .track_scroll(&self.ui_font_scroll)
-                    .on_scroll_wheel({
-                        let scroll = self.ui_font_scroll.clone();
-                        move |event, window, cx| {
-                            if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                                cx.stop_propagation();
-                            }
-                        }
-                    }),
+                    ),
+                    &self.ui_font_scroll,
                 )
-                .into_any_element()
             };
             card = card
                 .child(
@@ -300,27 +288,14 @@ impl SettingsWindowView {
             let list = if self.font_pickers.editor_options.is_empty() {
                 self.empty_dropdown_list("No fonts available.", theme)
             } else {
-                restrict_scroll_to_vertical_axis(
+                dropdown_option_list(
                     uniform_list(
                         "settings_window_editor_font_list",
                         self.font_pickers.editor_options.len(),
                         cx.processor(Self::render_editor_font_option_rows),
-                    )
-                    .w_full()
-                    .min_w(px(0.0))
-                    .h_full()
-                    .min_h(px(0.0))
-                    .track_scroll(&self.editor_font_scroll)
-                    .on_scroll_wheel({
-                        let scroll = self.editor_font_scroll.clone();
-                        move |event, window, cx| {
-                            if uniform_list_should_stop_scroll_propagation(&scroll, event, window) {
-                                cx.stop_propagation();
-                            }
-                        }
-                    }),
+                    ),
+                    &self.editor_font_scroll,
                 )
-                .into_any_element()
             };
             card = card
                 .child(

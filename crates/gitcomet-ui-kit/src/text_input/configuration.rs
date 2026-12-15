@@ -97,6 +97,18 @@ impl TextInput {
         }
     }
 
+    /// The colour the text draws in: the placeholder's when empty, the
+    /// surrounding text's for a display label, the input's own otherwise.
+    pub(super) fn text_color(&self, empty: bool, inherited: gpui::Hsla) -> gpui::Hsla {
+        if empty {
+            self.style.placeholder
+        } else if self.display_text {
+            inherited
+        } else {
+            self.style.text
+        }
+    }
+
     pub fn set_chromeless(&mut self, chromeless: bool, cx: &mut Context<Self>) {
         if self.chromeless == chromeless {
             return;

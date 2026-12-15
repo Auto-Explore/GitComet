@@ -614,10 +614,11 @@ index 1111111..2222222 100644
         2,
     );
     let mixed_row = shown[1];
+    let renderer = diff_renderer(cx, &view);
     let changed_words = |cx: &mut gpui::VisualTestContext| {
         cx.update(|_window, app| {
-            view.update(app, |this, cx| {
-                this.diff_renderer.update(cx, |pane, _cx| {
+            view.update(app, |_, cx| {
+                renderer.update(cx, |pane, _cx| {
                     let words = |pane: &mut DiffRenderer, region, line: &str| {
                         pane.file_diff_split_word_ranges(mixed_row, region)
                             .iter()
@@ -642,8 +643,8 @@ index 1111111..2222222 100644
     );
 
     cx.update(|window, app| {
-        view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, cx| {
+        view.update(app, |_, cx| {
+            renderer.update(cx, |pane, cx| {
                 pane.set_diff_case_mode(DiffCaseMode::Ignore, cx);
             });
         });
@@ -677,7 +678,7 @@ index 1111111..2222222 100644
 
     // The comparison is a display setting: both sides keep their exact text.
     cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         assert_eq!(pane.file_diff_old_text.as_ref(), old_text);
         assert_eq!(pane.file_diff_new_text.as_ref(), new_text);
         let row = pane.file_diff_split_row(shown[0]).expect("case-only row");

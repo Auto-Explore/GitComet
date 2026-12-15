@@ -12,7 +12,10 @@
 
 use super::file_editor::file_editor_line_for_visual_row;
 use super::helpers::first_not_before;
-use super::*;
+use super::{
+    DiffBody, DiffPaneInput, DiffRenderer, DiffTarget, DiffViewMode, Loadable, Pixels, Point,
+    RenderedPreviewKind, RenderedPreviewMode, RepoId, UniformListScrollHandle, point, px,
+};
 
 /// The top of a file view: a source line, and how far past its top the
 /// viewport starts.

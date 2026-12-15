@@ -249,22 +249,10 @@ impl SettingsWindowView {
                     })
                     .collect::<Vec<_>>()
             });
-            super::restrict_scroll_to_vertical_axis(
-                uniform_list("settings_fallback_font_options", count, rows)
-                    .size_full()
-                    .track_scroll(&self.font_pickers.fallback_scroll)
-                    .on_scroll_wheel({
-                        let scroll = self.font_pickers.fallback_scroll.clone();
-                        move |event, window, cx| {
-                            if super::uniform_list_should_stop_scroll_propagation(
-                                &scroll, event, window,
-                            ) {
-                                cx.stop_propagation();
-                            }
-                        }
-                    }),
+            super::rows::dropdown_option_list(
+                uniform_list("settings_fallback_font_options", count, rows),
+                &self.font_pickers.fallback_scroll,
             )
-            .into_any_element()
         };
         self.dropdown_list_container(
             "settings_fallback_font_options_container",

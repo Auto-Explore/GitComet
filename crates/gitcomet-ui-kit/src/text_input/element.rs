@@ -173,13 +173,7 @@ impl Element for TextElement {
             // A placeholder or masked rendering is a synthesized string that is
             // not the document; everything else reads through the model.
             let substitute_text = input.substitute_display_text(&content);
-            let text_color = if content.is_empty() {
-                style_colors.placeholder
-            } else if input.display_text {
-                style.color
-            } else {
-                style_colors.text
-            };
+            let text_color = input.text_color(content.is_empty(), style.color);
 
             let font_size = style.font_size.to_pixels(window.rem_size());
             let line_height = input.effective_line_height(window);
@@ -860,15 +854,7 @@ impl Element for TextElement {
         }
 
         let needs_another_frame = self.input.update(cx, |input, cx| {
-            let prev_height_rows = if input.multiline && input.soft_wrap {
-                input
-                    .wrap
-                    .cache
-                    .map(|cache| cache.rows)
-                    .or(input.wrap.last_rows)
-            } else {
-                None
-            };
+            let prev_height_rows = input.wrapped_height_rows();
             let had_pending_cursor_autoscroll = input.interaction.pending_cursor_autoscroll;
             input.layout.last = prepaint.layout.take();
             input.layout.line_starts = prepaint.line_starts.clone();
@@ -891,15 +877,7 @@ impl Element for TextElement {
             } else {
                 had_pending_cursor_autoscroll && input.ensure_cursor_visible_in_vertical_scroll(cx)
             };
-            let next_height_rows = if input.multiline && input.soft_wrap {
-                input
-                    .wrap
-                    .cache
-                    .map(|cache| cache.rows)
-                    .or(input.wrap.last_rows)
-            } else {
-                None
-            };
+            let next_height_rows = input.wrapped_height_rows();
             let rows_changed = std::mem::take(&mut input.wrap.ancestor_rows_stale)
                 || prev_height_rows != next_height_rows;
             if rows_changed {
