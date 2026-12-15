@@ -515,13 +515,7 @@ fn secondary_f_with_a_diff_visible_opens_diff_search_not_history_find(
     repo.diff_state.diff_rev = 1;
     let (view, _store, cx) = mount_find_fixture(cx, repo);
     cx.update(|window, app| {
-        let focus = view
-            .read(app)
-            .diff_renderer
-            .read(app)
-            .diff_panel_focus_handle
-            .clone();
-        window.focus(&focus, app);
+        view.update(app, |view, cx| view.focus_diff_panel(window, cx));
         let _ = window.draw(app);
     });
     cx.run_until_parked();
@@ -3221,13 +3215,7 @@ fn f3_steps_the_split_stop_holding_focus(cx: &mut gpui::TestAppContext) {
     );
 
     cx.update(|window, app| {
-        let focus = view
-            .read(app)
-            .diff_renderer
-            .read(app)
-            .diff_panel_focus_handle
-            .clone();
-        window.focus(&focus, app);
+        view.update(app, |view, cx| view.focus_diff_panel(window, cx));
     });
     draw_and_park(cx);
     cx.simulate_keystrokes("f3");
