@@ -313,10 +313,11 @@ pub struct SidebarSectionRows {
     /// and as the section's icon in the collapsed rail. A section without
     /// one shows `icons/box.svg`.
     pub icon: Option<SharedString>,
-    /// What a click on the header does instead of scrolling to the section,
-    /// which is what every header does by default. Its label is the header's
-    /// tooltip. While the header is stuck to an edge of the list, away from
-    /// its rows, a click still scrolls to them, as a stuck folder's does.
+    /// What a click on the header does instead of folding the section,
+    /// which is what every header does by default; the header's chevron
+    /// still folds it. Its label is the header's tooltip. While the header
+    /// is stuck to an edge of the list, away from its rows, a click scrolls
+    /// to them instead, as a stuck folder's does.
     pub header_action: Option<HostedAction>,
     /// After `rows`, each behind its own collapsible line.
     pub groups: Vec<SidebarGroup>,

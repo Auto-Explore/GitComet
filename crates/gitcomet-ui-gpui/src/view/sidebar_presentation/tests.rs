@@ -178,9 +178,9 @@ fn section_gaps_precede_every_section_except_the_first_row() {
 fn review_sidebar_requests_follow_the_visible_top_level_sections() {
     let (state, _) = review_cache_fixture();
     let empty = BTreeMap::new();
-    let (_, hidden) = active_sidebar_data_request(&state, &empty, false).unwrap();
+    let (_, hidden) = active_sidebar_data_request(&state, &empty, false, "").unwrap();
     assert!(!hidden.submodules && !hidden.stashes);
-    let (_, visible) = active_sidebar_data_request(&state, &empty, true).unwrap();
+    let (_, visible) = active_sidebar_data_request(&state, &empty, true, "").unwrap();
     let rows = branch_sidebar::expanded_sidebar_rows(
         &state.repos[0],
         &BTreeSet::new(),
@@ -205,6 +205,153 @@ fn review_sidebar_requests_follow_the_visible_top_level_sections() {
         visible.submodules && visible.stashes,
         "the expanded sidebar must load its open sections"
     );
+}
+
+/// The fixture with three tags and two stashes loaded.
+fn foldable_fixture() -> AppState {
+    let (mut state, _) = review_cache_fixture();
+    let repo = &mut state.repos[0];
+    repo.tags = Loadable::Ready(Arc::new(
+        ["v1", "v2", "v3"]
+            .map(|name| gitcomet_core::domain::Tag {
+                name: name.into(),
+                target: CommitId("a".into()),
+                created: None,
+            })
+            .to_vec(),
+    ));
+    repo.stashes = Loadable::Ready(Arc::new(
+        [0, 1]
+            .map(|index| gitcomet_core::domain::StashEntry {
+                index,
+                id: CommitId(format!("{index:040x}").into()),
+                message: format!("On main: stash {index}").into(),
+                created_at: None,
+            })
+            .to_vec(),
+    ));
+    state
+}
+
+fn folded(state: &AppState, sections: &[&str]) -> BTreeMap<PathBuf, BTreeSet<String>> {
+    BTreeMap::from([(
+        state.repos[0].spec.workdir.clone(),
+        sections
+            .iter()
+            .map(|key| branch_sidebar::section_fold_storage_key(key))
+            .collect(),
+    )])
+}
+
+fn item_counts(presentation: &SidebarPresentation) -> (usize, usize, usize) {
+    let count = |wanted: fn(&BranchSidebarRow) -> bool| {
+        presentation.rows.iter().filter(|row| wanted(row)).count()
+    };
+    (
+        count(|row| matches!(row, BranchSidebarRow::Branch { .. })),
+        count(|row| matches!(row, BranchSidebarRow::StashItem { .. })),
+        count(|row| matches!(row, BranchSidebarRow::TagItem { .. })),
+    )
+}
+
+#[test]
+fn a_folded_section_shows_only_its_header_until_search_or_the_flyout_asks() {
+    let state = foldable_fixture();
+    let empty = BTreeMap::new();
+    let local = branch_sidebar::local_section_storage_key();
+    let stash = branch_sidebar::stash_section_storage_key();
+    let tags = branch_sidebar::tags_section_storage_key();
+    let mut cache = SidebarPresentationCache::default();
+    let open = build_sidebar_presentation(&mut cache, &state, &empty, &empty, "").unwrap();
+    assert_eq!(item_counts(&open), (2, 2, 3));
+
+    let folds = folded(&state, &[local, stash, tags]);
+    let mut cache = SidebarPresentationCache::default();
+    let shut = build_sidebar_presentation(&mut cache, &state, &folds, &empty, "").unwrap();
+    assert_eq!(item_counts(&shut), (0, 0, 0));
+    assert_eq!(
+        shut.structure.sections.len(),
+        open.structure.sections.len(),
+        "every header stays"
+    );
+    assert_eq!(shut.heights.len(), shut.rows.len());
+    assert!(shut.rows.len() < open.rows.len());
+
+    // A query looks inside folded sections without unfolding them for good.
+    for (query, found) in [
+        ("feat/A", (1, 0, 0)),
+        ("stash 1", (0, 1, 0)),
+        ("v2", (0, 0, 1)),
+    ] {
+        let searched =
+            build_sidebar_presentation(&mut cache, &state, &folds, &empty, query).unwrap();
+        assert_eq!(item_counts(&searched), found, "{query}");
+    }
+    let shut = build_sidebar_presentation(&mut cache, &state, &folds, &empty, "").unwrap();
+    assert_eq!(item_counts(&shut), (0, 0, 0));
+
+    // The rail's flyout shows a section the sidebar has folded.
+    for (scope, shown) in [(local, (2, 0, 0)), (stash, (0, 2, 0)), (tags, (0, 0, 3))] {
+        let flyout = build_sidebar_presentation_scoped(
+            &mut cache,
+            &state,
+            &folds,
+            &empty,
+            "",
+            Default::default(),
+            Some(scope),
+            None,
+        )
+        .unwrap();
+        assert_eq!(item_counts(&flyout), shown, "{scope}");
+        assert!(
+            flyout.structure.sections.is_empty(),
+            "the flyout draws no section header to click"
+        );
+    }
+    let shut = build_sidebar_presentation(&mut cache, &state, &folds, &empty, "").unwrap();
+    assert_eq!(
+        item_counts(&shut),
+        (0, 0, 0),
+        "back in the sidebar it is folded"
+    );
+}
+
+#[test]
+fn a_folded_lazy_section_is_not_requested_until_it_unfolds() {
+    let state = foldable_fixture();
+    let stash = branch_sidebar::stash_section_storage_key();
+    let tags = branch_sidebar::tags_section_storage_key();
+    let submodules = branch_sidebar::submodules_section_storage_key();
+    let searched = |folds: &[&str], expanded_visible, query: &str| {
+        active_sidebar_data_request(&state, &folded(&state, folds), expanded_visible, query)
+            .unwrap()
+            .1
+    };
+    let request = |folds: &[&str], expanded_visible| searched(folds, expanded_visible, "");
+    let all = request(&[], true);
+    assert!(all.worktrees && all.submodules && all.stashes && all.tags);
+    let one = request(&[stash], true);
+    assert!(!one.stashes, "a folded section asks for nothing");
+    assert!(one.submodules && one.tags, "the open ones still load");
+    let none = request(&[stash, tags, submodules], true);
+    assert!(!none.stashes && !none.tags && !none.submodules);
+    // Unfolding changes the request, which is what sends the load.
+    assert_ne!(
+        sidebar_request_fingerprint(&state, &folded(&state, &[stash]), true, ""),
+        sidebar_request_fingerprint(&state, &folded(&state, &[]), true, ""),
+    );
+    // A live search looks inside folded sections, so it asks for their data.
+    let live = searched(&[stash, tags, submodules], true, " v1 ");
+    assert!(live.stashes && live.tags && live.submodules);
+    assert!(!searched(&[tags], true, "  ").tags, "blank is no search");
+    assert_ne!(
+        sidebar_request_fingerprint(&state, &folded(&state, &[tags]), true, "v1"),
+        sidebar_request_fingerprint(&state, &folded(&state, &[tags]), true, ""),
+    );
+    // The rail goes by its own keys, whatever the sidebar folded.
+    let rail = request(&[stash], false);
+    assert!(!rail.stashes && !rail.tags && !rail.submodules);
 }
 
 #[test]
@@ -481,7 +628,7 @@ fn active_sidebar_data_request_always_requests_worktrees() {
     };
 
     let (_, request) =
-        active_sidebar_data_request(&state, &BTreeMap::new(), false).expect("request exists");
+        active_sidebar_data_request(&state, &BTreeMap::new(), false, "").expect("request exists");
 
     assert!(request.worktrees);
     assert!(!request.submodules);
@@ -510,7 +657,7 @@ fn active_sidebar_data_request_respects_repo_collapse_state() {
     )]);
 
     let (_, request) =
-        active_sidebar_data_request(&state, &collapsed_items, false).expect("request exists");
+        active_sidebar_data_request(&state, &collapsed_items, false, "").expect("request exists");
 
     assert!(request.worktrees);
     assert!(request.submodules);
@@ -526,7 +673,7 @@ fn active_sidebar_data_request_requests_tags_when_visible_or_expanded() {
     };
     let tags = |collapsed: BTreeSet<String>, visible| {
         let items = BTreeMap::from([(PathBuf::from("/tmp/repo"), collapsed)]);
-        active_sidebar_data_request(&state, &items, visible)
+        active_sidebar_data_request(&state, &items, visible, "")
             .expect("request exists")
             .1
             .tags
@@ -1305,35 +1452,64 @@ mod contributed {
     }
 
     #[test]
-    fn a_section_stays_open_whatever_collapse_key_is_stored() {
+    fn a_section_folds_on_its_fold_key_and_not_on_the_rails_key() {
         let (state, _) = review_cache_fixture();
         let sections = [section("deploys", SidebarPlacement::End, &["one", "two"])];
-        let collapsed = BTreeMap::from([(
-            state.repos[0].spec.workdir.clone(),
-            BTreeSet::from([sections[0].id.to_string()]),
-        )]);
-        let p = build(
-            &mut SidebarPresentationCache::default(),
-            &state,
-            &collapsed,
-            "",
-            None,
-            1,
-            &sections,
-        );
-        let header = header_ix(&p, &sections[0].id);
-        assert!(matches!(
-            p.rows[header],
-            BranchSidebarRow::ContributionHeader { .. }
-        ));
-        assert_eq!(
+        let workdir = state.repos[0].spec.workdir.clone();
+        let items = |p: &SidebarPresentation| {
             p.rows
                 .iter()
                 .filter(|row| matches!(row, BranchSidebarRow::ContributionItem { .. }))
-                .count(),
-            2,
-            "a built-in section never collapses in the sidebar, and neither does this"
+                .count()
+        };
+        // The section's own key is the rail's, and folds nothing here.
+        let rail_key = BTreeMap::from([(
+            workdir.clone(),
+            BTreeSet::from([sections[0].id.to_string()]),
+        )]);
+        let mut cache = SidebarPresentationCache::default();
+        let p = build(&mut cache, &state, &rail_key, "", None, 1, &sections);
+        assert!(matches!(
+            p.rows[header_ix(&p, &sections[0].id)],
+            BranchSidebarRow::ContributionHeader {
+                collapsed: false,
+                count: Some(2),
+                ..
+            }
+        ));
+        assert_eq!(items(&p), 2);
+
+        let folded = BTreeMap::from([(
+            workdir,
+            BTreeSet::from([branch_sidebar::section_fold_storage_key(&sections[0].id)]),
+        )]);
+        let mut cache = SidebarPresentationCache::default();
+        let p = build(&mut cache, &state, &folded, "", None, 1, &sections);
+        let header = header_ix(&p, &sections[0].id);
+        assert!(matches!(
+            p.rows[header],
+            BranchSidebarRow::ContributionHeader {
+                collapsed: true,
+                count: Some(2),
+                ..
+            }
+        ));
+        assert_eq!(header, p.rows.len() - 1, "only the header is left");
+        // Search and the rail's flyout still show its rows.
+        let p = build(&mut cache, &state, &folded, "two", None, 1, &sections);
+        assert_eq!(items(&p), 1);
+        let p = build(
+            &mut cache,
+            &state,
+            &folded,
+            "",
+            Some(&sections[0].id),
+            1,
+            &sections,
         );
+        assert_eq!(items(&p), 2);
+        let p = build(&mut cache, &state, &folded, "", None, 1, &sections);
+        assert_eq!(items(&p), 0, "and the sidebar has it folded again");
     }
 
     #[test]
@@ -1595,6 +1771,47 @@ mod contributed {
         assert!(branch_names(&p).iter().any(|name| name.ends_with('B')));
         let searched = changed(&state, &collapsed, "feat/", &hide, &[], &[]);
         assert_eq!(searched.match_count, 1);
+    }
+
+    #[test]
+    fn a_section_an_extension_hides_rows_in_shows_no_count() {
+        let (state, collapsed) = with_tags();
+        let count = |p: &SidebarPresentation, key: &str| match &p.rows[header_ix(p, key)] {
+            BranchSidebarRow::TagsHeader { count, .. }
+            | BranchSidebarRow::SectionHeader { count, .. } => *count,
+            row => panic!("not a counted header: {row:?}"),
+        };
+        let tags = branch_sidebar::tags_section_storage_key();
+        let local = branch_sidebar::local_section_storage_key();
+        let decorated = SidebarOverrides::new().with_branch(
+            BranchRowKey::Local("feat/A".into()),
+            BranchRowOverride::Decorate(Default::default()),
+        );
+        let p = changed(&state, &collapsed, "", &decorated, &[], &[]);
+        assert_eq!(count(&p, tags), Some(2));
+        assert_eq!(count(&p, local), Some(2), "a decoration hides nothing");
+
+        let hide_tag = SidebarOverrides::new()
+            .with_row(BuiltinRowKey::Tag("v1".into()), SidebarRowOverride::Hide);
+        let p = changed(&state, &collapsed, "", &hide_tag, &[], &[]);
+        assert_eq!(count(&p, tags), None, "two tags, one shown: no count");
+        assert_eq!(count(&p, local), Some(2), "the other sections keep theirs");
+
+        // Folded, the section has no rows to count either.
+        let mut folded_tags = collapsed.clone();
+        for keys in folded_tags.values_mut() {
+            keys.insert(branch_sidebar::section_fold_storage_key(tags));
+        }
+        let p = changed(&state, &folded_tags, "", &hide_tag, &[], &[]);
+        assert_eq!(count(&p, tags), None);
+
+        let hide_branch = SidebarOverrides::new().with_branch(
+            BranchRowKey::Local("feat/A".into()),
+            BranchRowOverride::Hide,
+        );
+        let p = changed(&state, &collapsed, "", &hide_branch, &[], &[]);
+        assert_eq!(count(&p, local), None);
+        assert_eq!(count(&p, tags), Some(2));
     }
 
     fn pinned(overrides: &SidebarOverrides) -> SidebarPresentation {

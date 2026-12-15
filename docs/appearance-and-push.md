@@ -143,6 +143,29 @@ only one group opens at a time. Sidebar ref menus remain specific to their ref.
 Use Up/Down to navigate, Right to expand, Left to collapse, Enter/Space to
 activate and Escape to close and return focus.
 
+## Folding sidebar sections
+
+Each section of the Branches tab folds: Worktrees, Local Branches, Remote
+Branches, Submodules, git-annex, Stashes, Tags and the sections extensions
+add. Click a section's header to fold it down to that one row, and again to
+unfold it. The chevron before the title points right when the section is
+folded and down when it is open.
+
+After the title the header shows how many items the section holds, such as
+**Worktrees 5** or **Tags 212**, once its list is loaded. Branch folders are
+not counted, only branches. A section in which an extension hides rows shows
+no count.
+
+A header stuck to the top or bottom of the list, away from its rows, scrolls
+to its section when clicked instead of folding it.
+
+Folded sections are remembered per repository, and shared by its worktrees as
+folded branch folders are. A folded Submodules, Stashes or Tags section does
+not load its list until it is unfolded. Search looks inside folded sections
+too, and loads their lists while it does. The minimized sidebar's section
+popovers show a section's rows whether or not it is folded. The locate
+buttons unfold the section that holds the item they scroll to.
+
 ## Stashes, submodules and tags in the sidebar
 
 Stash and submodule rows are one line, as worktree rows are. After its name a

@@ -146,12 +146,12 @@ fn a_cut_worktree_branch_name_is_whole_in_the_rows_tooltip(cx: &mut gpui::TestAp
         }],
     );
 
-    let section_ix = wait_for_debug_index(cx, &view, "worktrees_section", 64);
+    // The section is open as it comes; a click on its header would fold it.
+    wait_for_debug_index(cx, &view, "worktrees_section", 64);
     // The fixture backend reports unsupported loads as errors, which stay
-    // on screen over the sidebar this clicks.
+    // on screen over the sidebar.
     cx.update(|_window, app| crate::view::test_support::dismiss_error_toasts(&view, app));
     sync_view_for_tests(cx, &view);
-    click_debug_selector(cx, debug_selector("worktrees_section", section_ix), 1);
 
     // The branch names the row; where the row cuts it, its tooltip has it whole.
     let label_ix = wait_for_debug_index(cx, &view, "worktree_path_label", 128);
@@ -215,12 +215,12 @@ fn worktree_row_is_one_line_from_its_icon_to_its_activity_time(cx: &mut gpui::Te
         }],
     );
 
-    let section_ix = wait_for_debug_index(cx, &view, "worktrees_section", 64);
+    // The section is open as it comes; a click on its header would fold it.
+    wait_for_debug_index(cx, &view, "worktrees_section", 64);
     // The fixture backend reports unsupported loads as errors, which stay
-    // on screen over the sidebar this clicks.
+    // on screen over the sidebar.
     cx.update(|_window, app| crate::view::test_support::dismiss_error_toasts(&view, app));
     sync_view_for_tests(cx, &view);
-    click_debug_selector(cx, debug_selector("worktrees_section", section_ix), 1);
 
     let row_ix = wait_for_debug_index(cx, &view, "worktree_path_label", 128);
     let row_selector = Box::leak(format!("worktree_row_{}_{}", repo_id.0, row_ix).into_boxed_str());
@@ -618,8 +618,8 @@ fn a_detached_worktree_item_is_named_by_its_folder_and_says_detached(
         }],
     );
 
-    let section_ix = wait_for_debug_index(cx, &view, "worktrees_section", 64);
-    click_debug_selector(cx, debug_selector("worktrees_section", section_ix), 1);
+    // The section is open as it comes; a click on its header would fold it.
+    wait_for_debug_index(cx, &view, "worktrees_section", 64);
 
     let label_ix = wait_for_debug_index(cx, &view, "worktree_path_label", 128);
     assert!(

@@ -130,7 +130,10 @@ fn active_local_branch_target(repo: &RepoState) -> Option<(&str, &CommitId)> {
 /// a group (`feature` alongside `feature/one`); for an ordinary leaf its key is
 /// simply absent and this is a no-op.
 fn expand_local_branch_path(collapsed_items: &mut BTreeSet<String>, branch_name: &str) -> bool {
-    let mut changed = false;
+    let mut changed = branch_sidebar::unfold_section(
+        collapsed_items,
+        branch_sidebar::local_section_storage_key(),
+    );
     let mut expand = |key: &str| {
         if branch_sidebar::is_collapsed(collapsed_items, key) {
             branch_sidebar::set_collapse_state(collapsed_items, key, false);
@@ -138,7 +141,6 @@ fn expand_local_branch_path(collapsed_items: &mut BTreeSet<String>, branch_name:
         }
     };
 
-    expand(branch_sidebar::local_section_storage_key());
     let mut group_path = String::new();
     for segment in branch_name.split('/') {
         if !group_path.is_empty() {
@@ -716,6 +718,7 @@ impl SidebarPaneView {
                     this.branches_scroll
                         .scroll_to_item(0, gpui::ScrollStrategy::Top);
                     this.sync_popover_branch_filter(cx);
+                    this.dispatch_sidebar_data_request_if_needed(cx);
                     cx.notify();
                 }
             },
@@ -1322,8 +1325,10 @@ impl SidebarPaneView {
 
         let repo_path = repo.spec.workdir.clone();
         let repo_id = repo.id;
-        let should_load_submodules_on_expand = collapse_key.as_ref().trim()
-            == branch_sidebar::submodules_section_storage_key()
+        let submodules_key = branch_sidebar::submodules_section_storage_key();
+        let should_load_submodules_on_expand = (collapse_key.as_ref().trim() == submodules_key
+            || collapse_key.as_ref().trim()
+                == branch_sidebar::section_fold_storage_key(submodules_key))
             && matches!(repo.submodules, Loadable::NotLoaded | Loadable::Error(_));
         let collapse_key = collapse_key.as_ref().trim();
         if collapse_key.is_empty() {
@@ -1471,10 +1476,13 @@ impl SidebarPaneView {
     }
 
     fn dispatch_sidebar_data_request_if_needed(&mut self, cx: &mut gpui::Context<Self>) {
+        let expanded_visible =
+            self.expanded_branches_visible && self.state.sidebar_mode == SidebarMode::Branches;
         let next = sidebar_presentation::sidebar_request_fingerprint(
             self.state.as_ref(),
             &self.sidebar_collapsed_items_by_repo,
-            self.expanded_branches_visible && self.state.sidebar_mode == SidebarMode::Branches,
+            expanded_visible,
+            &self.branch_filter_query,
         );
         if next == self.sidebar_request_fingerprint {
             return;
@@ -1484,7 +1492,8 @@ impl SidebarPaneView {
         let Some((repo_id, request)) = sidebar_presentation::active_sidebar_data_request(
             self.state.as_ref(),
             &self.sidebar_collapsed_items_by_repo,
-            self.expanded_branches_visible && self.state.sidebar_mode == SidebarMode::Branches,
+            expanded_visible,
+            &self.branch_filter_query,
         ) else {
             return;
         };
@@ -2137,6 +2146,7 @@ impl SidebarPaneView {
         self.sidebar_presentation_cache = SidebarPresentationCache::default();
         self.sticky_context = None;
         self.sync_popover_branch_filter(cx);
+        self.dispatch_sidebar_data_request_if_needed(cx);
         cx.notify();
     }
 

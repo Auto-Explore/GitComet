@@ -360,8 +360,8 @@ fn sticky_sidebar_headers_scroll_navigate_and_respect_group_collapse(
             .y)
             > after_stash
     );
-    // The clicked heading keeps focus as it moves. Enter uses the same
-    // offset-aware navigation as a pointer click.
+    // The clicked heading keeps focus as it moves. Stuck away from its rows,
+    // Enter uses the same offset-aware navigation as a pointer click.
     let worktree_offset = cx.update(|_, app| {
         pane.read(app)
             .branches_scroll
@@ -376,16 +376,30 @@ fn sticky_sidebar_headers_scroll_navigate_and_respect_group_collapse(
                 .0
                 .borrow()
                 .base_handle
-                .set_offset(point(px(0.0), px(0.0)));
+                .set_offset(point(px(0.0), px(-2_000.0)));
             cx.notify();
         })
     });
     test_support::redraw(cx);
-    cx.simulate_keystrokes("enter");
-    cx.simulate_event(gpui::KeyUpEvent {
-        keystroke: gpui::Keystroke::parse("enter").unwrap(),
-    });
-    test_support::redraw(cx);
+    let press_enter = |cx: &mut gpui::VisualTestContext| {
+        cx.simulate_keystrokes("enter");
+        cx.simulate_event(gpui::KeyUpEvent {
+            keystroke: gpui::Keystroke::parse("enter").unwrap(),
+        });
+        test_support::redraw(cx);
+        test_support::redraw(cx);
+    };
+    let row_count = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                pane.branch_sidebar_presentation_cached()
+                    .unwrap()
+                    .rows
+                    .len()
+            })
+        })
+    };
+    press_enter(cx);
     assert_eq!(
         cx.update(|_, app| pane
             .read(app)
@@ -396,6 +410,16 @@ fn sticky_sidebar_headers_scroll_navigate_and_respect_group_collapse(
             .offset()),
         worktree_offset
     );
+    assert_eq!(row_count(cx), rows.len(), "a stuck header folds nothing");
+    // Where its section starts, Enter folds the section, and unfolds it again.
+    press_enter(cx);
+    assert_eq!(
+        row_count(cx),
+        rows.len() - 40,
+        "the forty worktrees fold away"
+    );
+    press_enter(cx);
+    assert_eq!(row_count(cx), rows.len());
     cx.update(|_, app| {
         pane.update(app, |pane, cx| {
             pane.navigate_sidebar_header(
@@ -1716,7 +1740,8 @@ fn sticky_sidebar_ignores_legacy_top_level_collapse_and_requests_visible_data() 
         8
     );
     let (_, request) =
-        sidebar_presentation::active_sidebar_data_request(&state, &BTreeMap::new(), true).unwrap();
+        sidebar_presentation::active_sidebar_data_request(&state, &BTreeMap::new(), true, "")
+            .unwrap();
     assert!(request.worktrees && request.submodules && request.stashes);
 }
 
@@ -1972,10 +1997,14 @@ fn sticky_sidebar_surfaces_and_pin_alignment_follow_theme_density_and_scale(
             let header_icon = cx
                 .debug_bounds(format!("sidebar_header_icon_{local}").leak())
                 .unwrap();
-            // The rows' toggle column starts at the header icon's column, so
-            // a row's own icon nests one toggle slot right of the header's.
-            assert_eq!(header_icon.left(), pin.left());
-            assert!(header_icon.left() < pin_icon.left());
+            // The header leads with its fold chevron, so the rows' toggle
+            // column is the chevron's and their icons share the header's.
+            let header_toggle = cx
+                .debug_bounds(format!("sidebar_header_toggle_{local}").leak())
+                .unwrap();
+            assert_eq!(header_toggle.left(), pin.left());
+            assert!(header_toggle.left() < header_icon.left());
+            assert_eq!(header_icon.left(), pin_icon.left());
             assert_eq!(pin_icon.size.width, header_icon.size.width);
             assert!(cx.debug_bounds("sidebar_pinned_heading").is_none());
         }
@@ -2345,7 +2374,7 @@ impl gitcomet_extension_api::Extension for ContributedSection {
 }
 
 #[gpui::test]
-fn every_section_header_scrolls_to_its_section_beside_a_contributed_one(
+fn every_section_header_scrolls_when_stuck_and_folds_in_place_beside_a_contributed_one(
     cx: &mut gpui::TestAppContext,
 ) {
     cx.update(|cx| {
@@ -2446,16 +2475,42 @@ fn every_section_header_scrolls_to_its_section_beside_a_contributed_one(
             })
         })
     };
+    let scrolled = std::cell::Cell::new(0);
+    let folded = std::cell::Cell::new(0);
     let click_header = |cx: &mut gpui::VisualTestContext, rank: usize, from: &str| {
-        let (_, _, headers, ..) = measure(cx);
+        let (viewport, _, headers, natural, ..) = measure(cx);
         let bounds = cx
             .debug_bounds(selector(headers[rank]))
             .unwrap_or_else(|| panic!("header {rank} is painted before a click from {from}"));
+        let in_place = (f32::from(bounds.top() - viewport.top()) - natural[rank]).abs() < 0.5;
         cx.simulate_click(bounds.center(), gpui::Modifiers::default());
         test_support::redraw(cx);
         test_support::redraw(cx);
+        if in_place {
+            // Where its section starts the click folds it, and the next
+            // unfolds it. Only the last header has no section after it.
+            let (.., headers, _, _, row_count) = measure(cx);
+            assert!(
+                row_count < rows,
+                "header {rank} folds its section in place ({from})"
+            );
+            if let Some(next) = headers.get(rank + 1) {
+                assert_eq!(*next, headers[rank] + 2, "only the gap is left ({from})");
+            }
+            let bounds = cx.debug_bounds(selector(headers[rank])).unwrap();
+            cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+            test_support::redraw(cx);
+            test_support::redraw(cx);
+            assert_eq!(measure(cx).5, rows, "and unfolds it again ({from})");
+            folded.set(folded.get() + 1);
+            return;
+        }
+        scrolled.set(scrolled.get() + 1);
         let (viewport, line, headers, natural, at_end, row_count) = measure(cx);
-        assert_eq!(row_count, rows, "a header click folds nothing ({from})");
+        assert_eq!(
+            row_count, rows,
+            "a stuck header's click folds nothing ({from})"
+        );
         let painted = cx
             .debug_bounds(selector(headers[rank]))
             .unwrap_or_else(|| panic!("header {rank} is painted after a click from {from}"));
@@ -2483,6 +2538,7 @@ fn every_section_header_scrolls_to_its_section_beside_a_contributed_one(
 
     // Down the list each header is clicked in the bottom stack, back up in
     // the top stack, and a second click finds it where its section starts.
+    // A header already in place when clicked folds instead of scrolling.
     for rank in 0..keys.len() {
         click_header(cx, rank, "the bottom stack");
         click_header(cx, rank, "its own place");
@@ -2497,6 +2553,16 @@ fn every_section_header_scrolls_to_its_section_beside_a_contributed_one(
     click_header(cx, contributed, "the bottom stack");
     click_header(cx, contributed + 1, "the bottom stack");
     click_header(cx, contributed - 1, "the top stack");
+    assert!(
+        folded.get() >= keys.len(),
+        "every header folded in place: {}",
+        folded.get()
+    );
+    assert!(
+        scrolled.get() >= keys.len(),
+        "and scrolled from a stack: {}",
+        scrolled.get()
+    );
 }
 
 #[gpui::test]
@@ -2582,6 +2648,40 @@ fn a_contributed_header_runs_its_own_action_where_its_section_starts(
     // Where its section starts, the click is the extension's.
     click(cx, "section:extension:");
     assert_eq!(clicks.get(), 1);
+    assert_eq!(scroll(cx), at_section, "and the list stays where it is");
+
+    // The chevron folds the section there whatever the header's click does.
+    let click_chevron = |cx: &mut gpui::VisualTestContext| {
+        let (ix, items) = cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                let presentation = pane.branch_sidebar_presentation_cached().unwrap();
+                let ix = presentation
+                    .rows
+                    .iter()
+                    .position(|row| matches!(row, BranchSidebarRow::ContributionHeader { .. }))
+                    .unwrap();
+                let items = presentation
+                    .rows
+                    .iter()
+                    .filter(|row| matches!(row, BranchSidebarRow::ContributionItem { .. }))
+                    .count();
+                (ix, items)
+            })
+        });
+        let chevron = cx
+            .debug_bounds(format!("sidebar_header_toggle_{ix}").leak())
+            .expect("the header draws its chevron");
+        cx.simulate_click(chevron.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        test_support::redraw(cx);
+        test_support::redraw(cx);
+        items
+    };
+    assert_eq!(click_chevron(cx), 30, "open until the chevron is clicked");
+    assert_eq!(click_chevron(cx), 0, "folded by the first click");
+    assert_eq!(click_chevron(cx), 30, "and unfolded by the second");
+    assert_eq!(clicks.get(), 1, "the chevron leaves the action alone");
+    click_chevron(cx);
     assert_eq!(scroll(cx), at_section, "and the list stays where it is");
 
     // From the top stack it scrolls back again.

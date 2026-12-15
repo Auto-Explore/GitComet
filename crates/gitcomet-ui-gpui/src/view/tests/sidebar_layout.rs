@@ -2118,7 +2118,8 @@ fn worktree_rows_are_one_line_and_stack_by_their_heights(cx: &mut gpui::TestAppC
 }
 
 /// Flat sections (worktrees, stashes, tags) have nothing to toggle, so their
-/// icons start where a depth-0 branch's does, one step right of the header's.
+/// icons start where a depth-0 branch's does: in the header's icon column,
+/// past its chevron.
 #[gpui::test]
 fn flat_section_rows_start_in_their_header_icon_column(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -2175,8 +2176,11 @@ fn flat_section_rows_start_in_their_header_icon_column(cx: &mut gpui::TestAppCon
     let worktree_icon = bounds(format!("worktree_icon_{worktree_ix}"));
     let worktree_label = bounds(format!("worktree_path_label_{worktree_ix}"));
 
-    // One toggle slot plus its gap nests a row under its header.
-    assert_eq!(branch_icon.left() - header_icon.left(), px(12.0 + 4.0));
+    // A header leads with its fold chevron, one toggle slot and its gap
+    // before its icon, where a tree row keeps its own toggle.
+    let header_toggle = bounds(format!("sidebar_header_toggle_{header_ix}"));
+    assert_eq!(header_icon.left() - header_toggle.left(), px(12.0 + 4.0));
+    assert_eq!(branch_icon.left(), header_icon.left());
     // A flat section nests nothing: its row's icon sits in the header's
     // icon column, and the label follows one icon slot and one gap later.
     assert_eq!(worktree_icon.left(), header_icon.left());

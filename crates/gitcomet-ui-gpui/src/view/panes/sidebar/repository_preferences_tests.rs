@@ -25,6 +25,25 @@ fn wait_for_preferences(store: &AppStore, ready: impl Fn(&SharedRepositoryPrefer
     }
 }
 
+/// Waits for the data request the sidebar last sent the store to satisfy `ready`.
+fn wait_for_sidebar_request(
+    store: &AppStore,
+    ready: &dyn Fn(SidebarDataRequest) -> bool,
+) -> SidebarDataRequest {
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(10);
+    loop {
+        let request = store.snapshot().repos[0].sidebar_data_request;
+        if ready(request) {
+            return request;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "the sidebar's data request did not arrive: {request:?}"
+        );
+        std::thread::sleep(std::time::Duration::from_millis(10));
+    }
+}
+
 #[gpui::test]
 fn repository_lists_use_configured_defaults_until_an_explicit_sort_is_saved(
     cx: &mut gpui::TestAppContext,
@@ -530,4 +549,270 @@ fn hiding_a_remote_from_history_marks_its_sidebar_header(cx: &mut gpui::TestAppC
         test_support::tooltip_text(cx, &view).as_deref(),
         Some("Hidden from the history graph (right-click to show it again)")
     );
+}
+
+#[gpui::test]
+fn section_folds_are_restored_saved_and_gate_lazy_loads(cx: &mut gpui::TestAppContext) {
+    use gitcomet_state::model::RepositoryPreferenceUpdate;
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let mut state = long_list_tests::branch_fixture(3);
+    {
+        let repo = &mut Arc::make_mut(&mut state).repos[0];
+        repo.stashes = long_list_tests::fixture(4, CollapsedSidebarSection::Stashes).repos[0]
+            .stashes
+            .clone();
+        repo.tags = Loadable::NotLoaded;
+    }
+    let repo_id = state.repos[0].id;
+    store.replace_snapshot_for_test(state);
+    let stash_key = branch_sidebar::stash_section_storage_key();
+    let tags_key = branch_sidebar::tags_section_storage_key();
+    let stash_fold = branch_sidebar::section_fold_storage_key(stash_key);
+    let tags_fold = branch_sidebar::section_fold_storage_key(tags_key);
+    // Both sections were folded in an earlier session.
+    store.dispatch(Msg::UpdateRepositoryPreference {
+        repo_id,
+        update: RepositoryPreferenceUpdate::CollapseItems {
+            added: BTreeSet::from([stash_fold.clone(), tags_fold.clone()]),
+            removed: BTreeSet::new(),
+        },
+    });
+    wait_for_preferences(&store, |prefs| prefs.collapsed_items.len() == 2);
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            test_support::sync_store_snapshot(view, cx);
+            view.set_sidebar_collapsed(false, cx);
+        });
+    });
+    cx.run_until_parked();
+    test_support::redraw(cx);
+
+    // A section's header row, whether it is folded, and the stash rows shown.
+    let section = |cx: &mut gpui::VisualTestContext, key: &str| {
+        cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                let presentation = pane.branch_sidebar_presentation_cached().unwrap();
+                let ix = presentation.structure.headers[key];
+                let folded = matches!(
+                    presentation.rows[ix],
+                    BranchSidebarRow::StashHeader {
+                        collapsed: true,
+                        ..
+                    } | BranchSidebarRow::TagsHeader {
+                        collapsed: true,
+                        ..
+                    }
+                );
+                let stashes = presentation
+                    .rows
+                    .iter()
+                    .filter(|row| matches!(row, BranchSidebarRow::StashItem { .. }))
+                    .count();
+                (ix, folded, stashes)
+            })
+        })
+    };
+    let click = |cx: &mut gpui::VisualTestContext, key: &str| {
+        let (ix, ..) = section(cx, key);
+        let bounds = cx
+            .debug_bounds(format!("sidebar_sticky_header_{ix}").leak())
+            .unwrap_or_else(|| panic!("header {key} is painted"));
+        cx.simulate_click(bounds.center(), gpui::Modifiers::default());
+        cx.run_until_parked();
+        test_support::redraw(cx);
+    };
+    let wait_for_request =
+        |ready: &dyn Fn(SidebarDataRequest) -> bool| wait_for_sidebar_request(&store, ready);
+
+    let (stash_ix, folded, stashes) = section(cx, stash_key);
+    assert!(folded, "the saved fold is restored");
+    assert_eq!(stashes, 0, "a folded section shows no rows");
+    let (tags_ix, folded, _) = section(cx, tags_key);
+    assert!(folded);
+    assert!(
+        cx.debug_bounds(format!("sidebar_section_count_{stash_ix}").leak())
+            .is_some(),
+        "a loaded section shows its count, folded or not"
+    );
+    assert!(
+        cx.debug_bounds(format!("sidebar_section_count_{tags_ix}").leak())
+            .is_none(),
+        "an unloaded one has none to show"
+    );
+    // The open sections are asked for; the folded ones are not.
+    let request = wait_for_request(&|request| request.submodules);
+    assert!(!request.tags && !request.stashes, "{request:?}");
+
+    // Unfolding asks for the section's data and saves the change.
+    click(cx, tags_key);
+    assert!(!section(cx, tags_key).1, "a click unfolds the section");
+    wait_for_request(&|request| request.tags);
+    let expected = BTreeSet::from([stash_fold.clone()]);
+    wait_for_preferences(&store, |prefs| prefs.collapsed_items == expected);
+
+    click(cx, stash_key);
+    let (_, folded, stashes) = section(cx, stash_key);
+    assert!(!folded);
+    assert_eq!(stashes, 4);
+    wait_for_preferences(&store, |prefs| prefs.collapsed_items.is_empty());
+    wait_for_request(&|request| request.stashes);
+
+    // The rail's own key is never saved; the next fold is, alone.
+    cx.update(|_, app| {
+        pane.update(app, |pane, cx| {
+            pane.toggle_active_repo_collapse_key(stash_key.into(), cx)
+        })
+    });
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    assert_eq!(section(cx, stash_key).2, 4, "and it folds nothing here");
+    click(cx, stash_key);
+    assert_eq!(section(cx, stash_key).2, 0, "a second click folds it again");
+    wait_for_preferences(&store, |prefs| prefs.collapsed_items == expected);
+
+    // The saved state coming back keeps the fold.
+    cx.update(|_, app| {
+        view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx));
+    });
+    test_support::redraw(cx);
+    let (_, folded, stashes) = section(cx, stash_key);
+    assert!(folded);
+    assert_eq!(stashes, 0);
+}
+
+#[gpui::test]
+fn locating_an_item_unfolds_the_section_that_hides_it(cx: &mut gpui::TestAppContext) {
+    use gitcomet_state::model::RepositoryPreferenceUpdate;
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let mut state = long_list_tests::branch_fixture(2);
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    let repo_id = repo.id;
+    repo.head_branch = Loadable::Ready("shared/topic-000001".into());
+    if let Loadable::Ready(branches) = &mut repo.branches {
+        Arc::make_mut(branches)[1].upstream = Some(gitcomet_core::domain::Upstream {
+            remote: "origin".into(),
+            branch: "shared/topic-000001".into(),
+        });
+    }
+    store.replace_snapshot_for_test(state);
+    let local_fold =
+        branch_sidebar::section_fold_storage_key(branch_sidebar::local_section_storage_key());
+    let remote_fold =
+        branch_sidebar::section_fold_storage_key(branch_sidebar::remote_section_storage_key());
+    store.dispatch(Msg::UpdateRepositoryPreference {
+        repo_id,
+        update: RepositoryPreferenceUpdate::CollapseItems {
+            added: BTreeSet::from([local_fold.clone(), remote_fold]),
+            removed: BTreeSet::new(),
+        },
+    });
+    wait_for_preferences(&store, |prefs| prefs.collapsed_items.len() == 2);
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
+    // The rail's Remote flyout shows the folded section; its locator is the
+    // "Show current item" button.
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            test_support::sync_store_snapshot(view, cx);
+            view.set_sidebar_collapsed(true, cx);
+            view.open_sidebar_collapsed_popover(CollapsedSidebarSection::Remote, cx);
+        });
+    });
+    test_support::redraw(cx);
+    let locator = cx.debug_bounds("collapsed_popover_locator").unwrap();
+    cx.simulate_click(locator.center(), gpui::Modifiers::default());
+    let expected = BTreeSet::from([local_fold]);
+    wait_for_preferences(&store, |prefs| prefs.collapsed_items == expected);
+
+    // Which head-branch rows the expanded sidebar shows, local and remote.
+    let shown = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            pane.update(app, |pane, _| {
+                let rows = pane.branch_sidebar_presentation_cached().unwrap().rows;
+                let has = |wanted: BranchMenuTarget| {
+                    rows.iter().any(|row| {
+                        matches!(row, BranchSidebarRow::Branch { target, .. } if *target == wanted)
+                    })
+                };
+                (
+                    has(BranchMenuTarget::local("shared/topic-000001")),
+                    has(BranchMenuTarget::remote("origin", "shared/topic-000001")),
+                )
+            })
+        })
+    };
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.close_sidebar_collapsed_popover(cx);
+            view.set_sidebar_collapsed(false, cx);
+        });
+    });
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    assert_eq!(
+        shown(cx),
+        (false, true),
+        "the located remote branch is in view; Local Branches is still folded"
+    );
+
+    // The header's locate button does the same for the checked-out branch.
+    cx.update(|_, app| pane.update(app, |pane, cx| pane.locate_active_local_branch(cx)));
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    assert_eq!(shown(cx), (true, true));
+    wait_for_preferences(&store, |prefs| prefs.collapsed_items.is_empty());
+}
+
+#[gpui::test]
+fn a_live_search_asks_for_a_folded_sections_data(cx: &mut gpui::TestAppContext) {
+    use gitcomet_state::model::RepositoryPreferenceUpdate;
+
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let mut state = long_list_tests::branch_fixture(2);
+    Arc::make_mut(&mut state).repos[0].tags = Loadable::NotLoaded;
+    let repo_id = state.repos[0].id;
+    store.replace_snapshot_for_test(state);
+    store.dispatch(Msg::UpdateRepositoryPreference {
+        repo_id,
+        update: RepositoryPreferenceUpdate::CollapseItems {
+            added: BTreeSet::from([branch_sidebar::section_fold_storage_key(
+                branch_sidebar::tags_section_storage_key(),
+            )]),
+            removed: BTreeSet::new(),
+        },
+    });
+    wait_for_preferences(&store, |prefs| prefs.collapsed_items.len() == 1);
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let pane = cx.update(|_, app| view.read(app).sidebar_pane.clone());
+    cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            test_support::sync_store_snapshot(view, cx);
+            view.set_sidebar_collapsed(false, cx);
+        });
+    });
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    let request = wait_for_sidebar_request(&store, &|request| request.submodules);
+    assert!(!request.tags, "folded, the Tags section asks for nothing");
+
+    let search = |cx: &mut gpui::VisualTestContext, query: &str| {
+        cx.update(|_, app| {
+            pane.update(app, |pane, cx| {
+                pane.set_extension_branch_search(query.into(), Default::default(), cx)
+            })
+        });
+        cx.run_until_parked();
+        test_support::redraw(cx);
+    };
+    search(cx, "v1");
+    wait_for_sidebar_request(&store, &|request| request.tags);
+    search(cx, "");
+    wait_for_sidebar_request(&store, &|request| !request.tags);
 }

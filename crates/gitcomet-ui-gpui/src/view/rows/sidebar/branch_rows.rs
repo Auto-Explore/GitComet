@@ -154,6 +154,20 @@ enum FocusEyeState {
     Unfocused,
 }
 
+/// A section header's fold state, section key and item count.
+struct SectionFold {
+    collapsed: bool,
+    collapse_key: SharedString,
+    count: Option<usize>,
+}
+
+impl SectionFold {
+    /// The saved key a click on the header flips.
+    fn fold_key(&self) -> SharedString {
+        branch_sidebar::section_fold_storage_key(&self.collapse_key).into()
+    }
+}
+
 /// One row's list index and resolved background.
 #[derive(Clone, Copy)]
 struct SidebarRowSlot {
@@ -256,7 +270,12 @@ impl SidebarRowContext {
     /// Rows of flat sections (worktrees, stashes, tags, submodules, annex)
     /// nest nothing, so their icon sits in their header's icon column.
     pub(in crate::view) fn leaf_indent_px(&self) -> Pixels {
-        self.header_indent_px()
+        // The sidebar's headers lead with a fold chevron; the flyout draws none.
+        if self.is_collapsed_popover {
+            self.header_indent_px()
+        } else {
+            self.header_indent_px() + self.px(BRANCH_TREE_TOGGLE_SLOT_PX + BRANCH_TREE_GAP_PX)
+        }
     }
 
     /// Where a flat row's label starts: past its icon.
@@ -375,6 +394,48 @@ impl SidebarRowContext {
             .justify_center()
             .when_some(collapsed, |this, collapsed| {
                 this.child(self.svg_collapse(collapsed))
+            })
+    }
+
+    /// A section header's fold chevron: right when folded, down when open.
+    fn section_toggle_slot(&self, ix: usize, collapsed: bool) -> gpui::Div {
+        self.tree_toggle_slot(Some(collapsed))
+            .debug_selector(move || format!("sidebar_header_toggle_{ix}"))
+    }
+
+    /// A section header's title, then its item count once the list is loaded.
+    fn section_title(
+        &self,
+        ix: usize,
+        title: impl Into<SharedString>,
+        count: Option<usize>,
+    ) -> gpui::Div {
+        let theme = self.theme;
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .flex()
+            .items_center()
+            .gap(self.gap())
+            .child(
+                div()
+                    .min_w(px(0.0))
+                    .text_size(theme.ui_text(14.0))
+                    .line_clamp(1)
+                    .whitespace_nowrap()
+                    .font_weight(FontWeight::MEDIUM)
+                    .text_color(theme.colors.foreground.primary)
+                    .child(title.into()),
+            )
+            .when_some(count, |title, count| {
+                title.child(
+                    div()
+                        .flex_none()
+                        .debug_selector(move || format!("sidebar_section_count_{ix}"))
+                        .text_size(theme.ui_text(12.0))
+                        .text_color(theme.colors.foreground.secondary)
+                        .child(count.to_string()),
+                )
             })
     }
 
@@ -1138,14 +1199,20 @@ impl SidebarPaneView {
             BranchSidebarRow::ContributionHeader {
                 section,
                 title,
+                collapsed,
                 collapse_key,
+                count,
             } => Self::sidebar_contribution_header_row(
                 this,
                 ctx,
                 slot,
                 section,
                 title,
-                collapse_key,
+                SectionFold {
+                    collapsed,
+                    collapse_key,
+                    count,
+                },
                 cx,
             ),
             BranchSidebarRow::ContributionItem {
@@ -1168,13 +1235,17 @@ impl SidebarPaneView {
                 top_border: _,
                 collapsed,
                 collapse_key,
+                count,
             } => Self::sidebar_section_header_row(
                 this,
                 ctx,
                 slot,
                 section,
-                collapsed,
-                collapse_key,
+                SectionFold {
+                    collapsed,
+                    collapse_key,
+                    count,
+                },
                 cx,
             ),
             BranchSidebarRow::EmptyCard { section } => {
@@ -1189,7 +1260,18 @@ impl SidebarPaneView {
                 top_border: _,
                 collapsed,
                 collapse_key,
-            } => Self::sidebar_stash_header_row(this, ctx, slot, collapsed, collapse_key, cx),
+                count,
+            } => Self::sidebar_stash_header_row(
+                this,
+                ctx,
+                slot,
+                SectionFold {
+                    collapsed,
+                    collapse_key,
+                    count,
+                },
+                cx,
+            ),
             BranchSidebarRow::StashPlaceholder { message } => {
                 ctx.placeholder_row("stash_placeholder", slot.ix, message)
             }
@@ -1218,7 +1300,18 @@ impl SidebarPaneView {
                 top_border: _,
                 collapsed,
                 collapse_key,
-            } => Self::sidebar_tags_header_row(this, ctx, slot, collapsed, collapse_key, cx),
+                count,
+            } => Self::sidebar_tags_header_row(
+                this,
+                ctx,
+                slot,
+                SectionFold {
+                    collapsed,
+                    collapse_key,
+                    count,
+                },
+                cx,
+            ),
             BranchSidebarRow::TagPlaceholder { message } => {
                 ctx.placeholder_row("tag_placeholder", slot.ix, message)
             }
@@ -1235,7 +1328,18 @@ impl SidebarPaneView {
                 top_border: _,
                 collapsed,
                 collapse_key,
-            } => Self::sidebar_worktrees_header_row(this, ctx, slot, collapsed, collapse_key, cx),
+                count,
+            } => Self::sidebar_worktrees_header_row(
+                this,
+                ctx,
+                slot,
+                SectionFold {
+                    collapsed,
+                    collapse_key,
+                    count,
+                },
+                cx,
+            ),
             BranchSidebarRow::WorktreePlaceholder { message } => {
                 ctx.placeholder_row("worktree_placeholder", slot.ix, message)
             }
@@ -1251,17 +1355,32 @@ impl SidebarPaneView {
                 top_border: _,
                 collapsed,
                 collapse_key,
-            } => Self::sidebar_submodules_header_row(this, ctx, slot, collapsed, collapse_key, cx),
+                count,
+            } => Self::sidebar_submodules_header_row(
+                this,
+                ctx,
+                slot,
+                SectionFold {
+                    collapsed,
+                    collapse_key,
+                    count,
+                },
+                cx,
+            ),
             BranchSidebarRow::AnnexHeader {
                 collapsed,
                 collapse_key,
+                count,
                 summary,
             } => Self::sidebar_annex_header_row(
                 this,
                 ctx,
                 slot,
-                collapsed,
-                collapse_key,
+                SectionFold {
+                    collapsed,
+                    collapse_key,
+                    count,
+                },
                 summary,
                 cx,
             ),

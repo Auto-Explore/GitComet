@@ -7,20 +7,24 @@ impl SidebarPaneView {
         this: &Self,
         ctx: &SidebarRowContext,
         slot: SidebarRowSlot,
-        collapsed: bool,
-        collapse_key: SharedString,
+        fold: SectionFold,
         summary: Option<SharedString>,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         let SidebarRowSlot {
             ix,
+            stuck,
             row_style,
             row_surface,
-            ..
         } = slot;
+        let fold_key = fold.fold_key();
+        let SectionFold {
+            collapsed,
+            collapse_key,
+            count,
+        } = fold;
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
-        let is_collapsed_popover = ctx.is_collapsed_popover;
         let context_menu_invoker: SharedString = format!("annex_section_menu_{}", repo_id.0).into();
         let context_menu_active =
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
@@ -38,21 +42,9 @@ impl SidebarPaneView {
             .items_center()
             .gap(ctx.gap())
             .interactive_row(row_style, row_state)
-            .when(is_collapsed_popover, |row| {
-                row.child(ctx.tree_toggle_slot(Some(collapsed)))
-            })
+            .child(ctx.section_toggle_slot(ix, collapsed))
             .child(ctx.tree_icon_slot("icons/disk.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .text_size(theme.ui_text(14.0))
-                    .line_clamp(1)
-                    .whitespace_nowrap()
-                    .font_weight(FontWeight::MEDIUM)
-                    .text_color(theme.colors.foreground.primary)
-                    .child("git-annex"),
-            )
+            .child(ctx.section_title(ix, "git-annex", count))
             .when_some(summary, |row, summary| {
                 row.child(
                     div()
@@ -73,11 +65,7 @@ impl SidebarPaneView {
                     if !e.standard_click() || e.click_count() != 1 {
                         return;
                     }
-                    if is_collapsed_popover {
-                        this.toggle_active_repo_collapse_key(collapse_key.clone(), cx);
-                    } else {
-                        this.navigate_sidebar_row(ix, cx);
-                    }
+                    this.activate_section_header(ix, stuck, fold_key.clone(), cx);
                 }),
             )
             .on_pointer_click(

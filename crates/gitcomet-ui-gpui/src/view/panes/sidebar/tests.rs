@@ -51,8 +51,11 @@ fn expanding_a_local_branch_path_preserves_unrelated_collapsed_groups() {
     let feature_deep = branch_sidebar::local_group_storage_key("feature/deep");
     let feature_deep_topic = branch_sidebar::local_group_storage_key("feature/deep/topic");
     let unrelated = branch_sidebar::local_group_storage_key("release");
+    // Folded in the expanded sidebar, the section hides the branch too.
+    let local_fold = branch_sidebar::section_fold_storage_key(&local_section);
     let mut collapsed = BTreeSet::from([
         local_section.clone(),
+        local_fold.clone(),
         feature.clone(),
         feature_deep.clone(),
         feature_deep_topic.clone(),
@@ -63,7 +66,13 @@ fn expanding_a_local_branch_path_preserves_unrelated_collapsed_groups() {
         &mut collapsed,
         "feature/deep/topic"
     ));
-    for expanded in [local_section, feature, feature_deep, feature_deep_topic] {
+    for expanded in [
+        local_section,
+        local_fold,
+        feature,
+        feature_deep,
+        feature_deep_topic,
+    ] {
         assert!(
             !collapsed.contains(&expanded),
             "{expanded} stayed collapsed"

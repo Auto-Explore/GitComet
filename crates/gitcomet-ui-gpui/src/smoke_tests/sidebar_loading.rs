@@ -68,9 +68,8 @@ fn submodules_section_shows_spinner_while_loading(cx: &mut gpui::TestAppContext)
     let repo_id = repo_ids[0];
     wait_for_repo_open(&store_for_test, repo_id);
 
-    let section_ix = wait_for_debug_index(cx, &_view, "submodules_section", 64);
-    let section_selector = debug_selector("submodules_section", section_ix);
-    click_debug_selector(cx, section_selector, 1);
+    // The section is open as it comes; a click on its header would fold it.
+    wait_for_debug_index(cx, &_view, "submodules_section", 64);
 
     let selector = submodules_spinner_selector(repo_id);
     let deadline = Instant::now() + Duration::from_secs(1);
@@ -128,9 +127,8 @@ fn stash_section_shows_spinner_while_loading(cx: &mut gpui::TestAppContext) {
     let repo_id = repo_ids[0];
     wait_for_repo_open(&store_for_test, repo_id);
 
-    let section_ix = wait_for_debug_index(cx, &_view, "stash_section", 64);
-    let section_selector = debug_selector("stash_section", section_ix);
-    click_debug_selector(cx, section_selector, 1);
+    // The section is open as it comes; a click on its header would fold it.
+    wait_for_debug_index(cx, &_view, "stash_section", 64);
 
     let selector = stash_spinner_selector(repo_id);
     let deadline = Instant::now() + Duration::from_secs(1);

@@ -26,6 +26,7 @@ const ANNEX_SECTION_KEY: &str = "section:annex";
 const STASH_SECTION_KEY: &str = "section:stash";
 const TAGS_SECTION_KEY: &str = "section:tags";
 const EXPANDED_DEFAULT_SECTION_PREFIX: &str = "expanded:";
+const FOLDED_SECTION_PREFIX: &str = "folded:";
 const TRAILING_BOTTOM_SPACERS: usize = 3;
 const REMOTE_HEADER_GROUP_PREFIX: &str = "group:remote-header:";
 const LOCAL_GROUP_PREFIX: &str = "group:local:";
@@ -287,12 +288,13 @@ pub(super) fn remote_group_storage_key(remote: &str, path: &str) -> String {
 
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(super) enum BranchSidebarRow {
-    /// An extension section's header. Like a built-in section's, it never
-    /// collapses in the sidebar: a click scrolls to it.
+    /// An extension section's header. It folds like a built-in section's.
     ContributionHeader {
         section: usize,
         title: SharedString,
+        collapsed: bool,
         collapse_key: SharedString,
+        count: Option<usize>,
     },
     ContributionItem {
         section: usize,
@@ -323,6 +325,8 @@ pub(super) enum BranchSidebarRow {
         top_border: bool,
         collapsed: bool,
         collapse_key: SharedString,
+        /// Items in the section once loaded; folders do not count.
+        count: Option<usize>,
     },
     SectionSpacer,
     /// An empty section's card, [`RowHeight::Card`] tall, or
@@ -373,6 +377,7 @@ pub(super) enum BranchSidebarRow {
         top_border: bool,
         collapsed: bool,
         collapse_key: SharedString,
+        count: Option<usize>,
     },
     WorktreePlaceholder {
         message: SharedString,
@@ -387,6 +392,7 @@ pub(super) enum BranchSidebarRow {
         top_border: bool,
         collapsed: bool,
         collapse_key: SharedString,
+        count: Option<usize>,
     },
     SubmodulePlaceholder {
         message: SharedString,
@@ -404,6 +410,7 @@ pub(super) enum BranchSidebarRow {
     AnnexHeader {
         collapsed: bool,
         collapse_key: SharedString,
+        count: Option<usize>,
         /// e.g. "numcopies 2" or "adjusted (unlocked)".
         summary: Option<SharedString>,
     },
@@ -426,6 +433,7 @@ pub(super) enum BranchSidebarRow {
         top_border: bool,
         collapsed: bool,
         collapse_key: SharedString,
+        count: Option<usize>,
     },
     StashPlaceholder {
         message: SharedString,
@@ -445,6 +453,7 @@ pub(super) enum BranchSidebarRow {
         top_border: bool,
         collapsed: bool,
         collapse_key: SharedString,
+        count: Option<usize>,
     },
     TagPlaceholder {
         message: SharedString,
@@ -465,6 +474,21 @@ impl BranchSidebarRow {
             Self::ContributionItem { two_line: true, .. } => RowHeight::TwoLine,
             _ => RowHeight::Line,
         }
+    }
+
+    /// A section header with its item count dropped; any other row as it is.
+    pub(super) fn without_count(mut self) -> Self {
+        if let Self::SectionHeader { count, .. }
+        | Self::WorktreesHeader { count, .. }
+        | Self::SubmodulesHeader { count, .. }
+        | Self::AnnexHeader { count, .. }
+        | Self::StashHeader { count, .. }
+        | Self::TagsHeader { count, .. }
+        | Self::ContributionHeader { count, .. } = &mut self
+        {
+            *count = None;
+        }
+        self
     }
 }
 
@@ -1429,6 +1453,67 @@ pub(super) fn expanded_default_section_storage_key(collapse_key: &str) -> Option
         .then(|| format!("{EXPANDED_DEFAULT_SECTION_PREFIX}{collapse_key}"))
 }
 
+/// Key for a top-level section folded in the expanded sidebar. The section's
+/// own key belongs to the minimized rail and is never saved; this one is.
+pub(super) fn section_fold_storage_key(section_key: &str) -> String {
+    format!("{FOLDED_SECTION_PREFIX}{section_key}")
+}
+
+pub(super) fn is_section_folded(collapsed_items: &BTreeSet<String>, section_key: &str) -> bool {
+    !collapsed_items.is_empty()
+        && collapsed_items.contains(section_fold_storage_key(section_key).as_str())
+}
+
+/// Opens a top-level section for a navigation into it: clears its fold and
+/// drives the rail's key open. Returns whether anything changed.
+pub(super) fn unfold_section(collapsed_items: &mut BTreeSet<String>, section_key: &str) -> bool {
+    let folded = collapsed_items.remove(section_fold_storage_key(section_key).as_str());
+    let rail_closed = is_collapsed(collapsed_items, section_key);
+    set_collapse_state(collapsed_items, section_key, false);
+    folded || rail_closed
+}
+
+pub(super) fn any_section_folded(collapsed_items: &BTreeSet<String>) -> bool {
+    collapsed_items
+        .range::<str, _>((
+            std::ops::Bound::Included(FOLDED_SECTION_PREFIX),
+            std::ops::Bound::Unbounded,
+        ))
+        .next()
+        .is_some_and(|key| key.starts_with(FOLDED_SECTION_PREFIX))
+}
+
+/// How `sidebar_rows` decides which top-level sections are closed.
+#[derive(Clone, Copy)]
+enum SectionFolds {
+    /// The expanded sidebar: a section closes by its saved fold key.
+    Saved,
+    /// The minimized rail's flyout: every section stays open.
+    Open,
+    /// The rail's own unsaved keys, for tests and benchmarks.
+    #[cfg(any(test, feature = "benchmarks"))]
+    RailKeys,
+}
+
+impl SectionFolds {
+    fn closes(self, collapsed_items: &BTreeSet<String>, section_key: &str) -> bool {
+        match self {
+            Self::Saved => is_section_folded(collapsed_items, section_key),
+            Self::Open => false,
+            #[cfg(any(test, feature = "benchmarks"))]
+            Self::RailKeys => is_collapsed(collapsed_items, section_key),
+        }
+    }
+}
+
+/// A loaded list's item count, for its section header.
+fn loaded_count<T>(list: &Loadable<Arc<Vec<T>>>) -> Option<usize> {
+    match list {
+        Loadable::Ready(items) => Some(items.len()),
+        _ => None,
+    }
+}
+
 pub(super) fn is_collapsed(collapsed_items: &BTreeSet<String>, collapse_key: &str) -> bool {
     if collapsed_items.is_empty() {
         return defaults_to_collapsed(collapse_key);
@@ -1534,21 +1619,37 @@ pub(super) fn branch_sidebar_rows(
         repo,
         collapsed_items,
         branch_filter,
-        false,
+        SectionFolds::RailKeys,
         &mut SortedTagRows::default(),
     ));
     rows
 }
 
-/// Base tree with open top-level sections. The shared presentation adds pins,
-/// search results and an optional section scope for a minimized flyout.
+/// Base tree of the expanded sidebar: a folded section keeps only its header.
+/// The shared presentation adds pins and search results.
 pub(super) fn expanded_sidebar_rows(
     repo: &RepoState,
     collapsed_items: &BTreeSet<String>,
     branch_filter: &str,
     tag_rows: &mut SortedTagRows,
 ) -> Vec<BranchSidebarRow> {
-    sidebar_rows(repo, collapsed_items, branch_filter, true, tag_rows)
+    sidebar_rows(
+        repo,
+        collapsed_items,
+        branch_filter,
+        SectionFolds::Saved,
+        tag_rows,
+    )
+}
+
+/// Base tree for the minimized rail's flyout, which shows one section's rows
+/// whether or not the expanded sidebar has it folded.
+pub(super) fn flyout_sidebar_rows(
+    repo: &RepoState,
+    collapsed_items: &BTreeSet<String>,
+    tag_rows: &mut SortedTagRows,
+) -> Vec<BranchSidebarRow> {
+    sidebar_rows(repo, collapsed_items, "", SectionFolds::Open, tag_rows)
 }
 
 pub(super) fn is_top_level_collapse_key(key: &str) -> bool {
@@ -1572,7 +1673,7 @@ fn sidebar_rows(
     repo: &RepoState,
     collapsed_items: &BTreeSet<String>,
     branch_filter: &str,
-    always_expanded: bool,
+    folds: SectionFolds,
     tag_rows: &mut SortedTagRows,
 ) -> Vec<BranchSidebarRow> {
     let head = match &repo.head_branch {
@@ -1583,18 +1684,12 @@ fn sidebar_rows(
     // sections; a live query force-expands them so matches are always visible.
     let filter = branch_filter.trim().to_ascii_lowercase();
     let filtering = !filter.is_empty();
-    let local_collapsed = !always_expanded
-        && !filtering
-        && is_collapsed(collapsed_items, local_section_storage_key());
-    let remote_collapsed = !always_expanded
-        && !filtering
-        && is_collapsed(collapsed_items, remote_section_storage_key());
-    let worktrees_collapsed =
-        !always_expanded && is_collapsed(collapsed_items, worktrees_section_storage_key());
-    let submodules_collapsed =
-        !always_expanded && is_collapsed(collapsed_items, submodules_section_storage_key());
-    let stash_collapsed =
-        !always_expanded && is_collapsed(collapsed_items, stash_section_storage_key());
+    let closes = |section_key: &str| folds.closes(collapsed_items, section_key);
+    let local_collapsed = !filtering && closes(local_section_storage_key());
+    let remote_collapsed = !filtering && closes(remote_section_storage_key());
+    let worktrees_collapsed = closes(worktrees_section_storage_key());
+    let submodules_collapsed = closes(submodules_section_storage_key());
+    let stash_collapsed = closes(stash_section_storage_key());
     let visible_rows = if local_collapsed {
         0
     } else {
@@ -1646,6 +1741,7 @@ fn sidebar_rows(
         top_border: false,
         collapsed: worktrees_collapsed,
         collapse_key: worktrees_section_storage_key().into(),
+        count: loaded_count(&repo.worktrees),
     });
 
     if !worktrees_collapsed {
@@ -1686,6 +1782,9 @@ fn sidebar_rows(
         top_border: true,
         collapsed: local_collapsed,
         collapse_key: local_section_storage_key().into(),
+        count: shown_branch_count(repo, &repo.branches, |branch| {
+            head != Some(branch.name.as_str()) && repo.hides_annex_ref(&branch.name)
+        }),
     });
 
     if !local_collapsed {
@@ -1704,10 +1803,7 @@ fn sidebar_rows(
                     if !matches_branch_filter(&branch.name, &filter) {
                         continue;
                     }
-                    if repo.annex_refs_hidden
-                        && head != Some(branch.name.as_str())
-                        && gitcomet_core::annex::is_annex_ref(&branch.name)
-                    {
+                    if head != Some(branch.name.as_str()) && repo.hides_annex_ref(&branch.name) {
                         continue;
                     }
                     local_leaf_meta.push(SlashTreeLeafMeta {
@@ -1760,6 +1856,9 @@ fn sidebar_rows(
         top_border: true,
         collapsed: remote_collapsed,
         collapse_key: remote_section_storage_key().into(),
+        count: shown_branch_count(repo, &repo.remote_branches, |branch| {
+            repo.hides_annex_ref(&branch.name)
+        }),
     });
 
     if !remote_collapsed {
@@ -1782,7 +1881,7 @@ fn sidebar_rows(
                     ) {
                         continue;
                     }
-                    if repo.annex_refs_hidden && gitcomet_core::annex::is_annex_ref(&branch.name) {
+                    if repo.hides_annex_ref(&branch.name) {
                         continue;
                     }
                     let inserted = push_remote_group_branch(
@@ -1859,6 +1958,7 @@ fn sidebar_rows(
         top_border: true,
         collapsed: submodules_collapsed,
         collapse_key: submodules_section_storage_key().into(),
+        count: loaded_count(&repo.submodules),
     });
 
     if !submodules_collapsed {
@@ -1894,12 +1994,13 @@ fn sidebar_rows(
 
     rows.push(BranchSidebarRow::SectionSpacer);
 
-    push_annex_section_rows(repo, collapsed_items, always_expanded, &mut rows);
+    push_annex_section_rows(repo, closes(annex_section_storage_key()), &mut rows);
 
     rows.push(BranchSidebarRow::StashHeader {
         top_border: true,
         collapsed: stash_collapsed,
         collapse_key: stash_section_storage_key().into(),
+        count: loaded_count(&repo.stashes),
     });
 
     if !stash_collapsed {
@@ -1933,12 +2034,12 @@ fn sidebar_rows(
     }
 
     rows.push(BranchSidebarRow::SectionSpacer);
-    let tags_collapsed =
-        !always_expanded && is_collapsed(collapsed_items, tags_section_storage_key());
+    let tags_collapsed = closes(tags_section_storage_key());
     rows.push(BranchSidebarRow::TagsHeader {
         top_border: true,
         collapsed: tags_collapsed,
         collapse_key: tags_section_storage_key().into(),
+        count: loaded_count(&repo.tags),
     });
     if !tags_collapsed {
         match &repo.tags {
@@ -2253,13 +2354,25 @@ fn ensure_remote_group<'a>(
     });
 }
 
-/// Only repositories that use git-annex get the section.
-fn push_annex_section_rows(
+/// A branch section's item count: the loaded branches, less the ones `hidden`.
+fn shown_branch_count<T>(
     repo: &RepoState,
-    collapsed_items: &BTreeSet<String>,
-    always_expanded: bool,
-    rows: &mut Vec<BranchSidebarRow>,
-) {
+    branches: &Loadable<Arc<Vec<T>>>,
+    hidden: impl Fn(&T) -> bool,
+) -> Option<usize> {
+    let Loadable::Ready(branches) = branches else {
+        return None;
+    };
+    // Nothing is hidden unless annex refs are, so the common case counts nothing.
+    Some(if repo.annex_refs_hidden {
+        branches.iter().filter(|branch| !hidden(branch)).count()
+    } else {
+        branches.len()
+    })
+}
+
+/// Only repositories that use git-annex get the section.
+fn push_annex_section_rows(repo: &RepoState, collapsed: bool, rows: &mut Vec<BranchSidebarRow>) {
     let Loadable::Ready(support) = &repo.large_file_support else {
         return;
     };
@@ -2267,7 +2380,6 @@ fn push_annex_section_rows(
     if !annex.in_use() {
         return;
     }
-    let collapsed = !always_expanded && is_collapsed(collapsed_items, annex_section_storage_key());
     let summary = match (repo.annex_adjusted_branch(), annex.numcopies) {
         (Some((_, mode)), _) => Some(format!("adjusted ({mode})").into()),
         (None, Some(copies)) => Some(format!("numcopies {copies}").into()),
@@ -2276,6 +2388,13 @@ fn push_annex_section_rows(
     rows.push(BranchSidebarRow::AnnexHeader {
         collapsed,
         collapse_key: annex_section_storage_key().into(),
+        count: annex.initialized().then(|| {
+            annex
+                .repositories
+                .iter()
+                .filter(|repository| !repository.is_builtin())
+                .count()
+        }),
         summary,
     });
     if collapsed {

@@ -1274,3 +1274,190 @@ fn local_branch_rows_mark_unpushed_commits_and_deleted_upstreams() {
         (None, None, SidebarUpstream::Untracked)
     );
 }
+
+/// A top-level header's section key, fold state and count.
+fn section_header(row: &BranchSidebarRow) -> Option<(&str, bool, Option<usize>)> {
+    match row {
+        BranchSidebarRow::SectionHeader {
+            collapsed,
+            collapse_key,
+            count,
+            ..
+        }
+        | BranchSidebarRow::WorktreesHeader {
+            collapsed,
+            collapse_key,
+            count,
+            ..
+        }
+        | BranchSidebarRow::SubmodulesHeader {
+            collapsed,
+            collapse_key,
+            count,
+            ..
+        }
+        | BranchSidebarRow::StashHeader {
+            collapsed,
+            collapse_key,
+            count,
+            ..
+        }
+        | BranchSidebarRow::TagsHeader {
+            collapsed,
+            collapse_key,
+            count,
+            ..
+        } => Some((collapse_key.as_ref(), *collapsed, *count)),
+        _ => None,
+    }
+}
+
+/// A repository with several items in every section, branches in folders.
+fn foldable_repo() -> RepoState {
+    let mut repo = populated_repo();
+    let mut branches = Vec::new();
+    let mut remote_branches = Vec::new();
+    for name in ["main", "feat/a", "feat/b", "fix/c"] {
+        branches.push(Branch {
+            name: name.into(),
+            target: commit_id("aaaaaaaa"),
+            upstream: None,
+            divergence: None,
+            publication: Default::default(),
+            committed_at: None,
+        });
+        remote_branches.push(RemoteBranch {
+            remote: "origin".into(),
+            name: name.into(),
+            target: commit_id("aaaaaaaa"),
+        });
+    }
+    remote_branches.pop();
+    repo.branches = Loadable::Ready(Arc::new(branches));
+    repo.remote_branches = Loadable::Ready(Arc::new(remote_branches));
+    repo.tags = Loadable::Ready(Arc::new(vec![tag("v1"), tag("v2"), tag("v3")]));
+    repo
+}
+
+const FOLDABLE_SECTIONS: [(&str, usize); 6] = [
+    (WORKTREES_SECTION_KEY, 2),
+    (LOCAL_SECTION_KEY, 4),
+    (REMOTE_SECTION_KEY, 3),
+    (SUBMODULES_SECTION_KEY, 1),
+    (STASH_SECTION_KEY, 1),
+    (TAGS_SECTION_KEY, 3),
+];
+
+#[test]
+fn a_section_header_counts_its_items_not_its_rows() {
+    let repo = foldable_repo();
+    let rows = expanded_sidebar_rows(&repo, &BTreeSet::new(), "", &mut Default::default());
+    for (key, items) in FOLDABLE_SECTIONS {
+        let (_, collapsed, count) = rows
+            .iter()
+            .filter_map(section_header)
+            .find(|(candidate, ..)| *candidate == key)
+            .unwrap_or_else(|| panic!("no header {key}"));
+        assert!(!collapsed, "{key} is open by default");
+        assert_eq!(count, Some(items), "{key}");
+    }
+    assert!(
+        rows.iter()
+            .any(|row| matches!(row, BranchSidebarRow::GroupHeader { .. })),
+        "the fixture has folder rows, which the counts leave out"
+    );
+
+    // Nothing to count until the list is loaded.
+    let mut unloaded = repo.clone();
+    unloaded.stashes = Loadable::NotLoaded;
+    unloaded.tags = Loadable::Loading;
+    unloaded.branches = Loadable::Error("boom".into());
+    let rows = expanded_sidebar_rows(&unloaded, &BTreeSet::new(), "", &mut Default::default());
+    for key in [STASH_SECTION_KEY, TAGS_SECTION_KEY, LOCAL_SECTION_KEY] {
+        let (.., count) = rows
+            .iter()
+            .filter_map(section_header)
+            .find(|(candidate, ..)| *candidate == key)
+            .unwrap();
+        assert_eq!(count, None, "{key}");
+    }
+}
+
+#[test]
+fn a_folded_section_leaves_only_its_header() {
+    let repo = foldable_repo();
+    let open = expanded_sidebar_rows(&repo, &BTreeSet::new(), "", &mut Default::default());
+    for (key, items) in FOLDABLE_SECTIONS {
+        let folded = BTreeSet::from([section_fold_storage_key(key)]);
+        let rows = expanded_sidebar_rows(&repo, &folded, "", &mut Default::default());
+        let header = rows
+            .iter()
+            .position(|row| section_header(row).is_some_and(|(candidate, ..)| candidate == key))
+            .unwrap();
+        assert_eq!(
+            section_header(&rows[header]),
+            Some((key, true, Some(items))),
+            "the folded header still counts its items"
+        );
+        assert!(
+            matches!(
+                rows.get(header + 1),
+                None | Some(BranchSidebarRow::SectionSpacer)
+            ),
+            "{key}: nothing follows the folded header but the next section's gap"
+        );
+        // Every other section is as it was.
+        let open_header = open
+            .iter()
+            .position(|row| section_header(row).is_some_and(|(candidate, ..)| candidate == key))
+            .unwrap();
+        let open_len = open[open_header + 1..]
+            .iter()
+            .position(|row| matches!(row, BranchSidebarRow::SectionSpacer))
+            .unwrap_or(open.len() - open_header - 1);
+        assert!(open_len >= items, "{key}");
+        assert_eq!(rows.len(), open.len() - open_len, "{key}");
+        assert_eq!(rows[..header], open[..open_header], "{key}");
+        assert_eq!(rows[header + 1..], open[open_header + 1 + open_len..]);
+    }
+}
+
+#[test]
+fn the_flyout_tree_ignores_section_folds() {
+    let repo = foldable_repo();
+    let open = expanded_sidebar_rows(&repo, &BTreeSet::new(), "", &mut Default::default());
+    let folded: BTreeSet<String> = FOLDABLE_SECTIONS
+        .iter()
+        .map(|(key, _)| section_fold_storage_key(key))
+        .collect();
+    assert!(any_section_folded(&folded));
+    assert!(!any_section_folded(&BTreeSet::from([
+        "expanded:section:tags".to_string(),
+        "group:local:feat".to_string(),
+    ])));
+    assert_eq!(
+        flyout_sidebar_rows(&repo, &folded, &mut Default::default()),
+        open
+    );
+}
+
+#[test]
+fn unfolding_a_section_clears_its_fold_and_opens_the_rails_key() {
+    // Stashes start closed on the rail, so opening them stores a key there.
+    let mut items = BTreeSet::from([
+        section_fold_storage_key(STASH_SECTION_KEY),
+        section_fold_storage_key(TAGS_SECTION_KEY),
+    ]);
+    assert!(unfold_section(&mut items, STASH_SECTION_KEY));
+    assert!(!is_section_folded(&items, STASH_SECTION_KEY));
+    assert!(!is_collapsed(&items, STASH_SECTION_KEY));
+    assert!(is_section_folded(&items, TAGS_SECTION_KEY), "others stay");
+    assert!(!unfold_section(&mut items, STASH_SECTION_KEY), "idempotent");
+
+    let mut items = BTreeSet::from([
+        section_fold_storage_key(REMOTE_SECTION_KEY),
+        REMOTE_SECTION_KEY.to_string(),
+    ]);
+    assert!(unfold_section(&mut items, REMOTE_SECTION_KEY));
+    assert!(items.is_empty());
+}

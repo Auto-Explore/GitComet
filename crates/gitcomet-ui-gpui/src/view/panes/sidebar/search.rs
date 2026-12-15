@@ -801,15 +801,13 @@ impl SidebarPaneView {
             self.locate_open_file(cx);
             return;
         }
-        let Some(target) = self.section_locator_target(section) else {
+        let Some(target) = self.section_locator_target(section.clone()) else {
             return;
         };
         self.clear_branch_filter(cx);
-        if let sticky::NavigationTarget::Branch(BranchMenuTarget::Remote { remote, branch }) =
-            &target
-            && let Some((repo_id, path)) = self
-                .active_repo()
-                .map(|repo| (repo.id, repo.spec.workdir.clone()))
+        if let Some((repo_id, path)) = self
+            .active_repo()
+            .map(|repo| (repo.id, repo.spec.workdir.clone()))
         {
             let before = self
                 .sidebar_collapsed_items_by_repo
@@ -818,27 +816,39 @@ impl SidebarPaneView {
                 .unwrap_or_default();
             let collapsed = self
                 .sidebar_collapsed_items_by_repo
-                .entry(path)
+                .entry(path.clone())
                 .or_default();
-            branch_sidebar::set_collapse_state(
-                collapsed,
-                &branch_sidebar::remote_header_storage_key(remote),
-                false,
-            );
-            for end in branch
-                .match_indices('/')
-                .map(|(ix, _)| ix)
-                .chain(std::iter::once(branch.len()))
+            // A folded section hides the row this scrolls to.
+            if let Some(section_key) = section.storage_key() {
+                branch_sidebar::unfold_section(collapsed, section_key);
+            }
+            if let sticky::NavigationTarget::Branch(BranchMenuTarget::Remote { remote, branch }) =
+                &target
             {
                 branch_sidebar::set_collapse_state(
                     collapsed,
-                    &branch_sidebar::remote_group_storage_key(remote, &branch[..end]),
+                    &branch_sidebar::remote_header_storage_key(remote),
                     false,
                 );
+                for end in branch
+                    .match_indices('/')
+                    .map(|(ix, _)| ix)
+                    .chain(std::iter::once(branch.len()))
+                {
+                    branch_sidebar::set_collapse_state(
+                        collapsed,
+                        &branch_sidebar::remote_group_storage_key(remote, &branch[..end]),
+                        false,
+                    );
+                }
+            }
+            if collapsed.is_empty() {
+                self.sidebar_collapsed_items_by_repo.remove(&path);
             }
             self.sidebar_presentation_cache = SidebarPresentationCache::default();
             self.publish_sidebar_collapse_changes(repo_id, &before);
             self.sync_popover_collapsed_items(cx);
+            self.dispatch_sidebar_data_request_if_needed(cx);
         }
         self.pending_sidebar_navigation = Some(target);
         cx.notify();
@@ -870,7 +880,9 @@ mod tests {
             &BranchSidebarRow::ContributionHeader {
                 section: 0,
                 title: "Sessions".into(),
+                collapsed: false,
                 collapse_key: "section:extension:test/sessions".into(),
+                count: None,
             }
         ));
     }
