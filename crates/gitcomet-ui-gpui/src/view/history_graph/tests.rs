@@ -736,7 +736,7 @@ fn an_octopus_merge_reuses_a_join_then_routes_the_remaining_parents_once() {
     assert!(shared.next().is_none());
     for row in 4..=8 {
         let layout = routes.row(row);
-        let mut lanes = layout.merge_lanes(4, true);
+        let mut lanes = layout.merge_lanes(4);
         let link = lanes.next().unwrap();
         assert_eq!(link.target, edge.to_col);
         assert_eq!((link.starts, link.ends), (row == 4, row == 8));
@@ -764,15 +764,15 @@ fn shared_merge_lanes_keep_their_own_style_until_the_parent() {
     );
     for ix in 0..rows.len() {
         let layout = routes.row(ix);
-        let lanes: Vec<_> = layout.merge_lanes(2, true).collect();
+        let lanes: Vec<_> = layout.merge_lanes(2).collect();
         let count = match ix {
             1 => 1,
             2..=5 => 2,
             _ => 0,
         };
         assert_eq!(lanes.len(), count);
-        assert!(layout.merge_lanes(2, false).next().is_none());
-        assert!(layout.merge_lanes(0, true).next().is_none());
+        assert_eq!(layout.merge_lanes(1).count(), count.min(1));
+        assert!(layout.merge_lanes(0).next().is_none());
         for (gap, lane) in lanes.iter().enumerate() {
             assert_eq!(lane.gap, gap);
             assert_eq!(lane.starts, ix == gap + 1);
@@ -796,8 +796,8 @@ fn a_merge_activating_the_reserved_head_needs_no_spare_lane() {
         compute_graph_lanes_styled(&commits, [], Some("dev"), &[], &FxHashMap::default());
     assert!(rows[0].lanes_next[0].reserved());
     assert_eq!(rows[0].edges_out[0].to_col, 0);
-    assert_eq!(routes.row(0).merge_lanes(2, true).count(), 0);
-    assert_eq!(routes.row(1).merge_lanes(2, true).count(), 1);
+    assert_eq!(routes.row(0).merge_lanes(2).count(), 0);
+    assert_eq!(routes.row(1).merge_lanes(2).count(), 1);
 }
 
 #[test]
@@ -822,7 +822,7 @@ fn a_merge_into_an_occupied_lane_does_not_recolor_the_line_it_passes() {
     let layout = routes.row(2);
     assert_eq!(layout.incoming(1, color), color);
     assert_eq!(layout.outgoing(1, color), color);
-    assert_eq!(layout.merge_lanes(2, true).next().unwrap().color, 6);
+    assert_eq!(layout.merge_lanes(2).next().unwrap().color, 6);
 }
 
 #[test]
@@ -837,6 +837,6 @@ fn narrow_merges_leave_room_for_worktrees_even_between_adjacent_commits() {
     let (rows, routes) =
         compute_graph_lanes_styled(&commits, ["base"], Some("main"), &[], &FxHashMap::default());
     assert_eq!(rows[2].node_col, 2);
-    assert_eq!(routes.row(2).merge_lanes(3, true).count(), 1);
-    assert_eq!(routes.row(3).merge_lanes(3, false).count(), 0);
+    assert_eq!(routes.row(2).merge_lanes(3).count(), 1);
+    assert_eq!(routes.row(3).merge_lanes(0).count(), 0);
 }

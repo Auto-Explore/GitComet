@@ -346,7 +346,7 @@ pub(super) fn paint_history_graph(
     }
 
     let mut separated = SmallVec::<[u16; 2]>::new();
-    for link in layout.merge_lanes(columns.full_gaps, grid.fits_merge_lane(scale)) {
+    for link in layout.merge_lanes(columns.merge_gaps) {
         let x = left + grid.gap_x(link.gap);
         let color = lane(link.identity, link.color);
         if link.starts {
@@ -929,7 +929,7 @@ pub(super) fn paint_history_graph_band(
                 window,
             );
         }
-        for link in layout.merge_lanes(columns.full_gaps, grid.fits_merge_lane(scale)) {
+        for link in layout.merge_lanes(columns.merge_gaps) {
             if !link.starts {
                 half.vertical(
                     left + grid.gap_x(link.gap),
@@ -958,16 +958,16 @@ pub(super) fn paint_history_graph_band(
 }
 
 #[derive(Clone, Copy, Debug)]
-pub(super) struct LaneColumns {
+struct LaneColumns {
     margin: Pixels,
     pitch: Pixels,
     edge: Pixels,
     pin_col: usize,
-    full_gaps: usize,
+    merge_gaps: usize,
 }
 
 impl LaneColumns {
-    pub(super) fn x(self, col: usize) -> Pixels {
+    fn x(self, col: usize) -> Pixels {
         if col >= self.pin_col {
             self.edge
         } else {
@@ -986,8 +986,9 @@ pub(super) struct GraphGrid {
     scale_factor: f32,
     pub(super) stroke_width: Pixels,
     pub(super) margin_x: Pixels,
-    pub(super) col_gap: Pixels,
+    col_gap: Pixels,
     margin_right: Pixels,
+    clearance_px: f32,
     pub(super) tangent_length: Pixels,
 }
 
@@ -1001,9 +1002,16 @@ impl GraphGrid {
         let snap = |value: Pixels| snap_to_device(value, scale_factor);
         let margin_x = snap(scale.px(HISTORY_GRAPH_MARGIN_X_PX) + growth * 0.5);
         let col_gap = snap(scale.px(HISTORY_GRAPH_COL_GAP_PX) + growth);
+        let stroke_width = even_device_px(scale.px(LANE_STROKE_PX), scale_factor);
+        let author = even_device_px(
+            super::history_node::author_diameter(scale, 1.0),
+            scale_factor,
+        );
+        let clearance_px = (f32::from(author + stroke_width) * scale_factor * 0.5).round() + 1.0;
         Self {
             scale_factor,
-            stroke_width: even_device_px(scale.px(LANE_STROKE_PX), scale_factor),
+            stroke_width,
+            clearance_px,
             margin_x,
             col_gap,
             margin_right: snap(scale.px(HISTORY_GRAPH_MARGIN_RIGHT_PX) + growth * 0.5),
@@ -1011,21 +1019,29 @@ impl GraphGrid {
         }
     }
 
-    pub(super) fn columns(self, width: Pixels) -> LaneColumns {
-        let edge = self.snap(width - self.margin_right).max(self.margin_x);
+    fn columns(self, width: Pixels) -> LaneColumns {
+        let limit = self.snap(width - self.margin_right).max(self.margin_x);
         let device_px = |value: Pixels| (f32::from(value) * self.scale_factor).round();
-        let slots = device_px(edge - self.margin_x) / device_px(self.col_gap);
+        let available = device_px(limit - self.margin_x);
+        let pitch = device_px(self.col_gap);
+        let full = (available / pitch) as usize;
+        let spare = available - pitch * full as f32;
+        let separate = spare >= self.clearance_px;
         LaneColumns {
             margin: self.margin_x,
             pitch: self.col_gap,
-            edge,
-            pin_col: slots.round() as usize,
-            full_gaps: slots as usize,
+            edge: if separate {
+                limit
+            } else {
+                self.margin_x + self.col_gap * full as f32
+            },
+            pin_col: full + usize::from(separate),
+            merge_gaps: if pitch >= 2.0 * self.clearance_px {
+                full
+            } else {
+                0
+            },
         }
-    }
-
-    fn fits_merge_lane(self, scale: ui_scale::UiScale) -> bool {
-        self.col_gap >= self.icon_diameter(scale) + self.stroke_width * 2.0
     }
 
     fn gap_x(self, gap: usize) -> Pixels {

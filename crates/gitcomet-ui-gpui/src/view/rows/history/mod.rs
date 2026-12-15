@@ -1229,10 +1229,7 @@ fn working_tree_summary_history_row(
                 ui_scale::UiScale::from_window(window).with_appearance(theme.metrics),
             );
             let (_, center_y, bottom) = grid.row_ys(bounds);
-            let center = gpui::point(
-                grid.snap(bounds.left()) + grid.columns(bounds.size.width).x(0),
-                center_y,
-            );
+            let center = gpui::point(grid.snap(bounds.left()) + grid.margin_x, center_y);
             let selection =
                 super::history_node::selection_progress(element_id, selected, window, cx);
 

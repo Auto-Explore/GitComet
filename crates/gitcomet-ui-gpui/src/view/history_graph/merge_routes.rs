@@ -63,16 +63,12 @@ impl MergeRoutes {
 }
 
 impl RowLayout {
-    pub fn merge_lanes(
-        &self,
-        full_gaps: usize,
-        room_for_vertical: bool,
-    ) -> impl Iterator<Item = MergeLane> + '_ {
+    pub fn merge_lanes(&self, available_gaps: usize) -> impl Iterator<Item = MergeLane> + '_ {
         let row = self.row;
         self.routes
             .gaps
             .iter()
-            .take(if room_for_vertical { full_gaps } else { 0 })
+            .take(available_gaps)
             .enumerate()
             .flat_map(move |(gap, links)| {
                 let first = links.partition_point(|edge| edge.end < row);

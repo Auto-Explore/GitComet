@@ -244,9 +244,10 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                     u64::from(band),
                     "pixels={pixels} band={band} width={width}"
                 );
+                let ring_dashes = if band { 8 } else { 0 };
                 assert_eq!(
                     history_perf::count(Work::PaintSegmentQuad),
-                    2 * displayed,
+                    2 * displayed + ring_dashes,
                     "pixels={pixels} band={band} width={width}"
                 );
             }

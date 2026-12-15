@@ -22,12 +22,17 @@ fn col_x(col: usize, width: Pixels) -> Pixels {
 
 #[test]
 fn resizing_keeps_full_lane_spacing_and_overflow_tracks_the_right_edge() {
-    for width in [34.0, 62.0, 90.0, 104.0, 110.0, 118.0, 132.0, 202.0, 398.0] {
-        let width = px(width);
+    let mut previous = columns(px(34.0));
+    for width in 34..=398 {
+        let width = px(width as f32);
         let lanes = columns(width);
-        assert_eq!(lanes.edge, width - px(18.0));
+        assert!(lanes.edge <= width - px(18.0));
         for col in 0..=14 {
             let natural = px(16.0 + 28.0 * col as f32);
+            assert!(lanes.x(col) >= previous.x(col), "column {col} at {width:?}");
+            if natural <= width - px(18.0) {
+                assert_eq!(lanes.x(col), natural, "column {col} at {width:?}");
+            }
             assert_eq!(
                 lanes.x(col),
                 natural.min(lanes.edge),
@@ -35,24 +40,60 @@ fn resizing_keeps_full_lane_spacing_and_overflow_tracks_the_right_edge() {
             );
         }
         assert_eq!(lanes.x(5260), lanes.edge);
+        previous = lanes;
     }
 }
 
 #[test]
 fn partial_lanes_share_the_edge_until_there_is_room_for_a_node() {
-    for (width, pin, gaps) in [
-        (90, 2, 2),
-        (91, 2, 2),
-        (103, 2, 2),
-        (104, 3, 2),
-        (117, 3, 2),
-        (118, 3, 3),
+    for (width, pin, gaps, sticky) in [
+        (90, 2, 2, 72),
+        (91, 2, 2, 72),
+        (102, 2, 2, 72),
+        (104, 3, 2, 86),
+        (117, 3, 2, 99),
+        (118, 3, 3, 100),
     ] {
         let lanes = columns(px(width as f32));
-        assert_eq!(lanes.x(pin), px((width - 18) as f32));
+        assert_eq!(lanes.x(pin), px(sticky as f32));
         assert_eq!(lanes.x(pin + 1), lanes.x(pin));
         assert_eq!(lanes.x(pin - 1), px(16.0 + 28.0 * (pin - 1) as f32));
-        assert_eq!(lanes.full_gaps, gaps);
+        assert_eq!(lanes.merge_gaps, gaps);
+    }
+}
+
+#[test]
+fn edge_and_merge_lines_clear_full_author_discs_at_every_density() {
+    use crate::appearance::{Appearance, UiDensity};
+    for density in UiDensity::ALL {
+        for &percent in ui_scale::UI_SCALE_PRESETS {
+            for ui_font_size_px in [10, 14, 18, 24] {
+                let scale = ui_scale::UiScale::from_percent(percent).with_appearance(Appearance {
+                    density,
+                    ui_font_size_px,
+                    ..Appearance::default()
+                });
+                for device in [1.0, 1.25, 1.5, 1.75, 2.0] {
+                    let grid = GraphGrid::for_scale(device, scale);
+                    let diameter =
+                        grid.even(super::super::history_node::author_diameter(scale, 1.0));
+                    let clearance = (diameter + grid.stroke_width) * 0.5;
+                    let full = grid.columns(scale.px(HISTORY_COL_GRAPH_MAX_PX));
+                    for gap in 0..full.merge_gaps {
+                        let x = grid.gap_x(gap);
+                        assert!(x - full.x(gap) > clearance, "{grid:?} at {scale:?}");
+                        assert!(full.x(gap + 1) - x > clearance, "{grid:?} at {scale:?}");
+                    }
+                    for width in 34..=120 {
+                        let lanes = grid.columns(scale.px(width as f32));
+                        if lanes.pin_col > 0 {
+                            let gap = lanes.edge - lanes.x(lanes.pin_col - 1);
+                            assert!(gap > clearance, "{grid:?} at {scale:?}, width {width}");
+                        }
+                    }
+                }
+            }
+        }
     }
 }
 
@@ -80,7 +121,7 @@ fn narrow_grids_keep_nodes_clear_of_the_next_lane_and_bound_the_overflow() {
                     "{grid:?} at {width:?}"
                 );
             }
-            for gap in 0..lanes.full_gaps {
+            for gap in 0..lanes.merge_gaps {
                 assert!(grid.gap_x(gap) + diameter * 0.5 < lanes.edge);
             }
         }

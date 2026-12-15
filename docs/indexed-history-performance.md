@@ -22,11 +22,11 @@ decoration key, including when the tag revision is zero.
 
 History lanes stay 28 design pixels apart at the default font size. The
 font and UI scale determine lane spacing and node size. Loading more history,
-scrolling and resizing the graph leave that spacing unchanged. A lane needs
-half a lane's width of clearance from the rightmost line to show separately.
-All remaining lanes share that line, which tracks the right edge as the
-column resizes. Commit rows, worktrees, author hover targets and dotted ref
-leaders use the same device-pixel grid.
+scrolling and resizing the graph leave that spacing unchanged. Overflow
+lanes share one line at the right edge. When that line would touch a
+full-size author disc, it shares the last visible lane until there is
+room. Commit rows, worktrees, author hover targets and dotted ref leaders
+use the same device-pixel grid.
 
 Straight runs use quads. At a junction, each half of a row orders the turns
 on each side by distance and draws a cubic curve per distinct destination.
@@ -44,10 +44,10 @@ tip or sits outside the current window. The graph walk records color
 corrections as spans between rows. When a parent already has an incoming
 line, the walk reserves an unused gap between lanes for the merge. The line
 turns into the parent at its own row, passing through any worktree rows.
-Only full gaps between lanes can carry a separate line. When no such gap
-is available, the curve joins the existing line directly. The saved
-checkpoints, selection spans and branch labels keep the original lane
-identities.
+Only full gaps that clear both neighboring author discs can carry a
+separate line. When no such gap is available, the curve joins the existing
+line directly. The saved checkpoints, selection spans and branch labels
+keep the original lane identities.
 
 Selections and squash plans share their ID arrays. Shift selection transfers its
 materialized range into the selection. Large comparison ordering runs on the
