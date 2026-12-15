@@ -62,6 +62,24 @@ mod worktree;
 mod worktree_file;
 mod worktree_section;
 
+fn external_diff_entry(
+    repo_id: RepoId,
+    target: DiffTarget,
+    kind: gitcomet_core::domain::FileStatusKind,
+) -> ContextMenuItem {
+    ContextMenuItem::Entry {
+        label: "View diff in external tool".into(),
+        icon: Some("icons/open_external.svg".into()),
+        shortcut: None,
+        disabled: false,
+        action: Box::new(ContextMenuAction::LaunchDifftool {
+            repo_id,
+            target,
+            kind,
+        }),
+    }
+}
+
 /// The menu entry that compares a commit against the mark named `label`.
 pub(in crate::view) fn compare_with_mark_label(label: &str) -> SharedString {
     format!("Compare with {label}").into()
@@ -698,7 +716,7 @@ impl PopoverHost {
                 repo_id,
                 area,
                 path,
-            } => Some(status_file::model(self, *repo_id, *area, path, cx)),
+            } => Some(status_file::model(self, *repo_id, *area, path, None, cx)),
             PopoverKind::StatusConflictMenu {
                 repo_id,
                 area,
@@ -791,37 +809,17 @@ impl PopoverHost {
                 repo_id,
                 kind: RepoPopoverKind::Annex(AnnexPopoverKind::RepositoryMenu { uuid }),
             } => Some(annex::repository_model(self, *repo_id, uuid)),
-            PopoverKind::CommitFileMenu {
+            PopoverKind::ChangeFileMenu {
                 repo_id,
-                commit_id,
-                path,
-            } => Some(commit_file::model(
-                self,
-                *repo_id,
-                commit_file::FileMenuSource::Commit(commit_id),
-                path,
-                cx,
-            )),
+                target,
+                kind,
+                is_submodule,
+            } => commit_file::model(self, *repo_id, target, *kind, *is_submodule, cx),
             PopoverKind::WorktreeFileMenu {
                 repo_id,
                 worktree_path,
                 target,
             } => Some(worktree_file::model(self, *repo_id, worktree_path, target)),
-            PopoverKind::CommitRangeFileMenu {
-                repo_id,
-                from_commit_id,
-                to_commit_id,
-                path,
-            } => Some(commit_file::model(
-                self,
-                *repo_id,
-                commit_file::FileMenuSource::Range {
-                    from: from_commit_id,
-                    to: to_commit_id.as_ref(),
-                },
-                path,
-                cx,
-            )),
             PopoverKind::CommitFileSortMenu { list } => {
                 Some(commit_file_sort::model(self, *list, cx))
             }

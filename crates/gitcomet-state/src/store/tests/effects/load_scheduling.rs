@@ -2902,7 +2902,10 @@ fn schedule_effect_dispatches_many_variants_with_repo_present() {
         (
             Effect::RepoCommand(RepoCommandEffect::LaunchMergetool {
                 repo_id,
-                path: PathBuf::from("conflicted.txt"),
+                merge: crate::msg::MergetoolRequest {
+                    path: PathBuf::from("conflicted.txt"),
+                    command: None,
+                },
             }),
             1,
         ),

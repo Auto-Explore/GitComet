@@ -1195,10 +1195,14 @@ fn file_and_diff_context_menu_shortcuts_match_expected_actions(cx: &mut gpui::Te
         context_menu_model_for(
             &view,
             app,
-            PopoverKind::CommitFileMenu {
+            PopoverKind::ChangeFileMenu {
                 repo_id,
-                commit_id: commit_id.clone(),
-                path: commit_file_path.clone(),
+                target: gitcomet_core::domain::DiffTarget::commit(
+                    commit_id.clone(),
+                    commit_file_path.clone(),
+                ),
+                kind: gitcomet_core::domain::FileStatusKind::Modified,
+                is_submodule: false,
             },
         )
     });

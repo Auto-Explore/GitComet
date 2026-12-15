@@ -286,6 +286,12 @@ pub enum ConflictSide {
     Theirs,
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub enum DifftoolOutcome {
+    NotConfigured,
+    Launched,
+}
+
 /// Result of launching an external mergetool.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub struct MergetoolResult {
@@ -1290,6 +1296,31 @@ pub trait GitRepository: Send + Sync {
     fn text_attributes(&self, _path: &Path) -> Result<TextAttributes> {
         Ok(TextAttributes::default())
     }
+
+    fn write_external_diff(
+        &self,
+        _target: &DiffTarget,
+        _kind: FileStatusKind,
+        _directory: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<ExternalDiffFiles> {
+        cancellation.check_cancelled()?;
+        Err(Error::new(ErrorKind::Unsupported(
+            "external diff snapshots are not available for this backend",
+        )))
+    }
+
+    fn launch_difftool(
+        &self,
+        _target: &DiffTarget,
+        _kind: FileStatusKind,
+        _directory: &Path,
+        cancellation: &CancellationToken,
+    ) -> Result<DifftoolOutcome> {
+        cancellation.check_cancelled()?;
+        Ok(DifftoolOutcome::NotConfigured)
+    }
+
     fn diff_preview_text_file(
         &self,
         _target: &DiffTarget,
@@ -2034,6 +2065,16 @@ pub trait GitRepository: Send + Sync {
     fn launch_mergetool(&self, _path: &Path) -> Result<MergetoolResult> {
         Err(Error::new(ErrorKind::Unsupported(
             "external mergetool is not implemented for this backend",
+        )))
+    }
+
+    fn launch_mergetool_with_command(
+        &self,
+        _path: &Path,
+        _command: &crate::external_tool::MergetoolCommand,
+    ) -> Result<MergetoolResult> {
+        Err(Error::new(ErrorKind::Unsupported(
+            "external mergetool commands are not implemented for this backend",
         )))
     }
 
