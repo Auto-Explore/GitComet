@@ -2237,7 +2237,6 @@ pub(super) fn history_commit_row_canvas(
             };
 
             let branch_ref_count = branch_chips.len();
-            let hovered_at_paint = hitbox.is_hovered(window);
             // While the row is hovered, name the branch it belongs to in the ref
             // column. Only for rows that carry no ref of their own: those
             // already say which branch they are, and a badge would collide with
@@ -2246,7 +2245,7 @@ pub(super) fn history_commit_row_canvas(
             if branch_names == HistoryBranchNamesMode::SeparateColumn
                 && tag_names.is_empty()
                 && branch_ref_count == 0
-                && hovered_at_paint
+                && hitbox.is_hovered(window)
                 && let Some(name) = lane_branch_name.as_ref()
                 && !name.is_empty()
                 && branch_content_bounds.size.width >= scaled_px(HISTORY_BRANCH_BADGE_MIN_W_PX)
@@ -2630,14 +2629,11 @@ pub(super) fn history_commit_row_canvas(
                 let node_worktrees = node_worktrees.clone();
                 let hover_when = when.shared().clone();
                 let ref_items = Arc::clone(&ref_items);
-                let hitbox = hitbox.clone();
+                let hitbox = hitbox.id;
                 let signature_hover = signature_hover.clone();
                 let comparison_mark_hover = comparison_mark_hover.clone();
                 move |event: &gpui::MouseMoveEvent, phase, window, cx| {
                     if phase != DispatchPhase::Bubble {
-                        if hovered_at_paint && !hitbox.is_hovered(window) {
-                            cx.notify(view.entity_id());
-                        }
                         return;
                     }
                     // The row's hitbox — not its bounds — decides whether this

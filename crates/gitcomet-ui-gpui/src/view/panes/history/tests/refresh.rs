@@ -212,7 +212,7 @@ fn interior_reorder_updates_the_graph_and_clicks_use_the_displayed_source(
     assert_eq!(top(cx, &view), before);
 }
 
-fn dirty(path: &str, head: &str) -> WorktreeDirtySummary {
+pub(super) fn dirty(path: &str, head: &str) -> WorktreeDirtySummary {
     WorktreeDirtySummary {
         path: PathBuf::from(path),
         head: Some(CommitId(head.into())),
