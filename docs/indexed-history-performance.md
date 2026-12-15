@@ -169,9 +169,16 @@ after the first a second parent in the first lane. Try `--case 8:239:100`
 for a busy graph with eight visible lanes or `--case 8:104:100` for the
 same history in a narrower column. Merge runs write sidecars under
 `indexed_history_merge_frames`. Leave the variable unset for parallel
-lanes. Set `GITCOMET_BENCH_CACHED_VIEWS=1` to enable view reuse as in the
-application. Add `GITCOMET_BENCH_NO_REFRESH=1` to measure a wheel event
-without forcing an extra window refresh.
+lanes. By default all tips are local and the graph draws dashed lines.
+Set `GITCOMET_BENCH_PUBLISHED=1` to put a remote ref on every tip and
+measure solid lines. Confirm both binaries support the requested fixture
+before comparing them. Older builds can silently ignore these variables.
+For solid lines, check that both sidecar paths prefix the column count
+with `published_`.
+
+Set `GITCOMET_BENCH_CACHED_VIEWS=1` to enable view reuse as in the application.
+Add `GITCOMET_BENCH_NO_REFRESH=1` to measure a wheel event without forcing
+an extra window refresh.
 
 For archived-source builds, use separate `CARGO_TARGET_DIR` directories; the
 pairing scripts reject identical binaries and record their hashes.

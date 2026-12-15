@@ -2169,8 +2169,21 @@ fn indexed_history_real_frame_benchmark(cx: &mut gpui::TestAppContext) {
         crate::ui_scale::set_default(app, scale);
     });
     let merges = std::env::var_os("GITCOMET_BENCH_GRAPH_MERGES").is_some();
+    let published = std::env::var_os("GITCOMET_BENCH_PUBLISHED").is_some();
     let (index, commits) = indexed_fixture_with_width(20_000, width, merges);
     let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits[..200].to_vec(), None)));
+    if published {
+        let tips = commits
+            .iter()
+            .take(width)
+            .enumerate()
+            .map(|(lane, commit)| {
+                remote_branch("origin", &format!("branch-{lane}"), commit.id.as_ref())
+            })
+            .collect();
+        state.repos[0].remote_branches = Loadable::Ready(Arc::new(tips));
+        state.repos[0].remote_branches_rev += 1;
+    }
     cx.update(|window, _| {
         // Test windows bypass the application's window creation hook.
         crate::ui_scale::apply_to_window(window, scale);
@@ -2237,6 +2250,9 @@ fn indexed_history_real_frame_benchmark(cx: &mut gpui::TestAppContext) {
     });
     let (size, viewport, height) = cx.update(|window, app| {
         let history = view.read(app).main_pane.read(app).history_view.read(app);
+        let indexed = history.indexed.window.as_ref().unwrap();
+        let graph = &indexed.cache.base.graph_rows;
+        assert!(!graph.is_empty() && graph.iter().all(|row| row.node_dotted != published));
         let scroll = history.scroll_interaction.borrow();
         let logical = scroll.logical.as_ref().unwrap();
         (
@@ -2318,6 +2334,7 @@ fn indexed_history_real_frame_benchmark(cx: &mut gpui::TestAppContext) {
         }),
     );
     metrics.insert("merge_into_first".into(), serde_json::json!(merges));
+    metrics.insert("published".into(), serde_json::json!(published));
     metrics.insert("warm_draw_p95_ms".into(), serde_json::json!(draws[95]));
     metrics.insert(
         "draw_ms_p50_p95_p99".into(),
@@ -2337,8 +2354,9 @@ fn indexed_history_real_frame_benchmark(cx: &mut gpui::TestAppContext) {
     } else {
         "indexed_history_frames"
     };
+    let style = if published { "published_" } else { "" };
     let report = gitcomet_perf::sidecar::PerfSidecarReport::new(
-        format!("{suite}/{width}_columns/{graph_pixels}_pixels_{scale}_percent"),
+        format!("{suite}/{style}{width}_columns/{graph_pixels}_pixels_{scale}_percent"),
         metrics,
     );
     gitcomet_perf::sidecar::write_criterion_sidecar(&report).unwrap();
