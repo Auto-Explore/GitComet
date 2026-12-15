@@ -30,14 +30,32 @@ use the same device-pixel grid.
 
 Straight runs use quads. At a junction, each half of a row orders the turns
 on each side by distance and draws a cubic curve per distinct destination.
-Consecutive turns of the same color share one path submission. For solid
-lines the renderer sets the curve tolerance to a quarter of a device pixel.
-Dashed turns use twelve points, spaced more closely near the bend into
-the vertical lane. Dashes follow those points in a single pass. Small gaps
-in unrelated vertical lines distinguish crossings from joins.
+Consecutive turns of the same color share one path submission. Solid and
+dashed turns sample the same cubic. The sample count grows with display
+density, and the painter concentrates samples near sharp bends. Tests
+check the approximation against a quarter of a device pixel. The minimum
+vertical tangent grows with the square root of the span, up to the height
+of the half row. The other control point compensates to keep adjacent
+turns apart. Small gaps in unrelated vertical lines distinguish crossings
+from joins.
+
+The painter offsets each sample along the normal and extends each edge
+by one device pixel. Each half of the stroke uses the signed inset `d`
+in device pixels, positive inside the stroke. GPUI's path shader evaluates
+`x² − y` divided by its gradient length. Sending `(d / 32, d)` keeps the
+x gradient above GPUI's solid-fill cutoff while placing the zero crossing
+at the stroke edge. This gives both edges a smooth one-pixel transition
+in the existing draw pass.
+
 When several branches share the edge, the selected branch takes precedence
 on both straight runs and curves. A node on the edge colors its own line.
 Nodes retain their own layer above the curves.
+
+Selection follows the logical column over its connected span of rows.
+Separate columns can share a palette entry or land on the same screen
+pixel. The painter checks the selected column directly before choosing
+the last eligible line at the edge. The sidebar matches the branch
+that owns the selected lane, even when its tip has scrolled out of view.
 
 The merge node keeps the receiving branch's color. Each line to a parent
 uses the color of that parent, even when it takes over a lane at a branch

@@ -1,8 +1,9 @@
+use super::super::history_shapes::lane_dashes;
 use super::{
     GraphGrid, Point, SmallVec, Window, paint_lane_vertical, paint_straight_connector, point,
     same_x, tangent_length,
 };
-use gpui::{Pixels, Rgba};
+use gpui::{Path, Pixels, Rgba, px};
 
 struct Turn {
     x: Pixels,
@@ -60,19 +61,13 @@ impl HalfRow {
         }
     }
 
-    fn path_builder(&self) -> gpui::PathBuilder {
-        let stroke = gpui::StrokeOptions::tolerance(0.25 / self.grid.scale_factor)
-            .with_line_width(self.grid.stroke_width.into());
-        gpui::PathBuilder::default().with_style(gpui::PathStyle::Stroke(stroke))
-    }
-
     pub(super) fn paint(self, background: Rgba, window: &mut Window) {
         let left = self.turns.partition_point(|turn| turn.x < self.node.x);
         let right = self.turns.partition_point(|turn| turn.x <= self.node.x);
         let width = self.grid.stroke_width;
         let mut start = 0;
         for group in self.turns.chunk_by(|a, b| a.color == b.color) {
-            let mut path = None;
+            let mut path = Path::new(self.node);
             for (offset, turn) in group.iter().enumerate() {
                 let i = start + offset;
                 let end = point(turn.x, self.boundary);
@@ -108,24 +103,16 @@ impl HalfRow {
                         super::super::history_shapes::paint_disc(bounds, background, window);
                     }
                 }
-                curve.append(
-                    path.get_or_insert_with(|| self.path_builder()),
-                    width,
-                    turn.dotted,
-                );
+                curve.append(&mut path, self.grid, turn.dotted);
             }
             start += group.len();
-            if let Some(path) = path
-                && let Ok(path) = path.build()
-            {
+            if !path.vertices.is_empty() {
                 gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintPath);
                 window.paint_path(path, group[0].color);
             }
         }
     }
 }
-
-const DASH_STEPS: usize = 11;
 
 struct Curve {
     node: Point<Pixels>,
@@ -150,11 +137,18 @@ impl Curve {
         let dx = end.x - node.x;
         let dy = end.y - node.y;
         let tangent = tangent_length(handle, dx, dy.abs() * 0.5);
-        let height = (dy.abs() - tangent) * f32::from(dy).signum();
+        let direction = f32::from(dy).signum();
+        let height = dy.abs() - tangent;
+        let radius = f32::from(handle) / 3.0;
+        let min_tangent = px((f32::from(dx.abs()) * radius).sqrt() * (2.0 / 3.0));
+        let far_height = height * (1.0 - 0.72 * spread);
+        let far = far_height.min((dy.abs() - min_tangent).max(px(0.0)));
+        let near_height = (height + (far_height - far)).min(dy.abs());
+        let near = near_height * (0.90 - 0.84 * spread);
         Self {
             node,
-            near: point(node.x + dx / 3.0, node.y + height * (0.90 - 0.84 * spread)),
-            far: point(end.x, node.y + height * (1.0 - 0.72 * spread)),
+            near: point(node.x + dx / 3.0, node.y + near * direction),
+            far: point(end.x, node.y + far * direction),
             end,
         }
     }
@@ -186,19 +180,124 @@ impl Curve {
         Some(self.at((low + high) * 0.5).y)
     }
 
-    fn dash_points(&self) -> [Point<Pixels>; DASH_STEPS + 1] {
-        std::array::from_fn(|i| {
-            let u = (DASH_STEPS - i) as f32 / DASH_STEPS as f32;
-            self.at(1.0 - u * u.sqrt())
+    fn samples(&self, scale: f32) -> impl ExactSizeIterator<Item = f32> {
+        let width = f32::from((self.end.x - self.node.x).abs());
+        let height = f32::from((self.end.y - self.node.y).abs());
+        let rise = 3.0 * f32::from(self.near.y - self.node.y);
+        let bend = (rise - f32::from(self.far.y - self.node.y)).abs();
+        let initial_bend = 4.0 * bend * width / (width * width + rise * rise).sqrt();
+        let detail = (width * 0.5 + height * 2.0).max(initial_bend);
+        let node_bias = initial_bend / (3.0 * detail);
+        let steps = (detail * scale).sqrt().ceil().clamp(6.0, 48.0) as usize;
+        (0..steps + 1).map(move |i| {
+            let u = (steps - i) as f32 / steps as f32;
+            let t = 1.0 - u * u.sqrt();
+            t - node_bias * t * (1.0 - t).powi(2)
         })
     }
 
-    fn append(&self, path: &mut gpui::PathBuilder, width: Pixels, dotted: bool) {
+    fn section(&self, t: f32, radius: Pixels) -> Section {
+        let u = 1.0 - t;
+        let dx = f32::from(self.end.x - self.node.x) * u * (1.0 + 3.0 * t);
+        let dy = 3.0
+            * (f32::from(self.near.y - self.node.y) * u * u
+                + f32::from(self.far.y - self.near.y) * 2.0 * u * t
+                + f32::from(self.end.y - self.far.y) * t * t);
+        let scale = radius / (dx * dx + dy * dy).sqrt();
+        Section {
+            center: self.at(t),
+            offset: point(scale * dy, scale * -dx),
+        }
+    }
+
+    fn append(&self, path: &mut Path<Pixels>, grid: GraphGrid, dotted: bool) {
+        if self.node.y == self.end.y {
+            return;
+        }
+        let half = f32::from(grid.stroke_width) * grid.scale_factor * 0.5;
+        let radius = px((half + 1.0) / grid.scale_factor);
+        let mut sections = self
+            .samples(grid.scale_factor)
+            .map(|t| self.section(t, radius));
         if dotted {
-            super::super::history_shapes::append_dashed_curve(path, &self.dash_points(), width);
-        } else {
-            path.move_to(self.node);
-            path.cubic_bezier_to(self.end, self.near, self.far);
+            append_dashes(path, sections, grid.stroke_width, half);
+        } else if let Some(mut prev) = sections.next() {
+            path.vertices.reserve(sections.len() * VERTICES_PER_SEGMENT);
+            for section in sections {
+                append_segment(path, prev, section, half);
+                prev = section;
+            }
+        }
+    }
+}
+
+#[derive(Clone, Copy)]
+struct Section {
+    center: Point<Pixels>,
+    offset: Point<Pixels>,
+}
+
+impl Section {
+    fn lerp(self, other: Self, t: f32) -> Self {
+        Self {
+            center: self.center + (other.center - self.center) * t,
+            offset: self.offset + (other.offset - self.offset) * t,
+        }
+    }
+}
+
+const VERTICES_PER_SEGMENT: usize = 12;
+
+fn append_segment(path: &mut Path<Pixels>, a: Section, b: Section, half: f32) {
+    let edge = |inset: f32| point(inset / 32.0, inset);
+    let inside = edge(half);
+    let outside = edge(-1.0);
+    for sign in [-1.0, 1.0] {
+        let left = a.center + a.offset * sign;
+        let right = b.center + b.offset * sign;
+        path.push_triangle((a.center, left, b.center), (inside, outside, inside));
+        path.push_triangle((b.center, left, right), (inside, outside, outside));
+    }
+}
+
+fn append_dashes(
+    path: &mut Path<Pixels>,
+    sections: impl IntoIterator<Item = Section>,
+    width: Pixels,
+    half: f32,
+) {
+    let mut samples = SmallVec::<[(Section, f32); 32]>::new();
+    let mut length = 0.0;
+    for section in sections {
+        if let Some(&(prev, _)) = samples.last() {
+            let delta = section.center - prev.center;
+            let dx = f32::from(delta.x);
+            let dy = f32::from(delta.y);
+            let distance = (dx * dx + dy * dy).sqrt();
+            if distance == 0.0 {
+                continue;
+            }
+            length += distance;
+        }
+        samples.push((section, length));
+    }
+    if length <= 0.0 || width <= px(0.0) {
+        return;
+    }
+    let dashes = lane_dashes(length, width);
+    let max_segments = samples.len() - 2 + dashes.len();
+    path.vertices.reserve(max_segments * VERTICES_PER_SEGMENT);
+    let mut segments = samples.windows(2).peekable();
+    for (from, to) in dashes {
+        while let Some(&&[(a, start), (b, end)]) = segments.peek() {
+            if end > from {
+                let at = |s: f32| a.lerp(b, ((s - start) / (end - start)).clamp(0.0, 1.0));
+                append_segment(path, at(from), at(to), half);
+                if end >= to {
+                    break;
+                }
+            }
+            segments.next();
         }
     }
 }
@@ -206,7 +305,33 @@ impl Curve {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use gpui::px;
+
+    #[test]
+    fn shallow_strokes_supply_continuous_edge_coverage() {
+        let start = point(px(119.0), px(0.0));
+        let end = point(px(0.0), px(20.0));
+        let curve = Curve::new(start, end, px(6.6), 0, 1);
+        for dotted in [false, true] {
+            let grid = GraphGrid::for_scale(1.0, crate::ui_scale::UiScale::from_percent(110));
+            let mut path = Path::new(start);
+            curve.append(&mut path, grid, dotted);
+            let (triangles, remainder) = path.vertices.as_chunks::<3>();
+            assert!(!triangles.is_empty() && remainder.is_empty());
+            for triangle in triangles {
+                let [a, b, c] = triangle.each_ref().map(|v| v.st_position);
+                assert!(
+                    a.x != b.x || a.x != c.x,
+                    "solid-fill triangle, dotted={dotted}"
+                );
+                for p in [a, b, c] {
+                    assert!(p.x.is_finite() && p.y.is_finite());
+                }
+                let distances = [a, b, c].map(|p| p.x * p.x - p.y);
+                assert!(distances.iter().any(|d| *d < 0.0));
+                assert!(distances.iter().any(|d| *d > 0.0));
+            }
+        }
+    }
 
     #[test]
     fn coincident_turns_keep_the_selected_color_and_dash_pattern() {
@@ -231,49 +356,154 @@ mod tests {
     }
 
     #[test]
+    fn short_turns_limit_the_vertex_cost_of_edge_coverage() {
+        let grid = GraphGrid::for_scale(1.0, crate::ui_scale::UiScale::from_percent(110));
+        let node = point(px(0.0), px(0.0));
+        for (dx, budget) in [(31.0, 96), (62.0, 108), (119.0, 120)] {
+            let curve = Curve::new(node, point(px(dx), px(20.0)), grid.tangent_length, 0, 1);
+            let mut path = Path::new(node);
+            curve.append(&mut path, grid, false);
+            assert!(
+                path.vertices.len() <= budget,
+                "dx {dx}, vertices {}",
+                path.vertices.len()
+            );
+        }
+    }
+
+    #[test]
+    fn a_collapsed_half_row_emits_no_degenerate_triangles() {
+        let grid = GraphGrid::for_scale(1.0, crate::ui_scale::UiScale::from_percent(100));
+        let node = point(px(0.0), px(0.0));
+        let curve = Curve::new(node, point(px(28.0), px(0.0)), grid.tangent_length, 0, 1);
+        for dotted in [false, true] {
+            let mut path = Path::new(node);
+            curve.append(&mut path, grid, dotted);
+            assert!(path.vertices.is_empty());
+        }
+    }
+
+    #[test]
+    fn long_dashed_turns_reserve_for_dash_breaks() {
+        let grid = GraphGrid::for_scale(1.0, crate::ui_scale::UiScale::from_percent(100));
+        let node = point(px(0.0), px(0.0));
+        for dx in [112.0, 364.0] {
+            let curve = Curve::new(node, point(px(dx), px(18.0)), grid.tangent_length, 0, 1);
+            let mut path = Path::new(node);
+            curve.append(&mut path, grid, true);
+            let segments = curve.samples(1.0).len() - 1;
+            let max_dashes = lane_dashes(dx + 18.0, grid.stroke_width).len();
+            assert!(path.vertices.len() > segments * VERTICES_PER_SEGMENT);
+            assert!(path.vertices.capacity() <= (segments + max_dashes) * VERTICES_PER_SEGMENT);
+        }
+    }
+
+    #[test]
     fn solid_curves_use_fewer_vertices_at_lower_pixel_densities() {
         let start = point(px(0.0), px(20.0));
         let end = point(px(364.0), px(0.0));
         let curve = Curve::new(start, end, px(6.0), 0, 1);
-        let vertices = |mut builder: gpui::PathBuilder| {
-            curve.append(&mut builder, px(2.0), false);
-            builder.build().unwrap().vertices.len()
-        };
-        let default = vertices(gpui::PathBuilder::stroke(px(2.0)));
+        let mut builder = gpui::PathBuilder::stroke(px(2.0));
+        builder.move_to(start);
+        builder.cubic_bezier_to(end, curve.near, curve.far);
+        let default = builder.build().unwrap().vertices.len();
         let at_scale = |device| {
             let grid = GraphGrid::for_scale(device, crate::ui_scale::UiScale::from_percent(100));
-            let builder = HalfRow::new(start, end.y, grid).path_builder();
-            let gpui::PathStyle::Stroke(stroke) = &builder.style else {
-                panic!("expected a stroked lane");
+            let mut path = Path::new(start);
+            curve.append(&mut path, grid, false);
+            let outer = path.vertices.last().unwrap();
+            let center = &path.vertices[path.vertices.len() - 3];
+            assert_eq!(center.xy_position, end);
+            assert_eq!(outer.xy_position.y, end.y);
+            let half = f32::from(grid.stroke_width) * device * 0.5;
+            let radius = f32::from((outer.xy_position.x - end.x).abs()) * device;
+            assert!((radius - half - 1.0).abs() < 0.001);
+            let at = |distance: f32| {
+                let t = (distance + half) / radius;
+                let a = center.st_position;
+                let b = outer.st_position;
+                let x = a.x + t * (b.x - a.x);
+                let y = a.y + t * (b.y - a.y);
+                let gradient = (2.0 * x * (b.x - a.x) - (b.y - a.y)) / radius;
+                0.5 - (x * x - y) / gradient.abs()
             };
-            assert!((stroke.tolerance * device - 0.25).abs() <= f32::EPSILON);
-            assert_eq!(stroke.line_width, f32::from(grid.stroke_width));
-            vertices(builder)
+            for distance in [-0.5, -0.25, 0.0, 0.25, 0.5] {
+                assert!((at(distance) - (0.5 - distance)).abs() < 0.001);
+            }
+            path.vertices.len()
         };
         let counts = [1.0, 1.25, 1.5, 2.0, 2.5].map(at_scale);
         assert!(counts.windows(2).all(|pair| pair[0] < pair[1]));
-        assert!(counts[0] < default);
-        assert!(counts[4] >= default);
+        assert!(counts[0] < default, "{counts:?}, default={default}");
+        assert!(counts[4] >= default, "{counts:?}, default={default}");
     }
 
     #[test]
-    fn dashes_follow_the_curve_to_a_quarter_pixel_at_standard_scale() {
+    fn both_lane_styles_follow_the_curve_to_a_quarter_device_pixel() {
         let start = point(px(0.0), px(0.0));
-        for dx in [10.0, 14.0, 20.0, 56.0, 112.0, 364.0] {
-            for rank in 0..=6 {
-                let curve = Curve::new(start, point(px(dx), px(20.0)), px(6.0), rank, 7);
-                let samples = curve.dash_points();
-                for i in 1..256 {
-                    let p = curve.at(i as f32 / 256.0);
-                    let end = samples.partition_point(|s| s.x < p.x);
-                    let a = samples[end - 1];
-                    let ab = samples[end] - a;
-                    let ap = p - a;
-                    let cross =
-                        f32::from(ab.x) * f32::from(ap.y) - f32::from(ab.y) * f32::from(ap.x);
-                    let error = cross.abs() / f32::from(ab.x).hypot(f32::from(ab.y));
-                    assert!(error <= 0.25, "dx {dx}, rank {rank}, error {error}");
+        for (dy, handle) in [(12.0, 4.8), (20.0, 6.0), (32.0, 6.0), (40.0, 12.0)] {
+            for dx in [10.0, 14.0, 20.0, 56.0, 112.0, 364.0] {
+                for rank in 0..=6 {
+                    let curve = Curve::new(start, point(px(dx), px(dy)), px(handle), rank, 7);
+                    for scale in [1.0, 1.25, 1.5, 2.0, 2.5] {
+                        let samples: Vec<_> = curve.samples(scale).map(|t| curve.at(t)).collect();
+                        for i in 1..256 {
+                            let p = curve.at(i as f32 / 256.0);
+                            let end = samples.partition_point(|s| s.x < p.x);
+                            let a = samples[end - 1];
+                            let ab = samples[end] - a;
+                            let ap = p - a;
+                            let cross = f32::from(ab.x) * f32::from(ap.y)
+                                - f32::from(ab.y) * f32::from(ap.x);
+                            let error =
+                                scale * cross.abs() / f32::from(ab.x).hypot(f32::from(ab.y));
+                            assert!(
+                                error <= 0.25,
+                                "dx {dx}, dy {dy}, rank {rank}, scale {scale}, error {error}"
+                            );
+                        }
+                    }
                 }
+            }
+        }
+    }
+
+    #[test]
+    fn uneven_curve_samples_do_not_skip_or_connect_dashes() {
+        let sections = [0.0, 3.0, 6.0, 6.0, 12.0, 22.0, 26.0, 62.0, 70.0].map(|x| Section {
+            center: point(px(x), px(0.0)),
+            offset: point(px(0.0), px(2.0)),
+        });
+        let mut path = Path::new(sections[0].center);
+        append_dashes(&mut path, sections, px(2.0), 1.0);
+        let mut ranges = [(f32::INFINITY, f32::NEG_INFINITY); 5];
+        let (triangles, remainder) = path.vertices.as_chunks::<3>();
+        assert!(remainder.is_empty());
+        for triangle in triangles {
+            let dash = (f32::from(triangle[0].xy_position.x) / 14.0) as usize;
+            for vertex in triangle {
+                let x = f32::from(vertex.xy_position.x);
+                assert_eq!((x / 14.0) as usize, dash);
+                ranges[dash].0 = ranges[dash].0.min(x);
+                ranges[dash].1 = ranges[dash].1.max(x);
+            }
+        }
+        for (dash, (start, end)) in ranges.into_iter().enumerate() {
+            assert!((start - (3.0 + 14.0 * dash as f32)).abs() < 0.001);
+            assert!((end - start - 8.0).abs() < 0.001);
+        }
+    }
+
+    #[test]
+    fn wide_bends_leave_room_for_the_stroke_at_the_vertical_join() {
+        let start = point(px(0.0), px(20.0));
+        for width in [94.0, 155.0, 364.0] {
+            for rank in 0..4 {
+                let end = point(px(width), px(0.0));
+                let curve = Curve::new(start, end, px(6.0), rank, 4);
+                let tangent = f32::from(curve.end.y - curve.far.y);
+                let radius = 9.0 * tangent * tangent / (4.0 * width);
+                assert!(radius >= 2.0 - 0.001, "width={width}, radius={radius}");
             }
         }
     }
@@ -298,6 +528,33 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn a_four_way_fan_keeps_the_two_middle_turns_distinct() {
+        let node = point(px(0.0), px(0.0));
+        let grid = GraphGrid::for_scale(1.0, crate::ui_scale::UiScale::from_percent(110));
+        let turns = [93.0, 155.0, 171.0, 217.0]
+            .into_iter()
+            .enumerate()
+            .map(|(rank, x)| Curve::new(node, point(px(x), px(20.0)), px(6.6), rank, 4))
+            .collect::<Vec<_>>();
+        for pair in turns.windows(2) {
+            for x in 40..(f32::from(pair[0].end.x) as i32) {
+                let at = px(x as f32);
+                let gap = pair[0].crossing(at).unwrap() - pair[1].crossing(at).unwrap();
+                assert!(gap >= px(2.5), "gap {gap:?} at {x}");
+            }
+        }
+        let mut path = Path::new(node);
+        for turn in turns {
+            turn.append(&mut path, grid, false);
+        }
+        assert!(
+            path.vertices.len() <= 600,
+            "vertices {}",
+            path.vertices.len()
+        );
     }
 
     #[test]

@@ -1,4 +1,4 @@
-use gpui::{BorderStyle, Bounds, Pixels, Point, Rgba, Window, point, px, size};
+use gpui::{BorderStyle, Bounds, Pixels, Rgba, Window, point, px, size};
 
 /// Whole device pixels, halves up and at least one. gpui rounds halves toward
 /// zero, which thins a 1.5px stroke to 1px at 1x.
@@ -125,62 +125,23 @@ pub(super) fn paint_dashed_vertical(
     if length <= 0.0 || width <= px(0.0) {
         return;
     }
-    let (count, spacing, dash) = dash_layout(length, width, LANE_DASH, 1);
     let half_width = width * 0.5;
-    for index in 0..count {
+    for (start, end) in lane_dashes(length, width) {
         gitcomet_core::history_perf::record(gitcomet_core::history_perf::Work::PaintSegmentQuad);
-        let center = from + px((index as f32 + 0.5) * spacing);
         let bounds = Bounds::from_corners(
-            window.pixel_snap_point(point(x - half_width, center - px(dash * 0.5))),
-            window.pixel_snap_point(point(x + half_width, center + px(dash * 0.5))),
+            window.pixel_snap_point(point(x - half_width, from + px(start))),
+            window.pixel_snap_point(point(x + half_width, from + px(end))),
         );
         window.paint_quad(gpui::PaintQuad::new(bounds).background(color));
     }
 }
 
-pub(super) fn append_dashed_curve(
-    path: &mut gpui::PathBuilder,
-    points: &[Point<Pixels>],
-    width: Pixels,
-) {
-    let segments: smallvec::SmallVec<[_; 16]> = points
-        .windows(2)
-        .filter(|pair| pair[0] != pair[1])
-        .map(|pair| (pair[0], pair[1], segment_length(pair[0], pair[1])))
-        .collect();
-    let length: f32 = segments.iter().map(|(_, _, len)| len).sum();
-    if length <= 0.0 || width <= px(0.0) {
-        return;
-    }
+pub(super) fn lane_dashes(length: f32, width: Pixels) -> impl ExactSizeIterator<Item = (f32, f32)> {
     let (count, spacing, dash) = dash_layout(length, width, LANE_DASH, 1);
-    let mut segments = segments.into_iter().peekable();
-    let mut walked = 0.0;
-    for index in 0..count {
+    (0..count).map(move |index| {
         let center = (index as f32 + 0.5) * spacing;
-        let (from, to) = (center - dash * 0.5, (center + dash * 0.5).min(length));
-        let mut started = false;
-        while let Some(&(a, b, len)) = segments.peek() {
-            let end = walked + len;
-            let at = |distance: f32| a + (b - a) * ((distance - walked) / len).clamp(0.0, 1.0);
-            if end > from {
-                if !started {
-                    path.move_to(at(from));
-                    started = true;
-                }
-                if end >= to {
-                    path.line_to(at(to));
-                    break;
-                }
-                path.line_to(b);
-            }
-            walked = end;
-            segments.next();
-        }
-    }
-}
-
-fn segment_length(a: Point<Pixels>, b: Point<Pixels>) -> f32 {
-    f32::from(b.x - a.x).hypot(f32::from(b.y - a.y))
+        (center - dash * 0.5, (center + dash * 0.5).min(length))
+    })
 }
 
 /// A circle takes a whole device-pixel diameter before its position snaps, so
@@ -311,31 +272,6 @@ mod tests {
                 assert_whole(bounds.top().0, "dot top");
                 assert!((quad.corner_radii.top_left.0 * 2.0 - expected).abs() < 1e-3);
             }
-        }
-    }
-
-    #[test]
-    fn uneven_curve_samples_do_not_skip_or_connect_dashes() {
-        let points =
-            [0.0, 3.0, 6.0, 6.0, 12.0, 22.0, 26.0, 62.0, 70.0].map(|x| point(px(x), px(0.0)));
-        let mut path = gpui::PathBuilder::stroke(px(2.0));
-        append_dashed_curve(&mut path, &points, px(2.0));
-        let mut ranges = [(f32::INFINITY, f32::NEG_INFINITY); 5];
-        let path = path.build().unwrap();
-        let (triangles, remainder) = path.vertices.as_chunks::<3>();
-        assert!(remainder.is_empty());
-        for triangle in triangles {
-            let dash = (f32::from(triangle[0].xy_position.x) / 14.0) as usize;
-            for vertex in triangle {
-                let x = f32::from(vertex.xy_position.x);
-                assert_eq!((x / 14.0) as usize, dash);
-                ranges[dash].0 = ranges[dash].0.min(x);
-                ranges[dash].1 = ranges[dash].1.max(x);
-            }
-        }
-        for (dash, (start, end)) in ranges.into_iter().enumerate() {
-            assert!((start - (3.0 + 14.0 * dash as f32)).abs() < 0.001);
-            assert!((end - start - 8.0).abs() < 0.001);
         }
     }
 
