@@ -7,8 +7,7 @@ use super::{
     SharedString, SidebarPaneView, UnsavedFileRowCtx, Window, branch_sidebar, components, controls,
     div, explorer_operations, file_browser_row_label_color, file_icons,
     file_search_highlight_ranges, file_search_matches, px, restrict_scroll_to_vertical_axis,
-    selected_branch_row_bg, sidebar_list_row_height, ui_scale, uniform_list, unsaved_file_row,
-    with_alpha,
+    selected_row_bg, sidebar_list_row_height, ui_scale, uniform_list, unsaved_file_row, with_alpha,
 };
 use crate::kit::click::PointerClickExt;
 use crate::kit::components::ControlInteractionExt;
@@ -631,7 +630,7 @@ impl SidebarPaneView {
         let open_path = repo.and_then(|repo| repo.open_file_path().map(|p| p.to_path_buf()));
         // The same wash a selected branch row wears, so both trees in the
         // sidebar mark "this is the one you are looking at" identically.
-        let open_row_bg = selected_branch_row_bg(theme);
+        let open_row_bg = selected_row_bg(theme);
         let entries = repo
             .and_then(|r| match &r.file_browser.entries {
                 Loadable::Ready(e) => Some(e.as_slice()),

@@ -94,10 +94,16 @@ A detached worktree gets its badge and changes row colour from the checked-out
 commit ID. Colours can repeat when the palette fills up. Highlighting a
 commit still follows its lane even when another lane has the same colour.
 
-The sidebar names each worktree after its checked-out branch. A dot beside
-the name matches the branch's lane in the log. The current worktree has a
-check in that colour. The check and the top bar's worktree and branch icons
-fade with the current worktree’s lane when you highlight another lane.
+The sidebar names each worktree after its checked-out branch. The worktree
+icon and the badge beside its local branch match the lane colour in the
+log. Both fade when you highlight another lane. The top bar’s worktree
+and branch icons follow the current worktree’s lane.
+
+The same stripe that marks HEAD in the log runs down the left edge of
+the current worktree and its expanded details. It stays visible when
+you select another row. The current worktree’s arrow keeps the icon’s
+colour on hover and keyboard focus. While GitComet removes a worktree,
+a spinner takes the place of its icon and arrow.
 
 The folder name follows the branch name unless it repeats it. A detached
 worktree uses the folder as its name and shows **· detached**. A missing
@@ -120,8 +126,8 @@ Items in the Branches tab stay on one line. As you narrow the sidebar,
 folder and branch notes shorten and then disappear. State labels disappear
 as a whole before the name shortens. The commit icon still marks a detached
 worktree and a warning triangle marks a missing folder or a submodule problem.
-The current worktree keeps its check even with a detached HEAD. Hover it to
-see the full state.
+The current worktree keeps its worktree icon even with a detached HEAD.
+Hover it to see the full state.
 
 | Row | What gives way first, in order | What happens in less space |
 | --- | --- | --- |

@@ -8,6 +8,52 @@ use std::sync::Arc;
 use std::time::{Duration, Instant, SystemTime};
 
 #[gpui::test]
+fn selected_log_rows_use_the_same_solid_fill_as_the_sidebar(cx: &mut gpui::TestAppContext) {
+    use crate::test_support::painted_control_quads;
+    use gitcomet_core::domain::{FileStatus, FileStatusKind, WorktreeDirtySummary};
+
+    let commits = vec![commit("tip", &["base"], "tip"), commit("base", &[], "base")];
+    let (view, cx, mut state, store) = refresh::mount(cx, Arc::new(log_page(commits, None)));
+    let linked = PathBuf::from("/tmp/linked");
+    let repo = &mut state.repos[0];
+    repo.worktree_status = Loadable::Ready(Arc::new(vec![FileStatus {
+        path: "modified.txt".into(),
+        kind: FileStatusKind::Modified,
+        conflict: None,
+    }]));
+    repo.worktree_status_rev += 1;
+    repo.worktree_dirty = Loadable::Ready(Arc::new(vec![WorktreeDirtySummary {
+        path: linked.clone(),
+        head: Some(CommitId("base".into())),
+        modified: 1,
+        ..Default::default()
+    }]));
+    repo.worktree_dirty_rev += 1;
+
+    let fill = cx.update(|_, app| crate::view::selected_row_bg(AppTheme::current(app)));
+    assert_eq!(fill.alpha, 1.0);
+    for (selector, commit, worktree) in [
+        ("history_worktree_row_2", None, Some(linked)),
+        ("history_row_1", Some(CommitId("tip".into())), None),
+        ("history_working_tree_summary_row", None, None),
+    ] {
+        let history = &mut state.repos[0].history_state;
+        history.selected_commit = commit;
+        history.selected_commit_rev += 1;
+        history.worktree_selection = worktree;
+        history.worktree_selection_rev += 1;
+        let snapshot = Arc::new(state.clone());
+        store.replace_snapshot_for_test(snapshot.clone());
+        ensure_history_cache_for_tests(cx, &view, snapshot);
+        let quads = painted_control_quads(cx, selector);
+        assert!(
+            quads.iter().any(|(bg, _)| *bg == fill.into()),
+            "{selector}: {quads:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn bare_history_omits_stale_root_changes_and_preserves_dirty_linked_rows(
     cx: &mut gpui::TestAppContext,
 ) {

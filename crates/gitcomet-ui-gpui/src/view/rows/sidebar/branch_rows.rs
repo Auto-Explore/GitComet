@@ -161,13 +161,6 @@ pub(super) fn with_extension_tooltip_line(
     }
 }
 
-/// Which branch a badge belongs to, as its sidebar row names it.
-#[derive(Clone, Copy)]
-enum LaneBranch<'a> {
-    Local(&'a str),
-    Remote(&'a str),
-}
-
 /// What a row's eye shows.
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
 enum FocusEyeState {
@@ -389,10 +382,10 @@ impl SidebarRowContext {
         crate::view::icons::svg_spinner(id, color, self.px(size_px))
     }
 
-    fn svg_collapse(&self, collapsed: bool) -> gpui::Svg {
+    fn svg_collapse(&self, collapsed: bool, color: gpui::Rgba) -> gpui::Svg {
         self.svg_icon(
             crate::view::file_icons::chevron_icon(!collapsed),
-            self.icon_muted,
+            color,
             BRANCH_TREE_ICON_PX,
         )
     }
@@ -714,7 +707,7 @@ impl SidebarRowContext {
     }
 
     pub(in crate::view) fn header_chevron_slot(&self, collapsed: bool) -> gpui::Div {
-        self.icon_slot(self.svg_collapse(collapsed))
+        self.icon_slot(self.svg_collapse(collapsed, self.icon_muted))
     }
 
     /// The invoker of the context menu open now, if any.
@@ -918,7 +911,7 @@ impl SidebarRowContext {
 
     fn entry_background(&self, surface: gpui::Rgba, selected: bool) -> gpui::Rgba {
         if selected {
-            return selected_branch_row_bg(self.theme);
+            return selected_row_bg(self.theme);
         }
         let hover = self.theme.colors.interaction.hover_background;
         composite_over(
@@ -943,7 +936,7 @@ impl SidebarRowContext {
         } else {
             (
                 slot.row_style,
-                state.selected(selected, selected_branch_row_bg(self.theme)),
+                state.selected(selected, selected_row_bg(self.theme)),
             )
         }
     }
@@ -967,6 +960,16 @@ impl SidebarRowContext {
         icon: gpui::Div,
         toggle: Option<&crate::view::panes::DetailsToggle>,
         row_group: SharedString,
+    ) -> gpui::Div {
+        self.item_icon_with_toggle_color(icon, toggle, row_group, self.icon_muted)
+    }
+
+    fn item_icon_with_toggle_color(
+        &self,
+        icon: gpui::Div,
+        toggle: Option<&crate::view::panes::DetailsToggle>,
+        row_group: SharedString,
+        toggle_color: gpui::Rgba,
     ) -> gpui::Div {
         let Some(toggle) = toggle else {
             return icon;
@@ -1005,7 +1008,7 @@ impl SidebarRowContext {
                                 format!("sidebar_fold_{state}_{ix}")
                             })
                             .flex()
-                            .child(self.svg_collapse(!open)),
+                            .child(self.svg_collapse(!open, toggle_color)),
                     ),
             )
     }
@@ -1081,37 +1084,32 @@ impl SidebarRowContext {
         )
     }
 
-    fn worktree_badge_tone(&self, path: &std::path::Path, selected: bool) -> Option<LaneTone> {
-        if self.repo_workdir.as_deref() == Some(path) {
-            self.lane_selection.worktree
-        } else if selected {
-            Some(LaneTone::Full)
+    /// The worktree icon and its local branch badge follow the same lane.
+    /// A selected clean worktree can share a tip owned by a different branch.
+    fn worktree_lane(&self, path: &std::path::Path, branch: &str) -> (gpui::Rgba, LaneTone) {
+        let color = self.lane_colors.branch(branch);
+        let tone = if self.repo_workdir.as_deref() == Some(path) {
+            self.lane_selection.worktree_tone(color)
+        } else if self.selected_worktree.as_deref() == Some(path)
+            && self.selected_graph_commit.is_none()
+        {
+            // A linked changes row owns its lane even at a shared commit.
+            LaneTone::beside(color, self.lane_selection.focus)
+        } else if self
+            .lane_selection
+            .washed_worktrees
+            .iter()
+            .any(|tree| tree == path)
+        {
+            LaneTone::Washed
         } else {
-            self.lane_selection
-                .washed_worktrees
-                .iter()
-                .any(|tree| tree == path)
-                .then_some(LaneTone::Washed)
-        }
+            self.lane_selection.branch_tone(branch, color)
+        };
+        (lane_rgba(self.theme, color, tone), tone)
     }
 
-    fn lane_badge_colors(
-        &self,
-        branch: LaneBranch<'_>,
-        tone: Option<LaneTone>,
-        neutral: WorktreeBadgeColors,
-    ) -> WorktreeBadgeColors {
-        let lane = match branch {
-            LaneBranch::Local(name) => self.lane_colors.local(name).map(|color| (name, color)),
-            LaneBranch::Remote(name) => name
-                .split_once('/')
-                .and_then(|(_, name)| self.lane_colors.remote(name).map(|color| (name, color))),
-        };
-        let lane = lane.map(|(name, color)| {
-            let tone = tone.unwrap_or_else(|| self.lane_selection.branch_tone(name, color));
-            (lane_rgba(self.theme, color, tone), tone)
-        });
-        lane_badge_colors(self.theme, neutral, lane)
+    fn worktree_marker(&self, ix: usize) -> gpui::Div {
+        head_marker(self.theme, self.scale).debug_selector(move || format!("worktree_marker_{ix}"))
     }
 
     fn badge_chip(&self, colors: WorktreeBadgeColors) -> gpui::Div {
@@ -1392,13 +1390,21 @@ impl SidebarRowContext {
         // uses the same compact control-shaped chip as the
         // worktree badge so the sidebar's status badges read as
         // one family.
-        let colors = self
-            .lane_badge_colors(
-                LaneBranch::Remote(name),
-                highlighted.then_some(LaneTone::Full),
-                upstream_badge_colors(self.worktree_badge_palette),
-            )
-            .with_menu_open(self.theme, menu_open);
+        let lane = name.split_once('/').and_then(|(_, branch)| {
+            let color = self.lane_colors.remote(branch)?;
+            let tone = if highlighted {
+                LaneTone::Full
+            } else {
+                self.lane_selection.branch_tone(branch, color)
+            };
+            Some((lane_rgba(self.theme, color, tone), tone))
+        });
+        let colors = lane_badge_colors(
+            self.theme,
+            upstream_badge_colors(self.worktree_badge_palette),
+            lane,
+        )
+        .with_menu_open(self.theme, menu_open);
         self.badge_chip(colors)
             .id(("branch_upstream_badge", ix))
             .debug_selector(move || format!("branch_upstream_badge_{ix}"))

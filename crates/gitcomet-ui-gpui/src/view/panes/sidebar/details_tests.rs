@@ -418,7 +418,7 @@ fn expanded_stash_headers_highlight_without_changing_their_details_or_selection(
     test_support::redraw(cx);
     let theme = cx.update(|_, app| AppTheme::current(app));
     let surface = theme.colors.sidebar.background;
-    let selected: gpui::Background = crate::view::selected_branch_row_bg(theme).into();
+    let selected: gpui::Background = crate::view::selected_row_bg(theme).into();
     for (index, row) in ["stash_sidebar_row_0", "stash_sidebar_row_1"]
         .into_iter()
         .enumerate()
@@ -781,10 +781,7 @@ fn current_worktree_state() -> Arc<AppState> {
     state
 }
 
-#[gpui::test]
-fn a_removing_worktree_replaces_its_icon_and_hover_arrow_until_completion(
-    cx: &mut gpui::TestAppContext,
-) {
+fn two_worktree_state() -> (Arc<AppState>, PathBuf) {
     let mut state = current_worktree_state();
     let path = PathBuf::from("/tmp/feature");
     let repo = &mut Arc::make_mut(&mut state).repos[0];
@@ -795,13 +792,58 @@ fn a_removing_worktree_replaces_its_icon_and_hover_arrow_until_completion(
     linked.path = path.clone();
     linked.branch = Some("feature".to_owned());
     Arc::make_mut(trees).push(linked);
+    (state, path)
+}
+
+fn worktree_indices(list: &SidebarPresentation) -> (usize, usize) {
+    let index = |active| {
+        list.rows.iter().position(|row| {
+            matches!(row, BranchSidebarRow::WorktreeItem { is_active, .. } if *is_active == active)
+        }).unwrap()
+    };
+    (index(true), index(false))
+}
+
+#[gpui::test]
+fn current_worktree_marker_spans_the_header_and_details_without_indenting_the_icon(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_store, _view, pane, cx) = open_with_state(cx, two_worktree_state().0);
+    let (current, linked) = worktree_indices(&rows(&pane, cx));
+    let header = bounds(cx, format!("worktree_row_81_{current}")).unwrap();
+    let icon = bounds(cx, format!("worktree_icon_{current}")).unwrap();
+    assert_eq!(
+        icon.left(),
+        bounds(cx, format!("worktree_icon_{linked}"))
+            .unwrap()
+            .left()
+    );
+    let marker = bounds(cx, format!("worktree_marker_{current}")).unwrap();
+    assert_eq!(marker.origin, header.origin);
+    assert_eq!(marker.size.height, header.size.height);
+    assert!(marker.right() < icon.left());
+    assert!(bounds(cx, format!("worktree_marker_{linked}")).is_none());
+    click(cx, header.center(), 1);
+    let body = bounds(cx, format!("sidebar_item_details_{}", current + 1)).unwrap();
+    let extension = bounds(cx, format!("worktree_marker_{}", current + 1)).unwrap();
+    assert_eq!(
+        bounds(cx, format!("worktree_marker_{current}")),
+        Some(marker)
+    );
+    assert_eq!(extension.top(), marker.bottom());
+    assert_eq!(extension.bottom(), body.bottom());
+    assert_eq!(extension.left(), marker.left());
+    assert_eq!(extension.right(), marker.right());
+}
+
+#[gpui::test]
+fn a_removing_worktree_replaces_its_icon_and_hover_arrow_until_completion(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (mut state, path) = two_worktree_state();
     let (store, view, pane, cx) = open_with_state(cx, state.clone());
     let list = rows(&pane, cx);
-    let index = |active| {
-        list.rows.iter().position(|row| matches!(row, BranchSidebarRow::WorktreeItem { is_active, .. } if *is_active == active)).unwrap()
-    };
-    let current = index(true);
-    let linked = index(false);
+    let (current, linked) = worktree_indices(&list);
     let icon = format!("worktree_icon_{linked}");
     let spinner = format!("worktree_removal_spinner_{linked}");
     let arrow = format!("sidebar_fold_closed_{linked}");
@@ -880,7 +922,7 @@ fn expanded_worktree_header_responds_to_hover_and_its_menu_independently_of_deta
     click(cx, top.center(), 1);
     let (fill, menu) = check_expanded_header(&view, ix, header, cx);
     let theme = cx.update(|_, app| AppTheme::current(app));
-    assert_eq!(fill, crate::view::selected_branch_row_bg(theme).into());
+    assert_eq!(fill, crate::view::selected_row_bg(theme).into());
     assert_eq!(
         menu,
         PopoverKind::worktree(
@@ -1045,7 +1087,7 @@ fn sidebar_selection_tracks_tags_and_submodules_across_expansion(cx: &mut gpui::
     repo.tags = Loadable::Ready(Arc::new(vec![tags[0].clone(), other]));
     let (_store, _view, pane, cx) = open_with_state(cx, state);
     let selected: gpui::Background =
-        cx.update(|_, app| crate::view::selected_branch_row_bg(AppTheme::current(app)).into());
+        cx.update(|_, app| crate::view::selected_row_bg(AppTheme::current(app)).into());
     let selected_at = |cx: &mut gpui::VisualTestContext, selector: &'static str| {
         paint(cx, selector)
             .iter()

@@ -780,7 +780,7 @@ fn sticky_sidebar_pinned_branch_interactions_highlight_only_the_clicked_copy(
     cx.simulate_resize(gpui::size(px(1100.0), px(1400.0)));
     test_support::redraw(cx);
     let theme = cx.update(|_, app| AppTheme::current(app));
-    let selected_bg = crate::view::selected_branch_row_bg(theme).into();
+    let selected_bg = crate::view::selected_row_bg(theme).into();
     for target in [
         BranchMenuTarget::local("shared/topic-000001"),
         BranchMenuTarget::remote("origin", "shared/topic-000001"),
@@ -2128,7 +2128,7 @@ fn sticky_sidebar_surfaces_and_pin_alignment_follow_theme_density_and_scale(
             assert!(
                 paint(cx, "sidebar_sticky_selected_branch")
                     .iter()
-                    .any(|(fill, _)| *fill == crate::view::selected_branch_row_bg(theme).into())
+                    .any(|(fill, _)| *fill == crate::view::selected_row_bg(theme).into())
             );
             assert!(cx.debug_bounds("sidebar_pinned_area").is_none());
             let local = cx.update(|_, app| {

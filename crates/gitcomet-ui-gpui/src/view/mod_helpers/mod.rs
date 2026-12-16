@@ -284,11 +284,7 @@ pub(in crate::view) fn selected_branch_label_color(theme: AppTheme) -> gpui::Rgb
     theme.colors.sidebar.selected_foreground
 }
 
-pub(in crate::view) fn history_selection_overlay(theme: AppTheme) -> gpui::Rgba {
-    theme.colors.accent.subtle_background
-}
-
-pub(in crate::view) fn selected_branch_row_bg(theme: AppTheme) -> gpui::Rgba {
+pub(in crate::view) fn selected_row_bg(theme: AppTheme) -> gpui::Rgba {
     theme.colors.sidebar.selected_background
 }
 

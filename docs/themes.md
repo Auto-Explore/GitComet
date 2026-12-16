@@ -308,6 +308,11 @@ the title, action and status bars. The expanded sidebar uses
 keeps its historical tint while browsing a commit. `sidebar.tab_track`
 fills the strip behind the tabs in both side panels.
 
+The Git log and sidebar share `sidebar.selected_background`. GitComet
+blends translucent colors over `surface.canvas` once so the selection looks
+the same in both panes. If the setting is absent, GitComet uses
+`accent.subtle_background` over the same canvas.
+
 You can override individual sidebar colors. GitComet derives any omitted
 values from your theme, starting with `surface.chrome` for the background
 and the theme’s foreground, accent and status colors for text and icons.

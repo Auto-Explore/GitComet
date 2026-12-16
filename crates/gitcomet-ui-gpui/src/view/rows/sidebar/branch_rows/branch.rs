@@ -232,7 +232,6 @@ impl SidebarPaneView {
                     &name,
                     path.clone(),
                     active_worktree_path.is_some(),
-                    branch_selected,
                     icon_only,
                     cx,
                 )
@@ -412,7 +411,6 @@ impl SidebarPaneView {
         name: &SharedString,
         worktree_badge_path: std::path::PathBuf,
         has_active_worktree: bool,
-        row_selected: bool,
         // Folded to its icon, with the folder left to the tooltip.
         icon_only: bool,
         cx: &mut gpui::Context<Self>,
@@ -435,13 +433,12 @@ impl SidebarPaneView {
         let right_click = sidebar_menu_click(menu.clone(), None, cx);
         let worktree_badge_label = crate::view::path_display::repo_path_name(&worktree_badge_path);
         let worktree_badge_tooltip: SharedString = worktree_badge_path.display().to_string().into();
-        let badge_colors = ctx
-            .lane_badge_colors(
-                LaneBranch::Local(name),
-                ctx.worktree_badge_tone(&worktree_badge_path, row_selected),
-                worktree_badge_colors(ctx.worktree_badge_palette, has_active_worktree),
-            )
-            .with_menu_open(theme, worktree_menu_active);
+        let badge_colors = lane_badge_colors(
+            theme,
+            worktree_badge_colors(ctx.worktree_badge_palette, has_active_worktree),
+            Some(ctx.worktree_lane(&worktree_badge_path, name)),
+        )
+        .with_menu_open(theme, worktree_menu_active);
         let badge = div()
             .flex()
             .items_center()

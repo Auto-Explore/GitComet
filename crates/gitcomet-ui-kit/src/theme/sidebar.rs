@@ -85,14 +85,11 @@ impl ThemeFileSidebarColors {
             count_foreground: self
                 .count_foreground
                 .map_or(secondary, ThemeColor::into_rgba),
-            selected_background: self.selected_background.map_or_else(
-                || {
-                    composite_over(
-                        colors.surface.canvas.into_rgba(),
-                        colors.accent.subtle_background.into_rgba(),
-                    )
-                },
-                ThemeColor::into_rgba,
+            selected_background: composite_over(
+                with_alpha(colors.surface.canvas.into_rgba(), 1.0),
+                self.selected_background
+                    .unwrap_or(colors.accent.subtle_background)
+                    .into_rgba(),
             ),
             selected_foreground: self
                 .selected_foreground

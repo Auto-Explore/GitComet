@@ -25,7 +25,7 @@ fn selected_sidebar_rows_use_the_panel_selection_and_the_selected_text_color() {
             amber.colors.interaction.selected_foreground,
         ),
     ] {
-        assert_eq!(selected_branch_row_bg(theme), fill);
+        assert_eq!(selected_row_bg(theme), fill);
         assert_eq!(selected_branch_label_color(theme), text);
     }
 }
@@ -3567,7 +3567,7 @@ fn worktree_row_is_selected_while_its_head_is_the_selected_commit(cx: &mut gpui:
     let (view, cx) = cx
         .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let theme = cx.update(|_, app| AppTheme::current(app));
-    let selected_bg: gpui::Background = crate::view::selected_branch_row_bg(theme).into();
+    let selected_bg: gpui::Background = crate::view::selected_row_bg(theme).into();
 
     let ix = draw_worktree_row(cx, &store, &view, state_with_linked_worktree("deadbeef"));
     let row: &'static str = format!("worktree_row_1_{ix}").leak();
@@ -3617,7 +3617,7 @@ fn a_clean_checkout_highlights_its_worktree_and_branch_until_another_row_is_sele
         assert!(
             crate::test_support::painted_control_quads(cx, row)
                 .iter()
-                .any(|(fill, _)| *fill == selected_branch_row_bg(theme).into()),
+                .any(|(fill, _)| *fill == selected_row_bg(theme).into()),
             "{row}"
         );
     }
@@ -3629,7 +3629,7 @@ fn a_clean_checkout_highlights_its_worktree_and_branch_until_another_row_is_sele
         assert!(
             !crate::test_support::painted_control_quads(cx, row)
                 .iter()
-                .any(|(fill, _)| *fill == selected_branch_row_bg(theme).into()),
+                .any(|(fill, _)| *fill == selected_row_bg(theme).into()),
             "{row}"
         );
         for (fill, _) in crate::test_support::painted_control_quads(cx, row) {
@@ -3707,7 +3707,7 @@ fn clicking_a_branch_or_clean_worktree_distinguishes_rows_at_the_same_commit(
                 assert_eq!(
                     crate::test_support::painted_control_quads(cx, row)
                         .iter()
-                        .any(|(fill, _)| *fill == selected_branch_row_bg(theme).into()),
+                        .any(|(fill, _)| *fill == selected_row_bg(theme).into()),
                     index == selected,
                     "{row} after {selector}"
                 );
@@ -3993,7 +3993,7 @@ fn the_uncommitted_changes_row_selects_the_current_worktree(cx: &mut gpui::TestA
     let (view, cx) = cx
         .add_window_view(|window, cx| GitCometView::new(store_for_view, events, None, window, cx));
     let theme = cx.update(|_, app| AppTheme::current(app));
-    let selected_bg: gpui::Background = crate::view::selected_branch_row_bg(theme).into();
+    let selected_bg: gpui::Background = crate::view::selected_row_bg(theme).into();
     let state_with = |selected: Option<&str>, changed: bool| {
         let mut state = view_state_with_active_ready_repo(RepoId(1));
         state.sidebar_mode = gitcomet_state::model::SidebarMode::Branches;

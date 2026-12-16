@@ -500,13 +500,16 @@ impl SidebarPaneView {
         };
         let menu = this.item_menu(ctx, owner_ix).invoked_by(invoker);
         let menu_key = crate::view::sidebar_presentation::builtin_row_key(&owner);
-        let (changes, last_activity) = match &owner {
-            BranchSidebarRow::WorktreeItem { path, .. } => (
+        let (changes, last_activity, current_worktree) = match &owner {
+            BranchSidebarRow::WorktreeItem {
+                path, is_active, ..
+            } => (
                 this.worktree_change_counts(path),
                 this.listed_worktree(path)
                     .and_then(|tree| tree.last_activity),
+                *is_active,
             ),
-            _ => (None, None),
+            _ => (None, None, false),
         };
         let elements: Vec<_> = lines
             .iter()
@@ -524,6 +527,9 @@ impl SidebarPaneView {
             .bg(background)
             .text_size(theme.ui_text(12.5))
             .text_color(theme.colors.sidebar.secondary)
+            .when(current_worktree, |body| {
+                body.relative().child(ctx.worktree_marker(ix))
+            })
             .children(elements)
             .on_pointer_click(MouseButton::Right, sidebar_menu_click(menu, menu_key, cx))
             .on_activate(

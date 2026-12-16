@@ -1920,6 +1920,21 @@ fn collect_filled_token_paths(
 }
 
 #[test]
+fn translucent_row_selection_is_resolved_once_over_the_log_canvas() {
+    let mut fixture = test_theme_bundle_value(DEFAULT_DARK_THEME_KEY);
+    let colors = &mut fixture["themes"][0]["colors"];
+    colors["surface"]["canvas"] = serde_json::json!("#102030ff");
+    colors["sidebar"]["selected_background"] = serde_json::json!("#20406080");
+    let theme = AppTheme::from_json_str(&fixture.to_string()).unwrap();
+    let fill = theme.colors.sidebar.selected_background;
+    assert_eq!(fill.alpha, 1.0);
+    assert_eq!(
+        fill,
+        super::composite_over(theme.colors.surface.canvas, gpui::rgba(0x20406080))
+    );
+}
+
+#[test]
 fn sidebar_defaults_follow_the_custom_theme_even_with_a_partial_sidebar_palette() {
     for key in [DEFAULT_DARK_THEME_KEY, DEFAULT_LIGHT_THEME_KEY] {
         let mut fixture = test_theme_bundle_value(key);

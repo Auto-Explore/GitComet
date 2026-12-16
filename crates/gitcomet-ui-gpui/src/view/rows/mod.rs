@@ -1192,6 +1192,18 @@ impl CommitCard {
     }
 }
 
+/// The current checkout in the sidebar and its HEAD in the log. Overlay the
+/// edge so changing worktrees never moves the row's icon or graph.
+fn head_marker(theme: AppTheme, scale: ui_scale::UiScale) -> gpui::Div {
+    div()
+        .absolute()
+        .top_0()
+        .bottom_0()
+        .left_0()
+        .w(scale.px(3.0))
+        .bg(with_alpha(theme.colors.accent.foreground, 0.90))
+}
+
 mod diff_canvas;
 mod file_list;
 pub(in crate::view) use file_list::{

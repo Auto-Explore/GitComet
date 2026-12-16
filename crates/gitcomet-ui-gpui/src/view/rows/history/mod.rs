@@ -604,7 +604,7 @@ fn history_table_row(
         history_canvas::history_row_menu_is_open(active, repo_id, commit.id.as_ref())
     });
     let row_state = controls::InteractionState::default()
-        .selected(selected, history_selection_overlay(theme))
+        .selected(selected, selected_row_bg(theme))
         .open(context_menu_active);
     let row_style = controls::InteractionStyle::new(theme).resting_background(if is_head {
         with_alpha(theme.colors.accent.foreground, 0.06)
@@ -708,15 +708,7 @@ fn history_table_row(
         );
 
     if is_head {
-        row = row.child(
-            div()
-                .absolute()
-                .top_0()
-                .bottom_0()
-                .left_0()
-                .w(ui_scale.px(3.0))
-                .bg(with_alpha(theme.colors.accent.foreground, 0.90)),
-        );
+        row = row.child(head_marker(theme, ui_scale));
     }
 
     if let (Some(chip_bounds), Some(chip_style)) = (worktree_chip_bounds, chip_style) {
@@ -954,7 +946,7 @@ fn worktree_uncommitted_history_row(
     // The node's middle is opaque, so it has to be filled in what the row is
     // painted over rather than in the list's bare surface.
     let row_state =
-        controls::InteractionState::default().selected(selected, history_selection_overlay(theme));
+        controls::InteractionState::default().selected(selected, selected_row_bg(theme));
     let row_style = controls::InteractionStyle::new(theme);
     let row_paint = InteractionPaint::new(row_style, row_state);
     let paint = row_paint.clone();
@@ -1049,6 +1041,7 @@ fn worktree_uncommitted_history_row(
     // never move this row's graph lane away from the commit rows below it.
     let row = div()
         .id(row_identity)
+        .debug_selector(move || format!("history_worktree_row_{list_ix}"))
         .when(find_dimmed, |row| row.opacity(HISTORY_FIND_DIMMED_OPACITY))
         .h(history_row_height(ui_scale))
         .flex()
@@ -1216,7 +1209,7 @@ fn working_tree_summary_history_row(
     // punched into a selected row. The shared tracker supplies the background
     // during hover and press, including gestures over the sibling label.
     let row_state =
-        controls::InteractionState::default().selected(selected, history_selection_overlay(theme));
+        controls::InteractionState::default().selected(selected, selected_row_bg(theme));
     let row_style = controls::InteractionStyle::new(theme);
     let row_paint = InteractionPaint::new(row_style, row_state);
     let paint = row_paint.clone();

@@ -653,7 +653,7 @@ fn the_selected_worktree_follows_the_open_tabs_branch_and_tip_while_the_listing_
     let highlighted = |cx: &mut gpui::VisualTestContext| {
         crate::test_support::painted_control_quads(cx, selector)
             .iter()
-            .any(|(fill, _)| *fill == selected_branch_row_bg(theme).into())
+            .any(|(fill, _)| *fill == selected_row_bg(theme).into())
     };
     let selected = |cx: &mut gpui::VisualTestContext| {
         cx.update(|_, app| {

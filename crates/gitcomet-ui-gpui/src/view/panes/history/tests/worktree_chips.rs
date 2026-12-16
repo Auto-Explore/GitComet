@@ -290,6 +290,53 @@ fn clean_and_dirty_worktrees_sharing_a_commit_keep_their_own_branch_colours(
 }
 
 #[gpui::test]
+fn sidebar_worktree_badge_follows_the_log_even_when_its_branch_is_selected_at_a_shared_tip(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::branch_sidebar::BranchSidebarRow;
+    use lane_colors::{BranchLaneColors, LaneChipColors, LaneTone, lane_rgba};
+
+    let Mounted {
+        cx, history, view, ..
+    } = mount(cx, &[("one", "fix"), ("two", "side")], &[]);
+    let mut state = cx.update(|_, app| history.read(app).state.clone());
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    repo.history_state.selected_commit = Some(CommitId("base".into()));
+    repo.history_state.selected_commit_rev += 1;
+    let repo_id = repo.id;
+    let color = BranchLaneColors::for_repo(repo).branch("side");
+    ensure_history_cache_for_tests(cx, &view, state);
+    let (theme, ix) = cx.update(|_, app| {
+        let sidebar = view.read(app).sidebar_pane.clone();
+        let ix = sidebar.update(app, |pane, cx| {
+            pane.set_selected_branch(repo_id, BranchMenuTarget::local("side"), None, cx);
+            let list = pane.branch_sidebar_presentation_cached().unwrap();
+            let side = |row: &BranchSidebarRow| {
+                matches!(row, BranchSidebarRow::Branch { name, .. } if name == "side")
+            };
+            list.rows.iter().position(side).expect("the selected branch")
+        });
+        (AppTheme::current(app), ix)
+    });
+    let badge: &'static str = format!("branch_worktree_badge_{ix}").leak();
+    for (highlight, tone) in [(true, LaneTone::Washed), (false, LaneTone::Full)] {
+        cx.update(|_, app| {
+            history.update(app, |history, cx| {
+                history.history_highlight_commit_chain = highlight;
+                history.publish_lane_focus(cx);
+            })
+        });
+        crate::view::test_support::redraw(cx);
+        let border = LaneChipColors::new(theme, lane_rgba(theme, color, tone)).border;
+        let quads = paint(cx, badge);
+        assert!(
+            quads.iter().any(|(_, edge)| *edge == border.into()),
+            "{tone:?}: {quads:?}"
+        );
+    }
+}
+
+#[gpui::test]
 fn selecting_a_branch_or_its_clean_worktree_uses_the_shared_commit_node_for_the_branch_icon(
     cx: &mut gpui::TestAppContext,
 ) {

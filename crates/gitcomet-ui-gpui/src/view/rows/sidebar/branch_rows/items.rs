@@ -286,7 +286,6 @@ impl SidebarPaneView {
         let head = WorktreeHead::of(branch.as_ref(), detached, open_worktree_repo);
         let attached = head.branch();
         let detached = matches!(head, WorktreeHead::Detached);
-        let lane = ctx.lane_colors.listed_worktree(listed, open_worktree_repo);
         let row_group: SharedString = format!("worktree_row_{}_{}", repo_id.0, ix).into();
         let row_debug_selector = row_group.as_ref().to_owned();
         let removing = this.removing_worktree(&path);
@@ -434,16 +433,19 @@ impl SidebarPaneView {
             Some(menu_key.clone()),
             cx,
         );
-        // The lead column says what the row is: this tab's worktree, a missing
-        // folder, a detached HEAD, or a branch in its lane colour.
-        let lane_color = lane_rgba(
-            theme,
-            lane.unwrap_or_else(|| {
-                crate::view::lane_colors::preferred_color(path.as_os_str().as_encoded_bytes())
-            }),
-            ctx.worktree_badge_tone(&path, selected)
-                .unwrap_or(LaneTone::Full),
-        );
+        // The current checkout keeps the worktree glyph even on a detached
+        // HEAD. Its marker stays visible while the log fades the lane.
+        let lane_color = if let Some(branch) = attached {
+            ctx.worktree_lane(&path, branch).0
+        } else if is_active {
+            ctx.lane_colors
+                .listed_worktree(listed, open_worktree_repo)
+                .map_or(ctx.icon_primary, |color| {
+                    ctx.lane_selection.worktree_color(theme, color)
+                })
+        } else {
+            ctx.icon_primary
+        };
         let lead = if removing {
             ctx.icon_slot(
                 div()
@@ -455,29 +457,20 @@ impl SidebarPaneView {
                         BRANCH_TREE_ICON_PX,
                     )),
             )
-        } else if missing {
+        } else if missing && !is_active {
             ctx.tree_icon_slot(
                 "icons/warning.svg",
                 theme.colors.sidebar.warning,
                 BRANCH_TREE_ICON_PX,
             )
-        } else if is_active {
-            ctx.tree_icon_slot("icons/check.svg", theme.colors.sidebar.accent, 15.0)
-        } else if detached {
+        } else if detached && !is_active {
             ctx.tree_icon_slot(
                 "icons/git_commit.svg",
                 ctx.icon_primary,
                 BRANCH_TREE_ICON_PX,
             )
-        } else if attached.is_none() {
-            ctx.tree_icon_slot(WORKTREE_ICON_PATH, ctx.icon_primary, BRANCH_TREE_ICON_PX)
         } else {
-            ctx.icon_slot(
-                div()
-                    .size(ctx.px(WORKTREE_LANE_DOT_PX))
-                    .rounded_full()
-                    .bg(lane_color),
-            )
+            ctx.tree_icon_slot(WORKTREE_ICON_PATH, lane_color, BRANCH_TREE_ICON_PX)
         };
 
         let row_group_for_hint = row_group.clone();
@@ -532,9 +525,19 @@ impl SidebarPaneView {
                     )
                 }
             })
+            .when(is_active, |row| row.child(ctx.worktree_marker(ix)))
             .child(
-                ctx.item_icon(lead, toggle.as_ref(), row_group_for_hint)
-                    .debug_selector(move || format!("worktree_icon_{ix}")),
+                ctx.item_icon_with_toggle_color(
+                    lead,
+                    toggle.as_ref(),
+                    row_group_for_hint,
+                    if is_active || selected {
+                        lane_color
+                    } else {
+                        ctx.icon_muted
+                    },
+                )
+                .debug_selector(move || format!("worktree_icon_{ix}")),
             )
             .child(line)
             .child(time)
@@ -598,9 +601,6 @@ struct WorktreeChanges {
 
 /// A change total's icon and the gap before its digits.
 const WORKTREE_CHANGE_TOTAL_MARK_PX: f32 = 15.0;
-
-/// The dot that stands for a worktree's branch, in that branch's lane colour.
-const WORKTREE_LANE_DOT_PX: f32 = 7.0;
 
 /// A worktree row's tooltip, styled like the log's branch hover: its name in
 /// bold, its full path, when it was last used, a warning when its directory is
