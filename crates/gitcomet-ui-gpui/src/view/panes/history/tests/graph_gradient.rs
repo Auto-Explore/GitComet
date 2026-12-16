@@ -1,5 +1,5 @@
 use super::*;
-use gitcomet_core::domain::{FileStatus, FileStatusKind, RepoStatus, WorktreeDirtySummary};
+use gitcomet_core::domain::{FileStatus, FileStatusKind, RepoStatus};
 
 #[derive(Debug, PartialEq)]
 struct GraphQuad {
@@ -49,6 +49,63 @@ fn graph_paint(cx: &mut gpui::VisualTestContext, area: Bounds<Pixels>) -> GraphP
     })
 }
 
+#[gpui::test]
+fn a_cached_row_releases_hover_when_the_pointer_leaves_after_scrolling(
+    cx: &mut gpui::TestAppContext,
+) {
+    assert_scroll_hover_clears(cx, false);
+}
+
+#[gpui::test]
+fn a_worktree_scrolled_under_the_pointer_releases_hover(cx: &mut gpui::TestAppContext) {
+    assert_scroll_hover_clears(cx, true);
+}
+
+fn assert_scroll_hover_clears(cx: &mut gpui::TestAppContext, worktree: bool) {
+    let (_, commits) = refresh::indexed_fixture(80);
+    let head = commits[33].id.clone();
+    let (view, cx, mut state, store) = refresh::mount(cx, Arc::new(log_page(commits, None)));
+    if worktree {
+        let repo = &mut state.repos[0];
+        repo.worktree_dirty =
+            Loadable::Ready(Arc::new(vec![refresh::dirty("/tmp/hover", head.as_ref())]));
+        repo.worktree_dirty_rev += 1;
+        store.replace_snapshot_for_test(Arc::new(state.clone()));
+        ensure_history_cache_for_tests(cx, &view, Arc::new(state));
+    }
+    let row = cx.debug_bounds("history_row_3").unwrap();
+    let painted_row = cx.update(|window, _| row.scale(window.scale_factor()));
+    let header = cx.debug_bounds("history_message_header_cell").unwrap();
+    let at = point(header.center().x, row.center().y);
+    let _guard = crate::view::enable_stable_cached_views_for_test();
+    cx.update(|window, _| window.refresh());
+    let highlighted = |cx: &mut gpui::VisualTestContext| {
+        graph_paint(cx, row)
+            .quads
+            .iter()
+            .any(|q| q.bounds == painted_row && !q.background.is_transparent())
+    };
+    assert!(!highlighted(cx));
+    cx.simulate_mouse_move(at, None, gpui::Modifiers::default());
+    assert!(highlighted(cx));
+    cx.simulate_event(gpui::ScrollWheelEvent {
+        position: at,
+        delta: gpui::ScrollDelta::Pixels(point(px(0.0), -row.size.height * 30.0)),
+        ..Default::default()
+    });
+    assert!(highlighted(cx));
+    cx.update(|_, app| {
+        let history = view.read(app).main_pane.read(app).history_view.read(app);
+        let offset = history.history_scroll.0.borrow().base_handle.offset().y;
+        assert_eq!(offset, -row.size.height * 30.0);
+    });
+    cx.simulate_mouse_move(header.center(), None, gpui::Modifiers::default());
+    assert!(
+        !highlighted(cx),
+        "the row scrolled under the pointer kept its hover"
+    );
+}
+
 fn assert_graph_gradient_changes_only_the_fade(cx: &mut gpui::TestAppContext, indexed: bool) {
     cx.update(crate::appearance::pin_compact_for_test);
     let (index, commits) = refresh::indexed_fixture(6);
@@ -65,18 +122,10 @@ fn assert_graph_gradient_changes_only_the_fade(cx: &mut gpui::TestAppContext, in
         ..Default::default()
     }));
     repo.status_rev += 1;
-    repo.worktree_dirty = Loadable::Ready(Arc::new(vec![WorktreeDirtySummary {
-        path: PathBuf::from("/tmp/gradient-worktree"),
-        head: Some(commits[1].id.clone()),
-        branch: Some("side".into()),
-        detached: false,
-        added: 1,
-        modified: 0,
-        deleted: 0,
-        staged: Vec::new(),
-        unstaged: Vec::new(),
-        line_stats: Default::default(),
-    }]));
+    repo.worktree_dirty = Loadable::Ready(Arc::new(vec![refresh::dirty(
+        "/tmp/gradient-worktree",
+        commits[1].id.as_ref(),
+    )]));
     repo.worktree_dirty_rev += 1;
     if indexed {
         install_index(&mut state, index.clone());
