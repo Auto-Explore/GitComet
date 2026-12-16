@@ -187,6 +187,52 @@ fn panel_visibility_follows_the_owning_view_overlay_and_repository_lifetime(
 }
 
 #[gpui::test]
+fn escape_in_a_snapshot_panel_leaves_history_and_its_diff_alone(cx: &mut gpui::TestAppContext) {
+    let mut repo = repo(RepoId(1), "/tmp/side-escape");
+    let target = DiffTarget::working_tree("a.rs".into(), DiffArea::Unstaged);
+    repo.diff_state.diff_target = Some(target.clone());
+    let opened = open(cx, state(vec![repo], RepoId(1)));
+    let pane = opened.cx.update(|_, app| {
+        crate::app::bind_app_keys_for_test(app);
+        let mut options = DiffPaneOptions::default();
+        options.policy = gitcomet_extension_api::DiffPanePolicy::read_only();
+        let pane = opened
+            .host
+            .create_snapshot_pane(DiffSnapshot::new("notes.txt", "a\n", "b\n"), options, app)
+            .unwrap();
+        let request = SidePanelRequest::new(
+            notes(),
+            SidePanelOwner::View(ViewTarget::History),
+            SidePanelPlacement::LeftEdge,
+            pane.view(),
+        );
+        opened
+            .host
+            .open_side_panel(&opened.repository, request, app)
+            .unwrap();
+        pane
+    });
+    settle(opened.cx);
+    let focus = opened.cx.update(|window, app| {
+        pane.focus(window, app);
+        window.focused(app).unwrap()
+    });
+    opened.cx.simulate_keystrokes("escape");
+    settle(opened.cx);
+    opened.cx.update(|window, app| {
+        let root = opened.view.read(app);
+        assert!(focus.is_focused(window));
+        assert_eq!(
+            root.store.snapshot().repos[0]
+                .diff_state
+                .diff_target
+                .as_ref(),
+            Some(&target)
+        );
+    });
+}
+
+#[gpui::test]
 fn a_hosted_diff_keeps_its_view_and_shortcuts_while_moving_between_sides(
     cx: &mut gpui::TestAppContext,
 ) {

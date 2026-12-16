@@ -216,6 +216,17 @@ impl DiffRenderer {
         });
     }
 
+    pub(in crate::view) fn escape_returns_to_files(&self, window: &Window, cx: &App) -> bool {
+        self.hosted_decor.is_none()
+            && (self.effective_placement() == DiffPlacement::ExternalWindow
+                || (self.diff_panel_focus_handle.is_focused(window)
+                    && self
+                        .commands
+                        .navigation
+                        .as_ref()
+                        .is_some_and(|nav| nav.can_focus_review_files(window, cx))))
+    }
+
     /// Escape's last steps, once the diff's search and inline submodule are
     /// closed: from the focused diff to its files, or else close the diff.
     /// A diff in a window of its own stays open, and Escape anywhere in that
@@ -225,14 +236,7 @@ impl DiffRenderer {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        let to_files = self.effective_placement() == DiffPlacement::ExternalWindow
-            || (self.diff_panel_focus_handle.is_focused(window)
-                && self
-                    .commands
-                    .navigation
-                    .as_ref()
-                    .is_some_and(|nav| nav.can_focus_review_files(window, cx)));
-        if to_files {
+        if self.escape_returns_to_files(window, cx) {
             let window = window.window_handle();
             self.commands
                 .defer(DiffCommand::FocusReviewFiles { window }, cx);

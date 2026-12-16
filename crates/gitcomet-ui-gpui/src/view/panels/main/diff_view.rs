@@ -2244,7 +2244,8 @@ impl DiffRenderer {
                             theme,
                             "Close diff".into(),
                             if inline_submodule_diff_active
-                                || self.store.policy.escape_clears_target
+                                || (self.store.policy.escape_clears_target
+                                    && !self.escape_returns_to_files(window, cx))
                             {
                                 vec!["Esc".into()]
                             } else {
