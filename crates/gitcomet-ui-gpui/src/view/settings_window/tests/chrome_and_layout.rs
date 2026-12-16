@@ -120,6 +120,10 @@ fn settings_window_options_request_client_chrome_and_resize_behavior() {
         "settings window should remain movable with custom chrome"
     );
     assert!(
+        options.app_owns_titlebar_drag,
+        "the header drags the window itself, so AppKit must not also move it from the title bar"
+    );
+    assert!(
         options.is_resizable,
         "settings window should remain resizable with custom chrome"
     );

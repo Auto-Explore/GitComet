@@ -927,6 +927,7 @@ fn settings_window_options_for_scale(
         window_decorations: Some(WindowDecorations::Client),
         icon: crate::assets::window_icon(),
         is_movable: true,
+        app_owns_titlebar_drag: true,
         is_resizable: true,
         ..Default::default()
     })
