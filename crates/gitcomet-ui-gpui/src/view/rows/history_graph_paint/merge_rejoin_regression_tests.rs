@@ -65,6 +65,98 @@ impl gpui::Render for GraphPaintView {
     }
 }
 
+#[gpui::test]
+fn a_worktree_circle_clears_the_committed_lane_pinned_behind_it(cx: &mut gpui::TestAppContext) {
+    let theme = AppTheme::gitcomet_dark();
+    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    let committed = history_graph::lane_color(theme, 7);
+    let worktree = history_graph::lane_color(theme, 2);
+    assert_ne!(committed, worktree);
+    for device in [1.0, 1.25, 2.0] {
+        for exit in [0, 1] {
+            let (quads, edge, center, radius) = cx.update(|window, app| {
+                window.set_scale_factor(device);
+                let scale = ui_scale::UiScale::from_window(window).with_appearance(theme.metrics);
+                let grid = GraphGrid::new(window, scale);
+                let width = grid.margin_x + grid.col_gap + grid.margin_right;
+                let edge = grid.columns(width).edge;
+                let radius = grid.icon_diameter(scale) * 0.5;
+                let bounds = Bounds::new(point(px(0.0), px(0.0)), size(width, px(40.0)));
+                view.update(app, |view, cx| {
+                    view.0 = Rc::new(move |window, _| {
+                        let lanes = [
+                            history_graph::LanePaint::lane(3, true, false),
+                            history_graph::LanePaint::lane(7, true, false),
+                        ];
+                        paint_history_graph_band(
+                            theme,
+                            &lanes,
+                            &Default::default(),
+                            None,
+                            true,
+                            None,
+                            BandNodePaint {
+                                list_ix: 16,
+                                col: 2,
+                                color: worktree,
+                                exit_col: exit,
+                            },
+                            false,
+                            0.0,
+                            theme.colors.surface.canvas,
+                            0.0,
+                            bounds,
+                            window,
+                        );
+                    });
+                    cx.notify();
+                });
+                let _ = window.draw(app);
+                let (_, center, _) = grid.row_ys(bounds);
+                (
+                    window.painted_quads(),
+                    f32::from(edge) * device,
+                    f32::from(center) * device,
+                    f32::from(radius) * device,
+                )
+            });
+            let mut above = 0;
+            let mut below = 0;
+            let mut connector = Vec::new();
+            for quad in quads.iter().filter(|q| {
+                q.corner_radii.top_left.0 == 0.0 && (q.bounds.center().x.0 - edge).abs() < 0.5
+            }) {
+                if quad.background == worktree.into() && exit == 1 && quad.bounds.top().0 >= center
+                {
+                    connector.push((quad.bounds.top().0, quad.bounds.bottom().0));
+                    continue;
+                }
+                assert_eq!(quad.background, committed.into());
+                let clearance = radius + 4.0 * device;
+                if (quad.bounds.bottom().0 - (center - clearance)).abs() < 0.01 {
+                    above += 1;
+                } else if (quad.bounds.top().0 - (center + clearance)).abs() < 0.01 {
+                    below += 1;
+                } else {
+                    panic!(
+                        "solid lane touches worktree at {device}x, exit {exit}, {:?}",
+                        quad.bounds
+                    );
+                }
+            }
+            assert_eq!(above, 1);
+            assert_eq!(below, usize::from(exit == 0));
+            if exit == 1 {
+                let snap = |y: f32| (y * device - 0.5).ceil();
+                assert_eq!(
+                    connector,
+                    [(snap(20.0), snap(25.0)), (snap(30.0), snap(38.0))]
+                );
+            }
+        }
+    }
+}
+
 /// When a merge passes an incoming lane on to a parent, the lane curves
 /// into the node and back out. Starting the lower half on the original
 /// column would leave a disconnected stub beside the node (#713).

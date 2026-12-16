@@ -506,14 +506,12 @@ fn lane_segment_color(
     )
 }
 
-/// How a band's node is painted: the column it sits on, its resolved colour, and
-/// where its connector leaves the band when that column is one of its own.
 #[derive(Clone, Copy, Debug)]
 pub(super) struct BandNodePaint {
     pub(super) list_ix: usize,
     pub(super) col: u16,
     pub(super) color: gpui::Rgba,
-    pub(super) exit_col: Option<u16>,
+    pub(super) exit_col: u16,
 }
 
 /// The column and colour a band's node sits on.
@@ -645,14 +643,6 @@ pub(super) fn band_lane_segments(
         .collect()
 }
 
-/// Paints a synthetic row that sits *between* two commits: lanes that flow past
-/// run straight through, with an uncommitted-changes node on the band's own
-/// column connecting down into the commit below.
-///
-/// Takes the commit's `lanes` and the band's own `node_col` rather than a
-/// `GraphRow`: a band has nothing to curve and no secondary-parent edges, so the
-/// rest of a row -- `lanes_next`, `joins_in`, `edges_out` -- would be a per-row,
-/// per-frame clone of data this never reads.
 #[allow(clippy::too_many_arguments)]
 pub(super) fn paint_history_graph_band(
     theme: AppTheme,
@@ -684,7 +674,6 @@ pub(super) fn paint_history_graph_band(
     let (y_top, y_center, y_bottom) = grid.row_ys(bounds);
     // Same edge pinning as the commit rows, or the edge line breaks at a band.
     let columns = grid.columns(bounds.size.width);
-    let edge_x = columns.edge;
 
     // The same wash the commit rows carry into their message border, painted
     // before the lanes so the strokes stay crisp on top of it.
@@ -698,77 +687,67 @@ pub(super) fn paint_history_graph_band(
         );
     }
 
-    // A pushed-out node sits one column past the last lane, which in a narrow
-    // column is the edge x.
-    let node_x_offset = columns.x(usize::from(node.col));
-
-    // The same halves `band_lane_segments` describes, resolved lane by lane so
-    // a wide frontier costs the band only its displayed columns.
-    let pin_col = columns.pin_col;
-
-    let node_col = usize::from(node.col);
-    let passes_through = |col: usize, lane: history_graph::LanePaint| {
-        lane.incoming() && (draw_reserved || !lane.reserved()) || connect_from_top_col == Some(col)
-    };
-    let node_center = point(left + node_x_offset, y_center);
-    for top in [true, false] {
-        let mut half = HalfRow::new(node_center, if top { y_top } else { y_bottom }, grid);
-        let winners = coalesced_lanes(
-            lanes,
-            pin_col,
-            selected_lane.and_then(|lane| {
-                lane.column_in(layout, pin_col, lanes, |col, color| {
-                    layout.incoming(col, color)
-                })
-            }),
-            |col, lane| {
-                lane.is_active() && (passes_through(col, lane) || (!top && col == node_col))
-            },
-            None,
-        );
-        for (col, lane) in winners {
-            let x = columns.x(col);
-            // The lane's own colour, not the node's: a branch head keeps the
-            // descendant lane's colour above the node, and the commit below
-            // paints its matching stub the same way -- including its wash, or the
-            // seam between the two rows reappears. The exception is the edge line
-            // beside a node on it, which matches the node like a commit row's.
-            let color = if (col == node_col && !lane.incoming())
-                || (col != node_col && edge_takes_node_colour(node_x_offset, x, edge_x))
-            {
-                node.color
-            } else {
-                lane_segment_color(theme, layout.incoming(col, lane.color_ix), selected_lane)
-            };
-            half.vertical(
-                left + x,
-                color,
-                lane.dotted()
-                    || lane.reserved()
-                    || !lane.incoming() && (col == node_col || connect_from_top_col == Some(col)),
-                window,
-            );
-        }
-        for link in layout.merge_lanes(columns.merge_gaps) {
-            if !link.starts {
-                half.vertical(
-                    left + grid.gap_x(link.gap),
-                    lane_segment_color(theme, link.parent, selected_lane),
-                    link.dotted,
+    let node_x = left + columns.x(usize::from(node.col));
+    let exit_x = left + columns.x(usize::from(node.exit_col));
+    let node_center = point(node_x, y_center);
+    let mut above = HalfRow::new(node_center, y_top, grid);
+    let mut below = HalfRow::new(node_center, y_bottom, grid);
+    let clearance = grid.icon_diameter(scale) * 0.5 + grid.snap(px(4.0));
+    let mut through = |x, color, dotted| {
+        if same_x(x, node_x) {
+            if y_top < y_center - clearance {
+                paint_lane_vertical(x, y_top, y_center - clearance, grid, color, dotted, window);
+            }
+            if !same_x(exit_x, x) && y_center + clearance < y_bottom {
+                paint_lane_vertical(
+                    x,
+                    y_center + clearance,
+                    y_bottom,
+                    grid,
+                    color,
+                    dotted,
                     window,
                 );
             }
+        } else {
+            above.vertical(x, color, dotted, window);
+            below.vertical(x, color, dotted, window);
         }
-        if !top && let Some(exit_col) = node.exit_col {
-            half.turn(
-                left + columns.x(usize::from(exit_col)),
-                node.color,
-                true,
-                false,
+    };
+    let winners = coalesced_lanes(
+        lanes,
+        columns.pin_col,
+        selected_lane.and_then(|selected| {
+            selected.column_in(layout, columns.pin_col, lanes, |col, color| {
+                layout.incoming(col, color)
+            })
+        }),
+        |col, lane| {
+            lane.is_active()
+                && (lane.incoming() && (draw_reserved || !lane.reserved())
+                    || connect_from_top_col == Some(col))
+        },
+        None,
+    );
+    for (col, lane) in winners {
+        through(
+            left + columns.x(col),
+            lane_segment_color(theme, layout.incoming(col, lane.color_ix), selected_lane),
+            lane.dotted() || lane.reserved() || !lane.incoming(),
+        );
+    }
+    for link in layout.merge_lanes(columns.merge_gaps) {
+        if !link.starts {
+            through(
+                left + grid.gap_x(link.gap),
+                lane_segment_color(theme, link.parent, selected_lane),
+                link.dotted,
             );
         }
-        half.paint(row_background, window);
     }
+    below.turn(exit_x, node.color, true, false);
+    above.paint(row_background, window);
+    below.paint(row_background, window);
 
     paint_uncommitted_node(
         theme,

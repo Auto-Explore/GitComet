@@ -188,7 +188,7 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                                         selected,
                                         BandNodePaint {
                                             list_ix: 10,
-                                            col: row.node_col,
+                                            col: width as u16,
                                             color: node_lane(
                                                 theme,
                                                 usize::from(row.node_col),
@@ -197,7 +197,7 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                                                 selected,
                                             )
                                             .0,
-                                            exit_col: None,
+                                            exit_col: row.node_col,
                                         },
                                         false,
                                         theme.graph_fade_opacity,
@@ -245,10 +245,10 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                     u64::from(band),
                     "pixels={pixels} band={band} width={width}"
                 );
-                let ring_dashes = if band { 8 } else { 0 };
+                let (ring_dashes, edge_exit) = if band { (8, 2) } else { (0, 1) };
                 assert_eq!(
                     history_perf::count(Work::PaintSegmentQuad),
-                    2 * displayed + ring_dashes,
+                    2 * displayed - 1 + edge_exit + ring_dashes,
                     "pixels={pixels} band={band} width={width}"
                 );
             }

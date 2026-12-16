@@ -44,6 +44,12 @@ pattern follows arc length around bends. At a row boundary its phase
 matches the straight lane, including across inserted worktree rows.
 The list position anchors the pattern so scrolling moves it with the graph.
 
+Worktree changes connect to their commit with a dashed line. If a
+committed lane shares the worktree circle's position at the edge,
+the lane keeps its color and stops four logical pixels short of the
+circle on either side. When the connector also lands on that edge,
+the dashed line takes the lower half of the row.
+
 The painter offsets each sample along the normal and extends each edge
 by one device pixel. Each half of the stroke uses the signed inset `d`
 in device pixels, positive inside the stroke. GPUI's path shader evaluates

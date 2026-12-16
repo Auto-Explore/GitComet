@@ -915,11 +915,6 @@ fn worktree_uncommitted_history_row(
     );
     let label_color = history_canvas::selection_related_summary_color(theme, on_selected_lane);
 
-    // A pass-through band: whatever entered the commit below from above runs
-    // straight through this row, so inserting it leaves the graph unbroken.
-    // `None` when the node sits on a lane of its own already (a branch head's
-    // fork), which needs only a straight connector down.
-    let node_exit_col = (band_node.exit_col != band_node.col).then_some(band_node.exit_col);
     // Only the commit's lanes cross into the band; everything else about its row
     // (`lanes_next`, `joins_in`, `edges_out`) belongs to the commit and is never
     // painted here, so the band carries the lanes alone rather than a row-shaped
@@ -954,7 +949,7 @@ fn worktree_uncommitted_history_row(
                     list_ix,
                     col: band_node.col,
                     color: node_color,
-                    exit_col: node_exit_col,
+                    exit_col: band_node.exit_col,
                 },
                 show_graph_color_marker,
                 graph_fade_opacity,
