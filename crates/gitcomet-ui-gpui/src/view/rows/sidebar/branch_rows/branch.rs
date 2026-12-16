@@ -161,6 +161,16 @@ impl SidebarPaneView {
                 )))
             });
         let (row_style, row_state) = ctx.item_row_look(slot, branch_selected, context_menu_active);
+        let actions = ctx.end_or_actions(
+            format!("branch_end_{ix}_actions"),
+            row_group.clone(),
+            None,
+            context_menu_active,
+            ctx.entry_open(slot),
+            branch_menu.clone().invoked_by(context_menu_invoker.clone()),
+            None,
+            cx,
+        );
 
         let mut row = div()
             .id(("branch_item", ix))
@@ -269,7 +279,7 @@ impl SidebarPaneView {
                 .child(fold.mark(div().flex_none().w(icon_width).h_full()))
                 .child(fold.fold(whole, icon));
         }
-        row = row.child(line);
+        row = row.child(line).child(actions);
 
         // Built when the tooltip opens, from the state at that moment: a list
         // of rows pays only for the one being hovered.
@@ -482,18 +492,19 @@ impl SidebarPaneView {
             .overflow_hidden()
             .child(
                 ctx.svg_icon(WORKTREE_ICON_PATH, badge_colors.icon, 9.0)
+                    .when(icon_only, |icon| {
+                        icon.debug_selector(move || format!("branch_worktree_badge_icon_{ix}"))
+                    })
                     .flex_none(),
             );
         let badge = if icon_only {
             badge
                 .id(("branch_worktree_badge_icon", ix))
-                .debug_selector(move || format!("branch_worktree_badge_icon_{ix}"))
                 .w(ctx.px(BRANCH_WORKTREE_ICON_BADGE_W_PX))
                 .justify_center()
         } else {
             badge
                 .id(("branch_worktree_badge", ix))
-                .debug_selector(move || format!("branch_worktree_badge_{ix}"))
                 // A worktree folder can outrun the pane. Cap and truncate
                 // the pill rather than let it take the name's room.
                 .max_w(ctx.px(BRANCH_WORKTREE_BADGE_MAX_W_PX))
@@ -511,6 +522,7 @@ impl SidebarPaneView {
                 )
         };
         badge
+            .debug_selector(move || format!("branch_worktree_badge_{ix}"))
             .control_interaction(
                 worktree_badge_interaction(theme, badge_colors),
                 controls::InteractionState::default()

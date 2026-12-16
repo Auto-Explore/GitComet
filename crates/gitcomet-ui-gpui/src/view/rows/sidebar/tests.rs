@@ -1252,14 +1252,6 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
     }
     let feature_pull_badge_selector = leak_selector(format!("branch_pull_badge_{feature_ix}"));
     let feature_push_badge_selector = leak_selector(format!("branch_push_badge_{feature_ix}"));
-    let feature_menu_selector = leak_selector(format!(
-        "branch_menu_indicator_{}_{}",
-        repo_id.0, feature_ix
-    ));
-    assert!(
-        cx.debug_bounds(feature_menu_selector).is_none(),
-        "expected branch hamburger menu indicator to be removed"
-    );
     let feature_badge_before = cx
         .debug_bounds(feature_badge_selector)
         .expect("expected worktree badge before hover");
@@ -1273,27 +1265,23 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
         .debug_bounds(feature_row_selector)
         .expect("expected feature branch row");
     let feature_row_center = feature_row_bounds.center();
+    let actions = leak_selector(format!("branch_end_{feature_ix}_actions"));
+    let actions_before = cx.debug_bounds(actions).expect("branch actions");
+    assert_eq!(
+        actions_before.left() - feature_badge_before.right(),
+        px(4.0)
+    );
     assert_eq!(
         feature_push_badge_before.left() - feature_pull_badge_before.right(),
         px(8.0)
     );
-    let feature_dots_selector = leak_selector(format!("branch_dots_{feature_ix}"));
-    assert!(
-        cx.debug_bounds(feature_dots_selector).is_none(),
-        "expected the trailing `⋮` slot to be gone from branch rows"
-    );
-    // Backgrounds reach the panel edge; content retains its inset plus
-    // trailing padding so the overlay scrollbar cannot cover the badge.
     assert!(
         (feature_row_bounds.right()
-            - feature_badge_before.right()
+            - actions_before.right()
             - px(components::ROW_HIGHLIGHT_INSET_PX + 4.0))
         .abs()
             <= px(1.0),
-        "expected the worktree badge to sit one trailing pad off the row's right edge, \
-             row right {:?} badge right {:?}",
-        feature_row_bounds.right(),
-        feature_badge_before.right()
+        "branch actions leave room for the scrollbar"
     );
     cx.simulate_mouse_move(feature_row_center, None, gpui::Modifiers::default());
     crate::view::test_support::redraw(cx);
@@ -1306,12 +1294,7 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
     let feature_push_badge_after = cx
         .debug_bounds(feature_push_badge_selector)
         .expect("expected push count badge after hover");
-    // Hover reveals nothing in the trailing run any more, so the badges
-    // keep the exact geometry they had at rest.
-    assert!(
-        cx.debug_bounds(feature_dots_selector).is_none(),
-        "expected no `⋮` slot to appear on row hover"
-    );
+    assert_eq!(cx.debug_bounds(actions), Some(actions_before));
     assert_eq!(
         feature_badge_before.left(),
         feature_badge_after.left(),
@@ -1465,13 +1448,10 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
 
     let upstream_row_selector = leak_selector(format!("branch_row_{}_{}", repo_id.0, upstream_ix));
     let upstream_badge_selector = leak_selector(format!("branch_upstream_badge_{upstream_ix}"));
-    let upstream_menu_selector = leak_selector(format!(
-        "branch_menu_indicator_{}_{}",
-        repo_id.0, upstream_ix
-    ));
-    assert!(
-        cx.debug_bounds(upstream_menu_selector).is_none(),
-        "expected upstream branch hamburger menu indicator to be removed"
+    let upstream_actions = leak_selector(format!("branch_end_{upstream_ix}_actions"));
+    assert_eq!(
+        cx.debug_bounds(upstream_actions).unwrap().right(),
+        actions_before.right()
     );
     let upstream_badge_before = cx
         .debug_bounds(upstream_badge_selector)

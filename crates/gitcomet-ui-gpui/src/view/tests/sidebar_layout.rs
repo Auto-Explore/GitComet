@@ -2528,7 +2528,9 @@ fn clicking_a_file_with_unsaved_edits_opens_the_editor(cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
-fn sidebar_worktree_badges_share_one_right_edge_near_the_pane_edge(cx: &mut gpui::TestAppContext) {
+fn sidebar_worktree_badges_share_one_right_edge_before_the_actions_column(
+    cx: &mut gpui::TestAppContext,
+) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     let store_for_view = store.clone();
     let (view, cx) = cx
@@ -2578,7 +2580,11 @@ fn sidebar_worktree_badges_share_one_right_edge_near_the_pane_edge(cx: &mut gpui
         .filter_map(|ix| {
             let selector: &'static str =
                 Box::leak(format!("branch_worktree_badge_{ix}").into_boxed_str());
-            cx.debug_bounds(selector)
+            let badge = cx.debug_bounds(selector)?;
+            let actions = cx
+                .debug_bounds(format!("branch_end_{ix}_actions").leak())
+                .unwrap();
+            Some((badge, actions))
         })
         .collect();
     assert!(
@@ -2587,22 +2593,20 @@ fn sidebar_worktree_badges_share_one_right_edge_near_the_pane_edge(cx: &mut gpui
         badges.len()
     );
 
-    let first_right = badges[0].right();
-    for badge in &badges {
+    let first_right = badges[0].0.right();
+    for (badge, actions) in &badges {
         assert_eq!(
             badge.right(),
             first_right,
             "worktree badges must share one right edge regardless of label width"
         );
+        assert_eq!(actions.left() - badge.right(), px(4.0));
+        assert_eq!(actions.right(), badges[0].1.right());
+        assert_eq!(
+            sidebar.right() - actions.right(),
+            px(components::ROW_HIGHLIGHT_INSET_PX + 4.0)
+        );
     }
-
-    // What is left between the badges and the pane edge is the reserved `⋮`
-    // slot, the gap before it, and the row-highlight inset — nothing else.
-    let trailing_gap = sidebar.right() - first_right;
-    assert!(
-        trailing_gap <= px(30.0),
-        "worktree badges should sit close to the pane's right edge, got {trailing_gap:?}"
-    );
 }
 
 /// Branch group rows carried no context-menu invoker and no right-click handler

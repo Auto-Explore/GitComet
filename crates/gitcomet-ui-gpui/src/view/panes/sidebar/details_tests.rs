@@ -433,6 +433,35 @@ fn a_branch_opens_details_only_at_its_natural_position(cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
+fn open_local_and_remote_branches_keep_their_own_actions_button(cx: &mut gpui::TestAppContext) {
+    let (_store, view, pane, cx) = open_sidebar(cx);
+    for target in [
+        BranchMenuTarget::local("shared/topic-000000"),
+        BranchMenuTarget::remote("origin", "shared/topic-000000"),
+    ] {
+        let ix = branch_ix(&pane, cx, &target);
+        let label = bounds(cx, format!("sidebar_branch_label_{ix}")).unwrap();
+        click(cx, label.center(), 1);
+        assert!(has_details(&pane, cx, ix));
+        let details = bounds(cx, format!("sidebar_item_details_{}", ix + 1)).unwrap();
+        cx.simulate_mouse_move(details.center(), None, gpui::Modifiers::default());
+        test_support::redraw(cx);
+        let actions = bounds(cx, format!("branch_end_{ix}_actions")).unwrap();
+        click(cx, actions.center(), 1);
+        assert!(matches!(
+            cx.update(|_, app| test_support::popover_kind(view.read(app), app)),
+            Some(PopoverKind::BranchMenu { target: opened, .. }) if opened == target
+        ));
+        assert!(has_details(&pane, cx, ix));
+        cx.update(|_, app| {
+            let host = view.read(app).popover_host.clone();
+            host.update(app, |host, cx| host.close_popover(cx));
+        });
+        test_support::redraw(cx);
+    }
+}
+
+#[gpui::test]
 fn the_details_of_an_item_that_goes_away_are_dropped(cx: &mut gpui::TestAppContext) {
     let (_store, view, pane, cx) = open_sidebar(cx);
     let at = stash_row(cx, 2).center();

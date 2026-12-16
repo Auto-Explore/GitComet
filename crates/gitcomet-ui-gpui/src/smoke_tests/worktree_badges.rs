@@ -1,7 +1,7 @@
 use super::*;
 
 #[gpui::test]
-fn branch_worktree_badge_aligns_to_edge_and_branch_menu_opens_on_right_click(
+fn branch_worktree_badge_precedes_the_actions_button_and_right_click_opens_the_branch_menu(
     cx: &mut gpui::TestAppContext,
 ) {
     let (store, events) = AppStore::new_test(Arc::new(SubmoduleTestBackend::default()));
@@ -55,37 +55,23 @@ fn branch_worktree_badge_aligns_to_edge_and_branch_menu_opens_on_right_click(
     let row_bounds = cx
         .debug_bounds(row_selector)
         .expect("expected branch row bounds");
-    let menu_selector =
-        Box::leak(format!("branch_menu_indicator_{}_{}", repo_id.0, badge_ix).into_boxed_str());
-
-    assert!(
-        cx.debug_bounds(menu_selector).is_none(),
-        "expected branch hamburger menu indicator to be removed"
-    );
+    let actions_selector: &'static str = format!("branch_end_{badge_ix}_actions").leak();
+    let actions = cx.debug_bounds(actions_selector).expect("branch actions");
 
     let row_center = row_bounds.center();
     cx.simulate_mouse_move(row_center, None, Modifiers::default());
     cx.run_until_parked();
     sync_view_for_tests(cx, &view);
 
-    // Nothing is revealed on hover at the trailing edge any more: the `⋮` button
-    // is gone. Content keeps its inset plus trailing padding while the row's
-    // background reaches the panel edge.
-    assert!(
-        cx.debug_bounds(debug_selector("branch_dots", badge_ix))
-            .is_none(),
-        "expected the branch row's `⋮` slot to be gone"
-    );
+    assert_eq!(cx.debug_bounds(actions_selector), Some(actions));
+    assert_eq!(actions.left() - badge_bounds.right(), px(4.0));
     assert!(
         (row_bounds.right()
-            - badge_bounds.right()
+            - actions.right()
             - px(crate::view::components::ROW_HIGHLIGHT_INSET_PX + 4.0))
         .abs()
             <= px(1.0),
-        "expected branch worktree badge to sit one trailing pad off the row's right edge, \
-         row right {:?} badge right {:?}",
-        row_bounds.right(),
-        badge_bounds.right()
+        "the actions button must leave room for the scrollbar"
     );
 
     // Right-click over the label (near the leading edge) rather than the center:

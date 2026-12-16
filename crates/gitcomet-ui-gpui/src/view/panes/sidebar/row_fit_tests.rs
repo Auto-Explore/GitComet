@@ -338,12 +338,12 @@ fn a_narrow_branch_row_folds_its_worktree_badge_to_its_icon_to_keep_its_name(
         )
     });
     let row_selector = format!("branch_row_81_{branch}");
-    let whole = format!("branch_worktree_badge_{branch}");
+    let badge = format!("branch_worktree_badge_{branch}");
     let icon = format!("branch_worktree_badge_icon_{branch}");
 
     fit.at(WIDE);
     let row = fit.whole(row_selector.clone());
-    let natural = fit.whole(whole.clone());
+    let natural = fit.whole(badge.clone());
     let inset = row.right() - natural.right();
     assert_eq!(fit.part(icon.clone()), None);
 
@@ -352,32 +352,33 @@ fn a_narrow_branch_row_folds_its_worktree_badge_to_its_icon_to_keep_its_name(
         fit.at(width);
         let row = fit.whole(row_selector.clone());
         let label = fit.whole(format!("sidebar_branch_label_{branch}"));
-        let whole_bounds = fit.status(whole.clone(), row);
-        let icon_bounds = fit.status(icon.clone(), row);
-        assert!(
-            whole_bounds.is_none() || icon_bounds.is_none(),
-            "the badge and its icon together at {width}px"
-        );
-        if let Some(badge) = whole_bounds {
+        let Some(visible) = fit.status(badge.clone(), row) else {
+            continue;
+        };
+        if let Some(icon) = fit.status(icon.clone(), row) {
+            assert!(visible.contains(&icon.center()));
+            assert!(
+                visible.size.width < natural.size.width,
+                "the badge must fold at {width}px"
+            );
+            folded = true;
+        } else {
             assert_eq!(
-                badge.size.width, natural.size.width,
+                visible.size.width, natural.size.width,
                 "badge cut at {width}px"
             );
             assert!(
                 label.size.width >= px(80.0),
                 "a whole badge beside {label:?} at {width}px"
             );
+            cut_beside_whole |= label.size.width < px(120.0);
         }
-        if let Some(badge) = whole_bounds.or(icon_bounds) {
-            assert_eq!(
-                row.right() - badge.right(),
-                inset,
-                "badge moved at {width}px"
-            );
-            fit.assert_one_line(width, row, &[label, badge]);
-        }
-        cut_beside_whole |= whole_bounds.is_some() && label.size.width < px(120.0);
-        folded |= icon_bounds.is_some_and(|icon| icon.size.width < natural.size.width);
+        assert_eq!(
+            row.right() - visible.right(),
+            inset,
+            "badge moved at {width}px"
+        );
+        fit.assert_one_line(width, row, &[label, visible]);
     }
     assert!(
         cut_beside_whole,
@@ -452,12 +453,19 @@ fn branch_tag_stash_and_submodule_rows_stay_one_line_in_a_narrow_pane(
 
         let row = fit.whole(format!("branch_row_81_{branch}"));
         let label = fit.whole(format!("sidebar_branch_label_{branch}"));
-        fit.assert_one_line(width, row, &[label]);
+        let local_icon = fit.whole(format!(
+            "sidebar_branch_glyph_icons/git_branch.svg_{branch}"
+        ));
+        let local_actions = fit.whole(format!("branch_end_{branch}_actions"));
+        fit.assert_one_line(width, row, &[local_icon, label, local_actions]);
         assert!(label.size.width > px(0.0));
 
         let row = fit.whole(format!("branch_row_81_{remote}"));
         let label = fit.whole(format!("sidebar_branch_label_{remote}"));
-        fit.assert_one_line(width, row, &[label]);
+        let cloud = fit.whole(format!("sidebar_branch_glyph_icons/cloud.svg_{remote}"));
+        let remote_actions = fit.whole(format!("branch_end_{remote}_actions"));
+        fit.assert_one_line(width, row, &[cloud, label, remote_actions]);
+        assert_eq!(local_actions.right(), remote_actions.right());
 
         let row = fit.whole(format!("tag_sidebar_row_{tag}"));
         let label = fit.whole(format!("tag_label_{tag}"));
@@ -668,10 +676,7 @@ fn a_decorations_note_and_spans_give_way_in_order_on_worktree_and_branch_rows(
         format!("branch_pull_badge_{branch}"),
         format!("branch_push_badge_{branch}"),
     ];
-    let badges = [
-        format!("branch_worktree_badge_{branch}"),
-        format!("branch_worktree_badge_icon_{branch}"),
-    ];
+    let branch_badge = format!("branch_worktree_badge_{branch}");
 
     // Wide enough for the long branch, both notes and all the status.
     fit.at(1300.0);
@@ -691,7 +696,7 @@ fn a_decorations_note_and_spans_give_way_in_order_on_worktree_and_branch_rows(
         let arrow = fit.whole(arrow);
         assert!(label.right() <= arrow.left() && arrow.right() <= wide_branch_spans.left());
     }
-    assert!(wide_branch_spans.right() <= fit.whole(badges[0].clone()).left());
+    assert!(wide_branch_spans.right() <= fit.whole(branch_badge.clone()).left());
 
     let mut seen = [false; 4];
     // On up to the wide pane, where the long branch leaves room for notes.
@@ -732,10 +737,7 @@ fn a_decorations_note_and_spans_give_way_in_order_on_worktree_and_branch_rows(
         let row = fit.whole(format!("branch_row_81_{branch}"));
         let spans_bounds = fit.status(branch_spans.clone(), row);
         let [pull, push] = branch_arrows.clone().map(|arrow| fit.status(arrow, row));
-        let badge = badges
-            .clone()
-            .into_iter()
-            .find_map(|badge| fit.status(badge, row));
+        let badge = fit.status(branch_badge.clone(), row);
         if spans_bounds.is_none() {
             assert_eq!(badge, None, "the worktree badge went first at {width}px");
         }
