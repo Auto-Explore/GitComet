@@ -584,6 +584,45 @@ fn stash_prompt_stashes_just_the_selected_section_without_opening_a_diff(
 }
 
 #[gpui::test]
+fn stash_prompt_inline_rows_fill_the_viewport_from_the_first_frame(cx: &mut gpui::TestAppContext) {
+    let (_dir, store, events, _) = stash_store();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|_, app| {
+        view.read(app).diff_renderer.clone().update(app, |pane, _| {
+            pane.diff_view = crate::view::DiffViewMode::Inline;
+        });
+    });
+    open_named_stash(&view, cx, StashSeed::All);
+    click_debug_selector(cx, "stash_file_0");
+    wait_for_stash_control(cx, "stash_patch_7");
+    let (id, scroll) = cx.update(|window, app| {
+        let renderer = view.read(app).diff_shortcut_target(window, app).unwrap();
+        let pane = renderer.read(app);
+        assert_eq!(pane.diff_view, crate::view::DiffViewMode::Inline);
+        (
+            pane.hosted_decor.as_ref().unwrap().view_id,
+            pane.diff_scroll.clone(),
+        )
+    });
+    let rows = [0, 1, 4].map(|index| {
+        let selector = format!("hosted_diff_{id}_row_{index}");
+        &*Box::leak(selector.into_boxed_str())
+    });
+    for frame in 0..2 {
+        let viewport = scroll.0.borrow().base_handle.bounds();
+        for selector in rows {
+            let row = cx.debug_bounds(selector).unwrap();
+            assert!(
+                (viewport.right() - row.right()).abs() <= px(1.0),
+                "{selector} on frame {frame} must fill {viewport:?}, got {row:?}"
+            );
+        }
+        refresh_and_draw(cx);
+    }
+}
+
+#[gpui::test]
 fn stash_prompt_section_checkboxes_and_split_diff_keep_partial_changes(
     cx: &mut gpui::TestAppContext,
 ) {

@@ -1006,6 +1006,7 @@ fn row_with_lane(
         };
         return div()
             .flex()
+            .w_full()
             .child(lane)
             .child(div().flex_grow(1.0).child(element))
             .into_any_element();
