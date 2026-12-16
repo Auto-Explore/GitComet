@@ -172,6 +172,15 @@ impl RowLayout {
 pub(in crate::view) struct MergeRouteBuilder {
     pending: Vec<Option<(u32, bool)>>,
     routes: MergeRoutes,
+    shared: Vec<SharedRoute>,
+}
+
+struct SharedRoute {
+    start: u32,
+    end: u32,
+    edge: GraphEdge,
+    dotted: bool,
+    matches_style: bool,
 }
 
 impl MergeRouteBuilder {
@@ -204,16 +213,36 @@ impl MergeRouteBuilder {
         for edge in paint.shared_parent_edges() {
             let col = usize::from(edge.to_col);
             let first = self.begin(row, col, true);
-            if let Some(parent) = walk.shared_parent(col, first) {
-                self.separate(row as u32, parent, edge, paint.node_dotted);
+            if col.max(usize::from(edge.from_col)) < HISTORY_GRAPH_FULL_WIDTH_LANES
+                && let Some((end, dotted)) = walk.shared_parent(col, first)
+            {
+                self.shared.push(SharedRoute {
+                    start: row as u32,
+                    end,
+                    edge: *edge,
+                    dotted: paint.node_dotted,
+                    matches_style: first && dotted == paint.node_dotted,
+                });
             }
         }
     }
 
-    fn separate(&mut self, start: u32, end: u32, edge: &GraphEdge, dotted: bool) {
+    fn route_shared(&mut self, route: SharedRoute) {
+        let SharedRoute {
+            start,
+            end,
+            edge,
+            dotted,
+            matches_style,
+        } = route;
         let from = usize::from(edge.from_col);
         let to = usize::from(edge.to_col);
-        if from.max(to) >= HISTORY_GRAPH_FULL_WIDTH_LANES {
+        if matches_style
+            && self
+                .routes
+                .span(to, end)
+                .is_some_and(|span| span.parent_col == edge.to_col && span.color == edge.color_ix)
+        {
             return;
         }
         let gaps = &mut self.routes.gaps;
@@ -271,6 +300,9 @@ impl MergeRouteBuilder {
     }
 
     pub fn finish(mut self) -> Arc<MergeRoutes> {
+        for route in std::mem::take(&mut self.shared) {
+            self.route_shared(route);
+        }
         let pairs = &mut self.routes.rejoins;
         pairs.sort_unstable();
         pairs.dedup();

@@ -566,12 +566,12 @@ impl GraphWalk {
         self.lanes.len()
     }
 
-    pub(super) fn shared_parent(&self, col: usize, first: bool) -> Option<u32> {
+    pub(super) fn shared_parent(&self, col: usize, first: bool) -> Option<(u32, bool)> {
         let lane = self.lanes.get(col)?.as_ref()?;
         if first && self.main == Some(lane.id) && self.main_target == Some(lane.target as usize) {
             return None;
         }
-        Some(lane.target)
+        Some((lane.target, lane.dotted))
     }
 }
 

@@ -409,7 +409,71 @@ fn the_merge_stroke_keeps_the_parent_hue_and_one_tone_across_row_boundaries(
 }
 
 #[gpui::test]
-fn a_shared_parent_gets_a_separate_line_all_the_way_to_its_node(cx: &mut gpui::TestAppContext) {
+fn diff_stream_joins_the_existing_dev_lane_above_the_git_flow_commits(
+    cx: &mut gpui::TestAppContext,
+) {
+    let dev = "0365f3e2a026447fa22a5043a574580f3b6d21ac";
+    let parent = "098ac2db097aa67dd78d56b2d34ce4a49801581e";
+    let merge = "41e43e1f37d7715e4703a0a7b04f9d231d51133b";
+    let flow = "3475de77a422bba535f0b8a7e293eb72c293b2ee";
+    let a = "eb233f0251d42f6f6d79a1afe75710598242c082";
+    let b = "4d3638eb1f081a0ebdb6957d46e0fdbc915578f7";
+    let c = "cee03a456dd464f0b573c9c64f8f9a981e44b0f0";
+    let commits = [
+        commit("sidebar", &["sidebar-parent"]),
+        commit("curves", &[parent]),
+        commit("split", &["split-parent"]),
+        commit(flow, &[a, dev]),
+        commit(dev, &[parent]),
+        commit(merge, &["7ec7ca74f", parent]),
+        commit(a, &[b]),
+        commit(b, &[c]),
+        commit(c, &["201724394", "193214745"]),
+        commit(parent, &["32d9e2860", "5b16a7515"]),
+        commit("7ec7ca74f", &[]),
+        commit("sidebar-parent", &[]),
+        commit("split-parent", &[]),
+        commit("201724394", &[]),
+        commit("193214745", &[]),
+    ];
+    let (rows, routes) = history_graph::compute_graph_lanes_styled(
+        &commits,
+        [dev, flow, merge],
+        Some(dev),
+        &[],
+        &Default::default(),
+    );
+    let target = rows[5].shared_parent_edges().next().unwrap();
+    assert_eq!(target.to_col, rows[4].node_col);
+    assert_eq!(target.to_col, rows[9].node_col);
+    assert_eq!(rows[5].node_col, 5);
+    let theme = AppTheme::gitcomet_dark();
+    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    for width in [px(168.0), px(260.0)] {
+        let (_, _, bends) =
+            paint_row_with(&view, cx, theme, &rows[5], (5, routes.row(5), None), |_| {
+                width
+            });
+        assert_eq!(bends, 1, "the merge hooks into dev at {width:?}");
+        let (quads, xs, _) =
+            paint_row_with(&view, cx, theme, &rows[6], (6, routes.row(6), None), |_| {
+                width
+            });
+        assert_eq!(straight_runs_at(&quads, (xs[4] + xs[5]) * 0.5), 0);
+        assert_eq!(straight_runs_at(&quads, xs[0]), 2);
+    }
+    for row in 5..=9 {
+        assert!(
+            !routes
+                .row(row)
+                .merge_lanes(8)
+                .any(|link| link.target == target.to_col)
+        );
+    }
+}
+
+#[gpui::test]
+fn a_solid_merge_keeps_a_separate_line_beside_a_dashed_lane(cx: &mut gpui::TestAppContext) {
     let commits = [
         commit("dev", &["base"]),
         commit("merge", &["feature", "base"]),
@@ -420,7 +484,7 @@ fn a_shared_parent_gets_a_separate_line_all_the_way_to_its_node(cx: &mut gpui::T
         &commits,
         [],
         Some("dev"),
-        &[],
+        &[true],
         &Default::default(),
     );
     let theme = AppTheme::gitcomet_dark();

@@ -78,8 +78,10 @@ uses the color of that parent, even when it takes over a lane at a branch
 tip or sits outside the current window. The graph walk records the parent
 row, column and color of each merge path. When two branches use the same
 column on opposite sides of a merge, their highlights stop at the junction
-even if they share a color. When a parent already has an incoming
-line, the walk reserves an unused gap between lanes for the merge. The line
+even if they share a color. When a line already leads to the parent in
+the same column, color and dash style, the first merge curves directly
+into it at the merge row. The graph reserves an unused gap between lanes
+for additional paths or a different color or dash style. A separate line
 turns into the parent at its own row, passing through any worktree rows.
 Only full gaps that clear both neighboring author discs can carry a
 separate line. When no such gap is available, the curve joins the existing
