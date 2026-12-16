@@ -167,6 +167,24 @@ pub(in crate::view) fn branch_row_key(target: &branch_sidebar::BranchMenuTarget)
     }
 }
 
+pub(super) fn row_replacement(
+    overrides: &SidebarOverrides,
+    row: &BranchSidebarRow,
+) -> Option<SidebarRow> {
+    match row {
+        BranchSidebarRow::Branch { target, .. } => {
+            match overrides.branches.get(&branch_row_key(target))? {
+                BranchRowOverride::Replace(line) => Some(SidebarRow::from((**line).clone())),
+                _ => None,
+            }
+        }
+        _ => match overrides.rows.get(&builtin_row_key(row)?)? {
+            SidebarRowOverride::Replace(replacement) => Some((**replacement).clone()),
+            _ => None,
+        },
+    }
+}
+
 struct SidebarProjection {
     tree: Rc<[BranchSidebarRow]>,
     pins: Rc<[BranchSidebarRow]>,
@@ -512,7 +530,13 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
     let Some(open) = details.filter(|_| scope.is_none()) else {
         return Some(base);
     };
-    Some(with_open_details(&mut cache.detailed, base, repo, open))
+    Some(with_open_details(
+        &mut cache.detailed,
+        base,
+        repo,
+        open,
+        contributed.map(|sections| sections.overrides),
+    ))
 }
 
 fn with_open_details(
@@ -520,6 +544,7 @@ fn with_open_details(
     base: SidebarPresentation,
     repo: &RepoState,
     open: DetailsInput<'_>,
+    overrides: Option<&SidebarOverrides>,
 ) -> SidebarPresentation {
     let status_revs = (repo.status_cache_rev(), repo.worktree_dirty_rev);
     if let Some(cached) = cache
@@ -546,6 +571,9 @@ fn with_open_details(
         .filter(|(_, key)| open.rows.contains_key(*key))
         .filter_map(|(ix, _)| {
             let item = &base.rows[ix];
+            if overrides.is_some_and(|overrides| row_replacement(overrides, item).is_some()) {
+                return None;
+            }
             let lines = item_details(repo, item)?;
             if let BranchSidebarRow::WorktreeItem { path, .. } = item {
                 worktree_changes.push((path.clone(), lines.contains(&DetailLine::Changes)));

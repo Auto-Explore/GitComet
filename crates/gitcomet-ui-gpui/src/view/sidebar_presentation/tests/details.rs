@@ -390,6 +390,77 @@ fn changes_shown(p: &SidebarPresentation) -> bool {
 }
 
 #[test]
+fn replacing_an_open_item_hides_its_native_details_until_it_returns() {
+    use gitcomet_extension_api::{HostedAction, SidebarLineRow};
+
+    let state = foldable_fixture();
+    let empty = BTreeMap::new();
+    let mut cache = SidebarPresentationCache::default();
+    let mut open = OpenDetails::default();
+    let base = build(&mut cache, &state, &empty, &empty, "", &open);
+    let branch = position(&base, |row| {
+        matches!(row,
+            BranchSidebarRow::Branch { target: BranchMenuTarget::Local { name }, .. } if name == "feat/A"
+        )
+    });
+    for ix in [
+        branch,
+        position(&base, is_tag("v2")),
+        position(&base, is_stash(0)),
+    ] {
+        open_row(&mut open, &state, &base, ix);
+    }
+
+    let action = HostedAction::new("Show review", |_| {});
+    let replacements = SidebarOverrides::new()
+        .with_branch(
+            BranchRowKey::Local("feat/A".into()),
+            BranchRowOverride::Replace(Box::new(SidebarLineRow::new(
+                "branch",
+                "Review",
+                action.clone(),
+            ))),
+        )
+        .with_row(
+            BuiltinRowKey::Tag("v2".into()),
+            SidebarRowOverride::Replace(Box::new(SidebarRow::new("tag", "Review", action))),
+        );
+    let unchanged = SidebarOverrides::new().with_row(
+        BuiltinRowKey::Tag("v2".into()),
+        SidebarRowOverride::Decorate(gitcomet_extension_api::SidebarRowPatch::new()),
+    );
+    for (revision, overrides, count) in [
+        (1, &unchanged, 3),
+        (2, &replacements, 1),
+        (3, &unchanged, 3),
+    ] {
+        let shown = build_sidebar_presentation_with_details(
+            &mut cache,
+            &state,
+            &empty,
+            &empty,
+            &Arc::default(),
+            "",
+            TextSearchOptions::default(),
+            None,
+            Some(ContributedSections {
+                revision,
+                sections: &[],
+                replacing: &[],
+                overrides,
+            }),
+            open.input(&state.repos[0]),
+        )
+        .unwrap();
+        assert_eq!(details_rows(&shown).len(), count);
+        assert!(matches!(
+            shown.rows[position(&shown, is_stash(0)) + 1],
+            BranchSidebarRow::ItemDetails { .. }
+        ));
+    }
+}
+
+#[test]
 fn open_worktree_details_follow_a_missing_and_restored_folder() {
     let path = PathBuf::from("/tmp/feature");
     let mut state = with_worktree("/tmp/feature");

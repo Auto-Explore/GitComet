@@ -636,49 +636,13 @@ impl SidebarRowContext {
         self.active_menu.as_ref()
     }
 
-    /// An extension's change to a built-in row other than a branch.
-    pub(in crate::view) fn row_change(
-        &self,
-        row: &BranchSidebarRow,
-    ) -> Option<&gitcomet_extension_api::SidebarRowOverride> {
-        let key = crate::view::sidebar_presentation::builtin_row_key(row)?;
-        self.overrides.as_deref()?.rows.get(&key)
-    }
-
-    pub(in crate::view) fn branch_change(
-        &self,
-        target: &BranchMenuTarget,
-    ) -> Option<&gitcomet_extension_api::BranchRowOverride> {
-        let key = crate::view::sidebar_presentation::branch_row_key(target);
-        self.overrides.as_deref()?.branches.get(&key)
-    }
-
-    /// The row an extension puts in place of `row`, if it replaces it.
-    fn row_replacement(
-        &self,
-        row: &BranchSidebarRow,
-    ) -> Option<gitcomet_extension_api::SidebarRow> {
-        match row {
-            BranchSidebarRow::Branch { target, .. } => match self.branch_change(target)? {
-                gitcomet_extension_api::BranchRowOverride::Replace(line) => {
-                    Some(gitcomet_extension_api::SidebarRow::from((**line).clone()))
-                }
-                _ => None,
-            },
-            _ => match self.row_change(row)? {
-                gitcomet_extension_api::SidebarRowOverride::Replace(replacement) => {
-                    Some((**replacement).clone())
-                }
-                _ => None,
-            },
-        }
-    }
-
-    pub(in crate::view) fn branch_patch(
+    fn branch_patch(
         &self,
         target: &BranchMenuTarget,
     ) -> Option<&gitcomet_extension_api::BranchRowPatch> {
-        match self.branch_change(target)? {
+        let overrides = self.overrides.as_deref()?;
+        let key = crate::view::sidebar_presentation::branch_row_key(target);
+        match overrides.branches.get(&key)? {
             gitcomet_extension_api::BranchRowOverride::Decorate(patch) => Some(patch),
             _ => None,
         }
@@ -1416,7 +1380,10 @@ impl SidebarPaneView {
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
         // An extension's replacement takes the row's place and key.
-        if let Some(replacement) = ctx.row_replacement(&row) {
+        if let Some(overrides) = ctx.overrides.as_deref()
+            && let Some(replacement) =
+                crate::view::sidebar_presentation::row_replacement(overrides, &row)
+        {
             return Self::extension_row(
                 ctx,
                 format!("sidebar_replaced_{}", slot.ix),
