@@ -258,6 +258,28 @@ fn stash_prompt_escape_cancels(cx: &mut gpui::TestAppContext) {
 }
 
 #[gpui::test]
+fn stash_prompt_keeps_the_draft_on_outside_click_and_closes_with_x(cx: &mut gpui::TestAppContext) {
+    let (dir, store, events, _) = stash_store();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    open_named_stash(&view, cx, StashSeed::All);
+    click_debug_selector(cx, "stash_check_1");
+    cx.simulate_click(point(px(2.0), px(2.0)), gpui::Modifiers::default());
+    refresh_and_draw(cx);
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        assert!(host.is_open());
+        assert_eq!(host.stash_message_input.read(app).text(), "part");
+        assert_eq!(host.stash_file_state("a.txt"), CheckState::Checked);
+        assert_eq!(host.stash_file_state("new.txt"), CheckState::Clear);
+    });
+    click_debug_selector(cx, "stash_close");
+    wait_for_stash_close(&view, cx);
+    assert!(git(dir.path(), &["stash", "list"]).is_empty());
+    assert!(dir.path().join("new.txt").exists());
+}
+
+#[gpui::test]
 fn stash_prompt_renders_shortcut_hints_and_separators(cx: &mut gpui::TestAppContext) {
     let (store, events, _repo, _workdir) = create_tracking_store("stash-shortcuts");
     let store_for_view = store.clone();

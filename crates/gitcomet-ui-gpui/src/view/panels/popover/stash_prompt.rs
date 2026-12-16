@@ -8,6 +8,7 @@ use super::{
 };
 use crate::view::changed_file_list::ChangedFileListView;
 use crate::view::rows;
+use crate::view::{GitCometTooltipExt as _, svg_icon};
 use gitcomet_core::domain::{CommitFileChange, DiffTarget};
 use gitcomet_core::services::CancellationToken;
 use gitcomet_core::stash::{StashOutcome, StashRequest, StashSelection, StashSnapshot};
@@ -317,7 +318,29 @@ pub(super) fn panel(
         .flex_col()
         .w(width)
         .h(height)
-        .child(popover_title(theme, "Create stash"))
+        .child(
+            div()
+                .flex()
+                .items_center()
+                .justify_between()
+                .pr_1()
+                .child(popover_title(theme, "Create stash"))
+                .child(
+                    components::Button::new("stash_close", "")
+                        .start_slot(svg_icon(
+                            "icons/generic_close.svg",
+                            theme.colors.foreground.secondary,
+                            super::popover_ui_scale(cx).px(14.0),
+                        ))
+                        .style(components::ButtonStyle::Transparent)
+                        .disabled(submitting)
+                        .on_click(theme, cx, |this, _, window, cx| {
+                            this.dismiss_prompt_popover(window, cx);
+                        })
+                        .debug_selector(|| "stash_close".to_string())
+                        .gitcomet_tooltip(theme, "Close".into()),
+                ),
+        )
         .child(super::popover_rule(theme))
         .child(
             div()

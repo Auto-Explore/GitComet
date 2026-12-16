@@ -864,11 +864,8 @@ impl PopoverHost {
         if is_centered {
             let top_offset = scaled_px(80.0);
             let scrim_close = cx.listener(|this, _: &MouseDownEvent, window, cx| {
-                if this
-                    .stash_prompt
-                    .as_deref()
-                    .is_some_and(|state| state.submitting)
-                {
+                if matches!(this.popover, Some(PopoverKind::StashPrompt(_))) {
+                    cx.stop_propagation();
                     return;
                 }
                 this.resolve_open_branch_exists_prompt(BranchExistsChoice::Cancel);
