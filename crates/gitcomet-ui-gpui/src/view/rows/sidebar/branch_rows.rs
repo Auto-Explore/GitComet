@@ -73,7 +73,6 @@ const BRANCH_TREE_GAP_PX: f32 = 4.0;
 const BRANCH_TREE_FOCUS_GUTTER_PX: f32 = 16.0;
 /// Where the eye's slot starts inside that gutter.
 const BRANCH_TREE_FOCUS_EYE_LEFT_PX: f32 = 4.0;
-const BRANCH_BADGE_GAP_PX: f32 = 3.0;
 /// Widest a branch row's worktree pill may grow before its label starts
 /// truncating. Wide enough for the folder names worktrees usually carry,
 /// narrow enough that the pill always fits the pane — which is what

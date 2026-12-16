@@ -1273,6 +1273,10 @@ fn branch_badges_are_static_and_worktree_badge_remains_interactive(cx: &mut gpui
         .debug_bounds(feature_row_selector)
         .expect("expected feature branch row");
     let feature_row_center = feature_row_bounds.center();
+    assert_eq!(
+        feature_push_badge_before.left() - feature_pull_badge_before.right(),
+        px(8.0)
+    );
     let feature_dots_selector = leak_selector(format!("branch_dots_{feature_ix}"));
     assert!(
         cx.debug_bounds(feature_dots_selector).is_none(),

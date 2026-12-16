@@ -128,7 +128,7 @@ impl SidebarPaneView {
             || focus_target_for_branch(&target),
             cx,
         );
-        let badge_gap_px = ctx.px(BRANCH_BADGE_GAP_PX);
+        let gap = ctx.part_gap();
         let toggle = ctx.details_toggle(slot, || {
             crate::view::sidebar_details::DetailsOwner::Branch(target.clone())
         });
@@ -194,7 +194,7 @@ impl SidebarPaneView {
         // floor; then the worktree badge folds to its icon, and what is
         // left of the row's end goes, last first, to keep that much name.
         let mut line = ctx
-            .fitted_line(badge_gap_px)
+            .fitted_line(gap)
             .flex_1()
             .min_w(px(0.0))
             .h_full()
@@ -259,7 +259,7 @@ impl SidebarPaneView {
             // it and is the part that wraps away.
             let icon_width = ctx.px(BRANCH_WORKTREE_ICON_BADGE_W_PX);
             let fold = components::FoldPlace::default();
-            let whole = badge(false, cx).ml(-(icon_width + badge_gap_px));
+            let whole = badge(false, cx).ml(-(icon_width + gap));
             let icon = div()
                 .size_full()
                 .flex()
