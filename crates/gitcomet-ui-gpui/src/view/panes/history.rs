@@ -1463,14 +1463,6 @@ impl HistoryView {
             request_id: Some(request_id),
             repo_id,
         });
-        let keep_file_view = self.state.file_browser_settings.follow_selected_commit
-            && self.state.sidebar_mode == gitcomet_state::model::SidebarMode::Files
-            && self
-                .active_repo()
-                .is_some_and(|repo| repo.file_browser.active && repo.diff_state.content_preview);
-        if !keep_file_view {
-            self.store.dispatch(Msg::ClearDiffSelection { repo_id });
-        }
         self.dismiss_history_refs_hover(cx);
         if let Some(logical) = &mut self.scroll_interaction.borrow_mut().logical {
             logical.set_position(0.0);

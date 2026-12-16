@@ -248,8 +248,21 @@ fn navigation_continues_from_the_clicked_stash_and_enter_focuses_its_commit(
         .unwrap();
     press(cx, "down");
     focus_rect(cx, second_ix);
+    store
+        .barrier_for_test()
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .unwrap();
+    let revision = store.snapshot().repos[0].diff_state.diff_state_rev;
     press(cx, "enter");
     assert!(revealed(&store, &CommitId("c0ffee1".into())));
+    store
+        .barrier_for_test()
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .unwrap();
+    assert_eq!(
+        store.snapshot().repos[0].diff_state.diff_state_rev,
+        revision + 1
+    );
     assert!(!has_details(&pane, cx, second_ix));
     cx.update(|window, app| {
         assert!(
@@ -348,12 +361,18 @@ fn enter_reveals_worktrees_both_branch_kinds_and_tags_without_opening_details(
             press(cx, "down");
         }
         focus_rect(cx, ix);
+        let revision = store.snapshot().repos[0].diff_state.diff_state_rev;
         press(cx, "enter");
         store
             .barrier_for_test()
             .recv_timeout(std::time::Duration::from_secs(3))
             .unwrap();
         let state = store.snapshot();
+        assert_eq!(
+            state.repos[0].diff_state.diff_state_rev,
+            revision + 1,
+            "{row:?} should close the diff once"
+        );
         let history = &state.repos[0].history_state;
         let expected = CommitId(id.into());
         assert!(
@@ -533,8 +552,30 @@ fn enter_brings_the_log_back_from_a_contributed_main_view(cx: &mut gpui::TestApp
 
 #[gpui::test]
 fn enter_on_a_clean_worktree_closes_a_file_preview(cx: &mut gpui::TestAppContext) {
+    enter_worktree_with_preview(cx, false);
+}
+
+#[gpui::test]
+fn enter_on_the_current_worktrees_changes_closes_the_file_preview_once(
+    cx: &mut gpui::TestAppContext,
+) {
+    enter_worktree_with_preview(cx, true);
+}
+
+fn enter_worktree_with_preview(cx: &mut gpui::TestAppContext, dirty: bool) {
+    use gitcomet_core::domain::{FileStatus, FileStatusKind};
     let mut state = keyboard_fixture();
     let repo = &mut Arc::make_mut(&mut state).repos[0];
+    if dirty {
+        repo.worktree_status = Loadable::Ready(Arc::new(vec![FileStatus {
+            path: "file.txt".into(),
+            kind: FileStatusKind::Modified,
+            conflict: None,
+        }]));
+        repo.worktree_status_rev += 1;
+    }
+    assert_eq!(repo.shows_uncommitted_changes_row(), dirty);
+    let revision = repo.diff_state.diff_state_rev;
     repo.diff_state.diff_target = Some(gitcomet_core::domain::DiffTarget::working_tree(
         "file.txt".into(),
         gitcomet_core::domain::DiffArea::Unstaged,
@@ -542,6 +583,12 @@ fn enter_on_a_clean_worktree_closes_a_file_preview(cx: &mut gpui::TestAppContext
     repo.diff_state.content_preview = true;
     let (store, view, pane, cx) = open_with_state(cx, state);
     cx.update(|_, app| {
+        view.update(app, |view, cx| {
+            view.diff_renderer.update(cx, |pane, cx| {
+                pane.show_line_changes(cx);
+                assert!(pane.diff_engine_override().is_some());
+            })
+        });
         assert!(
             !view
                 .read(app)
@@ -556,11 +603,22 @@ fn enter_on_a_clean_worktree_closes_a_file_preview(cx: &mut gpui::TestAppContext
         .barrier_for_test()
         .recv_timeout(std::time::Duration::from_secs(3))
         .unwrap();
+    assert_eq!(
+        store.snapshot().repos[0].diff_state.diff_state_rev,
+        revision + 1
+    );
     cx.update(|_, app| view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx)));
     test_support::redraw(cx);
     cx.update(|window, app| {
         let main = view.read(app).main_pane.read(app);
         assert!(main.history_is_active_surface(app));
+        assert_eq!(
+            view.read(app)
+                .diff_renderer
+                .read(app)
+                .diff_engine_override(),
+            None
+        );
         assert!(
             main.history_view
                 .read(app)
@@ -693,6 +751,7 @@ fn enter_on_a_loaded_submodule_selects_its_own_checked_out_commit(cx: &mut gpui:
         next_cursor: None,
     }));
     child.history_state.selected_commit = Some(CommitId("1111111aaaa".into()));
+    let revision = child.diff_state.diff_state_rev;
     let (store, view, pane, cx) = open_with_state(cx, Arc::new(state));
     focus_submodule(cx, &pane);
     press(cx, "enter");
@@ -701,6 +760,7 @@ fn enter_on_a_loaded_submodule_selects_its_own_checked_out_commit(cx: &mut gpui:
     let snapshot = store.snapshot();
     assert_eq!(snapshot.active_repo, Some(RepoId(82)));
     assert!(snapshot.repos[0].history_state.selected_commit.is_none());
+    assert_eq!(snapshot.repos[1].diff_state.diff_state_rev, revision + 1);
     let history = &snapshot.repos[1].history_state;
     assert_eq!(
         history.selected_commit,

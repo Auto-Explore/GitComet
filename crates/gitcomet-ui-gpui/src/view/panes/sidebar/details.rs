@@ -63,30 +63,35 @@ impl SidebarPaneView {
         row: &BranchSidebarRow,
         pin_key: Option<SharedString>,
         cx: &mut gpui::Context<Self>,
-    ) {
-        let Some(repo_id) = self.active_repo_id() else {
-            return;
+    ) -> review_navigation::ReviewNavigation {
+        use review_navigation::ReviewNavigation;
+        let Some(repo) = self.active_repo() else {
+            return ReviewNavigation::Graph { close_diff: false };
         };
-        match row {
+        let repo_id = repo.id;
+        let close_diff = match row {
             BranchSidebarRow::Branch {
                 target, is_head, ..
-            } => {
-                self.reveal_branch(target, *is_head, pin_key, cx);
-            }
+            } => !self.reveal_branch(target, *is_head, pin_key, cx),
             BranchSidebarRow::WorktreeItem {
                 path, is_active, ..
             } => {
+                let selects_summary = *is_active && repo.shows_uncommitted_changes_row();
                 self.reveal_worktree_in_history(repo_id, path.clone(), *is_active, cx);
                 cx.notify();
+                !selects_summary
             }
             BranchSidebarRow::StashItem { key, .. } => {
                 self.reveal_ref_commit(repo_id, key.id.clone(), cx);
+                false
             }
             BranchSidebarRow::TagItem { name, target, .. } => {
                 self.reveal_tag_commit(repo_id, name.clone(), target.clone(), cx);
+                false
             }
-            _ => {}
-        }
+            _ => true,
+        };
+        ReviewNavigation::Graph { close_diff }
     }
 
     /// A branch row's single click: selects the branch and reveals its tip.

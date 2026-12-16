@@ -377,7 +377,12 @@ impl DetailsPaneView {
             return self.open_review_file_menu(list, window, cx);
         }
         if !key.modifiers.modified() && key.key == "escape" {
-            review_navigation::defer(self.root_view.clone(), ReviewNavigation::Graph, window, cx);
+            review_navigation::defer(
+                self.root_view.clone(),
+                ReviewNavigation::Graph { close_diff: true },
+                window,
+                cx,
+            );
             return true;
         }
         if let FileListId::Status(section) = list

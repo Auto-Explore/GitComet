@@ -222,12 +222,12 @@ impl SidebarPaneView {
                 return;
             }
             let pin_key = (ix < list.pins.len()).then(|| row_key.clone());
-            self.reveal_sidebar_item(row, pin_key, cx);
+            let navigation = self.reveal_sidebar_item(row, pin_key, cx);
             let root = self.root_view.clone();
             window.defer(cx, move |window, cx| {
                 let _ = root.update(cx, |root, cx| {
                     root.show_history_view(window, cx);
-                    root.navigate_review(review_navigation::ReviewNavigation::Graph, window, cx);
+                    root.navigate_review(navigation, window, cx);
                 });
             });
         } else if let Some(toggle) = DetailsToggle::for_row(ix, row_key, row) {

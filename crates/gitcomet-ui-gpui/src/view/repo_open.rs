@@ -119,7 +119,8 @@ impl GitCometView {
                 && !self.canvas_overlay_focus.contains_focused(window, cx)
         });
         self.show_history_view(window, cx);
-        if !gitcomet_core::domain::is_uncommitted_commit_id(target.commit.as_ref()) {
+        let unborn = gitcomet_core::domain::is_uncommitted_commit_id(target.commit.as_ref());
+        if !unborn {
             self.main_pane.update(cx, |pane, cx| {
                 pane.reveal_history_commit(
                     repo_id,
@@ -132,7 +133,11 @@ impl GitCometView {
         if let Some(focus) = keep_focus {
             window.focus(&focus, cx);
         } else {
-            self.navigate_review(review_navigation::ReviewNavigation::Graph, window, cx);
+            self.navigate_review(
+                review_navigation::ReviewNavigation::Graph { close_diff: unborn },
+                window,
+                cx,
+            );
         }
     }
 }
