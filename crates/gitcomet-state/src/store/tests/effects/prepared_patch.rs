@@ -41,9 +41,9 @@ fn selected_stash_checks_the_repository_lifetime_and_completes_the_exact_request
     });
     let mut submit = |lifetime, state: &mut AppState| {
         let (completion, result) = smol::channel::bounded(1);
-        let msg = Msg::StashSelection {
+        let msg = Msg::Stash {
             repo_id,
-            submission: crate::msg::StashSubmission {
+            submission: crate::msg::StashSubmission::Selected {
                 lifetime,
                 request: request.clone(),
                 completion,

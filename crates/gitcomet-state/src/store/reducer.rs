@@ -1,6 +1,6 @@
 #![cfg_attr(not(test), deny(clippy::disallowed_methods))]
 
-use crate::msg::RepoCommandEffect;
+use crate::msg::{RepoCommandEffect, StashSubmission};
 use crate::store::reducer::prepared::ReducerInputs;
 use crate::store::repository_runtime::RepositoryRuntimes;
 mod actions_emit_effects;
@@ -165,6 +165,33 @@ fn begin_local_action(state: &mut AppState, repo_id: RepoId) {
         repo_state.local_actions_in_flight = repo_state.local_actions_in_flight.saturating_add(1);
         repo_state.bump_ops_rev();
     }
+}
+
+fn begin_stash(state: &mut AppState, repo_id: RepoId, submission: StashSubmission) -> Vec<Effect> {
+    if let StashSubmission::Selected {
+        lifetime,
+        completion,
+        ..
+    } = &submission
+        && !state.repos.iter().any(|repo| {
+            repo.id == repo_id
+                && repo.lifetime() == *lifetime
+                && repo.local_actions_in_flight == 0
+                && !repo.git_operation_in_flight()
+        })
+    {
+        let _ = completion.try_send(Err(gitcomet_core::error::Error::new(
+            gitcomet_core::error::ErrorKind::Backend(
+                "The repository changed or is busy. Review the changes and try again.".into(),
+            ),
+        )));
+        return Vec::new();
+    }
+    begin_local_action(state, repo_id);
+    vec![Effect::Stash {
+        repo_id,
+        submission,
+    }]
 }
 
 /// The repo of a command that writes sequencer state or moves HEAD. Counted
@@ -2241,44 +2268,10 @@ fn reduce_inner(
             }
             effects
         }
-        Msg::StashSelection {
-            repo_id,
-            submission,
-        } => {
-            if !state.repos.iter().any(|repo| {
-                repo.id == repo_id
-                    && repo.lifetime() == submission.lifetime
-                    && repo.local_actions_in_flight == 0
-                    && !repo.git_operation_in_flight()
-            }) {
-                let _ = submission
-                    .completion
-                    .try_send(Err(gitcomet_core::error::Error::new(
-                        gitcomet_core::error::ErrorKind::Backend(
-                            "The repository changed or is busy. Review the changes and try again."
-                                .into(),
-                        ),
-                    )));
-                return Vec::new();
-            }
-            begin_local_action(state, repo_id);
-            vec![Effect::StashSelection {
-                repo_id,
-                submission,
-            }]
-        }
         Msg::Stash {
             repo_id,
-            message,
-            include_untracked,
-        } => {
-            begin_local_action(state, repo_id);
-            vec![Effect::Stash {
-                repo_id,
-                message,
-                include_untracked,
-            }]
-        }
+            submission,
+        } => begin_stash(state, repo_id, submission),
         Msg::ApplyStash { repo_id, index } => {
             begin_local_action(state, repo_id);
             vec![Effect::ApplyStash { repo_id, index }]

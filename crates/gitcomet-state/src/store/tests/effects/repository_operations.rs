@@ -2053,8 +2053,10 @@ fn stash_effect_requests_stash_reload_on_success() {
         msg_tx,
         Effect::Stash {
             repo_id: RepoId(1),
-            message: "wip".to_string(),
-            include_untracked: true,
+            submission: crate::msg::StashSubmission::All {
+                message: "wip".to_string(),
+                include_untracked: true,
+            },
         },
     );
 
