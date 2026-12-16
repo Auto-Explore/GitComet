@@ -458,7 +458,15 @@ impl MainPaneView {
         commit_id: CommitId,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.select_and_walk_to_commit(repo_id, commit_id, None, None, cx);
+        self.store.dispatch(Msg::SelectCommit {
+            repo_id,
+            commit_id: commit_id.clone(),
+            request_id: None,
+        });
+        self.history_view.update(cx, |view, cx| {
+            view.request_reveal_commit(repo_id, commit_id, None, cx);
+        });
+        cx.notify();
     }
 
     fn select_and_walk_to_commit(

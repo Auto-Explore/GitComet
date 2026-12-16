@@ -679,6 +679,35 @@ fn indexed_history_commit_steps_need_the_selection_listed(cx: &mut gpui::TestApp
     commit_steps_need_the_selection_listed(cx, true);
 }
 
+fn select_unlisted_diff_commit(cx: &mut gpui::TestAppContext, indexed: bool) {
+    let (fixture, cx) = mount_navigation(cx, indexed, 6);
+    let unlisted = CommitId("f".repeat(40).into());
+    let target = DiffTarget::commit(unlisted.clone(), PathBuf::from("a.rs"));
+    fixture.place_diff(cx, DiffPlacement::SplitBelow);
+    fixture.store.dispatch(Msg::SelectDiff {
+        repo_id: RepoId(1),
+        target: target.clone(),
+    });
+    wait_for_store(cx, &fixture.root, "diff of an unlisted commit", || {
+        fixture.shown_diff().as_ref() == Some(&target)
+    });
+    assert_ne!(fixture.selected().as_ref(), Some(&unlisted));
+    fixture.click(cx, "diff_unselected_commit_badge");
+    assert_eq!(fixture.settled_selection(cx), Some(unlisted));
+    assert_eq!(fixture.shown_diff(), Some(target));
+    assert!(cx.debug_bounds("diff_unselected_commit_badge").is_none());
+}
+
+#[gpui::test]
+fn the_badge_selects_a_commit_outside_the_paged_log(cx: &mut gpui::TestAppContext) {
+    select_unlisted_diff_commit(cx, false);
+}
+
+#[gpui::test]
+fn the_badge_selects_a_commit_outside_the_history_index(cx: &mut gpui::TestAppContext) {
+    select_unlisted_diff_commit(cx, true);
+}
+
 #[gpui::test]
 fn the_diff_badge_marks_and_selects_a_commit_other_than_the_selection(
     cx: &mut gpui::TestAppContext,
