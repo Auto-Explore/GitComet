@@ -801,6 +801,7 @@ fn sticky_sidebar_pinned_branch_interactions_highlight_only_the_clicked_copy(
         let pin_selector: &'static str = format!("pinned_branch_row_81_{pin_ix}").leak();
         let tree_selector: &'static str = format!("branch_row_81_{tree_ix}").leak();
         let tree_resting = paint(cx, tree_selector);
+        let group_member_resting = paint(cx, group_member_selector);
         let pin = cx.debug_bounds(pin_selector).unwrap();
         cx.simulate_mouse_down(pin.center(), MouseButton::Right, gpui::Modifiers::default());
         cx.simulate_mouse_up(pin.center(), MouseButton::Right, gpui::Modifiers::default());
@@ -814,6 +815,11 @@ fn sticky_sidebar_pinned_branch_interactions_highlight_only_the_clicked_copy(
             paint(cx, tree_selector),
             tree_resting,
             "opening a pin's menu must not highlight its tree copy"
+        );
+        assert_eq!(
+            paint(cx, group_member_selector),
+            group_member_resting,
+            "opening a pin's menu also highlighted its copy in a pinned group"
         );
         assert!(cx.debug_bounds("sidebar_sticky_selected_branch").is_none());
         cx.update(|_, app| {

@@ -34,7 +34,6 @@ impl SidebarPaneView {
             ctx.surface
         };
         let pin_key = (ix < ctx.pin_count).then(|| ctx.row_keys[ix].clone());
-        let full_name_for_menu: SharedString = name.clone();
         let full_name_for_tooltip: SharedString = name.clone();
         let target_for_reveal = target.clone();
         let target_for_checkout = target.clone();
@@ -42,22 +41,8 @@ impl SidebarPaneView {
             repo_id,
             target: target.clone(),
         };
-        let section_key = match section {
-            BranchSection::Local => "local",
-            BranchSection::Remote => "remote",
-        };
-        let menu_prefix = if surface == SidebarRowSurface::Pins {
-            "pinned_"
-        } else {
-            ""
-        };
-        let context_menu_invoker: SharedString = format!(
-            "{menu_prefix}branch_menu_{}_{}_{}",
-            repo_id.0,
-            section_key,
-            full_name_for_menu.as_ref()
-        )
-        .into();
+        let context_menu_invoker: SharedString =
+            format!("branch_menu_{}_{}", repo_id.0, ctx.row_keys[ix]).into();
         let context_menu_active =
             this.active_context_menu_invoker.as_ref() == Some(&context_menu_invoker);
         let full_label = (surface == SidebarRowSurface::Pins && depth == 0)
@@ -258,7 +243,6 @@ impl SidebarPaneView {
                     ix,
                     &name,
                     path.clone(),
-                    menu_prefix,
                     active_worktree_path.is_some(),
                     branch_selected,
                     icon_only,
@@ -439,7 +423,6 @@ impl SidebarPaneView {
         ix: usize,
         name: &SharedString,
         worktree_badge_path: std::path::PathBuf,
-        menu_prefix: &str,
         has_active_worktree: bool,
         row_selected: bool,
         // Folded to its icon, with the folder left to the tooltip.
@@ -448,8 +431,8 @@ impl SidebarPaneView {
     ) -> gpui::Stateful<gpui::Div> {
         let theme = ctx.theme;
         let invoker: SharedString = format!(
-            "{menu_prefix}branch_worktree_menu_{}_{}",
-            ctx.repo_id.0, name
+            "branch_worktree_menu_{}_{}",
+            ctx.repo_id.0, ctx.row_keys[ix]
         )
         .into();
         let worktree_menu_active = ctx.active_menu() == Some(&invoker);
