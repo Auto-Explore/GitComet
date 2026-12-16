@@ -124,6 +124,65 @@ The reusable [`TextInput`](../crates/gitcomet-ui-kit/src/text_input.rs) owns tex
 
 [`ContextMenuEntry`](../crates/gitcomet-ui-kit/src/components/context_menu.rs) receives an explicit asset path and `ContextMenuTone`. Git action names and English-label inference belong to the host's [menu presentation policy](../crates/gitcomet-ui-gpui/src/view/menu_presentation.rs); supplied assets take precedence over inferred icons. TextInput and settings-hosted menus share the entry's disabled gate, focus preservation and activation on completed clicks. Settings closes its menu and restores focus before invoking the action.
 
+## Resizable side panels
+
+The repository window's [side panel layout](../crates/gitcomet-ui-gpui/src/view/side_panels.rs)
+places any GPUI view beside the main canvas. `SplitLeft` and `SplitRight`
+share the canvas above the bottom panel. `LeftEdge` and `RightEdge` span the
+content row outside the sidebar and Details. Multiple features can share any
+position. The newest panel sits closest to the canvas. Dragging its divider
+takes space from the canvas or gives it back. The intervening panels and
+menus move with the divider and keep their widths.
+
+The [workspace layout](../crates/gitcomet-state/src/session/workspaces.rs)
+stores a feature's last side placement and four independent widths in design
+units. The layout reserves saved widths and shares the remaining space among
+the canvas and panels without a saved width. A narrow window temporarily
+compresses the columns. Only a user drag changes a saved width.
+[History's diff](../crates/gitcomet-ui-gpui/src/view/diff_side_panel.rs)
+uses the same layout. Its existing placement preference also covers full
+screen, above, below and the external window.
+
+### Opening a panel from an extension
+
+Use a stable `ContributionId` for each feature. Panels with the same feature ID
+share preferences across repositories in a workspace, even when they belong
+to different views. The [side panel API](../crates/gitcomet-extension-api/src/side_panels.rs)
+takes an `AnyView`, so a review diff can use `pane.view()` and a custom view
+can use `entity.into()`. The extension controls the center. Mount each view
+in one place at a time.
+
+```rust
+use gitcomet_extension_api::{SidePanelOwner, SidePanelPlacement, SidePanelRequest, ViewTarget};
+
+let layout = host.side_panel_layout(&feature, cx)?;
+let placement = layout.placement.unwrap_or(SidePanelPlacement::SplitRight);
+let owner = SidePanelOwner::View(ViewTarget::Extension(review_view_id));
+let request = SidePanelRequest::new(feature, owner, placement, pane.view());
+let panel = host.open_side_panel(&repository, request, cx)?;
+```
+
+Keep the returned handle to call `panel.move_to(placement, cx)` or
+`panel.close(cx)`. `panel.placement(cx)` returns `None` after close. Dropping
+the handle leaves the panel open. A panel follows the repository and owning
+view, including `ViewTarget::History`, or a
+`SidePanelOwner::CanvasOverlay(overlay_id)`. Switching away hides it. Closing
+the repository, dropping the owning overlay or closing the window releases
+it. A second request for the same feature or view under the same owner is
+rejected. Use `with_focus` on the request to choose a control for `F6`.
+
+The [Changes example](../crates/gitcomet-extension-example/src/changes/side_panels.rs)
+moves a live hosted diff and a separate review log independently. Its
+[diff event handler](../crates/gitcomet-extension-example/src/changes.rs)
+closes the side panel on `DiffPaneEvent::TargetChanged(None)`. Each extension
+chooses what to show when a hosted pane clears its target.
+
+To navigate to History and open its diff, use
+`host.open_history_diff(&repository, target, Some(placement), cx)`. Pass
+`None` to keep History's current choice. This queues navigation through the
+window's usual checks for unsaved edits. The extension API's fake host
+records panel operations in `HostRequest`.
+
 ## Documents and diff presentation
 
 Each `WindowHost` shares one [`DocumentOwner`](../crates/gitcomet-ui-gpui/src/view/documents/buffers.rs) among its panes. The repository window's [UI model](../crates/gitcomet-ui-gpui/src/view/app_model.rs) creates the owner used by repository editors, standalone documents, and hosted diff panes. The [settings host](../crates/gitcomet-ui-gpui/src/view/settings_window/extension_host.rs) supplies its own owner with read-only services. A `BufferId` identifies an editing session independently of its path; disk identity and version track the file being edited. Dirty text, format choices, content fingerprints, and pending writes belong to the buffer. Save completion matches the operation and compares the current fingerprint with the submitted one, preserving edits made after the write was submitted.

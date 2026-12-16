@@ -17,7 +17,7 @@ use gitcomet_core::domain::{CommitId, DiffTarget};
 use gitcomet_extension_api::{
     ChangeSource, DiffAnnotation, DiffAnnotations, DiffBar, DiffBarItem, DiffFileNavigation,
     DiffHostedView, DiffInset, DiffLegendItem, DiffLineRange, DiffLineSide, DiffPane,
-    DiffPaneOptions, DiffPanePolicy, DiffScrollAnchor, FileList, FileListFilterChip,
+    DiffPaneEvent, DiffPaneOptions, DiffPanePolicy, DiffScrollAnchor, FileList, FileListFilterChip,
     FileListGroups, FileListMarks, FileListMode, FileListVisible, HostedAction, PopOutWindow,
     RepositoryViewContext, RepositoryWatch, RowGlyph, RowMark,
 };
@@ -31,6 +31,9 @@ use gitcomet_ui_kit::theme::AppTheme;
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+
+mod side_panels;
+use side_panels::Feature;
 
 type Flags = BTreeSet<(DiffLineSide, u32)>;
 
@@ -76,6 +79,8 @@ pub struct ChangesView {
     discussions: Vec<DiffHostedView>,
     /// The window the current pane is shown in instead of here.
     popped: Option<PopOutWindow>,
+    diff_panel: Option<gitcomet_extension_api::SidePanelHandle>,
+    log_panel: Option<gitcomet_extension_api::SidePanelHandle>,
     /// The linked worktree the list shows, watched while it does.
     linked: Option<(PathBuf, Option<RepositoryWatch>)>,
 }
@@ -119,6 +124,8 @@ impl ChangesView {
             next_id: 0,
             discussions: Vec::new(),
             popped: None,
+            diff_panel: None,
+            log_panel: None,
             linked: None,
         }
     }
@@ -182,7 +189,7 @@ impl ChangesView {
         let Some(current) = &self.current else {
             return;
         };
-        if self.popped.is_some() {
+        if self.popped.is_some() || self.diff_is_docked(cx) {
             return;
         }
         let pane = current.view();
@@ -213,7 +220,13 @@ impl ChangesView {
         let toggle: gitcomet_extension_api::DiffGutterAction = Rc::new(move |side, line, cx| {
             let _ = view.update(cx, |this, cx| this.toggle_flag(side, line, cx));
         });
+        let owner = cx.weak_entity();
         DiffPaneOptions {
+            on_event: Some(Rc::new(move |event, cx| {
+                if matches!(event, DiffPaneEvent::TargetChanged(None)) {
+                    let _ = owner.update(cx, |this, cx| this.close_empty_side_diff(cx));
+                }
+            })),
             // Previous and next follow the list's drawn order, from the
             // pane's file arrows and F1/F4.
             file_navigation: DiffFileNavigation {
@@ -590,6 +603,7 @@ impl Render for ChangesView {
             Ok(list) => div().size_full().child(list.view()),
             Err(error) => div().p_3().child(error.clone()),
         };
+        let docked = self.diff_is_docked(cx);
         let linked = self.linked_worktrees(cx);
         let shown = self.linked.as_ref().map(|(path, _)| path.clone());
         let worktrees = (!linked.is_empty()).then(|| {
@@ -637,6 +651,30 @@ impl Render for ChangesView {
                     .flex_col()
                     .border_r_1()
                     .border_color(theme.colors.stroke.subtle)
+                    .child(
+                        div()
+                            .flex()
+                            .flex_wrap()
+                            .gap_1()
+                            .p_1()
+                            .when(self.current.is_some() && self.popped.is_none(), |row| {
+                                row.child(
+                                    Button::new("example_changes_diff_position", "Diff position")
+                                        .on_click(theme, cx, |this, event, _, cx| {
+                                            this.position_menu(Feature::Diff, event.position(), cx)
+                                        }),
+                                )
+                            })
+                            .child(
+                                Button::new("example_changes_log_position", "Review log").on_click(
+                                    theme,
+                                    cx,
+                                    |this, event, _, cx| {
+                                        this.position_menu(Feature::ReviewLog, event.position(), cx)
+                                    },
+                                ),
+                            ),
+                    )
                     .children(worktrees)
                     .child(div().flex_1().min_h_0().child(list)),
             )
@@ -647,18 +685,23 @@ impl Render for ChangesView {
                     .min_w_0()
                     .flex()
                     .flex_col()
-                    .when(self.current.is_some() && self.popped.is_none(), |column| {
-                        column.child(div().flex().flex_none().px_2().py_1().child(
-                            Button::new("example_changes_pop_out", "Pop out").on_click(
-                                theme,
-                                cx,
-                                |this, _, _, cx| this.pop_out(cx),
-                            ),
-                        ))
-                    })
-                    .child(match self.popped {
-                        Some(_) => popped_slot(),
-                        None => slot(self.current.as_ref(), "Pick a file"),
+                    .when(
+                        !docked && self.current.is_some() && self.popped.is_none(),
+                        |column| {
+                            column.child(div().flex().flex_none().px_2().py_1().child(
+                                Button::new("example_changes_pop_out", "Pop out").on_click(
+                                    theme,
+                                    cx,
+                                    |this, _, _, cx| this.pop_out(cx),
+                                ),
+                            ))
+                        },
+                    )
+                    .when(!docked, |column| {
+                        column.child(match self.popped {
+                            Some(_) => popped_slot(),
+                            None => slot(self.current.as_ref(), "Pick a file"),
+                        })
                     })
                     .child(slot(self.previous.as_ref(), "The previous pick shows here")),
             )
