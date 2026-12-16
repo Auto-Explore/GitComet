@@ -27,6 +27,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 mod places;
+mod side_panels;
 use places::FakePlaces;
 
 /// A host operation and its result. A named `Navigate` is recorded on selection.
@@ -70,6 +71,26 @@ pub enum HostRequest {
     SetCommitMessage {
         repository: RepositoryHandle,
         message: String,
+    },
+    OpenHistoryDiff {
+        repository: RepositoryHandle,
+        target: gitcomet_core::domain::DiffTarget,
+        placement: Option<crate::SidePanelPlacement>,
+    },
+    OpenSidePanel {
+        repository: RepositoryHandle,
+        feature: ContributionId,
+        owner: crate::SidePanelOwner,
+        placement: crate::SidePanelPlacement,
+    },
+    MoveSidePanel {
+        repository: RepositoryHandle,
+        feature: ContributionId,
+        placement: crate::SidePanelPlacement,
+    },
+    CloseSidePanel {
+        repository: RepositoryHandle,
+        feature: ContributionId,
     },
     OpenBottomPanel {
         repository: RepositoryHandle,
@@ -134,6 +155,8 @@ pub struct FakeWindowHost {
     open: RefCell<Vec<RepositoryHandle>>,
     places: RefCell<FakePlaces>,
     workspace: RefCell<BTreeMap<ExtensionId, serde_json::Value>>,
+    side_panels: RefCell<Vec<Rc<side_panels::Panel>>>,
+    side_panel_layouts: RefCell<BTreeMap<ContributionId, crate::SidePanelLayout>>,
     open_panels: RefCell<HashSet<(RepositoryHandle, ContributionId)>>,
     /// The canvas overlay shown over each repository.
     shown_overlays: RefCell<HashMap<RepositoryHandle, ContributionId>>,
@@ -165,6 +188,8 @@ impl FakeWindowHost {
             open: RefCell::default(),
             places: RefCell::default(),
             workspace: RefCell::default(),
+            side_panels: RefCell::default(),
+            side_panel_layouts: RefCell::default(),
             open_panels: RefCell::default(),
             shown_overlays: RefCell::default(),
             overlays: RefCell::default(),
@@ -211,6 +236,9 @@ impl FakeWindowHost {
     /// is active if it was.
     pub fn close_repository(&self, repository: &RepositoryHandle, cx: &mut App) {
         self.forget_repository_places(repository);
+        self.side_panels
+            .borrow_mut()
+            .retain(|panel| &panel.repository != repository);
         self.open.borrow_mut().retain(|open| open != repository);
         let mut active = self.active.borrow_mut();
         if active.as_ref() == Some(repository) {
@@ -386,6 +414,50 @@ impl WindowHostImpl for FakeWindowHost {
         cx: &mut App,
     ) -> Result<(), HostError> {
         self.navigate_to(repository, target, place, cx)
+    }
+
+    fn side_panel_layout(
+        &self,
+        feature: &ContributionId,
+        _cx: &App,
+    ) -> Result<crate::SidePanelLayout, HostError> {
+        Ok(self
+            .side_panel_layouts
+            .borrow()
+            .get(feature)
+            .copied()
+            .unwrap_or_default())
+    }
+
+    fn open_side_panel(
+        &self,
+        repository: &RepositoryHandle,
+        request: crate::SidePanelRequest,
+        _cx: &mut App,
+    ) -> Result<crate::SidePanelHandle, HostError> {
+        self.add_panel(repository, request)
+    }
+
+    fn open_history_diff(
+        &self,
+        repository: &RepositoryHandle,
+        target: gitcomet_core::domain::DiffTarget,
+        placement: Option<crate::SidePanelPlacement>,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.navigate_to(repository, ViewTarget::History, None, cx)?;
+        self.record(HostRequest::OpenHistoryDiff {
+            repository: repository.clone(),
+            target: target.clone(),
+            placement,
+        });
+        self.dispatch(
+            Msg::SelectDiff {
+                repo_id: repository.repo_id(),
+                target,
+            },
+            cx,
+        )
     }
 
     fn record_place(
@@ -651,6 +723,9 @@ impl WindowHostImpl for FakeWindowHost {
     ) -> Result<(), HostError> {
         self.check_overlay(overlay)?;
         self.forget_overlay(repository, overlay);
+        self.side_panels.borrow_mut().retain(|panel| {
+            &panel.repository != repository || !matches!(&panel.owner, crate::SidePanelOwner::CanvasOverlay(id) if id == overlay)
+        });
         if self
             .overlay_entries
             .borrow_mut()

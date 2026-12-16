@@ -44,7 +44,7 @@ impl ViewPlaces {
 #[derive(Default)]
 pub(super) struct FakePlaces {
     window_close: Option<Subscription>,
-    registered: HashMap<ContributionId, RepositoryViewDescriptor>,
+    pub(super) registered: HashMap<ContributionId, RepositoryViewDescriptor>,
     owners: HashMap<Owner, ViewPlaces>,
     selected: HashMap<RepositoryHandle, ContributionId>,
     next_request: u64,
