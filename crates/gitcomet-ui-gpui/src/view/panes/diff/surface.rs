@@ -253,6 +253,9 @@ impl DiffRenderer {
         std::path::PathBuf,
         Option<gitcomet_core::domain::FileConflictKind>,
     )> {
+        if self.is_stream_section() || self.stream_body().is_some() {
+            return None;
+        }
         let repo = self.active_repo()?;
         let DiffTarget::WorkingTree { path, area, .. } =
             self.bound_diff_state(repo).diff_target.as_ref()?

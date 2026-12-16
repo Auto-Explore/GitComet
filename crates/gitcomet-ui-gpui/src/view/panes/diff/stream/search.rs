@@ -1,10 +1,9 @@
 use super::super::diff_search::{DiffSearchMatcher, DiffSearchOptions};
 use super::targets::{STREAM_DEFERRED_CHANGED_LINES, changed_lines};
-use super::{DiffStreamView, StreamBody, StreamSection};
+use super::{DiffStreamView, FileLanding, StreamBody, StreamSection};
 use crate::view::{DiffCaseMode, DiffContentMode, DiffViewMode, DiffWhitespaceMode, components};
 use gitcomet_core::diff_engine::DiffEngine;
 use gitcomet_state::model::{RepoState, StreamScope};
-use gitcomet_state::msg::Msg;
 use gpui::{App, Context, SharedString};
 use rustc_hash::FxHashMap;
 use smallvec::SmallVec;
@@ -37,7 +36,7 @@ pub(super) struct StreamSearch {
     worktree: Option<[u64; 3]>,
     /// A file stepped into for its first match, or its last, once it has
     /// loaded and been searched.
-    pub(super) landing: Option<(PathBuf, bool)>,
+    pub(super) landing: Option<FileLanding>,
 }
 
 /// The settings that decide which rows a file draws, and so what a search
@@ -53,6 +52,20 @@ struct SearchDisplay {
 }
 
 impl StreamSearch {
+    pub(super) fn follow_display(&mut self, preferences: &super::DiffPreferences) {
+        let display = SearchDisplay {
+            view_mode: preferences.view_mode,
+            content_mode: preferences.content_mode,
+            word_wrap: preferences.word_wrap,
+            whitespace_mode: preferences.whitespace_mode,
+            case_mode: preferences.case_mode,
+            engine: preferences.engine,
+        };
+        if self.counted_under.replace(display) != Some(display) {
+            self.forget_counts();
+        }
+    }
+
     /// Every file is read again.
     pub(super) fn forget_counts(&mut self) {
         self.counts.clear();
@@ -182,10 +195,8 @@ impl DiffStreamView {
             .flat_map(move |search| {
                 (search.next..self.sections.len()).filter(move |&ix| {
                     let section = &self.sections[ix];
-                    !matches!(
-                        section.entry.body,
-                        StreamBody::Conflict | StreamBody::Submodule
-                    ) && !section.preview_without_text()
+                    section.entry.selection_target().is_some()
+                        && !section.preview_without_text()
                         && !search.counts.contains_key(&section.entry.key)
                 })
             })
@@ -210,26 +221,11 @@ impl DiffStreamView {
 
     /// Searches every loaded file for the query and records its matches.
     /// True when a file was read for the first time, so the next one can be.
-    pub(super) fn search_live_sections(
-        &mut self,
-        preferences: &super::DiffPreferences,
-        cx: &mut Context<Self>,
-    ) -> bool {
+    pub(super) fn search_live_sections(&mut self, cx: &mut Context<Self>) -> bool {
+        let landing = self.selected_landing(self.search.as_ref().and_then(|s| s.landing.as_ref()));
         let Some(search) = self.search.as_mut().filter(|search| !search.invalid) else {
             return false;
         };
-        // Rows are what is counted, and the display decides the rows.
-        let display = SearchDisplay {
-            view_mode: preferences.view_mode,
-            content_mode: preferences.content_mode,
-            word_wrap: preferences.word_wrap,
-            whitespace_mode: preferences.whitespace_mode,
-            case_mode: preferences.case_mode,
-            engine: preferences.engine,
-        };
-        if search.counted_under.replace(display) != Some(display) {
-            search.forget_counts();
-        }
         let read_before = search.counts.len();
         for &ix in &self.live {
             let section = &self.sections[ix];
@@ -243,26 +239,19 @@ impl DiffStreamView {
                     pane.stream_search_count(&search.query, search.options, cx)
                 })
             };
-            if let Some(matches) = matches {
-                search.record(&section.entry.key, matches);
-            }
-        }
-        // A file stepped into shows its first or last match once searched.
-        if let Some((key, last)) = search.landing.clone()
-            && let Some(&matches) = search.counts.get(&key)
-        {
-            search.landing = None;
-            if matches > 0
-                && let Some(renderer) = self
-                    .positions
-                    .get(&key)
-                    .and_then(|&ix| self.sections[ix].renderer())
-            {
-                let ix = if last { matches - 1 } else { 0 };
-                renderer.update(cx, |pane, cx| {
-                    pane.stream_search_select(ix);
-                    cx.notify();
-                });
+            let Some(matches) = matches else {
+                continue;
+            };
+            search.record(&section.entry.key, matches);
+            if let Some((_, last)) = landing.filter(|(destination, _)| *destination == ix) {
+                search.landing = None;
+                if matches > 0 {
+                    let ix = if last { matches - 1 } else { 0 };
+                    renderer.update(cx, |pane, cx| {
+                        pane.stream_search_select(ix);
+                        cx.notify();
+                    });
+                }
             }
         }
         let advanced = search.counts.len().saturating_sub(read_before);
@@ -367,42 +356,37 @@ impl DiffStreamView {
         }
         // The next file with a match, around the ends and back to this one.
         let files = self.sections.len();
-        let order = (1..=files).map(|step| {
+        let mut order = (1..=files).map(|step| {
             if forward {
                 (viewed + step) % files
             } else {
                 (viewed + files - step) % files
             }
         });
-        let Some(next) = order.map(|ix| &self.sections[ix]).find(|section| {
+        let Some(ix) = order.find(|&ix| {
             search
                 .counts
-                .get(&section.entry.key)
+                .get(&self.sections[ix].entry.key)
                 .is_some_and(|n| *n > 0)
         }) else {
             return;
         };
-        let (key, target) = (next.entry.key.clone(), next.entry.target.clone());
+        let next = &self.sections[ix];
+        let key = next.entry.key.clone();
         // A match behind a long diff's card: the step asks for the diff.
         if next.entry.body == StreamBody::Deferred {
             self.shown.insert(key.clone());
             self.dimensions = None;
         }
-        let Some(stream) = &self.key else {
-            return;
-        };
-        self.store.dispatch(Msg::SelectDiff {
-            repo_id: stream.repo_id,
-            target,
-        });
-        if let Some(ix) = self.section_ix(&key) {
-            self.follow_in_file_list(ix, cx);
-        }
-        self.active = Some(key.clone());
+        self.go_to_file(ix, None, cx);
         if let Some(search) = &mut self.search {
             // The file may have unloaded since it was read: search it again.
             search.forget(&key);
-            search.landing = Some((key, !forward));
+            search.landing = Some(FileLanding {
+                key,
+                last: !forward,
+                after_request: self.seen_request,
+            });
         }
         cx.notify();
     }

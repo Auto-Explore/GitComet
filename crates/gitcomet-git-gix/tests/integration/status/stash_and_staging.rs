@@ -1937,6 +1937,79 @@ fn unstaging_a_rename_by_its_destination_resets_only_that_rename() {
 }
 
 #[test]
+fn unstaging_a_hunk_keeps_the_rename_and_other_edits_at_the_destination() {
+    use gitcomet_core::partial_patch::build_unified_patch_for_hunk;
+
+    test_git_env::ensure_initialized();
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    init_on_main(repo);
+    run_git(repo, &["config", "core.autocrlf", "false"]);
+    let original = "first\none\ntwo\nthree\nfour\nfive\nsix\nseven\neight\nlast\n";
+    let staged = original.replace("first", "FIRST").replace("last", "LAST");
+    write(repo, "old.txt", original);
+    run_git(repo, &["add", "."]);
+    run_git(repo, &["commit", "-qm", "base"]);
+    let path = "new name.txt";
+    run_git(repo, &["mv", "old.txt", path]);
+    write(repo, path, &staged);
+    run_git(repo, &["add", path]);
+
+    let opened = GixBackend.open(repo).unwrap();
+    let target = DiffTarget::working_tree(path.into(), DiffArea::Staged);
+    let diff = opened
+        .diff_parsed(&target, None, &CancellationToken::new())
+        .unwrap();
+    let hunks: Vec<_> = diff
+        .lines
+        .iter()
+        .enumerate()
+        .filter_map(|(ix, line)| (line.kind == DiffLineKind::Hunk).then_some(ix))
+        .collect();
+    assert_eq!(hunks.len(), 2);
+    let patch = build_unified_patch_for_hunk(&diff.lines, hunks[0]).unwrap();
+    opened
+        .apply_unified_patch_to_index_with_output(&patch, true)
+        .unwrap();
+
+    assert_eq!(run_git_output(repo, &["ls-files"]), path);
+    assert_eq!(
+        run_git_output(repo, &["show", ":new name.txt"]),
+        original.replace("last", "LAST").trim_end()
+    );
+    assert_eq!(fs::read_to_string(repo.join(path)).unwrap(), staged);
+}
+
+#[test]
+fn unstaging_a_rename_refuses_to_reset_over_an_unmerged_path() {
+    test_git_env::ensure_initialized();
+    for (old, conflict) in [("old", "old/other"), ("other/old", "other")] {
+        let dir = tempfile::tempdir().unwrap();
+        let repo = dir.path();
+        init_on_main(repo);
+        write(repo, old, "moved\n");
+        run_git(repo, &["add", "."]);
+        run_git(repo, &["commit", "-qm", "base"]);
+        run_git(repo, &["mv", old, "new"]);
+        let ours = hash_blob(repo, b"ours\n");
+        let theirs = hash_blob(repo, b"theirs\n");
+        set_unmerged_stages(repo, conflict, None, Some(&ours), Some(&theirs));
+        let opened = GixBackend.open(repo).unwrap();
+        let before = run_git_output(repo, &["ls-files", "--stage"]);
+        assert_eq!(run_git_output(repo, &["ls-files", "-u"]).lines().count(), 2);
+        for paths in [&[Path::new("new")][..], &[]] {
+            let result = opened.unstage(paths);
+            assert_eq!(run_git_output(repo, &["ls-files", "--stage"]), before);
+            let error = result.unwrap_err();
+            assert!(
+                error.to_string().replace('\\', "/").contains(conflict),
+                "{error}"
+            );
+        }
+    }
+}
+
+#[test]
 fn unstaging_a_rename_does_not_remove_another_staged_file_at_its_old_path() {
     test_git_env::ensure_initialized();
     for (old, other) in [("old", "old/other"), ("other/old", "other")] {

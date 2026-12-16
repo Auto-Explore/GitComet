@@ -30,6 +30,21 @@ mod refresh_tests;
 
 use cancellation::StatusCancellation;
 
+pub(super) fn overlapping_index_path<'a>(
+    requested: &FxHashSet<&Path>,
+    kept: &'a FxHashSet<PathBuf>,
+) -> Option<&'a Path> {
+    requested
+        .iter()
+        .find_map(|path| path.ancestors().find_map(|part| kept.get(part)))
+        .map(PathBuf::as_path)
+        .or_else(|| {
+            kept.iter()
+                .map(PathBuf::as_path)
+                .find(|path| path.ancestors().any(|part| requested.contains(part)))
+        })
+}
+
 impl GixRepo {
     fn may_have_gitlink_status_supplement(
         &self,
@@ -323,15 +338,7 @@ impl GixRepo {
         }
 
         requested.extend(sources.iter().map(PathBuf::as_path));
-        let overlap = requested
-            .iter()
-            .find_map(|path| path.ancestors().find(|part| kept.contains(*part)))
-            .or_else(|| {
-                kept.iter()
-                    .map(PathBuf::as_path)
-                    .find(|path| path.ancestors().any(|part| requested.contains(part)))
-            });
-        if let Some(other) = overlap {
+        if let Some(other) = overlapping_index_path(&requested, &kept) {
             return Err(Error::new(ErrorKind::Backend(format!(
                 "Unstage this rename together with {}.",
                 other.display()

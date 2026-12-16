@@ -644,6 +644,15 @@ impl DiffRenderer {
         if self.hosted_decor.is_some() {
             return None;
         }
+        if let Some(stream) = self.stream_body() {
+            let stream = stream.read(cx);
+            let (index, count) = stream.file_position()?;
+            return Some(DiffFilePlace {
+                index,
+                count,
+                context: stream.title(),
+            });
+        }
         if let Some(inline) = self.active_inline_submodule_diff() {
             let worktree = matches!(
                 inline.origin,
@@ -772,6 +781,23 @@ impl DiffRenderer {
                 return true;
             }
             return false;
+        }
+        if let Some(stream) = self.stream_body().cloned() {
+            if !stream.update(cx, |stream, cx| stream.step_file(delta, review_landing, cx)) {
+                return false;
+            }
+            if focus_diff_panel {
+                window.focus(&self.diff_panel_focus_handle, cx);
+            }
+            if self.active_repo().is_some_and(|repo| {
+                matches!(
+                    repo.diff_state.stream_scope,
+                    Some(gitcomet_state::model::StreamScope::Worktree { .. })
+                )
+            }) {
+                self.clear_status_multi_selection(repo_id, cx);
+            }
+            return true;
         }
         if let Some((selected_ix, entries_len, drawn_order)) =
             self.inline_diff_file_state(repo_id, cx)

@@ -499,24 +499,8 @@ fn reduce_event(state: &mut AppState, event: Event, in_stream: bool) -> Vec<Effe
             view,
             path,
             value,
-        } => with_session(state, repo_id, lifetime, view, |lifetime, session| {
-            if session.target.file_path() != Some(path.as_path())
-                || session.text_override_for(&path).unwrap_or_default() == value
-            {
-                return Vec::new();
-            }
-            let encoding_changed = session.encoding != value.encoding;
-            session.text_override =
-                (!value.is_empty()).then_some(crate::model::OpenFileTextOverride { path, value });
-            session.text_override_rev = session.text_override_rev.wrapping_add(1);
-            session.encoding = value.encoding;
-            session.rev = session.rev.wrapping_add(1);
-            session.diff_state_rev = session.rev;
-            if encoding_changed {
-                load(repo_id, lifetime, view, session)
-            } else {
-                Vec::new()
-            }
+        } => with_repo(state, repo_id, lifetime, |repo| {
+            set_session_text_override(repo, view, path, value)
         }),
         Event::SetContentMode {
             repo_id,
@@ -658,6 +642,46 @@ fn reduce_event(state: &mut AppState, event: Event, in_stream: bool) -> Vec<Effe
             let cancelled = settle_content(session, content);
             finish_load(repo_id, lifetime, view, session, cancelled)
         }),
+    }
+}
+
+fn set_session_text_override(
+    repo: &mut RepoState,
+    view: DiffViewId,
+    path: std::path::PathBuf,
+    value: gitcomet_core::text_format::TextOverride,
+) -> Vec<Effect> {
+    let Some(session) = repo.diff_sessions.get(&view) else {
+        return Vec::new();
+    };
+    if session.target.file_path() != Some(path.as_path())
+        || session.text_override_for(&path).unwrap_or_default() == value
+    {
+        return Vec::new();
+    }
+    if session.in_stream {
+        if repo.diff_state.stream_scope.is_none()
+            || repo.stream_scope(&session.target) != repo.diff_state.stream_scope
+        {
+            return Vec::new();
+        }
+        repo.record_file_text_override(&path, value);
+    }
+    let (repo_id, lifetime) = (repo.id, repo.lifetime());
+    let session = Arc::make_mut(&mut repo.diff_sessions)
+        .get_mut(&view)
+        .expect("checked above");
+    let encoding_changed = session.encoding != value.encoding;
+    session.text_override =
+        (!value.is_empty()).then_some(crate::model::OpenFileTextOverride { path, value });
+    session.text_override_rev = session.text_override_rev.wrapping_add(1);
+    session.encoding = value.encoding;
+    session.rev = session.rev.wrapping_add(1);
+    session.diff_state_rev = session.rev;
+    if encoding_changed {
+        load(repo_id, lifetime, view, session)
+    } else {
+        Vec::new()
     }
 }
 

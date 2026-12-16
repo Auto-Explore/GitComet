@@ -96,15 +96,15 @@ fn is_stream_pane_key(keystroke: &gpui::Keystroke) -> bool {
     let mods = keystroke.modifiers;
     let alt_only = mods.alt && !mods.control && !mods.platform;
     // Stage, unstage and discard (Ctrl/Cmd+S, Ctrl/Cmd+U) and the editor
-    // (Alt+E) belong to the file the pane's bar acts on. A section running
+    // (Alt+E, Ctrl/Cmd+E) belong to the file the pane's bar acts on. A section running
     // them on its own session would select the next file into it, or open
     // an editor in a section that unloads as it scrolls away.
     let pane_chord = !mods.shift
         && !mods.function
         && match key {
-            "s" => ((mods.control || mods.platform) && !mods.alt) || alt_only,
+            "s" | "e" => ((mods.control || mods.platform) && !mods.alt) || alt_only,
             "u" => (mods.control || mods.platform) && !mods.alt,
-            "e" | "i" | "b" => alt_only,
+            "i" | "b" => alt_only,
             "escape" => !mods.alt && !mods.control && !mods.platform,
             _ => false,
         };
@@ -237,7 +237,7 @@ impl DiffRenderer {
             return false;
         }
         let target_revision = diff_state.diff_target_rev;
-        let Some(diff_target) = diff_state.diff_target.clone() else {
+        let Some(diff_target) = self.file_action_target(cx).cloned() else {
             return false;
         };
         let DiffTarget::WorkingTree { path, area, .. } = &diff_target else {
@@ -258,7 +258,7 @@ impl DiffRenderer {
             let Some(repo) = this.active_repo() else {
                 return;
             };
-            if this.bound_diff_state(repo).diff_target.as_ref() != Some(&diff_target)
+            if this.file_action_target(cx) != Some(&diff_target)
                 || this.bound_diff_state(repo).diff_target_rev != target_revision
             {
                 return;
@@ -649,7 +649,7 @@ impl DiffRenderer {
             && let Some(repo_id) = self.active_repo_id()
             && let Some(repo) = self.active_repo()
             && !self.bound_diff_state(repo).content_preview
-            && let Some(diff_target) = self.bound_diff_state(repo).diff_target.clone()
+            && let Some(diff_target) = self.file_action_target(cx).cloned()
             && let DiffTarget::WorkingTree { path, area, .. } = &diff_target
         {
             let path = path.clone();
@@ -714,7 +714,7 @@ impl DiffRenderer {
                 .is_focused(window)
             && let Some(repo_id) = self.active_repo_id()
             && let Some(repo) = self.active_repo()
-            && let Some(diff_target) = self.bound_diff_state(repo).diff_target.clone()
+            && let Some(diff_target) = self.file_action_target(cx).cloned()
         {
             let path = match &diff_target {
                 DiffTarget::WorkingTree { path, .. } | DiffTarget::Commit { path, .. } => {
@@ -1688,6 +1688,7 @@ impl DiffRenderer {
         &mut self,
         theme: AppTheme,
         ui_scale_percent: u32,
+        stream_search: Option<components::QuickSearchStatus>,
         cx: &mut gpui::Context<Self>,
     ) -> Option<AnyElement> {
         if !self.diff_search_active {
@@ -1709,10 +1710,7 @@ impl DiffRenderer {
         let panel = components::QuickSearchBar::<Self>::new(
             "diff_search",
             &self.diff_search_bar,
-            match self.stream_body() {
-                Some(stream) => stream.read(cx).search_status(cx),
-                None => self.diff_search_status(),
-            },
+            stream_search.unwrap_or_else(|| self.diff_search_status()),
         )
         .floating()
         .input(
@@ -1800,6 +1798,26 @@ impl DiffRenderer {
         Some(DiffSearchOverlayLayer { child: overlay }.into_any_element())
     }
 
+    fn prepare_stream(
+        &mut self,
+        stream: &Entity<crate::view::panes::diff::stream::DiffStreamView>,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> components::QuickSearchStatus {
+        // The pane's search bar drives the stream's search.
+        let search = (self.diff_search_active && !self.diff_search_query.is_empty())
+            .then(|| (self.diff_search_query.clone(), self.diff_search_options));
+        let step = self.stream.search_step.take();
+        stream.update(cx, |stream, cx| {
+            stream.apply_display_settings(theme, self.diff_engine_override(), cx);
+            stream.set_search(search, cx);
+            if let Some(forward) = step {
+                stream.step_search(forward, cx);
+            }
+            stream.record_rendered_bar(cx)
+        })
+    }
+
     pub(in crate::view) fn diff_view(
         &mut self,
         window: &mut gpui::Window,
@@ -1823,19 +1841,9 @@ impl DiffRenderer {
         let stream = (surface.body == DiffBody::Stream)
             .then(|| self.stream_body().cloned())
             .flatten();
-        if let Some(stream) = &stream {
-            // The pane's search bar drives the stream's search.
-            let search = (self.diff_search_active && !self.diff_search_query.is_empty())
-                .then(|| (self.diff_search_query.clone(), self.diff_search_options));
-            let step = self.stream.search_step.take();
-            stream.update(cx, |stream, cx| {
-                stream.apply_display_settings(theme, cx);
-                stream.set_search(search, cx);
-                if let Some(forward) = step {
-                    stream.step_search(forward, cx);
-                }
-            });
-        }
+        let stream_search = stream
+            .as_ref()
+            .map(|stream| self.prepare_stream(stream, theme, cx));
         let title = match &stream {
             Some(stream) => stream_panel_title(stream.read(cx).title(), theme),
             None => self.diff_panel_title(theme, cx),
@@ -2798,7 +2806,7 @@ impl DiffRenderer {
             .as_ref()
             .is_some_and(|id| id.as_ref() == "diff_editor_menu");
         let diff_search_overlay = (!section)
-            .then(|| self.render_diff_search_overlay(theme, ui_scale_percent, cx))
+            .then(|| self.render_diff_search_overlay(theme, ui_scale_percent, stream_search, cx))
             .flatten();
         let diff_bar = self.diff_bar(repo_id, window, cx);
         let flowing = section && surface.markdown_preview;

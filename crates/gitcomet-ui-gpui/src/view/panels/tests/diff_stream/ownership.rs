@@ -140,10 +140,13 @@ fn a_viewed_conflict_card_leaves_the_bar_no_file_to_act_on(cx: &mut gpui::TestAp
     );
 
     scroll_stream_to(cx, &view, tops[5] + gpui::px(4.0));
-    wait_until(cx, "the card's file to clear the selection", |cx| {
-        sync_store_snapshot(cx, &view);
-        selected_path(cx, &view).is_none()
-    });
+    wait_for_viewed_file(
+        cx,
+        &view,
+        None,
+        None,
+        "the card's file to clear the selection",
+    );
     let state = cx.update(|_, app| view.read(app).store.snapshot());
     assert!(
         state.repos[0].diff_state.stream_scope.is_some(),
@@ -157,10 +160,168 @@ fn a_viewed_conflict_card_leaves_the_bar_no_file_to_act_on(cx: &mut gpui::TestAp
     // On to a plain file: it is selected as viewed again.
     let (_, tops) = stream_scroll(cx, &view);
     scroll_stream_to(cx, &view, tops[6] + gpui::px(4.0));
-    wait_until(cx, "the next file to be selected", |cx| {
-        sync_store_snapshot(cx, &view);
-        selected_path(cx, &view).as_deref() == Some(Path::new("file_06.rs"))
+    wait_for_viewed_file(
+        cx,
+        &view,
+        Some(Path::new("file_06.rs")),
+        None,
+        "the next file to be selected",
+    );
+}
+
+fn submodule(path: &str) -> gitcomet_core::domain::Submodule {
+    gitcomet_core::domain::Submodule {
+        path: path.into(),
+        recorded_head: CommitId("1111111".into()),
+        checked_out_head: None,
+        status: gitcomet_core::domain::SubmoduleStatus::HeadMismatch,
+        branch: None,
+        url: None,
+    }
+}
+
+#[gpui::test]
+fn the_viewed_file_becoming_a_card_and_back_updates_file_actions(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
     });
+    let paths = ["a.rs".to_string()];
+    apply_state(cx, &view, stream_state(&paths, "a.rs"));
+    draw_and_drain_test_window(cx);
+    let renderer = diff_renderer(cx, &view);
+    for (kind, is_submodule) in [
+        (FileStatusKind::Conflicted, false),
+        (FileStatusKind::Modified, false),
+        (FileStatusKind::Modified, true),
+        (FileStatusKind::Modified, false),
+    ] {
+        let mut state = cx.update(|_, app| (*view.read(app).store.snapshot()).clone());
+        let repo = &mut state.repos[0];
+        let card = kind == FileStatusKind::Conflicted || is_submodule;
+        repo.submodules = if is_submodule {
+            Loadable::Ready(vec![submodule("a.rs")].into())
+        } else {
+            Loadable::Ready(Default::default())
+        };
+        repo.status = unstaged_with(&paths, "a.rs", kind);
+        repo.status_rev += 1;
+        if let Loadable::Ready(status) = &repo.status {
+            repo.worktree_status = Loadable::Ready(status.unstaged.clone());
+            repo.worktree_status_rev += 1;
+        }
+        repo.has_unstaged_conflicts = kind == FileStatusKind::Conflicted;
+        apply_state(cx, &view, Arc::new(state));
+        draw_and_drain_test_window(cx);
+        assert_eq!(cx.debug_bounds("diff_stream_card").is_some(), card);
+        if card {
+            cx.update(|_, app| {
+                assert!(
+                    renderer
+                        .update(app, |pane, cx| pane.stage_action(RepoId(7101), cx))
+                        .is_none()
+                );
+            });
+        }
+        let expected = (!card).then(|| Path::new("a.rs"));
+        wait_for_viewed_file(
+            cx,
+            &view,
+            expected,
+            None,
+            &format!("selection after status became {kind:?}, submodule {is_submodule}"),
+        );
+        cx.update(|_, app| {
+            assert!(
+                view.read(app).store.snapshot().repos[0]
+                    .conflict_state
+                    .conflict_file_path
+                    .is_none()
+            );
+            let action = renderer.update(app, |pane, cx| pane.stage_action(RepoId(7101), cx));
+            assert_eq!(action.is_none(), card);
+        });
+    }
+}
+
+#[gpui::test]
+fn file_keys_step_through_a_card_without_selecting_it(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<_> = (0..20).map(|ix| format!("file_{ix:02}.rs")).collect();
+    let mut state = (*stream_state(&paths, &paths[0])).clone();
+    state.repos[0].status = unstaged_with(&paths, &paths[1], FileStatusKind::Conflicted);
+    state.repos[0].has_unstaged_conflicts = true;
+    apply_state(cx, &view, Arc::new(state));
+    draw_and_drain_test_window(cx);
+    focus_diff_panel(cx, &view);
+    let renderer = diff_renderer(cx, &view);
+    for (key, index) in [("f4", 1), ("f4", 2), ("f1", 1), ("f1", 0)] {
+        press_key(cx, key);
+        let target = (index != 1).then(|| Path::new(&paths[index]));
+        wait_for_viewed_file(
+            cx,
+            &view,
+            target,
+            Some(index),
+            "the file key to move to the next heading",
+        );
+        cx.update(|_, app| {
+            renderer.update(app, |pane, cx| {
+                let nav = pane.diff_bar_nav(Some(RepoId(7101)), cx).unwrap();
+                assert_eq!(nav.position, Some((index, paths.len())));
+                assert_eq!(pane.stage_action(RepoId(7101), cx).is_none(), index == 1);
+            });
+        });
+    }
+}
+
+fn wait_for_stream_to_close(cx: &mut gpui::VisualTestContext, view: &gpui::Entity<GitCometView>) {
+    wait_until(cx, "the stream to close", |cx| {
+        sync_store_snapshot(cx, view);
+        cx.update(|_, app| {
+            view.read(app).state.repos[0]
+                .diff_state
+                .stream_scope
+                .is_none()
+        }) && cx.debug_bounds("diff_stream").is_none()
+    });
+}
+
+#[gpui::test]
+fn attaching_to_an_already_empty_status_list_closes_the_stream(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let mut state = stream_state(&[], "gone.rs");
+    Arc::make_mut(&mut state).repos[0].diff_state.diff_target = None;
+    apply_state(cx, &view, state);
+    wait_for_stream_to_close(cx, &view);
+}
+
+#[gpui::test]
+fn switching_to_single_file_on_a_card_removes_the_stream(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    let paths = ["a.rs".to_string()];
+    let mut state = (*stream_state(&paths, "a.rs")).clone();
+    let repo = &mut state.repos[0];
+    repo.diff_state.diff_target = None;
+    repo.status = unstaged_with(&paths, "a.rs", FileStatusKind::Conflicted);
+    repo.has_unstaged_conflicts = true;
+    apply_state(cx, &view, Arc::new(state));
+    draw_and_drain_test_window(cx);
+    assert!(cx.debug_bounds("diff_stream_card").is_some());
+    assert!(selected_path(cx, &view).is_none());
+
+    store.dispatch(gitcomet_state::diff_session::DiffStreamMsg::SetMode {
+        mode: DiffSelectionMode::Single,
+    });
+    wait_for_stream_to_close(cx, &view);
 }
 
 /// A file selected from the status list is held as the selection until the
@@ -292,17 +453,7 @@ fn a_submodule_is_a_card_that_opens_its_summary(cx: &mut gpui::TestAppContext) {
     });
     let paths = vec!["vendor/lib".to_string(), "z.rs".to_string()];
     let mut state = (*stream_state(&paths, "z.rs")).clone();
-    state.repos[0].submodules = Loadable::Ready(
-        vec![gitcomet_core::domain::Submodule {
-            path: "vendor/lib".into(),
-            recorded_head: CommitId("1111111".into()),
-            checked_out_head: None,
-            status: gitcomet_core::domain::SubmoduleStatus::HeadMismatch,
-            branch: None,
-            url: None,
-        }]
-        .into(),
-    );
+    state.repos[0].submodules = Loadable::Ready(vec![submodule("vendor/lib")].into());
     apply_state(cx, &view, Arc::new(state));
     draw_and_drain_test_window(cx);
 

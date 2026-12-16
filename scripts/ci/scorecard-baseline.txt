@@ -46,9 +46,9 @@ fn-lines crates/gitcomet-state/src/store/effects/repo_load.rs::schedule_load_wor
 fn-lines crates/gitcomet-state/src/store/effects/unavailable.rs::send_unavailable_git_effect_result 540 -
 fn-lines crates/gitcomet-state/src/store/mod.rs::with_initial_state 447 -
 fn-lines crates/gitcomet-state/src/store/reducer.rs::reduce_inner 1581 -
-fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 352 -
+fn-lines crates/gitcomet-state/src/store/reducer/actions_emit_effects.rs::repo_command_finished 315 -
 fn-lines crates/gitcomet-state/src/store/reducer/auth.rs::retry_msg_for_repo_command 300 -
-fn-lines crates/gitcomet-state/src/store/reducer/diff_session.rs::reduce_event 345 -
+fn-lines crates/gitcomet-state/src/store/reducer/diff_session.rs::reduce_event 329 -
 fn-lines crates/gitcomet-state/src/store/reducer/external_and_history.rs::repo_externally_changed 170 -
 fn-lines crates/gitcomet-state/src/store/reducer/indexed_history.rs::reduce 248 -
 fn-lines crates/gitcomet-state/src/store/reducer/internal.rs::reduce 537 -
@@ -96,7 +96,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff.rs::render_markdown_d
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff.rs::render_selected_file_diff 347 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_bar.rs::diff_bar 166 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_text.rs::render_text_diff 368 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::diff_view 1128 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::diff_view 1118 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::handle_diff_shortcut 682 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/keep_delete_conflict.rs::render_keep_delete_conflict_resolver 243 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/app_menu.rs::model_with_update_checks_disabled 202 -

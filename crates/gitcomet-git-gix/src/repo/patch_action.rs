@@ -85,23 +85,20 @@ impl GixRepo {
                 "partial patches require a working-tree comparison",
             )));
         };
-        // Only a path with a textconv pays to learn what its diff shows.
-        if let Some(conversion) = self.text_attributes_impl(path)?.textconv
-            && self
-                .diff_file_text_impl_cancellable(
-                    target,
-                    None,
-                    [Some(&conversion); 2],
-                    cancellation,
-                )?
-                .is_some_and(|shown| shown.displays_converted_payload())
-        {
-            return Err(Error::new(ErrorKind::Unsupported(
-                "partial patches are unavailable for converted previews",
-            )));
-        }
+        let source_path = self.diff_source_path(target);
+        let attributes = self.text_attributes_impl(path)?;
+        let old_attributes = source_path
+            .as_deref()
+            .map(|old| self.text_attributes_impl(old))
+            .transpose()?;
+        let sides = [old_attributes.as_ref().unwrap_or(&attributes), &attributes];
         let source = self
-            .diff_file_text_impl_cancellable(target, None, [None, None], cancellation)?
+            .diff_file_text_impl_cancellable(
+                target,
+                source_path.as_deref(),
+                sides.map(|side| side.textconv.as_ref()),
+                cancellation,
+            )?
             .ok_or_else(|| {
                 Error::new(ErrorKind::Unsupported(
                     "partial patches require complete text sources",
@@ -112,14 +109,24 @@ impl GixRepo {
                 "partial patches are unavailable for managed payloads",
             )));
         }
+        if source.displays_converted_payload() {
+            return Err(Error::new(ErrorKind::Unsupported(
+                "partial patches are unavailable for converted previews",
+            )));
+        }
         let absent_old = source.old_source.is_none() && source.old.is_none();
         let old = source_text(source.old_source.as_ref(), source.old)?;
         let new = source_text(source.new_source.as_ref(), source.new)?;
         let mut bytes = run_git_capture_bytes_cancellable(
-            self.build_unified_diff_command_with_policy(target, true),
+            self.build_unified_diff_command_with_policy(target, source_path.as_deref(), true),
             "git diff (exact patch)",
             cancellation,
         )?;
+        if source_path.is_some()
+            && let Some(section) = self.rewrite_section(target, &bytes)
+        {
+            bytes = section.to_vec();
+        }
         if bytes.is_empty() && absent_old && !new.is_empty() {
             let mut file = tempfile::NamedTempFile::new()
                 .map_err(|error| Error::new(ErrorKind::Io(error.kind())))?;
@@ -160,6 +167,7 @@ impl GixRepo {
         let mut attributes = self.git_workdir_cmd();
         attributes
             .args(["check-attr", "-z", "--all", "--"])
+            .args(source_path.as_deref())
             .arg(path);
         let attributes =
             run_git_capture_bytes_cancellable(attributes, "git check-attr", cancellation)?;

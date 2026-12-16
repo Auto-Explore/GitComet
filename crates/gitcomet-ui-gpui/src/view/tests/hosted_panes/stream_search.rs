@@ -271,6 +271,121 @@ fn the_search_bars_next_steps_through_the_streams_matches(cx: &mut gpui::TestApp
     });
 }
 
+#[gpui::test]
+fn background_results_refresh_the_panes_bar_once_settled(cx: &mut gpui::TestAppContext) {
+    let (_dir, store, view, cx) = open_repository_in(
+        cx,
+        Arc::new(gitcomet_git_gix::GixBackend),
+        repository_with_needles(),
+    );
+    stream_unstaged(cx, &view, &store, &["a.rs", "b.rs", "c.rs"]);
+    let stream = cx.update(|_, app| view.read(app).main_pane.read(app).diff_stream.clone());
+    let notifications = std::rc::Rc::new(std::cell::RefCell::new(Vec::new()));
+    let _observer = cx.update(|_, app| {
+        let renderer = view.read(app).diff_renderer.clone();
+        let stream = stream.clone();
+        let notifications = notifications.clone();
+        app.observe(&renderer, move |_, app| {
+            let stream = stream.read(app);
+            notifications.borrow_mut().push((
+                stream.search_status(app).label().to_string(),
+                stream.search_can_step(),
+            ));
+        })
+    });
+    search_for(cx, &view, "needle");
+    settle(cx, &view, &store, "the search to finish", |cx| {
+        stream_label(cx, &view) == "3 in 2 files"
+    });
+    assert!(
+        notifications
+            .borrow()
+            .contains(&("3 in 2 files".to_string(), true))
+    );
+    notifications.borrow_mut().clear();
+    cx.update(|_, app| stream.update(app, |_, cx| cx.notify()));
+    publish(cx, &view, store.snapshot());
+    assert!(
+        notifications.borrow().is_empty(),
+        "unchanged stream redraws leave the pane alone"
+    );
+
+    // Let the section receive a new text format while the parent still
+    // shows the previous one. Only the child draws this frame.
+    let first = cx.update(|_, app| stream.read(app).viewed_text_renderer().unwrap());
+    cx.update(|_, app| first.update(app, |pane, _| pane.set_tab_size_override(Some(8))));
+    store
+        .barrier_for_test()
+        .recv_timeout(Duration::from_secs(3))
+        .unwrap();
+    cx.update(|window, app| {
+        stream.update(app, |stream, cx| {
+            stream.set_state(store.snapshot(), cx);
+            let _ = gpui::Render::render(stream, window, cx);
+        });
+        let pane = first.read(app);
+        assert!(pane.text_format_status().is_some());
+        assert_eq!(pane.effective_tab_size(), (8, "Chosen for this file"));
+    });
+    assert!(
+        !notifications.borrow().is_empty(),
+        "the format chip changed"
+    );
+}
+
+#[gpui::test]
+fn a_loaded_search_destination_waits_for_selection_before_revealing_the_hit(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (_dir, store, view, cx) =
+        open_repository_of(cx, Arc::new(gitcomet_git_gix::GixBackend), 240, [1, 180]);
+    cx.update(|_, app| {
+        view.update(app, |this, cx| {
+            this.set_diff_content_mode(DiffContentMode::Full, cx)
+        })
+    });
+    stream_unstaged(cx, &view, &store, &["a.rs", "b.rs"]);
+    search_for(cx, &view, "edited");
+    settle(cx, &view, &store, "both matches", |cx| {
+        stream_label(cx, &view) == "2 in 2 files"
+    });
+    let stream = cx.update(|_, app| view.read(app).main_pane.read(app).diff_stream.clone());
+    cx.update(|_, app| stream.update(app, |s, cx| s.step_search(true, cx)));
+    settle(cx, &view, &store, "the first match", |cx| {
+        stream_label(cx, &view) == "1 of 2 in 2 files"
+    });
+    let previous = store.snapshot();
+    cx.update(|_, app| stream.update(app, |s, cx| s.step_search(true, cx)));
+    publish(cx, &view, previous);
+    cx.update(|_, app| {
+        let stream = stream.read(app);
+        let destination = stream
+            .loaded_renderers()
+            .into_iter()
+            .find(|pane| {
+                pane.read(app)
+                    .rendered_diff_target()
+                    .and_then(DiffTarget::file_path)
+                    == Some(Path::new("b.rs"))
+            })
+            .expect("the next file is already loaded");
+        assert_eq!(destination.read(app).diff_search_match_ix, None);
+    });
+    settle(
+        cx,
+        &view,
+        &store,
+        "the deep match in the second file",
+        |cx| {
+            cx.update(|_, app| {
+                let stream = stream.read(app);
+                stream.search_status(app).label().as_ref() == "2 of 2 in 2 files"
+                    && stream.scroll_top() > stream.section_tops()[1] + gpui::px(100.0)
+            })
+        },
+    );
+}
+
 /// A stream file's matches come from the search worker, as the pane's own
 /// typing does: asking for them never scans the file in the frame that asks.
 #[gpui::test]
@@ -319,7 +434,7 @@ fn a_stream_files_matches_come_from_the_search_worker(cx: &mut gpui::TestAppCont
 
 /// A repository whose unstaged `wide.rs` has one changed line among lines
 /// far wider than a split column.
-fn repository_with_wide_lines() -> tempfile::TempDir {
+fn repository_with_wide_lines(lines: usize) -> tempfile::TempDir {
     let dir = tempfile::tempdir().expect("tempdir");
     let root = dir.path();
     git(root, &["init", "-q", "-b", "main"]);
@@ -328,7 +443,7 @@ fn repository_with_wide_lines() -> tempfile::TempDir {
     git(root, &["config", "commit.gpgsign", "false"]);
     git(root, &["config", "core.autocrlf", "false"]);
     let wide = |edited: Option<usize>| -> String {
-        (0..12)
+        (0..lines)
             .map(|n| {
                 let word = if Some(n) == edited {
                     "edited "
@@ -353,7 +468,7 @@ fn a_split_sections_columns_scroll_sideways_together(cx: &mut gpui::TestAppConte
     let (_dir, store, view, cx) = open_repository_in(
         cx,
         Arc::new(gitcomet_git_gix::GixBackend),
-        repository_with_wide_lines(),
+        repository_with_wide_lines(12),
     );
     cx.update(|_, app| {
         view.update(app, |this, cx| {
@@ -369,9 +484,16 @@ fn a_split_sections_columns_scroll_sideways_together(cx: &mut gpui::TestAppConte
             stream.loaded_renderers().first().cloned()
         })
     };
-    settle(cx, &view, &store, "the first file to draw its rows", |cx| {
+    let distance = gpui::px(24.0);
+    settle(cx, &view, &store, "both columns to be scrollable", |cx| {
         first(cx).is_some_and(|renderer| {
-            cx.update(|_, app| renderer.update(app, |pane, _| pane.diff_list_len() > 0))
+            cx.update(|_, app| {
+                let pane = renderer.read(app);
+                pane.change_stops_ready()
+                    && [&pane.diff_scroll, &pane.diff_split_right_scroll]
+                        .iter()
+                        .all(|column| column.0.borrow().base_handle.max_offset().x >= distance)
+            })
         })
     });
     let renderer = first(cx).expect("the first file is loaded");
@@ -395,7 +517,7 @@ fn a_split_sections_columns_scroll_sideways_together(cx: &mut gpui::TestAppConte
     cx.update(|_, app| {
         renderer.update(app, |pane, cx| {
             let handle = pane.diff_scroll.0.borrow().base_handle.clone();
-            handle.set_offset(gpui::point(gpui::px(-24.0), handle.offset().y));
+            handle.set_offset(gpui::point(-distance, handle.offset().y));
             cx.notify();
         })
     });
@@ -403,9 +525,69 @@ fn a_split_sections_columns_scroll_sideways_together(cx: &mut gpui::TestAppConte
 
     assert_eq!(
         columns(cx),
-        (gpui::px(-24.0), gpui::px(-24.0)),
+        (-distance, -distance),
         "the right column follows the left"
     );
+}
+
+#[gpui::test]
+fn dragging_past_the_stream_scrolls_the_viewport_and_the_column(cx: &mut gpui::TestAppContext) {
+    let (_dir, store, view, cx) = open_repository_in(
+        cx,
+        Arc::new(gitcomet_git_gix::GixBackend),
+        repository_with_wide_lines(100),
+    );
+    cx.update(|_, app| {
+        view.update(app, |this, cx| {
+            this.set_diff_view_mode(DiffViewMode::Inline, cx);
+            this.set_diff_content_mode(DiffContentMode::Full, cx);
+            this.set_diff_word_wrap(false, cx);
+        })
+    });
+    stream_unstaged(cx, &view, &store, &["wide.rs"]);
+    let stream = cx.update(|_, app| view.read(app).main_pane.read(app).diff_stream.clone());
+    settle(
+        cx,
+        &view,
+        &store,
+        "both axes to have a scroll range",
+        |cx| {
+            cx.update(|_, app| {
+                stream
+                    .read(app)
+                    .viewed_text_renderer()
+                    .is_some_and(|renderer| {
+                        let pane = renderer.read(app);
+                        pane.change_stops_ready()
+                            && pane.stream_scroll().unwrap().max_offset().y > gpui::px(0.0)
+                            && pane.diff_scroll.0.borrow().base_handle.max_offset().x
+                                > gpui::px(0.0)
+                    })
+            })
+        },
+    );
+    let (parent, column) = cx.update(|_, app| {
+        let renderer = stream.read(app).viewed_text_renderer().unwrap();
+        renderer.update(app, |pane, cx| {
+            let parent = pane.stream_scroll().unwrap().clone();
+            let column = pane.diff_scroll.0.borrow().base_handle.clone();
+            let mouse = gpui::point(
+                column.bounds().right() + gpui::px(20.0),
+                parent.bounds().bottom() + gpui::px(20.0),
+            );
+            pane.diff_text_selecting = true;
+            pane.begin_diff_text_scroll_tracking(mouse, cx);
+            (parent, column)
+        })
+    });
+    cx.run_until_parked();
+    cx.executor()
+        .advance_clock(crate::kit::drag_autoscroll::DRAG_AUTOSCROLL_TICK);
+    cx.run_until_parked();
+    assert!(parent.offset().y < gpui::px(0.0));
+    assert_eq!(parent.offset().x, gpui::px(0.0));
+    assert!(column.offset().x < gpui::px(0.0));
+    assert_eq!(column.offset().y, gpui::px(0.0));
 }
 
 /// A file on screen is edited on disk while the search is open: its count
@@ -452,6 +634,52 @@ fn a_file_edited_on_screen_is_counted_again(cx: &mut gpui::TestAppContext) {
         stream.scroll_top()
     });
     assert_eq!(after, top, "the recount scrolls nothing");
+}
+
+#[gpui::test]
+fn staging_a_line_refreshes_the_live_section_without_a_monitor(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::DiffLineKind;
+    let (dir, store, view, cx) = open_repository_in(
+        cx,
+        Arc::new(gitcomet_git_gix::GixBackend),
+        repository_with_needles(),
+    );
+    cx.update(|_, app| {
+        view.update(app, |this, cx| {
+            this.set_diff_view_mode(DiffViewMode::Inline, cx);
+            this.set_diff_engine(gitcomet_core::diff_engine::DiffEngine::LineByLine, cx);
+        });
+    });
+    stream_unstaged(cx, &view, &store, &["a.rs", "b.rs", "c.rs"]);
+    let stream = cx.update(|_, app| view.read(app).main_pane.read(app).diff_stream.clone());
+    let first = cx.update(|_, app| stream.read(app).viewed_text_renderer().unwrap());
+    let added = |cx: &mut gpui::VisualTestContext, expected: &[&str]| {
+        cx.update(|_, app| {
+            let pane = first.read(app);
+            let Some(Loadable::Ready(diff)) = pane.rendered_patch_diff_loadable() else {
+                return false;
+            };
+            pane.stream_file_loaded()
+                && pane.change_stops_ready()
+                && diff
+                    .lines
+                    .iter()
+                    .filter(|row| row.kind == DiffLineKind::Add)
+                    .map(|row| row.text.as_ref())
+                    .eq(expected.iter().copied())
+        })
+    };
+    settle(cx, &view, &store, "both edits", |cx| {
+        added(cx, &["+first needle", "+second needle"])
+    });
+    let row = row_with_lines(&first, (None, Some(3)), cx);
+    cx.update(|_, app| stage_row(&first, row, app));
+    settle(cx, &view, &store, "only the remaining edit", |cx| {
+        added(cx, &["+second needle"])
+    });
+    let index = staged(&dir);
+    assert!(index.contains("+first needle"), "{index}");
+    assert!(!index.contains("+second needle"), "{index}");
 }
 
 /// A reload keeps the rows it is about to replace on screen. A search asked

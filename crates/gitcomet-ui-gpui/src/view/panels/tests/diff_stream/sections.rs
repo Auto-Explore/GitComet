@@ -44,6 +44,50 @@ fn a_section_that_loads_again_reads_a_new_session(cx: &mut gpui::TestAppContext)
     assert_eq!(open, (false, true));
 }
 
+#[gpui::test]
+fn a_tab_size_chosen_through_the_section_survives_unloading(cx: &mut gpui::TestAppContext) {
+    use crate::view::test_support::drain_store_worker;
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    let paths: Vec<_> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, &paths[0]));
+    let viewed = |cx: &mut gpui::VisualTestContext| {
+        drain_store_worker(&view, cx);
+        sync_store_snapshot(cx, &view);
+        cx.update(|_, app| {
+            view.read(app)
+                .main_pane
+                .read(app)
+                .diff_stream
+                .read(app)
+                .viewed_text_renderer()
+                .unwrap()
+        })
+    };
+    let first = viewed(cx);
+    cx.update(|_, app| first.update(app, |pane, _| pane.set_tab_size_override(Some(8))));
+    let (_, tops) = stream_scroll(cx, &view);
+    scroll_stream_to(cx, &view, tops[30]);
+    let other = viewed(cx);
+    cx.update(|_, app| {
+        assert!(!renderers_of(&view, app).contains(&first));
+        assert_ne!(
+            other.read(app).effective_tab_size().1,
+            "Chosen for this file"
+        );
+    });
+    scroll_stream_to(cx, &view, gpui::px(0.0));
+    let reopened = viewed(cx);
+    assert_ne!(first, reopened);
+    cx.update(|_, app| {
+        assert_eq!(
+            reopened.read(app).effective_tab_size(),
+            (8, "Chosen for this file")
+        );
+    });
+}
+
 /// Selects the second file and gives its section the keyboard focus, as a
 /// press in its rows does. Returns the file's target.
 fn focus_second_file(
@@ -566,6 +610,17 @@ fn the_editor_chord_in_a_focused_file_opens_the_panes_editor(cx: &mut gpui::Test
     draw_and_drain_test_window(cx);
     focus_second_file(cx, &view);
 
+    cx.update(|window, app| {
+        let section = renderers_of(&view, app)[1].clone();
+        for chord in ["ctrl-e", "cmd-e"] {
+            let key = gpui::Keystroke::parse(chord).unwrap();
+            let handled = section.update(app, |pane, cx| {
+                pane.extension_editor_available = true;
+                pane.handle_diff_shortcut(&key, window, cx)
+            });
+            assert!(!handled, "{chord} must reach the enclosing pane");
+        }
+    });
     press_key(cx, "alt-e");
 
     wait_until(cx, "the pane's editor to open", |cx| {
@@ -672,6 +727,35 @@ fn a_deleted_worktree_file_cannot_open_an_empty_editor(cx: &mut gpui::TestAppCon
             );
         });
     }
+}
+
+#[gpui::test]
+fn a_deferred_file_can_only_be_edited_after_show_diff(cx: &mut gpui::TestAppContext) {
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    apply_state(
+        cx,
+        &view,
+        super::previews::counted_stream(&["large.rs".into()], FileStatusKind::Modified, 5_001),
+    );
+    draw_and_drain_test_window(cx);
+    let renderer = diff_renderer(cx, &view);
+    let editable = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_, app| {
+            renderer
+                .read(app)
+                .editable_path_for_current_target(app)
+                .is_some()
+        })
+    };
+    assert!(cx.debug_bounds("diff_stream_card").is_some());
+    assert!(cx.debug_bounds("diff_stream_file_edit").is_none());
+    assert!(!editable(cx));
+    choose_heading_action(cx, "diff_stream_card_action");
+    assert!(cx.debug_bounds("diff_stream_card").is_none());
+    assert!(cx.debug_bounds("diff_stream_file_edit").is_some());
+    assert!(editable(cx));
 }
 
 /// Edit is offered by the single-file control's rules: not for a picture,

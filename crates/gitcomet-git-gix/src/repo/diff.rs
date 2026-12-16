@@ -67,7 +67,7 @@ impl GixRepo {
         )
     }
 
-    fn diff_source_path<'a>(&self, target: &'a DiffTarget) -> Option<Cow<'a, Path>> {
+    pub(super) fn diff_source_path<'a>(&self, target: &'a DiffTarget) -> Option<Cow<'a, Path>> {
         let DiffTarget::WorkingTree {
             path,
             area: DiffArea::Staged,
@@ -81,7 +81,11 @@ impl GixRepo {
     }
 
     fn build_unified_diff_command(&self, target: &DiffTarget) -> Command {
-        self.build_unified_diff_command_with_policy(target, false)
+        self.build_unified_diff_command_with_policy(
+            target,
+            self.diff_source_path(target).as_deref(),
+            false,
+        )
     }
 
     /// The unified diff command for `target`, and the index it reads when that
@@ -129,6 +133,7 @@ impl GixRepo {
     pub(super) fn build_unified_diff_command_with_policy(
         &self,
         target: &DiffTarget,
+        source: Option<&Path>,
         exact: bool,
     ) -> Command {
         let mut cmd = self.git_workdir_cmd();
@@ -167,7 +172,10 @@ impl GixRepo {
         match target {
             DiffTarget::WorkingTree { path, area, .. } => {
                 if exact {
-                    cmd.args(["--unified=3", "--no-renames"]);
+                    cmd.arg("--unified=3");
+                    if source.is_none() {
+                        cmd.arg("--no-renames");
+                    }
                 }
                 if matches!(area, DiffArea::Unstaged) && !exact {
                     // Match the staged view on Windows by suppressing CR-at-EOL-only
@@ -176,9 +184,9 @@ impl GixRepo {
                 }
                 if matches!(area, DiffArea::Staged) {
                     cmd.arg("--cached");
-                    if !exact && let Some(source) = self.diff_source_path(target) {
+                    if let Some(source) = source {
                         cmd.arg("--find-renames");
-                        push_literal_paths(&mut cmd, [source.as_ref(), path.as_path()]);
+                        push_literal_paths(&mut cmd, [source, path.as_path()]);
                         return cmd;
                     }
                 }
@@ -266,7 +274,11 @@ impl GixRepo {
         Ok((bytes, notice))
     }
 
-    fn rewrite_section<'a>(&self, target: &DiffTarget, bytes: &'a [u8]) -> Option<&'a [u8]> {
+    pub(super) fn rewrite_section<'a>(
+        &self,
+        target: &DiffTarget,
+        bytes: &'a [u8],
+    ) -> Option<&'a [u8]> {
         use gix::bstr::ByteSlice;
         if target.old_file_path().is_none()
             && !matches!(

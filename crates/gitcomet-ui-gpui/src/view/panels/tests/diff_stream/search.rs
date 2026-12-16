@@ -253,6 +253,48 @@ fn another_layout_is_searched_again(cx: &mut gpui::TestAppContext) {
     assert_eq!(search_reads(cx, &view).1, read + paths.len());
 }
 
+#[gpui::test]
+fn a_temporary_engine_reaches_existing_and_new_files_and_recounts(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::diff_engine::DiffEngine;
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) = cx.add_window_view(|window, cx| {
+        super::super::super::GitCometView::new(store, events, None, window, cx)
+    });
+    let paths: Vec<String> = (0..32).map(|ix| format!("file_{ix:02}.rs")).collect();
+    apply_state(cx, &view, stream_state(&paths, &paths[0]));
+    draw_and_drain_test_window(cx);
+    search_stream(cx, &view, "needle", DiffSearchOptions::default());
+    wait_for_search(cx, &view, paths.len());
+    let renderer = diff_renderer(cx, &view);
+    let default = cx.update(|_, app| renderer.read(app).effective_diff_engine());
+    let other = match default {
+        DiffEngine::Difftastic => DiffEngine::LineByLine,
+        DiffEngine::LineByLine => DiffEngine::Difftastic,
+    };
+    let check = |cx: &mut gpui::VisualTestContext, engine| {
+        cx.update(|_, app| {
+            let sections = renderers_of(&view, app);
+            assert!(!sections.is_empty());
+            for section in sections {
+                assert_eq!(section.read(app).effective_diff_engine(), engine);
+            }
+        });
+    };
+    for engine in [Some(other), None] {
+        let read = search_reads(cx, &view).1;
+        cx.update(|_, app| {
+            renderer.update(app, |pane, cx| pane.set_diff_engine_override(engine, cx));
+        });
+        draw_and_drain_test_window(cx);
+        check(cx, engine.unwrap_or(default));
+        wait_for_search(cx, &view, paths.len());
+        assert_eq!(search_reads(cx, &view).1, read + paths.len());
+        let (_, tops) = stream_scroll(cx, &view);
+        scroll_stream_to(cx, &view, if engine.is_some() { tops[25] } else { tops[0] });
+        check(cx, engine.unwrap_or(default));
+    }
+}
+
 /// An expression that does not compile is reported as such, and no file is
 /// opened to search for it.
 #[gpui::test]

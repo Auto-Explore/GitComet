@@ -92,6 +92,7 @@ impl DiffState {
     pub(crate) fn set_stream_scope(&mut self, scope: Option<super::StreamScope>) {
         if self.stream_scope != scope {
             self.stream_scope = scope;
+            self.diff_state_rev = self.diff_state_rev.wrapping_add(1);
             self.stream_text_overrides = None;
             if let Some(open) = self.text_override.clone() {
                 self.remember_stream_override(&open.path, open.value);
@@ -737,6 +738,30 @@ impl RepoState {
             self.diff_state.set_stream_scope(None);
         }
         self.diff_state.diff_target = target;
+    }
+
+    pub(crate) fn record_file_text_override(
+        &mut self,
+        path: &std::path::Path,
+        value: TextOverride,
+    ) {
+        self.diff_state.remember_stream_override(path, value);
+        if self
+            .diff_state
+            .diff_target
+            .as_ref()
+            .and_then(DiffTarget::file_path)
+            != Some(path)
+            || self.diff_state.text_override_for(path).unwrap_or_default() == value
+        {
+            return;
+        }
+        self.diff_state.text_override = (!value.is_empty()).then(|| OpenFileTextOverride {
+            path: path.to_owned(),
+            value,
+        });
+        self.bump_text_override_rev();
+        self.bump_diff_state_rev();
     }
 
     pub(crate) fn bump_text_override_rev(&mut self) {

@@ -3,7 +3,7 @@ use gitcomet_core::domain::{CommitId, DiffArea, DiffTarget, FileStatus};
 use std::path::Path;
 
 /// How the window shows History's selected diff.
-#[derive(Clone, Copy, Debug, Default, Eq, PartialEq)]
+#[derive(Clone, Copy, Debug, Default, Eq, Hash, PartialEq)]
 pub enum DiffSelectionMode {
     /// One file at a time; the selection loads its own content.
     #[default]

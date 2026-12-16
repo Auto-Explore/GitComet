@@ -88,6 +88,19 @@ impl DiffRenderer {
         })
     }
 
+    pub(super) fn file_action_target(&self, cx: &App) -> Option<&DiffTarget> {
+        let target = self
+            .bound_diff_state(self.active_repo()?)
+            .diff_target
+            .as_ref()?;
+        if let Some(stream) = self.stream_body()
+            && stream.read(cx).viewed_target() != Some(target)
+        {
+            return None;
+        }
+        Some(target)
+    }
+
     /// What the bar's Stage button would do, the same as Space: `None` unless
     /// the window's own pane shows a working-tree file's diff outside the
     /// conflict resolver and staging is allowed.
@@ -111,7 +124,7 @@ impl DiffRenderer {
         if diff_state.content_preview {
             return None;
         }
-        let DiffTarget::WorkingTree { path, area, .. } = diff_state.diff_target.as_ref()? else {
+        let DiffTarget::WorkingTree { path, area, .. } = self.file_action_target(cx)? else {
             return None;
         };
         let (area, path) = (*area, path.clone());

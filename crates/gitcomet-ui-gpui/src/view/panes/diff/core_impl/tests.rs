@@ -25,6 +25,32 @@ fn bare_mode_change_invalidates_the_open_diff_without_losing_its_target() {
 }
 
 #[test]
+fn notify_fingerprint_tracks_stream_mode_and_scope_without_a_selection() {
+    use gitcomet_state::model::{DiffSelectionMode, StreamScope};
+
+    let mut state = AppState::test_default();
+    state.active_repo = Some(RepoId(1));
+    state.repos.push(RepoState::new_opening(
+        RepoId(1),
+        gitcomet_core::domain::RepoSpec {
+            workdir: "/tmp/stream".into(),
+        },
+    ));
+    let fingerprint = |state: &AppState| {
+        DiffRenderer::notify_fingerprint_for(&DiffPaneInput::selected(Arc::new(state.clone())))
+    };
+    state.diff_selection_mode = DiffSelectionMode::Stream;
+    let empty = fingerprint(&state);
+    state.repos[0].diff_state.stream_scope = Some(StreamScope::Worktree {
+        area: DiffArea::Staged,
+    });
+    let stream = fingerprint(&state);
+    assert_ne!(empty, stream);
+    state.diff_selection_mode = DiffSelectionMode::Single;
+    assert_ne!(stream, fingerprint(&state));
+}
+
+#[test]
 fn notify_fingerprint_tracks_line_stats_for_the_open_diff_area() {
     let repo_id = RepoId(1);
     let mut state = AppState::test_default();

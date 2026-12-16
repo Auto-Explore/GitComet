@@ -39,6 +39,15 @@ pub(in crate::view) enum StreamBody {
     Deferred,
 }
 
+impl StreamEntry {
+    pub(super) fn selection_target(&self) -> Option<&DiffTarget> {
+        match self.body {
+            StreamBody::Diff | StreamBody::Deferred => Some(&self.target),
+            StreamBody::Conflict | StreamBody::Submodule => None,
+        }
+    }
+}
+
 /// Changed lines past which a file's diff waits to be asked for. A diff
 /// this long is rarely read line by line, and its rows would be most of
 /// the stream.

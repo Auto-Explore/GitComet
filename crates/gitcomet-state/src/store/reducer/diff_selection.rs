@@ -223,7 +223,6 @@ pub(super) fn set_diff_selection_mode(
                     // Its section loads its own copy; a read still running
                     // for the selection is dropped when it completes.
                     repo.diff_state.release_selected_content();
-                    repo.bump_diff_state_rev();
                 }
                 repo.diff_state.set_stream_scope(scope);
             }
@@ -1256,11 +1255,7 @@ pub(super) fn set_text_override(
     if previous.unwrap_or_default() == value {
         return Vec::new();
     }
-    repo_state.diff_state.remember_stream_override(&path, value);
-    repo_state.diff_state.text_override =
-        (!value.is_empty()).then_some(crate::model::OpenFileTextOverride { path, value });
-    repo_state.bump_text_override_rev();
-    repo_state.bump_diff_state_rev();
+    repo_state.record_file_text_override(&path, value);
     if previous.and_then(|previous| previous.encoding) == value.encoding {
         return Vec::new();
     }

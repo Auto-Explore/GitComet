@@ -438,6 +438,32 @@ fn selected_path(
     })
 }
 
+fn wait_for_viewed_file(
+    cx: &mut gpui::VisualTestContext,
+    view: &gpui::Entity<super::super::GitCometView>,
+    expected: Option<&Path>,
+    heading: Option<usize>,
+    why: &str,
+) {
+    wait_until(cx, why, |cx| {
+        sync_store_snapshot(cx, view);
+        // The worker can already be ahead of the frame we just drew.
+        let selected = cx.update(|_, app| {
+            view.read(app).state.repos[0]
+                .diff_state
+                .diff_target
+                .as_ref()
+                .and_then(DiffTarget::file_path)
+                == expected
+        });
+        selected
+            && heading.is_none_or(|ix| {
+                let (top, tops) = stream_scroll(cx, view);
+                tops.get(ix) == Some(&top)
+            })
+    });
+}
+
 #[gpui::test]
 fn file_and_change_keys_move_the_stream(cx: &mut gpui::TestAppContext) {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
@@ -447,26 +473,11 @@ fn file_and_change_keys_move_the_stream(cx: &mut gpui::TestAppContext) {
     let paths: Vec<String> = (0..40).map(|ix| format!("file_{ix:02}.rs")).collect();
     apply_state(cx, &view, stream_state(&paths, "file_00.rs"));
     draw_and_drain_test_window(cx);
-    cx.update(|window, app| {
-        let handle = view
-            .read(app)
-            .diff_renderer
-            .read(app)
-            .diff_panel_focus_handle
-            .clone();
-        window.focus(&handle, app);
-    });
+    focus_diff_panel(cx, &view);
     let (_, tops) = stream_scroll(cx, &view);
     // The key's file is selected, and the stream has scrolled to it.
     let wait_for = |cx: &mut gpui::VisualTestContext, ix: usize, why: &'static str| {
-        let path = std::path::PathBuf::from(&paths[ix]);
-        wait_until(cx, why, |cx| {
-            // The fixture's view takes the store's state when asked.
-            sync_store_snapshot(cx, &view);
-            // Heights settle as files load, so the tops are read afresh.
-            let (top, tops) = stream_scroll(cx, &view);
-            selected_path(cx, &view).as_ref() == Some(&path) && top == tops[ix]
-        });
+        wait_for_viewed_file(cx, &view, Some(Path::new(&paths[ix])), Some(ix), why);
     };
 
     press_key(cx, "f4");
@@ -481,6 +492,15 @@ fn file_and_change_keys_move_the_stream(cx: &mut gpui::TestAppContext) {
     wait_for(cx, 1, "Shift-F7 crosses into the previous file");
     press_key(cx, "f1");
     wait_for(cx, 0, "F1 selects the previous file and scrolls to it");
+    for (key, index) in [
+        ("alt-down", 1),
+        ("alt-down", 2),
+        ("alt-up", 1),
+        ("alt-up", 0),
+    ] {
+        press_key(cx, key);
+        wait_for(cx, index, "each Alt+arrow steps one file");
+    }
 
     // PageDown pages the stream, not a single file.
     press_key(cx, "pagedown");

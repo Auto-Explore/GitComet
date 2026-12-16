@@ -53,6 +53,7 @@ impl DiffRenderer {
             }
             diff.diff_target_rev.hash(&mut hasher);
             diff.diff_state_rev.hash(&mut hasher);
+            diff.stream_scope.hash(&mut hasher);
             diff.diff_rev.hash(&mut hasher);
             diff.diff_file_rev.hash(&mut hasher);
         }
@@ -65,7 +66,7 @@ impl DiffRenderer {
                 .as_ref()
                 .map(|snapshot| snapshot.revision)
                 .hash(&mut hasher);
-            diff.diff_state_rev.hash(&mut hasher);
+            state.diff_selection_mode.hash(&mut hasher);
             // How the file is read: a new choice or new attributes re-read it.
             diff.text_override_rev.hash(&mut hasher);
             diff.text_attributes_rev.hash(&mut hasher);

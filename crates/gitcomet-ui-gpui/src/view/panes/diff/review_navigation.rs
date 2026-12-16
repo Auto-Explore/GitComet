@@ -125,7 +125,9 @@ impl DiffRenderer {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> bool {
-        if self.consume_pending_review_jump() || self.review_diff_is_loading() {
+        if self.stream_body().is_none()
+            && (self.consume_pending_review_jump() || self.review_diff_is_loading())
+        {
             return true;
         }
         let Some(repo) = self.active_repo_id() else {

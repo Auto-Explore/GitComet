@@ -240,6 +240,7 @@ impl DiffStreamView {
         {
             return false;
         }
+        let preferences = self.preferences(cx);
         let section = &mut self.sections[ix];
         let Some(renderer) = section.renderer().cloned() else {
             return false;
@@ -278,7 +279,6 @@ impl DiffStreamView {
         if let Some(search) = &mut self.search {
             search.forget(&section.entry.key);
         }
-        let preferences = self.environment.preferences.read(cx);
         renderer.update(cx, |pane, cx| {
             pane.stream_search_clear();
             if let Action::Preview(kind, mode) = action {

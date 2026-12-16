@@ -1170,6 +1170,31 @@ impl GixRepo {
             .map(|(path, _)| path)
             .collect();
 
+        // A reset can replace a directory with a file or the reverse. Check
+        // both directions after expanding renames, before the first batch.
+        let reset_paths = |paths: &[&Path]| {
+            if paths.is_empty() {
+                return Ok(());
+            }
+            if !conflicted.is_empty()
+                && let Some(conflict) = super::status::overlapping_index_path(
+                    &paths.iter().copied().collect(),
+                    &conflicted,
+                )
+            {
+                return Err(Error::new(ErrorKind::Backend(format!(
+                    "Cannot unstage these changes without resetting the conflict at {}.",
+                    conflict.display()
+                ))));
+            }
+            run_git_simple_with_paths(
+                &self.spec.workdir,
+                "git reset HEAD",
+                &["reset", "HEAD"],
+                paths,
+            )
+        };
+
         if paths.is_empty() {
             if head.is_some() {
                 // A bare `git reset` would also end a conflict-free operation
@@ -1189,15 +1214,7 @@ impl GixRepo {
                 // leaving MERGE_HEAD and every worktree file untouched.
                 let staged = self.staged_index_paths_impl()?;
                 let staged_paths: Vec<&Path> = staged.iter().map(|path| path.as_path()).collect();
-                if staged_paths.is_empty() {
-                    return Ok(());
-                }
-                return run_git_simple_with_paths(
-                    &self.spec.workdir,
-                    "git reset HEAD",
-                    &["reset", "HEAD"],
-                    &staged_paths,
-                );
+                return reset_paths(&staged_paths);
             }
 
             let mut cmd = self.git_workdir_cmd();
@@ -1216,18 +1233,8 @@ impl GixRepo {
 
         if let Some(head) = head {
             let sources = self.staged_rename_sources(&repo, head, &requested)?;
-            requested.extend(
-                sources
-                    .iter()
-                    .map(PathBuf::as_path)
-                    .filter(|path| !conflicted.contains(*path)),
-            );
-            run_git_simple_with_paths(
-                &self.spec.workdir,
-                "git reset HEAD",
-                &["reset", "HEAD"],
-                &requested,
-            )
+            requested.extend(sources.iter().map(PathBuf::as_path));
+            reset_paths(&requested)
         } else {
             run_git_simple_with_paths(
                 &self.spec.workdir,

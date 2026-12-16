@@ -537,6 +537,27 @@ fn diff_selection_after_status_action(state: &mut AppState, path: &str) {
 }
 
 #[test]
+fn leaving_a_targetless_stream_marks_the_diff_changed() {
+    let mut state = submodule_stream_state();
+    select(&mut state, unstaged("a.rs"));
+    report_viewed(&mut state, unstaged("vendor/lib"));
+    let before = repo(&state).diff_state.diff_state_rev;
+    assert!(repo(&state).diff_state.diff_target.is_none());
+    assert!(repo(&state).diff_state.stream_scope.is_some());
+
+    let effects = dispatch(
+        &mut state,
+        DiffStreamMsg::SetMode {
+            mode: DiffSelectionMode::Single,
+        },
+    );
+
+    assert_eq!(content_loads(&effects), 0);
+    assert!(repo(&state).diff_state.stream_scope.is_none());
+    assert_ne!(repo(&state).diff_state.diff_state_rev, before);
+}
+
+#[test]
 fn leaving_stream_mode_loads_the_selected_file_once() {
     let mut state = stream_state(DiffSelectionMode::Stream);
     select(&mut state, unstaged("a.rs"));
@@ -866,6 +887,66 @@ fn open_section(
     (view, effects)
 }
 
+#[test]
+fn partial_changes_refresh_live_and_loading_sections_without_watcher_events() {
+    use crate::diff_session::{DiffSessionContent, DiffSessionMsg};
+    use crate::msg::{InternalMsg, RepoCommandKind};
+    use gitcomet_core::domain::Diff;
+
+    for command in [
+        RepoCommandKind::StageHunk,
+        RepoCommandKind::UnstageHunk,
+        RepoCommandKind::ApplyWorktreePatch { reverse: true },
+    ] {
+        let mut state = stream_state(DiffSelectionMode::Stream);
+        select(&mut state, unstaged("a.rs"));
+        let (live, _) = open_section(&mut state, "a.rs");
+        let (loading, _) = open_section(&mut state, "b.rs");
+        let lifetime = repo(&state).lifetime();
+        let generation = repo(&state).diff_sessions[&live].generation;
+        for content in [
+            DiffSessionContent::Attributes(Ok(Default::default())),
+            DiffSessionContent::FileText(Ok(None)),
+            DiffSessionContent::Patch(Ok(Diff::from_unified(
+                unstaged("a.rs"),
+                "diff --git a/a.rs b/a.rs\n",
+            ))),
+        ] {
+            dispatch(
+                &mut state,
+                Msg::DiffSession(DiffSessionMsg::Loaded {
+                    repo_id: REPO,
+                    view: live,
+                    lifetime,
+                    generation,
+                    content,
+                }),
+            );
+        }
+        assert!(!repo(&state).diff_sessions[&live].is_loading());
+        report_viewed(&mut state, unstaged("b.rs"));
+        let before = (
+            repo(&state).diff_base_rev,
+            repo(&state).local_worktree_write_rev,
+        );
+        let effects = dispatch(
+            &mut state,
+            Msg::Internal(InternalMsg::RepoCommandFinished {
+                repo_id: REPO,
+                command,
+                result: Ok(Default::default()),
+            }),
+        );
+
+        assert_eq!(content_loads(&effects), 0);
+        assert_eq!(session_encodings(&effects, live), vec![None], "{effects:?}");
+        let repo = repo(&state);
+        assert!(repo.diff_sessions[&live].diff_reload_in_flight);
+        assert!(repo.diff_sessions[&loading].refresh_queued);
+        assert_ne!((repo.diff_base_rev, repo.local_worktree_write_rev), before);
+    }
+}
+
 /// The user's encoding for the selected file is the repository's; a section
 /// opened for that file must read with it, not with the default again.
 #[test]
@@ -946,6 +1027,54 @@ fn reselecting_a_file_takes_back_the_override_its_section_reads_with() {
         repo(&state).diff_state.text_override_for(Path::new("a.rs")),
         Some(koi8())
     );
+}
+
+#[test]
+fn a_bound_sections_tab_size_survives_unloading_and_can_be_cleared() {
+    use crate::diff_session::DiffSessionMsg;
+    use gitcomet_core::text_format::TextOverride;
+
+    let mut state = stream_state(DiffSelectionMode::Stream);
+    select(&mut state, unstaged("a.rs"));
+    let (a, _) = open_section(&mut state, "a.rs");
+    let (pane, _) = open_pane_session(&mut state, "a.rs");
+    let lifetime = repo(&state).lifetime();
+    let path = Path::new("a.rs");
+    let set = |view, value| {
+        Msg::DiffSession(DiffSessionMsg::SetTextOverride {
+            repo_id: REPO,
+            lifetime,
+            view,
+            path: path.into(),
+            value,
+        })
+    };
+    let close = |view| DiffStreamMsg::Window {
+        repo_id: REPO,
+        lifetime,
+        open: Vec::new(),
+        close: vec![view],
+    };
+    let tabs = TextOverride {
+        tab_size: Some(8),
+        ..Default::default()
+    };
+    let effects = dispatch(&mut state, set(a, tabs));
+    assert!(session_encodings(&effects, a).is_empty());
+    assert_eq!(repo(&state).diff_state.text_override_for(path), Some(tabs));
+    assert_eq!(repo(&state).diff_sessions[&pane].text_override, None);
+    report_viewed(&mut state, unstaged("b.rs"));
+    dispatch(&mut state, close(a));
+    let (reopened, _) = open_section(&mut state, "a.rs");
+    assert_eq!(
+        repo(&state).diff_sessions[&reopened].text_override_for(path),
+        Some(tabs)
+    );
+    dispatch(&mut state, set(reopened, TextOverride::default()));
+    assert_eq!(repo(&state).diff_state.text_override, None);
+    dispatch(&mut state, close(reopened));
+    let (cleared, _) = open_section(&mut state, "a.rs");
+    assert_eq!(repo(&state).diff_sessions[&cleared].text_override, None);
 }
 
 #[test]
