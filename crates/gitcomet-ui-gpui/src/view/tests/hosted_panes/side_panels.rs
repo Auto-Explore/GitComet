@@ -82,7 +82,10 @@ fn the_example_moves_one_live_diff_and_a_review_log_without_recreating_the_diff(
         "context_menu_right_edge",
     );
     assert!(cx.debug_bounds("example_review_log").is_some());
-    assert!(cx.debug_bounds(log).unwrap().right() < cx.debug_bounds(diff).unwrap().left());
+    assert_eq!(
+        cx.debug_bounds(log).unwrap().right(),
+        cx.debug_bounds(diff).unwrap().left()
+    );
     choose(
         cx,
         "example_changes_diff_position",

@@ -10,7 +10,9 @@ pub(in crate::view) struct PanelRow {
     pub(in crate::view) right_edge: Vec<AnyElement>,
     split_left: Vec<AnyElement>,
     split_right: Vec<AnyElement>,
+    pub(in crate::view) edge_dividers: Vec<AnyElement>,
     pub(in crate::view) left_offset: Pixels,
+    right_offset: Pixels,
     pub(in crate::view) canvas_width: Option<Pixels>,
 }
 
@@ -41,16 +43,13 @@ impl PanelRow {
             .into_any_element()
     }
 
-    fn push(&mut self, panel: &Panel, width: Pixels, divider: AnyElement, gap: Pixels) {
-        let target = match panel.placement {
-            SidePanelPlacement::LeftEdge => {
-                self.left_offset += width + gap;
-                &mut self.left_edge
-            }
-            SidePanelPlacement::RightEdge => &mut self.right_edge,
-            SidePanelPlacement::SplitLeft => &mut self.split_left,
-            SidePanelPlacement::SplitRight => &mut self.split_right,
-        };
+    fn push(
+        &mut self,
+        panel: &Panel,
+        width: Pixels,
+        divider: gpui::Stateful<gpui::Div>,
+        handle_width: Pixels,
+    ) {
         let feature = panel.feature.clone();
         let body = div()
             .id(SharedString::from(format!("side_panel_{feature}")))
@@ -61,7 +60,27 @@ impl PanelRow {
             .overflow_hidden()
             .child((panel.mount)())
             .into_any_element();
-        target.extend([body, divider]);
+        match panel.placement {
+            SidePanelPlacement::SplitLeft => {
+                self.split_left.extend([body, divider.into_any_element()])
+            }
+            SidePanelPlacement::SplitRight => {
+                self.split_right.extend([body, divider.into_any_element()])
+            }
+            SidePanelPlacement::LeftEdge | SidePanelPlacement::RightEdge => {
+                let divider = divider.absolute().top_0();
+                let divider = if panel.placement.is_left() {
+                    self.left_edge.push(body);
+                    self.left_offset += width;
+                    divider.left(self.left_offset - handle_width / 2.)
+                } else {
+                    self.right_edge.push(body);
+                    self.right_offset += width;
+                    divider.right(self.right_offset - handle_width / 2.)
+                };
+                self.edge_dividers.push(divider.into_any_element());
+            }
+        }
     }
 }
 
@@ -107,12 +126,23 @@ impl GitCometView {
         let Some(frame) = &panels.frame else {
             return row;
         };
-        let gap = frame.geometry.divider;
+        let handle_width = frame.geometry.divider;
+        let beside_card = panels
+            .visible(owner)
+            .rfind(|(_, panel)| panel.placement == SidePanelPlacement::RightEdge)
+            .map(|(id, _)| id);
         row.canvas_width = Some(frame.geometry.canvas);
         for ((id, panel), width) in panels.visible(owner).zip(&frame.geometry.widths) {
             let dragging = frame.resize.as_ref().is_some_and(|r| r.id == id);
-            let divider = self.side_panel_divider(id, &panel.feature, gap, dragging, cx);
-            row.push(panel, *width, divider, gap);
+            let divider = self.side_panel_divider(
+                id,
+                &panel.feature,
+                handle_width,
+                dragging,
+                Some(id) != beside_card,
+                cx,
+            );
+            row.push(panel, *width, divider, handle_width);
         }
         row.right_edge.reverse();
         row.split_right.reverse();

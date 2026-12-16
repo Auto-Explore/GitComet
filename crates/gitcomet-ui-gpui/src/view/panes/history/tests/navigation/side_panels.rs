@@ -7,11 +7,16 @@ fn horizontal_order(cx: &mut VisualTestContext, expected: &[&'static str]) {
         let bounds = cx
             .debug_bounds(selector)
             .unwrap_or_else(|| panic!("missing {selector}"));
+        let (left, right) = if *selector == DIVIDER {
+            (bounds.center().x, bounds.center().x)
+        } else {
+            (bounds.left(), bounds.right())
+        };
         assert!(
-            bounds.left() >= previous && bounds.size.width > px(0.),
+            left >= previous && bounds.size.width > px(0.),
             "{selector} {bounds:?} after {previous:?}"
         );
-        previous = bounds.right();
+        previous = right;
     }
 }
 
@@ -75,6 +80,42 @@ fn the_placement_menu_moves_one_diff_across_the_four_locations(cx: &mut gpui::Te
     sync_view_with_store(cx, &fixture.root);
     assert!(cx.debug_bounds(PANEL).is_none());
     assert!(cx.debug_bounds(DIVIDER).is_none());
+}
+
+#[gpui::test]
+fn edge_resize_handles_straddle_a_single_visible_border(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::{color_close, painted_fills_inside};
+
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    cx.simulate_resize(size(px(1880.), px(900.)));
+    fixture.open_diff_of(cx, 0);
+    let border = cx.update(|_, app| fixture.root.read(app).theme.colors.stroke.default);
+    for (command, left) in [
+        ("context_menu_left_edge", true),
+        ("context_menu_right_edge", false),
+    ] {
+        fixture.click(cx, "diff_placement");
+        fixture.click(cx, command);
+        let panel = cx.debug_bounds(PANEL).unwrap();
+        let handle = cx.debug_bounds(DIVIDER).unwrap();
+        let boundary = if left {
+            assert_eq!(panel.right(), cx.debug_bounds(SIDEBAR).unwrap().left());
+            panel.right()
+        } else {
+            assert_eq!(
+                panel.left(),
+                cx.debug_bounds(DETAILS).unwrap().right() + px(1.)
+            );
+            panel.left()
+        };
+        assert_eq!(handle.center().x, boundary);
+        assert!(handle.size.width >= px(6.));
+        let lines = painted_fills_inside(cx, DIVIDER)
+            .into_iter()
+            .filter(|&fill| color_close(fill, border))
+            .count();
+        assert_eq!(lines, usize::from(left), "{command}");
+    }
 }
 
 #[gpui::test]

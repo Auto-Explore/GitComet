@@ -854,6 +854,7 @@ impl GitCometView {
                 cx,
             ))
             .children(row.right_edge)
+            .children(row.edge_dividers)
             .child(
                 div()
                     .absolute()

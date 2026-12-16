@@ -819,6 +819,7 @@ impl GitCometView {
             PaneDivider::Menu(handle),
             self.pane_resize_handle_width(),
             dragging,
+            handle == SidePane::Details,
             cx,
         )
     }
@@ -829,11 +830,11 @@ impl GitCometView {
         feature: &str,
         width: Pixels,
         dragging: bool,
+        idle_line: bool,
         cx: &gpui::Context<Self>,
-    ) -> AnyElement {
+    ) -> gpui::Stateful<gpui::Div> {
         let name = format!("side_panel_divider_{feature}").into();
-        self.vertical_divider(name, PaneDivider::Panel(id), width, dragging, cx)
-            .into_any_element()
+        self.vertical_divider(name, PaneDivider::Panel(id), width, dragging, idle_line, cx)
     }
 
     fn vertical_divider(
@@ -842,9 +843,9 @@ impl GitCometView {
         handle: PaneDivider,
         width: Pixels,
         dragging: bool,
+        idle_line: bool,
         cx: &gpui::Context<Self>,
     ) -> gpui::Stateful<gpui::Div> {
-        let idle_line = handle != PaneDivider::Menu(SidePane::Sidebar);
         let selector = id.clone();
         div()
             .id(id.clone())

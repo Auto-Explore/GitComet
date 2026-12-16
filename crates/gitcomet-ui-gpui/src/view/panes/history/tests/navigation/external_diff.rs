@@ -107,8 +107,12 @@ fn a_side_diff_can_detach_and_return_to_any_canvas_placement(cx: &mut gpui::Test
     let edge = external.debug_bounds("context_menu_left_edge").unwrap();
     external.simulate_click(edge.center(), gpui::Modifiers::default());
     assert_eq!(fixture.external_window(cx), None);
-    assert_eq!(cx.debug_bounds(side).unwrap().size.width, side_width);
-    assert_eq!(fixture.diff_width(cx), side_width);
+    let edge_width = cx.debug_bounds(side).unwrap().size.width;
+    assert_eq!(
+        edge_width,
+        cx.debug_bounds("repository_canvas").unwrap().size.width
+    );
+    assert_eq!(fixture.diff_width(cx), edge_width);
     for command in [
         "context_menu_split_above",
         "context_menu_split_below",

@@ -167,8 +167,8 @@ impl SidePanels {
         let mut widths = (Pixels::default(), Pixels::default());
         for ((_, panel), width) in self.visible(owner).zip(&frame.geometry.widths) {
             match panel.placement {
-                SidePanelPlacement::LeftEdge => widths.0 += *width + frame.geometry.divider,
-                SidePanelPlacement::RightEdge => widths.1 += *width + frame.geometry.divider,
+                SidePanelPlacement::LeftEdge => widths.0 += *width,
+                SidePanelPlacement::RightEdge => widths.1 += *width,
                 _ => {}
             }
         }
@@ -196,6 +196,10 @@ impl SidePanels {
                 return;
             }
         }
+        let split_count = self
+            .visible(owner)
+            .filter(|(_, panel)| !panel.placement.is_edge())
+            .count();
         let preferred: Vec<_> = self
             .visible(owner)
             .map(|(_, panel)| {
@@ -208,7 +212,7 @@ impl SidePanels {
             owner,
             space,
             scale: scale.percent(),
-            geometry: Geometry::new(space, scale, &preferred),
+            geometry: Geometry::new(space, scale, &preferred, split_count),
             resize: None,
         });
     }

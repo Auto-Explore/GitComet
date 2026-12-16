@@ -13,12 +13,17 @@ pub(super) struct Geometry {
 }
 
 impl Geometry {
-    pub(super) fn new(space: Pixels, scale: UiScale, preferred: &[Option<u32>]) -> Self {
+    pub(super) fn new(
+        space: Pixels,
+        scale: UiScale,
+        preferred: &[Option<u32>],
+        split_count: usize,
+    ) -> Self {
         let space = space.max(px(0.));
         let count = preferred.len();
         let columns = (count + 1) as f32;
         let divider = px(DIVIDER_PX).min(space / columns / 2.);
-        let available = space - divider * count;
+        let available = space - divider * split_count;
         let share = available / columns;
         let minimum = scale
             .px(crate::view::MAIN_MIN_PX)
@@ -78,7 +83,12 @@ mod tests {
     use super::*;
 
     fn geometry(width: f32, preferences: &[Option<u32>]) -> Geometry {
-        Geometry::new(px(width), UiScale::from_percent(100), preferences)
+        Geometry::new(
+            px(width),
+            UiScale::from_percent(100),
+            preferences,
+            preferences.len(),
+        )
     }
 
     #[test]
@@ -92,6 +102,18 @@ mod tests {
         let saved = geometry(1212., &[Some(380), Some(500)]);
         assert_eq!(saved.widths, [px(380.), px(500.)]);
         assert_eq!(saved.canvas, px(320.));
+    }
+
+    #[test]
+    fn only_canvas_splits_reserve_space_for_their_dividers() {
+        let scale = UiScale::from_percent(100);
+        let edges = Geometry::new(px(900.), scale, &[None, None], 0);
+        let mixed = Geometry::new(px(906.), scale, &[None, None], 1);
+        for layout in [edges, mixed] {
+            assert_eq!(layout.widths, [px(300.), px(300.)]);
+            assert_eq!(layout.canvas, px(300.));
+            assert_eq!(layout.divider, px(6.));
+        }
     }
 
     #[test]
@@ -137,6 +159,7 @@ mod tests {
                     px(space),
                     UiScale::from_percent(percent),
                     &[Some(550), Some(320), None],
+                    3,
                 );
                 let used = layout
                     .widths
@@ -149,7 +172,7 @@ mod tests {
                 }
             }
         }
-        let zoomed = Geometry::new(px(1906.), UiScale::from_percent(150), &[Some(400)]);
+        let zoomed = Geometry::new(px(1906.), UiScale::from_percent(150), &[Some(400)], 1);
         assert_eq!(zoomed.widths, [px(600.)]);
     }
 }

@@ -71,12 +71,10 @@ fn separate_extensions_and_a_diff_can_share_one_edge_and_move_independently(
     let original = [DIFF, TWO, ONE].map(|id| bounds(cx, id));
     let details = bounds(cx, "details_pane");
     let canvas = bounds(cx, "repository_canvas");
-    assert!(details.right() < original[0].left());
-    assert!(
-        original
-            .windows(2)
-            .all(|pair| pair[0].right() < pair[1].left())
-    );
+    assert_eq!(details.right() + px(1.), original[0].left());
+    for adjacent in original.windows(2) {
+        assert_eq!(adjacent[0].right(), adjacent[1].left());
+    }
     drag(cx, "side_panel_divider_com.example.probe/notes", -60.);
     assert_eq!(bounds(cx, TWO).size, original[1].size);
     assert_eq!(bounds(cx, DIFF).size, original[0].size);
