@@ -626,6 +626,7 @@ pub(in super::super) struct HistoryView {
     pub(in super::super) active_context_menu_invoker: Option<SharedString>,
     pub(in super::super) last_window_size: Size<Pixels>,
     pub(in super::super) history_content_width: Pixels,
+    shares_canvas: bool,
 
     pub(in super::super) history_cache_seq: u64,
     pub(in super::super) history_cache_inflight: Option<HistoryCacheBuildRequest>,
@@ -1062,6 +1063,7 @@ impl HistoryView {
             active_context_menu_invoker: None,
             last_window_size,
             history_content_width: history_columns_available_width(last_window_size.width),
+            shares_canvas: false,
             history_cache_seq: 0,
             history_cache_inflight: None,
             history_col_branch_design: default_design_widths.branch,
@@ -1672,12 +1674,25 @@ impl HistoryView {
     }
 
     pub(in super::super) fn history_graph_width(&self) -> Pixels {
+        if !self.shares_canvas {
+            return self.history_col_graph;
+        }
         let cap =
             (self.history_content_width * 0.4).max(self.ui_scale().px(HISTORY_COL_GRAPH_MIN_PX));
         self.history_col_graph.min(cap)
     }
 
     pub(in super::super) fn displayed_branch_names(&self) -> HistoryBranchNamesMode {
+        if !self.shares_canvas {
+            return self.history_branch_names;
+        }
+        if let Some(resize) = self.history_col_resize {
+            return if resize.separate_branches {
+                HistoryBranchNamesMode::SeparateColumn
+            } else {
+                HistoryBranchNamesMode::Inline
+            };
+        }
         let graph = if self.history_show_graph {
             self.history_graph_width()
         } else {
@@ -1764,7 +1779,12 @@ impl HistoryView {
         self.last_window_size = size;
     }
 
-    pub(in super::super) fn set_history_content_width(&mut self, width: Pixels) {
+    pub(in super::super) fn set_history_content_width(
+        &mut self,
+        width: Pixels,
+        shares_canvas: bool,
+    ) {
+        self.shares_canvas = shares_canvas;
         self.history_content_width = history_columns_available_width(width);
     }
 

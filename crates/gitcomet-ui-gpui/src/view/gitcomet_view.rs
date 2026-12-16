@@ -12,6 +12,32 @@ type ExtensionWindowAction =
     std::rc::Rc<dyn Fn(gitcomet_extension_api::WindowHost, &mut Window, &mut App)>;
 
 impl GitCometView {
+    fn observe_panes(
+        sidebar_pane: &Entity<SidebarPaneView>,
+        diff_renderer: &Entity<DiffRenderer>,
+        side_panels: &Entity<super::side_panels::SidePanels>,
+        cx: &mut gpui::Context<Self>,
+    ) -> [gpui::Subscription; 3] {
+        let sidebar_header_subscription = cx
+            .subscribe(sidebar_pane, |_, _, _: &panes::SidebarHeaderChanged, cx| {
+                cx.notify()
+            });
+        let diff_panel_subscription = cx.observe(diff_renderer, |this, _, cx| {
+            if this.sync_diff_side_panel(cx) {
+                cx.notify();
+            }
+        });
+        let side_panel_subscription = cx.observe(side_panels, |this, _, cx| {
+            this.schedule_ui_settings_persist(cx);
+            cx.notify();
+        });
+        [
+            sidebar_header_subscription,
+            diff_panel_subscription,
+            side_panel_subscription,
+        ]
+    }
+
     fn observe_ui_model(
         model: &Entity<AppUiModel>,
         window: &mut Window,
@@ -744,14 +770,9 @@ impl GitCometView {
             Arc::clone(&initial_state),
             initial_theme,
             diff_environment.clone(),
-            if view_mode == GitCometViewMode::FocusedMergetool {
-                gitcomet_core::identity::WindowKind::FocusedMergetool
-            } else if view_mode == GitCometViewMode::FocusedDiff {
-                gitcomet_core::identity::WindowKind::FocusedDiff
-            } else {
-                gitcomet_core::identity::WindowKind::Main
-            },
+            view_mode,
             std::rc::Rc::clone(&history_visits),
+            side_panels.downgrade(),
             cx,
         );
         let focused_diff_pane = focused_diff.and_then(|config| {
@@ -840,10 +861,6 @@ impl GitCometView {
             pane.set_timezone(timezone, cx);
             pane
         });
-        let sidebar_header_subscription = cx.subscribe(
-            &sidebar_pane,
-            |_, _, _: &panes::SidebarHeaderChanged, cx| cx.notify(),
-        );
         let diff_renderer = cx.new(|cx| {
             DiffRenderer::new(
                 super::panes::diff::input::DiffPaneInput::selected_with_index(
@@ -861,11 +878,6 @@ impl GitCometView {
                 window,
                 cx,
             )
-        });
-        let diff_panel_subscription = cx.observe(&diff_renderer, |this, _, cx| {
-            if this.sync_diff_side_panel(cx) {
-                cx.notify();
-            }
         });
         let main_pane = cx.new(|cx| {
             MainPaneView::new(
@@ -1189,6 +1201,8 @@ impl GitCometView {
             }
         });
 
+        let pane_subscriptions =
+            Self::observe_panes(&sidebar_pane, &diff_renderer, &side_panels, cx);
         let mut view = Self {
             state: Arc::clone(&initial_state),
             repositories: WindowRepositories {
@@ -1196,6 +1210,7 @@ impl GitCometView {
                     initial_state.nav_visit_seq,
                     history_visits,
                 ),
+                side_panels,
                 active: ui_model.read(cx).active_repo_index.clone(),
                 registered_workdirs: Default::default(),
             },
@@ -1232,8 +1247,6 @@ impl GitCometView {
             sidebar_pane,
             diff_renderer,
             main_pane,
-            side_panels,
-            _diff_panel_subscription: diff_panel_subscription,
             details_pane,
             repo_tabs_bar,
             action_bar,
@@ -1342,7 +1355,7 @@ impl GitCometView {
             sidebar_header_minimum: Default::default(),
             details_header_minimum: Default::default(),
             pane_window_size_request: None,
-            _sidebar_header_subscription: sidebar_header_subscription,
+            _pane_subscriptions: pane_subscriptions,
             details_width: initial_details_width,
             sidebar_render_width: initial_sidebar_render_width,
             details_render_width: initial_details_width,
@@ -2536,20 +2549,50 @@ impl GitCometView {
                 .external_diff_accepts_keys(window, cx)
                 .then(|| self.diff_renderer.clone());
         }
-        let slot = self.main_slot();
+        let slot = self.mounted_slot();
         let scope = match slot {
-            MainSlot::Document | MainSlot::History => {
-                let main = self.main_pane.read(cx);
-                return (main.external_diff_window().is_none()
-                    || (slot == MainSlot::History && main.history_takes_search(window, cx)))
-                .then(|| self.diff_renderer.clone());
-            }
-            MainSlot::Overlay(_) => &self.canvas_overlay_focus,
-            MainSlot::View(_) => &self.repository_view_focus,
+            MainSlot::Document | MainSlot::History => None,
+            MainSlot::Overlay(_) => Some(&self.canvas_overlay_focus),
+            MainSlot::View(_) => Some(&self.repository_view_focus),
         };
-        self.extension_window
-            .as_ref()?
-            .diff_pane_for_keys(scope, window, cx)
+        if let Some(extensions) = &self.extension_window {
+            let panels = self.repositories.side_panels.read(cx);
+            let owner = self.panel_owner();
+            let focused = owner.and_then(|owner| {
+                panels
+                    .visible(owner)
+                    .find(|(_, panel)| panel.focus.contains_focused(window, cx))
+            });
+            if scope.is_some() || focused.is_some() {
+                let in_scope = |focus: &FocusHandle| {
+                    let contains =
+                        |handle: &FocusHandle| handle == focus || handle.contains(focus, window);
+                    if let Some((_, panel)) = focused {
+                        return contains(&panel.focus);
+                    }
+                    scope.is_some_and(contains)
+                        || owner.is_some_and(|owner| {
+                            panels
+                                .visible(owner)
+                                .any(|(_, panel)| contains(&panel.focus))
+                        })
+                };
+                if let Some(renderer) = extensions.diff_pane_for_keys(in_scope, window, cx) {
+                    return Some(renderer);
+                }
+                if focused.is_some_and(|(_, panel)| panel.view_id != self.diff_renderer.entity_id())
+                {
+                    return None;
+                }
+            }
+        }
+        if scope.is_some() {
+            return None;
+        }
+        let main = self.main_pane.read(cx);
+        (main.external_diff_window().is_none()
+            || (slot == MainSlot::History && main.history_takes_search(window, cx)))
+        .then(|| self.diff_renderer.clone())
     }
 
     /// The window that draws this window's diff: its own under the

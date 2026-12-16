@@ -76,8 +76,8 @@ fn-lines crates/gitcomet-ui-gpui/src/view/command_palette.rs::render_rows 158 -
 fn-lines crates/gitcomet-ui-gpui/src/view/diff_commands.rs::for_window 166 -
 fn-lines crates/gitcomet-ui-gpui/src/view/documents.rs::render_header 204 -
 fn-lines crates/gitcomet-ui-gpui/src/view/documents.rs::render_text 171 -
-fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view.rs::new_with_bootstrap 798 -
-fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_commands.rs::execute_builtin_command 599 -
+fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view.rs::new_with_bootstrap 793 -
+fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_commands.rs::execute_builtin_command 590 -
 fn-lines crates/gitcomet-ui-gpui/src/view/gitcomet_view_render.rs::render 921 -
 fn-lines crates/gitcomet-ui-gpui/src/view/history_graph_walk.rs::styled_transition 192 -
 fn-lines crates/gitcomet-ui-gpui/src/view/history_refs_hover.rs::render 179 -
@@ -99,7 +99,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff.rs::render_markdown_d
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff.rs::render_selected_file_diff 347 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_bar.rs::diff_bar 167 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_text.rs::render_text_diff 403 -
-fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::diff_view 1156 -
+fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::diff_view 1099 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/diff_view.rs::handle_diff_shortcut 670 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/main/keep_delete_conflict.rs::render_keep_delete_conflict_resolver 246 -
 fn-lines crates/gitcomet-ui-gpui/src/view/panels/popover/app_menu.rs::model_with_update_checks_disabled 202 -
@@ -245,8 +245,7 @@ fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/render.rs::open_source
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/render.rs::render 246 -
 fn-lines crates/gitcomet-ui-gpui/src/view/settings_window/workspaces.rs::workspaces_card 205 -
 fn-lines crates/gitcomet-ui-gpui/src/view/sidebar_presentation.rs::build_sidebar_presentation_scoped 197 -
-fn-lines crates/gitcomet-ui-gpui/src/view/splash.rs::center_content 300 -
-fn-lines crates/gitcomet-ui-gpui/src/view/state_apply.rs::apply_state_snapshot 268 -
+fn-lines crates/gitcomet-ui-gpui/src/view/state_apply.rs::apply_state_snapshot 258 -
 fn-lines crates/gitcomet-ui-gpui/src/view/terminal_panel.rs::render_terminal_header 230 -
 fn-lines crates/gitcomet-ui-gpui/src/view/toast_host.rs::render 231 -
 fn-lines crates/gitcomet-ui-gpui/src/view/ui_persistence.rs::schedule_ui_settings_persist 200 -

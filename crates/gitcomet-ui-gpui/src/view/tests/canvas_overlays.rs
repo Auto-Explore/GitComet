@@ -2,6 +2,8 @@
 //! canvas, with the panes around it kept and the view behind it untouched.
 
 use super::*;
+
+mod side_panels;
 use crate::view::extension_host;
 use crate::view::extension_panels::repo_key;
 use gitcomet_extension_api::{

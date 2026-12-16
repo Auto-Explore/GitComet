@@ -78,6 +78,45 @@ fn the_placement_menu_moves_one_diff_across_the_four_locations(cx: &mut gpui::Te
 }
 
 #[gpui::test]
+fn canvas_splits_stop_above_the_bottom_panel_and_edges_run_alongside_it(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    cx.simulate_resize(size(px(1880.), px(900.)));
+    fixture.open_diff_of(cx, 0);
+    cx.update(|_, app| {
+        fixture
+            .root
+            .update(app, |view, cx| view.open_reflog_panel_for_active_repo(cx))
+    });
+    sync_view_with_store(cx, &fixture.root);
+    for (command, edge) in [
+        ("context_menu_split_left", false),
+        ("context_menu_left_edge", true),
+        ("context_menu_split_right", false),
+        ("context_menu_right_edge", true),
+    ] {
+        fixture.click(cx, "diff_placement");
+        fixture.click(cx, command);
+        let panel = cx.debug_bounds(PANEL).unwrap();
+        let main = cx.debug_bounds(MAIN).unwrap();
+        let details = cx.debug_bounds(DETAILS).unwrap();
+        assert!(main.bottom() < details.bottom());
+        assert_eq!(
+            cx.debug_bounds(DIVIDER).unwrap().size.height,
+            panel.size.height
+        );
+        if edge {
+            assert!(panel.top() <= details.top());
+            assert!(panel.bottom() >= details.bottom());
+        } else {
+            assert_eq!(panel.top(), main.top());
+            assert_eq!(panel.bottom(), main.bottom());
+        }
+    }
+}
+
+#[gpui::test]
 fn dragging_each_location_keeps_the_menus_and_restores_its_own_width(
     cx: &mut gpui::TestAppContext,
 ) {
@@ -154,6 +193,14 @@ fn a_resized_edge_scales_and_both_menu_dividers_still_reach_the_canvas(
         fixture.click(cx, command);
         let width =
             |cx: &mut VisualTestContext, selector| cx.debug_bounds(selector).unwrap().size.width;
+        let automatic = width(cx, PANEL);
+        let boundary = cx.debug_bounds(handle).unwrap().center();
+        drag(cx, handle, delta);
+        assert_eq!(
+            cx.debug_bounds(handle).unwrap().center().x,
+            boundary.x + px(delta)
+        );
+        assert_eq!(width(cx, PANEL), automatic);
         drag(cx, DIVIDER, if placement.is_left() { -250. } else { 250. });
         let saved = width(cx, PANEL);
         let original = width(cx, selector);
@@ -176,6 +223,129 @@ fn a_resized_edge_scales_and_both_menu_dividers_still_reach_the_canvas(
             let design_width = panel.width(placement).unwrap();
             assert!((px(design_width as f32) - saved).abs() <= px(1.));
         }
+    }
+}
+
+#[gpui::test]
+fn oversized_menu_drags_stop_before_resizing_an_edge_panel(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    cx.simulate_resize(size(px(1900.), px(900.)));
+    fixture.open_diff_of(cx, 0);
+    fixture.click(cx, "diff_placement");
+    fixture.click(cx, "context_menu_left_edge");
+    drag(cx, DIVIDER, 100.);
+    let original = cx.debug_bounds(PANEL).unwrap();
+    drag(cx, "pane_resize_sidebar", 430.);
+    assert_eq!(cx.debug_bounds(PANEL).unwrap(), original);
+    assert!(cx.debug_bounds(MAIN).unwrap().size.width >= px(280.));
+}
+
+#[gpui::test]
+fn collapsed_sidebar_sections_stay_inside_the_window_after_a_wide_left_edge(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    let window = size(px(1280.), px(900.));
+    cx.simulate_resize(window);
+    fixture.open_diff_of(cx, 0);
+    fixture.click(cx, "diff_placement");
+    fixture.click(cx, "context_menu_left_edge");
+    cx.update(|_, app| {
+        fixture.root.update(app, |view, cx| {
+            view.set_sidebar_collapsed(true, cx);
+            view.set_details_collapsed(true, cx);
+        })
+    });
+    crate::view::tests::finish_pane_transitions(cx, &fixture.root);
+    drag(cx, DIVIDER, 430.);
+    cx.update(|_, app| {
+        fixture.root.update(app, |view, cx| {
+            view.open_sidebar_collapsed_popover(crate::view::CollapsedSidebarSection::Files, cx);
+        })
+    });
+    sync_view_with_store(cx, &fixture.root);
+    let popover = cx.debug_bounds("collapsed_sidebar_popover").unwrap();
+    assert!(popover.left() > cx.debug_bounds(SIDEBAR).unwrap().right());
+    assert!(popover.right() <= window.width, "{popover:?}");
+    let outside = cx.debug_bounds(PANEL).unwrap().center();
+    cx.simulate_click(outside, gpui::Modifiers::default());
+    cx.run_until_parked();
+    assert!(cx.update(|_, app| fixture.root.read(app).sidebar_collapsed_popover.is_none()));
+}
+
+#[gpui::test]
+fn dragging_the_graph_in_a_narrow_canvas_keeps_the_handle_under_the_pointer(
+    cx: &mut gpui::TestAppContext,
+) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    cx.simulate_resize(size(px(1800.), px(900.)));
+    fixture.open_diff_of(cx, 0);
+    fixture.click(cx, "diff_placement");
+    fixture.click(cx, "context_menu_split_right");
+    let available = cx.update(|_, app| fixture.history.read(app).history_content_width);
+    drag(cx, DIVIDER, f32::from(px(320.) - available));
+    assert!(cx.debug_bounds("history_ref_header_cell").is_none());
+    let origin = cx
+        .debug_bounds("history_col_resize_graph")
+        .unwrap()
+        .center();
+    let end = point(origin.x - px(35.), origin.y);
+    cx.simulate_mouse_down(origin, MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(
+        point(origin.x - px(8.), origin.y),
+        Some(MouseButton::Left),
+        Default::default(),
+    );
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), Default::default());
+    cx.run_until_parked();
+    assert_eq!(
+        cx.debug_bounds("history_col_resize_graph")
+            .unwrap()
+            .center(),
+        end
+    );
+    cx.simulate_mouse_up(end, MouseButton::Left, Default::default());
+}
+
+#[gpui::test]
+fn the_diff_toolbar_keeps_both_view_buttons_clickable_while_resizing(
+    cx: &mut gpui::TestAppContext,
+) {
+    use crate::view::DiffViewMode;
+
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    fixture.open_diff_of(cx, 0);
+    fixture.click(cx, "diff_placement");
+    fixture.click(cx, "context_menu_split_left");
+    for width in [1280., 1170., 1480., 1660., 1920.] {
+        cx.simulate_resize(size(px(width), px(900.)));
+        sync_view_with_store(cx, &fixture.root);
+        let panel = cx.debug_bounds(PANEL).unwrap();
+        for (button, mode) in [
+            ("diff_inline", DiffViewMode::Inline),
+            ("diff_split", DiffViewMode::Split),
+        ] {
+            let bounds = cx.debug_bounds(button).unwrap();
+            assert!(
+                bounds.left() >= panel.left() && bounds.right() <= panel.right(),
+                "{button} {bounds:?} outside {panel:?}"
+            );
+            fixture.click(cx, button);
+            assert_eq!(
+                cx.update(|_, app| fixture.diff.read(app).diff_view),
+                mode,
+                "{button} at {width}"
+            );
+        }
+        let title = cx.debug_bounds("diff_title_text").unwrap();
+        assert!(
+            title.size.width > px(12.),
+            "no space for the file name at {width}"
+        );
+        fixture.click(cx, "diff_search_toggle");
+        let search = cx.debug_bounds("diff_search_overlay").unwrap();
+        assert!(search.top() >= cx.debug_bounds("diff_file_header").unwrap().bottom());
+        fixture.click(cx, "diff_search_toggle");
     }
 }
 

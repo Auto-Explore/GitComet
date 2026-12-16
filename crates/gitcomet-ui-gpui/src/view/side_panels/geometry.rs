@@ -9,7 +9,7 @@ pub(super) struct Geometry {
     pub(super) divider: Pixels,
     pub(super) widths: Vec<Pixels>,
     pub(super) canvas: Pixels,
-    minimum: Pixels,
+    pub(super) minimum: Pixels,
 }
 
 impl Geometry {
@@ -23,7 +23,7 @@ impl Geometry {
         let minimum = scale
             .px(crate::view::MAIN_MIN_PX)
             .min(share * MINIMUM_SHARE);
-        let saved_width = |width: u32| scale.px(width as f32).max(minimum);
+        let saved_width = |width: u32| scale.px(width.max(1) as f32);
         let mut remaining = available;
         let mut automatic = 1;
         for width in preferred {
@@ -41,10 +41,12 @@ impl Geometry {
         let total = widths.iter().fold(px(0.), |sum, width| sum + *width);
         let mut canvas = available - total;
         if canvas < minimum {
-            let excess = total - minimum * count;
-            let factor = (available - minimum * columns) / excess;
+            let reserved: Pixels = widths.iter().map(|&w| w.min(minimum)).sum();
+            let factor = (available - minimum - reserved) / (total - reserved);
             for width in &mut widths {
-                *width = minimum + (*width - minimum) * factor;
+                if *width > minimum {
+                    *width = minimum + (*width - minimum) * factor;
+                }
             }
             canvas = minimum;
         }
@@ -56,10 +58,12 @@ impl Geometry {
         }
     }
 
-    pub(super) fn resize(&mut self, index: usize, requested: Pixels) -> bool {
+    pub(super) fn resize(&mut self, index: usize, start: Pixels, delta: Pixels) -> bool {
         let previous = self.widths[index];
         let available = self.canvas + previous;
-        let width = requested.max(self.minimum).min(available - self.minimum);
+        let width = (start + delta)
+            .max(self.minimum.min(start))
+            .min(available - self.minimum);
         if width == previous {
             return false;
         }
@@ -91,6 +95,20 @@ mod tests {
     }
 
     #[test]
+    fn widths_chosen_in_a_narrow_window_stay_put_when_the_canvas_grows() {
+        let mut wide = geometry(1212., &[Some(236), None]);
+        assert_eq!(wide.widths, [px(236.), px(482.)]);
+        assert_eq!(wide.canvas, px(482.));
+        assert!(wide.resize(0, px(236.), px(4.)));
+        assert_eq!(wide.widths[0], px(240.));
+        assert!(wide.resize(0, px(236.), px(0.)));
+        assert_eq!(wide.widths[0], px(236.));
+        let crowded = geometry(1212., &[Some(236), Some(900)]);
+        assert_eq!(crowded.widths, [px(236.), px(684.)]);
+        assert_eq!(crowded.canvas, px(280.));
+    }
+
+    #[test]
     fn unsized_panels_share_the_space_left_by_saved_widths_with_the_canvas() {
         let layout = geometry(1212., &[Some(600), None]);
         assert_eq!(layout.widths, [px(600.), px(300.)]);
@@ -103,10 +121,10 @@ mod tests {
     #[test]
     fn only_the_dragged_panel_and_canvas_change_width() {
         let mut layout = geometry(1212., &[Some(380), Some(500)]);
-        assert!(layout.resize(0, px(600.)));
+        assert!(layout.resize(0, px(380.), px(220.)));
         assert_eq!(layout.widths, [px(420.), px(500.)]);
         assert_eq!(layout.canvas, px(280.));
-        assert!(layout.resize(1, px(50.)));
+        assert!(layout.resize(1, px(500.), px(-450.)));
         assert_eq!(layout.widths, [px(420.), px(280.)]);
         assert_eq!(layout.canvas, px(500.));
     }

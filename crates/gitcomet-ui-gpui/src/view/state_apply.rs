@@ -105,6 +105,23 @@ fn outer_failure_after_hooks(operation: &GitHookOperation) -> bool {
 }
 
 impl GitCometView {
+    fn sync_repository_views(&mut self, cx: &mut gpui::Context<Self>) {
+        if let Some(extension_window) = self.extension_window.as_ref() {
+            extension_window.set_state(&self.state, cx);
+        }
+        self.repositories
+            .side_panels
+            .update(cx, |panels, _| panels.retain_open(&self.state));
+        self.retain_open_repository_views();
+        self.retain_open_canvas_overlays(cx);
+        if self.repository_views.is_some() || self.canvas_overlays_registered() {
+            self.sync_extension_navigation(cx);
+        }
+        if self.sidebar_tabs.is_some() {
+            self.sync_sidebar_tabs(cx);
+        }
+    }
+
     pub(super) fn sync_workspace_and_registry(&mut self, cx: &mut gpui::Context<Self>) {
         let session_repos = session::snapshot_repos_from_state(self.state.as_ref());
         let session_repo_paths = session_repos
@@ -737,17 +754,7 @@ impl GitCometView {
             }
             self.hide_active_canvas_overlay(cx);
         }
-        if let Some(extension_window) = self.extension_window.as_ref() {
-            extension_window.set_state(&self.state, cx);
-        }
-        self.retain_open_repository_views();
-        self.retain_open_canvas_overlays(cx);
-        if self.repository_views.is_some() || self.canvas_overlays_registered() {
-            self.sync_extension_navigation(cx);
-        }
-        if self.sidebar_tabs.is_some() {
-            self.sync_sidebar_tabs(cx);
-        }
+        self.sync_repository_views(cx);
         if !self.document_routing.pending.is_empty() {
             self.finish_document_routing(cx);
         }

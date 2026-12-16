@@ -793,10 +793,15 @@ impl Render for GitCometView {
     }
 }
 
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum PaneDivider {
+    Menu(SidePane),
+    Panel(super::side_panels::PanelId),
+}
+
 impl GitCometView {
     pub(super) fn pane_resize_handle(
         &self,
-        theme: AppTheme,
         id: &'static str,
         handle: SidePane,
         cx: &gpui::Context<Self>,
@@ -808,27 +813,54 @@ impl GitCometView {
         if collapsed {
             return div().id(id).w(px(0.0)).h_full();
         }
-
-        // Only the details divider shows an idle hairline, in the card
-        // border's colour: it separates two panels inside the content card.
-        // The sidebar handle sits on the bare canvas and stays invisible
-        // until hovered or dragged.
-        let idle_line = matches!(handle, SidePane::Details);
         let dragging = self.pane_resize.is_some_and(|state| state.handle == handle);
+        self.vertical_divider(
+            id.into(),
+            PaneDivider::Menu(handle),
+            self.pane_resize_handle_width(),
+            dragging,
+            cx,
+        )
+    }
+
+    pub(super) fn side_panel_divider(
+        &self,
+        id: super::side_panels::PanelId,
+        feature: &str,
+        width: Pixels,
+        dragging: bool,
+        cx: &gpui::Context<Self>,
+    ) -> AnyElement {
+        let name = format!("side_panel_divider_{feature}").into();
+        self.vertical_divider(name, PaneDivider::Panel(id), width, dragging, cx)
+            .into_any_element()
+    }
+
+    fn vertical_divider(
+        &self,
+        id: SharedString,
+        handle: PaneDivider,
+        width: Pixels,
+        dragging: bool,
+        cx: &gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let idle_line = handle != PaneDivider::Menu(SidePane::Sidebar);
+        let selector = id.clone();
         div()
-            .id(id)
-            .debug_selector(move || id.to_string())
-            .group(id)
-            .w(self.pane_resize_handle_width())
+            .id(id.clone())
+            .debug_selector(move || selector.to_string())
+            .group(id.clone())
+            .w(width)
             .h_full()
+            .flex_none()
             .cursor(CursorStyle::ResizeLeftRight)
             .child(components::resize_grip(
-                theme,
-                self.ui_scale_percent,
+                self.theme,
+                self.ui_scale(),
                 id,
                 components::ResizeGripAxis::Vertical,
                 dragging,
-                idle_line.then_some(theme.colors.stroke.default),
+                idle_line.then_some(self.theme.colors.stroke.default),
             ))
             .on_resize_drag(handle)
             .on_mouse_down(
@@ -837,78 +869,29 @@ impl GitCometView {
                     cx.stop_propagation();
                     crate::press_gesture::claim_press(cx);
                     crate::text_selection_owner::preserve(cx);
-                    // A drag cancels any running collapse animation.
-                    let committed = match handle {
-                        SidePane::Sidebar => this.sidebar_width,
-                        SidePane::Details => this.details_width,
-                    };
-                    let (width, anim_seq, animating) = this.side_pane_width_anim(handle);
-                    *anim_seq = anim_seq.wrapping_add(1);
-                    *animating = false;
-                    *width = committed;
-                    let minimum = match handle {
-                        SidePane::Sidebar => this.sidebar_min_width(),
-                        SidePane::Details => this.details_min_width(),
-                    };
-                    this.pane_resize = Some(
-                        PaneResizeState::new(
-                            handle,
-                            e.position.x,
-                            this.sidebar_width,
-                            this.details_width,
-                            this.last_window_size.width,
-                            this.sidebar_collapsed,
-                            this.details_collapsed,
-                        )
-                        .with_minimums(
-                            minimum,
-                            this.main_min_width(),
-                            this.pane_collapsed_width(),
-                        ),
-                    );
+                    match handle {
+                        PaneDivider::Panel(id) => this
+                            .repositories
+                            .side_panels
+                            .update(cx, |panels, _| panels.start_resize(id, e.position.x)),
+                        PaneDivider::Menu(menu) => this.start_menu_resize(menu, e.position.x, cx),
+                    }
                     cx.notify();
                 }),
             )
             .on_drag_move(
-                cx.listener(move |this, e: &gpui::DragMoveEvent<SidePane>, _w, cx| {
-                    let Some(state) = this.pane_resize else {
+                cx.listener(move |this, e: &gpui::DragMoveEvent<PaneDivider>, _w, cx| {
+                    if *e.drag(cx) != handle {
                         return;
+                    }
+                    let x = e.event.position.x;
+                    let changed = match handle {
+                        PaneDivider::Panel(id) => this
+                            .repositories
+                            .side_panels
+                            .update(cx, |panels, _| panels.drag(id, x)),
+                        PaneDivider::Menu(menu) => this.drag_menu(menu, x),
                     };
-                    if state.handle != *e.drag(cx) {
-                        return;
-                    }
-
-                    let total_w = this.last_window_size.width;
-                    let next_width = next_pane_resize_drag_width(
-                        &state,
-                        e.event.position.x,
-                        total_w,
-                        this.sidebar_collapsed,
-                        this.details_collapsed,
-                    );
-                    let mut changed = false;
-                    match state.handle {
-                        SidePane::Sidebar => {
-                            if this.sidebar_width != next_width {
-                                this.set_sidebar_width_from_pixels(next_width);
-                                changed = true;
-                            }
-                            if this.sidebar_render_width != next_width {
-                                this.sidebar_render_width = next_width;
-                                changed = true;
-                            }
-                        }
-                        SidePane::Details => {
-                            if this.details_width != next_width {
-                                this.set_details_width_from_pixels(next_width);
-                                changed = true;
-                            }
-                            if this.details_render_width != next_width {
-                                this.details_render_width = next_width;
-                                changed = true;
-                            }
-                        }
-                    }
                     if changed {
                         cx.notify();
                     }
@@ -916,22 +899,93 @@ impl GitCometView {
             )
             .on_mouse_up(
                 MouseButton::Left,
-                cx.listener(|this, _e, _w, cx| {
-                    if this.pane_resize.take().is_some() {
-                        this.schedule_ui_settings_persist(cx);
-                        cx.notify();
-                    }
-                }),
+                cx.listener(move |this, _, _, cx| this.end_pane_resize(handle, cx)),
             )
             .on_mouse_up_out(
                 MouseButton::Left,
-                cx.listener(|this, _e, _w, cx| {
-                    if this.pane_resize.take().is_some() {
-                        this.schedule_ui_settings_persist(cx);
-                        cx.notify();
-                    }
-                }),
+                cx.listener(move |this, _, _, cx| this.end_pane_resize(handle, cx)),
             )
+    }
+
+    fn end_pane_resize(&mut self, handle: PaneDivider, cx: &mut gpui::Context<Self>) {
+        let finished = match handle {
+            PaneDivider::Panel(id) => self
+                .repositories
+                .side_panels
+                .update(cx, |panels, _| panels.finish_resize(id)),
+            PaneDivider::Menu(menu) => self
+                .pane_resize
+                .take_if(|state| state.handle == menu)
+                .is_some(),
+        };
+        if finished {
+            self.schedule_ui_settings_persist(cx);
+            cx.notify();
+        }
+    }
+
+    fn start_menu_resize(&mut self, handle: SidePane, x: Pixels, cx: &App) {
+        // A drag cancels any running collapse animation.
+        let committed = match handle {
+            SidePane::Sidebar => self.sidebar_width,
+            SidePane::Details => self.details_width,
+        };
+        let (width, anim_seq, animating) = self.side_pane_width_anim(handle);
+        *anim_seq = anim_seq.wrapping_add(1);
+        *animating = false;
+        *width = committed;
+        let minimum = match handle {
+            SidePane::Sidebar => self.sidebar_min_width(),
+            SidePane::Details => self.details_min_width(),
+        };
+        let mut state = PaneResizeState::new(
+            handle,
+            x,
+            self.sidebar_width,
+            self.details_width,
+            self.last_window_size.width,
+            self.sidebar_collapsed,
+            self.details_collapsed,
+        )
+        .with_minimums(minimum, self.main_min_width(), self.pane_collapsed_width());
+        if let Some(room) = self.panel_owner().and_then(|owner| {
+            self.repositories
+                .side_panels
+                .read(cx)
+                .menu_resize_room(owner)
+        }) {
+            state.max_width = state.max_width.min(committed + room);
+        }
+        self.pane_resize = Some(state);
+    }
+
+    fn drag_menu(&mut self, menu: SidePane, x: Pixels) -> bool {
+        let Some(state) = self.pane_resize.filter(|state| state.handle == menu) else {
+            return false;
+        };
+        let width = next_pane_resize_drag_width(
+            &state,
+            x,
+            self.last_window_size.width,
+            self.sidebar_collapsed,
+            self.details_collapsed,
+        );
+        match menu {
+            SidePane::Sidebar
+                if self.sidebar_width != width || self.sidebar_render_width != width =>
+            {
+                self.set_sidebar_width_from_pixels(width);
+                self.sidebar_render_width = width;
+            }
+            SidePane::Details
+                if self.details_width != width || self.details_render_width != width =>
+            {
+                self.set_details_width_from_pixels(width);
+                self.details_render_width = width;
+            }
+            _ => return false,
+        }
+        true
     }
 }
 

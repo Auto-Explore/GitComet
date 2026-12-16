@@ -3,7 +3,6 @@ use super::repository_views::MainSlot;
 use super::side_panels::{Owner, Panel};
 use super::{DiffPlacement, GitCometView, stable_cached_fill_view};
 use gpui::{App, Context, IntoElement, Pixels};
-use std::rc::Rc;
 
 const FEATURE: &str = "history_diff";
 
@@ -22,13 +21,13 @@ impl GitCometView {
             )),
             _ => None,
         };
-        let current = self.side_panels.read(cx).find_feature(FEATURE);
+        let current = self.repositories.side_panels.read(cx).find_feature(FEATURE);
         if current.map(|(_, owner, placement)| (owner, placement)) == wanted {
             return false;
         }
         let diff = self.diff_renderer.clone();
         let focus = diff.read(cx).diff_panel_focus_handle.clone();
-        self.side_panels.update(cx, |panels, _| {
+        self.repositories.side_panels.update(cx, |panels, _| {
             if let Some((id, _, _)) = current {
                 panels.close(id);
             }
@@ -38,10 +37,14 @@ impl GitCometView {
                     owner,
                     placement,
                     focus,
-                    mount: Rc::new(move || {
+                    focus_target: None,
+                    view_id: diff.entity_id(),
+                    mount: Box::new(move || {
                         let diff = diff.clone();
                         gpui::container_query(move |size, _, cx| {
-                            diff.update(cx, |pane, _| pane.panel_content_width = Some(size.width));
+                            diff.update(cx, |pane, _| {
+                                pane.measured_content_width = Some(size.width)
+                            });
                             stable_cached_fill_view(diff)
                         })
                         .into_any_element()
@@ -57,7 +60,7 @@ impl GitCometView {
             .update(cx, |pane, _| pane.canvas_width = width);
         self.diff_renderer.update(cx, |pane, _| {
             if !matches!(pane.effective_placement(), DiffPlacement::Side(_)) {
-                pane.panel_content_width = width;
+                pane.measured_content_width = width;
             }
         });
     }

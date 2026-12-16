@@ -545,8 +545,7 @@ pub(crate) struct DiffRenderer {
     pub(in crate::view) active_context_menu_invoker: Option<SharedString>,
 
     pub(in crate::view) hosted_decor: Option<super::super::hosted_binding::HostedDiffDecor>,
-    pub(in crate::view) hosted_content_width: Option<Pixels>,
-    pub(in crate::view) panel_content_width: Option<Pixels>,
+    pub(in crate::view) measured_content_width: Option<Pixels>,
 
     // Surrounding pane layout, as last rendered.
     pub(in crate::view) last_window_size: Size<Pixels>,

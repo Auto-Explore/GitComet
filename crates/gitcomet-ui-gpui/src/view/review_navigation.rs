@@ -75,6 +75,7 @@ impl GitCometView {
                 return;
             };
             let focus = self
+                .repositories
                 .side_panels
                 .read(cx)
                 .visible(owner)
@@ -236,7 +237,15 @@ impl GitCometView {
                         .unwrap_or(0),
                 };
                 if let Some(focus) = handles.get(next) {
-                    window.focus(focus, cx);
+                    let target = self.panel_owner().and_then(|owner| {
+                        self.repositories
+                            .side_panels
+                            .read(cx)
+                            .visible(owner)
+                            .find(|(_, panel)| panel.focus == *focus)
+                            .and_then(|(_, panel)| panel.focus_target.clone())
+                    });
+                    window.focus(target.as_ref().unwrap_or(focus), cx);
                 }
             }
         }

@@ -491,14 +491,11 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn main_pane_content_width(&self) -> Pixels {
-        if let Some(width) = self.hosted_content_width {
-            return width;
-        }
         // Its own window gives the diff the whole viewport.
         if self.effective_placement() == DiffPlacement::ExternalWindow {
             return self.last_window_size.width;
         }
-        if let Some(width) = self.panel_content_width {
+        if let Some(width) = self.measured_content_width {
             return width;
         }
 

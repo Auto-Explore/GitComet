@@ -5,7 +5,6 @@ use crate::ui_scale::{self, UiScale};
 use geometry::Geometry;
 use gitcomet_state::session::{SidePanelLayouts, SidePanelPlacement};
 use gpui::{AnyElement, FocusHandle, Pixels, SharedString};
-use std::rc::Rc;
 
 mod geometry;
 mod render;
@@ -22,7 +21,9 @@ pub(super) struct Panel {
     pub(super) owner: Owner,
     pub(super) placement: SidePanelPlacement,
     pub(super) focus: FocusHandle,
-    pub(super) mount: Rc<dyn Fn() -> AnyElement>,
+    pub(super) focus_target: Option<FocusHandle>,
+    pub(super) view_id: gpui::EntityId,
+    pub(super) mount: Box<dyn Fn() -> AnyElement>,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq)]
@@ -68,18 +69,76 @@ impl SidePanels {
     pub(super) fn open(&mut self, panel: Panel) -> PanelId {
         self.next_id += 1;
         let id = PanelId(self.next_id);
+        self.insert(id, panel);
+        id
+    }
+
+    fn insert(&mut self, id: PanelId, panel: Panel) {
         self.layouts
             .entry(panel.feature.to_string())
             .or_default()
             .placement = Some(panel.placement);
-        self.frame = None;
+        self.frame.take_if(|frame| frame.owner == panel.owner);
         self.open.push((id, panel));
-        id
     }
 
-    pub(super) fn close(&mut self, id: PanelId) {
-        self.open.retain(|(candidate, _)| *candidate != id);
-        self.frame = None;
+    pub(super) fn placement(&self, id: PanelId) -> Option<SidePanelPlacement> {
+        self.open
+            .iter()
+            .find(|(candidate, _)| *candidate == id)
+            .map(|(_, panel)| panel.placement)
+    }
+
+    pub(super) fn move_to(&mut self, id: PanelId, placement: SidePanelPlacement) -> Option<bool> {
+        let index = self
+            .open
+            .iter()
+            .position(|(candidate, _)| *candidate == id)?;
+        if self.open[index].1.placement == placement {
+            return Some(false);
+        }
+        let (_, mut panel) = self.open.remove(index);
+        panel.placement = placement;
+        self.insert(id, panel);
+        Some(true)
+    }
+
+    pub(super) fn close(&mut self, id: PanelId) -> bool {
+        self.retain(|candidate, _| candidate != id)
+    }
+
+    pub(super) fn retain(&mut self, mut keep: impl FnMut(PanelId, &Panel) -> bool) -> bool {
+        let before = self.open.len();
+        self.open.retain(|(id, panel)| {
+            if keep(*id, panel) {
+                return true;
+            }
+            self.frame.take_if(|frame| frame.owner == panel.owner);
+            false
+        });
+        before != self.open.len()
+    }
+
+    pub(super) fn retain_open(&mut self, state: &gitcomet_state::model::AppState) {
+        self.retain(|_, panel| {
+            state
+                .repos
+                .iter()
+                .any(|repo| repo_key(repo) == panel.owner.repo)
+        });
+    }
+
+    pub(super) fn overlay_has_focus(
+        &self,
+        repo: RepoKey,
+        window: &gpui::Window,
+        cx: &gpui::App,
+    ) -> bool {
+        self.open.iter().any(|(_, panel)| {
+            panel.owner.repo == repo
+                && matches!(panel.owner.slot, MainSlot::Overlay(_))
+                && panel.focus.contains_focused(window, cx)
+        })
     }
 
     pub(super) fn find_feature(
@@ -116,11 +175,26 @@ impl SidePanels {
         widths
     }
 
-    fn arrange(&mut self, owner: Owner, space: Pixels, scale: UiScale) {
-        if self.frame.as_ref().is_some_and(|frame| {
-            (frame.owner, frame.space, frame.scale) == (owner, space, scale.percent())
-        }) {
-            return;
+    pub(super) fn menu_resize_room(&self, owner: Owner) -> Option<Pixels> {
+        let frame = self.frame.as_ref().filter(|frame| frame.owner == owner)?;
+        Some(frame.geometry.canvas - frame.geometry.minimum)
+    }
+
+    fn arrange(&mut self, owner: Owner, space: Pixels, scale: UiScale, resizing_menu: bool) {
+        if let Some(frame) = self
+            .frame
+            .as_mut()
+            .filter(|frame| frame.owner == owner && frame.scale == scale.percent())
+        {
+            if frame.space == space {
+                return;
+            }
+            let canvas = frame.geometry.canvas + (space - frame.space);
+            if resizing_menu && canvas >= frame.geometry.minimum {
+                frame.geometry.canvas = canvas;
+                frame.space = space;
+                return;
+            }
         }
         let preferred: Vec<_> = self
             .visible(owner)
@@ -139,7 +213,7 @@ impl SidePanels {
         });
     }
 
-    fn start_resize(&mut self, id: PanelId, x: Pixels) {
+    pub(super) fn start_resize(&mut self, id: PanelId, x: Pixels) {
         let Some(frame) = &mut self.frame else { return };
         let Some(index) = self
             .open
@@ -156,7 +230,7 @@ impl SidePanels {
         });
     }
 
-    fn drag(&mut self, id: PanelId, x: Pixels) -> bool {
+    pub(super) fn drag(&mut self, id: PanelId, x: Pixels) -> bool {
         let Some(frame) = &mut self.frame else {
             return false;
         };
@@ -177,7 +251,7 @@ impl SidePanels {
         } else {
             resize.start_x - x
         };
-        if !frame.geometry.resize(index, resize.start_width + delta) {
+        if !frame.geometry.resize(index, resize.start_width, delta) {
             return false;
         }
         let scale = UiScale::from_percent(frame.scale);
@@ -191,7 +265,7 @@ impl SidePanels {
         true
     }
 
-    fn finish_resize(&mut self, id: PanelId) -> bool {
+    pub(super) fn finish_resize(&mut self, id: PanelId) -> bool {
         self.frame
             .as_mut()
             .and_then(|frame| frame.resize.take_if(|resize| resize.id == id))

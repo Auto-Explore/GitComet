@@ -52,7 +52,10 @@ impl GitBackend for BlockingFailingBackend {
 }
 
 /// Deterministic pane transitions complete inline; draw their final geometry.
-fn finish_pane_transitions(cx: &mut gpui::VisualTestContext, view: &Entity<GitCometView>) {
+pub(super) fn finish_pane_transitions(
+    cx: &mut gpui::VisualTestContext,
+    view: &Entity<GitCometView>,
+) {
     pump_until(cx, "pane transitions", |cx| {
         cx.update(|_, app| {
             let view = view.read(app);

@@ -1,0 +1,352 @@
+use super::*;
+use gitcomet_extension_api::{
+    SidePanelHandle, SidePanelOwner, SidePanelPlacement, SidePanelRequest,
+};
+use gpui::{MouseButton, point, size};
+
+const ONE: &str = "side_panel_com.example.probe/notes";
+const TWO: &str = "side_panel_com.example.review/tasks";
+const DIFF: &str = "side_panel_history_diff";
+
+fn notes() -> ContributionId {
+    probe("notes")
+}
+
+fn tasks() -> ContributionId {
+    review::extension_id().contribution("tasks").unwrap()
+}
+
+fn panel(
+    opened: &mut Opened<'_>,
+    feature: ContributionId,
+    owner: SidePanelOwner,
+) -> SidePanelHandle {
+    opened.cx.update(|_, app| {
+        let request = SidePanelRequest::new(
+            feature,
+            owner,
+            SidePanelPlacement::RightEdge,
+            app.new(|_| gpui::Empty).into(),
+        );
+        opened
+            .host
+            .open_side_panel(&opened.repository, request, app)
+            .unwrap()
+    })
+}
+
+fn drag(cx: &mut gpui::VisualTestContext, selector: &'static str, delta: f32) {
+    let origin = cx.debug_bounds(selector).unwrap().center();
+    let end = point(origin.x + px(delta), origin.y);
+    cx.simulate_mouse_down(origin, MouseButton::Left, Default::default());
+    cx.simulate_mouse_move(
+        point(origin.x + px(delta / 2.), origin.y),
+        Some(MouseButton::Left),
+        Default::default(),
+    );
+    cx.simulate_mouse_move(end, Some(MouseButton::Left), Default::default());
+    cx.simulate_mouse_up(end, MouseButton::Left, Default::default());
+    settle(cx);
+}
+
+#[gpui::test]
+fn separate_extensions_and_a_diff_can_share_one_edge_and_move_independently(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut repo = repo(RepoId(1), "/tmp/side-by-side");
+    repo.diff_state.diff_target = Some(DiffTarget::working_tree("a.rs".into(), DiffArea::Unstaged));
+    let mut opened = open(cx, state(vec![repo], RepoId(1)));
+    opened.cx.simulate_resize(size(px(2750.), px(900.)));
+    let owner = SidePanelOwner::View(ViewTarget::History);
+    let first = panel(&mut opened, notes(), owner.clone());
+    let second = panel(&mut opened, tasks(), owner);
+    opened.cx.update(|_, app| {
+        opened.view.update(app, |view, cx| {
+            view.set_diff_placement(DiffPlacement::Side(SidePanelPlacement::RightEdge), cx);
+        })
+    });
+    settle(opened.cx);
+    let cx = &mut *opened.cx;
+    let bounds = |cx: &mut gpui::VisualTestContext, selector| cx.debug_bounds(selector).unwrap();
+    let original = [DIFF, TWO, ONE].map(|id| bounds(cx, id));
+    let details = bounds(cx, "details_pane");
+    let canvas = bounds(cx, "repository_canvas");
+    assert!(details.right() < original[0].left());
+    assert!(
+        original
+            .windows(2)
+            .all(|pair| pair[0].right() < pair[1].left())
+    );
+    drag(cx, "side_panel_divider_com.example.probe/notes", -60.);
+    assert_eq!(bounds(cx, TWO).size, original[1].size);
+    assert_eq!(bounds(cx, DIFF).size, original[0].size);
+    assert_eq!(bounds(cx, ONE).size.width, original[2].size.width + px(60.));
+    assert_eq!(bounds(cx, "details_pane").size, details.size);
+    assert_eq!(
+        bounds(cx, "repository_canvas").size.width,
+        canvas.size.width - px(60.)
+    );
+    let background = panel(
+        &mut opened,
+        notes(),
+        SidePanelOwner::CanvasOverlay(overlay()),
+    );
+    settle(opened.cx);
+    let cx = &mut *opened.cx;
+    assert_eq!(bounds(cx, TWO).size, original[1].size);
+    cx.update(|_, app| background.close(app));
+    settle(cx);
+    assert_eq!(bounds(cx, TWO).size, original[1].size);
+    drag(cx, "side_panel_divider_com.example.review/tasks", 40.);
+    let widths = [TWO, ONE].map(|id| bounds(cx, id).size.width);
+    cx.update(|_, app| {
+        for (feature, width) in [(tasks(), widths[0]), (notes(), widths[1])] {
+            let layout = opened.host.side_panel_layout(&feature, app).unwrap();
+            let saved = layout.width(SidePanelPlacement::RightEdge).unwrap();
+            assert!((px(saved as f32) - width).abs() <= px(1.));
+        }
+    });
+    for placement in SidePanelPlacement::ALL {
+        cx.update(|_, app| {
+            first.move_to(placement, app).unwrap();
+            assert_eq!(first.placement(app), Some(placement));
+            assert_eq!(second.placement(app), Some(SidePanelPlacement::RightEdge));
+        });
+        settle(cx);
+        assert!(bounds(cx, ONE).size.width > px(0.));
+        assert!((bounds(cx, TWO).size.width - widths[0]).abs() <= px(1.));
+        if placement == SidePanelPlacement::RightEdge {
+            assert!((bounds(cx, ONE).size.width - widths[1]).abs() <= px(1.));
+        }
+    }
+    cx.update(|_, app| first.close(app));
+    settle(cx);
+    assert!(cx.debug_bounds(ONE).is_none());
+    assert!(cx.debug_bounds(TWO).is_some());
+    assert!(cx.debug_bounds(DIFF).is_some());
+}
+
+#[gpui::test]
+fn panel_visibility_follows_the_owning_view_overlay_and_repository_lifetime(
+    cx: &mut gpui::TestAppContext,
+) {
+    let pair = vec![
+        repo(RepoId(1), "/tmp/panel-a"),
+        repo(RepoId(2), "/tmp/panel-b"),
+    ];
+    let mut opened = open(cx, state(pair.clone(), RepoId(1)));
+    let id = review::extension_id().contribution("review").unwrap();
+    let view = panel(
+        &mut opened,
+        notes(),
+        SidePanelOwner::View(ViewTarget::Extension(id)),
+    );
+    let covered = panel(
+        &mut opened,
+        tasks(),
+        SidePanelOwner::CanvasOverlay(overlay()),
+    );
+    settle(opened.cx);
+    assert!(!opened.drawn(ONE) && !opened.drawn(TWO));
+    click_debug_selector(opened.cx, "repository_view_0");
+    settle(opened.cx);
+    assert!(opened.drawn(ONE) && !opened.drawn(TWO));
+    opened.show();
+    assert!(!opened.drawn(ONE) && opened.drawn(TWO));
+    opened.hide();
+    assert!(opened.drawn(ONE) && !opened.drawn(TWO));
+    opened.show();
+    opened.push(state(pair.clone(), RepoId(2)));
+    assert!(!opened.drawn(ONE) && !opened.drawn(TWO));
+    opened.push(state(pair.clone(), RepoId(1)));
+    assert!(opened.drawn(TWO));
+    opened.cx.update(|_, app| {
+        opened
+            .host
+            .drop_canvas_overlay(&opened.repository, &overlay(), app)
+            .unwrap();
+        assert_eq!(covered.placement(app), None);
+    });
+    settle(opened.cx);
+    assert!(opened.drawn(ONE));
+    opened.push(state(vec![pair[1].clone()], RepoId(2)));
+    opened.cx.update(|_, app| {
+        assert_eq!(view.placement(app), None);
+        assert_eq!(
+            view.move_to(SidePanelPlacement::SplitLeft, app),
+            Err(HostError::PanelClosed)
+        );
+        assert!(matches!(
+            opened.host.open_history_diff(
+                &opened.repository,
+                DiffTarget::working_tree("f".into(), DiffArea::Unstaged),
+                None,
+                app
+            ),
+            Err(HostError::RepositoryClosed)
+        ));
+    });
+}
+
+#[gpui::test]
+fn a_hosted_diff_keeps_its_view_and_shortcuts_while_moving_between_sides(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut opened = open(
+        cx,
+        state(vec![repo(RepoId(1), "/tmp/side-diff")], RepoId(1)),
+    );
+    opened.show();
+    let (pane, panel) = opened.cx.update(|_, app| {
+        let pane = opened
+            .host
+            .create_snapshot_pane(
+                DiffSnapshot::new("notes.txt", "a\n", "b\n"),
+                DiffPaneOptions::default(),
+                app,
+            )
+            .unwrap();
+        let request = SidePanelRequest::new(
+            notes(),
+            SidePanelOwner::CanvasOverlay(overlay()),
+            SidePanelPlacement::SplitLeft,
+            pane.view(),
+        );
+        let panel = opened
+            .host
+            .open_side_panel(&opened.repository, request, app)
+            .unwrap();
+        let duplicate = SidePanelRequest::new(
+            tasks(),
+            SidePanelOwner::CanvasOverlay(overlay()),
+            SidePanelPlacement::RightEdge,
+            pane.view(),
+        );
+        assert!(matches!(
+            opened
+                .host
+                .open_side_panel(&opened.repository, duplicate, app),
+            Err(HostError::InvalidRequest(_))
+        ));
+        (pane, panel)
+    });
+    let target = |opened: &mut Opened<'_>| {
+        opened.cx.update(|window, app| {
+            let root = opened.view.read(app);
+            root.diff_shortcut_target(window, app)
+                .map(|target| target.entity_id())
+        })
+    };
+    let primary = test_support::diff_renderer(opened.cx, &opened.view);
+    let history = primary.entity_id();
+    settle(opened.cx);
+    let renderer = target(&mut opened).unwrap();
+    assert_ne!(renderer, history);
+    for placement in SidePanelPlacement::ALL {
+        opened.cx.update(|window, app| {
+            panel.move_to(placement, app).unwrap();
+            pane.focus(window, app);
+        });
+        settle(opened.cx);
+        assert_eq!(target(&mut opened), Some(renderer));
+        assert!(opened.drawn("example_review_overlay") && opened.drawn(ONE));
+    }
+    opened.hide();
+    assert_eq!(target(&mut opened), Some(history));
+    assert!(
+        opened
+            .cx
+            .update(|window, app| { primary.read(app).diff_panel_focus_handle.is_focused(window) })
+    );
+    opened.show();
+    assert_eq!(target(&mut opened), Some(renderer));
+    opened.cx.update(|window, app| pane.focus(window, app));
+    settle(opened.cx);
+    opened.cx.update(|_, app| {
+        opened
+            .host
+            .drop_canvas_overlay(&opened.repository, &overlay(), app)
+            .unwrap()
+    });
+    settle(opened.cx);
+    assert_eq!(target(&mut opened), Some(history));
+    assert!(
+        opened
+            .cx
+            .update(|window, app| { primary.read(app).diff_panel_focus_handle.is_focused(window) })
+    );
+    assert_eq!(opened.cx.update(|_, app| panel.placement(app)), None);
+    opened.show();
+    assert_eq!(target(&mut opened), None);
+}
+
+#[gpui::test]
+fn a_history_extension_panel_has_its_own_keyboard_scope_and_releases_focus_on_close(
+    cx: &mut gpui::TestAppContext,
+) {
+    let opened = open(
+        cx,
+        state(vec![repo(RepoId(1), "/tmp/side-keys")], RepoId(1)),
+    );
+    struct Notes(gpui::FocusHandle);
+    impl Render for Notes {
+        fn render(&mut self, _: &mut Window, _: &mut gpui::Context<Self>) -> impl IntoElement {
+            div().size_full().track_focus(&self.0)
+        }
+    }
+    let (handle, target) = opened.cx.update(|_, app| {
+        let target = app.focus_handle();
+        let request = SidePanelRequest::new(
+            notes(),
+            SidePanelOwner::View(ViewTarget::History),
+            SidePanelPlacement::RightEdge,
+            app.new(|_| Notes(target.clone())).into(),
+        )
+        .with_focus(target.clone());
+        (
+            opened
+                .host
+                .open_side_panel(&opened.repository, request, app)
+                .unwrap(),
+            target,
+        )
+    });
+    let view = &opened.view;
+    opened.cx.update(|window, app| {
+        crate::app::bind_app_keys_for_test(app);
+        handle.move_to(SidePanelPlacement::SplitRight, app).unwrap();
+        let history = view
+            .read(app)
+            .main_pane
+            .read(app)
+            .history_view
+            .read(app)
+            .history_panel_focus_handle
+            .clone();
+        window.focus(&history, app);
+    });
+    settle(opened.cx);
+    opened.cx.simulate_keystrokes("f6");
+    settle(opened.cx);
+    opened.cx.update(|window, app| {
+        let root = view.read(app);
+        let owner = root.panel_owner().unwrap();
+        let panel = root
+            .repositories
+            .side_panels
+            .read(app)
+            .visible(owner)
+            .next()
+            .unwrap()
+            .1;
+        assert!(panel.focus.contains_focused(window, app));
+        assert!(target.is_focused(window));
+        assert!(root.diff_shortcut_target(window, app).is_none());
+        handle.close(app);
+    });
+    settle(opened.cx);
+    let primary = test_support::diff_renderer(opened.cx, view);
+    opened.cx.update(|window, app| {
+        assert!(primary.read(app).diff_panel_focus_handle.is_focused(window));
+    });
+}

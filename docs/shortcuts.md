@@ -237,15 +237,29 @@ the diff appears.
 - **Full screen** shows the diff in place of History. This is the default.
 - **Split above** puts the diff above History.
 - **Split below** puts the diff below History.
+- **Split left** and **Split right** put the diff next to History, between the
+  sidebar and Details. Both panes sit above the terminal or reflog.
+- **Left edge** puts the diff outside the sidebar. **Right edge** puts it
+  outside Details. An edge panel spans the height between the action and status
+  bars.
 - **External window** opens the diff in its own window and keeps History in the
   main window. Use the same panel button in the diff window to move it back.
 
 The button's icon shows the current choice. You can also search for “Diff Panel”
-in the command palette to choose any of the four placements. Each workspace
-remembers its choice, the divider height, and the external window's position and
-size. Closing the external window closes the diff. The next diff opens in a new
-window in the saved position, or over the main window if none is saved yet. A
-window closed in full screen comes back at its normal size and position.
+in the command palette to choose any of the eight placements.
+
+Drag the divider to resize a panel. Widening a side panel takes space from
+History and keeps the menus at their current widths. If the window becomes
+too narrow, the panes shrink in place and regain their preferred sizes when
+space returns. Each workspace remembers the diff placement, a shared height
+for the two horizontal dividers, and a separate width for each of the four
+side positions. Extension panels have their own settings and can share a
+position with the diff.
+
+Closing the external window closes the diff. The next diff opens in a new
+window at the position and size saved for the workspace, or over the main
+window on first use. A window closed in full screen comes back at its normal
+size and position.
 
 With the external window, the same `Enter` and `Escape` steps cross between the
 two windows:
@@ -257,9 +271,10 @@ two windows:
   History when no file can take it. The diff's window stays open; close it with
   its close button or the diff's ×.
 
-In a split:
+When History and the diff are both visible, these shortcuts apply.
 
-- `F6` stops at the two panes from top to bottom; `Shift-F6` walks back.
+- `F6` follows the visible panes from left to right, visiting stacked panes
+  from top to bottom. `Shift-F6` walks back.
 - `Cmd-F` / `Ctrl-F` and `F2`/`F3` search whichever of the two holds focus.
 - `Escape` from a file list, Reveal, and the uncommitted-changes row select in
   History and leave the diff open.

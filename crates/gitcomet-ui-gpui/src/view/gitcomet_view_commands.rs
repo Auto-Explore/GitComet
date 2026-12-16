@@ -96,12 +96,7 @@ impl GitCometView {
         }
     }
 
-    fn execute_builtin_command(
-        &mut self,
-        command: Command,
-        window: Option<&mut Window>,
-        cx: &mut gpui::Context<Self>,
-    ) {
+    fn builtin_command_allowed(&mut self, command: Command, cx: &mut gpui::Context<Self>) -> bool {
         let entry = command_palette::COMMANDS
             .iter()
             .find(|entry| entry.id == command.id());
@@ -117,7 +112,7 @@ impl GitCometView {
             _ => super::shell_policy::ShellAction::Application,
         };
         if !self.shell_action_allowed(action) {
-            return;
+            return false;
         }
         if let Some(entry) = entry
             && let Some(reason) = command_palette::command_unavailable_reason(
@@ -126,6 +121,18 @@ impl GitCometView {
             )
         {
             self.push_toast(components::ToastKind::Warning, reason.to_owned(), cx);
+            return false;
+        }
+        true
+    }
+
+    fn execute_builtin_command(
+        &mut self,
+        command: Command,
+        window: Option<&mut Window>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        if !self.builtin_command_allowed(command, cx) {
             return;
         }
         match command {

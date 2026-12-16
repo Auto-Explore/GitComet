@@ -25,6 +25,8 @@ use schemars::JsonSchema;
 use serde::Deserialize;
 use std::rc::Rc;
 
+mod side_panel_host;
+
 type WindowExtensions = Rc<std::cell::RefCell<Vec<Box<dyn WindowExtension>>>>;
 
 /// Runs extension command `id` (a `<extension>/<local>` contribution id) in
@@ -334,6 +336,7 @@ struct HostWindow {
     state: Rc<std::cell::RefCell<Arc<AppState>>>,
     theme: Rc<std::cell::Cell<AppTheme>>,
     observers: Rc<StateObservers>,
+    side_panels: WeakEntity<super::side_panels::SidePanels>,
     bottom_panels: super::extension_panels::SharedBottomPanels,
     canvas_overlays: super::canvas_overlays::SharedCanvasOverlays,
     /// What extensions keep with History visits, shared with the window's navigation.
@@ -649,6 +652,55 @@ impl WindowHostImpl for HostWindow {
                         _ => return,
                     };
                     root.navigate_to_view(&repository, index, place, window, cx);
+                });
+            });
+        });
+        Ok(())
+    }
+
+    fn side_panel_layout(
+        &self,
+        feature: &gitcomet_extension_api::ContributionId,
+        cx: &App,
+    ) -> Result<gitcomet_extension_api::SidePanelLayout, HostError> {
+        Ok(self
+            .panels()?
+            .read(cx)
+            .layouts
+            .get(&feature.to_string())
+            .copied()
+            .unwrap_or_default())
+    }
+
+    fn open_side_panel(
+        &self,
+        repository: &RepositoryHandle,
+        request: gitcomet_extension_api::SidePanelRequest,
+        cx: &mut App,
+    ) -> Result<gitcomet_extension_api::SidePanelHandle, HostError> {
+        self.mount_side_panel(repository, request, cx)
+    }
+
+    fn open_history_diff(
+        &self,
+        repository: &RepositoryHandle,
+        target: gitcomet_core::domain::DiffTarget,
+        placement: Option<gitcomet_extension_api::SidePanelPlacement>,
+        cx: &mut App,
+    ) -> Result<(), HostError> {
+        self.live()?;
+        if self.kind != gitcomet_core::identity::WindowKind::Main {
+            return Err(HostError::Unsupported);
+        }
+        let view = self.view.clone();
+        let handle = self.window_handle;
+        let repository = repository.clone();
+        cx.defer(move |cx| {
+            let _ = handle.update(cx, |_, window, cx| {
+                let _ = view.update(cx, |root, cx| {
+                    let action =
+                        super::nav_timeline_host::HistoryAction::OpenDiff { target, placement };
+                    root.navigate_to_history(&repository, action, window, cx);
                 });
             });
         });
@@ -1019,6 +1071,12 @@ impl WindowHostImpl for HostWindow {
         let index = self.canvas_overlay_index(overlay)?;
         let host = self.host()?;
         let key = handle_key(repository);
+        self.remove_panels(
+            |_, owner| {
+                owner.repo == key && owner.slot == super::repository_views::MainSlot::Overlay(index)
+            },
+            cx,
+        );
         let taken = self.canvas_overlays.borrow_mut().take(key, index);
         let Some((shown, repository)) = taken else {
             return Ok(());
@@ -1546,16 +1604,21 @@ impl ExtensionWindow {
         state: Arc<AppState>,
         theme: AppTheme,
         diff_environment: super::hosted::environment::DiffPaneEnvironment,
-        kind: gitcomet_core::identity::WindowKind,
+        view_mode: GitCometViewMode,
         history_visits: SharedHistoryVisits,
+        side_panels: WeakEntity<super::side_panels::SidePanels>,
         cx: &mut gpui::Context<GitCometView>,
     ) -> Option<Self> {
+        use gitcomet_core::identity::WindowKind;
+        let kind = match view_mode {
+            GitCometViewMode::Normal => WindowKind::Main,
+            GitCometViewMode::FocusedMergetool => WindowKind::FocusedMergetool,
+            GitCometViewMode::FocusedDiff => WindowKind::FocusedDiff,
+        };
         // The focused difftool hosts its own pane, so it has a host even
         // without extensions.
-        let registry = registry(cx).or_else(|| {
-            (kind == gitcomet_core::identity::WindowKind::FocusedDiff)
-                .then(|| Rc::new(Registry::default()))
-        })?;
+        let registry = registry(cx)
+            .or_else(|| (kind == WindowKind::FocusedDiff).then(|| Rc::new(Registry::default())))?;
         let external_editor = Rc::default();
         let terminals: SharedTerminals = Rc::default();
         let terminal_target = Rc::new(std::cell::Cell::new(super::TerminalButtonTarget::default()));
@@ -1606,6 +1669,7 @@ impl ExtensionWindow {
             state: Rc::clone(&state),
             theme: Rc::clone(&theme),
             observers: Rc::clone(&observers),
+            side_panels,
             bottom_panels: Rc::clone(&bottom_panels),
             canvas_overlays: Rc::clone(&canvas_overlays),
             history_visits,
@@ -1665,7 +1729,7 @@ impl ExtensionWindow {
     /// holding focus, else the one engaged with most recently.
     pub(in crate::view) fn diff_pane_for_keys(
         &self,
-        scope: &gpui::FocusHandle,
+        in_scope: impl Fn(&gpui::FocusHandle) -> bool,
         window: &Window,
         cx: &App,
     ) -> Option<Entity<DiffRenderer>> {
@@ -1678,8 +1742,7 @@ impl ExtensionWindow {
                 let pane = pane.read(cx);
                 let renderer = pane.renderer()?.clone();
                 let focus = renderer.read(cx).diff_panel_focus_handle.clone();
-                scope
-                    .contains(&focus, window)
+                in_scope(&focus)
                     .then(|| (focus.contains_focused(window, cx), pane.engaged(), renderer))
             })
             .max_by_key(|(focused, engaged, _)| (*focused, *engaged))

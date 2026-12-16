@@ -1650,7 +1650,11 @@ fn pane_resize_handle_center(
         crate::kit::window_chrome::client_side_decoration_inset(view.ui_scale_percent),
     );
     let size = window.viewport_size();
-    let (left, right) = view.side_panels.read(cx).edge_widths(view.panel_owner()?);
+    let (left, right) = view
+        .repositories
+        .side_panels
+        .read(cx)
+        .edge_widths(view.panel_owner()?);
     let x = match handle {
         SidePane::Sidebar if !view.sidebar_collapsed => {
             insets.left + left + view.sidebar_render_width

@@ -85,6 +85,44 @@ fn the_placement_menu_can_detach_and_reattach_the_diff(cx: &mut gpui::TestAppCon
 }
 
 #[gpui::test]
+fn a_side_diff_can_detach_and_return_to_any_canvas_placement(cx: &mut gpui::TestAppContext) {
+    let (fixture, cx) = mount_navigation(cx, false, 6);
+    cx.simulate_resize(gpui::size(px(1770.), px(900.)));
+    fixture.open_diff_of(cx, 0);
+    let target = fixture.shown_diff();
+    let full_width = fixture.diff_width(cx);
+    fixture.click(cx, "diff_placement");
+    fixture.click(cx, "context_menu_split_right");
+    let side = "side_panel_history_diff";
+    let side_width = cx.debug_bounds(side).unwrap().size.width;
+    assert!(side_width < full_width);
+    fixture.click(cx, "diff_placement");
+    fixture.click(cx, "context_menu_external_window");
+    let handle = fixture.external_window(cx).unwrap();
+    assert!(cx.debug_bounds(side).is_none());
+    let mut external = drawn(handle, cx);
+    let button = external.debug_bounds("diff_placement").unwrap().center();
+    external.simulate_click(button, gpui::Modifiers::default());
+    let mut external = drawn(handle, cx);
+    let edge = external.debug_bounds("context_menu_left_edge").unwrap();
+    external.simulate_click(edge.center(), gpui::Modifiers::default());
+    assert_eq!(fixture.external_window(cx), None);
+    assert_eq!(cx.debug_bounds(side).unwrap().size.width, side_width);
+    assert_eq!(fixture.diff_width(cx), side_width);
+    for command in [
+        "context_menu_split_above",
+        "context_menu_split_below",
+        "context_menu_full_screen",
+    ] {
+        fixture.click(cx, "diff_placement");
+        fixture.click(cx, command);
+        assert!(cx.debug_bounds(side).is_none());
+        assert_eq!(fixture.diff_width(cx), full_width);
+        assert_eq!(fixture.shown_diff(), target);
+    }
+}
+
+#[gpui::test]
 fn canvas_tooltips_follow_the_diff_to_its_window_and_back(cx: &mut gpui::TestAppContext) {
     let (fixture, cx) = mount_navigation(cx, false, 6);
     let handle = fixture.open_external(cx, 0);
