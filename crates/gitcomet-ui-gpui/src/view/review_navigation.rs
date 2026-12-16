@@ -2,6 +2,7 @@
 use super::*;
 use crate::view::panes::main::MainPaneContent;
 use crate::view::repository_views::MainSlot;
+use gitcomet_state::session::SidePanelPlacement;
 
 #[derive(Clone, Copy)]
 pub(in crate::view) enum ReviewNavigation {
@@ -30,20 +31,12 @@ impl GitCometView {
     /// The main slot's focus stops in drawn order: both panes in a split,
     /// else the one pane shown.
     fn mounted_main_focus(&self, cx: &App) -> Vec<FocusHandle> {
-        match self.main_slot() {
-            MainSlot::Document => return vec![self.repository_view_focus.clone()],
-            MainSlot::Overlay(_) => return vec![self.canvas_overlay_focus.clone()],
-            // An unbuilt view falls back to History's panes.
-            MainSlot::View(index)
-                if self
-                    .repository_views
-                    .as_ref()
-                    .zip(self.active_repo())
-                    .is_some_and(|(router, repo)| router.built(repo, index).is_some()) =>
-            {
+        match self.mounted_slot() {
+            MainSlot::Document | MainSlot::View(_) => {
                 return vec![self.repository_view_focus.clone()];
             }
-            MainSlot::View(_) | MainSlot::History => {}
+            MainSlot::Overlay(_) => return vec![self.canvas_overlay_focus.clone()],
+            MainSlot::History => {}
         }
         let main = self.main_pane.read(cx);
         let history = || {
@@ -56,6 +49,14 @@ impl GitCometView {
         match main.active_content(cx) {
             MainPaneContent::History => vec![history()],
             MainPaneContent::Diff => vec![diff()],
+            MainPaneContent::Split
+                if matches!(
+                    self.diff_renderer.read(cx).effective_placement(),
+                    DiffPlacement::Side(_)
+                ) =>
+            {
+                vec![history()]
+            }
             MainPaneContent::Split => {
                 if self.diff_renderer.read(cx).effective_placement() == DiffPlacement::SplitAbove {
                     vec![diff(), history()]
@@ -65,6 +66,38 @@ impl GitCometView {
             }
             MainPaneContent::InteractiveRebase => Vec::new(),
         }
+    }
+
+    fn panel_focus_order(&self, cx: &App) -> Vec<FocusHandle> {
+        let mut handles = Vec::new();
+        let append = |handles: &mut Vec<FocusHandle>, placement: SidePanelPlacement| {
+            let Some(owner) = self.panel_owner() else {
+                return;
+            };
+            let focus = self
+                .side_panels
+                .read(cx)
+                .visible(owner)
+                .filter(|(_, panel)| panel.placement == placement)
+                .map(|(_, panel)| panel.focus.clone());
+            if placement.is_left() {
+                handles.extend(focus);
+            } else {
+                handles.extend(focus.rev());
+            }
+        };
+        append(&mut handles, SidePanelPlacement::LeftEdge);
+        if !self.sidebar_collapsed {
+            handles.push(self.sidebar_pane.read(cx).sidebar_focus.clone());
+        }
+        append(&mut handles, SidePanelPlacement::SplitLeft);
+        handles.extend(self.mounted_main_focus(cx));
+        append(&mut handles, SidePanelPlacement::SplitRight);
+        if !self.details_collapsed && self.active_details_view().is_none() {
+            handles.extend(self.details_pane.read(cx).visible_review_focus_handles());
+        }
+        append(&mut handles, SidePanelPlacement::RightEdge);
+        handles
     }
 
     /// Where focus lands with nowhere better to go: History when it is
@@ -88,14 +121,15 @@ impl GitCometView {
         if self.background_hovers_blocked(cx) {
             return;
         }
-        let mounted = self.mounted_main_focus(cx);
+        let mounted = self.panel_focus_order(cx);
         let diff = &self.diff_renderer.read(cx).diff_panel_focus_handle;
         if let Some(focus) = mounted
             .iter()
             .find(|focus| *focus == diff)
-            .or(mounted.first())
+            .cloned()
+            .or_else(|| self.main_fallback_focus(cx))
         {
-            window.focus(focus, cx);
+            window.focus(&focus, cx);
         }
     }
 
@@ -189,16 +223,8 @@ impl GitCometView {
                 }
             }
             ReviewNavigation::Cycle(backwards) => {
-                let main = self.mounted_main_focus(cx);
-                let mut handles = Vec::new();
-                if !self.sidebar_collapsed {
-                    handles.push(self.sidebar_pane.read(cx).sidebar_focus.clone());
-                }
+                let handles = self.panel_focus_order(cx);
                 let fallback = self.main_fallback_focus(cx);
-                handles.extend(main);
-                if !self.details_collapsed && self.active_details_view().is_none() {
-                    handles.extend(self.details_pane.read(cx).visible_review_focus_handles());
-                }
                 let current = handles
                     .iter()
                     .position(|focus| focus.contains_focused(window, cx));

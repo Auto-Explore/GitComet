@@ -70,6 +70,10 @@ commands! {
     DiffPanelFullScreen => "diff-panel-full-screen",
     DiffPanelSplitAbove => "diff-panel-split-above",
     DiffPanelSplitBelow => "diff-panel-split-below",
+    DiffPanelSplitLeft => "diff-panel-split-left",
+    DiffPanelSplitRight => "diff-panel-split-right",
+    DiffPanelLeftEdge => "diff-panel-left-edge",
+    DiffPanelRightEdge => "diff-panel-right-edge",
     DiffPanelExternalWindow => "diff-panel-external-window",
     ToggleDiffView => "toggle-diff-view",
     ToggleDiffWordWrap => "toggle-diff-word-wrap",
@@ -179,6 +183,10 @@ impl Command {
             | Self::DiffPanelFullScreen
             | Self::DiffPanelSplitAbove
             | Self::DiffPanelSplitBelow
+            | Self::DiffPanelSplitLeft
+            | Self::DiffPanelSplitRight
+            | Self::DiffPanelLeftEdge
+            | Self::DiffPanelRightEdge
             | Self::DiffPanelExternalWindow
             | Self::ToggleDiffView
             | Self::ToggleDiffWordWrap

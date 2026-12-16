@@ -1126,7 +1126,10 @@ impl DiffRenderer {
         theme: AppTheme,
         cx: &mut gpui::Context<Self>,
     ) -> Option<impl IntoElement> {
-        if self.store.binding.is_some() || self.view_mode != GitCometViewMode::Normal {
+        if self.hosted_decor.is_some()
+            || self.store.binding.is_some()
+            || self.view_mode != GitCometViewMode::Normal
+        {
             return None;
         }
         let placement = self.placement;
@@ -2151,6 +2154,10 @@ impl DiffRenderer {
             });
         }
 
+        let change_navigation = change_navigation.filter(|_| {
+            self.panel_content_width
+                .is_none_or(|width| width >= scaled_px(360.))
+        });
         let has_change_navigation = change_navigation.is_some();
         let header = div()
             .debug_selector(|| "diff_file_header".to_string())

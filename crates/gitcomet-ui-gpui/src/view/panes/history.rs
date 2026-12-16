@@ -1505,7 +1505,7 @@ impl HistoryView {
             show_date: self.history_show_date,
             show_sha: self.history_show_sha,
             branch_w: self.history_ref_column_width(),
-            graph_w: self.history_col_graph,
+            graph_w: self.history_graph_width(),
             author_w: self.history_col_author,
             date_w: self.history_col_date,
             sha_w: self.history_col_sha,
@@ -1671,8 +1671,28 @@ impl HistoryView {
         )
     }
 
+    pub(in super::super) fn history_graph_width(&self) -> Pixels {
+        let cap =
+            (self.history_content_width * 0.4).max(self.ui_scale().px(HISTORY_COL_GRAPH_MIN_PX));
+        self.history_col_graph.min(cap)
+    }
+
+    pub(in super::super) fn displayed_branch_names(&self) -> HistoryBranchNamesMode {
+        let graph = if self.history_show_graph {
+            self.history_graph_width()
+        } else {
+            px(0.)
+        };
+        let message = self.history_content_width - graph - self.history_col_branch;
+        if message < self.ui_scale().px(HISTORY_COL_MESSAGE_MIN_PX) / 2. {
+            HistoryBranchNamesMode::Inline
+        } else {
+            self.history_branch_names
+        }
+    }
+
     pub(in super::super) fn history_ref_column_width(&self) -> Pixels {
-        match self.history_branch_names {
+        match self.displayed_branch_names() {
             HistoryBranchNamesMode::SeparateColumn => self.history_col_branch,
             HistoryBranchNamesMode::Inline => px(0.0),
         }

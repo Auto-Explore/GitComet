@@ -7,12 +7,8 @@ impl GitCometView {
     pub(crate) fn current_workspace_layout(&self, cx: &gpui::App) -> session::WorkspaceLayout {
         let (change_tracking_height, untracked_height) =
             self.details_pane.read(cx).saved_status_section_heights();
-        let sidebar_width = ui_scale::stored_design_units(Some(
-            self.ui_scale().design_units_from_pixels(self.sidebar_width),
-        ));
-        let details_width = ui_scale::stored_design_units(Some(
-            self.ui_scale().design_units_from_pixels(self.details_width),
-        ));
+        let sidebar_width = ui_scale::stored_design_units(Some(self.sidebar_width_design));
+        let details_width = ui_scale::stored_design_units(Some(self.details_width_design));
         let main = self.main_pane.read(cx);
         let history_split_height = ui_scale::stored_design_units(main.history_split_height());
         session::WorkspaceLayout {
@@ -23,6 +19,7 @@ impl GitCometView {
             untracked_height,
             diff_placement: Some(main.diff_placement(cx).key().to_string()),
             history_split_height,
+            side_panels: self.side_panels.read(cx).layouts.clone(),
             external_diff_window: main.external_diff_placement().cloned(),
         }
     }
@@ -321,22 +318,18 @@ impl GitCometView {
             let details_w =
                 self.pane_footprint(self.details_collapsed, self.details_width.max(details_min));
             let max_sidebar = (total_w - details_w - main_min - handle_w).max(sidebar_min);
-            self.set_sidebar_width_from_pixels(
-                self.sidebar_width.max(sidebar_min).min(max_sidebar),
-            );
+            self.sidebar_width = self.sidebar_width.max(sidebar_min).min(max_sidebar);
         } else {
-            self.set_sidebar_width_from_pixels(self.sidebar_width.max(sidebar_min));
+            self.sidebar_width = self.sidebar_width.max(sidebar_min);
         }
 
         if !self.details_collapsed {
             let sidebar_w =
                 self.pane_footprint(self.sidebar_collapsed, self.sidebar_width.max(sidebar_min));
             let max_details = (total_w - sidebar_w - main_min - handle_w).max(details_min);
-            self.set_details_width_from_pixels(
-                self.details_width.max(details_min).min(max_details),
-            );
+            self.details_width = self.details_width.max(details_min).min(max_details);
         } else {
-            self.set_details_width_from_pixels(self.details_width.max(details_min));
+            self.details_width = self.details_width.max(details_min);
         }
 
         let sidebar_target = if self.sidebar_collapsed {

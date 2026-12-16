@@ -978,7 +978,7 @@ impl Driver {
                 let start = self
                     .window
                     .update(cx, |_, window, cx| {
-                        pane_resize_handle_center(self.view.read(cx), handle, window)
+                        pane_resize_handle_center(self.view.read(cx), handle, window, cx)
                     })
                     .map_err(|e| e.to_string())?
                     .ok_or("the pane is collapsed")?;
@@ -1643,16 +1643,20 @@ fn pane_resize_handle_center(
     view: &GitCometView,
     handle: SidePane,
     window: &Window,
+    cx: &App,
 ) -> Option<Point<Pixels>> {
     let insets = crate::kit::window_chrome::frame_insets(
         window.window_decorations(),
         crate::kit::window_chrome::client_side_decoration_inset(view.ui_scale_percent),
     );
     let size = window.viewport_size();
+    let (left, right) = view.side_panels.read(cx).edge_widths(view.panel_owner()?);
     let x = match handle {
-        SidePane::Sidebar if !view.sidebar_collapsed => insets.left + view.sidebar_render_width,
+        SidePane::Sidebar if !view.sidebar_collapsed => {
+            insets.left + left + view.sidebar_render_width
+        }
         SidePane::Details if !view.details_collapsed => {
-            size.width - insets.right - px(1.0) - view.details_render_width
+            size.width - insets.right - right - px(1.0) - view.details_render_width
         }
         _ => return None,
     };

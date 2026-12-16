@@ -2184,7 +2184,12 @@ fn linked_worktree_scans_do_not_keep_the_active_tab_spinner_busy(cx: &mut gpui::
 }
 
 fn split_layout() -> gitcomet_state::session::WorkspaceLayout {
+    let mut notes = session::SidePanelLayout::default();
+    notes.placement = Some(session::SidePanelPlacement::LeftEdge);
+    notes.set_width(session::SidePanelPlacement::RightEdge, 525);
+    notes.set_width(session::SidePanelPlacement::LeftEdge, 380);
     gitcomet_state::session::WorkspaceLayout {
+        side_panels: [("com.example/notes".to_owned(), notes)].into(),
         diff_placement: Some("split_above".into()),
         history_split_height: Some(300),
         external_diff_window: Some(session::PortableWindowPlacement {
@@ -2233,6 +2238,11 @@ fn a_saved_workspace_opens_with_its_history_split(cx: &mut gpui::TestAppContext)
             .external_diff_window,
         split_layout().external_diff_window,
     );
+    assert_eq!(
+        cx.update(|_, app| view.read(app).current_workspace_layout(app))
+            .side_panels,
+        split_layout().side_panels,
+    );
 }
 
 /// An empty window adopting a workspace takes its split.
@@ -2255,6 +2265,11 @@ fn adopting_a_workspace_takes_its_history_split(cx: &mut gpui::TestAppContext) {
         cx.update(|_, app| view.read(app).current_workspace_layout(app))
             .external_diff_window,
         workspace.layout.external_diff_window,
+    );
+    assert_eq!(
+        cx.update(|_, app| view.read(app).current_workspace_layout(app))
+            .side_panels,
+        workspace.layout.side_panels,
     );
     assert_eq!(
         shown_split(&view, cx),

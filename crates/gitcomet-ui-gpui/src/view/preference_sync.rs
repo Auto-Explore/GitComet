@@ -260,9 +260,6 @@ impl GitCometView {
         }
 
         let previous_percent = self.ui_scale_percent;
-        let scale = self.ui_scale();
-        self.sidebar_width_design = scale.design_units_from_pixels(self.sidebar_width);
-        self.details_width_design = scale.design_units_from_pixels(self.details_width);
         self.ui_scale_percent = percent;
         self.update_ui_preferences(cx, move |preferences| {
             preferences.appearance.ui_scale_percent = percent;

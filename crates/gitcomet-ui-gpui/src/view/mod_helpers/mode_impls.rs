@@ -1511,16 +1511,21 @@ pub(crate) enum DiffPlacement {
     SplitAbove,
     /// The diff below History.
     SplitBelow,
+    Side(session::SidePanelPlacement),
     /// The diff in a window of its own; the main window keeps History.
     ExternalWindow,
 }
 
 impl DiffPlacement {
     /// What the menu lists and a saved key may name.
-    pub(crate) const ALL: [Self; 4] = [
+    pub(crate) const ALL: [Self; 8] = [
         Self::FullScreen,
         Self::SplitAbove,
         Self::SplitBelow,
+        Self::Side(session::SidePanelPlacement::SplitLeft),
+        Self::Side(session::SidePanelPlacement::SplitRight),
+        Self::Side(session::SidePanelPlacement::LeftEdge),
+        Self::Side(session::SidePanelPlacement::RightEdge),
         Self::ExternalWindow,
     ];
 
@@ -1529,6 +1534,10 @@ impl DiffPlacement {
             Self::FullScreen => "full_screen",
             Self::SplitAbove => "split_above",
             Self::SplitBelow => "split_below",
+            Self::Side(session::SidePanelPlacement::SplitLeft) => "split_left",
+            Self::Side(session::SidePanelPlacement::SplitRight) => "split_right",
+            Self::Side(session::SidePanelPlacement::LeftEdge) => "left_edge",
+            Self::Side(session::SidePanelPlacement::RightEdge) => "right_edge",
             Self::ExternalWindow => "external_window",
         }
     }
@@ -1544,6 +1553,10 @@ impl DiffPlacement {
             Self::FullScreen => "Full screen",
             Self::SplitAbove => "Split above",
             Self::SplitBelow => "Split below",
+            Self::Side(session::SidePanelPlacement::SplitLeft) => "Split left",
+            Self::Side(session::SidePanelPlacement::SplitRight) => "Split right",
+            Self::Side(session::SidePanelPlacement::LeftEdge) => "Left edge",
+            Self::Side(session::SidePanelPlacement::RightEdge) => "Right edge",
             Self::ExternalWindow => "External window",
         }
     }
@@ -1553,6 +1566,10 @@ impl DiffPlacement {
             Self::FullScreen => "icons/panel_full.svg",
             Self::SplitAbove => "icons/panel_bottom.svg",
             Self::SplitBelow => "icons/panel_top.svg",
+            Self::Side(session::SidePanelPlacement::SplitLeft) => "icons/panel_split_left.svg",
+            Self::Side(session::SidePanelPlacement::SplitRight) => "icons/panel_split_right.svg",
+            Self::Side(session::SidePanelPlacement::LeftEdge) => "icons/side_panel_left.svg",
+            Self::Side(session::SidePanelPlacement::RightEdge) => "icons/side_panel_right.svg",
             Self::ExternalWindow => "icons/open_external.svg",
         }
     }

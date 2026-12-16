@@ -1020,6 +1020,8 @@ pub struct GitCometView {
     pub(super) _sidebar_header_subscription: gpui::Subscription,
     pub(super) diff_renderer: Entity<DiffRenderer>,
     pub(super) main_pane: Entity<MainPaneView>,
+    pub(super) side_panels: Entity<super::side_panels::SidePanels>,
+    pub(super) _diff_panel_subscription: gpui::Subscription,
     pub(super) details_pane: Entity<DetailsPaneView>,
     pub(super) repo_tabs_bar: Entity<RepoTabsBarView>,
     pub(super) action_bar: Entity<ActionBarView>,

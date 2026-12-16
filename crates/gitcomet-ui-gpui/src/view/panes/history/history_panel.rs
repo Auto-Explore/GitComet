@@ -1105,10 +1105,10 @@ impl HistoryView {
             if theme.is_dark { 0.72 } else { 0.82 },
         );
         let (show_graph, show_author, show_date, show_sha) = self.history_visible_columns();
-        let inline_refs = self.history_branch_names == HistoryBranchNamesMode::Inline;
+        let inline_refs = self.displayed_branch_names() == HistoryBranchNamesMode::Inline;
         let col_branch = self.history_ref_column_width();
         let compact_scope = inline_refs && show_graph;
-        let scope_label_visible = !compact_scope || self.history_col_graph >= scaled_px(60.0);
+        let scope_label_visible = !compact_scope || self.history_graph_width() >= scaled_px(60.0);
         let col_author = self.history_col_author;
         let col_date = self.history_col_date;
         let col_sha = self.history_col_sha;
@@ -1233,7 +1233,7 @@ impl HistoryView {
                             show_date: this.history_show_date,
                             show_sha: this.history_show_sha,
                             branch_w: this.history_ref_column_width(),
-                            graph_w: this.history_col_graph,
+                            graph_w: this.history_graph_width(),
                             author_w: this.history_col_author,
                             date_w: this.history_col_date,
                             sha_w: this.history_col_sha,
@@ -1429,7 +1429,7 @@ impl HistoryView {
                 header.child(
                     div()
                         .debug_selector(|| "history_graph_header_cell".to_string())
-                        .w(self.history_col_graph)
+                        .w(self.history_graph_width())
                         .flex_none()
                         .px(cell_pad)
                         .overflow_hidden()
@@ -1605,7 +1605,7 @@ impl HistoryView {
         if show_graph {
             header_with_handles = header_with_handles.child(
                 resize_handle("history_col_resize_graph", HistoryColResizeHandle::Graph).left(
-                    (cell_edge_pad + col_branch + self.history_col_graph - handle_half)
+                    (cell_edge_pad + col_branch + self.history_graph_width() - handle_half)
                         .max(px(0.0)),
                 ),
             );

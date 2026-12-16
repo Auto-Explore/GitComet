@@ -88,6 +88,7 @@ fn apply_workspace_layout(session: &mut session::UiSession, layout: session::Wor
     session.untracked_height = layout.untracked_height;
     session.diff_placement = layout.diff_placement;
     session.history_split_height = layout.history_split_height;
+    session.side_panels = layout.side_panels;
     session.external_diff_window = layout.external_diff_window;
 }
 

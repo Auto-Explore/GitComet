@@ -10,6 +10,7 @@ use super::{
     head_is_detached, preference_sync, push_request,
 };
 use crate::kit::search_keys::OpenActiveViewSearch;
+use gitcomet_state::session;
 
 impl GitCometView {
     /// Runs the built-in or extension command with palette id `command_id`.
@@ -371,6 +372,22 @@ impl GitCometView {
             Command::DiffPanelFullScreen => self.set_diff_placement(DiffPlacement::FullScreen, cx),
             Command::DiffPanelSplitAbove => self.set_diff_placement(DiffPlacement::SplitAbove, cx),
             Command::DiffPanelSplitBelow => self.set_diff_placement(DiffPlacement::SplitBelow, cx),
+            Command::DiffPanelSplitLeft => self.set_diff_placement(
+                DiffPlacement::Side(session::SidePanelPlacement::SplitLeft),
+                cx,
+            ),
+            Command::DiffPanelSplitRight => self.set_diff_placement(
+                DiffPlacement::Side(session::SidePanelPlacement::SplitRight),
+                cx,
+            ),
+            Command::DiffPanelLeftEdge => self.set_diff_placement(
+                DiffPlacement::Side(session::SidePanelPlacement::LeftEdge),
+                cx,
+            ),
+            Command::DiffPanelRightEdge => self.set_diff_placement(
+                DiffPlacement::Side(session::SidePanelPlacement::RightEdge),
+                cx,
+            ),
             Command::DiffPanelExternalWindow => {
                 self.set_diff_placement(DiffPlacement::ExternalWindow, cx)
             }

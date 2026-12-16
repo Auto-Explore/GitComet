@@ -73,8 +73,8 @@ impl HistoryView {
             0.0
         };
         let col_branch = this.history_ref_column_width();
-        let branch_names = this.history_branch_names;
-        let col_graph = this.history_col_graph;
+        let branch_names = this.displayed_branch_names();
+        let col_graph = this.history_graph_width();
         let col_author = this.history_col_author;
         let col_date = this.history_col_date;
         let col_sha = this.history_col_sha;
@@ -444,7 +444,7 @@ impl HistoryView {
             .px_2()
             .child(div().w(self.history_ref_column_width()).flex_none())
             .when(graph, |row| {
-                row.child(div().w(self.history_col_graph).flex_none())
+                row.child(div().w(self.history_graph_width()).flex_none())
             })
             .child(
                 div()

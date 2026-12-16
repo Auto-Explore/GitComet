@@ -40,6 +40,9 @@ impl Render for GitCometView {
         let next_window_size = window.viewport_size();
         let previous_window_width = self.last_window_size.width;
         let window_width_changed = previous_window_width != next_window_size.width;
+        if window_width_changed {
+            self.sync_cached_pane_widths_from_design();
+        }
         self.last_window_size = next_window_size;
         let metrics = crate::appearance::current(cx);
         if window_width_changed

@@ -1,6 +1,7 @@
 use super::*;
 
 mod external_diff;
+mod side_panels;
 
 struct NavigationFixture {
     root: Entity<GitCometView>,
@@ -1304,6 +1305,10 @@ fn the_diff_panel_button_opens_its_placement_menu(cx: &mut gpui::TestAppContext)
         "context_menu_full_screen",
         "context_menu_split_above",
         "context_menu_split_below",
+        "context_menu_split_left",
+        "context_menu_split_right",
+        "context_menu_left_edge",
+        "context_menu_right_edge",
         "context_menu_external_window",
     ] {
         assert!(cx.debug_bounds(entry).is_some(), "{entry}");
@@ -1390,6 +1395,22 @@ fn the_diff_panel_commands_place_the_diff(cx: &mut gpui::TestAppContext) {
     for (command, placement) in [
         ("diff-panel-split-above", DiffPlacement::SplitAbove),
         ("diff-panel-split-below", DiffPlacement::SplitBelow),
+        (
+            "diff-panel-split-left",
+            DiffPlacement::Side(gitcomet_state::session::SidePanelPlacement::SplitLeft),
+        ),
+        (
+            "diff-panel-split-right",
+            DiffPlacement::Side(gitcomet_state::session::SidePanelPlacement::SplitRight),
+        ),
+        (
+            "diff-panel-left-edge",
+            DiffPlacement::Side(gitcomet_state::session::SidePanelPlacement::LeftEdge),
+        ),
+        (
+            "diff-panel-right-edge",
+            DiffPlacement::Side(gitcomet_state::session::SidePanelPlacement::RightEdge),
+        ),
         ("diff-panel-external-window", DiffPlacement::ExternalWindow),
         ("diff-panel-full-screen", DiffPlacement::FullScreen),
     ] {

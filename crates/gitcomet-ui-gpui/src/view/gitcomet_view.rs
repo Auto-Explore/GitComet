@@ -737,6 +737,7 @@ impl GitCometView {
         };
         let history_visits =
             super::nav_timeline_host::history_visit_data::SharedHistoryVisits::default();
+        let side_panels = cx.new(|_| super::side_panels::SidePanels::new(ui_session.side_panels));
         let extension_window = super::extension_host::ExtensionWindow::new(
             window,
             &store,
@@ -860,6 +861,11 @@ impl GitCometView {
                 window,
                 cx,
             )
+        });
+        let diff_panel_subscription = cx.observe(&diff_renderer, |this, _, cx| {
+            if this.sync_diff_side_panel(cx) {
+                cx.notify();
+            }
         });
         let main_pane = cx.new(|cx| {
             MainPaneView::new(
@@ -1226,6 +1232,8 @@ impl GitCometView {
             sidebar_pane,
             diff_renderer,
             main_pane,
+            side_panels,
+            _diff_panel_subscription: diff_panel_subscription,
             details_pane,
             repo_tabs_bar,
             action_bar,

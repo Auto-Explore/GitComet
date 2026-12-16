@@ -451,6 +451,9 @@ impl GitCometView {
         cx: &mut gpui::Context<Self>,
     ) {
         let layout = workspace.layout.clone();
+        self.side_panels.update(cx, |panels, _| {
+            panels.restore(layout.side_panels);
+        });
         let scale = self.ui_scale();
         if let Some(width) = layout.sidebar_width {
             self.set_sidebar_width_from_pixels(scale.px(width as f32));

@@ -933,6 +933,22 @@ impl GitCometView {
         }
     }
 
+    pub(in crate::view) fn mounted_slot(&self) -> MainSlot {
+        match self.main_slot() {
+            MainSlot::View(index)
+                if self
+                    .repository_views
+                    .as_ref()
+                    .zip(self.active_repo())
+                    .and_then(|(router, repo)| router.built(repo, index))
+                    .is_none() =>
+            {
+                MainSlot::History
+            }
+            slot => slot,
+        }
+    }
+
     /// The main area for the active repository, as [`Self::main_slot`] says.
     pub(in crate::view) fn repository_main_content(&mut self, cx: &App) -> AnyElement {
         match self.main_slot() {

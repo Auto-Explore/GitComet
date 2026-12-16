@@ -276,6 +276,7 @@ impl DiffRenderer {
             commands: services.commands,
             tooltip_host: services.tooltip,
             hosted_content_width: None,
+            panel_content_width: None,
             hosted_decor: None,
             input,
             pending_target: None,

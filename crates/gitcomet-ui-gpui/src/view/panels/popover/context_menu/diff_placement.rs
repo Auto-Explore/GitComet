@@ -47,6 +47,10 @@ mod tests {
                 ("Full screen".to_string(), false),
                 ("Split above".to_string(), true),
                 ("Split below".to_string(), false),
+                ("Split left".to_string(), false),
+                ("Split right".to_string(), false),
+                ("Left edge".to_string(), false),
+                ("Right edge".to_string(), false),
                 ("External window".to_string(), false),
             ]
         );

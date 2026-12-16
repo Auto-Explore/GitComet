@@ -21,6 +21,7 @@ pub(in crate::view) enum MainPaneContent {
 pub(crate) struct MainPaneView {
     pub(in crate::view) diff_renderer: Entity<DiffRenderer>,
     pub(in crate::view) history_view: Entity<HistoryView>,
+    pub(in crate::view) canvas_width: Option<Pixels>,
     state: Arc<AppState>,
     active_repo_index: ActiveRepoIndex,
     store: Arc<AppStore>,
@@ -104,6 +105,7 @@ impl MainPaneView {
         let mut pane = Self {
             diff_renderer,
             history_view,
+            canvas_width: None,
             state,
             active_repo_index: ui_model.read(cx).active_repo_index.clone(),
             store,
@@ -205,7 +207,7 @@ impl MainPaneView {
         let placement = diff.effective_placement();
         if matches!(
             placement,
-            DiffPlacement::SplitAbove | DiffPlacement::SplitBelow
+            DiffPlacement::SplitAbove | DiffPlacement::SplitBelow | DiffPlacement::Side(_)
         ) {
             MainPaneContent::Split
         } else if placement == DiffPlacement::FullScreen && diff.rendered_diff_target().is_some() {
@@ -634,10 +636,11 @@ impl Render for MainPaneView {
         }
         // The renderer measures itself where it draws, which may be another
         // window; History's width comes from this one.
-        let width = self
-            .diff_renderer
-            .read(cx)
-            .layout_content_width(window.viewport_size().width, cx);
+        let width = self.canvas_width.unwrap_or_else(|| {
+            self.diff_renderer
+                .read(cx)
+                .layout_content_width(window.viewport_size().width, cx)
+        });
         self.history_view.update(cx, |history, _| {
             history.set_last_window_size(window.viewport_size());
             history.set_history_content_width(width);
@@ -645,6 +648,14 @@ impl Render for MainPaneView {
         match self.active_content(cx) {
             MainPaneContent::History => self.history_view.clone().into_any_element(),
             MainPaneContent::Diff => self.diff_renderer.clone().into_any_element(),
+            MainPaneContent::Split
+                if matches!(
+                    self.diff_renderer.read(cx).effective_placement(),
+                    DiffPlacement::Side(_)
+                ) =>
+            {
+                stable_cached_fill_view(self.history_view.clone())
+            }
             MainPaneContent::Split => self.split_view(cx),
             MainPaneContent::InteractiveRebase => {
                 self.interactive_rebase_view(window, cx).into_any_element()

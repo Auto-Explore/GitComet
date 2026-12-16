@@ -498,6 +498,9 @@ impl DiffRenderer {
         if self.effective_placement() == DiffPlacement::ExternalWindow {
             return self.last_window_size.width;
         }
+        if let Some(width) = self.panel_content_width {
+            return width;
+        }
 
         super::pane_content_width_for_layout(
             self.last_window_size.width,
