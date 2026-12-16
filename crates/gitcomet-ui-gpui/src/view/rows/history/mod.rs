@@ -1,6 +1,6 @@
 use super::diff_canvas;
 use super::diff_text::*;
-use super::history_canvas;
+use super::history_canvas::{self, HistoryCanvasColumnVisibility, HistoryCanvasColumnWidths};
 use super::*;
 use crate::kit::click::PointerClickExt as _;
 use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
@@ -54,8 +54,6 @@ impl HistoryView {
         };
         let stash_ids = this.ensure_history_stash_ids_cache();
         let worktree_cache = this.ensure_history_worktree_chips_cache();
-        // One lane keeps full colour; the rest wash out. Resolved once here rather
-        // than per row -- it is a scan of the page behind a memo.
         let selected_lane = this.history_lane_highlight().lane();
         let find_query = this.history_find_query().cloned();
 
@@ -72,14 +70,22 @@ impl HistoryView {
         } else {
             0.0
         };
-        let col_branch = this.history_ref_column_width();
+        let widths = HistoryCanvasColumnWidths {
+            branch: this.history_ref_column_width(),
+            graph: this.history_graph_width(),
+            author: this.history_col_author,
+            date: this.history_col_date,
+            sha: this.history_col_sha,
+        };
+        let (graph, author, date, sha) = this.history_visible_columns();
+        let visible = HistoryCanvasColumnVisibility {
+            graph,
+            author,
+            date,
+            sha,
+        };
         let branch_names = this.displayed_branch_names();
-        let col_graph = this.history_graph_width();
-        let col_author = this.history_col_author;
-        let col_date = this.history_col_date;
-        let col_sha = this.history_col_sha;
         let ui_scale = this.ui_scale();
-        let (show_graph, show_author, show_date, show_sha) = this.history_visible_columns();
         let display_key = HistoryDisplayKey::new(
             this.date_time_format,
             this.timezone,
@@ -142,20 +148,14 @@ impl HistoryView {
                         let row = worktree_uncommitted_history_row(
                             theme,
                             ui_scale,
-                            col_branch,
-                            col_graph,
-                            col_author,
-                            col_date,
-                            col_sha,
-                            show_graph,
-                            show_author,
-                            show_date,
-                            show_sha,
+                            widths,
+                            visible,
                             graph_row,
                             graph_ix,
+                            cache.base.graph_routes.row(visible_ix),
                             connect_from_top_col,
                             plan.show_working_tree_summary_row(),
-                            selected_lane,
+                            selected_lane.clone(),
                             show_graph_color_marker,
                             graph_fade_opacity,
                             repo.id,
@@ -174,17 +174,10 @@ impl HistoryView {
                         let row = working_tree_summary_history_row(
                             theme,
                             ui_scale,
-                            col_branch,
-                            col_graph,
-                            col_author,
-                            col_date,
-                            col_sha,
-                            show_graph,
-                            show_author,
-                            show_date,
-                            show_sha,
+                            widths,
+                            visible,
                             worktree_node_color_ix,
-                            selected_lane,
+                            selected_lane.clone(),
                             show_graph_color_marker,
                             graph_fade_opacity,
                             repo.id,
@@ -288,15 +281,8 @@ impl HistoryView {
                         theme,
                         ui_scale,
                         branch_names,
-                        col_branch,
-                        col_graph,
-                        col_author,
-                        col_date,
-                        col_sha,
-                        show_graph,
-                        show_author,
-                        show_date,
-                        show_sha,
+                        widths,
+                        visible,
                         show_graph_color_marker,
                         graph_fade_opacity,
                         list_ix,
@@ -304,13 +290,14 @@ impl HistoryView {
                         commit,
                         Arc::clone(&cache.base.graph_rows),
                         graph_ix,
+                        cache.base.graph_routes.row(visible_ix),
                         connect_from_top_col,
                         plan.show_working_tree_summary_row(),
                         Arc::clone(&decoration_row_vm.tag_names),
                         Arc::clone(&decoration_row_vm.branch_chips),
                         Arc::clone(&decoration_row_vm.ref_items),
                         selected_branch,
-                        selected_lane,
+                        selected_lane.clone(),
                         lane_branch_name,
                         base_row_vm.author.clone(),
                         base_row_vm.author_run_interior,
@@ -567,15 +554,8 @@ fn history_table_row(
     theme: AppTheme,
     ui_scale: ui_scale::UiScale,
     branch_names: HistoryBranchNamesMode,
-    col_branch: Pixels,
-    col_graph: Pixels,
-    col_author: Pixels,
-    col_date: Pixels,
-    col_sha: Pixels,
-    show_graph: bool,
-    show_author: bool,
-    show_date: bool,
-    show_sha: bool,
+    widths: HistoryCanvasColumnWidths,
+    visible: HistoryCanvasColumnVisibility,
     show_graph_color_marker: bool,
     graph_fade_opacity: f32,
     ix: usize,
@@ -583,6 +563,7 @@ fn history_table_row(
     commit: &Commit,
     graph_rows: Arc<[history_graph::GraphRow]>,
     graph_row_ix: usize,
+    graph_layout: history_graph::RowLayout,
     connect_from_top_col: Option<usize>,
     draw_reserved: bool,
     tag_names: Arc<[HistoryTextVm]>,
@@ -633,18 +614,15 @@ fn history_table_row(
     // Where the first worktree chip starts, so the canvas can end the message
     // there. The chips' layer prepaints before the canvas paints.
     let worktree_chips_left = (!worktree_chips.is_empty()).then(Default::default);
-    let node_color_ix = graph_rows[graph_row_ix].node_color_ix;
-    let node_color = super::history_graph_paint::lane_wash_color(
+    let node = &graph_rows[graph_row_ix];
+    let (node_color, related) = super::history_graph_paint::node_lane(
         theme,
-        node_color_ix,
+        usize::from(node.node_col),
+        node.node_color_ix,
         graph_row_ix,
-        selected_lane,
+        selected_lane.as_ref(),
     );
-    let chip_style = history_lane_chip_style(
-        theme,
-        node_color,
-        selected_lane.map(|lane| lane.covers(theme, graph_row_ix, node_color_ix)),
-    );
+    let chip_style = history_lane_chip_style(theme, node_color, related);
     let commit_row = history_canvas::history_commit_row_canvas(
         theme,
         cx.entity(),
@@ -652,15 +630,8 @@ fn history_table_row(
         ix,
         repo_id,
         commit.id.clone(),
-        col_branch,
-        col_graph,
-        col_author,
-        col_date,
-        col_sha,
-        show_graph,
-        show_author,
-        show_date,
-        show_sha,
+        widths,
+        visible,
         show_graph_color_marker,
         graph_fade_opacity,
         is_stash_node,
@@ -669,6 +640,7 @@ fn history_table_row(
         draw_reserved,
         graph_rows,
         graph_row_ix,
+        graph_layout,
         tag_names,
         branch_chips,
         ref_items,
@@ -808,9 +780,9 @@ fn history_table_row(
                 .flex()
                 .items_center()
                 .px_2()
-                .child(div().w(col_branch).flex_none())
-                .when(show_graph, |layer| {
-                    layer.child(div().w(col_graph).flex_none())
+                .child(div().w(widths.branch).flex_none())
+                .when(visible.graph, |layer| {
+                    layer.child(div().w(widths.graph).flex_none())
                 })
                 .child(
                     div()
@@ -834,13 +806,15 @@ fn history_table_row(
                                 .children(more_chip),
                         ),
                 )
-                .when(show_author, |layer| {
-                    layer.child(div().w(col_author).flex_none())
+                .when(visible.author, |layer| {
+                    layer.child(div().w(widths.author).flex_none())
                 })
-                .when(show_date, |layer| {
-                    layer.child(div().w(col_date).flex_none())
+                .when(visible.date, |layer| {
+                    layer.child(div().w(widths.date).flex_none())
                 })
-                .when(show_sha, |layer| layer.child(div().w(col_sha).flex_none())),
+                .when(visible.sha, |layer| {
+                    layer.child(div().w(widths.sha).flex_none())
+                }),
         );
     }
 
@@ -922,18 +896,12 @@ fn history_worktree_chip(
 fn worktree_uncommitted_history_row(
     theme: AppTheme,
     ui_scale: ui_scale::UiScale,
-    col_branch: Pixels,
-    col_graph: Pixels,
-    col_author: Pixels,
-    col_date: Pixels,
-    col_sha: Pixels,
-    show_graph: bool,
-    show_author: bool,
-    show_date: bool,
-    show_sha: bool,
+    widths: HistoryCanvasColumnWidths,
+    visible: HistoryCanvasColumnVisibility,
     graph_row: &history_graph::GraphRow,
     // Index of the commit row the band sits on top of, whose lanes it draws.
     visible_ix: usize,
+    graph_layout: history_graph::RowLayout,
     connect_from_top_col: Option<usize>,
     draw_reserved: bool,
     selected_lane: Option<super::history_graph_paint::SelectedLane>,
@@ -953,24 +921,10 @@ fn worktree_uncommitted_history_row(
         graph_row,
         summary.branch.is_some() && !summary.detached,
     );
-    // The node washes with its lane, like every other node in the graph -- the
-    // text beside it still follows the row's relation to the selection.
-    let node_color = super::history_graph_paint::lane_wash_color(
-        theme,
-        band_node.color_ix,
-        visible_ix,
-        selected_lane,
-    );
-    // Everything on the row washes with the lane it sits on, text included.
-    let on_selected_lane =
-        selected_lane.map(|selected| selected.covers(theme, visible_ix, band_node.color_ix));
+    let (node_color, on_selected_lane) =
+        band_node.lane_color(theme, graph_row, visible_ix, selected_lane.as_ref());
     let label_color = history_canvas::selection_related_summary_color(theme, on_selected_lane);
 
-    // A pass-through band: whatever entered the commit below from above runs
-    // straight through this row, so inserting it leaves the graph unbroken.
-    // `None` when the node sits on a lane of its own already (a branch head's
-    // fork), which needs only a straight connector down.
-    let node_exit_col = (band_node.exit_col != band_node.col).then_some(band_node.exit_col);
     // Only the commit's lanes cross into the band; everything else about its row
     // (`lanes_next`, `joins_in`, `edges_out`) belongs to the commit and is never
     // painted here, so the band carries the lanes alone rather than a row-shaped
@@ -997,14 +951,15 @@ fn worktree_uncommitted_history_row(
             super::history_graph_paint::paint_history_graph_band(
                 theme,
                 &band_lanes,
-                visible_ix,
+                &graph_layout,
                 connect_from_top_col,
                 draw_reserved,
-                selected_lane,
+                selected_lane.as_ref(),
                 super::history_graph_paint::BandNodePaint {
+                    list_ix,
                     col: band_node.col,
                     color: node_color,
-                    exit_col: node_exit_col,
+                    exit_col: band_node.exit_col,
                 },
                 show_graph_color_marker,
                 graph_fade_opacity,
@@ -1111,17 +1066,17 @@ fn worktree_uncommitted_history_row(
         )
         .child(
             div()
-                .w(col_branch)
+                .w(widths.branch)
                 .flex_none()
                 .text_size(theme.ui_text(12.0))
                 .line_clamp(1)
                 .whitespace_nowrap()
                 .child(div()),
         )
-        .when(show_graph, |row| {
+        .when(visible.graph, |row| {
             row.child(
                 div()
-                    .w(col_graph)
+                    .w(widths.graph)
                     .flex_none()
                     .h_full()
                     .overflow_hidden()
@@ -1161,26 +1116,23 @@ fn worktree_uncommitted_history_row(
             }
             summary.child(div().flex_1().min_w(px(0.0))).child(badge)
         })
-        .when(show_author, |row| {
-            row.child(div().w(col_author).flex_none())
+        .when(visible.author, |row| {
+            row.child(div().w(widths.author).flex_none())
         })
-        .when(show_date, |row| row.child(div().w(col_date).flex_none()))
-        .when(show_sha, |row| row.child(div().w(col_sha).flex_none()))
+        .when(visible.date, |row| {
+            row.child(div().w(widths.date).flex_none())
+        })
+        .when(visible.sha, |row| {
+            row.child(div().w(widths.sha).flex_none())
+        })
 }
 
 #[allow(clippy::too_many_arguments)]
 fn working_tree_summary_history_row(
     theme: AppTheme,
     ui_scale: ui_scale::UiScale,
-    col_branch: Pixels,
-    col_graph: Pixels,
-    col_author: Pixels,
-    col_date: Pixels,
-    col_sha: Pixels,
-    show_graph: bool,
-    show_author: bool,
-    show_date: bool,
-    show_sha: bool,
+    widths: HistoryCanvasColumnWidths,
+    visible: HistoryCanvasColumnVisibility,
     node_color_ix: history_graph::LaneColorIx,
     selected_lane: Option<super::history_graph_paint::SelectedLane>,
     show_graph_color_marker: bool,
@@ -1196,9 +1148,8 @@ fn working_tree_summary_history_row(
     // The connector washes with its lane, like every other node in the graph;
     // the label still follows the row's relation to the selection.
     // The pinned row sits above the newest commit, so it shares row 0's lanes.
-    let node_color =
-        super::history_graph_paint::lane_wash_color(theme, node_color_ix, 0, selected_lane);
-    let on_selected_lane = selected_lane.map(|selected| selected.covers(theme, 0, node_color_ix));
+    let (node_color, on_selected_lane) =
+        super::history_graph_paint::node_lane(theme, 0, node_color_ix, 0, selected_lane.as_ref());
     let label_color = history_canvas::selection_related_summary_color(theme, on_selected_lane);
     let icon_count = |icon_path: &'static str, color: gpui::Rgba, count: usize| {
         div()
@@ -1268,7 +1219,8 @@ fn working_tree_summary_history_row(
             let grid = super::history_graph_paint::GraphGrid::new(
                 window,
                 ui_scale::UiScale::from_window(window).with_appearance(theme.metrics),
-            );
+            )
+            .at_row(0, bounds);
             let (_, center_y, bottom) = grid.row_ys(bounds);
             let center = gpui::point(grid.snap(bounds.left()) + grid.margin_x, center_y);
             let selection =
@@ -1276,13 +1228,7 @@ fn working_tree_summary_history_row(
 
             // Connect the working tree node into the history graph below.
             super::history_graph_paint::paint_lane_vertical(
-                center.x,
-                center.y,
-                bottom,
-                grid.stroke_width,
-                node_color,
-                true,
-                window,
+                center.x, center.y, bottom, grid, node_color, true, window,
             );
 
             super::history_graph_paint::paint_uncommitted_node(
@@ -1316,7 +1262,7 @@ fn working_tree_summary_history_row(
         .map(|row| row_paint.apply(row))
         .child(
             div()
-                .w(col_branch)
+                .w(widths.branch)
                 .flex_none()
                 .text_size(theme.ui_text(12.0))
                 .text_color(theme.colors.foreground.secondary)
@@ -1324,10 +1270,10 @@ fn working_tree_summary_history_row(
                 .whitespace_nowrap()
                 .child(div()),
         )
-        .when(show_graph, |row| {
+        .when(visible.graph, |row| {
             row.child(
                 div()
-                    .w(col_graph)
+                    .w(widths.graph)
                     .flex_none()
                     .h_full()
                     .flex()
@@ -1370,13 +1316,13 @@ fn working_tree_summary_history_row(
             }
             summary
         })
-        .when(show_author, |row| {
-            row.child(div().w(col_author).flex_none())
+        .when(visible.author, |row| {
+            row.child(div().w(widths.author).flex_none())
         })
-        .when(show_date, |row| {
+        .when(visible.date, |row| {
             row.child(
                 div()
-                    .w(col_date)
+                    .w(widths.date)
                     .flex_none()
                     .flex()
                     .justify_end()
@@ -1388,7 +1334,9 @@ fn working_tree_summary_history_row(
                     .child("Click to review"),
             )
         })
-        .when(show_sha, |row| row.child(div().w(col_sha).flex_none()))
+        .when(visible.sha, |row| {
+            row.child(div().w(widths.sha).flex_none())
+        })
         .on_activate(
             false,
             controls::ControlActivation::Composite,

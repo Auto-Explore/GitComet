@@ -759,18 +759,17 @@ impl SidebarRowContext {
         neutral: WorktreeBadgeColors,
     ) -> WorktreeBadgeColors {
         use crate::view::lane_colors::{LaneTone, lane_rgba};
-        let color = match branch {
-            LaneBranch::Local(name) => self.lane_colors.local(name),
-            // A remote row is named `remote/branch`.
+        let lane = match branch {
+            LaneBranch::Local(name) => self.lane_colors.local(name).map(|color| (name, color)),
             LaneBranch::Remote(name) => name
                 .split_once('/')
-                .and_then(|(_, branch)| self.lane_colors.remote(branch)),
+                .and_then(|(_, name)| self.lane_colors.remote(name).map(|color| (name, color))),
         };
-        let lane = color.map(|color| {
+        let lane = lane.map(|(name, color)| {
             let tone = if highlighted {
                 LaneTone::Full
             } else {
-                LaneTone::beside(color, self.selected_lane)
+                LaneTone::beside(name, &self.selected_lane)
             };
             (lane_rgba(self.theme, color, tone), tone)
         });
