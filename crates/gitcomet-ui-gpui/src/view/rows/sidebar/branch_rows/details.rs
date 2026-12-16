@@ -1,11 +1,23 @@
 //! An item's details under its row: one fixed-height line per fact, cut
 //! with an ellipsis rather than wrapped, and a line of the row's actions.
 
-use super::*;
+use super::{
+    BRANCH_TREE_ICON_SLOT_PX, ROW_NOTE_MIN_W_PX, SidebarRowContext, SidebarRowSlot,
+    sidebar_menu_click,
+};
+use crate::kit::click::PointerClickExt as _;
+use crate::kit::interaction::{self as controls, ControlInteractionExt as _};
+use crate::view::branch_sidebar::BranchSidebarRow;
 use crate::view::branch_sidebar::{
     SidebarUpstream, branch_sidebar_divergence_count, worktree_change_kinds,
 };
+use crate::view::rows::sidebar::{WORKTREE_ICON_PATH, sidebar_details_line_height};
 use crate::view::sidebar_details::{DetailAction, DetailLine, UpstreamFact};
+use crate::view::{GitCometTooltipExt as _, SidebarPaneView, components};
+use gitcomet_core::domain::{CommitId, SubmoduleStatus};
+use gitcomet_text::date_time;
+use gpui::prelude::*;
+use gpui::{AnyElement, ClickEvent, MouseButton, Pixels, SharedString, div, px};
 
 /// A detail line's icon, smaller than a row's.
 const DETAILS_ICON_PX: f32 = 12.0;
@@ -80,36 +92,40 @@ impl SidebarRowContext {
     fn copy_button(
         &self,
         ix: usize,
-        tooltip: &'static str,
-        action: crate::view::panels::ContextMenuAction,
+        line: &DetailLine,
         cx: &mut gpui::Context<SidebarPaneView>,
-    ) -> gpui::Stateful<gpui::Div> {
+    ) -> Option<gpui::Stateful<gpui::Div>> {
+        let action = line.copy_action()?;
+        let tooltip = action.label();
+        let repo_id = self.repo_id;
         let theme = self.theme;
         let selector = format!("sidebar_details_{ix}_copy");
-        div()
-            .id(SharedString::from(selector.clone()))
-            .debug_selector(move || selector.clone())
-            .flex_none()
-            .size(self.px(DETAILS_COPY_PX))
-            .flex()
-            .items_center()
-            .justify_center()
-            .rounded(px(theme.radii.control))
-            .control_interaction(
-                controls::InteractionStyle::new(theme),
-                controls::InteractionState::default(),
-            )
-            .gitcomet_tooltip(theme, tooltip.into())
-            .child(self.svg_icon("icons/copy.svg", theme.colors.sidebar.secondary, 11.0))
-            // Its own click: the details' click does not follow.
-            .on_activate(
-                false,
-                controls::ControlActivation::Nested,
-                cx.listener(move |this, e: &ClickEvent, window, cx| {
-                    cx.stop_propagation();
-                    this.run_details_action(action.clone(), e.position(), window, cx);
-                }),
-            )
+        Some(
+            div()
+                .id(SharedString::from(selector.clone()))
+                .debug_selector(move || selector.clone())
+                .flex_none()
+                .size(self.px(DETAILS_COPY_PX))
+                .flex()
+                .items_center()
+                .justify_center()
+                .rounded(px(theme.radii.control))
+                .control_interaction(
+                    controls::InteractionStyle::new(theme),
+                    controls::InteractionState::default(),
+                )
+                .gitcomet_tooltip(theme, tooltip.into())
+                .child(self.svg_icon("icons/copy.svg", theme.colors.sidebar.secondary, 11.0))
+                // Its own click: the details' click does not follow.
+                .on_activate(
+                    false,
+                    controls::ControlActivation::Nested,
+                    cx.listener(move |this, e: &ClickEvent, window, cx| {
+                        cx.stop_propagation();
+                        this.run_details_action(repo_id, &action, e.position(), window, cx);
+                    }),
+                ),
+        )
     }
 
     /// The row's actions, as small buttons under the facts. Their labels
@@ -127,7 +143,8 @@ impl SidebarRowContext {
             .iter()
             .enumerate()
             .map(|(n, action)| {
-                let menu_action = action.menu_action(repo_id);
+                let menu_label = action.menu_label();
+                let action = action.clone();
                 components::Button::new(format!("sidebar_details_{ix}_action_{n}"), action.label())
                     .style(components::ButtonStyle::Outlined)
                     .on_click(
@@ -135,14 +152,14 @@ impl SidebarRowContext {
                         cx,
                         move |this: &mut SidebarPaneView, e, window, cx| {
                             cx.stop_propagation();
-                            this.run_details_action(menu_action.clone(), e.position(), window, cx);
+                            this.run_details_action(repo_id, &action, e.position(), window, cx);
                         },
                     )
                     .flex_none()
                     .h(self.px(DETAILS_BUTTON_H_PX))
                     .px(self.px(DETAILS_BUTTON_PAD_X_PX))
                     .text_size(theme.ui_text(12.5))
-                    .gitcomet_tooltip(theme, action.menu_label().into())
+                    .gitcomet_tooltip(theme, menu_label.into())
                     .into_any_element()
             })
             .collect()
@@ -207,6 +224,178 @@ impl SidebarRowContext {
             ))
     }
 
+    fn upstream_line(&self, row: gpui::Div, ix: usize, fact: &UpstreamFact) -> gpui::Div {
+        let theme = self.theme;
+        let secondary = theme.colors.sidebar.secondary;
+        match fact {
+            UpstreamFact::Tracks {
+                name,
+                ahead,
+                behind,
+            } => {
+                let sync = if *ahead == 0 && *behind == 0 {
+                    self.kept("· up to date", secondary)
+                } else {
+                    self.detail_sync_marks(ix, *ahead, *behind, SidebarUpstream::Tracked)
+                };
+                let mut sentence = format!("Tracks {name}");
+                for (count, what) in [(*ahead, "to push"), (*behind, "to pull")] {
+                    if count > 0 {
+                        let commits = if count == 1 { "commit" } else { "commits" };
+                        sentence.push_str(&format!("\n{count} {commits} {what}"));
+                    }
+                }
+                row.child(self.details_icon("icons/cloud.svg", secondary))
+                    .child(self.tracked_branch(ix, name.clone()))
+                    .child(
+                        sync.id(("sidebar_details_sync", ix))
+                            .gitcomet_tooltip(theme, sentence.into()),
+                    )
+            }
+            UpstreamFact::Gone => row
+                .child(self.details_icon("icons/cloud_off.svg", secondary))
+                .child(self.status(
+                    ("sidebar_details_upstream", ix),
+                    "Upstream deleted",
+                    "Its remote branch was deleted".to_owned(),
+                    secondary,
+                )),
+            UpstreamFact::None { unpushed } => {
+                let unpushed = *unpushed;
+                row.child(
+                    self.details_icon(gitcomet_ui_kit::icons::NO_UPSTREAM_ICON_PATH, secondary),
+                )
+                .child(self.cut("No upstream", secondary))
+                .when(unpushed > 0, |row| {
+                    let commits = if unpushed == 1 { "commit" } else { "commits" };
+                    row.child(
+                        self.detail_sync_marks(ix, unpushed, 0, SidebarUpstream::Untracked)
+                            .id(("sidebar_details_unpushed", ix))
+                            .gitcomet_tooltip(
+                                theme,
+                                format!("{unpushed} {commits} only on this computer").into(),
+                            ),
+                    )
+                })
+            }
+        }
+    }
+
+    fn worktree_changes_line(
+        &self,
+        row: gpui::Div,
+        ix: usize,
+        changes: (usize, usize, usize),
+    ) -> gpui::Div {
+        let theme = self.theme;
+        let secondary = theme.colors.sidebar.secondary;
+        let primary = theme.colors.sidebar.foreground;
+        let sentence = worktree_change_kinds(theme, changes)
+            .map(|(_, _, count, word)| format!("{count} {word}"))
+            .collect::<Vec<_>>()
+            .join(" · ");
+        row.child(self.details_icon("icons/file.svg", secondary))
+            .child(
+                self.fitted_line(self.px(6.0))
+                    .min_w(px(0.0))
+                    .h_full()
+                    .id(("sidebar_details_changes", ix))
+                    .debug_selector(|| format!("sidebar_details_{ix}_changes"))
+                    .child(
+                        self.worktree_change_breakdown(changes)
+                            .h_full()
+                            .text_color(primary),
+                    )
+                    .child(self.kept("uncommitted", secondary))
+                    .gitcomet_tooltip(theme, sentence.into()),
+            )
+    }
+
+    fn last_activity_line(
+        &self,
+        row: gpui::Div,
+        ix: usize,
+        last_activity: Option<std::time::SystemTime>,
+    ) -> gpui::Div {
+        let theme = self.theme;
+        let secondary = theme.colors.sidebar.secondary;
+        let primary = theme.colors.sidebar.foreground;
+        row.when_some(last_activity, |row, at| {
+            row.child(self.details_icon("icons/clock.svg", secondary))
+                .child(
+                    div()
+                        .flex_none()
+                        .flex()
+                        .items_center()
+                        .child(self.kept("Last activity · ", secondary))
+                        .child(self.kept(
+                            self.short_time(at),
+                            if theme.is_dark { primary } else { secondary },
+                        ))
+                        .id(("sidebar_details_activity", ix))
+                        .debug_selector(|| format!("sidebar_details_{ix}_activity"))
+                        .gitcomet_tooltip(theme, self.full_date(at).into()),
+                )
+        })
+    }
+
+    fn submodule_status_line(
+        &self,
+        row: gpui::Div,
+        ix: usize,
+        status: &SubmoduleStatus,
+    ) -> gpui::Div {
+        let theme = self.theme;
+        let secondary = theme.colors.sidebar.secondary;
+        let primary = theme.colors.sidebar.foreground;
+        let warning = theme.colors.sidebar.warning;
+        let danger = theme.colors.sidebar.danger;
+        let (icon, color, text, sentence) = match status {
+            SubmoduleStatus::UpToDate => (
+                "icons/circle_check.svg",
+                theme.colors.sidebar.success,
+                "At the recorded commit",
+                "Checked out at the recorded commit".to_owned(),
+            ),
+            SubmoduleStatus::NotInitialized => (
+                "icons/box.svg",
+                secondary,
+                "Not loaded",
+                "Not cloned or checked out yet".to_owned(),
+            ),
+            SubmoduleStatus::HeadMismatch => (
+                "icons/warning.svg",
+                warning,
+                "Checked out ≠ recorded",
+                "Its checked-out commit differs from the one this repository records".to_owned(),
+            ),
+            SubmoduleStatus::MergeConflict => (
+                "icons/circle_alert.svg",
+                danger,
+                "Pointer in conflict",
+                "Its pointer is in a merge conflict".to_owned(),
+            ),
+            SubmoduleStatus::MissingMapping => (
+                "icons/warning.svg",
+                danger,
+                "Not in .gitmodules",
+                "Not listed in .gitmodules".to_owned(),
+            ),
+            SubmoduleStatus::Unknown(marker) => (
+                "icons/question.svg",
+                secondary,
+                "Unknown status",
+                format!("Unknown status ‘{marker}’"),
+            ),
+        };
+        row.child(self.details_icon(icon, color)).child(self.status(
+            ("sidebar_details_status", ix),
+            text,
+            sentence,
+            primary,
+        ))
+    }
+
     fn detail_line_element(
         &self,
         ix: usize,
@@ -221,10 +410,6 @@ impl SidebarRowContext {
         let secondary = theme.colors.sidebar.secondary;
         let warning = theme.colors.sidebar.warning;
         let row = self.details_line(ix, n);
-        let copy = |cx: &mut gpui::Context<SidebarPaneView>, tooltip| {
-            line.copy_action()
-                .map(|action| self.copy_button(ix, tooltip, action, cx))
-        };
         match line {
             DetailLine::Folder(path) => {
                 let shown = crate::view::path_display::home_relative_display(path);
@@ -240,7 +425,7 @@ impl SidebarRowContext {
                                 .render(cx),
                         ),
                     )
-                    .children(copy(cx, "Copy path"))
+                    .children(self.copy_button(ix, line, cx))
             }
             DetailLine::MissingFolder => row
                 .child(self.details_icon("icons/warning.svg", warning))
@@ -254,97 +439,9 @@ impl SidebarRowContext {
                         primary,
                     ),
                 ),
-            DetailLine::Upstream(fact) => match fact {
-                UpstreamFact::Tracks {
-                    name,
-                    ahead,
-                    behind,
-                } => {
-                    let sync = if *ahead == 0 && *behind == 0 {
-                        self.kept("· up to date", secondary)
-                    } else {
-                        self.detail_sync_marks(ix, *ahead, *behind, SidebarUpstream::Tracked)
-                    };
-                    let mut sentence = format!("Tracks {name}");
-                    for (count, what) in [(*ahead, "to push"), (*behind, "to pull")] {
-                        if count > 0 {
-                            let commits = if count == 1 { "commit" } else { "commits" };
-                            sentence.push_str(&format!("\n{count} {commits} {what}"));
-                        }
-                    }
-                    row.child(self.details_icon("icons/cloud.svg", secondary))
-                        .child(self.tracked_branch(ix, name.clone()))
-                        .child(
-                            sync.id(("sidebar_details_sync", ix))
-                                .gitcomet_tooltip(theme, sentence.into()),
-                        )
-                }
-                UpstreamFact::Gone => row
-                    .child(self.details_icon("icons/cloud_off.svg", secondary))
-                    .child(self.status(
-                        ("sidebar_details_upstream", ix),
-                        "Upstream deleted",
-                        "Its remote branch was deleted".to_owned(),
-                        secondary,
-                    )),
-                UpstreamFact::None { unpushed } => {
-                    let unpushed = *unpushed;
-                    row.child(
-                        self.details_icon(gitcomet_ui_kit::icons::NO_UPSTREAM_ICON_PATH, secondary),
-                    )
-                    .child(self.cut("No upstream", secondary))
-                    .when(unpushed > 0, |row| {
-                        let commits = if unpushed == 1 { "commit" } else { "commits" };
-                        row.child(
-                            self.detail_sync_marks(ix, unpushed, 0, SidebarUpstream::Untracked)
-                                .id(("sidebar_details_unpushed", ix))
-                                .gitcomet_tooltip(
-                                    theme,
-                                    format!("{unpushed} {commits} only on this computer").into(),
-                                ),
-                        )
-                    })
-                }
-            },
-            DetailLine::Changes => {
-                let changes = changes.unwrap_or_default();
-                let sentence = worktree_change_kinds(theme, changes)
-                    .map(|(_, _, count, word)| format!("{count} {word}"))
-                    .collect::<Vec<_>>()
-                    .join(" · ");
-                row.child(self.details_icon("icons/file.svg", secondary))
-                    .child(
-                        self.fitted_line(self.px(6.0))
-                            .min_w(px(0.0))
-                            .h_full()
-                            .id(("sidebar_details_changes", ix))
-                            .debug_selector(|| format!("sidebar_details_{ix}_changes"))
-                            .child(
-                                self.worktree_change_breakdown(changes)
-                                    .h_full()
-                                    .text_color(primary),
-                            )
-                            .child(self.kept("uncommitted", secondary))
-                            .gitcomet_tooltip(theme, sentence.into()),
-                    )
-            }
-            DetailLine::LastActivity => row.when_some(last_activity, |row, at| {
-                row.child(self.details_icon("icons/clock.svg", secondary))
-                    .child(
-                        div()
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .child(self.kept("Last activity · ", secondary))
-                            .child(self.kept(
-                                self.short_time(at),
-                                if theme.is_dark { primary } else { secondary },
-                            ))
-                            .id(("sidebar_details_activity", ix))
-                            .debug_selector(|| format!("sidebar_details_{ix}_activity"))
-                            .gitcomet_tooltip(theme, self.full_date(at).into()),
-                    )
-            }),
+            DetailLine::Upstream(fact) => self.upstream_line(row, ix, fact),
+            DetailLine::Changes => self.worktree_changes_line(row, ix, changes.unwrap_or_default()),
+            DetailLine::LastActivity => self.last_activity_line(row, ix, last_activity),
             DetailLine::CheckedOutIn(path) => row
                 .child(self.details_icon(WORKTREE_ICON_PATH, secondary))
                 .child(self.kept("Checked out in ", secondary))
@@ -369,7 +466,7 @@ impl SidebarRowContext {
                 .child(self.details_icon("icons/git_commit.svg", secondary))
                 .child(self.kept(format!("stash@{{{index}}} · "), secondary))
                 .child(self.short_sha(id))
-                .children(copy(cx, "Copy stash SHA")),
+                .children(self.copy_button(ix, line, cx)),
             DetailLine::Date(at) => row
                 .child(self.details_icon("icons/clock.svg", secondary))
                 .child(self.kept(self.full_date(*at), secondary)),
@@ -383,59 +480,12 @@ impl SidebarRowContext {
                         .child(self.cut(branch.clone(), primary)),
                     None => self.kept("Detached HEAD", secondary),
                 }),
-            DetailLine::SubmoduleStatus(status) => {
-                let danger = theme.colors.sidebar.danger;
-                let (icon, color, text, sentence) = match status {
-                    SubmoduleStatus::UpToDate => (
-                        "icons/circle_check.svg",
-                        theme.colors.sidebar.success,
-                        "At the recorded commit",
-                        "Checked out at the recorded commit".to_owned(),
-                    ),
-                    SubmoduleStatus::NotInitialized => (
-                        "icons/box.svg",
-                        secondary,
-                        "Not loaded",
-                        "Not cloned or checked out yet".to_owned(),
-                    ),
-                    SubmoduleStatus::HeadMismatch => (
-                        "icons/warning.svg",
-                        warning,
-                        "Checked out ≠ recorded",
-                        "Its checked-out commit differs from the one this repository records"
-                            .to_owned(),
-                    ),
-                    SubmoduleStatus::MergeConflict => (
-                        "icons/circle_alert.svg",
-                        danger,
-                        "Pointer in conflict",
-                        "Its pointer is in a merge conflict".to_owned(),
-                    ),
-                    SubmoduleStatus::MissingMapping => (
-                        "icons/warning.svg",
-                        danger,
-                        "Not in .gitmodules",
-                        "Not listed in .gitmodules".to_owned(),
-                    ),
-                    SubmoduleStatus::Unknown(marker) => (
-                        "icons/question.svg",
-                        secondary,
-                        "Unknown status",
-                        format!("Unknown status ‘{marker}’"),
-                    ),
-                };
-                row.child(self.details_icon(icon, color)).child(self.status(
-                    ("sidebar_details_status", ix),
-                    text,
-                    sentence,
-                    primary,
-                ))
-            }
+            DetailLine::SubmoduleStatus(status) => self.submodule_status_line(row, ix, status),
             DetailLine::Recorded(id) => row
                 .child(self.details_icon("icons/git_commit.svg", secondary))
                 .child(self.kept("Recorded", secondary))
                 .child(self.short_sha(id))
-                .children(copy(cx, "Copy recorded SHA")),
+                .children(self.copy_button(ix, line, cx)),
             DetailLine::CheckedOut { id, branch } => row
                 .child(self.details_icon(
                     if branch.is_some() {
@@ -463,7 +513,7 @@ impl SidebarRowContext {
             DetailLine::Commit(id) => row
                 .child(self.details_icon("icons/git_commit.svg", secondary))
                 .child(self.short_sha(id))
-                .children(copy(cx, "Copy commit SHA")),
+                .children(self.copy_button(ix, line, cx)),
             DetailLine::Actions(actions) => row
                 // Past the icon column, under the facts' text.
                 .pl(self.px(BRANCH_TREE_ICON_SLOT_PX) + self.part_gap())

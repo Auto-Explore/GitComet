@@ -2,6 +2,7 @@
 //! sidebar with simulated pointer input.
 
 use super::*;
+use crate::view::sidebar_details::DetailsToggle;
 use crate::view::test_support::{self, TestBackend};
 use gitcomet_core::domain::{StashEntry, Tag};
 

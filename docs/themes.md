@@ -319,6 +319,11 @@ and the theme’s foreground, accent and status colors for text and icons.
 Use `stroke.control` for necessary input and button outlines and
 `stroke.subtle` for decorative separators.
 
+`stroke.default` draws the content area's border and the dividers between its
+panels: History, the open diff, the details pane and the embedded terminal. The
+diff's own rules, under its header and above its bottom bar, use `stroke.subtle`,
+so the diff's edge stays clearer than they are.
+
 ### Color value format
 
 Most color fields accept either:

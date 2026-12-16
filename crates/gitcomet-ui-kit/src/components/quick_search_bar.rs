@@ -110,6 +110,15 @@ pub enum QuickSearchStatus {
         total: usize,
         complete: bool,
     },
+    /// A search over several files: `total` matches in `files` of them,
+    /// `current` the focused one's zero-based index over all of them.
+    /// `complete` is false while files are still being searched.
+    Stream {
+        current: Option<usize>,
+        total: usize,
+        files: usize,
+        complete: bool,
+    },
     /// The search could not run.
     Failed,
 }
@@ -133,6 +142,22 @@ impl QuickSearchStatus {
                     None => format!("{total}{more} matches").into(),
                 }
             }
+            Self::Stream {
+                current,
+                total,
+                files,
+                complete,
+            } => {
+                let more = if complete { "" } else { "+" };
+                let files = match files {
+                    1 => "1 file".to_string(),
+                    files => format!("{files} files"),
+                };
+                match current {
+                    Some(ix) => format!("{} of {total}{more} in {files}", ix + 1).into(),
+                    None => format!("{total}{more} in {files}").into(),
+                }
+            }
         }
     }
 
@@ -148,6 +173,11 @@ impl QuickSearchStatus {
             Self::NoMatches => "None".into(),
             _ => self.label(),
         }
+    }
+
+    /// Whether the label names files too, and so needs the wider slot.
+    fn names_files(self) -> bool {
+        matches!(self, Self::Stream { .. })
     }
 
     /// Whether the label reads as an error.
@@ -189,6 +219,8 @@ pub struct QuickSearchFeatures {
     pub toggles: bool,
     pub newline: bool,
     pub navigation: bool,
+    /// The match label names files too ("7 of 23 in 4 files").
+    pub wide_label: bool,
 }
 
 /// Fixed widths, in design pixels at 100%, before the ui scale.
@@ -196,6 +228,12 @@ const PAD_X_PX: f32 = 4.0;
 const GAP_PX: f32 = 2.0;
 const ICON_SLOT_PX: f32 = 22.0;
 const LABEL_PX: f32 = 72.0;
+/// The label slot for [`QuickSearchStatus::Stream`]: "999 of 9999+ in 99 files".
+const WIDE_LABEL_PX: f32 = 168.0;
+
+fn label_px(wide: bool) -> f32 {
+    if wide { WIDE_LABEL_PX } else { LABEL_PX }
+}
 /// The narrowest input any tier but [`QuickSearchTier::Minimal`] accepts.
 const MIN_INPUT_PX: f32 = 120.0;
 /// The input's width when a floating bar has room to spare.
@@ -267,7 +305,7 @@ fn tier_width(
                 controls.extend([w.option_button; 3]);
             }
             if tier == QuickSearchTier::Full {
-                controls.push(ui_scale.px(LABEL_PX));
+                controls.push(ui_scale.px(label_px(features.wide_label)));
                 controls.extend([w.icon_button; 2]);
             }
         }
@@ -463,6 +501,7 @@ impl<V: 'static> QuickSearchBar<V> {
             toggles: self.options.is_some(),
             newline: self.on_newline.is_some(),
             navigation: self.navigation.is_some(),
+            wide_label: self.status.names_files(),
         }
     }
 
@@ -657,35 +696,186 @@ impl<V: 'static> QuickSearchBar<V> {
             on_close,
             ..
         } = self;
-        let id = |suffix: &str| -> SharedString { format!("{prefix}_{suffix}").into() };
-        let selector = |suffix: &str| {
-            let selector = format!("{prefix}_{suffix}");
-            move || selector
-        };
-
         let has_options = options
             .as_ref()
             .is_some_and(|(toggles, _)| *toggles != SearchToggles::default());
         let idle =
             sidebar && status == QuickSearchStatus::Empty && !has_options && !state.menu_open();
+        let layout = BarLayout::new(prefix, theme, ui_scale, sidebar);
+        let w = &layout.widths;
+        let mut bar = layout
+            .input_row(tier, input, status, idle)
+            .children(match_label);
+        if !idle && tier.shows_toggles() {
+            bar = layout.append_options(bar, on_newline.clone(), options.clone(), cx);
+        }
+        if tier.shows_navigation()
+            && let Some(nav) = navigation.as_ref()
+        {
+            bar = layout.append_navigation(bar, nav, status, cx);
+        }
+
+        let has_menu = !idle
+            && !tier.shows_toggles()
+            && (options.is_some() || on_newline.is_some() || navigation.is_some());
+        let mut menu = None;
+        if has_menu {
+            let open = state.menu_open();
+            let toggle_state = Rc::clone(&state);
+            let more = layout
+                .icon_button(
+                    "more",
+                    "icons/more_vertical.svg",
+                    if sidebar && has_options {
+                        theme.colors.sidebar.option_foreground
+                    } else if sidebar {
+                        theme.colors.sidebar.secondary
+                    } else {
+                        theme.colors.foreground.secondary
+                    },
+                )
+                .open(open);
+            let more = if sidebar {
+                more.square(w.option_button)
+                    .selected(has_options)
+                    .selected_bg(layout.option_selected_bg())
+                    .selection_outline(false)
+            } else {
+                more
+            };
+            bar = bar.child(
+                more.on_click_with_bounds(theme, cx, move |_this, _e, bounds, _window, cx| {
+                    if toggle_state.menu.take().is_none() {
+                        toggle_state.menu.set(Some(bounds));
+                    }
+                    cx.notify();
+                })
+                .flex_none()
+                .w(w.icon_button)
+                .h(w.row)
+                .when(sidebar, |button| {
+                    button
+                        .size(w.option_button)
+                        .mt(((w.row - w.option_button) / 2.0).max(px(0.0)))
+                })
+                .when(!open, |button| {
+                    button.gitcomet_tooltip(theme, "More search options".into())
+                })
+                .debug_selector(layout.selector("more_slot")),
+            );
+            if let Some(anchor) = state.menu.get() {
+                menu = Some(render_menu(
+                    MenuParts {
+                        prefix: layout.prefix.clone(),
+                        state: Rc::clone(&state),
+                        options,
+                        on_newline,
+                        navigation,
+                    },
+                    anchor,
+                    theme,
+                    ui_scale,
+                    cx,
+                ));
+            }
+        }
+
+        if let Some(on_close) = on_close {
+            let (close_tip, close_keys) = close_tooltip();
+            bar = bar.child(
+                layout
+                    .icon_button(
+                        "close",
+                        "icons/generic_close.svg",
+                        if sidebar {
+                            theme.colors.sidebar.secondary
+                        } else {
+                            theme.colors.foreground.secondary
+                        },
+                    )
+                    .style(ButtonStyle::Transparent)
+                    .on_click(theme, cx, move |this, _e, window, cx| {
+                        on_close(this, window, cx);
+                    })
+                    .flex_none()
+                    .w(w.icon_button)
+                    .h(w.row)
+                    .when(sidebar, |button| {
+                        button
+                            .min_w(px(0.0))
+                            .p_0()
+                            .h(w.icon_button)
+                            .mt(((w.row - w.icon_button) / 2.0).max(px(0.0)))
+                    })
+                    .gitcomet_tooltip_keyed(theme, close_tip, close_keys)
+                    .debug_selector(layout.selector("close")),
+            );
+        }
+
+        bar.children(menu)
+    }
+}
+
+/// The input and controls share sizing and selectors across the floating,
+/// embedded and sidebar placements.
+struct BarLayout {
+    prefix: SharedString,
+    theme: AppTheme,
+    ui_scale: UiScale,
+    sidebar: bool,
+    widths: Widths,
+}
+
+impl BarLayout {
+    fn new(prefix: SharedString, theme: AppTheme, ui_scale: UiScale, sidebar: bool) -> Self {
         let mut w = widths(ui_scale);
         if sidebar {
             w.icon_button = ui_scale.px(SIDEBAR_ICON_SLOT_PX);
             w.option_button = ui_scale.px(24.0);
         }
-        let option_selected_bg = if sidebar {
-            theme.colors.sidebar.option_background
-        } else {
-            quick_search_selected_bg(theme)
-        };
-        let label_color = status_color(status, theme);
-        let icon_button = |suffix: &str, icon: &'static str, color| {
-            Button::new(id(suffix), "")
-                .start_slot(svg_icon(icon, color, ui_scale.px(14.0)))
-                .borderless()
-                .style(ButtonStyle::Subtle)
-        };
+        Self {
+            prefix,
+            theme,
+            ui_scale,
+            sidebar,
+            widths: w,
+        }
+    }
 
+    fn id(&self, suffix: &str) -> SharedString {
+        format!("{}_{suffix}", self.prefix).into()
+    }
+
+    fn selector<'a>(&'a self, suffix: &'a str) -> impl FnOnce() -> String + 'a {
+        move || format!("{}_{suffix}", self.prefix)
+    }
+
+    fn icon_button(&self, suffix: &str, icon: &'static str, color: gpui::Rgba) -> Button {
+        Button::new(self.id(suffix), "")
+            .start_slot(svg_icon(icon, color, self.ui_scale.px(14.0)))
+            .borderless()
+            .style(ButtonStyle::Subtle)
+    }
+
+    fn option_selected_bg(&self) -> gpui::Rgba {
+        if self.sidebar {
+            self.theme.colors.sidebar.option_background
+        } else {
+            quick_search_selected_bg(self.theme)
+        }
+    }
+
+    fn input_row(
+        &self,
+        tier: QuickSearchTier,
+        input: Vec<AnyElement>,
+        status: QuickSearchStatus,
+        idle: bool,
+    ) -> Div {
+        let theme = self.theme;
+        let sidebar = self.sidebar;
+        let ui_scale = self.ui_scale;
+        let w = &self.widths;
         // Multi-line input grows downwards; the controls stay on the first row.
         // The bar occludes so a floating one does not click through.
         let mut bar = div()
@@ -716,8 +906,8 @@ impl<V: 'static> QuickSearchBar<V> {
         if tier.shows_icon() || sidebar {
             bar = bar.child(
                 div()
-                    .id(id("icon"))
-                    .debug_selector(selector("icon"))
+                    .id(self.id("icon"))
+                    .debug_selector(self.selector("icon"))
                     .flex_none()
                     .w(ui_scale.px(if sidebar {
                         SIDEBAR_ICON_SLOT_PX
@@ -751,14 +941,14 @@ impl<V: 'static> QuickSearchBar<V> {
                 .flex()
                 .flex_col()
                 .justify_center()
-                .debug_selector(selector("input_slot"))
+                .debug_selector(self.selector("input_slot"))
                 .children(input),
         );
 
         if idle && tier != QuickSearchTier::Minimal {
             bar = bar.child(
                 div()
-                    .debug_selector(selector("key_hint"))
+                    .debug_selector(self.selector("key_hint"))
                     .flex_none()
                     .my_auto()
                     .px(ui_scale.px(6.0))
@@ -771,213 +961,135 @@ impl<V: 'static> QuickSearchBar<V> {
                     .child("/"),
             );
         }
-        bar = bar.children(match_label);
-        if !idle && tier.shows_toggles() {
-            if let Some(on_newline) = on_newline.clone() {
+        bar
+    }
+
+    fn append_options<V: 'static>(
+        &self,
+        mut bar: Div,
+        on_newline: Option<BarCallback<V>>,
+        options: Option<(SearchToggles, OptionsCallback<V>)>,
+        cx: &mut Context<V>,
+    ) -> Div {
+        let theme = self.theme;
+        let sidebar = self.sidebar;
+        let w = &self.widths;
+        if let Some(on_newline) = on_newline {
+            bar = bar.child(
+                self.icon_button(
+                    "newline",
+                    "icons/line_break.svg",
+                    theme.colors.foreground.primary,
+                )
+                .on_click(theme, cx, move |this, _e, window, cx| {
+                    on_newline(this, window, cx);
+                })
+                .flex_none()
+                .w(w.icon_button)
+                .h(w.row)
+                .gitcomet_tooltip_keyed(
+                    theme,
+                    "Insert a newline: search across several lines".into(),
+                    vec!["Shift+Enter".into()],
+                )
+                .debug_selector(self.selector("newline")),
+            );
+        }
+        if let Some((options, on_toggle)) = options {
+            for toggle in TOGGLES {
+                let on_toggle = on_toggle.clone();
                 bar = bar.child(
-                    icon_button(
-                        "newline",
-                        "icons/line_break.svg",
-                        theme.colors.foreground.primary,
-                    )
+                    Button::new(self.id(toggle.suffix), toggle.label)
+                        .borderless()
+                        .style(ButtonStyle::Subtle)
+                        .selected((toggle.get)(options))
+                        .selected_bg(self.option_selected_bg())
+                        .selection_outline(!sidebar)
+                        .on_click(theme, cx, move |this, _e, window, cx| {
+                            let mut next = options;
+                            (toggle.flip)(&mut next);
+                            on_toggle(this, next, window, cx);
+                        })
+                        .flex_none()
+                        .w(w.option_button)
+                        .h(w.row)
+                        .when(sidebar, |button| {
+                            button
+                                .min_w(px(0.0))
+                                .p_0()
+                                .h(w.option_button)
+                                .mt(((w.row - w.option_button) / 2.0).max(px(0.0)))
+                                .text_size(theme.ui_text(11.5))
+                                .font_weight(gpui::FontWeight::SEMIBOLD)
+                                .text_color(if (toggle.get)(options) {
+                                    theme.colors.sidebar.option_foreground
+                                } else {
+                                    theme.colors.sidebar.secondary
+                                })
+                        })
+                        .gitcomet_tooltip(theme, toggle.tooltip.into())
+                        .debug_selector(self.selector(toggle.suffix)),
+                );
+            }
+        }
+        bar
+    }
+
+    fn append_navigation<V: 'static>(
+        &self,
+        mut bar: Div,
+        nav: &Navigation<V>,
+        status: QuickSearchStatus,
+        cx: &mut Context<V>,
+    ) -> Div {
+        let theme = self.theme;
+        let ui_scale = self.ui_scale;
+        let w = &self.widths;
+        bar = bar.child(
+            div()
+                .flex_none()
+                .w(ui_scale.px(label_px(status.names_files())))
+                .h(w.row)
+                .flex()
+                .items_center()
+                .justify_end()
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_size(theme.ui_text(12.0))
+                .text_color(status_color(status, theme))
+                .debug_selector(self.selector("match_label"))
+                .child(status.label()),
+        );
+        for (suffix, icon, tooltip, key, on_step) in [
+            (
+                "prev",
+                "icons/arrow_up.svg",
+                QUICK_SEARCH_PREV_MATCH_TOOLTIP,
+                "F2",
+                nav.on_prev.clone(),
+            ),
+            (
+                "next",
+                "icons/arrow_down.svg",
+                QUICK_SEARCH_NEXT_MATCH_TOOLTIP,
+                "F3",
+                nav.on_next.clone(),
+            ),
+        ] {
+            bar = bar.child(
+                self.icon_button(suffix, icon, theme.colors.foreground.primary)
+                    .disabled(!nav.can_step)
                     .on_click(theme, cx, move |this, _e, window, cx| {
-                        on_newline(this, window, cx);
+                        on_step(this, window, cx);
                     })
                     .flex_none()
                     .w(w.icon_button)
                     .h(w.row)
-                    .gitcomet_tooltip_keyed(
-                        theme,
-                        "Insert a newline: search across several lines".into(),
-                        vec!["Shift+Enter".into()],
-                    )
-                    .debug_selector(selector("newline")),
-                );
-            }
-            if let Some((options, on_toggle)) = options.clone() {
-                for toggle in TOGGLES {
-                    let on_toggle = on_toggle.clone();
-                    bar = bar.child(
-                        Button::new(id(toggle.suffix), toggle.label)
-                            .borderless()
-                            .style(ButtonStyle::Subtle)
-                            .selected((toggle.get)(options))
-                            .selected_bg(option_selected_bg)
-                            .selection_outline(!sidebar)
-                            .on_click(theme, cx, move |this, _e, window, cx| {
-                                let mut next = options;
-                                (toggle.flip)(&mut next);
-                                on_toggle(this, next, window, cx);
-                            })
-                            .flex_none()
-                            .w(w.option_button)
-                            .h(w.row)
-                            .when(sidebar, |button| {
-                                button
-                                    .min_w(px(0.0))
-                                    .p_0()
-                                    .h(w.option_button)
-                                    .mt(((w.row - w.option_button) / 2.0).max(px(0.0)))
-                                    .text_size(theme.ui_text(11.5))
-                                    .font_weight(gpui::FontWeight::SEMIBOLD)
-                                    .text_color(if (toggle.get)(options) {
-                                        theme.colors.sidebar.option_foreground
-                                    } else {
-                                        theme.colors.sidebar.secondary
-                                    })
-                            })
-                            .gitcomet_tooltip(theme, toggle.tooltip.into())
-                            .debug_selector(selector(toggle.suffix)),
-                    );
-                }
-            }
-        }
-
-        if tier.shows_navigation()
-            && let Some(nav) = navigation.as_ref()
-        {
-            bar = bar.child(
-                div()
-                    .flex_none()
-                    .w(ui_scale.px(LABEL_PX))
-                    .h(w.row)
-                    .flex()
-                    .items_center()
-                    .justify_end()
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_size(theme.ui_text(12.0))
-                    .text_color(label_color)
-                    .debug_selector(selector("match_label"))
-                    .child(status.label()),
-            );
-            for (suffix, icon, tooltip, key, on_step) in [
-                (
-                    "prev",
-                    "icons/arrow_up.svg",
-                    QUICK_SEARCH_PREV_MATCH_TOOLTIP,
-                    "F2",
-                    nav.on_prev.clone(),
-                ),
-                (
-                    "next",
-                    "icons/arrow_down.svg",
-                    QUICK_SEARCH_NEXT_MATCH_TOOLTIP,
-                    "F3",
-                    nav.on_next.clone(),
-                ),
-            ] {
-                bar = bar.child(
-                    icon_button(suffix, icon, theme.colors.foreground.primary)
-                        .disabled(!nav.can_step)
-                        .on_click(theme, cx, move |this, _e, window, cx| {
-                            on_step(this, window, cx);
-                        })
-                        .flex_none()
-                        .w(w.icon_button)
-                        .h(w.row)
-                        .gitcomet_tooltip_keyed(theme, tooltip.into(), vec![key.into()])
-                        .debug_selector(selector(suffix)),
-                );
-            }
-        }
-
-        let has_menu = !idle
-            && !tier.shows_toggles()
-            && (options.is_some() || on_newline.is_some() || navigation.is_some());
-        let mut menu = None;
-        if has_menu {
-            let open = state.menu_open();
-            let toggle_state = Rc::clone(&state);
-            let more = icon_button(
-                "more",
-                "icons/more_vertical.svg",
-                if sidebar && has_options {
-                    theme.colors.sidebar.option_foreground
-                } else if sidebar {
-                    theme.colors.sidebar.secondary
-                } else {
-                    theme.colors.foreground.secondary
-                },
-            )
-            .open(open);
-            let more = if sidebar {
-                more.square(w.option_button)
-                    .selected(has_options)
-                    .selected_bg(option_selected_bg)
-                    .selection_outline(false)
-            } else {
-                more
-            };
-            bar = bar.child(
-                more.on_click_with_bounds(theme, cx, move |_this, _e, bounds, _window, cx| {
-                    if toggle_state.menu.take().is_none() {
-                        toggle_state.menu.set(Some(bounds));
-                    }
-                    cx.notify();
-                })
-                .flex_none()
-                .w(w.icon_button)
-                .h(w.row)
-                .when(sidebar, |button| {
-                    button
-                        .size(w.option_button)
-                        .mt(((w.row - w.option_button) / 2.0).max(px(0.0)))
-                })
-                .when(!open, |button| {
-                    button.gitcomet_tooltip(theme, "More search options".into())
-                })
-                .debug_selector(selector("more_slot")),
-            );
-            if let Some(anchor) = state.menu.get() {
-                menu = Some(render_menu(
-                    MenuParts {
-                        prefix: prefix.clone(),
-                        state: Rc::clone(&state),
-                        options,
-                        on_newline,
-                        navigation,
-                    },
-                    anchor,
-                    theme,
-                    ui_scale,
-                    cx,
-                ));
-            }
-        }
-
-        if let Some(on_close) = on_close {
-            let (close_tip, close_keys) = close_tooltip();
-            bar = bar.child(
-                icon_button(
-                    "close",
-                    "icons/generic_close.svg",
-                    if sidebar {
-                        theme.colors.sidebar.secondary
-                    } else {
-                        theme.colors.foreground.secondary
-                    },
-                )
-                .style(ButtonStyle::Transparent)
-                .on_click(theme, cx, move |this, _e, window, cx| {
-                    on_close(this, window, cx);
-                })
-                .flex_none()
-                .w(w.icon_button)
-                .h(w.row)
-                .when(sidebar, |button| {
-                    button
-                        .min_w(px(0.0))
-                        .p_0()
-                        .h(w.icon_button)
-                        .mt(((w.row - w.icon_button) / 2.0).max(px(0.0)))
-                })
-                .gitcomet_tooltip_keyed(theme, close_tip, close_keys)
-                .debug_selector(selector("close")),
+                    .gitcomet_tooltip_keyed(theme, tooltip.into(), vec![key.into()])
+                    .debug_selector(self.selector(suffix)),
             );
         }
-
-        bar.children(menu)
+        bar
     }
 }
 
@@ -1175,6 +1287,31 @@ mod tests {
         assert_eq!(position(None, 10, true), "10 matches");
         assert_eq!(position(None, 10, false), "10+ matches");
         assert_eq!(position(None, 1, true), "1 match");
+
+        let stream = |current, total, files, complete| {
+            label(QuickSearchStatus::Stream {
+                current,
+                total,
+                files,
+                complete,
+            })
+        };
+        assert_eq!(stream(Some(6), 23, 4, true), "7 of 23 in 4 files");
+        assert_eq!(stream(Some(6), 23, 4, false), "7 of 23+ in 4 files");
+        assert_eq!(stream(None, 3, 1, true), "3 in 1 file");
+    }
+
+    #[test]
+    fn a_label_that_names_files_needs_a_wider_bar() {
+        let scale = UiScale::from_percent(100);
+        let wide = QuickSearchFeatures {
+            wide_label: true,
+            ..ALL
+        };
+        assert!(
+            tier_width(QuickSearchTier::Full, wide, MIN_INPUT_PX, scale)
+                > tier_width(QuickSearchTier::Full, ALL, MIN_INPUT_PX, scale)
+        );
     }
 
     #[test]
@@ -1189,6 +1326,7 @@ mod tests {
         toggles: true,
         newline: false,
         navigation: true,
+        wide_label: false,
     };
 
     fn needed(tier: QuickSearchTier, features: QuickSearchFeatures, scale: UiScale) -> Pixels {

@@ -107,10 +107,7 @@ fn files_settings_menu_toggles_ignored_files_and_stays_open(cx: &mut gpui::TestA
 
     click(cx, "context_menu_show_ignored_files");
     test_support::drain_store_worker(&view, cx);
-    cx.update(|_window, app| {
-        view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx))
-    });
-    test_support::redraw(cx);
+    test_support::redraw_from_store(&view, cx);
 
     cx.update(|_window, app| {
         let view = view.read(app);

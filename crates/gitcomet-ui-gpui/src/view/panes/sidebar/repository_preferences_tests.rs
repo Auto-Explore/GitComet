@@ -217,10 +217,7 @@ fn remote_locator_broadcasts_expansions_and_keeps_them_after_later_updates(
     wait_for_preferences(&store, |prefs| {
         prefs.pinned_items.contains("local:after-locate")
     });
-    cx.update(|_, app| {
-        view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx));
-    });
-    test_support::redraw(cx);
+    test_support::redraw_from_store(&view, cx);
     cx.update(|_, app| {
         let root = view.read(app);
         let pane = root.sidebar_pane.read(app);
@@ -271,10 +268,7 @@ fn final_sort_selection_survives_an_unchanged_pane_snapshot(cx: &mut gpui::TestA
     });
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
-    cx.update(|_, app| {
-        view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx));
-    });
-    test_support::redraw(cx);
+    test_support::redraw_from_store(&view, cx);
 
     let lists = [
         FileListId::CommitFiles,
@@ -514,10 +508,7 @@ fn hiding_a_remote_from_history_marks_its_sidebar_header(cx: &mut gpui::TestAppC
     let (view, cx) =
         cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
     let marker = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_, app| {
-            view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx));
-        });
-        test_support::redraw(cx);
+        test_support::redraw_from_store(&view, cx);
         let rows = cx.update(|_, app| {
             view.read(app)
                 .sidebar_pane
@@ -679,10 +670,7 @@ fn section_folds_are_restored_saved_and_gate_lazy_loads(cx: &mut gpui::TestAppCo
     wait_for_preferences(&store, |prefs| prefs.collapsed_items == expected);
 
     // The saved state coming back keeps the fold.
-    cx.update(|_, app| {
-        view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx));
-    });
-    test_support::redraw(cx);
+    test_support::redraw_from_store(&view, cx);
     let (_, folded, stashes) = section(cx, stash_key);
     assert!(folded);
     assert_eq!(stashes, 0);

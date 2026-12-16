@@ -106,12 +106,7 @@ impl SidebarPaneView {
         } else {
             selected_icon.unwrap_or(ctx.icon_muted)
         };
-        let focus_eye = ctx.ref_focus_eye(
-            ix,
-            in_history_focus,
-            || focus_target_for_branch(&target),
-            cx,
-        );
+        let focus_eye = ctx.ref_focus_eye(ix, in_history_focus, || target.history_focus(), cx);
         let gap = ctx.part_gap();
         let toggle = ctx.details_toggle(slot);
         let pin_marker = surface == SidebarRowSurface::Pins && depth == 0;

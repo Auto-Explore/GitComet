@@ -1,8 +1,13 @@
 //! What extensions put on a sidebar row's one line: a contributed row's
 //! parts, and a decoration's note and status on a built-in row.
 
-use super::*;
+use super::{ROW_NAME_FLOOR_PX, ROW_NOTE_GAP_PX, SidebarRowContext, tone_color};
+use crate::ui_scale;
+use crate::view::{SidebarPaneView, components};
 use gitcomet_extension_api::{SidebarRow, SidebarSpan};
+use gpui::prelude::*;
+use gpui::{AnyElement, SharedString, div, px};
+use palette::IntoColor as _;
 
 impl SidebarRowContext {
     /// An extension's detail as a note on a row's line: a "·", then its

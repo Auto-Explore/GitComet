@@ -1,5 +1,6 @@
 use super::*;
 use crate::view::branch_sidebar;
+use gitcomet_state::history_filter::HistoryFilterMsg;
 
 /// Context menu for a `/`-prefix group row in the branch tree (`feat/`).
 ///
@@ -277,22 +278,28 @@ pub(super) fn deletable_branches(
     names
 }
 
-/// The members the focus entries act on, resolved once when one is activated.
-pub(super) fn focus_targets(
+/// Resolve the group at activation so a changed filter or a closed repository
+/// cannot send a stale list of branches to the history.
+pub(super) fn set_focus(
     this: &PopoverHost,
     repo_id: RepoId,
     section: BranchSection,
     remote: Option<&str>,
     path: &str,
-) -> Vec<gitcomet_core::domain::HistoryFocus> {
-    this.state
-        .repos
-        .iter()
-        .find(|repo| repo.id == repo_id)
-        .map(|repo| {
-            branch_sidebar::group_focus_targets(repo, &this.branch_search, section, remote, path)
-        })
-        .unwrap_or_default()
+    focused: bool,
+) {
+    let Some(repo) = this.state.repos.iter().find(|repo| repo.id == repo_id) else {
+        return;
+    };
+    let targets =
+        branch_sidebar::group_focus_targets(repo, &this.branch_search, section, remote, path);
+    if !targets.is_empty() {
+        this.store.dispatch(HistoryFilterMsg::FocusRefs {
+            repo_id,
+            targets,
+            focused,
+        });
+    }
 }
 
 fn current_branch_name(this: &PopoverHost, repo_id: RepoId) -> Option<&str> {

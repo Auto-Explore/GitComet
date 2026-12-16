@@ -20,6 +20,7 @@ enum DisplayRow {
 pub(in crate::view) struct HostedDiffDecor {
     pub view_id: u64,
     pub options: DiffPaneOptions,
+    pub(super) stream_scroll: Option<gpui::ScrollHandle>,
     layout_before_one_sided: Option<DiffViewMode>,
     pub annotations: Arc<DiffAnnotations>,
     /// The most people one annotation names, which the rows make room for.
@@ -51,6 +52,27 @@ impl HostedDiffDecor {
 }
 
 impl DiffRenderer {
+    pub(in crate::view) fn is_stream_section(&self) -> bool {
+        self.stream_scroll().is_some()
+    }
+
+    pub(in crate::view) fn stream_scroll(&self) -> Option<&gpui::ScrollHandle> {
+        self.hosted_decor.as_ref()?.stream_scroll.as_ref()
+    }
+
+    /// The height a stream section lays each row out at: the editor row
+    /// height, snapped as gpui will snap it.
+    pub(in crate::view) fn stream_section_row_pitch(
+        &self,
+        window: &Window,
+        cx: &mut App,
+    ) -> Pixels {
+        let asked = self
+            .theme
+            .editor_row_height(ui_scale::UiScale::current(cx).percent());
+        device_snapped(asked, window.scale_factor())
+    }
+
     pub(in crate::view) fn hosted_one_sided_diff(&self) -> bool {
         self.hosted_decor
             .as_ref()

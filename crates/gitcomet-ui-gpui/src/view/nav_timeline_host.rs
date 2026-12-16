@@ -112,9 +112,18 @@ fn unless_cancelled(newest: Option<Arc<AppState>>, shown: &Arc<AppState>) -> Arc
         .unwrap_or_else(|| Arc::clone(shown))
 }
 
+#[derive(Clone)]
+pub(super) enum HistoryAction {
+    Reveal(CommitId),
+    OpenDiff {
+        target: gitcomet_core::domain::DiffTarget,
+        placement: Option<gitcomet_state::session::SidePanelPlacement>,
+    },
+}
+
 enum Presentation {
     Extension(ShowPlace),
-    Reveal(CommitId),
+    History(HistoryAction),
 }
 
 struct StoreNavigation {
@@ -903,7 +912,7 @@ impl GitCometView {
             .take()
             .and_then(|work| work.presentation);
         match &presentation {
-            Some(Presentation::Reveal(_)) => navigation.timeline.accept_history_reveal(request),
+            Some(Presentation::History(_)) => navigation.timeline.accept_history_jump(request),
             _ => navigation.timeline.accept(request),
         }
         .expect("current request and target");
@@ -926,17 +935,20 @@ impl GitCometView {
         self.select_routed_for_repo(repo, RoutedArea::Main, view, window, cx);
         match presentation {
             Some(Presentation::Extension(show)) => show(window, cx),
-            Some(Presentation::Reveal(reference)) => {
+            Some(Presentation::History(action)) => {
                 let key = pending.entry.repo;
                 cx.defer_in(window, move |root, _, cx| {
                     root.consume_visits_before_input();
                     if root.store.navigation_input_epoch() == input_epoch
                         && root.active_repo().map(repo_key) == Some(key)
                         && root.timeline_actions_allowed(cx)
-                        && let Some(group) =
-                            root.begin_reveal_jump(key, reference.clone(), Some(request))
+                        && let Some(group) = root
+                            .repositories
+                            .navigation
+                            .timeline
+                            .continue_accepted_history(request)
                     {
-                        root.reveal_history_reference(key.0, reference, Some(group), cx);
+                        root.apply_history_action(key, action, Some(group), cx);
                     } else {
                         root.repositories
                             .navigation
@@ -1183,13 +1195,23 @@ impl GitCometView {
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        self.navigate_to_history(repository, HistoryAction::Reveal(reference), window, cx);
+    }
+
+    pub(in crate::view) fn navigate_to_history(
+        &mut self,
+        repository: &gitcomet_extension_api::RepositoryHandle,
+        action: HistoryAction,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
         let state = self.consume_visits_before_input();
         if !self.timeline_actions_allowed(cx) {
             return;
         }
-        if self.defer_navigation_command(&state, || WindowCommand::Reveal {
+        if self.defer_navigation_command(&state, || WindowCommand::History {
             repository: repository.clone(),
-            reference: reference.clone(),
+            action: action.clone(),
         }) {
             return;
         }
@@ -1203,57 +1225,55 @@ impl GitCometView {
                 repo: key,
                 destination: Destination::History(repo.navigation.history_entry()),
             });
-            self.activate_destination(pending.request, Some(Presentation::Reveal(reference)), cx);
+            self.activate_destination(pending.request, Some(Presentation::History(action)), cx);
             return;
         }
         let group = if self.active_view_target(&repo) != gitcomet_extension_api::ViewTarget::History
         {
-            self.begin_reveal_jump(key, reference.clone(), None)
+            self.begin_history_jump(key.0)
         } else {
             None
         };
         self.show_repository_canvas(cx);
         self.select_repository_view(repository, None, window, cx);
-        self.reveal_history_reference(key.0, reference, group, cx);
+        self.apply_history_action(key, action, group, cx);
     }
 
-    fn reveal_history_reference(
-        &self,
-        repo_id: RepoId,
-        reference: CommitId,
+    fn apply_history_action(
+        &mut self,
+        repo: RepoKey,
+        action: HistoryAction,
         group: Option<NavRequestId>,
         cx: &mut gpui::Context<Self>,
     ) {
-        self.main_pane.update(cx, |pane, cx| {
-            pane.reveal_history_commit(
-                repo_id,
-                reference,
-                Some(gitcomet_core::domain::LogScope::AllBranches),
-                cx,
-            );
-        });
+        match action {
+            HistoryAction::Reveal(reference) => {
+                if let Some(request) = group {
+                    self.repositories.navigation.reveal = Some(RevealJump {
+                        repo,
+                        reference: reference.clone(),
+                        request,
+                    });
+                }
+                self.main_pane.update(cx, |pane, cx| {
+                    pane.reveal_history_commit(
+                        repo.0,
+                        reference,
+                        Some(gitcomet_core::domain::LogScope::AllBranches),
+                        cx,
+                    );
+                });
+            }
+            HistoryAction::OpenDiff { target, placement } => {
+                if let Some(placement) = placement {
+                    self.set_diff_placement(super::DiffPlacement::Side(placement), cx);
+                }
+                self.store.dispatch(gitcomet_state::msg::Msg::SelectDiff {
+                    repo_id: repo.0,
+                    target,
+                });
+            }
+        }
         self.finish_history_jump(group);
-    }
-
-    fn begin_reveal_jump(
-        &mut self,
-        repo: RepoKey,
-        reference: CommitId,
-        activation: Option<NavRequestId>,
-    ) -> Option<NavRequestId> {
-        let request = match activation {
-            Some(request) => self
-                .repositories
-                .navigation
-                .timeline
-                .continue_accepted_history(request)?,
-            None => self.begin_history_jump(repo.0)?,
-        };
-        self.repositories.navigation.reveal = Some(RevealJump {
-            repo,
-            reference,
-            request,
-        });
-        Some(request)
     }
 }

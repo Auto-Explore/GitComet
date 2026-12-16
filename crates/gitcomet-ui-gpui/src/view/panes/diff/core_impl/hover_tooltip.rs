@@ -1,6 +1,21 @@
 use super::*;
 
 impl DiffRenderer {
+    pub(in crate::view) fn use_tooltip_host(
+        &mut self,
+        host: WeakEntity<TooltipHost>,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let _ = self
+            .tooltip_host
+            .update(cx, |host, cx| host.clear_tooltip(cx));
+        self.tooltip_host = host;
+        self.blame_annot_hover = None;
+        self.diff_stage_gutter_hover = None;
+        self.set_active_context_menu_invoker(None, cx);
+        cx.notify();
+    }
+
     /// Record the hovered blame annotation sub-area and drive the shared tooltip
     /// host. `next` is the (row, area) now hovered, or `None` when leaving; the
     /// blame canvas repaints on `notify` and renders the accent highlight from

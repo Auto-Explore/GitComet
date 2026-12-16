@@ -1,6 +1,5 @@
 mod contributions;
 mod details;
-pub(in crate::view) use details::DetailsToggle;
 mod header;
 pub(in crate::view) mod hidden_sections;
 mod keyboard;
@@ -633,6 +632,92 @@ impl SidebarNotifyFingerprint {
 }
 
 impl SidebarPaneView {
+    fn on_ui_model_changed(&mut self, model: Entity<AppUiModel>, cx: &mut gpui::Context<Self>) {
+        let next = Arc::clone(&model.read(cx).state);
+        let next_fingerprint = SidebarNotifyFingerprint::from_state_with_cache(
+            &next,
+            self.active_repo_index.get(&next),
+            &mut self.sidebar_presentation_cache,
+        );
+        let head_changed = self
+            .clicked_worktree
+            .as_ref()
+            .is_some_and(|clicked| clicked.source_changed(&self.state, &next));
+        let should_notify = next_fingerprint != self.notify_fingerprint || head_changed;
+        let repo_changed =
+            self.notify_fingerprint.active_repo_id != next_fingerprint.active_repo_id;
+
+        if repo_changed
+            || self.item_selection.as_ref().is_some_and(|item| {
+                self.active_repo()
+                    .zip(self.active_repo_index.get(&next))
+                    .is_none_or(|(before, after)| !item.retains_selection(before, after))
+            })
+        {
+            self.item_selection = None;
+        }
+        self.notify_fingerprint = next_fingerprint;
+        if self.state.sidebar_mode != next.sidebar_mode {
+            self.sidebar_scroll_animation = None;
+            self.pending_sidebar_navigation = None;
+        }
+        if !self.file_search_folds.is_empty()
+            && (repo_changed
+                || self
+                    .active_repo()
+                    .zip(self.active_repo_index.get(&next))
+                    .is_none_or(|(before, after)| {
+                        before.file_browser.search_query != after.file_browser.search_query
+                            || before.file_browser.source != after.file_browser.source
+                    }))
+        {
+            self.file_search_folds = Default::default();
+        }
+        self.sync_shared_sidebar_preferences(&next, cx);
+        self.state = next;
+        if head_changed && let Some(mut clicked) = self.clicked_worktree.take() {
+            clicked.tip = self.worktree_head(&clicked.path);
+            self.clicked_worktree = Some(clicked);
+        }
+        if self
+            .explorer_pending_focus
+            .as_ref()
+            .is_some_and(|(id, path)| {
+                self.active_repo_id() != Some(*id)
+                    || self.active_repo().is_some_and(|repo| {
+                        repo.file_browser.selection.focused.as_ref() == Some(path)
+                    })
+            })
+        {
+            self.explorer_pending_focus = None;
+        }
+        if selected_remote_branch_is_missing(&self.state, self.selected_branch.as_ref()) {
+            self.selected_branch = None;
+            self.selected_branch_pin_key = None;
+        }
+        self.dispatch_sidebar_data_request_if_needed(cx);
+
+        // Reflect the newly-active repo's stored search query in the input.
+        // Guarded by repo change so it never fights per-keystroke edits.
+        if repo_changed {
+            self.keyboard_row = None;
+            self.branch_search_cursor = None;
+            self.sidebar_presentation_cache.clear_search_folds();
+            self.sticky_context = None;
+            self.pending_sidebar_navigation = None;
+            self.sidebar_scroll_animation = None;
+            self.branches_scroll
+                .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+            self.inactive_branches_scroll
+                .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
+            self.sync_search_input_with_state(cx);
+        }
+
+        if should_notify {
+            cx.notify();
+        }
+    }
+
     pub(in super::super) fn new(
         store: Arc<AppStore>,
         ui_model: Entity<AppUiModel>,
@@ -660,91 +745,7 @@ impl SidebarPaneView {
             ui_model.read(cx).active_repo_index.get(&state),
             &mut sidebar_presentation_cache,
         );
-        let subscription = cx.observe(&ui_model, |this, model, cx| {
-            let next = Arc::clone(&model.read(cx).state);
-            let next_fingerprint = SidebarNotifyFingerprint::from_state_with_cache(
-                &next,
-                this.active_repo_index.get(&next),
-                &mut this.sidebar_presentation_cache,
-            );
-            let head_changed = this
-                .clicked_worktree
-                .as_ref()
-                .is_some_and(|clicked| clicked.source_changed(&this.state, &next));
-            let should_notify = next_fingerprint != this.notify_fingerprint || head_changed;
-            let repo_changed =
-                this.notify_fingerprint.active_repo_id != next_fingerprint.active_repo_id;
-
-            if repo_changed
-                || this.item_selection.as_ref().is_some_and(|item| {
-                    this.active_repo()
-                        .zip(this.active_repo_index.get(&next))
-                        .is_none_or(|(before, after)| !item.retains_selection(before, after))
-                })
-            {
-                this.item_selection = None;
-            }
-            this.notify_fingerprint = next_fingerprint;
-            if this.state.sidebar_mode != next.sidebar_mode {
-                this.sidebar_scroll_animation = None;
-                this.pending_sidebar_navigation = None;
-            }
-            if !this.file_search_folds.is_empty()
-                && (repo_changed
-                    || this
-                        .active_repo()
-                        .zip(this.active_repo_index.get(&next))
-                        .is_none_or(|(before, after)| {
-                            before.file_browser.search_query != after.file_browser.search_query
-                                || before.file_browser.source != after.file_browser.source
-                        }))
-            {
-                this.file_search_folds = Default::default();
-            }
-            this.sync_shared_sidebar_preferences(&next, cx);
-            this.state = next;
-            if head_changed && let Some(mut clicked) = this.clicked_worktree.take() {
-                clicked.tip = this.worktree_head(&clicked.path);
-                this.clicked_worktree = Some(clicked);
-            }
-            if this
-                .explorer_pending_focus
-                .as_ref()
-                .is_some_and(|(id, path)| {
-                    this.active_repo_id() != Some(*id)
-                        || this.active_repo().is_some_and(|repo| {
-                            repo.file_browser.selection.focused.as_ref() == Some(path)
-                        })
-                })
-            {
-                this.explorer_pending_focus = None;
-            }
-            if selected_remote_branch_is_missing(&this.state, this.selected_branch.as_ref()) {
-                this.selected_branch = None;
-                this.selected_branch_pin_key = None;
-            }
-            this.dispatch_sidebar_data_request_if_needed(cx);
-
-            // Reflect the newly-active repo's stored search query in the input.
-            // Guarded by repo change so it never fights per-keystroke edits.
-            if repo_changed {
-                this.keyboard_row = None;
-                this.branch_search_cursor = None;
-                this.sidebar_presentation_cache.clear_search_folds();
-                this.sticky_context = None;
-                this.pending_sidebar_navigation = None;
-                this.sidebar_scroll_animation = None;
-                this.branches_scroll
-                    .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
-                this.inactive_branches_scroll
-                    .scroll_to_item_strict(0, gpui::ScrollStrategy::Top);
-                this.sync_search_input_with_state(cx);
-            }
-
-            if should_notify {
-                cx.notify();
-            }
-        });
+        let subscription = cx.observe(&ui_model, Self::on_ui_model_changed);
 
         let search_colors =
             |theme: AppTheme| (theme.colors.sidebar.foreground, theme.colors.sidebar.muted);

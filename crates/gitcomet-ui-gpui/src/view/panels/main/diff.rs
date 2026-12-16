@@ -12,8 +12,7 @@ fn file_diff_ready_shows_processing(
     has_file && (!cache_active || cache_inflight) && !has_rendered_rows
 }
 
-/// The image inputs hold the old side first, then the new.
-const fn image_side_index(side: gitcomet_core::domain::DiffPreviewTextSide) -> usize {
+const fn diff_side_index(side: gitcomet_core::domain::DiffPreviewTextSide) -> usize {
     match side {
         gitcomet_core::domain::DiffPreviewTextSide::Old => 0,
         gitcomet_core::domain::DiffPreviewTextSide::New => 1,
@@ -405,7 +404,7 @@ impl DiffRenderer {
                         let single_side = if is_content_view {
                             Some(present_side)
                         } else {
-                            self.one_sided_change_side().map(image_side_index)
+                            self.one_sided_change_side().map(diff_side_index)
                         };
                         if let Some(side) = single_side {
                             inputs[1 - side] = Input::default();
@@ -654,6 +653,75 @@ impl DiffRenderer {
         }
     }
 
+    pub(in crate::view) fn stream_markdown_height(
+        &mut self,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<Pixels> {
+        let width = self.measured_content_width?;
+        let single = self.is_file_preview_active();
+        if single {
+            self.ensure_single_markdown_preview_cache(cx);
+        } else {
+            self.ensure_file_markdown_preview_cache(cx);
+        }
+        self.markdown_preview_row_count()?;
+        let scale = crate::ui_scale::UiScale::current(cx);
+        let context = rows::MarkdownDocumentContext {
+            diagram_heights: crate::view::diagram_preview::block::DiagramHeights::new(cx),
+            blocks: self.worktree_markdown.blocks.clone(),
+            ..rows::MarkdownDocumentContext::detached(self.theme, scale.percent())
+        };
+        let body = if single {
+            let Loadable::Ready(doc) = &self.worktree_markdown.document else {
+                return None;
+            };
+            let projected = self.worktree_markdown.disclosures.project(doc);
+            context.estimated_document_height(&projected, width)
+        } else {
+            let Loadable::Ready(diff) = &self.diff_markdown.preview else {
+                return None;
+            };
+            let split = self.diff_view == DiffViewMode::Split;
+            let labels = if split {
+                scale.px(components::CONTROL_HEIGHT_PX)
+            } else {
+                px(0.0)
+            };
+            labels + context.estimated_diff_height(diff, width, split)
+        };
+        Some(body + scale.px(2.0 * MARKDOWN_PREVIEW_DOCUMENT_EDGE_GAP_PX))
+    }
+
+    pub(super) fn markdown_scroll(
+        &self,
+        own: &gpui::UniformListScrollHandle,
+    ) -> (gpui::ScrollHandle, Pixels) {
+        if let Some(stream) = self.stream_scroll() {
+            return (stream.clone(), px(0.0));
+        }
+        let gutter =
+            components::Scrollbar::visible_gutter(own.clone(), components::ScrollbarAxis::Vertical);
+        (own.0.borrow().base_handle.clone(), gutter)
+    }
+
+    fn markdown_split_geometry(&self, scrollbar_gutter: Pixels) -> (Pixels, f32) {
+        // The split's two sides share the width left of the scrollbar but for
+        // the 1px divider, clamped like the text split's columns.
+        let split_available =
+            (self.main_pane_content_width() - scrollbar_gutter - px(1.0)).max(px(0.0));
+        let (split_left_w, _) = diff_split_column_widths_from_available(
+            split_available,
+            px(DIFF_SPLIT_COL_MIN_PX),
+            self.diff_split_ratio,
+        );
+        let split_ratio = if split_available > px(0.0) {
+            split_left_w / split_available
+        } else {
+            0.5
+        };
+        (split_available, split_ratio)
+    }
+
     fn render_markdown_diff_preview(
         &mut self,
         theme: AppTheme,
@@ -675,32 +743,22 @@ impl DiffRenderer {
 
         self.maybe_autoscroll_diff_to_first_change();
 
-        let scroll_handle = self.diff_scroll.0.borrow().base_handle.clone();
-        let scrollbar_markers =
-            self.markdown_diff_scrollbar_markers(&preview, &scroll_handle, window, cx);
+        let section = self.is_stream_section();
+        let (scroll_handle, scrollbar_gutter) = self.markdown_scroll(&self.diff_scroll);
+        let scrollbar = (!section).then(|| {
+            let markers =
+                self.markdown_diff_scrollbar_markers(&preview, &scroll_handle, window, cx);
+            components::Scrollbar::new("diff_markdown_preview_scrollbar", scroll_handle.clone())
+                .markers(markers)
+                .always_visible()
+                .render(theme)
+        });
         let editor_font_family: SharedString =
             crate::font_preferences::current_editor_font_family(cx).into();
         let image_root = self.markdown_preview_image_root();
         // Built once for both sides of a split: each matcher compiles a regex.
         let query = self.markdown_preview_search_query();
-        let scrollbar_gutter = components::Scrollbar::visible_gutter(
-            scroll_handle.clone(),
-            components::ScrollbarAxis::Vertical,
-        );
-        // The split's two sides share the width left of the scrollbar but for
-        // the 1px divider, clamped like the text split's columns.
-        let split_available =
-            (self.main_pane_content_width() - scrollbar_gutter - px(1.0)).max(px(0.0));
-        let (split_left_w, _) = diff_split_column_widths_from_available(
-            split_available,
-            px(DIFF_SPLIT_COL_MIN_PX),
-            self.diff_split_ratio,
-        );
-        let split_ratio = if split_available > px(0.0) {
-            split_left_w / split_available
-        } else {
-            0.5
-        };
+        let (split_available, split_ratio) = self.markdown_split_geometry(scrollbar_gutter);
         // One document listener serves both sides of a split.
         let row_boxes = rows::MarkdownRowBoxes::default();
         let diagram_heights = crate::view::diagram_preview::block::DiagramHeights::new(cx);
@@ -718,13 +776,18 @@ impl DiffRenderer {
                 blocks: Default::default(),
                 view: Some(cx.entity().into()),
                 text_region: region,
-                change_bar_color: None,
+                change_bar_color: this
+                    .text_change_side()
+                    .filter(|file| {
+                        region == DiffTextRegion::Inline || diff_side_index(*file) == side
+                    })
+                    .map(|file| rows::whole_file_bar_color(theme, file)),
                 query: query.clone(),
                 reveal: this.markdown_interaction.reveal.clone(),
                 scroll: Some(scroll_handle.clone()),
                 diagram_heights: diagram_heights.clone(),
                 hovered_link: this.markdown_interaction.hovered_link.clone(),
-                change_extents: Some(this.diff_markdown.change_extents.clone()),
+                change_extents: (!section).then(|| this.diff_markdown.change_extents.clone()),
                 layout: this.diff_markdown.layouts[side].clone(),
                 // Only the split's new side is parsed from the working-tree file.
                 disclosures: None,
@@ -766,12 +829,21 @@ impl DiffRenderer {
             .id("diff_markdown_preview_container")
             .debug_selector(|| "diff_markdown_preview_container".to_string())
             .relative()
-            .h_full()
+            .w_full()
+            .when(!section, |d| d.h_full())
             .min_h(px(0.0))
             .flex()
             .flex_col()
             .bg(theme.colors.surface.canvas)
             .when(self.diff_view == DiffViewMode::Split, |container| {
+                let label = |width: f32, text: &'static str| {
+                    div()
+                        .flex_1()
+                        .flex_grow(width)
+                        .min_w(px(0.0))
+                        .px_2()
+                        .child(text)
+                };
                 container.child(
                     div().pr(scrollbar_gutter).child(
                         div()
@@ -783,28 +855,14 @@ impl DiffRenderer {
                             .items_center()
                             .text_size(theme.ui_text(12.0))
                             .text_color(theme.colors.foreground.secondary)
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .flex_grow(split_ratio)
-                                    .min_w(px(0.0))
-                                    .px_2()
-                                    .child("A (before)"),
-                            )
+                            .child(label(split_ratio, "A (before)"))
                             .child(split_handle(
                                 self,
                                 "markdown_split_resize_handle_header",
                                 Some(theme.colors.stroke.default),
                                 cx,
                             ))
-                            .child(
-                                div()
-                                    .flex_1()
-                                    .flex_grow(1.0 - split_ratio)
-                                    .min_w(px(0.0))
-                                    .px_2()
-                                    .child("B (after)"),
-                            ),
+                            .child(label(1.0 - split_ratio, "B (after)")),
                     ),
                 )
             })
@@ -812,30 +870,23 @@ impl DiffRenderer {
                 div()
                     .id("diff_markdown_preview_scroll_area")
                     .relative()
-                    .flex_1()
+                    .when(!section, |d| d.flex_1())
                     .min_h(px(0.0))
                     .child(
                         div()
                             .id("diff_markdown_preview_document")
                             .debug_selector(|| "diff_markdown_preview_document".to_string())
-                            .size_full()
+                            .w_full()
                             .min_h(px(0.0))
-                            .overflow_y_scroll()
-                            .track_scroll(&scroll_handle)
+                            .when(!section, |d| {
+                                d.h_full().overflow_y_scroll().track_scroll(&scroll_handle)
+                            })
                             .pt(edge_gap)
                             .pb(edge_gap)
                             .pr(scrollbar_gutter)
                             .child(body),
                     )
-                    .child(
-                        components::Scrollbar::new(
-                            "diff_markdown_preview_scrollbar",
-                            scroll_handle,
-                        )
-                        .markers(scrollbar_markers)
-                        .always_visible()
-                        .render(theme),
-                    )
+                    .children(scrollbar)
                     // Over the divider, the height of the viewport rather than
                     // of the document; the spacers take no pointer events.
                     .when(self.diff_view == DiffViewMode::Split, |area| {

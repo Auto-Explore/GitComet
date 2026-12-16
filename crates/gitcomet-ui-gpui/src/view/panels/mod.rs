@@ -432,6 +432,13 @@ pub(in crate::view) enum ContextMenuAction {
     SetDiffContentMode {
         mode: DiffContentMode,
     },
+    /// Shows every file of the list in one scrolling stream, or one at a time.
+    SetDiffStream {
+        on: bool,
+    },
+    SetDiffPlacement {
+        placement: DiffPlacement,
+    },
     SetDiffWhitespaceMode {
         mode: DiffWhitespaceMode,
     },
@@ -844,6 +851,12 @@ impl ContextMenuModel {
             action: Box::new(ContextMenuAction::HideSidebarSection { section_key }),
         });
         self
+    }
+
+    fn has_icons(&self) -> bool {
+        self.items
+            .iter()
+            .any(|item| matches!(item, ContextMenuItem::Entry { icon: Some(_), .. }))
     }
 
     fn with_extension_slot(mut self, index: usize) -> Self {

@@ -237,7 +237,8 @@ pub struct RepoState {
     /// Bumped when the watcher (or the window-focus full refresh) reports a
     /// working-tree write. The view stats the open file when this moves.
     pub worktree_change_rev: u64,
-    /// Hosted diff panes' sessions, apart from History's selected diff.
+    /// Hosted diff panes' and the diff stream's sessions, apart from History's
+    /// selected diff.
     pub diff_sessions:
         Arc<FxHashMap<crate::diff_session::DiffViewId, crate::diff_session::DiffSession>>,
     /// Hosted file lists' changes.
@@ -250,6 +251,9 @@ pub struct RepoState {
     /// worktree files completes. Not `ops_rev`: that one also moves when a
     /// command *starts*, which would spend the signal before the disk changed.
     pub local_worktree_write_rev: u64,
+    /// Index, HEAD or attribute changes can alter a diff without naming
+    /// the file or changing its status and line counts.
+    pub diff_base_rev: u64,
     pub last_active_at: Option<SystemTime>,
     /// A document, hosted pane or reload used the tab without activating it.
     pub(crate) last_background_use_at: Option<SystemTime>,
@@ -497,6 +501,7 @@ impl RepoState {
             diff_sessions: Arc::default(),
             change_lists: Arc::default(),
             local_worktree_write_rev: 0,
+            diff_base_rev: 0,
             last_active_at: None,
             last_background_use_at: None,
             left_mid_refresh: false,
@@ -1139,6 +1144,28 @@ impl RepoState {
             .find(|entry| entry.path == path)
     }
 
+    /// `target`'s path when it opens as a conflict: the conflict already open,
+    /// or an unstaged file whose status is conflicted.
+    pub fn conflict_target_path<'a>(&self, target: &'a DiffTarget) -> Option<&'a std::path::Path> {
+        let DiffTarget::WorkingTree { path, area, .. } = target else {
+            return None;
+        };
+        if *area != DiffArea::Unstaged {
+            return None;
+        }
+        if self.conflict_state.conflict_file_path.as_deref() == Some(path.as_path()) {
+            return Some(path);
+        }
+        // Fast path: skip the full scan when status has no unstaged conflicts.
+        if !self.has_unstaged_conflicts {
+            return None;
+        }
+        self.worktree_status_entries()?
+            .iter()
+            .any(|entry| entry.path == *path && entry.kind == FileStatusKind::Conflicted)
+            .then_some(path.as_path())
+    }
+
     pub fn worktree_status_cache_rev(&self) -> u64 {
         if self.worktree_status_rev != 0 || !matches!(self.worktree_status, Loadable::NotLoaded) {
             self.worktree_status_rev
@@ -1292,6 +1319,15 @@ impl RepoState {
             self.worktree_changed_paths.clone()
         } else {
             crate::msg::ChangedPaths::Unknown
+        }
+    }
+
+    pub(crate) fn record_external_diff_change(&mut self, change: &crate::msg::RepoExternalChange) {
+        if change.worktree {
+            self.record_worktree_change(change.paths.clone());
+        }
+        if change.index || change.git_state || change.text_attributes {
+            self.diff_base_rev = self.diff_base_rev.wrapping_add(1);
         }
     }
 

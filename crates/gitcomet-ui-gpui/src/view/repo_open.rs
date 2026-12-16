@@ -10,6 +10,14 @@ pub(super) fn submodule_can_open(status: gitcomet_core::domain::SubmoduleStatus)
     )
 }
 
+/// Requests to show a submodule's diff or log wait for the child repository
+/// to open before selecting their respective targets.
+#[derive(Default)]
+pub(super) struct PendingSubmoduleNavigation {
+    pub(super) diff: Option<SubmoduleDiffBootstrap>,
+    pub(super) log: Option<PendingSubmoduleLog>,
+}
+
 pub(super) struct PendingSubmoduleLog {
     path: std::path::PathBuf,
     commit: CommitId,
@@ -46,7 +54,7 @@ impl GitCometView {
         }
         let failure_revision = self.store.snapshot().repo_open_failure_revision;
         self.activate_or_open_repo_path(path.clone(), cx);
-        self.pending_submodule_log = Some(PendingSubmoduleLog {
+        self.pending_submodule.log = Some(PendingSubmoduleLog {
             path,
             commit,
             focus: window.focused(cx),
@@ -60,7 +68,7 @@ impl GitCometView {
         switched: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        let Some(target) = self.pending_submodule_log.take() else {
+        let Some(target) = self.pending_submodule.log.take() else {
             return;
         };
         if self.store.navigation_input_epoch() != target.navigation_epoch {
@@ -77,14 +85,14 @@ impl GitCometView {
                     .get(&target.path)
                     .is_none_or(|rev| *rev <= target.failure_revision)
             {
-                self.pending_submodule_log = Some(target);
+                self.pending_submodule.log = Some(target);
             }
             return;
         };
         let repo_id = repo.id;
         match &repo.open {
             Loadable::Loading | Loadable::NotLoaded => {
-                self.pending_submodule_log = Some(target);
+                self.pending_submodule.log = Some(target);
                 return;
             }
             Loadable::Error(_) => return,
@@ -593,6 +601,9 @@ impl GitCometView {
         cx: &mut gpui::Context<Self>,
     ) {
         let layout = workspace.layout.clone();
+        self.repositories.side_panels.update(cx, |panels, _| {
+            panels.restore(layout.side_panels);
+        });
         let scale = self.ui_scale();
         if let Some(width) = layout.sidebar_width {
             self.set_sidebar_width_from_pixels(scale.px(width as f32));
@@ -607,6 +618,18 @@ impl GitCometView {
             if let Some(height) = layout.untracked_height {
                 pane.set_untracked_height_from_pixels(Some(scale.px(height as f32)));
             }
+        });
+        self.main_pane.update(cx, |pane, cx| {
+            pane.restore_diff_placement(
+                layout
+                    .diff_placement
+                    .as_deref()
+                    .and_then(DiffPlacement::from_key)
+                    .unwrap_or_default(),
+                ui_scale::design_units_from_stored(layout.history_split_height),
+                layout.external_diff_window,
+                cx,
+            )
         });
         self.set_sidebar_collapsed(layout.sidebar_collapsed, cx);
         self.clamp_pane_widths_to_window();

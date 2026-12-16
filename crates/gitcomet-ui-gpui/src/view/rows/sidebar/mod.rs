@@ -18,6 +18,7 @@ mod search_labels;
 
 pub(in crate::view) use badges::*;
 pub(in crate::view) use branch_lookup::*;
+pub(in crate::view) use file_rows::change_file_menu;
 use search_labels::*;
 
 /// Row height of every continuous list in the sidebar. The tabs swap lists in

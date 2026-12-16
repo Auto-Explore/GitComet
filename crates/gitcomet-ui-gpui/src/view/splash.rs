@@ -555,22 +555,26 @@ impl GitCometView {
             .into_any_element()
     }
 
-    /// The floating panel next to the collapsed rail that hosts one section's
-    /// content. Painted deferred so it sits above the main content card, which is
-    /// a later sibling in the row.
-    /// Transparent, occluding scrim covering the content area to the right of the
-    /// rail; a mouse-down on it dismisses the popover. Must be added as a direct
-    /// child of the (relative) content row — absolute children anchor to their
-    /// direct parent — before the panel, so panel clicks never reach it. Starting
-    /// at the rail's right edge keeps the rail icons clickable.
-    fn collapsed_sidebar_popover_scrim(&mut self, cx: &mut gpui::Context<Self>) -> AnyElement {
+    fn collapsed_sidebar_popover_scrim(
+        &mut self,
+        left: Pixels,
+        width: Option<Pixels>,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
         div()
-            .id("collapsed_sidebar_popover_scrim")
+            .id(if width.is_some() {
+                "collapsed_sidebar_left_scrim"
+            } else {
+                "collapsed_sidebar_popover_scrim"
+            })
             .absolute()
-            .left(self.sidebar_render_width)
+            .left(left)
             .top_0()
             .bottom_0()
-            .right_0()
+            .map(|d| match width {
+                Some(width) => d.w(width),
+                None => d.right_0(),
+            })
             .occlude()
             .on_any_pointer_click(cx.listener(|this, _e: &MouseDownEvent, _window, cx| {
                 this.close_sidebar_collapsed_popover(cx);
@@ -583,6 +587,7 @@ impl GitCometView {
     /// both the scrim and the main card, while staying below the context-menu layer.
     fn collapsed_sidebar_popover(
         &mut self,
+        left_offset: Pixels,
         section: CollapsedSidebarSection,
         theme: AppTheme,
         fade_in: bool,
@@ -642,11 +647,12 @@ impl GitCometView {
         // read symmetric.
         div()
             .absolute()
-            .left(self.sidebar_render_width)
+            .left(left_offset + self.sidebar_render_width)
             .ml(scaled_px(6.0))
             .top(scaled_px(4.0))
             .bottom(scaled_px(4.0) + scaled_px(CONTENT_CARD_BOTTOM_MARGIN_PX))
-            .w(scaled_px(COLLAPSED_POPOVER_WIDTH_PX))
+            .right(scaled_px(6.0))
+            .max_w(scaled_px(COLLAPSED_POPOVER_WIDTH_PX))
             .flex()
             .flex_col()
             .child(panel)
@@ -696,6 +702,198 @@ impl GitCometView {
                     ),
             )
             .child(div().flex_1().min_h(px(0.0)).child(pane.pane.view()))
+            .into_any_element()
+    }
+
+    fn repository_card(
+        &self,
+        main_content: AnyElement,
+        details_tabs: Option<AnyElement>,
+        bottom_panel: Option<AnyElement>,
+        bottom_panel_resize_handle: Option<AnyElement>,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        let theme = self.theme;
+        let scaled_px = crate::ui_scale::scaler(self.ui_scale_percent);
+        div()
+            .flex_1()
+            .min_w(px(0.0))
+            .min_h(px(0.0))
+            .flex()
+            .flex_row()
+            // Kept minimal so the bottom bar's icons (pane
+            // toggles + zoom) read as one row hugging the card.
+            .mb(scaled_px(CONTENT_CARD_BOTTOM_MARGIN_PX))
+            .relative()
+            .rounded_tl(px(main_content_card_radius(theme)))
+            .rounded_bl(px(main_content_card_radius(theme)))
+            .border_1()
+            .border_color(theme.colors.stroke.default)
+            .overflow_hidden()
+            .bg(theme.colors.surface.canvas)
+            .child(
+                div()
+                    .flex_1()
+                    .min_w(px(0.0))
+                    .min_h(px(0.0))
+                    .overflow_hidden()
+                    .map(|d| match (bottom_panel, bottom_panel_resize_handle) {
+                        (Some(bottom_panel), Some(resize_handle)) => d
+                            .flex()
+                            .flex_col()
+                            .child(div().flex_1().min_h(px(0.0)).child(main_content))
+                            .child(resize_handle)
+                            .child(bottom_panel),
+                        _ => d.child(main_content),
+                    }),
+            )
+            .child(
+                div()
+                    .id("details_pane")
+                    .debug_selector(|| "details_pane".to_string())
+                    .relative()
+                    .w(self.details_render_width)
+                    .min_h(px(0.0))
+                    .flex()
+                    .flex_col()
+                    .overflow_hidden()
+                    .when(self.details_collapsed, |d| {
+                        // The resize handle is hidden while collapsed, so
+                        // keep a hairline between main and the strip.
+                        d.border_l_1().border_color(theme.colors.stroke.default)
+                    })
+                    .when(!self.details_collapsed, |d| match details_tabs {
+                        None => d.child(
+                            div()
+                                .flex_1()
+                                .min_h(px(0.0))
+                                .child(stable_cached_fill_view(self.details_pane.clone())),
+                        ),
+                        Some(content) => d.child(content),
+                    }),
+            )
+            .child(
+                // Keep the full resize hit target without reserving a
+                // visible strip between the main and details panes.
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom_0()
+                    .right(
+                        (self.details_render_width - self.pane_resize_handle_width() / 2.0)
+                            .max(px(0.0)),
+                    )
+                    .child(self.pane_resize_handle("pane_resize_details", SidePane::Details, cx)),
+            )
+            .child(card_left_corner_caps(
+                px((main_content_card_radius(theme) - 1.0).max(0.0)),
+                theme.colors.surface.chrome,
+            ))
+    }
+
+    fn repository_row(
+        &mut self,
+        mut row: super::side_panels::PanelRow,
+        main_content: AnyElement,
+        details_tabs: Option<AnyElement>,
+        bottom_panel: Option<AnyElement>,
+        bottom_panel_resize_handle: Option<AnyElement>,
+        cx: &mut gpui::Context<Self>,
+    ) -> AnyElement {
+        let theme = self.theme;
+        let scaled_px = crate::ui_scale::scaler(self.ui_scale_percent);
+        let popover_open = self
+            .sidebar_collapsed
+            .then(|| self.sidebar_collapsed_popover.clone())
+            .flatten();
+        let popover_render = self
+            .sidebar_collapsed
+            .then(|| {
+                self.sidebar_collapsed_popover
+                    .clone()
+                    .or_else(|| self.sidebar_collapsed_popover_closing.clone())
+            })
+            .flatten();
+        let popover_anim_seq = self.sidebar_collapsed_popover_anim_seq;
+        self.sidebar_pane.update(cx, |pane, cx| {
+            pane.set_collapsed_popover_section(popover_render.clone(), cx);
+        });
+
+        self.set_canvas_width(row.canvas_width, cx);
+        let main_content = row.wrap_canvas(main_content);
+        div()
+            .relative()
+            .flex()
+            .flex_row()
+            .flex_1()
+            .min_h(px(0.0))
+            .bg(theme.colors.surface.chrome)
+            .children(row.left_edge)
+            .child(
+                div()
+                    .id("sidebar_pane")
+                    .debug_selector(|| "sidebar_pane".to_string())
+                    .relative()
+                    .w(self.sidebar_render_width)
+                    .min_h(px(0.0))
+                    .bg(if self.sidebar_collapsed {
+                        theme.colors.surface.chrome
+                    } else {
+                        theme.colors.sidebar.background
+                    })
+                    .flex_none()
+                    .overflow_hidden()
+                    .when(!self.sidebar_collapsed, |d| {
+                        let content = div().w(self.sidebar_width).h_full();
+                        d.child(content.child(stable_cached_fill_view(self.sidebar_pane.clone())))
+                    })
+                    .when(self.sidebar_collapsed, |d| {
+                        d.child(self.collapsed_sidebar_rail(theme, cx))
+                    }),
+            )
+            .child(self.repository_card(
+                main_content,
+                details_tabs,
+                bottom_panel,
+                bottom_panel_resize_handle,
+                cx,
+            ))
+            .children(row.right_edge)
+            .children(row.edge_dividers)
+            .child(
+                div()
+                    .absolute()
+                    .top_0()
+                    .bottom(scaled_px(CONTENT_CARD_BOTTOM_MARGIN_PX))
+                    .left(
+                        (row.left_offset + self.sidebar_render_width
+                            - self.pane_resize_handle_width() / 2.0)
+                            .max(px(0.0)),
+                    )
+                    .child(self.pane_resize_handle("pane_resize_sidebar", SidePane::Sidebar, cx)),
+            )
+            // Scrim only while open (not during fade-out).
+            .when(popover_open.is_some(), |d| {
+                d.when(row.left_offset > px(0.), |d| {
+                    d.child(self.collapsed_sidebar_popover_scrim(px(0.), Some(row.left_offset), cx))
+                })
+                .child(self.collapsed_sidebar_popover_scrim(
+                    row.left_offset + self.sidebar_render_width,
+                    None,
+                    cx,
+                ))
+            })
+            .when_some(popover_render, |d, section| {
+                let fade_in = popover_open.is_some();
+                d.child(self.collapsed_sidebar_popover(
+                    row.left_offset,
+                    section,
+                    theme,
+                    fade_in,
+                    popover_anim_seq,
+                    cx,
+                ))
+            })
             .into_any_element()
     }
 
@@ -768,7 +966,8 @@ impl GitCometView {
             let bottom_panel_resize_handle = bottom_panel
                 .is_some()
                 .then(|| self.terminal_panel_resize_handle(theme, cx));
-            let main_content = self.repository_main_content();
+            self.sync_diff_side_panel(cx);
+            let main_content = self.repository_main_content(cx);
             let details_tabs = self.details_tab_content(cx);
             let content = div()
                 .flex()
@@ -780,194 +979,16 @@ impl GitCometView {
                     self.action_bar.clone(),
                     action_bar_height(cx),
                 ))
-                .child({
-                    // While collapsed, the pane renders one section as a floating
-                    // popover panel; otherwise it renders the full sidebar in place.
-                    // `open` drives the scrim + fade direction; `render` also covers
-                    // a section that is currently fading out.
-                    let popover_open = self
-                        .sidebar_collapsed
-                        .then(|| self.sidebar_collapsed_popover.clone())
-                        .flatten();
-                    let popover_render = self
-                        .sidebar_collapsed
-                        .then(|| {
-                            self.sidebar_collapsed_popover
-                                .clone()
-                                .or_else(|| self.sidebar_collapsed_popover_closing.clone())
-                        })
-                        .flatten();
-                    let popover_anim_seq = self.sidebar_collapsed_popover_anim_seq;
-                    self.sidebar_pane.update(cx, |pane, cx| {
-                        pane.set_collapsed_popover_section(popover_render.clone(), cx);
-                    });
-
-                    div()
-                        // `relative` so the collapsed popover (a later, normal-flow
-                        // child below) anchors to the row: it paints above the main
-                        // card but below the overlay layer that hosts context menus.
-                        .relative()
-                        .flex()
-                        .flex_row()
-                        .flex_1()
-                        .min_h(px(0.0))
-                        .bg(theme.colors.surface.chrome)
-                        .child(
-                            div()
-                                .id("sidebar_pane")
-                                .debug_selector(|| "sidebar_pane".to_string())
-                                .relative()
-                                .w(self.sidebar_render_width)
-                                .min_h(px(0.0))
-                                .bg(if self.sidebar_collapsed {
-                                    theme.colors.surface.chrome
-                                } else {
-                                    theme.colors.sidebar.background
-                                })
-                                .flex_none()
-                                .overflow_hidden()
-                                .when(!self.sidebar_collapsed, |d| {
-                                    let content = div().w(self.sidebar_width).h_full();
-                                    d.child(
-                                        content.child(stable_cached_fill_view(
-                                            self.sidebar_pane.clone(),
-                                        )),
-                                    )
-                                })
-                                .when(self.sidebar_collapsed, |d| {
-                                    d.child(self.collapsed_sidebar_rail(theme, cx))
-                                }),
-                        )
-                        .child(
-                            // Main + details share one card silhouette; the panes stay
-                            // independently resizable inside it. The card sits flush
-                            // against the action bar, sidebar, and right window edge;
-                            // the sidebar resize strip overlays its left edge below.
-                            div()
-                                .flex_1()
-                                .min_w(px(0.0))
-                                .min_h(px(0.0))
-                                .flex()
-                                .flex_row()
-                                // Kept minimal so the bottom bar's icons (pane
-                                // toggles + zoom) read as one row hugging the card.
-                                .mb(scaled_px(CONTENT_CARD_BOTTOM_MARGIN_PX))
-                                .relative()
-                                .rounded_tl(px(main_content_card_radius(theme)))
-                                .rounded_bl(px(main_content_card_radius(theme)))
-                                .border_1()
-                                .border_color(theme.colors.stroke.default)
-                                .overflow_hidden()
-                                .bg(theme.colors.surface.canvas)
-                                .child(
-                                    div()
-                                        .flex_1()
-                                        .min_w(px(0.0))
-                                        .min_h(px(0.0))
-                                        .overflow_hidden()
-                                        .map(|d| {
-                                            match (bottom_panel, bottom_panel_resize_handle) {
-                                                (Some(bottom_panel), Some(resize_handle)) => d
-                                                    .flex()
-                                                    .flex_col()
-                                                    .child(
-                                                        div()
-                                                            .flex_1()
-                                                            .min_h(px(0.0))
-                                                            .child(main_content),
-                                                    )
-                                                    .child(resize_handle)
-                                                    .child(bottom_panel),
-                                                _ => d.child(main_content),
-                                            }
-                                        }),
-                                )
-                                .child(
-                                    div()
-                                        .id("details_pane")
-                                        .debug_selector(|| "details_pane".to_string())
-                                        .relative()
-                                        .w(self.details_render_width)
-                                        .min_h(px(0.0))
-                                        .flex()
-                                        .flex_col()
-                                        .overflow_hidden()
-                                        .when(self.details_collapsed, |d| {
-                                            // The resize handle is hidden while collapsed, so
-                                            // keep a hairline between main and the strip.
-                                            d.border_l_1().border_color(theme.colors.stroke.subtle)
-                                        })
-                                        .when(!self.details_collapsed, |d| match details_tabs {
-                                            None => d.child(div().flex_1().min_h(px(0.0)).child(
-                                                stable_cached_fill_view(self.details_pane.clone()),
-                                            )),
-                                            Some(content) => d.child(content),
-                                        }),
-                                )
-                                .child(
-                                    // Keep the full resize hit target without reserving a
-                                    // visible strip between the main and details panes.
-                                    div()
-                                        .absolute()
-                                        .top_0()
-                                        .bottom_0()
-                                        .right(
-                                            (self.details_render_width
-                                                - self.pane_resize_handle_width() / 2.0)
-                                                .max(px(0.0)),
-                                        )
-                                        .child(self.pane_resize_handle(
-                                            theme,
-                                            "pane_resize_details",
-                                            SidePane::Details,
-                                            cx,
-                                        )),
-                                )
-                                .child(card_left_corner_caps(
-                                    px((main_content_card_radius(theme) - 1.0).max(0.0)),
-                                    theme.colors.surface.chrome,
-                                )),
-                        )
-                        .child(
-                            // Sidebar resize grab strip, straddling the card's left
-                            // edge the way the details strip straddles its boundary,
-                            // so the grip centers on the rule instead of sitting
-                            // beside it. It hangs off the row rather than the card
-                            // because the card clips its overflow, and it matches the
-                            // card's bottom margin so both strips end on the same
-                            // line. Absolute, so the boundary still consumes no
-                            // layout space of its own.
-                            div()
-                                .absolute()
-                                .top_0()
-                                .bottom(scaled_px(CONTENT_CARD_BOTTOM_MARGIN_PX))
-                                .left(
-                                    (self.sidebar_render_width
-                                        - self.pane_resize_handle_width() / 2.0)
-                                        .max(px(0.0)),
-                                )
-                                .child(self.pane_resize_handle(
-                                    theme,
-                                    "pane_resize_sidebar",
-                                    SidePane::Sidebar,
-                                    cx,
-                                )),
-                        )
-                        // Scrim only while open (not during fade-out).
-                        .when(popover_open.is_some(), |d| {
-                            d.child(self.collapsed_sidebar_popover_scrim(cx))
-                        })
-                        .when_some(popover_render, |d, section| {
-                            let fade_in = popover_open.is_some();
-                            d.child(self.collapsed_sidebar_popover(
-                                section,
-                                theme,
-                                fade_in,
-                                popover_anim_seq,
-                                cx,
-                            ))
-                        })
-                })
+                .child(self.with_side_panels(cx, move |root, row, cx| {
+                    root.repository_row(
+                        row,
+                        main_content,
+                        details_tabs,
+                        bottom_panel,
+                        bottom_panel_resize_handle,
+                        cx,
+                    )
+                }))
                 .child(stable_cached_fixed_height_view(
                     self.bottom_status_bar.clone(),
                     bottom_status_bar_height(cx),
@@ -999,7 +1020,7 @@ impl GitCometView {
                     .flex_1()
                     .min_w(px(0.0))
                     .min_h(px(0.0))
-                    .child(stable_cached_fill_view(self.main_pane.clone())),
+                    .child(MainPaneView::mount(&self.main_pane, cx)),
             )
             .into_any_element()
     }

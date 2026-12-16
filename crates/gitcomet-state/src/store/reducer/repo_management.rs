@@ -1211,6 +1211,25 @@ fn restore_on_activation(
     Vec::new()
 }
 
+fn reset_to_workspace(repo_state: &mut RepoState) {
+    // A repository tab is a workspace context, not a suspended history
+    // selection. Enter it at that workspace's live tip: the history
+    // view interprets no explicit commit as the uncommitted row when
+    // it exists, and as HEAD when the worktree is clean.
+    // `set_selected_commit` also retires multi/range and
+    // linked-worktree selections.
+    repo_state.set_selected_commit(None);
+    repo_state.set_commit_details(Loadable::NotLoaded);
+    // The details held the list a commit's stream walks. The retained
+    // diff is the single-file view's again, which loads it below.
+    if matches!(
+        repo_state.diff_state.stream_scope,
+        Some(crate::model::StreamScope::Commit { .. })
+    ) {
+        repo_state.diff_state.set_stream_scope(None);
+    }
+}
+
 fn fill_set_active_repo_inline_impl(
     inputs: &ReducerInputs,
     state: &mut AppState,
@@ -1298,14 +1317,7 @@ fn fill_set_active_repo_inline_impl(
 
     if changed {
         if at.is_none() {
-            // A repository tab is a workspace context, not a suspended history
-            // selection. Enter it at that workspace's live tip: the history
-            // view interprets no explicit commit as the uncommitted row when
-            // it exists, and as HEAD when the worktree is clean.
-            // `set_selected_commit` also retires multi/range and
-            // linked-worktree selections.
-            repo_state.set_selected_commit(None);
-            repo_state.set_commit_details(Loadable::NotLoaded);
+            reset_to_workspace(repo_state);
         }
         repo_state.descriptor_retry_epoch = None;
         // Before `file_browser_load_for_active_files_mode` below reads the

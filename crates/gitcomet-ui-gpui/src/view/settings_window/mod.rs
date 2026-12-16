@@ -16,7 +16,7 @@ use gitcomet_state::model::{
     AutoFetchInterval, AutoFetchSettings, DefaultTagType, GitLogTagFetchMode,
 };
 use gitcomet_state::session::ExternalCodeEditorSetting;
-use gpui::{Stateful, TitlebarOptions, WindowBounds, WindowDecorations, WindowOptions};
+use gpui::{Stateful, TitlebarOptions, WindowBounds, WindowOptions};
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock};
 
@@ -774,8 +774,7 @@ pub(crate) struct SettingsWindowView {
     workspace_name_draft: String,
     workspace_name_input: Entity<components::TextInput>,
     workspace_delete_confirm: Option<gitcomet_state::session::WorkspaceId>,
-    hover_resize_edge: Option<ResizeEdge>,
-    title_drag_state: crate::kit::window_chrome::TitleBarDragState,
+    title_bar: crate::kit::window_chrome::TitleBarState,
     _git_executable_input_subscription: gpui::Subscription,
     _external_editor_custom_path_input_subscription: gpui::Subscription,
     _external_editor_custom_arguments_input_subscription: gpui::Subscription,
@@ -945,7 +944,7 @@ fn settings_window_options_for_scale(
     bounds: Bounds<Pixels>,
     ui_scale_percent: u32,
 ) -> WindowOptions {
-    crate::app::with_main_window_background(WindowOptions {
+    crate::app::with_window_appearance(WindowOptions {
         window_bounds: Some(WindowBounds::Windowed(bounds)),
         window_min_size: Some(settings_window_min_size_for_percent(ui_scale_percent)),
         titlebar: Some(settings_window_titlebar_options()),
@@ -953,7 +952,6 @@ fn settings_window_options_for_scale(
             gitcomet_core::identity::current()
                 .window_app_id(gitcomet_core::identity::WindowKind::Settings),
         ),
-        window_decorations: Some(WindowDecorations::Client),
         icon: crate::assets::window_icon(),
         is_movable: true,
         app_owns_titlebar_drag: true,
@@ -963,14 +961,7 @@ fn settings_window_options_for_scale(
 }
 
 fn settings_window_titlebar_options() -> TitlebarOptions {
-    TitlebarOptions {
-        title: Some(settings_window_title().into()),
-        // Windows needs a transparent native titlebar to avoid rendering its own
-        // caption on top of the custom settings header.
-        appears_transparent: cfg!(any(target_os = "macos", target_os = "windows")),
-        traffic_light_position: cfg!(target_os = "macos")
-            .then_some(crate::kit::window_chrome::macos_traffic_light_position()),
-    }
+    crate::kit::window_chrome::titlebar_options(settings_window_title())
 }
 
 #[cfg(test)]
@@ -1644,8 +1635,7 @@ impl SettingsWindowView {
             external_editor_custom_path_input,
             external_editor_custom_arguments_input,
             expanded_section: None,
-            hover_resize_edge: None,
-            title_drag_state: crate::kit::window_chrome::TitleBarDragState::default(),
+            title_bar: Default::default(),
             _git_executable_input_subscription: git_executable_input_subscription,
             _external_editor_custom_path_input_subscription:
                 external_editor_custom_path_input_subscription,

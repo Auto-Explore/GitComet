@@ -5,11 +5,15 @@
 use super::branch_sidebar::{BranchMenuTarget, BranchSidebarRow};
 use super::caches::{BranchSidebarFingerprint, HistoryBranchSync};
 use super::panels::ContextMenuAction;
-use super::*;
+use super::{PopoverKind, WorktreePopoverKind, branch_sidebar, repo_open};
+use gitcomet_core::domain::CommitId;
 use gitcomet_core::domain::SubmoduleStatus;
+use gitcomet_state::model::{Loadable, RepoId, RepoState};
+use gpui::SharedString;
 use rustc_hash::FxHashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 
 /// The item a details row belongs to, by what it shows, so its entry can
 /// be dropped once the item is gone.
@@ -45,6 +49,36 @@ impl DetailsOwner {
             Self::Submodule(path) => listed(&repo.submodules, |module| module.path == *path),
             Self::Tag(name) => listed(&repo.tags, |tag| tag.name == name.as_ref()),
         }
+    }
+}
+
+/// What a click on one item row does to its details.
+#[derive(Clone)]
+pub(in crate::view) struct DetailsToggle {
+    pub(in crate::view) ix: usize,
+    pub(in crate::view) key: SharedString,
+    pub(in crate::view) owner: DetailsOwner,
+}
+
+impl DetailsToggle {
+    pub(in crate::view) fn for_row(
+        ix: usize,
+        key: &SharedString,
+        row: &BranchSidebarRow,
+    ) -> Option<Self> {
+        let owner = match row {
+            BranchSidebarRow::Branch { target, .. } => DetailsOwner::Branch(target.clone()),
+            BranchSidebarRow::WorktreeItem { path, .. } => DetailsOwner::Worktree(path.clone()),
+            BranchSidebarRow::SubmoduleItem { path, .. } => DetailsOwner::Submodule(path.clone()),
+            BranchSidebarRow::StashItem { key, .. } => DetailsOwner::Stash(key.clone()),
+            BranchSidebarRow::TagItem { name, .. } => DetailsOwner::Tag(name.clone()),
+            _ => return None,
+        };
+        Some(Self {
+            ix,
+            key: key.clone(),
+            owner,
+        })
     }
 }
 
@@ -196,26 +230,36 @@ pub(in crate::view) enum DetailLine {
 }
 
 impl DetailLine {
-    /// What the line's copy button copies, as the menus copy it.
-    pub(in crate::view) fn copy_action(&self) -> Option<ContextMenuAction> {
-        match self {
-            Self::Folder(path) => Some(ContextMenuAction::CopyText {
-                text: path.display().to_string(),
-            }),
-            Self::Stash { id, .. } | Self::Recorded(id) | Self::Commit(id) => {
-                Some(ContextMenuAction::CopyCommitSha {
-                    commit_id: id.clone(),
-                })
-            }
-            _ => None,
-        }
+    /// The copy button's action and tooltip, when this line has one.
+    pub(in crate::view) fn copy_action(&self) -> Option<DetailAction> {
+        Some(match self {
+            Self::Folder(path) => DetailAction::CopyPath(path.clone()),
+            Self::Stash { id, .. } => DetailAction::CopyCommit {
+                id: id.clone(),
+                label: "Copy stash SHA",
+            },
+            Self::Recorded(id) => DetailAction::CopyCommit {
+                id: id.clone(),
+                label: "Copy recorded SHA",
+            },
+            Self::Commit(id) => DetailAction::CopyCommit {
+                id: id.clone(),
+                label: "Copy commit SHA",
+            },
+            _ => return None,
+        })
     }
 }
 
-/// A button on a details' action line. Each runs the action its row's menu
-/// runs for the same label.
+/// An action in the expanded row. Both copy buttons and the action line
+/// use the same commands as the row's context menu.
 #[derive(Clone, Debug, Eq, PartialEq)]
 pub(in crate::view) enum DetailAction {
+    CopyPath(PathBuf),
+    CopyCommit {
+        id: CommitId,
+        label: &'static str,
+    },
     OpenInNewTab(PathBuf),
     RemoveWorktree {
         path: PathBuf,
@@ -241,6 +285,8 @@ impl DetailAction {
     /// side in a narrow sidebar, so none is ever cut.
     pub(in crate::view) fn label(&self) -> &'static str {
         match self {
+            Self::CopyPath(_) => "Copy path",
+            Self::CopyCommit { label, .. } => label,
             Self::OpenInNewTab(_) => "Open in new tab",
             Self::RemoveWorktree { .. } => "Remove worktree…",
             Self::Checkout(_) => "Checkout",
@@ -272,6 +318,10 @@ impl DetailAction {
     /// The menu entry's action, so the button and the entry run one command.
     pub(in crate::view) fn menu_action(&self, repo_id: RepoId) -> ContextMenuAction {
         match self.clone() {
+            Self::CopyPath(path) => ContextMenuAction::CopyText {
+                text: path.display().to_string(),
+            },
+            Self::CopyCommit { id, .. } => ContextMenuAction::CopyCommitSha { commit_id: id },
             Self::OpenInNewTab(path) | Self::OpenWorktree(path) | Self::OpenSubmodule(path) => {
                 ContextMenuAction::OpenRepo { path }
             }

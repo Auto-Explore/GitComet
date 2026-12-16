@@ -289,7 +289,7 @@ impl PopoverHost {
             PopoverKind::PullReconcilePrompt { repo_id } => {
                 pull_reconcile_prompt::panel(self, repo_id, cx)
             }
-            PopoverKind::DiffActionMenu => self.context_menu_view(PopoverKind::DiffActionMenu, cx),
+            kind @ PopoverKind::DiffMenu(_) => self.context_menu_view(kind, cx),
             PopoverKind::WebLinkMenu {
                 url,
                 load_remote_image_url,
@@ -347,9 +347,6 @@ impl PopoverHost {
                 self.context_menu_view(PopoverKind::HistoryBranchFilter { repo_id }, cx)
             }
             PopoverKind::HistoryAuthorFilter { repo_id } => author_filter::panel(self, repo_id, cx),
-            PopoverKind::DiffContentModeSettings => {
-                self.context_menu_view(PopoverKind::DiffContentModeSettings, cx)
-            }
             PopoverKind::TextFormatMenu { section } => {
                 self.context_menu_view(PopoverKind::TextFormatMenu { section }, cx)
             }

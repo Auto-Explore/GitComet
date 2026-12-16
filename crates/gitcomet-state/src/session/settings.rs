@@ -39,6 +39,7 @@ pub struct UiSettings {
     pub sidebar_hidden_sections: Option<BTreeSet<String>>,
     pub diff_scroll_sync: Option<String>,
     pub diff_content_mode: Option<String>,
+    pub diff_stream: Option<bool>,
     pub diff_whitespace_mode: Option<String>,
     pub diff_case_mode: Option<String>,
     pub diff_engine: Option<String>,
@@ -209,6 +210,7 @@ pub fn persist_ui_settings_to_path(settings: UiSettings, path: &Path) -> io::Res
         apply_setting!(settings, file, sidebar_hidden_sections);
         apply_setting!(settings, file, diff_scroll_sync);
         apply_setting!(settings, file, diff_content_mode);
+        apply_setting!(settings, file, diff_stream);
         apply_setting!(settings, file, diff_whitespace_mode);
         apply_setting!(settings, file, diff_case_mode);
         apply_setting!(settings, file, diff_engine);

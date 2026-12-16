@@ -42,7 +42,7 @@ fn queue(
         let state = state.read().unwrap_or_else(|e| e.into_inner());
         let repo = state.repos.iter().find(|repo| repo.id == repo_id)?;
         (repo.history_state.selected_commit.as_ref() == Some(&selected_id))
-            .then_some(repo.history_state.selected_commit_rev)
+            .then_some(repo.history_state.selected_commit_id_rev)
     };
     let Some(revision) = selection() else {
         return;
@@ -197,6 +197,47 @@ mod tests {
             assert_eq!(calls.load(Ordering::Relaxed), 0, "{reason}");
             assert_eq!(replies.try_iter().count(), 0);
         }
+    }
+
+    #[test]
+    fn invalidating_history_row_indices_keeps_the_selected_commits_details() {
+        let executor = TaskExecutor::new(1);
+        let state = state();
+        let id = RepoId(1);
+        let commit = CommitId("commit".into());
+        select(&state, id, Some(commit.clone()));
+        {
+            let mut snapshot = state.write().unwrap();
+            let repo = &mut Arc::make_mut(&mut snapshot).repos[0];
+            repo.set_commit_multi_selection(crate::model::CommitMultiSelection {
+                commits: Arc::new(vec![commit.clone()]),
+                anchor: Some(commit.clone()),
+                anchor_index: Some(0),
+                anchor_log_rev: Some(1),
+                ..Default::default()
+            });
+        }
+        let (sender, replies) = mpsc::channel();
+        let during_load = state.clone();
+        queue(
+            &executor,
+            &LatestTaskSlot::default(),
+            state,
+            StoreWorkerSender::for_test_msg_sender(sender),
+            id,
+            commit,
+            move || {
+                let mut snapshot = during_load.write().unwrap();
+                let repo = &mut Arc::make_mut(&mut snapshot).repos[0];
+                let mut selection = repo.history_state.multi_selection.clone();
+                selection.anchor_index = None;
+                selection.anchor_log_rev = None;
+                repo.set_commit_multi_selection(selection);
+                result()
+            },
+        );
+        executor.join();
+        assert_eq!(replies.try_iter().count(), 1);
     }
 
     #[test]

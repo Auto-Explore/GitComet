@@ -2451,8 +2451,7 @@ fn sticky_group_stays_while_selection_moves_to_a_sibling_branch(cx: &mut gpui::T
         "the group stays stuck while the sibling's commit is being selected"
     );
     test_support::drain_store_worker(&view, cx);
-    cx.update(|_, app| view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx)));
-    test_support::redraw(cx);
+    test_support::redraw_from_store(&view, cx);
     let selected_commit = cx.update(|_, app| {
         pane.read(app)
             .active_repo()

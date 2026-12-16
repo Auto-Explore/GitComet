@@ -87,6 +87,7 @@ pub(in super::super) struct DetailsPaneView {
     /// The history find bar's query, highlighted in the commit details. It
     /// lives on the history view, so this copy is what repaints the pane.
     pub(in super::super) history_find_query: Option<HistoryFindQuery>,
+    pub(in super::super) commit_step_availability: (bool, bool),
     root_view: WeakEntity<GitCometView>,
     diff_renderer: WeakEntity<DiffRenderer>,
     pub(in crate::view) tooltip_host: WeakEntity<TooltipHost>,
@@ -376,6 +377,7 @@ impl DetailsPaneView {
             repo.head_branch_rev.hash(&mut hasher);
             repo.branches_rev.hash(&mut hasher);
             repo.diff_state.diff_target_rev.hash(&mut hasher);
+            history.pending_diff_follow.hash(&mut hasher);
             // Linked worktree rows use the inline selection, which does not
             // bump diff_target_rev. Repaint when it changes, without invalidating
             // the file list for updates to the loaded diff content.
@@ -403,7 +405,21 @@ impl DetailsPaneView {
 
         self.notify_fingerprint = next_fingerprint;
         self.apply_state_snapshot(next, cx);
+        self.answer_pending_diff_follow();
         cx.notify();
+    }
+
+    fn observe_history(&mut self, history: Entity<HistoryView>, cx: &mut gpui::Context<Self>) {
+        let query = history.read(cx).history_find_query();
+        if self.history_find_query.as_ref() != query {
+            self.history_find_query = query.cloned();
+            cx.notify();
+        }
+        let steps = history.update(cx, HistoryView::commit_step_availability);
+        if steps != self.commit_step_availability {
+            self.commit_step_availability = steps;
+            cx.notify();
+        }
     }
 
     pub(in super::super) fn new(
@@ -515,13 +531,9 @@ impl DetailsPaneView {
         });
 
         let history_find_query = history_view.read(cx).history_find_query().cloned();
-        let history_find_subscription = cx.observe(&history_view, |this, history, cx| {
-            let query = history.read(cx).history_find_query();
-            if this.history_find_query.as_ref() != query {
-                this.history_find_query = query.cloned();
-                cx.notify();
-            }
-        });
+        let commit_step_availability =
+            history_view.update(cx, HistoryView::commit_step_availability);
+        let history_find_subscription = cx.observe(&history_view, Self::observe_history);
         let review_search_input = cx.new(|cx| {
             components::TextInput::new(
                 components::TextInputOptions {
@@ -582,6 +594,7 @@ impl DetailsPaneView {
             _commit_reword_input_subscription: commit_reword_subscription,
             _history_find_subscription: history_find_subscription,
             history_find_query,
+            commit_step_availability,
             root_view,
             diff_renderer,
             tooltip_host,
@@ -871,6 +884,7 @@ impl DetailsPaneView {
         self.change_tracking_view = next;
         self.status_section_resize = None;
         self.status_multi_selection.clear();
+        self.notify_commit_file_projection_dependents(cx);
         cx.notify();
     }
 
@@ -1641,6 +1655,16 @@ impl DetailsPaneView {
             .request(RootRequest::FocusDiffPanel, Some(window), cx);
     }
 
+    pub(in super::super) fn focus_diff_panel_in_window(
+        &mut self,
+        window: &mut Window,
+        cx: &mut gpui::Context<Self>,
+    ) {
+        let _ = self
+            .root_view
+            .request(RootRequest::FocusDiffPanelInWindow, Some(window), cx);
+    }
+
     pub(in super::super) fn focus_history_panel(
         &mut self,
         window: &mut Window,
@@ -1649,6 +1673,12 @@ impl DetailsPaneView {
         let _ = self
             .root_view
             .request(RootRequest::FocusHistoryPanel, Some(window), cx);
+    }
+
+    pub(in super::super) fn select_adjacent_commit(&self, direction: i8, cx: &mut App) {
+        let _ = self
+            .root_view
+            .request(RootRequest::SelectAdjacentCommit(direction), None, cx);
     }
 }
 

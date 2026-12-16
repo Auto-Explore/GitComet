@@ -29,7 +29,6 @@ pub(in crate::view) use history::{
 };
 pub(crate) use main::MainPaneView;
 pub(super) use reflog::{ReflogPaneInit, ReflogPaneView};
-pub(in crate::view) use sidebar::DetailsToggle;
 pub(in crate::view) use sidebar::explorer_operations::ExplorerDrag;
 pub(in crate::view) use sidebar::file_browser_search_is_active;
 pub(in crate::view) use sidebar::hidden_sections;

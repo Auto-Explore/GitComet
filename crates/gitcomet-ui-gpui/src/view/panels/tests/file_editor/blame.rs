@@ -41,6 +41,7 @@ async fn annotate_column_is_resizable_while_editing(cx: &mut gpui::TestAppContex
     let (view, cx) = cx.add_window_view(|window, cx| {
         super::super::GitCometView::new(store, events, None, window, cx)
     });
+    let renderer = diff_renderer(cx, &view);
 
     let repo_id = gitcomet_state::model::RepoId(952);
     let workdir = unique_workdir("file_editor_annotate_resize");
@@ -53,7 +54,7 @@ async fn annotate_column_is_resizable_while_editing(cx: &mut gpui::TestAppContex
 
     let offset = editor_annotate_handle_offset(cx);
     let column_width = cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         pane.annotate_column_width_px(crate::ui_scale::DEFAULT_UI_SCALE_PERCENT)
     });
     assert!(
@@ -65,7 +66,7 @@ async fn annotate_column_is_resizable_while_editing(cx: &mut gpui::TestAppContex
     drag_annotate_handle(cx, 60.0);
 
     cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         assert_eq!(
             pane.annotate_column_width, 360.0,
             "dragging 60px right at 100% ui scale must widen the column by 60"
@@ -87,7 +88,7 @@ async fn annotate_column_is_resizable_while_editing(cx: &mut gpui::TestAppContex
     drag_annotate_handle(cx, 1_000.0);
     cx.update(|_window, app| {
         assert_eq!(
-            view.read(app).diff_renderer.read(app).annotate_column_width,
+            renderer.read(app).annotate_column_width,
             crate::view::rows::DIFF_ANNOTATION_MAX_WIDTH_PX,
             "the drag must clamp at the maximum column width"
         );
@@ -97,7 +98,7 @@ async fn annotate_column_is_resizable_while_editing(cx: &mut gpui::TestAppContex
     drag_annotate_handle(cx, -1_000.0);
     cx.update(|_window, app| {
         assert_eq!(
-            view.read(app).diff_renderer.read(app).annotate_column_width,
+            renderer.read(app).annotate_column_width,
             crate::view::rows::DIFF_ANNOTATION_MIN_WIDTH_PX,
             "the drag must clamp at the minimum column width"
         );
@@ -236,7 +237,7 @@ async fn editing_mid_file_keeps_blame_above_the_edit(cx: &mut gpui::TestAppConte
     });
     cx.run_until_parked();
 
-    let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
+    let diff_renderer = diff_renderer(cx, &view);
     cx.update(|_window, app| {
         assert_eq!(
             diff_renderer.read(app).file_editor_first_dirty_line(),
@@ -337,7 +338,7 @@ async fn a_stashed_buffer_brings_its_blame_watermark_back(cx: &mut gpui::TestApp
     });
     cx.run_until_parked();
 
-    let diff_renderer = cx.update(|_window, app| view.read(app).diff_renderer.clone());
+    let diff_renderer = diff_renderer(cx, &view);
     let at = contents.find("three").expect("fixture line");
     cx.update(|_window, app| {
         diff_renderer.update(app, |pane, cx| {
@@ -439,37 +440,4 @@ fn editor_annotate_handle_offset(cx: &mut gpui::VisualTestContext) -> Pixels {
         .debug_bounds("file_editor")
         .expect("expected `file_editor` bounds");
     handle.center().x - editor.left()
-}
-
-/// Press the handle and drag it `dx` to the right. Two moves: gpui starts the
-/// drag on the first button-held move and only delivers `DragMoveEvent` on the
-/// ones after it.
-fn drag_annotate_handle(cx: &mut gpui::VisualTestContext, dx: f32) {
-    let start = cx
-        .debug_bounds("annotate_resize_handle")
-        .expect("expected the annotate resize handle")
-        .center();
-    cx.simulate_mouse_move(start, None, Modifiers::default());
-    cx.simulate_event(MouseDownEvent {
-        position: start,
-        modifiers: Modifiers::default(),
-        button: MouseButton::Left,
-        click_count: 1,
-        first_mouse: false,
-    });
-    cx.simulate_mouse_move(
-        point(start.x + px(dx.signum() * 8.0), start.y),
-        Some(MouseButton::Left),
-        Modifiers::default(),
-    );
-    draw_and_drain_test_window(cx);
-    let end = point(start.x + px(dx), start.y);
-    cx.simulate_mouse_move(end, Some(MouseButton::Left), Modifiers::default());
-    cx.simulate_event(MouseUpEvent {
-        position: end,
-        modifiers: Modifiers::default(),
-        button: MouseButton::Left,
-        click_count: 1,
-    });
-    draw_and_drain_test_window(cx);
 }

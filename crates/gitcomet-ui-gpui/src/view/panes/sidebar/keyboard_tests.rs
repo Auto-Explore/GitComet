@@ -2,6 +2,7 @@ use super::details_tests::{
     bounds, click, details_with_submodule, has_details, open_with_state, revealed, rows, stash_row,
 };
 use super::*;
+use crate::view::panes::main::MainPaneContent;
 use crate::view::test_support;
 
 fn keyboard_fixture() -> Arc<AppState> {
@@ -540,7 +541,7 @@ fn enter_brings_the_log_back_from_a_contributed_main_view(cx: &mut gpui::TestApp
     cx.update(|window, app| {
         assert_eq!(view.read(app).main_slot(), MainSlot::History);
         let main = view.read(app).main_pane.read(app);
-        assert!(main.history_is_active_surface(app));
+        assert_eq!(main.active_content(app), MainPaneContent::History);
         assert!(
             main.history_view
                 .read(app)
@@ -582,20 +583,16 @@ fn enter_worktree_with_preview(cx: &mut gpui::TestAppContext, dirty: bool) {
     ));
     repo.diff_state.content_preview = true;
     let (store, view, pane, cx) = open_with_state(cx, state);
+    let renderer = test_support::diff_renderer(cx, &view);
     cx.update(|_, app| {
-        view.update(app, |view, cx| {
-            view.diff_renderer.update(cx, |pane, cx| {
-                pane.show_line_changes(cx);
-                assert!(pane.diff_engine_override().is_some());
-            })
+        renderer.update(app, |pane, cx| {
+            pane.show_line_changes(cx);
+            assert!(pane.diff_engine_override().is_some());
         });
-        assert!(
-            !view
-                .read(app)
-                .main_pane
-                .read(app)
-                .history_is_active_surface(app)
-        )
+        assert_eq!(
+            view.read(app).main_pane.read(app).active_content(app),
+            MainPaneContent::Diff
+        );
     });
     focus_sidebar(cx, &pane);
     press(cx, "home down enter");
@@ -607,18 +604,11 @@ fn enter_worktree_with_preview(cx: &mut gpui::TestAppContext, dirty: bool) {
         store.snapshot().repos[0].diff_state.diff_state_rev,
         revision + 1
     );
-    cx.update(|_, app| view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx)));
-    test_support::redraw(cx);
+    test_support::redraw_from_store(&view, cx);
     cx.update(|window, app| {
         let main = view.read(app).main_pane.read(app);
-        assert!(main.history_is_active_surface(app));
-        assert_eq!(
-            view.read(app)
-                .diff_renderer
-                .read(app)
-                .diff_engine_override(),
-            None
-        );
+        assert_eq!(main.active_content(app), MainPaneContent::History);
+        assert_eq!(renderer.read(app).diff_engine_override(), None);
         assert!(
             main.history_view
                 .read(app)
@@ -707,8 +697,7 @@ fn sync_submodule_open(
         .barrier_for_test()
         .recv_timeout(std::time::Duration::from_secs(3))
         .unwrap();
-    cx.update(|_, app| view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx)));
-    test_support::redraw(cx);
+    test_support::redraw_from_store(view, cx);
 }
 
 fn focus_submodule(cx: &mut gpui::VisualTestContext, pane: &Entity<SidebarPaneView>) {
@@ -768,7 +757,7 @@ fn enter_on_a_loaded_submodule_selects_its_own_checked_out_commit(cx: &mut gpui:
     );
     cx.update(|window, app| {
         let main = view.read(app).main_pane.read(app);
-        assert!(main.history_is_active_surface(app));
+        assert_eq!(main.active_content(app), MainPaneContent::History);
         assert!(
             main.history_view
                 .read(app)
@@ -824,7 +813,7 @@ fn a_delayed_submodule_open_respects_new_focus_and_a_change_of_tab(cx: &mut gpui
         press(cx, "enter");
         barrier(cx);
         assert_eq!(store.snapshot().active_repo, Some(RepoId(82)));
-        cx.update(|_, app| assert!(view.read(app).pending_submodule_log.is_some()));
+        cx.update(|_, app| assert!(view.read(app).pending_submodule.log.is_some()));
         let mut next = (*store.snapshot()).clone();
         if cancel {
             next.active_repo = Some(RepoId(81));
@@ -850,7 +839,7 @@ fn a_delayed_submodule_open_respects_new_focus_and_a_change_of_tab(cx: &mut gpui
         barrier(cx);
         barrier(cx);
         cx.update(|window, app| {
-            assert!(view.read(app).pending_submodule_log.is_none());
+            assert!(view.read(app).pending_submodule.log.is_none());
             assert_eq!(view.read(app).main_slot(), MainSlot::History);
             match action {
                 Search => assert!(other_focus.is_focused(window)),
@@ -943,7 +932,7 @@ fn a_new_submodule_tab_reserves_the_child_and_drops_the_jump_if_open_fails(
                 .pending_repo_open_reservations
                 .contains_key(&path)
         );
-        assert!(view.read(app).pending_submodule_log.is_some());
+        assert!(view.read(app).pending_submodule.log.is_some());
     });
     store
         .barrier_for_test()
@@ -958,7 +947,7 @@ fn a_new_submodule_tab_reserves_the_child_and_drops_the_jump_if_open_fails(
     store.replace_snapshot_for_test(Arc::new(state));
     sync_submodule_open(&store, &view, cx);
     cx.update(|_, app| {
-        assert!(view.read(app).pending_submodule_log.is_none());
+        assert!(view.read(app).pending_submodule.log.is_none());
         assert!(
             !view
                 .read(app)
@@ -983,7 +972,7 @@ fn submodule_enter_observes_the_repository_entry_gate(cx: &mut gpui::TestAppCont
     press(cx, "enter");
     cx.update(|_, app| {
         let view = view.read(app);
-        assert!(view.pending_submodule_log.is_none());
+        assert!(view.pending_submodule.log.is_none());
         assert!(view.pending_repo_open_reservations.is_empty());
         assert!(
             view.toast_host

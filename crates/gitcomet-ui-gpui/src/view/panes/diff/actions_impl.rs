@@ -380,11 +380,7 @@ impl DiffRenderer {
             return;
         }
         let target = self.diff_list_index(target);
-        self.diff_scroll.scroll_to_item_strict(target, strategy);
-        if self.diff_view == DiffViewMode::Split {
-            self.diff_split_right_scroll
-                .scroll_to_item_strict(target, strategy);
-        }
+        self.reveal_diff_list_row(target, strategy, super::scroll::RevealColumns::Both);
     }
 
     fn has_active_diff_target(&self) -> bool {
@@ -392,6 +388,9 @@ impl DiffRenderer {
     }
 
     fn navigate_diff_change(&mut self, previous: bool, cx: &mut gpui::Context<Self>) -> bool {
+        if let Some(stream) = self.stream_body().cloned() {
+            return stream.update(cx, |stream, cx| stream.step_change(previous, cx));
+        }
         if !self.has_active_diff_target() {
             return false;
         }
@@ -555,6 +554,12 @@ impl DiffRenderer {
     }
 
     pub(in crate::view) fn maybe_autoscroll_diff_to_first_change(&mut self) {
+        // A section loading near the stream's viewport must not pull the
+        // stream to its first change.
+        if self.is_stream_section() {
+            self.diff_autoscroll_pending = false;
+            return;
+        }
         if !self.diff_autoscroll_pending || self.review_diff_is_loading() {
             return;
         }

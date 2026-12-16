@@ -305,7 +305,10 @@ fn every_details_button_runs_the_action_its_rows_menu_entry_runs(cx: &mut gpui::
                         item_details(repo, row, worktree.as_ref()).expect("the row has details");
                     for (button, menu_label) in pairs {
                         let action = if *button == "copy" {
-                            lines.iter().find_map(DetailLine::copy_action)
+                            lines
+                                .iter()
+                                .find_map(DetailLine::copy_action)
+                                .map(|action| action.menu_action(repo_id))
                         } else {
                             lines.iter().find_map(|line| match line {
                                 DetailLine::Actions(actions) => actions

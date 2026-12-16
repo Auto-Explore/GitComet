@@ -1,5 +1,12 @@
-use super::*;
+use super::{SidebarPaneView, sticky};
+use crate::kit::interaction as controls;
+use crate::theme::AppTheme;
+use crate::view::branch_sidebar::{self, BranchSidebarRow};
+use crate::view::sidebar_details::DetailsToggle;
 use crate::view::sidebar_sticky::header_fold;
+use crate::view::{repo_open, sidebar_presentation};
+use gpui::prelude::*;
+use gpui::{AnyElement, MouseButton, SharedString, Window, div};
 
 pub(super) struct Cursor {
     key: SharedString,

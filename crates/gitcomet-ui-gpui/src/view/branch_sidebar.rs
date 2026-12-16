@@ -112,6 +112,15 @@ impl BranchMenuTarget {
         }
     }
 
+    pub(super) fn history_focus(&self) -> gitcomet_core::domain::HistoryFocus {
+        match self {
+            Self::Local { name } => gitcomet_core::domain::HistoryFocus::local_branch(name),
+            Self::Remote { remote, branch } => {
+                gitcomet_core::domain::HistoryFocus::remote_branch(remote, branch)
+            }
+        }
+    }
+
     pub(super) fn remote_parts(&self) -> Option<(&str, &str)> {
         match self {
             Self::Remote { remote, branch } => Some((remote, branch)),
@@ -629,8 +638,23 @@ impl<'a> SlashTree<'a> {
         self.insert_with_leaf_meta_index(name, None);
     }
 
-    fn insert_local(&mut self, name: &'a str, leaf_meta_index: NonZeroU32) {
-        self.insert_with_leaf_meta_index(name, Some(leaf_meta_index));
+    /// Pinned groups and the main tree use the same one-based metadata index.
+    fn insert_local(
+        &mut self,
+        branch: &'a Branch,
+        head: Option<&str>,
+        metadata: &mut Vec<SlashTreeLeafMeta>,
+    ) {
+        metadata.push(SlashTreeLeafMeta {
+            marks: branch_sidebar_sync_marks(branch),
+            committed_at: branch.committed_at,
+            is_head: head == Some(branch.name.as_str()),
+        });
+        let index = u32::try_from(metadata.len())
+            .ok()
+            .and_then(NonZeroU32::new)
+            .expect("branch sidebar local leaf meta index overflow");
+        self.insert_with_leaf_meta_index(&branch.name, Some(index));
     }
 
     fn insert_with_leaf_meta_index(&mut self, name: &'a str, leaf_meta_index: Option<NonZeroU32>) {
@@ -1804,6 +1828,15 @@ pub(super) fn is_top_level_collapse_key(key: &str) -> bool {
         )
 }
 
+/// Only expanded sections contribute item rows to the capacity estimate.
+fn visible_count<T>(list: &Loadable<Arc<Vec<T>>>, collapsed: bool) -> usize {
+    if collapsed {
+        0
+    } else {
+        loaded_count(list).unwrap_or_default()
+    }
+}
+
 fn sidebar_rows(
     repo: &RepoState,
     collapsed_items: &BTreeSet<String>,
@@ -1835,42 +1868,11 @@ fn sidebar_rows(
     let worktrees_collapsed = worktrees_hidden || closes(worktrees_section_storage_key());
     let submodules_collapsed = submodules_hidden || closes(submodules_section_storage_key());
     let stash_collapsed = stash_hidden || closes(stash_section_storage_key());
-    let visible_rows = if local_collapsed {
-        0
-    } else {
-        match &repo.branches {
-            Loadable::Ready(branches) => branches.len(),
-            _ => 0,
-        }
-    } + if remote_collapsed {
-        0
-    } else {
-        match &repo.remote_branches {
-            Loadable::Ready(branches) => branches.len(),
-            _ => 0,
-        }
-    } + if worktrees_collapsed {
-        0
-    } else {
-        match &repo.worktrees {
-            Loadable::Ready(worktrees) => worktrees.len(),
-            _ => 0,
-        }
-    } + if submodules_collapsed {
-        0
-    } else {
-        match &repo.submodules {
-            Loadable::Ready(submodules) => submodules.len(),
-            _ => 0,
-        }
-    } + if stash_collapsed {
-        0
-    } else {
-        match &repo.stashes {
-            Loadable::Ready(stashes) => stashes.len(),
-            _ => 0,
-        }
-    };
+    let visible_rows = visible_count(&repo.branches, local_collapsed)
+        + visible_count(&repo.remote_branches, remote_collapsed)
+        + visible_count(&repo.worktrees, worktrees_collapsed)
+        + visible_count(&repo.submodules, submodules_collapsed)
+        + visible_count(&repo.stashes, stash_collapsed);
     let approx_rows = 16 + visible_rows + visible_rows / 8;
     let mut rows = Vec::with_capacity(approx_rows);
     let mut head_upstream_full = None;
@@ -1892,10 +1894,11 @@ fn sidebar_rows(
 
     if !worktrees_collapsed {
         match &repo.worktrees {
+            Loadable::Ready(worktrees) if worktrees.is_empty() => {
+                push_empty_card(&mut rows, EmptySection::Worktrees);
+            }
             Loadable::Ready(worktrees) => {
-                let mut any = false;
                 for worktree in worktrees.iter() {
-                    any = true;
                     rows.push(BranchSidebarRow::WorktreeItem {
                         path: worktree.path.clone(),
                         branch: worktree
@@ -1905,9 +1908,6 @@ fn sidebar_rows(
                         detached: worktree.detached,
                         is_active: worktree.path == repo.spec.workdir,
                     });
-                }
-                if !any {
-                    push_empty_card(&mut rows, EmptySection::Worktrees);
                 }
             }
             Loadable::Loading | Loadable::NotLoaded => {
@@ -1953,17 +1953,7 @@ fn sidebar_rows(
                     if head != Some(branch.name.as_str()) && repo.hides_annex_ref(&branch.name) {
                         continue;
                     }
-                    local_leaf_meta.push(SlashTreeLeafMeta {
-                        marks: branch_sidebar_sync_marks(branch),
-                        committed_at: branch.committed_at,
-                        is_head: head.is_some_and(|current| current == branch.name.as_str()),
-                    });
-                    let leaf_meta_index = NonZeroU32::new(
-                        u32::try_from(local_leaf_meta.len())
-                            .expect("branch sidebar local leaf meta index overflow"),
-                    )
-                    .expect("branch sidebar local leaf meta index must be non-zero");
-                    tree.insert_local(branch.name.as_str(), leaf_meta_index);
+                    tree.insert_local(branch, head, &mut local_leaf_meta);
                 }
 
                 let mut name_prefix = String::new();
@@ -2990,18 +2980,7 @@ fn build_pinned_branch_rows(
             if !matches_branch_filter(&branch.name, filter) {
                 continue;
             }
-            local_meta.push(SlashTreeLeafMeta {
-                marks: branch_sidebar_sync_marks(branch),
-                committed_at: branch.committed_at,
-                is_head: head == Some(branch.name.as_str()),
-            });
-            local_tree.insert_local(
-                &branch.name,
-                NonZeroU32::new(
-                    u32::try_from(local_meta.len()).expect("branch pin metadata index overflow"),
-                )
-                .unwrap(),
-            );
+            local_tree.insert_local(branch, head, &mut local_meta);
         }
     }
     let mut remote_trees: FxHashMap<&str, SlashTree<'_>> = pinned_branches

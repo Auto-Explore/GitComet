@@ -365,7 +365,7 @@ impl SegmentedControl {
             if let Some(layout) = &allocation {
                 button = button.w(layout[index].width).flex_none();
             }
-            if show_label {
+            if show_label && !label.is_empty() {
                 button = button.child(
                     div()
                         .min_w(px(0.0))

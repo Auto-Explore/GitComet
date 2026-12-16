@@ -1,6 +1,13 @@
 use super::*;
 use std::time::Duration;
 
+pub(in crate::view) fn diff_renderer(
+    cx: &mut gpui::VisualTestContext,
+    view: &Entity<GitCometView>,
+) -> Entity<DiffRenderer> {
+    cx.update(|_, app| view.read(app).diff_renderer.clone())
+}
+
 /// Hides `remotes` from the history graph, as the repository's shared
 /// preferences would after the menu toggle.
 pub(crate) fn hide_remotes_in_history(repo: &mut RepoState, remotes: &[&str]) {
@@ -315,6 +322,13 @@ pub(crate) fn shift() -> gpui::Modifiers {
         shift: true,
         ..Default::default()
     }
+}
+
+/// Deliver the store's current state to the UI model and draw the frame it produces.
+/// Callers that just dispatched a message must first wait for the worker.
+pub(crate) fn redraw_from_store(view: &Entity<GitCometView>, cx: &mut gpui::VisualTestContext) {
+    cx.update(|_, app| view.update(app, |view, cx| sync_store_snapshot(view, cx)));
+    redraw(cx);
 }
 
 pub(crate) fn redraw(cx: &mut gpui::VisualTestContext) {

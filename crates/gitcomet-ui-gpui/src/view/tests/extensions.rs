@@ -210,12 +210,17 @@ fn the_examples_chrome_rows_and_gate_reach_a_main_window(cx: &mut gpui::TestAppC
     cx.run_until_parked();
     test_support::redraw(cx);
     assert!(cx.debug_bounds("example_gate").is_some());
+    let external_diff_blocked = |cx: &mut gpui::VisualTestContext| {
+        cx.update(|_window, app| view.read(app).main_pane.read(app).external_diff_blocked())
+    };
     cx.update(|_window, app| assert!(view.read(app).window_gated));
+    assert!(external_diff_blocked(cx), "a gate holds the diff's window");
 
     cx.update(|_window, app| review::set_gated(false, app));
     cx.run_until_parked();
     test_support::redraw(cx);
     assert!(cx.debug_bounds("example_gate").is_none());
+    assert!(!external_diff_blocked(cx), "and lets go when it lifts");
 }
 
 /// The example's "Mark reviewed" row is one line: its count is a note after
@@ -1132,7 +1137,7 @@ fn opening_a_submodule_tab_passes_the_entry_gates(cx: &mut gpui::TestAppContext)
     cx.run_until_parked();
     cx.update(|_window, app| {
         let view = view.read(app);
-        assert!(view.submodule_diff_bootstrap.is_none());
+        assert!(view.pending_submodule.diff.is_none());
         let toasts = view.toast_host.read(app).toasts_for_tests(app);
         assert!(
             toasts

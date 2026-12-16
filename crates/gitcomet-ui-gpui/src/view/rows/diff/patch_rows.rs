@@ -5,14 +5,13 @@ use crate::kit::click::PointerClickExt as _;
 use crate::kit::interaction as controls;
 use crate::kit::interaction::ControlInteractionExt as _;
 use crate::view::panes::diff::helpers::state::CollapsedDiffExpansionKind;
-use gitcomet_core::domain::DiffLineKind;
+use gitcomet_core::domain::{DiffLineKind, DiffPreviewTextSide};
 use gitcomet_core::file_diff::FileDiffRowKind;
 
 use super::DiffRowsRenderPass;
 use super::PatchSplitColumn;
 use super::SplitDiffRowsRenderPass;
-use super::blame_presentation::BlamePrev;
-use super::blame_presentation::build_row_blame_paint_tracked;
+use super::blame_presentation::build_row_blame_paint;
 use super::file_rows::build_file_diff_cached_styled_text;
 use super::file_rows::file_diff_split_side_text;
 use super::file_rows::file_diff_split_side_text_owned;
@@ -316,13 +315,77 @@ impl gpui::Element for ScrollPinnedHunkShell {
     }
 }
 
-/// The kind a row's background follows: its own, or plain context when only
-/// its changed tokens are marked.
-fn line_background_kind(kind: DiffLineKind, mark_lines: bool) -> DiffLineKind {
-    if mark_lines {
-        kind
-    } else {
-        DiffLineKind::Context
+#[derive(Clone, Copy)]
+pub(super) enum ChangeHighlight {
+    Line,
+    Tokens,
+    Gutter(DiffPreviewTextSide),
+}
+
+impl ChangeHighlight {
+    pub(super) fn file(view: &DiffRenderer) -> Self {
+        if let Some(side) = view.text_change_side() {
+            Self::Gutter(side)
+        } else if view.structural_diff_active() {
+            Self::Tokens
+        } else {
+            Self::Line
+        }
+    }
+
+    fn colors(
+        self,
+        theme: AppTheme,
+        kind: DiffLineKind,
+        column: Option<PatchSplitColumn>,
+        selected: bool,
+        tint: Option<gpui::Rgba>,
+    ) -> diff_canvas::DiffRowColors {
+        let (bg, fg, gutter) = match self {
+            Self::Line | Self::Tokens => diff_line_colors(theme, kind),
+            Self::Gutter(_) => diff_line_colors(theme, DiffLineKind::Context),
+        };
+        let bg = if selected {
+            let focus = match self {
+                Self::Line => kind,
+                Self::Tokens | Self::Gutter(_) => DiffLineKind::Context,
+            };
+            focused_diff_line_bg(theme, focus)
+        } else {
+            tint.unwrap_or(match self {
+                Self::Tokens => theme.colors.editor.background,
+                Self::Line | Self::Gutter(_) => bg,
+            })
+        };
+        let bar = match (self, column) {
+            (Self::Gutter(DiffPreviewTextSide::Old), Some(PatchSplitColumn::Right))
+            | (Self::Gutter(DiffPreviewTextSide::New), Some(PatchSplitColumn::Left)) => None,
+            (Self::Gutter(side), _) => Some(super::whole_file_bar_color(theme, side)),
+            (Self::Line | Self::Tokens, _) => None,
+        };
+        diff_canvas::DiffRowColors {
+            bg,
+            fg,
+            gutter,
+            bar,
+        }
+    }
+}
+
+impl DiffRenderer {
+    fn patch_row_style(&self, src_ix: usize) -> (Option<(usize, usize)>, ChangeHighlight) {
+        let end = self
+            .diff_file_stats
+            .partition_point(|file| file.header <= src_ix);
+        let file = self.diff_file_stats[..end].last();
+        let stat = file
+            .filter(|file| file.header == src_ix)
+            .map(|file| (file.added, file.removed));
+        let highlight = file
+            .and_then(|file| file.side)
+            .or_else(|| self.one_sided_change_side())
+            .map_or(ChangeHighlight::Line, ChangeHighlight::Gutter);
+        (stat, highlight)
     }
 }
 
@@ -366,8 +429,7 @@ pub(super) struct DiffRowDecor<'a> {
     pub(super) tint: Option<gpui::Rgba>,
     pub(super) selected: bool,
     pub(super) visual_kind: DiffLineKind,
-    /// Whether a change tints its whole line; Difftastic marks only tokens.
-    pub(super) mark_lines: bool,
+    pub(super) highlight: ChangeHighlight,
     pub(super) file_stat: Option<(usize, usize)>,
     pub(super) header_display: Option<SharedString>,
     pub(super) styled: Option<&'a CachedDiffStyledText>,
@@ -404,7 +466,7 @@ pub(super) fn diff_row(
         tint,
         selected,
         visual_kind,
-        mark_lines,
+        highlight,
         file_stat,
         header_display,
         styled,
@@ -530,13 +592,6 @@ pub(super) fn diff_row(
         return row.into_any_element();
     }
 
-    let (_, fg, gutter_fg) = diff_line_colors(theme, visual_kind);
-    let line_kind = line_background_kind(visual_kind, mark_lines);
-    let mut bg = tint.unwrap_or(diff_line_colors(theme, line_kind).0);
-    if selected {
-        bg = focused_diff_line_bg(theme, line_kind);
-    }
-
     let show_row_numbers = wrap.is_none_or(|wrap| wrap.wrap_ix == 0);
     // Continuation rows of a wrapped line share the line's gutter, so only the
     // first visual row carries the stage button.
@@ -570,9 +625,7 @@ pub(super) fn diff_row(
                 selected,
                 old,
                 new,
-                bg,
-                fg,
-                gutter_fg,
+                highlight.colors(theme, visual_kind, None, selected, tint),
                 styled,
                 streamed_spec,
                 raw_text,
@@ -598,17 +651,6 @@ pub(super) fn diff_row(
             } else {
                 DiffLineKind::Context
             };
-
-            let (_, left_fg, left_gutter) = diff_line_colors(theme, left_kind);
-            let (_, right_fg, right_gutter) = diff_line_colors(theme, right_kind);
-            let left_bg_kind = line_background_kind(left_kind, mark_lines);
-            let right_bg_kind = line_background_kind(right_kind, mark_lines);
-            let mut left_bg = diff_line_colors(theme, left_bg_kind).0;
-            let mut right_bg = diff_line_colors(theme, right_bg_kind).0;
-            if selected {
-                left_bg = focused_diff_line_bg(theme, left_bg_kind);
-                right_bg = focused_diff_line_bg(theme, right_bg_kind);
-            }
 
             let (left_text, right_text) = match line.kind {
                 DiffLineKind::Remove => (styled, None),
@@ -652,12 +694,20 @@ pub(super) fn diff_row(
                 selected,
                 old,
                 new,
-                left_bg,
-                left_fg,
-                left_gutter,
-                right_bg,
-                right_fg,
-                right_gutter,
+                highlight.colors(
+                    theme,
+                    left_kind,
+                    Some(PatchSplitColumn::Left),
+                    selected,
+                    None,
+                ),
+                highlight.colors(
+                    theme,
+                    right_kind,
+                    Some(PatchSplitColumn::Right),
+                    selected,
+                    None,
+                ),
                 left_text,
                 right_text,
                 left_streamed_spec,
@@ -1028,7 +1078,7 @@ pub(super) fn patch_split_column_row(
     min_width: Pixels,
     row: &gitcomet_core::file_diff::FileDiffRow,
     visual_kind: FileDiffRowKind,
-    mark_lines: bool,
+    highlight: ChangeHighlight,
     styled: Option<&CachedDiffStyledText>,
     streamed_spec: Option<diff_canvas::StreamedDiffTextPaintSpec>,
     reveal_whitespace_chars: bool,
@@ -1052,13 +1102,6 @@ pub(super) fn patch_split_column_row(
         }
         _ => DiffLineKind::Context,
     };
-    let (_, fg, gutter_fg) = diff_line_colors(theme, line_kind);
-    let background_kind = line_background_kind(line_kind, mark_lines);
-    let mut bg = tint.unwrap_or(diff_line_colors(theme, background_kind).0);
-    if selected {
-        bg = focused_diff_line_bg(theme, background_kind);
-    }
-
     let show_row_number = wrap.is_none_or(|wrap| wrap.wrap_ix == 0);
     let line_no = if show_row_number {
         match column {
@@ -1091,9 +1134,7 @@ pub(super) fn patch_split_column_row(
         visible_ix,
         min_width,
         selected,
-        bg,
-        fg,
-        gutter_fg,
+        highlight.colors(theme, line_kind, Some(column), selected, tint),
         line_no,
         styled,
         streamed_spec,
@@ -1652,7 +1693,7 @@ pub(super) fn render_patch_diff_rows(
         reveal_whitespace_chars,
         ui_scale_percent,
         annotation_width,
-        blame_ctx,
+        mut blame_ctx,
         line_end_views,
     } = pass;
 
@@ -1661,7 +1702,6 @@ pub(super) fn render_patch_diff_rows(
     let repo_id_for_context_menu = this.active_repo_id();
     let active_context_menu_invoker = this.active_context_menu_invoker.clone();
     let syntax_mode = this.patch_diff_syntax_mode();
-    let blame_prev_nl = std::cell::Cell::new(BlamePrev::default());
     range
         .map(|visible_ix| {
             let selected = this
@@ -1686,7 +1726,7 @@ pub(super) fn render_patch_diff_rows(
                 .and_then(|r| r.as_ref().map(Vec::as_slice))
                 .unwrap_or(&[]);
 
-            let file_stat = this.diff_file_stats.get(src_ix).and_then(|s| *s);
+            let (file_stat, highlight) = this.patch_row_style(src_ix);
 
             let language = this.diff_language_for_src_ix.get(src_ix).copied().flatten();
             let Some(line) = this.patch_diff_row(src_ix) else {
@@ -1789,7 +1829,7 @@ pub(super) fn render_patch_diff_rows(
                     tint: row_tint,
                     selected,
                     visual_kind,
-                    mark_lines: true,
+                    highlight,
                     file_stat,
                     header_display,
                     styled,
@@ -1803,14 +1843,12 @@ pub(super) fn render_patch_diff_rows(
                     )),
                     context_menu_active,
                     wrap,
-                    row_blame: blame_ctx.as_ref().and_then(|ctx| {
-                        build_row_blame_paint_tracked(
+                    row_blame: blame_ctx.as_mut().and_then(|ctx| {
+                        build_row_blame_paint(
                             ctx,
                             matches!(visual_kind, DiffLineKind::Context),
                             line.old_line,
                             line.new_line,
-                            &blame_prev_nl,
-                            wrap,
                             theme,
                         )
                     }),
@@ -1852,14 +1890,13 @@ pub(super) fn render_patch_diff_split_rows(
         reveal_whitespace_chars,
         ui_scale_percent,
         annotation_width,
-        blame_ctx,
+        mut blame_ctx,
         line_end_views,
     } = common;
 
     let theme = this.theme;
     let cache_epoch = 0u64;
     let syntax_mode = this.patch_diff_syntax_mode();
-    let blame_prev_nl = std::cell::Cell::new(BlamePrev::default());
     range
         .map(|visible_ix| {
             let selected = this
@@ -1882,6 +1919,8 @@ pub(super) fn render_patch_diff_split_rows(
                     new_src_ix,
                 } => {
                     let src_ix = if is_left { old_src_ix } else { new_src_ix };
+                    let highlight =
+                        src_ix.map_or(ChangeHighlight::Line, |ix| this.patch_row_style(ix).1);
                     let old_changed = old_src_ix.is_some_and(|src_ix| {
                         matches!(this.patch_visual_line_kind(src_ix), DiffLineKind::Remove)
                     });
@@ -1981,7 +2020,7 @@ pub(super) fn render_patch_diff_split_rows(
                         min_width,
                         &row,
                         visual_kind,
-                        true,
+                        highlight,
                         styled,
                         streamed_spec,
                         reveal_whitespace_chars,
@@ -1989,21 +2028,15 @@ pub(super) fn render_patch_diff_split_rows(
                         wrap,
                         annotation_width,
                         line_end_views,
-                        if is_left {
-                            blame_ctx.as_ref().and_then(|ctx| {
-                                build_row_blame_paint_tracked(
-                                    ctx,
-                                    matches!(visual_kind, FileDiffRowKind::Context),
-                                    row.old_line,
-                                    row.new_line,
-                                    &blame_prev_nl,
-                                    wrap,
-                                    theme,
-                                )
-                            })
-                        } else {
-                            None
-                        },
+                        blame_ctx.as_mut().and_then(|ctx| {
+                            build_row_blame_paint(
+                                ctx,
+                                matches!(visual_kind, FileDiffRowKind::Context),
+                                row.old_line,
+                                row.new_line,
+                                theme,
+                            )
+                        }),
                         annot_hover,
                         stage_area,
                         stage_hover,
@@ -2019,7 +2052,7 @@ pub(super) fn render_patch_diff_split_rows(
                             ui_scale_percent,
                         );
                     };
-                    let file_stat = this.diff_file_stats.get(src_ix).and_then(|s| *s);
+                    let (file_stat, _) = this.patch_row_style(src_ix);
                     let should_style = !query.is_empty();
                     if should_style
                         && this

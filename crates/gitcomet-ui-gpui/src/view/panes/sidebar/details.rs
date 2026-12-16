@@ -2,9 +2,14 @@
 //! under it, a click on the row again folds them, and their buttons run the
 //! row's menu actions.
 
-use super::*;
-use crate::view::panels::ContextMenuAction;
-use crate::view::sidebar_details::DetailsOwner;
+use super::SidebarPaneView;
+use crate::view::branch_sidebar::{BranchMenuTarget, BranchSidebarRow};
+use crate::view::review_navigation::ReviewNavigation;
+use crate::view::sidebar_details::{DetailAction, DetailsToggle};
+use gitcomet_core::domain::CommitId;
+use gitcomet_state::model::{RepoId, RepoState};
+use gpui::{Pixels, Point, SharedString, Window};
+use std::path::PathBuf;
 
 pub(super) enum ItemSelection {
     Tag {
@@ -37,36 +42,6 @@ impl ItemSelection {
                         }))
             }
         }
-    }
-}
-
-/// What a click on one item row does to its details.
-#[derive(Clone)]
-pub(in crate::view) struct DetailsToggle {
-    pub(in crate::view) ix: usize,
-    pub(in crate::view) key: SharedString,
-    pub(in crate::view) owner: DetailsOwner,
-}
-
-impl DetailsToggle {
-    pub(in crate::view) fn for_row(
-        ix: usize,
-        key: &SharedString,
-        row: &BranchSidebarRow,
-    ) -> Option<Self> {
-        let owner = match row {
-            BranchSidebarRow::Branch { target, .. } => DetailsOwner::Branch(target.clone()),
-            BranchSidebarRow::WorktreeItem { path, .. } => DetailsOwner::Worktree(path.clone()),
-            BranchSidebarRow::SubmoduleItem { path, .. } => DetailsOwner::Submodule(path.clone()),
-            BranchSidebarRow::StashItem { key, .. } => DetailsOwner::Stash(key.clone()),
-            BranchSidebarRow::TagItem { name, .. } => DetailsOwner::Tag(name.clone()),
-            _ => return None,
-        };
-        Some(Self {
-            ix,
-            key: key.clone(),
-            owner,
-        })
     }
 }
 
@@ -124,8 +99,7 @@ impl SidebarPaneView {
         row: &BranchSidebarRow,
         pin_key: Option<SharedString>,
         cx: &mut gpui::Context<Self>,
-    ) -> review_navigation::ReviewNavigation {
-        use review_navigation::ReviewNavigation;
+    ) -> ReviewNavigation {
         let Some(repo) = self.active_repo() else {
             return ReviewNavigation::Graph { close_diff: false };
         };
@@ -192,11 +166,13 @@ impl SidebarPaneView {
     /// pane.
     pub(in crate::view) fn run_details_action(
         &mut self,
-        action: ContextMenuAction,
+        repo_id: RepoId,
+        action: &DetailAction,
         at: Point<Pixels>,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        let action = action.menu_action(repo_id);
         let root = self.root_view.clone();
         window.defer(cx, move |window, cx| {
             let Some(host) = root

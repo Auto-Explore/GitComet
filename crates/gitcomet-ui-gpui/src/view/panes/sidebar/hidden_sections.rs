@@ -2,9 +2,15 @@
 //! preference: a section's header menu adds to it, and Settings > Sidebar
 //! shows it and takes sections back out.
 
-use super::*;
+use super::{CollapsedSidebarSection, SidebarPaneView};
 use crate::preference_writer::PreferenceWriter;
 use crate::view::preference_change::PreferenceChange;
+use crate::view::{GitCometView, PopoverKind};
+use gitcomet_state::model::{RepoId, RepoState};
+use gitcomet_state::session;
+use gpui::{App, AppContext as _, SharedString};
+use std::collections::BTreeSet;
+use std::sync::Arc;
 use std::sync::OnceLock;
 
 /// A section a user may hide: its header's key and its title.

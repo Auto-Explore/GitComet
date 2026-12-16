@@ -3,6 +3,7 @@
 
 use super::*;
 use crate::view::lane_colors::{LaneSelection, LaneTone, lane_rgba};
+use crate::view::sidebar_details::DetailsToggle;
 use gitcomet_state::history_filter::HistoryFilterMsg;
 
 mod annex;
@@ -177,6 +178,16 @@ struct SectionFold {
     collapsed: bool,
     collapse_key: SharedString,
     count: Option<usize>,
+}
+
+impl SectionFold {
+    fn new(collapsed: bool, collapse_key: SharedString, count: Option<usize>) -> Self {
+        Self {
+            collapsed,
+            collapse_key,
+            count,
+        }
+    }
 }
 
 /// One row's list index and resolved background.
@@ -944,11 +955,33 @@ impl SidebarRowContext {
     /// What a click on an item row does to its details. `None` in the
     /// rail's flyout and for a copy held at the list's edge: neither opens
     /// details, since they would open out of sight.
-    fn details_toggle(&self, slot: SidebarRowSlot) -> Option<crate::view::panes::DetailsToggle> {
+    /// An extension's replacement takes the row's place, key and indentation.
+    fn replacement_row(
+        &self,
+        row: &BranchSidebarRow,
+        ix: usize,
+        cx: &mut gpui::Context<SidebarPaneView>,
+    ) -> Option<AnyElement> {
+        let overrides = self.overrides.as_deref()?;
+        let replacement = crate::view::sidebar_presentation::row_replacement(overrides, row)?;
+        let depth = match row {
+            BranchSidebarRow::Branch { depth, .. } => usize::from(*depth),
+            _ => 0,
+        };
+        Some(SidebarPaneView::extension_row(
+            self,
+            format!("sidebar_replaced_{ix}"),
+            &replacement,
+            depth,
+            cx,
+        ))
+    }
+
+    fn details_toggle(&self, slot: SidebarRowSlot) -> Option<DetailsToggle> {
         if self.surface == SidebarRowSurface::Rail || slot.stuck {
             return None;
         }
-        crate::view::panes::DetailsToggle::for_row(
+        DetailsToggle::for_row(
             slot.ix,
             self.row_keys.get(slot.ix)?,
             self.rows.get(slot.ix)?,
@@ -958,7 +991,7 @@ impl SidebarRowContext {
     fn item_icon(
         &self,
         icon: gpui::Div,
-        toggle: Option<&crate::view::panes::DetailsToggle>,
+        toggle: Option<&DetailsToggle>,
         row_group: SharedString,
     ) -> gpui::Div {
         self.item_icon_with_toggle_color(icon, toggle, row_group, self.icon_muted)
@@ -967,7 +1000,7 @@ impl SidebarRowContext {
     fn item_icon_with_toggle_color(
         &self,
         icon: gpui::Div,
-        toggle: Option<&crate::view::panes::DetailsToggle>,
+        toggle: Option<&DetailsToggle>,
         row_group: SharedString,
         toggle_color: gpui::Rgba,
     ) -> gpui::Div {
@@ -1425,15 +1458,6 @@ fn branch_in_history_focus(
     }
 }
 
-fn focus_target_for_branch(target: &BranchMenuTarget) -> gitcomet_core::domain::HistoryFocus {
-    match target {
-        BranchMenuTarget::Local { name } => gitcomet_core::domain::HistoryFocus::local_branch(name),
-        BranchMenuTarget::Remote { remote, branch } => {
-            gitcomet_core::domain::HistoryFocus::remote_branch(remote, branch)
-        }
-    }
-}
-
 impl SidebarPaneView {
     pub(in crate::view) fn render_branch_sidebar_rows(
         this: &mut Self,
@@ -1627,21 +1651,8 @@ impl SidebarPaneView {
         slot: SidebarRowSlot,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        // An extension's replacement takes the row's place and key.
-        if let Some(overrides) = ctx.overrides.as_deref()
-            && let Some(replacement) =
-                crate::view::sidebar_presentation::row_replacement(overrides, &row)
-        {
-            return Self::extension_row(
-                ctx,
-                format!("sidebar_replaced_{}", slot.ix),
-                &replacement,
-                match row {
-                    BranchSidebarRow::Branch { depth, .. } => usize::from(depth),
-                    _ => 0,
-                },
-                cx,
-            );
+        if let Some(replacement) = ctx.replacement_row(&row, slot.ix, cx) {
+            return replacement;
         }
         match row {
             BranchSidebarRow::ContributionHeader {
@@ -1650,19 +1661,10 @@ impl SidebarPaneView {
                 collapsed,
                 collapse_key,
                 count,
-            } => Self::sidebar_contribution_header_row(
-                this,
-                ctx,
-                slot,
-                section,
-                title,
-                SectionFold {
-                    collapsed,
-                    collapse_key,
-                    count,
-                },
-                cx,
-            ),
+            } => {
+                let fold = SectionFold::new(collapsed, collapse_key, count);
+                Self::sidebar_contribution_header_row(this, ctx, slot, section, title, fold, cx)
+            }
             BranchSidebarRow::ContributionItem {
                 section,
                 group,
@@ -1683,18 +1685,10 @@ impl SidebarPaneView {
                 collapsed,
                 collapse_key,
                 count,
-            } => Self::sidebar_section_header_row(
-                this,
-                ctx,
-                slot,
-                section,
-                SectionFold {
-                    collapsed,
-                    collapse_key,
-                    count,
-                },
-                cx,
-            ),
+            } => {
+                let fold = SectionFold::new(collapsed, collapse_key, count);
+                Self::sidebar_section_header_row(this, ctx, slot, section, fold, cx)
+            }
             BranchSidebarRow::EmptyCard { section } => {
                 Self::sidebar_empty_card_row(this, ctx, slot.ix, section, cx)
             }
@@ -1706,17 +1700,10 @@ impl SidebarPaneView {
                 collapsed,
                 collapse_key,
                 count,
-            } => Self::sidebar_stash_header_row(
-                this,
-                ctx,
-                slot,
-                SectionFold {
-                    collapsed,
-                    collapse_key,
-                    count,
-                },
-                cx,
-            ),
+            } => {
+                let fold = SectionFold::new(collapsed, collapse_key, count);
+                Self::sidebar_stash_header_row(this, ctx, slot, fold, cx)
+            }
             BranchSidebarRow::StashPlaceholder { message } => {
                 ctx.placeholder_row("stash_placeholder", slot.ix, message)
             }
@@ -1743,17 +1730,10 @@ impl SidebarPaneView {
                 collapsed,
                 collapse_key,
                 count,
-            } => Self::sidebar_tags_header_row(
-                this,
-                ctx,
-                slot,
-                SectionFold {
-                    collapsed,
-                    collapse_key,
-                    count,
-                },
-                cx,
-            ),
+            } => {
+                let fold = SectionFold::new(collapsed, collapse_key, count);
+                Self::sidebar_tags_header_row(this, ctx, slot, fold, cx)
+            }
             BranchSidebarRow::TagPlaceholder { message } => {
                 ctx.placeholder_row("tag_placeholder", slot.ix, message)
             }
@@ -1773,17 +1753,10 @@ impl SidebarPaneView {
                 collapsed,
                 collapse_key,
                 count,
-            } => Self::sidebar_worktrees_header_row(
-                this,
-                ctx,
-                slot,
-                SectionFold {
-                    collapsed,
-                    collapse_key,
-                    count,
-                },
-                cx,
-            ),
+            } => {
+                let fold = SectionFold::new(collapsed, collapse_key, count);
+                Self::sidebar_worktrees_header_row(this, ctx, slot, fold, cx)
+            }
             BranchSidebarRow::WorktreePlaceholder { message } => {
                 ctx.placeholder_row("worktree_placeholder", slot.ix, message)
             }
@@ -1799,34 +1772,19 @@ impl SidebarPaneView {
                 collapsed,
                 collapse_key,
                 count,
-            } => Self::sidebar_submodules_header_row(
-                this,
-                ctx,
-                slot,
-                SectionFold {
-                    collapsed,
-                    collapse_key,
-                    count,
-                },
-                cx,
-            ),
+            } => {
+                let fold = SectionFold::new(collapsed, collapse_key, count);
+                Self::sidebar_submodules_header_row(this, ctx, slot, fold, cx)
+            }
             BranchSidebarRow::AnnexHeader {
                 collapsed,
                 collapse_key,
                 count,
                 summary,
-            } => Self::sidebar_annex_header_row(
-                this,
-                ctx,
-                slot,
-                SectionFold {
-                    collapsed,
-                    collapse_key,
-                    count,
-                },
-                summary,
-                cx,
-            ),
+            } => {
+                let fold = SectionFold::new(collapsed, collapse_key, count);
+                Self::sidebar_annex_header_row(this, ctx, slot, fold, summary, cx)
+            }
             BranchSidebarRow::AnnexPlaceholder {
                 message,
                 can_init,

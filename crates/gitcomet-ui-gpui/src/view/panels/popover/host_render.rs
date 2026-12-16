@@ -13,7 +13,7 @@ impl Render for PopoverHost {
         };
         self.sync_picker_search_tab(cx);
 
-        let history_refs_menu_active = self.history_refs_menu_active(cx);
+        let history_refs_menu_active = self.history_refs_menu_active();
         let close = cx.listener(|this, _e: &MouseDownEvent, window, cx| {
             this.close_popover_and_restore_focus(window, cx);
         });

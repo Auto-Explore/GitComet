@@ -1035,7 +1035,7 @@ impl DiffRenderer {
                     }
 
                     keep_going = true;
-                    let changed = this.tick_diff_text_selection_autoscroll();
+                    let changed = this.tick_diff_text_selection_autoscroll(cx);
                     if changed {
                         cx.notify();
                     }
@@ -2551,36 +2551,41 @@ impl DiffRenderer {
     /// The pointer is `diff_text_drag.last_mouse_pos`, which the window-wide
     /// `DiffTextSelectionTracker` keeps even past the window edge; the root
     /// view's own position stops at it.
-    fn tick_diff_text_selection_autoscroll(&mut self) -> bool {
+    fn tick_diff_text_selection_autoscroll(&mut self, cx: &mut App) -> bool {
         let Some(target) = self.diff_text_drag.autoscroll_target else {
             // Still update selection periodically so it can expand while the user scrolls.
             return self.update_diff_text_selection_from_mouse(self.diff_text_drag.last_mouse_pos);
         };
 
-        let handle = self.scroll_handle_for_diff_text_autoscroll_target(target);
-        let bounds = handle.bounds();
-        if bounds.size.width <= px(0.0) || bounds.size.height <= px(0.0) {
+        let column = self.scroll_handle_for_diff_text_autoscroll_target(target);
+        let bounds = column.bounds();
+        let vertical = self.stream_scroll().unwrap_or(&column);
+        let viewport = self
+            .stream_text_viewport(crate::ui_scale::UiScale::current(cx))
+            .unwrap_or(bounds);
+        if bounds.size.width <= px(0.0) || viewport.size.height <= px(0.0) {
             return false;
         }
 
-        let max_offset = handle.max_offset();
-        let old_offset = handle.offset();
+        let old_x = column.offset().x;
+        let old_y = vertical.offset().y;
         let mouse = self.diff_text_drag.last_mouse_pos;
 
         let delta_x = drag_autoscroll_step(mouse.x, bounds.left(), bounds.right());
-        let delta_y = drag_autoscroll_step(mouse.y, bounds.top(), bounds.bottom());
+        let delta_y = drag_autoscroll_step(mouse.y, viewport.top(), viewport.bottom());
 
-        let new_x = (old_offset.x + delta_x).clamp(-max_offset.x, px(0.0));
-        let new_y = (old_offset.y + delta_y).clamp(-max_offset.y, px(0.0));
-
-        let scrolled = new_x != old_offset.x || new_y != old_offset.y;
-        if scrolled {
-            handle.set_offset(point(new_x, new_y));
+        let new_x = (old_x + delta_x).clamp(-column.max_offset().x, px(0.0));
+        let new_y = (old_y + delta_y).clamp(-vertical.max_offset().y, px(0.0));
+        if new_x != old_x {
+            column.set_offset(point(new_x, column.offset().y));
+        }
+        if new_y != old_y {
+            vertical.set_offset(point(vertical.offset().x, new_y));
         }
 
         let selection_changed = self.update_diff_text_selection_from_mouse(mouse);
 
-        scrolled || selection_changed
+        new_x != old_x || new_y != old_y || selection_changed
     }
 
     fn diff_text_autoscroll_target_for_position(

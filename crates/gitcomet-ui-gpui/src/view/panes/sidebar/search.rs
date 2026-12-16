@@ -559,13 +559,7 @@ impl SidebarPaneView {
             })
     }
 
-    pub(super) fn render_sidebar_search(
-        &mut self,
-        files: bool,
-        theme: AppTheme,
-        cx: &mut gpui::Context<Self>,
-    ) -> gpui::Stateful<gpui::Div> {
-        let scale = ui_scale::UiScale::current(cx);
+    fn sidebar_search_status(&mut self, files: bool, cx: &gpui::App) -> (QuickSearchStatus, usize) {
         let (empty, invalid, total, complete) = if files {
             let matchers = self.cached_file_matchers();
             let count = self.file_search_match_rows(cx).len();
@@ -612,6 +606,17 @@ impl SidebarPaneView {
         } else {
             QuickSearchStatus::Searching
         };
+        (status, total)
+    }
+
+    pub(super) fn render_sidebar_search(
+        &mut self,
+        files: bool,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Stateful<gpui::Div> {
+        let scale = ui_scale::UiScale::current(cx);
+        let (status, total) = self.sidebar_search_status(files, cx);
         let (input, options, bar) = if files {
             (
                 self.file_browser_search_input.clone(),
@@ -625,17 +630,17 @@ impl SidebarPaneView {
                 Rc::clone(&self.branch_search_bar),
             )
         };
-        // Pad the first line onto the centre of the bar's control row.
-        let file_line = scale.px(FILE_SEARCH_LINE_HEIGHT_PX);
-        let file_pad =
-            ((components::quick_search_row_height(scale) - file_line) / 2.0).max(px(0.0));
-        // An explicit height: the multi-line input fills its parent, so an
-        // auto height would take the bar's row instead of the text's lines.
-        let file_lines = input.read(cx).text().matches('\n').count() + 1;
-        let file_input_height =
-            file_line * (file_lines as f32).min(FILE_SEARCH_MAX_LINES) + file_pad * 2.0;
         let input_focus = input.read(cx).focus_handle();
         let input: AnyElement = if files {
+            // Pad the first line onto the centre of the bar's control row.
+            let file_line = scale.px(FILE_SEARCH_LINE_HEIGHT_PX);
+            let file_pad =
+                ((components::quick_search_row_height(scale) - file_line) / 2.0).max(px(0.0));
+            // An explicit height: the multi-line input fills its parent, so an
+            // auto height would take the bar's row instead of the text's lines.
+            let file_lines = input.read(cx).text().matches('\n').count() + 1;
+            let file_input_height =
+                file_line * (file_lines as f32).min(FILE_SEARCH_MAX_LINES) + file_pad * 2.0;
             // The multi-line file query grows to three lines, then scrolls.
             div()
                 .id("file_search_input_scroll")
@@ -692,20 +697,14 @@ impl SidebarPaneView {
         .navigation(total > 0, step(false), step(true))
         .on_close(move |this, window, cx| this.close_sidebar_search(files, window, cx))
         .render(theme, scale, cx);
+        let id = if files {
+            "sidebar_files_search"
+        } else {
+            "sidebar_branches_search"
+        };
         div()
-            .id(if files {
-                "sidebar_files_search"
-            } else {
-                "sidebar_branches_search"
-            })
-            .debug_selector(move || {
-                if files {
-                    "sidebar_files_search"
-                } else {
-                    "sidebar_branches_search"
-                }
-                .to_owned()
-            })
+            .id(id)
+            .debug_selector(move || id.to_owned())
             .flex_none()
             .w_full()
             .min_w(px(0.0))
@@ -1058,10 +1057,7 @@ mod tests {
         let close = cx.debug_bounds("file_search_close").unwrap();
         cx.simulate_click(close.center(), gpui::Modifiers::default());
         test_support::drain_store_worker(&view, cx);
-        cx.update(|_, app| {
-            view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx))
-        });
-        test_support::redraw(cx);
+        test_support::redraw_from_store(&view, cx);
         assert!(cx.debug_bounds("sidebar_files_search").is_none());
         cx.update(|window, app| {
             let pane = pane.read(app);
@@ -1083,10 +1079,7 @@ mod tests {
         test_support::drain_store_worker(&view, cx);
         cx.simulate_keystrokes("escape");
         test_support::drain_store_worker(&view, cx);
-        cx.update(|_, app| {
-            view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx))
-        });
-        test_support::redraw(cx);
+        test_support::redraw_from_store(&view, cx);
         assert!(cx.debug_bounds("sidebar_files_search").is_none());
         cx.update(|_, app| {
             let pane = pane.read(app);
@@ -1928,10 +1921,7 @@ mod tests {
         click(cx, "sidebar_search_toggle");
         let sync = |cx: &mut gpui::VisualTestContext| {
             test_support::drain_store_worker(&view, cx);
-            cx.update(|_, app| {
-                view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx))
-            });
-            test_support::redraw(cx);
+            test_support::redraw_from_store(&view, cx);
         };
         cx.simulate_keystrokes("r s");
         sync(cx);

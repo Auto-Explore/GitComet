@@ -10,435 +10,331 @@ pub(super) fn model(
     ContextMenuModel::new(items(this, repo_id, target))
 }
 
+fn branch_entry(
+    label: impl Into<SharedString>,
+    icon: &'static str,
+    disabled: bool,
+    action: ContextMenuAction,
+) -> ContextMenuItem {
+    ContextMenuItem::Entry {
+        label: label.into(),
+        icon: Some(icon.into()),
+        shortcut: None,
+        disabled,
+        action: Box::new(action),
+    }
+}
+
+/// A worktree with an attached branch appends this same menu, including the
+/// branch's comparison, extension and history-focus actions.
 pub(super) fn items(
     this: &PopoverHost,
     repo_id: RepoId,
     target: &BranchMenuTarget,
 ) -> Vec<ContextMenuItem> {
-    let section = target.section();
+    let repo = this.state.repos.iter().find(|repo| repo.id == repo_id);
     let name = target.display_name();
-    let header: SharedString = match section {
-        BranchSection::Local => "Local branch".into(),
-        BranchSection::Remote => "Remote branch".into(),
+    let tip = repo.and_then(|repo| crate::view::rows::sidebar::branch_commit_id(repo, target));
+    // A custom fetch refspec can rename a remote-tracking ref. Local operations
+    // use its loaded tip, while pull and delete use the original remote and branch.
+    let reference = match target {
+        BranchMenuTarget::Local { .. } => name.as_str(),
+        BranchMenuTarget::Remote { .. } => tip.as_ref().map_or(name.as_str(), CommitId::as_ref),
     };
-    let mut items = vec![ContextMenuItem::Header(header.into())];
-    items.push(ContextMenuItem::Label(name.clone().into()));
-    items.push(ContextMenuItem::Separator);
-
-    let repo = this.state.repos.iter().find(|r| r.id == repo_id);
-
-    let active_branch_name = repo.and_then(|r| match &r.head_branch {
-        Loadable::Ready(branch) => Some(branch.clone()),
-        _ => None,
-    });
-    let active_branch = repo.and_then(|r| match (&r.branches, active_branch_name.as_ref()) {
-        (Loadable::Ready(branches), Some(head)) => {
-            branches.iter().find(|branch| branch.name == *head)
-        }
-        _ => None,
-    });
-    let active_upstream = active_branch.and_then(|branch| branch.upstream.as_ref());
-    let active_branch_has_no_upstream =
-        active_branch.is_some_and(|branch| branch.upstream.is_none());
-    // The target's own parts: exact even when `remote/branch` is ambiguous.
-    let target_upstream = target.remote_parts().map(|(remote, branch)| Upstream {
-        remote: remote.to_string(),
-        branch: branch.to_string(),
-    });
-    // Setting an upstream needs the remote-tracking ref to exist; unlinking
-    // only needs the target to be the configured upstream.
-    let exact_remote_branch = target_upstream.clone().filter(|upstream| {
-        repo.and_then(|repo| repo.remote_branches.ready())
-            .is_some_and(|branches| {
-                branches.iter().any(|candidate| {
-                    candidate.remote == upstream.remote && candidate.name == upstream.branch
-                })
-            })
-    });
-    let is_current_branch = active_branch_name
-        .as_ref()
-        .is_some_and(|branch| branch == &name);
-    // Name the branch being moved rather than the opaque "HEAD".
-    let current_branch_label = active_branch_name
-        .clone()
-        .unwrap_or_else(|| "HEAD".to_string());
-    // Git refuses to start a rebase while another rebase, cherry-pick,
-    // revert, or unconcluded merge is in flight; grey the entry out instead
-    // of letting the click surface that refusal.
-    let history_rewrite_disabled = repo.is_some_and(|r| r.history_rewrite_busy());
-    let merge_disabled = !super::super::merge_commit_confirm::merge_commit_is_allowed(
-        repo,
-        &this.state.large_file_settings,
-    );
-    let branch_commit_id: Option<CommitId> = match target {
-        BranchMenuTarget::Local { name } => repo.and_then(|repo| {
-            repo.branches
-                .ready()?
-                .iter()
-                .find(|branch| branch.name == *name)
-                .map(|branch| branch.target.clone())
-        }),
-        BranchMenuTarget::Remote { remote, branch } => repo.and_then(|repo| {
-            repo.remote_branches
-                .ready()?
-                .iter()
-                .find(|candidate| candidate.remote == *remote && candidate.name == *branch)
-                .map(|candidate| candidate.target.clone())
-        }),
-    };
-    // Local Git actions operate on the exact loaded tip. This is independent
-    // of the remote-tracking ref's destination, which can be renamed by a
-    // custom fetch refspec.
-    let action_reference = match section {
-        BranchSection::Local => name.clone(),
-        BranchSection::Remote => branch_commit_id
-            .as_ref()
-            .map(|id| id.as_ref().to_string())
-            .unwrap_or_else(|| name.clone()),
-    };
-
-    items.push(ContextMenuItem::Entry {
-        label: "Checkout".into(),
-        icon: Some("icons/git_branch.svg".into()),
-        shortcut: None,
-        disabled: false,
-        action: Box::new(match section {
-            BranchSection::Local => ContextMenuAction::CheckoutBranch {
+    let (header, checkout) = match target {
+        BranchMenuTarget::Local { name } => (
+            "Local branch",
+            ContextMenuAction::CheckoutBranch {
                 repo_id,
                 name: name.clone(),
             },
-            BranchSection::Remote => {
-                if let Some((remote, branch)) = target.remote_parts() {
-                    ContextMenuAction::OpenPopover {
-                        kind: PopoverKind::CheckoutRemoteBranchPrompt {
-                            repo_id,
-                            remote: remote.to_string(),
-                            branch: branch.to_string(),
-                        },
-                    }
-                } else {
-                    ContextMenuAction::CheckoutBranch {
-                        repo_id,
-                        name: name.clone(),
-                    }
-                }
-            }
-        }),
-    });
-    items.push(ContextMenuItem::Entry {
-        label: "Create branch".into(),
-        icon: Some("icons/plus.svg".into()),
-        shortcut: None,
-        disabled: false,
-        action: Box::new(ContextMenuAction::OpenPopover {
-            kind: PopoverKind::CreateBranchFromRefPrompt {
-                repo_id,
-                target: action_reference.clone(),
-                source_selectable: false,
-                name_prefix: String::new(),
+        ),
+        BranchMenuTarget::Remote { remote, branch } => (
+            "Remote branch",
+            ContextMenuAction::OpenPopover {
+                kind: PopoverKind::CheckoutRemoteBranchPrompt {
+                    repo_id,
+                    remote: remote.clone(),
+                    branch: branch.clone(),
+                },
             },
-        }),
-    });
+        ),
+    };
+    let mut items = vec![
+        ContextMenuItem::Header(header.into()),
+        ContextMenuItem::Label(name.clone().into()),
+        ContextMenuItem::Separator,
+        branch_entry("Checkout", "icons/git_branch.svg", false, checkout),
+        branch_entry(
+            "Create branch",
+            "icons/plus.svg",
+            false,
+            ContextMenuAction::OpenPopover {
+                kind: PopoverKind::CreateBranchFromRefPrompt {
+                    repo_id,
+                    target: reference.to_owned(),
+                    source_selectable: false,
+                    name_prefix: String::new(),
+                },
+            },
+        ),
+    ];
     if let Some(repo) = repo {
         items.extend(worktree_entries(repo, repo_id, target));
     }
-    if section == BranchSection::Local {
-        items.push(ContextMenuItem::Entry {
-            label: "Rename branch".into(),
-            icon: Some("icons/pencil.svg".into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::OpenPopover {
+    if let BranchMenuTarget::Local { name } = target {
+        items.push(branch_entry(
+            "Rename branch",
+            "icons/pencil.svg",
+            false,
+            ContextMenuAction::OpenPopover {
                 kind: PopoverKind::RenameBranchPrompt {
                     repo_id,
                     name: name.clone(),
                     is_current_branch: false,
                 },
-            }),
-        });
-    }
-
-    // Comparison: mark this branch's tip, or compare it against a mark.
-    if let Some(commit_id) = branch_commit_id {
-        let comparison_mark = repo.and_then(|r| r.navigation.comparison_mark.clone());
-        items.push(ContextMenuItem::Entry {
-            label: format!("Mark {name} for comparison").into(),
-            icon: Some("icons/git_branch.svg".into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::MarkForComparison {
-                repo_id,
-                commit_id: commit_id.clone(),
-                label: name.clone(),
-            }),
-        });
-        items.push(ContextMenuItem::Entry {
-            label: "Compare with working tree".into(),
-            icon: Some("icons/open_external.svg".into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::CompareWithWorkingTree {
-                repo_id,
-                commit_id: commit_id.clone(),
-                label: name.clone(),
-            }),
-        });
-        items.extend(super::marked_comparison_entries(
-            repo_id,
-            &commit_id,
-            &name,
-            comparison_mark
-                .as_ref()
-                .map(|mark| (&mark.commit_id, mark.label.as_str())),
+            },
         ));
     }
-    items.extend(super::ref_menu::entries(
-        this,
-        repo_id,
-        match target {
-            BranchMenuTarget::Local { name } => RefMenuTarget::LocalBranch { name: name.clone() },
-            BranchMenuTarget::Remote { remote, branch } => RefMenuTarget::RemoteBranch {
-                remote: remote.clone(),
-                branch: branch.clone(),
+    push_view_entries(&mut items, this, repo_id, repo, target, &name, tip.as_ref());
+    items.push(ContextMenuItem::Separator);
+    let head = repo.and_then(|r| r.head_branch.ready());
+    let is_current = matches!(target, BranchMenuTarget::Local { name } if head == Some(name));
+    if !is_current {
+        push_integration_entries(&mut items, this, repo_id, repo, target, &name, reference);
+    }
+    match target {
+        BranchMenuTarget::Local { name } => items.push(branch_entry(
+            "Delete branch",
+            "icons/trash.svg",
+            is_current,
+            ContextMenuAction::DeleteBranch {
+                repo_id,
+                name: name.clone(),
+            },
+        )),
+        BranchMenuTarget::Remote { remote, branch } => {
+            push_remote_entries(&mut items, repo_id, repo, remote, branch, tip.is_some());
+        }
+    }
+    items
+}
+
+fn push_view_entries(
+    items: &mut Vec<ContextMenuItem>,
+    this: &PopoverHost,
+    repo_id: RepoId,
+    repo: Option<&RepoState>,
+    target: &BranchMenuTarget,
+    name: &str,
+    tip: Option<&CommitId>,
+) {
+    if let Some(commit_id) = tip {
+        items.push(branch_entry(
+            format!("Mark {name} for comparison"),
+            "icons/git_branch.svg",
+            false,
+            ContextMenuAction::MarkForComparison {
+                repo_id,
+                commit_id: commit_id.clone(),
+                label: name.to_owned(),
+            },
+        ));
+        items.push(branch_entry(
+            "Compare with working tree",
+            "icons/open_external.svg",
+            false,
+            ContextMenuAction::CompareWithWorkingTree {
+                repo_id,
+                commit_id: commit_id.clone(),
+                label: name.to_owned(),
+            },
+        ));
+        let mark = repo.and_then(|repo| repo.navigation.comparison_mark.as_ref());
+        items.extend(super::marked_comparison_entries(
+            repo_id,
+            commit_id,
+            name,
+            mark.map(|mark| (&mark.commit_id, mark.label.as_str())),
+        ));
+    }
+    let extension_target = match target {
+        BranchMenuTarget::Local { name } => RefMenuTarget::LocalBranch { name: name.clone() },
+        BranchMenuTarget::Remote { remote, branch } => RefMenuTarget::RemoteBranch {
+            remote: remote.clone(),
+            branch: branch.clone(),
+        },
+    };
+    items.extend(super::ref_menu::entries(this, repo_id, extension_target));
+    items.push(super::focus::entry(this, repo_id, target.history_focus()));
+    items.push(branch_entry(
+        "Copy branch name",
+        "icons/copy.svg",
+        false,
+        ContextMenuAction::CopyText {
+            text: name.to_owned(),
+        },
+    ));
+    let section = target.section();
+    let pinned = this.is_branch_pinned(repo_id, section, name);
+    items.push(branch_entry(
+        if pinned { "Unpin branch" } else { "Pin branch" },
+        "icons/pin.svg",
+        false,
+        ContextMenuAction::ToggleBranchPin {
+            repo_id,
+            section,
+            name: name.to_owned(),
+        },
+    ));
+}
+
+/// Actions that bring the selected branch into the checked-out one.
+fn push_integration_entries(
+    items: &mut Vec<ContextMenuItem>,
+    this: &PopoverHost,
+    repo_id: RepoId,
+    repo: Option<&RepoState>,
+    target: &BranchMenuTarget,
+    name: &str,
+    reference: &str,
+) {
+    let (remote, branch) = target.remote_parts().unwrap_or((".", name));
+    items.push(branch_entry(
+        "Pull into current",
+        "icons/arrow_down.svg",
+        false,
+        ContextMenuAction::PullBranch {
+            repo_id,
+            remote: remote.to_owned(),
+            branch: branch.to_owned(),
+        },
+    ));
+    let merge_disabled = !super::super::merge_commit_confirm::merge_commit_is_allowed(
+        repo,
+        &this.state.large_file_settings,
+    );
+    for (label, fast_forward) in [
+        ("Merge into current", MergeFastForward::Allow),
+        (
+            "Merge into current (no fast-forward)",
+            MergeFastForward::Never,
+        ),
+    ] {
+        items.push(branch_entry(
+            label,
+            "icons/swap.svg",
+            merge_disabled,
+            ContextMenuAction::MergeRef {
+                repo_id,
+                reference: reference.to_owned(),
+                fast_forward,
+            },
+        ));
+    }
+    items.push(branch_entry(
+        "Squash into current",
+        "icons/arrow_right.svg",
+        merge_disabled,
+        ContextMenuAction::SquashRef {
+            repo_id,
+            reference: reference.to_owned(),
+        },
+    ));
+    let current = repo
+        .and_then(|r| r.head_branch.ready())
+        .map_or("HEAD", String::as_str);
+    items.push(branch_entry(
+        format!("Rebase {current} onto {name}"),
+        "icons/arrow_up.svg",
+        repo.is_some_and(|r| r.history_rewrite_busy()),
+        ContextMenuAction::OpenPopover {
+            kind: PopoverKind::RebaseOntoConfirm {
+                repo_id,
+                onto: reference.to_owned(),
             },
         },
     ));
-    // Focus sits with the other view-shaping entries, above the actions that
-    // change the repository.
-    items.push(super::focus::entry(
-        this,
-        repo_id,
-        match target {
-            BranchMenuTarget::Local { name } => {
-                gitcomet_core::domain::HistoryFocus::local_branch(name)
-            }
-            BranchMenuTarget::Remote { remote, branch } => {
-                gitcomet_core::domain::HistoryFocus::remote_branch(remote, branch)
-            }
+}
+
+fn push_remote_entries(
+    items: &mut Vec<ContextMenuItem>,
+    repo_id: RepoId,
+    repo: Option<&RepoState>,
+    remote: &str,
+    branch: &str,
+    tip_loaded: bool,
+) {
+    items.push(ContextMenuItem::Separator);
+    items.push(branch_entry(
+        "Delete remote branch…",
+        "icons/trash.svg",
+        false,
+        ContextMenuAction::OpenPopover {
+            kind: PopoverKind::remote(
+                repo_id,
+                RemotePopoverKind::DeleteBranchConfirm {
+                    remote: remote.to_owned(),
+                    branch: branch.to_owned(),
+                },
+            ),
         },
     ));
-    items.push(ContextMenuItem::Entry {
-        label: "Copy branch name".into(),
-        icon: Some("icons/copy.svg".into()),
-        shortcut: None,
-        disabled: false,
-        action: Box::new(ContextMenuAction::CopyText { text: name.clone() }),
+    let current = repo.and_then(|repo| {
+        let head = repo.head_branch.ready()?;
+        repo.branches
+            .ready()?
+            .iter()
+            .find(|branch| branch.name == *head)
     });
-    let pinned = this.is_branch_pinned(repo_id, section, &name);
-    items.push(ContextMenuItem::Entry {
-        label: if pinned {
-            "Unpin branch".into()
-        } else {
-            "Pin branch".into()
-        },
-        icon: Some("icons/pin.svg".into()),
-        shortcut: None,
-        disabled: false,
-        action: Box::new(ContextMenuAction::ToggleBranchPin {
-            repo_id,
-            section,
-            name: name.clone(),
-        }),
-    });
-    if section == BranchSection::Local {
-        items.push(ContextMenuItem::Separator);
-        if !is_current_branch {
-            items.push(ContextMenuItem::Entry {
-                label: "Pull into current".into(),
-                icon: Some("icons/arrow_down.svg".into()),
-                shortcut: None,
-                disabled: false,
-                action: Box::new(ContextMenuAction::PullBranch {
+    // Setting an upstream needs a loaded remote ref. Unlinking also works
+    // when the configured upstream has been deleted.
+    if let Some(current) = current {
+        if let Some(upstream) = &current.upstream {
+            items.push(branch_entry(
+                "Unlink upstream branch",
+                "icons/unlink.svg",
+                upstream.remote != remote || upstream.branch != branch,
+                ContextMenuAction::UnsetUpstreamBranch {
                     repo_id,
-                    remote: ".".to_string(),
-                    branch: name.clone(),
-                }),
-            });
-            items.push(ContextMenuItem::Entry {
-                label: "Merge into current".into(),
-                icon: Some("icons/swap.svg".into()),
-                shortcut: None,
-                disabled: merge_disabled,
-                action: Box::new(ContextMenuAction::MergeRef {
+                    branch: current.name.clone(),
+                },
+            ));
+        } else if tip_loaded {
+            items.push(branch_entry(
+                "Set as tracking upstream",
+                "icons/link.svg",
+                false,
+                ContextMenuAction::SetUpstreamBranch {
                     repo_id,
-                    reference: action_reference.clone(),
-                    fast_forward: MergeFastForward::Allow,
-                }),
-            });
-            items.push(ContextMenuItem::Entry {
-                label: "Merge into current (no fast-forward)".into(),
-                icon: Some("icons/swap.svg".into()),
-                shortcut: None,
-                disabled: merge_disabled,
-                action: Box::new(ContextMenuAction::MergeRef {
-                    repo_id,
-                    reference: action_reference.clone(),
-                    fast_forward: MergeFastForward::Never,
-                }),
-            });
-            items.push(ContextMenuItem::Entry {
-                label: "Squash into current".into(),
-                icon: Some("icons/arrow_right.svg".into()),
-                shortcut: None,
-                disabled: merge_disabled,
-                action: Box::new(ContextMenuAction::SquashRef {
-                    repo_id,
-                    reference: action_reference.clone(),
-                }),
-            });
-            items.push(ContextMenuItem::Entry {
-                label: format!("Rebase {current_branch_label} onto {name}").into(),
-                icon: Some("icons/arrow_up.svg".into()),
-                shortcut: None,
-                disabled: history_rewrite_disabled,
-                action: Box::new(ContextMenuAction::OpenPopover {
-                    kind: PopoverKind::RebaseOntoConfirm {
-                        repo_id,
-                        onto: action_reference.clone(),
+                    branch: current.name.clone(),
+                    upstream: Upstream {
+                        remote: remote.to_owned(),
+                        branch: branch.to_owned(),
                     },
-                }),
-            });
+                },
+            ));
         }
-        items.push(ContextMenuItem::Entry {
-            label: "Delete branch".into(),
-            icon: Some("icons/trash.svg".into()),
-            shortcut: None,
-            disabled: is_current_branch,
-            action: Box::new(ContextMenuAction::DeleteBranch {
-                repo_id,
-                name: name.clone(),
-            }),
-        });
     }
-
-    if section == BranchSection::Remote {
-        items.push(ContextMenuItem::Separator);
-        if let Some((remote, branch)) = target.remote_parts() {
-            items.push(ContextMenuItem::Entry {
-                label: "Pull into current".into(),
-                icon: Some("icons/arrow_down.svg".into()),
-                shortcut: None,
-                disabled: false,
-                action: Box::new(ContextMenuAction::PullBranch {
-                    repo_id,
-                    remote: remote.to_string(),
-                    branch: branch.to_string(),
-                }),
-            });
-            items.push(ContextMenuItem::Entry {
-                label: "Merge into current".into(),
-                icon: Some("icons/swap.svg".into()),
-                shortcut: None,
-                disabled: merge_disabled,
-                action: Box::new(ContextMenuAction::MergeRef {
-                    repo_id,
-                    reference: action_reference.clone(),
-                    fast_forward: MergeFastForward::Allow,
-                }),
-            });
-            items.push(ContextMenuItem::Entry {
-                label: "Merge into current (no fast-forward)".into(),
-                icon: Some("icons/swap.svg".into()),
-                shortcut: None,
-                disabled: merge_disabled,
-                action: Box::new(ContextMenuAction::MergeRef {
-                    repo_id,
-                    reference: action_reference.clone(),
-                    fast_forward: MergeFastForward::Never,
-                }),
-            });
-            items.push(ContextMenuItem::Entry {
-                label: "Squash into current".into(),
-                icon: Some("icons/arrow_right.svg".into()),
-                shortcut: None,
-                disabled: merge_disabled,
-                action: Box::new(ContextMenuAction::SquashRef {
-                    repo_id,
-                    reference: action_reference.clone(),
-                }),
-            });
-            items.push(ContextMenuItem::Entry {
-                label: format!("Rebase {current_branch_label} onto {name}").into(),
-                icon: Some("icons/arrow_up.svg".into()),
-                shortcut: None,
-                disabled: history_rewrite_disabled,
-                action: Box::new(ContextMenuAction::OpenPopover {
-                    kind: PopoverKind::RebaseOntoConfirm {
-                        repo_id,
-                        onto: action_reference.clone(),
-                    },
-                }),
-            });
-            items.push(ContextMenuItem::Separator);
-            items.push(ContextMenuItem::Entry {
-                label: "Delete remote branch…".into(),
-                icon: Some("icons/trash.svg".into()),
-                shortcut: None,
-                disabled: false,
-                action: Box::new(ContextMenuAction::OpenPopover {
-                    kind: PopoverKind::remote(
-                        repo_id,
-                        RemotePopoverKind::DeleteBranchConfirm {
-                            remote: remote.to_string(),
-                            branch: branch.to_string(),
-                        },
-                    ),
-                }),
-            });
-            if active_branch_has_no_upstream
-                && let Some(active_branch_name) = active_branch_name.clone()
-                && let Some(upstream) = exact_remote_branch.clone()
-            {
-                items.push(ContextMenuItem::Entry {
-                    label: "Set as tracking upstream".into(),
-                    icon: Some("icons/link.svg".into()),
-                    shortcut: None,
-                    disabled: false,
-                    action: Box::new(ContextMenuAction::SetUpstreamBranch {
-                        repo_id,
-                        branch: active_branch_name,
-                        upstream,
-                    }),
-                });
-            }
-            if active_upstream.is_some() {
-                items.push(ContextMenuItem::Entry {
-                    label: "Unlink upstream branch".into(),
-                    icon: Some("icons/unlink.svg".into()),
-                    shortcut: None,
-                    disabled: active_upstream != target_upstream.as_ref(),
-                    action: Box::new(ContextMenuAction::UnsetUpstreamBranch {
-                        repo_id,
-                        branch: active_branch_name.unwrap_or_default(),
-                    }),
-                });
-            }
-            items.push(ContextMenuItem::Separator);
-        }
-        items.push(ContextMenuItem::Entry {
-            label: "Fetch all".into(),
-            icon: Some("icons/arrow_down.svg".into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::FetchAll { repo_id }),
-        });
-        items.push(ContextMenuItem::Entry {
-            label: "Prune merged branches".into(),
-            icon: Some("icons/broom.svg".into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::PruneMergedBranches { repo_id }),
-        });
-        items.push(ContextMenuItem::Entry {
-            label: "Prune local tags".into(),
-            icon: Some("icons/tag.svg".into()),
-            shortcut: None,
-            disabled: false,
-            action: Box::new(ContextMenuAction::PruneLocalTags { repo_id }),
-        });
-    }
-
-    items
+    items.push(ContextMenuItem::Separator);
+    items.push(branch_entry(
+        "Fetch all",
+        "icons/arrow_down.svg",
+        false,
+        ContextMenuAction::FetchAll { repo_id },
+    ));
+    items.push(branch_entry(
+        "Prune merged branches",
+        "icons/broom.svg",
+        false,
+        ContextMenuAction::PruneMergedBranches { repo_id },
+    ));
+    items.push(branch_entry(
+        "Prune local tags",
+        "icons/tag.svg",
+        false,
+        ContextMenuAction::PruneLocalTags { repo_id },
+    ));
 }
 
 /// What a new worktree for the branch starts from.

@@ -181,6 +181,37 @@ fn truncate_badge_label(label: &str) -> SharedString {
     truncate_badge_label_to(label, BADGE_LABEL_MAX_CHARS)
 }
 
+fn branch_badge_text(repo: &RepoState, max_chars: usize) -> Option<(SharedString, SharedString)> {
+    let head = repo.head_branch.ready()?;
+    // Detached HEAD surfaces as the literal "HEAD"; label it as such
+    // rather than pretending it is a branch.
+    let detached = head == "HEAD";
+    // An annex adjusted branch reads as its base branch plus the mode:
+    // commits made here propagate to the base via git-annex.
+    let adjusted = gitcomet_core::annex::adjusted_branch(head);
+    let label: SharedString = if detached {
+        "detached".into()
+    } else if let Some((base, mode)) = adjusted {
+        truncate_badge_label_to(&format!("{base} · adjusted ({mode})"), max_chars)
+    } else {
+        truncate_badge_label_to(head, max_chars)
+    };
+    let tooltip: SharedString = if repo.is_bare() {
+        format!(
+            "HEAD: {head}\n{}",
+            gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE
+        )
+        .into()
+    } else if detached {
+        "Detached HEAD — click to check out a branch".into()
+    } else if let Some((base, _)) = adjusted {
+        format!("On git-annex adjusted branch {head}; commits propagate to {base} through git-annex sync, pull and push").into()
+    } else {
+        format!("On branch {head} — click to switch").into()
+    };
+    Some((label, tooltip))
+}
+
 fn file_browsing_badge(repo: &RepoState) -> Option<(SharedString, SharedString)> {
     if !repo.file_browser.active {
         return None;
@@ -616,6 +647,17 @@ impl ActionBarView {
         self.active_repo_index.get(&self.state)
     }
 
+    /// The branch and worktree pickers represent the same history lane.
+    fn head_icon_color(&mut self, theme: AppTheme, cx: &gpui::App) -> gpui::Rgba {
+        self.active_repo_index
+            .get(&self.state)
+            .and_then(|repo| {
+                let color = self.branch_lane_colors.get(repo).current_worktree(repo)?;
+                Some(LaneSelection::current(repo.id, cx).worktree_color(theme, color))
+            })
+            .unwrap_or(theme.colors.accent.foreground)
+    }
+
     fn open_popover_at(
         &mut self,
         kind: impl Into<PopoverRequest>,
@@ -709,14 +751,7 @@ impl BarItemOwner for ActionBarView {
             "Abort merge"
         };
         let icon_primary = theme.colors.accent.foreground;
-        let head_icon_color = self
-            .active_repo_index
-            .get(&self.state)
-            .and_then(|repo| {
-                let color = self.branch_lane_colors.get(repo).current_worktree(repo)?;
-                Some(LaneSelection::current(repo.id, cx).worktree_color(theme, color))
-            })
-            .unwrap_or(icon_primary);
+        let head_icon_color = self.head_icon_color(theme, cx);
         let icon_muted = with_alpha(
             theme.colors.accent.foreground,
             if theme.is_dark { 0.72 } else { 0.82 },
@@ -918,35 +953,11 @@ impl BarItemOwner for ActionBarView {
         });
 
         let branch_badge = self.active_repo().and_then(|repo| {
-            let Loadable::Ready(head) = &repo.head_branch else {
-                return None;
-            };
-            // Detached HEAD surfaces as the literal "HEAD"; label it as such
-            // rather than pretending it is a branch.
-            let detached = head == "HEAD";
-            // An annex adjusted branch reads as its base branch plus the mode:
-            // commits made here propagate to the base via git-annex.
-            let adjusted = gitcomet_core::annex::adjusted_branch(head);
-            let label: SharedString = if detached {
-                "detached".into()
-            } else if let Some((base, mode)) = adjusted {
-                truncate_badge_label_to(&format!("{base} · adjusted ({mode})"), badge_label_max_chars)
-            } else {
-                truncate_badge_label_to(head, badge_label_max_chars)
-            };
+            let (label, tooltip) = branch_badge_text(repo, badge_label_max_chars)?;
             let invoker: SharedString = "branch_badge".into();
             let is_active = active_invoker
                 .as_ref()
                 .is_some_and(|id| id.as_ref() == invoker.as_ref());
-            let tooltip: SharedString = if repo.is_bare() {
-                format!("HEAD: {head}\n{}", gitcomet_core::domain::WORKING_TREE_REQUIRED_MESSAGE).into()
-            } else if detached {
-                "Detached HEAD — click to check out a branch".into()
-            } else if let Some((base, _)) = adjusted {
-                format!("On git-annex adjusted branch {head}; commits propagate to {base} through git-annex sync, pull and push").into()
-            } else {
-                format!("On branch {head} — click to switch").into()
-            };
             Some(
                 components::Button::new("branch_badge", label)
                     .truncate_label()

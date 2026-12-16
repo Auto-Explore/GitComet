@@ -187,6 +187,7 @@ fn repeated_working_tree_visits_branch_from_their_exact_entries() {
             Msg::ClearCommitSelection {
                 repo_id: A,
                 request_id: Some(1),
+                close_diff: true,
             },
         );
         state.repos[0].navigation.history_entry().unwrap()
@@ -240,9 +241,9 @@ fn selecting_the_working_tree_row_from_a_diff_journals_its_final_entry() {
         Msg::ClearCommitSelection {
             repo_id: A,
             request_id: Some(5),
+            close_diff: true,
         },
     );
-    dispatch(&mut state, Msg::ClearDiffSelection { repo_id: A });
     let visits = state.nav_visits_after(before);
     assert_eq!(visits.len(), 1);
     let root = visits[0].entry.unwrap();
