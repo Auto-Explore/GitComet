@@ -1482,25 +1482,10 @@ impl PopoverHost {
                                 );
                             }
                         }
-                        "up" => {
+                        "up" | "down" | "tab" => {
                             cx.stop_propagation();
-                            let next =
-                                model_for_keys.next_selectable(this.context_menu_selected_ix, -1);
-                            this.context_menu_selected_ix = next;
-                            this.scroll_context_menu_selection(cx);
-                            cx.notify();
-                        }
-                        "down" => {
-                            cx.stop_propagation();
-                            let next =
-                                model_for_keys.next_selectable(this.context_menu_selected_ix, 1);
-                            this.context_menu_selected_ix = next;
-                            this.scroll_context_menu_selection(cx);
-                            cx.notify();
-                        }
-                        "tab" => {
-                            cx.stop_propagation();
-                            let direction = if mods.shift { -1 } else { 1 };
+                            let backwards = key == "up" || (key == "tab" && mods.shift);
+                            let direction = if backwards { -1 } else { 1 };
                             this.context_menu_selected_ix = model_for_keys
                                 .next_selectable(this.context_menu_selected_ix, direction);
                             this.scroll_context_menu_selection(cx);
