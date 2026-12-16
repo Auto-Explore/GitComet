@@ -68,6 +68,24 @@ fn panels_can_share_a_side_and_keep_independent_preferences_after_close(
 }
 
 #[gpui::test]
+fn history_rejects_linked_worktree_targets_before_navigation(cx: &mut gpui::TestAppContext) {
+    let fake = FakeWindowHost::new(WindowId::from(2));
+    let host = fake.host();
+    let repo = fake.open_repository("repo");
+    let target = DiffTarget::working_tree("src/file".into(), DiffArea::Unstaged)
+        .in_worktree("linked".into());
+    cx.update(|cx| {
+        let before = fake.requests().len();
+        assert!(matches!(
+            host.open_history_diff(&repo, target, Some(SidePanelPlacement::LeftEdge), cx),
+            Err(HostError::InvalidRequest(_))
+        ));
+        assert_eq!(fake.requests().len(), before);
+        assert!(fake.take_dispatched().is_empty());
+    });
+}
+
+#[gpui::test]
 fn extensions_can_open_a_history_diff_with_or_without_a_placement(cx: &mut gpui::TestAppContext) {
     let fake = FakeWindowHost::new(WindowId::from(2));
     let host = fake.host();

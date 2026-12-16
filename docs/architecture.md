@@ -180,8 +180,10 @@ chooses what to show when a hosted pane clears its target.
 To navigate to History and open its diff, use
 `host.open_history_diff(&repository, target, Some(placement), cx)`. Pass
 `None` to keep History's current choice. This queues navigation through the
-window's usual checks for unsaved edits. The extension API's fake host
-records panel operations in `HostRequest`.
+window's usual checks for unsaved edits. History can show files in the
+repository's own working tree. For a linked working tree, use
+`host.create_diff_pane` and mount its view in a panel. The extension API's
+fake host records panel operations in `HostRequest`.
 
 ## Documents and diff presentation
 

@@ -712,6 +712,11 @@ impl WindowHost {
         cx: &mut App,
     ) -> Result<(), HostError> {
         self.check(repository, cx)?;
+        if target.worktree().is_some() {
+            return Err(HostError::InvalidRequest(
+                "Open a linked worktree diff in a hosted pane".into(),
+            ));
+        }
         self.0.open_history_diff(repository, target, placement, cx)
     }
 
