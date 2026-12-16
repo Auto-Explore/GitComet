@@ -64,12 +64,27 @@ impl SidebarPaneView {
             crate::view::sidebar_details::DetailsOwner::Stash(id.clone())
         });
 
-        let secondary = theme.colors.foreground.secondary;
-        // Short of room, the branch note gives way before the title shortens;
-        // the age keeps its place at the row's end.
-        let line = div()
-            .flex_1()
-            .min_w(px(0.0))
+        // An extension's note follows the title. Short of room the branch
+        // note gives way first, then that note, before the title shortens; an
+        // extension's spans are status before the age, which keeps its place
+        // at the row's end.
+        let extension_note = patch
+            .as_ref()
+            .and_then(|patch| patch.detail.as_ref())
+            .and_then(|detail| {
+                ctx.extension_note(&detail.spans, format!("stash_extension_detail_{index}"), cx)
+            });
+        let notes = ctx.notes(
+            extension_note,
+            Some(ctx.branch_note(
+                format!("stash_branch_{index}"),
+                ("stash_branch_text", index),
+                branch.clone(),
+                cx,
+            )),
+            ctx.part_gap(),
+        );
+        let lead = div()
             .flex()
             .items_center()
             .overflow_hidden()
@@ -92,28 +107,15 @@ impl SidebarPaneView {
                             .render(cx),
                     ),
             )
-            .children(patch.as_ref().and_then(|patch| {
-                ctx.trailing_spans(&patch.trailing, format!("stash_extension_spans_{index}"))
-            }))
-            .child(ctx.gives_way(
-                ctx.branch_note(
-                    format!("stash_branch_{index}"),
-                    ("stash_branch_text", index),
-                    branch.clone(),
-                    cx,
-                ),
-                ctx.part_gap(),
-            ))
-            .when_some(
-                patch.as_ref().and_then(|patch| patch.detail.as_ref()),
-                |line, detail| {
-                    line.child(
-                        ctx.detail_spans(&detail.spans, format!("stash_extension_detail_{index}"))
-                            .text_size(theme.ui_text(12.0))
-                            .text_color(secondary),
-                    )
-                },
-            );
+            .children(notes.map(|notes| ctx.gives_way(notes, ctx.part_gap())));
+        let line = match patch.as_ref().and_then(|patch| {
+            ctx.trailing_spans(&patch.trailing, format!("stash_extension_spans_{index}"))
+        }) {
+            Some(spans) => {
+                ctx.status_line(ctx.label_floor(&title), lead, [spans.into_any_element()])
+            }
+            None => lead.flex_1().min_w(px(0.0)),
+        };
 
         div()
             .id(("stash_sidebar_row", index))

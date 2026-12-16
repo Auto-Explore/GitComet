@@ -66,13 +66,6 @@ pub(in crate::view) fn sidebar_list_row_height(
     ui_scale::design_px_from_percent(sidebar_list_row_height_px(theme), ui_scale_percent)
 }
 
-/// What a two-line row adds to a line for its smaller detail line.
-const SIDEBAR_DETAIL_LINE_PX: f32 = 16.0;
-
-pub(in crate::view) fn sidebar_detail_line_height(ui_scale_percent: u32) -> gpui::Pixels {
-    ui_scale::design_px_from_percent(SIDEBAR_DETAIL_LINE_PX, ui_scale_percent)
-}
-
 /// One line of an item's details: room for a small button.
 const SIDEBAR_DETAILS_LINE_PX: f32 = 22.0;
 /// The gap between an item's last detail line and the next row.

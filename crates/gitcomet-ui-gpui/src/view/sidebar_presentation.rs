@@ -162,39 +162,6 @@ pub(in crate::view) fn branch_row_key(target: &branch_sidebar::BranchMenuTarget)
     }
 }
 
-/// A row's height once extension changes that add or drop a line apply.
-fn row_height(
-    row: &BranchSidebarRow,
-    overrides: Option<&SidebarOverrides>,
-) -> branch_sidebar::RowHeight {
-    use branch_sidebar::RowHeight;
-    // The key allocates, so it is built only for an extension to look up.
-    let change = overrides.and_then(|overrides| overrides.rows.get(&builtin_row_key(row)?));
-    match change {
-        Some(SidebarRowOverride::Replace(replacement)) => {
-            if replacement.detail.is_some() {
-                RowHeight::TwoLine
-            } else {
-                RowHeight::Line
-            }
-        }
-        // A worktree, stash or submodule row shows a decoration's detail as a
-        // note on its own line; the other rows still put it on a second one.
-        Some(SidebarRowOverride::Decorate(patch))
-            if patch.detail.is_some()
-                && !matches!(
-                    row,
-                    BranchSidebarRow::WorktreeItem { .. }
-                        | BranchSidebarRow::StashItem { .. }
-                        | BranchSidebarRow::SubmoduleItem { .. }
-                ) =>
-        {
-            RowHeight::TwoLine
-        }
-        _ => row.height(),
-    }
-}
-
 struct SidebarProjection {
     tree: Rc<[BranchSidebarRow]>,
     pins: Rc<[BranchSidebarRow]>,
@@ -522,7 +489,6 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
                 search,
                 scope,
                 hidden_sections,
-                contributed,
                 badges.clone(),
             );
             cache.projection = Some(SidebarProjection {
@@ -652,7 +618,6 @@ fn project_rows(
     search: Rc<SidebarSearch>,
     scope: Option<&str>,
     hidden_sections: &BTreeSet<String>,
-    contributed: Option<ContributedSections<'_>>,
     badges: WorktreeBadgeIndex,
 ) -> SidebarPresentation {
     let mut pins = search.project(raw_pins);
@@ -755,8 +720,9 @@ fn project_rows(
             )
         })
         .count();
-    let overrides = contributed.map(|contributed| contributed.overrides);
-    let heights = rows.iter().map(|row| row_height(row, overrides)).collect();
+    // Extensions' rows and decorations stay one line, so no override
+    // changes a height.
+    let heights = rows.iter().map(BranchSidebarRow::height).collect();
     SidebarPresentation {
         rows,
         pins,
@@ -904,7 +870,6 @@ fn splice_contributed(
                 label: item.line.label.clone(),
                 search_text: contributed_search_text(item),
                 key: format!("{prefix}/{}", item.line.id).into(),
-                two_line: item.detail.is_some(),
             })
             .collect::<Vec<_>>()
     };
@@ -1117,7 +1082,7 @@ fn drop_emptied_groups(rows: &[BranchSidebarRow], keep: &mut [bool]) {
 }
 
 /// What search matches on a contributed row: its label and the text of its
-/// trailing spans and second line, e.g. a session's agent and place.
+/// trailing spans and detail, e.g. a session's agent and place.
 fn contributed_search_text(row: &SidebarRow) -> SharedString {
     let spans = row
         .line

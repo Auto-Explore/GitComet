@@ -201,7 +201,7 @@ impl SidebarPaneView {
 
         // The name is what the row is for. Short of room it shortens to its
         // floor; then the worktree badge folds to its icon, and what is
-        // left of the row's end goes, to keep that much name.
+        // left of the row's end goes, last first, to keep that much name.
         let mut line = ctx
             .fitted_line(badge_gap_px)
             .flex_1()
@@ -228,10 +228,6 @@ impl SidebarPaneView {
                         ),
                 ),
             )
-            // An extension's spans follow the name.
-            .children(patch.as_ref().and_then(|patch| {
-                ctx.trailing_spans(&patch.trailing, format!("branch_extension_spans_{ix}"))
-            }))
             .children(ctx.sync_marks("branch", ix, divergence_ahead, divergence_behind, upstream));
 
         if is_upstream && section == BranchSection::Remote {
@@ -246,6 +242,13 @@ impl SidebarPaneView {
                     ),
             );
         }
+
+        // An extension's spans, such as a pull request's number, follow the
+        // branch's own status and give way before it; the worktree badge
+        // still ends the row, folding to its icon first.
+        line = line.children(patch.as_ref().and_then(|patch| {
+            ctx.trailing_spans(&patch.trailing, format!("branch_extension_spans_{ix}"))
+        }));
 
         if let Some(path) = worktree_badge_path.clone() {
             let badge = |icon_only: bool, cx: &mut gpui::Context<Self>| {

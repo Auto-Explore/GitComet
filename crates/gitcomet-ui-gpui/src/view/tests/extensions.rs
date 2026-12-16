@@ -218,6 +218,47 @@ fn the_examples_chrome_rows_and_gate_reach_a_main_window(cx: &mut gpui::TestAppC
     assert!(cx.debug_bounds("example_gate").is_none());
 }
 
+/// The example's "Mark reviewed" row is one line: its count is a note after
+/// the label, its copy button follows, and its menu's "⋮" ends the row.
+#[gpui::test]
+fn the_examples_sidebar_row_shows_its_count_as_a_note_on_one_line(cx: &mut gpui::TestAppContext) {
+    cx.update(install_example);
+    let workdir = tempfile::tempdir().unwrap();
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    cx.update(|_window, app| {
+        view.update(app, |this, cx| {
+            test_support::push_test_state(this, state_with_repo(RepoId(1), workdir.path()), cx);
+            // Room for the note beside the label.
+            test_support::set_sidebar_width_for_test(this, px(400.0), cx);
+        });
+        extension_host::window_opened(&view, app);
+    });
+    cx.simulate_resize(gpui::size(px(1400.0), px(900.0)));
+    cx.run_until_parked();
+    test_support::redraw(cx);
+    let header = cx.debug_bounds("sidebar_contribution_header_0").unwrap();
+    let row = cx.debug_bounds("sidebar_contribution_0_0").unwrap();
+    let label = cx.debug_bounds("sidebar_contribution_0_0_label").unwrap();
+    let note = cx
+        .debug_bounds("sidebar_contribution_0_0_detail")
+        .expect("the count as a note");
+    let copy = cx
+        .debug_bounds("sidebar_contribution_0_0_spans_button_0")
+        .expect("the copy button");
+    let actions = cx
+        .debug_bounds("sidebar_contribution_0_0_time_actions")
+        .expect("the menu's slot ends the row");
+    assert_eq!(row.size.height, header.size.height);
+    assert!(label.right() <= note.left() && note.right() <= copy.left());
+    // The "⋮" fits its slot, so it never reaches over the copy button.
+    assert!(copy.right() <= actions.left(), "{copy:?} under {actions:?}");
+    for part in [label, note, copy, actions] {
+        assert!(row.top() <= part.top() && part.bottom() <= row.bottom());
+    }
+}
+
 /// A host opens URLs and files once the calling update has ended, off the
 /// UI thread (tests record the launch instead of starting a browser), and
 /// refuses what must never reach the OS opener.

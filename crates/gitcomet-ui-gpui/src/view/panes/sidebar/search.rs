@@ -873,7 +873,6 @@ mod tests {
             label: "session".into(),
             search_text: "session".into(),
             key: "section:extension:test/sessions/session".into(),
-            two_line: false,
         };
         assert!(is_searchable_branch_row(&item));
         assert!(!is_searchable_branch_row(

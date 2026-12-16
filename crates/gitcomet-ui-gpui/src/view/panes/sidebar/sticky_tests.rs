@@ -2350,8 +2350,8 @@ fn sticky_group_stays_while_selection_moves_to_a_sibling_branch(cx: &mut gpui::T
     );
 }
 
-/// A section of rows an extension places after the worktrees: one-line and
-/// two-line rows, and a group that starts folded. With `header_clicks` its
+/// A section of rows an extension places after the worktrees: rows with and
+/// without a detail, and a group that starts folded. With `header_clicks` its
 /// header has an action of its own, which counts its runs there.
 struct ContributedSection {
     header_clicks: Option<std::rc::Rc<std::cell::Cell<usize>>>,

@@ -57,8 +57,6 @@ impl EmptySection {
 pub(super) enum RowHeight {
     /// One line. Only these rows may stick: the sticky layout stacks lines.
     Line,
-    /// A line plus a smaller detail line under it.
-    TwoLine,
     /// An empty section's card: a title, a pitch and an action.
     Card,
     /// An empty section's card without an action: a title and a pitch.
@@ -309,7 +307,6 @@ pub(super) enum BranchSidebarRow {
         /// The label and the row's other text, which search matches.
         search_text: SharedString,
         key: SharedString,
-        two_line: bool,
     },
     /// A contributed section's collapsible line over some of its rows.
     ContributionGroup {
@@ -478,8 +475,6 @@ impl BranchSidebarRow {
         match self {
             Self::EmptyCard { section } if section.has_action() => RowHeight::Card,
             Self::EmptyCard { .. } => RowHeight::ShortCard,
-            // Built-in rows are one line; only an extension's detail adds a second.
-            Self::ContributionItem { two_line: true, .. } => RowHeight::TwoLine,
             Self::ItemDetails { lines } => RowHeight::Details {
                 lines: u8::try_from(lines.len()).unwrap_or(u8::MAX),
             },

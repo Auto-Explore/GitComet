@@ -146,45 +146,56 @@ impl SidebarPaneView {
             crate::view::sidebar_details::DetailsOwner::Submodule(path.clone())
         });
 
-        // Short of room, the branch gives way first, then the folder, then
-        // the name shortens. The SHA ends every row in one column.
-        let notes = div()
-            .flex()
-            .items_center()
-            .gap(ctx.part_gap())
-            .text_size(theme.ui_text(12.0))
-            .text_color(secondary)
-            .when_some(parent, |notes, parent| {
-                notes.child(
+        // An extension's note follows the name. Short of room the branch
+        // gives way first, then the folder, then that note, then the name
+        // shortens. The SHA ends every row in one column.
+        let parent = parent.map(|parent| {
+            div()
+                .debug_selector(move || format!("submodule_parent_{ix}"))
+                .flex()
+                .items_center()
+                .gap(ctx.gap())
+                .child(
                     div()
-                        .debug_selector(move || format!("submodule_parent_{ix}"))
-                        .min_w(px(0.0))
-                        .overflow_hidden()
-                        .child(
-                            components::TruncatedText::path(parent.clone(), theme.ui_text(12.0))
-                                .id(("submodule_parent_text", ix))
-                                .highlights(search_label_highlights(
-                                    &ctx.filter_query,
-                                    &parent,
-                                    theme.colors.accent.foreground,
-                                ))
-                                .text_color(secondary)
-                                .render(cx),
-                        ),
+                        .debug_selector(move || format!("submodule_parent_dot_{ix}"))
+                        .flex_none()
+                        .child("\u{b7}"),
                 )
-            })
-            // Only a loaded submodule has a HEAD to name.
-            .when(checked_out_head.is_some(), |notes| {
-                notes.child(ctx.gives_way(
-                    ctx.branch_note(
-                        format!("submodule_branch_{ix}"),
-                        ("submodule_branch_text", ix),
-                        branch.clone(),
-                        cx,
-                    ),
-                    ctx.part_gap(),
-                ))
+                .child(
+                    components::TruncatedText::path(parent.clone(), theme.ui_text(12.0))
+                        .id(("submodule_parent_text", ix))
+                        .highlights(search_label_highlights(
+                            &ctx.filter_query,
+                            &parent,
+                            theme.colors.accent.foreground,
+                        ))
+                        .text_color(secondary)
+                        .render(cx),
+                )
+        });
+        // Only a loaded submodule has a HEAD to name.
+        let branch_note = checked_out_head.is_some().then(|| {
+            ctx.branch_note(
+                format!("submodule_branch_{ix}"),
+                ("submodule_branch_text", ix),
+                branch.clone(),
+                cx,
+            )
+        });
+        let extension_note = patch
+            .as_ref()
+            .and_then(|patch| patch.detail.as_ref())
+            .and_then(|detail| {
+                ctx.extension_note(
+                    &detail.spans,
+                    format!("submodule_extension_detail_{ix}"),
+                    cx,
+                )
             });
+        let gap = ctx.part_gap();
+        let notes = ctx
+            .notes(extension_note, ctx.notes(parent, branch_note, gap), gap)
+            .map(|notes| notes.text_size(theme.ui_text(12.0)).text_color(secondary));
         let status_badge = badge_label.map(|badge_label| {
             let invoker = format!("status_{context_menu_invoker}").into();
             div()
@@ -243,10 +254,7 @@ impl SidebarPaneView {
                             .render(cx),
                     ),
             )
-            .children(patch.as_ref().and_then(|patch| {
-                ctx.trailing_spans(&patch.trailing, format!("submodule_extension_spans_{ix}"))
-            }))
-            .child(ctx.gives_way(notes, ctx.part_gap()));
+            .children(notes.map(|notes| ctx.gives_way(notes, gap)));
         // The status stays whole after them, unless the pane is too narrow
         // for it and the name's first letters; then the icon's colour alone
         // says the status.
@@ -260,16 +268,10 @@ impl SidebarPaneView {
                 name_and_notes.flex().items_center().overflow_hidden(),
             ))
             .children(status_badge)
-            .when_some(
-                patch.as_ref().and_then(|patch| patch.detail.as_ref()),
-                |line, detail| {
-                    line.child(
-                        ctx.detail_spans(&detail.spans, format!("submodule_extension_detail_{ix}"))
-                            .text_size(theme.ui_text(12.0))
-                            .text_color(secondary),
-                    )
-                },
-            );
+            // An extension's spans give way before the status.
+            .children(patch.as_ref().and_then(|patch| {
+                ctx.trailing_spans(&patch.trailing, format!("submodule_extension_spans_{ix}"))
+            }));
         let sha = sha.map(|sha| {
             div()
                 .debug_selector(move || format!("submodule_sha_{ix}"))

@@ -39,8 +39,8 @@ mod file_browser_status;
 use file_browser_status::FileBrowserStatusCache;
 // File rows borrow the branch tree's row height: one rhythm for both lists.
 use crate::view::rows::sidebar::{
-    sidebar_detail_line_height, sidebar_details_gap, sidebar_details_line_height,
-    sidebar_list_row_height, sidebar_list_row_height_px,
+    sidebar_details_gap, sidebar_details_line_height, sidebar_list_row_height,
+    sidebar_list_row_height_px,
 };
 
 type FileBrowserRowsCache = std::cell::RefCell<
@@ -2229,7 +2229,6 @@ impl SidebarPaneView {
         // Snapped like the list's own layout, so every row top is a device pixel.
         let metrics = sidebar_sticky::RowMetrics {
             line: f32::from(window.pixel_snap(sidebar_list_row_height(theme, ui_scale_percent))),
-            detail: f32::from(window.pixel_snap(sidebar_detail_line_height(ui_scale_percent))),
             details_line: f32::from(
                 window.pixel_snap(sidebar_details_line_height(ui_scale_percent)),
             ),

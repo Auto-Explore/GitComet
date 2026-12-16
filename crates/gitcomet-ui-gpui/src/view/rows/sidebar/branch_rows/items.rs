@@ -52,7 +52,38 @@ impl SidebarPaneView {
         };
         let patch = ctx.patch_for(gitcomet_extension_api::BuiltinRowKey::Tag(name.to_string()));
         let toggle = ctx.details_toggle(slot, || DetailsOwner::Tag(name.clone()));
-        let row = div()
+        let label = div()
+            .debug_selector(move || format!("tag_label_{ix}"))
+            .min_w(px(0.0))
+            .overflow_hidden()
+            .child(
+                ref_name_text(
+                    name.clone(),
+                    None,
+                    &ctx.filter_query,
+                    label_color,
+                    theme.colors.accent.foreground,
+                    theme.ui_text(14.0),
+                )
+                .render(cx),
+            );
+        // An extension's detail is a note after the name that gives way
+        // before it is cut; its spans are status before the age.
+        let note = patch
+            .and_then(|patch| patch.detail.as_ref())
+            .and_then(|detail| {
+                ctx.extension_note(&detail.spans, format!("tag_extension_detail_{ix}"), cx)
+            });
+        let lead = ctx.name_and_note(label, note);
+        let line = match patch.and_then(|patch| {
+            ctx.trailing_spans(&patch.trailing, format!("tag_extension_spans_{ix}"))
+        }) {
+            Some(spans) => {
+                ctx.status_line(ctx.label_floor(&name), lead, [spans.into_any_element()])
+            }
+            None => lead.flex_1().min_w(px(0.0)),
+        };
+        div()
             .id(("tag_sidebar_row", ix))
             .debug_selector(move || format!("tag_sidebar_row_{ix}"))
             .relative()
@@ -62,30 +93,13 @@ impl SidebarPaneView {
             .gap(ctx.gap())
             .pl(ctx.leaf_indent_px())
             .pr(ctx.trailing_pad())
-            .h(ctx.item_height(patch))
+            .h(ctx.row_height())
             .w_full()
             .interactive_row(row_style, row_state)
             .children(focus_eye)
             .children(ctx.leaf_fold_hint(toggle.as_ref(), row_group.clone()))
             .child(ctx.tree_icon_slot("icons/tag.svg", ctx.icon_primary, BRANCH_TREE_ICON_PX))
-            .child(
-                div()
-                    .debug_selector(move || format!("tag_label_{ix}"))
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .child(
-                        ref_name_text(
-                            name.clone(),
-                            None,
-                            &ctx.filter_query,
-                            label_color,
-                            theme.colors.accent.foreground,
-                            theme.ui_text(14.0),
-                        )
-                        .render(cx),
-                    ),
-            )
+            .child(line)
             .child(ctx.time_or_actions(
                 format!("tag_age_{ix}"),
                 row_group.clone(),
@@ -138,8 +152,7 @@ impl SidebarPaneView {
                     patch.and_then(|patch| patch.tooltip.as_ref()),
                 ),
                 |row, tooltip| row.gitcomet_tooltip(theme, tooltip),
-            );
-        ctx.decorate_item_row(row, patch, format!("tag_detail_{ix}"))
+            )
             .into_any_element()
     }
 
@@ -361,69 +374,60 @@ impl SidebarPaneView {
                 .text_color(color)
                 .render(cx)
         };
-        // Short of room, the folder note takes only what the name leaves,
-        // then the name shortens to its floor. Then the status gives way to
-        // keep that much name, each step an inner line of the next: the
-        // state note first, since the row's icon says the same, then the
-        // changes fold to their total, then the arrows go, then the total.
+        // Short of room, the folder note, then an extension's note take only
+        // what the name leaves, then the name shortens to its floor. Then the
+        // status gives way to keep that much name, each step an inner line of
+        // the next: the state note first, since the row's icon says the same,
+        // then the changes fold to their total, then an extension's spans go,
+        // then the arrows, then the total.
         let gap = ctx.part_gap();
-        let floor = || ctx.name_floor(&label, ROW_NAME_FLOOR_PX);
-        let mut middle = div()
-            .flex()
-            .items_center()
-            .overflow_hidden()
-            .gap(ctx.px(5.0))
-            .child(
-                div()
-                    .debug_selector(move || format!("worktree_path_label_{ix}"))
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .child(
-                        ref_name_text(
-                            label.clone(),
-                            None,
-                            &ctx.filter_query,
-                            name_color,
-                            theme.colors.accent.foreground,
-                            theme.ui_text(14.0),
-                        )
-                        .id(("worktree_path_text", ix))
-                        .render(cx),
-                    ),
-            )
-            .when_some(folder_note, |line, folder| {
-                line.child(
-                    ctx.gives_way(
-                        div()
-                            .debug_selector(move || format!("worktree_folder_note_{ix}"))
-                            .flex()
-                            .items_center()
-                            .gap(ctx.gap())
-                            .child(div().flex_none().child("\u{b7}"))
-                            .child(note_text(folder, theme.colors.foreground.secondary)),
-                        ctx.px(5.0),
-                    ),
-                )
+        let floor = || ctx.label_floor(&label);
+        let folder_note = folder_note.map(|folder| {
+            div()
+                .debug_selector(move || format!("worktree_folder_note_{ix}"))
+                .flex()
+                .items_center()
+                .gap(ctx.gap())
+                .child(div().flex_none().child("\u{b7}"))
+                .child(note_text(folder, theme.colors.foreground.secondary))
+        });
+        // An extension's detail is a note right after the name, e.g. a merge
+        // state, which the row shows nowhere else; the folder gives way first.
+        let extension_note = patch
+            .as_ref()
+            .and_then(|patch| patch.detail.as_ref())
+            .and_then(|detail| {
+                ctx.extension_note(&detail.spans, format!("worktree_extension_detail_{ix}"), cx)
             });
-        let detail = patch.as_ref().and_then(|patch| patch.detail.as_ref());
-        if state_note.is_some() || detail.is_some() {
+        let mut middle = ctx.name_and_note(
+            div()
+                .debug_selector(move || format!("worktree_path_label_{ix}"))
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .child(
+                    ref_name_text(
+                        label.clone(),
+                        None,
+                        &ctx.filter_query,
+                        name_color,
+                        theme.colors.accent.foreground,
+                        theme.ui_text(14.0),
+                    )
+                    .id(("worktree_path_text", ix))
+                    .render(cx),
+                ),
+            ctx.notes(extension_note, folder_note, ctx.px(ROW_NOTE_GAP_PX)),
+        );
+        if let Some((text, color)) = state_note {
             middle = ctx
                 .fitted_line(gap)
                 .child(ctx.lead_box(floor(), middle))
-                .when_some(state_note, |line, (text, color)| {
-                    line.child(
-                        div()
-                            .debug_selector(move || format!("worktree_state_note_{ix}"))
-                            .flex_none()
-                            .child(note_text(text, color)),
-                    )
-                })
-                // An extension's detail reads as one more note, e.g. a merge state.
-                .when_some(detail, |line, detail| {
-                    line.child(
-                        ctx.detail_spans(&detail.spans, format!("worktree_extension_detail_{ix}")),
-                    )
-                });
+                .child(
+                    div()
+                        .debug_selector(move || format!("worktree_state_note_{ix}"))
+                        .flex_none()
+                        .child(note_text(text, color)),
+                );
         }
         let mut outer_floor = floor();
         let mut lone_count = None;
@@ -460,8 +464,9 @@ impl SidebarPaneView {
             .text_color(theme.colors.foreground.secondary)
             .child(ctx.lead_box(outer_floor, middle))
             .children(lone_count)
-            // Push and pull marks sit nearest the time, as on a branch row.
             .children(worktree_sync_marks)
+            // An extension's spans follow the row's own status and give way
+            // before it.
             .children(patch.as_ref().and_then(|patch| {
                 ctx.trailing_spans(&patch.trailing, format!("worktree_extension_spans_{ix}"))
             }));

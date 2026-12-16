@@ -27,8 +27,6 @@ impl StickySlot {
 #[derive(Clone, Copy, Debug, PartialEq)]
 pub(super) struct RowMetrics {
     pub(super) line: f32,
-    /// Added to a line for a [`RowHeight::TwoLine`] row.
-    pub(super) detail: f32,
     /// One line of an item's details, and the gap under the last one.
     pub(super) details_line: f32,
     pub(super) details_gap: f32,
@@ -40,7 +38,6 @@ impl RowMetrics {
     fn height(&self, height: RowHeight) -> f32 {
         match height {
             RowHeight::Line => self.line,
-            RowHeight::TwoLine => self.line + self.detail,
             RowHeight::Card => self.line * Self::CARD_LINES,
             RowHeight::ShortCard => self.line * (Self::CARD_LINES - 1.0),
             RowHeight::Details { lines } => self.details_line * f32::from(lines) + self.details_gap,
@@ -555,13 +552,13 @@ mod tests {
 
     #[test]
     fn rows_taller_than_a_line_move_everything_below_them() {
-        // A decorated row's detail line and an empty section's card are the
-        // rows taller than a line.
+        // An item's details and an empty section's card are the rows taller
+        // than a line.
         use branch_sidebar::RowHeight;
         let rows = [
             RowHeight::Line,
-            RowHeight::TwoLine,
-            RowHeight::TwoLine,
+            RowHeight::Details { lines: 1 },
+            RowHeight::Details { lines: 2 },
             RowHeight::Card,
             RowHeight::Line,
         ];
@@ -570,25 +567,24 @@ mod tests {
             &heights,
             RowMetrics {
                 line: 24.0,
-                detail: 16.0,
                 details_line: 20.0,
                 details_gap: 6.0,
             },
         );
         assert_eq!(
             (0..=rows.len()).map(|ix| tops.top(ix)).collect::<Vec<_>>(),
-            [0.0, 24.0, 64.0, 104.0, 176.0, 200.0]
+            [0.0, 24.0, 50.0, 96.0, 168.0, 192.0]
         );
-        assert_eq!(tops.total(), 200.0);
+        assert_eq!(tops.total(), 192.0);
         assert_eq!(tops.first_at(24.0), 1);
         assert_eq!(tops.first_at(25.0), 2);
         assert_eq!(tops.first_at(500.0), rows.len());
         // Below the viewport the row sticks to its bottom line; in view it
         // sits at its own top.
         assert_eq!(row_y(&tops, 4, 0, 1, 50.0, 100.0), 76.0);
-        assert_eq!(row_y(&tops, 4, 0, 1, 120.0, 100.0), 56.0);
+        assert_eq!(row_y(&tops, 4, 0, 1, 120.0, 100.0), 48.0);
         // Navigating to the card puts its top under one stuck header.
-        assert_eq!(navigation_offset(3, &[0], 100.0, &tops, false), 80.0);
+        assert_eq!(navigation_offset(3, &[0], 100.0, &tops, false), 72.0);
     }
 
     #[test]

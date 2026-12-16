@@ -144,17 +144,21 @@ The [sidebar heading](../crates/gitcomet-ui-gpui/src/view/panes/sidebar/header.r
 
 ## Branch sidebar list
 
-The branch sidebar is one [virtualized list](../crates/gitcomet-ui-kit/src/variable_height_list.rs) that builds only the rows in view; a row is one line, two lines (a contributed row with a detail line, or a tag or git-annex row an extension gives one) or a three-line empty-section card. Worktree, stash and submodule rows stay one line: an extension's detail for them reads as a note after the name.
+The branch sidebar is one [virtualized list](../crates/gitcomet-ui-kit/src/variable_height_list.rs) that builds only the rows in view; a row is one line, an item's open details, or an empty-section card, so every row's height is known before layout. Rows from extensions stay one line too:
+
+- A detail is a "·" note right after the name. It gives way before the name is cut; on a built-in row, the row's own notes give way before it.
+- Trailing spans are one status part, left out before the row's own status.
+- A contributed row's first time span ends the row in the built-in rows' short form, and the menu's "⋮" takes its place on hover.
 
 Extensions add to it from data, never views:
 
 | Extension point | What it does |
 |---|---|
-| `SidebarProvider` | Adds sections of rows, placed before or after a built-in section or at the end. A section's header carries its icon (`icons/box.svg` without one) and, like a built-in header, a fold chevron and the count of its rows; a click folds or unfolds the section. `with_header_action` gives the click something else to do where the section starts, and the chevron still folds it; a header stuck to an edge scrolls to its section instead. Rows can carry a second line, buttons and a right-click menu, and sit in collapsible groups; an empty section can show a caption. |
+| `SidebarProvider` | Adds sections of rows, placed before or after a built-in section or at the end. A section's header carries its icon (`icons/box.svg` without one) and, like a built-in header, a fold chevron and the count of its rows; a click folds or unfolds the section. `with_header_action` gives the click something else to do where the section starts, and the chevron still folds it; a header stuck to an edge scrolls to its section instead. Rows can carry a detail, shown as a note on their line, buttons and a menu, and sit in collapsible groups; an empty section can show a caption. |
 | `SidebarDecorator` | Hides, replaces or decorates built-in rows, branches and whole sections, and adds entries to built-in rows' menus; where two decorate the same row or branch, both decorations show in registration order, and for hiding, replacing and sections the later decorator wins. |
 
 - Both are rebuilt only when their `SlotSignal` revision or the repository changes.
 - [The presentation](../crates/gitcomet-ui-gpui/src/view/sidebar_presentation.rs) splices them in before search, so contributed and hidden rows behave like built-in ones in search, match counts, the collapsed rail, saved collapse state and sticky headers, and a folder left empty goes too.
 - The collapsed rail lists the same sections in the same order: a contributed section has its icon there and opens in the rail's popover, a section an extension hides has none, and a replaced one shows its replacement's. While the sidebar is collapsed the rail asks the providers itself, on the same signals.
 - Apart from what extensions hide, the user hides whole sections, built-in or contributed, by their header keys. [The user-hidden set](../crates/gitcomet-ui-gpui/src/view/panes/sidebar/hidden_sections.rs) is one global preference saved in the session file; a change is sent as one `PreferenceChange` to every main window and the settings window. The row builder leaves a user-hidden section out before search, so it has no rows, rail icon or data request; the worktree list still loads for branch badges.
-- Branch rows stay one line, since they stick to the top. A replaced branch keeps its pins and sticky place but runs the extension's actions instead of checkout.
+- A branch decoration's spans sit after the push and pull marks and before the worktree badge. A replaced branch keeps its pins and sticky place but runs the extension's actions instead of checkout.

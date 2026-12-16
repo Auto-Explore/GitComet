@@ -95,6 +95,22 @@ struct Fit<'a> {
 
 impl Fit<'_> {
     fn open(cx: &mut gpui::TestAppContext) -> Fit<'_> {
+        Self::open_with(cx, Vec::new())
+    }
+
+    /// [`Self::open`] with `extensions` adding to the sidebar.
+    fn open_with(
+        cx: &mut gpui::TestAppContext,
+        extensions: Vec<Box<dyn gitcomet_extension_api::Extension>>,
+    ) -> Fit<'_> {
+        if !extensions.is_empty() {
+            cx.update(|cx| {
+                crate::view::extension_host::install(
+                    gitcomet_extension_api::Registry::build(extensions).unwrap(),
+                    cx,
+                )
+            });
+        }
         let state = fit_fixture();
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         store.replace_snapshot_for_test(state.clone());
@@ -111,7 +127,8 @@ impl Fit<'_> {
                         cx,
                     );
                 });
-            })
+            });
+            crate::view::extension_host::window_opened(&view, app);
         });
         cx.simulate_resize(gpui::size(px(1800.0), px(1800.0)));
         let line = cx.update(|_window, app| {
@@ -415,7 +432,12 @@ fn branch_tag_stash_and_submodule_rows_stay_one_line_in_a_narrow_pane(
         .map(|(row, end)| end_of(&mut fit, row.clone(), end.clone()))
         .collect();
     assert!(fit.part("stash_branch_0".to_string()).is_some());
-    assert!(fit.part(format!("submodule_parent_{submodule}")).is_some());
+    let parent = fit.part(format!("submodule_parent_{submodule}")).unwrap();
+    // The folder is a "·" note like every other note after a name.
+    let dot = fit
+        .part(format!("submodule_parent_dot_{submodule}"))
+        .expect("the folder note's dot");
+    assert!(parent.left() <= dot.left() && dot.right() < parent.right());
     assert!(fit.part(format!("submodule_branch_{submodule}")).is_some());
     assert!(fit.part(format!("submodule_status_{submodule}")).is_some());
 
@@ -469,4 +491,384 @@ fn branch_tag_stash_and_submodule_rows_stay_one_line_in_a_narrow_pane(
     assert_eq!(fit.part("stash_branch_0".to_string()), None);
     assert_eq!(fit.part(format!("submodule_parent_{submodule}")), None);
     assert_eq!(fit.part(format!("submodule_branch_{submodule}")), None);
+}
+
+/// What a coding-agent and a pull-request extension add to the fixture: an
+/// agent session row before the local branches, and on every built-in row a
+/// detail and a pull request number.
+struct Extended;
+
+const AGENT: &str = "sidebar_contribution_0_0";
+
+impl gitcomet_extension_api::Extension for Extended {
+    fn id(&self) -> gitcomet_extension_api::ExtensionId {
+        gitcomet_extension_api::ExtensionId::new("com.example.extended").unwrap()
+    }
+
+    fn register(&self, r: &mut gitcomet_extension_api::Registrar) {
+        use gitcomet_extension_api::*;
+        let text = |text: &str| SidebarSpan::text(text.to_owned(), SidebarTone::Secondary);
+        let noop = || HostedAction::new("Open", |_| {});
+        r.sidebar_provider(
+            "agents",
+            SidebarProvider::new(SlotSignal::default(), move |_, _| {
+                let hour_ago = std::time::SystemTime::now() - std::time::Duration::from_secs(3_600);
+                let session = SidebarRow::new("session", "fix-the-sidebar-row-layout", noop())
+                    .with_icon("icons/box.svg")
+                    .with_icon_tone(SidebarTone::Success)
+                    .with_detail(
+                        SidebarLine::new()
+                            .with(text("Stopped"))
+                            .with(SidebarSpan::time(hour_ago))
+                            .with(text("· Claude Code · ~/git/a-long-project-folder")),
+                    )
+                    .with_trailing(SidebarSpan::text("#1234", SidebarTone::Success))
+                    .with_trailing(SidebarSpan::button("icons/copy.svg", "Copy", noop()))
+                    .with_menu(move |_| vec![HostedMenuItem::action(noop())]);
+                vec![
+                    SidebarSectionRows::new("agents", "Agents", vec![session])
+                        .with_placement(SidebarPlacement::Before(BuiltinSection::LocalBranches)),
+                ]
+            }),
+        );
+        r.sidebar_decorator(
+            "pulls",
+            SidebarDecorator::new(SlotSignal::default(), move |_, _| {
+                let pull = || SidebarSpan::text("#1234", SidebarTone::Success);
+                let patch = || {
+                    SidebarRowOverride::Decorate(
+                        SidebarRowPatch::new()
+                            .with_detail(SidebarLine::new().with(text("merged (squash)")))
+                            .with_trailing(pull()),
+                    )
+                };
+                SidebarOverrides::new()
+                    .with_row(
+                        BuiltinRowKey::Worktree("/tmp/an-unrelated-folder-name".into()),
+                        patch(),
+                    )
+                    .with_row(BuiltinRowKey::Stash(CommitId("c0ffee".into())), patch())
+                    .with_row(
+                        BuiltinRowKey::Submodule("third_party/vendored/parser-library".into()),
+                        patch(),
+                    )
+                    .with_row(
+                        BuiltinRowKey::Tag(
+                            "release-candidate-2026-12-15-with-a-very-long-descriptive-name".into(),
+                        ),
+                        patch(),
+                    )
+                    .with_branch(
+                        BranchRowKey::Local(LONG_BRANCH.into()),
+                        BranchRowOverride::Decorate(BranchRowPatch::new().with_trailing(pull())),
+                    )
+            }),
+        );
+    }
+}
+
+/// A contributed row is one line at every width: its label, its detail as a
+/// note, its trailing spans, then its time in the short form at the row's
+/// end. Short of room the note is cut, then left out, before the label loses
+/// a letter; then the spans go to keep the label's floor. Nothing wraps.
+#[gpui::test]
+fn a_narrow_contributed_row_cuts_then_drops_its_note_before_its_label(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut fit = Fit::open_with(cx, vec![Box::new(Extended)]);
+    let part = |name: &str| format!("{AGENT}_{name}");
+    let note_text = part("detail_text_0");
+
+    fit.at(WIDE);
+    let natural_label = fit.whole(part("label")).size.width;
+    let natural_note = fit.whole(note_text.clone()).size.width;
+    let natural_spans = fit.whole(part("spans")).size.width;
+    let natural_time = fit.whole(part("time")).size.width;
+    let row = fit.whole(AGENT.to_string());
+    let inset = row.right() - fit.whole(part("time")).right();
+
+    let mut seen = [false; 4];
+    for width in sweep() {
+        fit.at(width);
+        let row = fit.whole(AGENT.to_string());
+        let label = fit.whole(part("label"));
+        let note = fit.part(part("detail"));
+        let text = fit.part(note_text.clone());
+        let spans = fit.status(part("spans"), row);
+        let time = fit.whole(part("time"));
+        let label_cut = label.size.width < natural_label;
+        let note_cut = text.is_some_and(|text| text.size.width < natural_note);
+
+        assert_eq!(
+            time.size.width, natural_time,
+            "the time is whole at {width}px"
+        );
+        assert_eq!(
+            row.right() - time.right(),
+            inset,
+            "the time moved at {width}px"
+        );
+        if let Some(spans) = spans {
+            assert_eq!(spans.size.width, natural_spans, "spans cut at {width}px");
+            assert!(
+                label.size.width >= px(60.0).min(natural_label),
+                "spans beside a label under its floor at {width}px"
+            );
+        }
+        if label_cut {
+            assert_eq!(note, None, "a cut label beside a note at {width}px");
+        }
+        let mut parts = vec![label];
+        parts.extend(note);
+        parts.extend(spans);
+        parts.push(time);
+        fit.assert_one_line(width, row, &parts);
+
+        seen[0] |= note_cut && !label_cut;
+        seen[1] |= note.is_none() && !label_cut;
+        seen[2] |= label_cut && spans.is_some();
+        seen[3] |= spans.is_none();
+    }
+    assert_eq!(
+        seen, [true; 4],
+        "the sweep must show: a cut note beside the whole label, no note beside it, \
+         a cut label beside the spans, and the spans gone"
+    );
+}
+
+/// A decoration on a worktree or branch row: its detail is a note right
+/// after the name that outlasts the row's own, and its spans follow the
+/// row's own status and go before the push and pull marks.
+#[gpui::test]
+fn a_decorations_note_and_spans_give_way_in_order_on_worktree_and_branch_rows(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut fit = Fit::open_with(cx, vec![Box::new(Extended)]);
+    let worktree = fit.row(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }));
+    let branch = fit.row(|row| {
+        matches!(
+            row,
+            BranchSidebarRow::Branch {
+                section: BranchSection::Local,
+                ..
+            }
+        )
+    });
+    let name = format!("worktree_path_label_{worktree}");
+    let folder = format!("worktree_folder_note_{worktree}");
+    let note = format!("worktree_extension_detail_{worktree}");
+    let note_text = format!("{note}_text_0");
+    let spans = format!("worktree_extension_spans_{worktree}");
+    let arrows = [
+        format!("worktree_pull_badge_{worktree}"),
+        format!("worktree_push_badge_{worktree}"),
+    ];
+    let branch_spans = format!("branch_extension_spans_{branch}");
+    let branch_arrows = [
+        format!("branch_pull_badge_{branch}"),
+        format!("branch_push_badge_{branch}"),
+    ];
+    let badges = [
+        format!("branch_worktree_badge_{branch}"),
+        format!("branch_worktree_badge_icon_{branch}"),
+    ];
+
+    // Wide enough for the long branch, both notes and all the status.
+    fit.at(1300.0);
+    let natural_note = fit.whole(note_text.clone()).size.width;
+    let wide_note = fit.whole(note.clone());
+    let wide_spans = fit.whole(spans.clone());
+    let time = fit.whole(format!("worktree_activity_{worktree}"));
+    assert!(fit.whole(name.clone()).right() <= wide_note.left());
+    assert!(wide_note.right() <= fit.whole(folder.clone()).left());
+    for arrow in arrows.clone() {
+        assert!(fit.whole(arrow).right() <= wide_spans.left());
+    }
+    assert!(wide_spans.right() <= time.left());
+    let label = fit.whole(format!("sidebar_branch_label_{branch}"));
+    let wide_branch_spans = fit.whole(branch_spans.clone());
+    for arrow in branch_arrows.clone() {
+        let arrow = fit.whole(arrow);
+        assert!(label.right() <= arrow.left() && arrow.right() <= wide_branch_spans.left());
+    }
+    assert!(wide_branch_spans.right() <= fit.whole(badges[0].clone()).left());
+
+    let mut seen = [false; 4];
+    // On up to the wide pane, where the long branch leaves room for notes.
+    for width in (50..=325).map(|step| step as f32 * 4.0) {
+        fit.at(width);
+        let row = fit.whole(format!("worktree_row_81_{worktree}"));
+        let folder_bounds = fit.part(folder.clone());
+        let note_bounds = fit.part(note.clone());
+        let note_whole = fit
+            .part(note_text.clone())
+            .is_some_and(|text| text.size.width >= natural_note);
+        let spans_bounds = fit.status(spans.clone(), row);
+        let [pull, push] = arrows.clone().map(|arrow| fit.status(arrow, row));
+        if !note_whole {
+            assert_eq!(
+                folder_bounds, None,
+                "the folder outlasted the note at {width}px"
+            );
+        }
+        if pull.is_none() || push.is_none() {
+            assert_eq!(spans_bounds, None, "an arrow went first at {width}px");
+        }
+        let mut parts = vec![fit.whole(name.clone())];
+        parts.extend(note_bounds);
+        parts.extend(folder_bounds);
+        fit.assert_one_line(width, row, &parts);
+        if let Some(spans) = spans_bounds {
+            assert_eq!(
+                spans.size.width, wide_spans.size.width,
+                "spans cut at {width}px"
+            );
+            let end = fit.whole(format!("worktree_activity_{worktree}"));
+            fit.assert_one_line(width, row, &[spans, end]);
+        }
+        seen[0] |= note_whole && folder_bounds.is_none();
+        seen[1] |= spans_bounds.is_none() && pull.is_some();
+
+        let row = fit.whole(format!("branch_row_81_{branch}"));
+        let spans_bounds = fit.status(branch_spans.clone(), row);
+        let [pull, push] = branch_arrows.clone().map(|arrow| fit.status(arrow, row));
+        let badge = badges
+            .clone()
+            .into_iter()
+            .find_map(|badge| fit.status(badge, row));
+        if spans_bounds.is_none() {
+            assert_eq!(badge, None, "the worktree badge went first at {width}px");
+        }
+        if pull.is_none() || push.is_none() {
+            assert_eq!(spans_bounds, None, "an arrow went first at {width}px");
+        }
+        let label = fit.whole(format!("sidebar_branch_label_{branch}"));
+        let parts: Vec<_> = [Some(label), pull, push, spans_bounds, badge]
+            .into_iter()
+            .flatten()
+            .collect();
+        fit.assert_one_line(width, row, &parts);
+        seen[2] |= spans_bounds.is_some() && badge.is_none();
+        seen[3] |= spans_bounds.is_none() && pull.is_some();
+    }
+    assert_eq!(
+        seen, [true; 4],
+        "the sweep must show: the note without the folder, the arrows without the \
+         spans, on both rows"
+    );
+}
+
+/// A decoration on a stash, submodule or tag row: its detail is a note right
+/// after the name that outlasts the row's own notes and goes before the name
+/// is cut, its spans stay whole before the row's end, and the row stays one
+/// line.
+#[gpui::test]
+fn a_decorations_note_outlasts_the_rows_own_on_stash_submodule_and_tag_rows(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut fit = Fit::open_with(cx, vec![Box::new(Extended)]);
+    let tag = fit.row(|row| matches!(row, BranchSidebarRow::TagItem { .. }));
+    let submodule = fit.row(|row| matches!(row, BranchSidebarRow::SubmoduleItem { .. }));
+    // (row, name, the extension's note, the row's own notes, the extension's
+    // spans, what ends the row)
+    let rows = [
+        (
+            "stash_sidebar_row_0".to_string(),
+            "stash_title_0".to_string(),
+            "stash_extension_detail_0".to_string(),
+            vec!["stash_branch_0".to_string()],
+            "stash_extension_spans_0".to_string(),
+            "stash_age_0".to_string(),
+        ),
+        (
+            format!("submodule_row_{submodule}"),
+            format!("submodule_label_{submodule}"),
+            format!("submodule_extension_detail_{submodule}"),
+            vec![
+                format!("submodule_parent_{submodule}"),
+                format!("submodule_branch_{submodule}"),
+            ],
+            format!("submodule_extension_spans_{submodule}"),
+            format!("submodule_sha_{submodule}"),
+        ),
+        (
+            format!("tag_sidebar_row_{tag}"),
+            format!("tag_label_{tag}"),
+            format!("tag_extension_detail_{tag}"),
+            Vec::new(),
+            format!("tag_extension_spans_{tag}"),
+            format!("tag_age_{tag}"),
+        ),
+    ];
+
+    fit.at(WIDE);
+    let natural: Vec<_> = rows
+        .iter()
+        .map(|(_, name, note, own, spans, _)| {
+            let name = fit.whole(name.clone());
+            let note_bounds = fit.whole(note.clone());
+            let spans = fit.whole(spans.clone());
+            let mut left = note_bounds.right();
+            for own in own {
+                let own = fit.whole(own.clone());
+                assert!(left <= own.left(), "{own:?} follows the note");
+                left = own.right();
+            }
+            assert!(name.right() <= note_bounds.left() && left <= spans.left());
+            (
+                name.size.width,
+                fit.whole(format!("{note}_text_0")).size.width,
+                spans.size.width,
+            )
+        })
+        .collect();
+
+    let mut seen = [false; 3];
+    for width in sweep() {
+        fit.at(width);
+        for ((row, name, note, own, spans, end), (natural_name, natural_note, natural_spans)) in
+            rows.iter().zip(&natural)
+        {
+            let row_bounds = fit.whole(row.clone());
+            let name_bounds = fit.whole(name.clone());
+            let note_bounds = fit.part(note.clone());
+            let note_whole = fit
+                .part(format!("{note}_text_0"))
+                .is_some_and(|text| text.size.width >= *natural_note);
+            let own_bounds: Vec<_> = own.iter().filter_map(|own| fit.part(own.clone())).collect();
+            let spans_bounds = fit.status(spans.clone(), row_bounds);
+            let end_bounds = fit.whole(end.clone());
+            if !note_whole {
+                assert!(
+                    own_bounds.is_empty(),
+                    "a row's own note outlasted {note} at {width}px"
+                );
+            }
+            if name_bounds.size.width < *natural_name {
+                assert_eq!(note_bounds, None, "{note} beside a cut name at {width}px");
+            }
+            if let Some(spans) = spans_bounds {
+                assert_eq!(
+                    spans.size.width, *natural_spans,
+                    "{spans:?} cut at {width}px"
+                );
+            }
+            let parts: Vec<_> = [name_bounds]
+                .into_iter()
+                .chain(note_bounds)
+                .chain(own_bounds.iter().copied())
+                .chain(spans_bounds)
+                .chain([end_bounds])
+                .collect();
+            fit.assert_one_line(width, row_bounds, &parts);
+            seen[0] |= note_whole && !own.is_empty() && own_bounds.len() < own.len();
+            seen[1] |= note_bounds.is_some() && !note_whole;
+            seen[2] |= spans_bounds.is_none();
+        }
+    }
+    assert_eq!(
+        seen, [true; 3],
+        "the sweep must show: a whole note without the row's own, a cut note, and \
+         spans left out"
+    );
 }

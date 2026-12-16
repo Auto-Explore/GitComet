@@ -250,6 +250,25 @@ remote's.
 Selecting a stash shows **Stash details**, with a **Stash** pill whose menu
 holds the stash's actions.
 
+## Rows that extensions add
+
+Rows an extension adds to the sidebar are one line, like the built-in rows:
+an icon, a name, then the row's detail as a note after a "·", such as
+**Stopped · Claude Code · ~/git/app**. Short of room, the note is cut with an
+ellipsis, then left out, before the name loses a letter.
+
+Marks and buttons the extension puts after the name, such as a pull request
+number, stay whole at the right, and go once the name is at its shortest. A
+time in the row ends it in the short form other rows use, such as **5m**.
+While the pointer is on a row that has a menu, a **⋮** button takes the place
+of the time, or shows at the row's end if it has none.
+
+What an extension adds to a built-in row follows the same rules. Its note
+comes right after the row's name, such as **feature · merged · folder**: the
+row's own notes after it give way first, then the note, before the name is
+cut. Its marks come after the row's own status and go before it. On a branch
+row they sit after the push and pull counts and before the worktree badge.
+
 ## Item details in the sidebar
 
 Click a worktree, branch, stash, submodule or tag row to open its details

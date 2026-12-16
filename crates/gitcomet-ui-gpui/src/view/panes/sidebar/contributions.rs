@@ -403,14 +403,16 @@ impl SidebarPaneView {
     }
 
     /// An extension's row: a contributed one, or one drawn in a built-in
-    /// row's place.
+    /// row's place. One line: its icon, label and detail as a note, its
+    /// trailing spans as status, then its time, which a "⋮" for its menu
+    /// takes the place of on hover.
     pub(in crate::view) fn extension_row(
         ctx: &SidebarRowContext,
         id: String,
         data: &gitcomet_extension_api::SidebarRow,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let theme = AppTheme::current(cx);
+        let theme = ctx.theme;
         let line = &data.line;
         let action = line.action.clone();
         let secondary = line.secondary_action.clone();
@@ -419,57 +421,68 @@ impl SidebarPaneView {
         let menu_open = ctx.active_menu() == Some(&menu_invoker);
         let selector = id.clone();
         let open_selector = format!("{id}_open");
-        let detail_selector = format!("{id}_detail");
-        let label_line = div()
-            .flex()
-            .items_center()
-            .gap(ctx.gap())
-            .min_w(px(0.0))
-            .child(
+        let row_group: SharedString = format!("{id}_group").into();
+        let (content, time) = ctx.contributed_line(&id, data, cx);
+        let time_selector = format!("{id}_time");
+        // The selector is on the drawn text, which hover hides.
+        let time = time.map(|at| {
+            div().flex_none().child(
                 div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .overflow_hidden()
+                    .debug_selector(move || time_selector.clone())
                     .whitespace_nowrap()
-                    .text_ellipsis()
-                    .child(line.label.clone()),
+                    .text_size(theme.ui_text(12.0))
+                    .text_color(theme.colors.foreground.secondary)
+                    .child(ctx.short_time(at)),
             )
-            .when_some(line.mark.clone(), |row, mark| {
-                row.child(crate::view::hosted::row_mark(
-                    &mark,
-                    ui_scale::UiScale::current(cx),
+        });
+        // A row with a menu ends in the "⋮" that opens it, in its time's
+        // place while the pointer is on the row, as built-in rows do.
+        let end = match menu.clone() {
+            Some(menu) => {
+                let invoker = menu_invoker.clone();
+                Some(ctx.end_or_menu_button(
+                    format!("{id}_time_actions"),
+                    row_group.clone(),
+                    time,
+                    menu_open,
+                    false,
+                    move |this, e, window, cx| {
+                        let items = menu(cx);
+                        if items.is_empty() {
+                            return;
+                        }
+                        crate::view::gitcomet_view_requests::open_hosted_menu_deferred(
+                            this.root_view.clone(),
+                            items,
+                            invoker.clone(),
+                            e.position(),
+                            window,
+                            cx,
+                        );
+                    },
+                    cx,
                 ))
-            })
-            .children(ctx.trailing_spans(&line.trailing, format!("{id}_spans")));
-        let detail = data
-            .detail
-            .as_ref()
-            .map(|detail| ctx.detail_line(&detail.spans, detail_selector));
+            }
+            None => time,
+        };
         div()
             .id(SharedString::from(id))
             .debug_selector(move || selector.clone())
+            .group(row_group)
+            .relative()
             .size_full()
             .pl(ctx.leaf_indent_px())
             .pr(ctx.trailing_pad())
             .flex()
             .items_center()
             .gap(ctx.gap())
-            .text_size(theme.ui_text(14.0))
             .when_some(line.icon.clone(), |row, icon| {
                 row.child(ctx.tinted_icon_slot(icon, ctx.icon_tone_color(line.icon_tone)))
             })
-            .child(
-                div()
-                    .when(menu_open, |content| {
-                        content.debug_selector(move || open_selector.clone())
-                    })
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .flex()
-                    .flex_col()
-                    .child(label_line)
-                    .children(detail),
-            )
+            .child(content.when(menu_open, |content| {
+                content.debug_selector(move || open_selector.clone())
+            }))
+            .children(end)
             .when_some(line.tooltip.clone(), |row, tooltip| {
                 row.gitcomet_tooltip(theme, tooltip)
             })

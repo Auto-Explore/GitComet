@@ -9,6 +9,7 @@ mod annex;
 mod branch;
 mod details;
 mod empty_card;
+mod extension;
 mod headers;
 mod items;
 mod stash;
@@ -93,6 +94,8 @@ const ROW_PART_GAP_PX: f32 = 8.0;
 /// The least a note that gives way is drawn at: its mark, about four
 /// characters and an ellipsis. Narrower, it is left out whole.
 const ROW_NOTE_MIN_W_PX: f32 = 48.0;
+/// Between a name and a "·" note after it.
+const ROW_NOTE_GAP_PX: f32 = 5.0;
 /// The least a name keeps before the status after it gives way: three letters
 /// at each end and the ellipsis between them.
 const ROW_NAME_FLOOR_PX: f32 = 60.0;
@@ -681,28 +684,26 @@ impl SidebarRowContext {
         }
     }
 
-    /// A one-line item row's height: a line, plus one when an extension adds
-    /// a detail line under it.
-    pub(in crate::view) fn item_height(
-        &self,
-        patch: Option<&gitcomet_extension_api::SidebarRowPatch>,
-    ) -> Pixels {
-        if patch.is_some_and(|patch| patch.detail.is_some()) {
-            self.row_height() + sidebar_detail_line_height(self.ui_scale_percent)
-        } else {
-            self.row_height()
-        }
-    }
-
-    /// An extension's spans after a row's own content, at the size of the
-    /// row's other trailing text; `None` when there are none.
+    /// An extension's spans as one status part of a row's line, at the size
+    /// of the row's other status text; `None` when there are none.
     pub(in crate::view) fn trailing_spans(
         &self,
         spans: &[gitcomet_extension_api::SidebarSpan],
         selector: String,
     ) -> Option<gpui::Div> {
-        (!spans.is_empty()).then(|| {
-            let elements = self.spans(spans, &selector);
+        self.trailing_spans_but(spans, None, selector)
+    }
+
+    /// [`Self::trailing_spans`] leaving out span `skip`, such as a time drawn
+    /// elsewhere.
+    pub(in crate::view) fn trailing_spans_but(
+        &self,
+        spans: &[gitcomet_extension_api::SidebarSpan],
+        skip: Option<usize>,
+        selector: String,
+    ) -> Option<gpui::Div> {
+        (spans.len() > usize::from(skip.is_some())).then(|| {
+            let elements = self.spans(spans, skip, &selector);
             div()
                 .debug_selector(move || selector.clone())
                 .flex_none()
@@ -710,69 +711,9 @@ impl SidebarRowContext {
                 .items_center()
                 .gap(self.gap())
                 .text_size(self.theme.ui_text(12.0))
+                .text_color(self.theme.colors.foreground.secondary)
                 .children(elements)
         })
-    }
-
-    /// An extension's detail spans after a two-line row's own detail text.
-    pub(in crate::view) fn detail_spans(
-        &self,
-        spans: &[gitcomet_extension_api::SidebarSpan],
-        selector: String,
-    ) -> gpui::Div {
-        let elements = self.spans(spans, &selector);
-        div()
-            .debug_selector(move || selector.clone())
-            .flex_none()
-            .flex()
-            .items_center()
-            .gap(self.gap())
-            .children(elements)
-    }
-
-    /// A line of secondary detail spans, sized to the row's detail line.
-    pub(in crate::view) fn detail_line(
-        &self,
-        spans: &[gitcomet_extension_api::SidebarSpan],
-        selector: String,
-    ) -> gpui::Div {
-        let height = sidebar_detail_line_height(self.ui_scale_percent);
-        let elements = self.spans(spans, &selector);
-        div()
-            .debug_selector(move || selector.clone())
-            .h(height)
-            .line_height(height)
-            .text_size(self.theme.ui_text(12.0))
-            .text_color(self.theme.colors.foreground.secondary)
-            .flex()
-            .items_center()
-            .gap(self.gap())
-            .min_w(px(0.0))
-            .overflow_hidden()
-            .children(elements)
-    }
-
-    /// Adds an extension's decoration to a one-line item row: its spans end
-    /// the row's line, and its detail line wraps under the label as a second
-    /// line, so the row's hover and clicks cover both.
-    pub(in crate::view) fn decorate_item_row(
-        &self,
-        row: gpui::Stateful<gpui::Div>,
-        patch: Option<&gitcomet_extension_api::SidebarRowPatch>,
-        selector: String,
-    ) -> gpui::Stateful<gpui::Div> {
-        let Some(patch) = patch else {
-            return row;
-        };
-        let row = row.children(self.trailing_spans(&patch.trailing, format!("{selector}_spans")));
-        match &patch.detail {
-            Some(detail) => row.flex_wrap().content_center().gap_y(px(0.0)).child(
-                self.detail_line(&detail.spans, selector)
-                    .w_full()
-                    .pl(self.px(BRANCH_TREE_ICON_SLOT_PX + BRANCH_TREE_GAP_PX)),
-            ),
-            None => row,
-        }
     }
 
     /// A row's tooltip with an extension's line after its own, so either
@@ -799,91 +740,93 @@ impl SidebarRowContext {
         }
     }
 
-    /// Spans laid out left to right; text truncates before icons, marks and
-    /// times do.
+    /// Spans laid out left to right, but for span `skip`; text truncates
+    /// before icons, marks and times do.
     /// `id` names the line; a button span's element id and selector derive
     /// from it.
     pub(in crate::view) fn spans(
         &self,
         spans: &[gitcomet_extension_api::SidebarSpan],
+        skip: Option<usize>,
         id: &str,
     ) -> Vec<AnyElement> {
-        let ctx = self;
-        let theme = ctx.theme;
         spans
             .iter()
             .enumerate()
-            .map(|(ix, span)| match span {
-                gitcomet_extension_api::SidebarSpan::Text { text, tone } => div()
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .whitespace_nowrap()
-                    .text_ellipsis()
-                    .text_color(tone_color(theme, *tone))
-                    .child(text.clone())
-                    .into_any_element(),
-                gitcomet_extension_api::SidebarSpan::Icon { path, tone } => ctx
-                    .tinted_icon_slot(path.clone(), tone_color(theme, *tone))
-                    .into_any_element(),
-                gitcomet_extension_api::SidebarSpan::Mark(mark) => div()
-                    .flex_none()
-                    .child(crate::view::hosted::row_mark(
-                        mark,
-                        ui_scale::UiScale::from_percent(ctx.ui_scale_percent)
-                            .with_appearance(theme.metrics),
-                    ))
-                    .into_any_element(),
-                gitcomet_extension_api::SidebarSpan::Time(at) => {
-                    let secs = at
-                        .duration_since(std::time::UNIX_EPOCH)
-                        .map_or(0, |since| since.as_secs() as i64);
-                    div()
-                        .flex_none()
-                        .whitespace_nowrap()
-                        .child(date_time::format_relative_time(secs, ctx.now))
-                        .into_any_element()
-                }
-                gitcomet_extension_api::SidebarSpan::Button {
-                    icon,
-                    tooltip,
-                    action,
-                } => {
-                    let action = action.clone();
-                    let selector = format!("{id}_button_{ix}");
-                    div()
-                        .id(SharedString::from(selector.clone()))
-                        .debug_selector(move || selector.clone())
-                        .flex_none()
-                        .size(ctx.px(BRANCH_TREE_ICON_SLOT_PX + BRANCH_TREE_GAP_PX))
-                        .flex()
-                        .items_center()
-                        .justify_center()
-                        .rounded(px(theme.radii.control))
-                        .control_interaction(
-                            controls::InteractionStyle::new(theme),
-                            controls::InteractionState::default(),
-                        )
-                        .gitcomet_tooltip(theme, tooltip.clone())
-                        .child(
-                            gpui::svg()
-                                .path(icon.clone())
-                                .size(ctx.px(12.0))
-                                .text_color(theme.colors.foreground.secondary),
-                        )
-                        // Its own click, never the row's.
-                        .on_activate(
-                            false,
-                            controls::ControlActivation::Action,
-                            move |_, _, cx| {
-                                cx.stop_propagation();
-                                action.invoke(cx);
-                            },
-                        )
-                        .into_any_element()
-                }
-                _ => div().into_any_element(),
-            })
+            .filter(|(ix, _)| Some(*ix) != skip)
+            .map(|(ix, span)| self.span(span, id, ix))
             .collect()
+    }
+
+    /// Span `ix` of the spans [`Self::spans`] lays out.
+    fn span(&self, span: &gitcomet_extension_api::SidebarSpan, id: &str, ix: usize) -> AnyElement {
+        let ctx = self;
+        let theme = ctx.theme;
+        match span {
+            gitcomet_extension_api::SidebarSpan::Text { text, tone } => div()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .whitespace_nowrap()
+                .text_ellipsis()
+                .text_color(tone_color(theme, *tone))
+                .child(text.clone())
+                .into_any_element(),
+            gitcomet_extension_api::SidebarSpan::Icon { path, tone } => ctx
+                .tinted_icon_slot(path.clone(), tone_color(theme, *tone))
+                .into_any_element(),
+            gitcomet_extension_api::SidebarSpan::Mark(mark) => div()
+                .flex_none()
+                .child(crate::view::hosted::row_mark(
+                    mark,
+                    ui_scale::UiScale::from_percent(ctx.ui_scale_percent)
+                        .with_appearance(theme.metrics),
+                ))
+                .into_any_element(),
+            gitcomet_extension_api::SidebarSpan::Time(at) => div()
+                .flex_none()
+                .whitespace_nowrap()
+                .child(ctx.short_time(*at))
+                .into_any_element(),
+            gitcomet_extension_api::SidebarSpan::Button {
+                icon,
+                tooltip,
+                action,
+            } => {
+                let action = action.clone();
+                let selector = format!("{id}_button_{ix}");
+                div()
+                    .id(SharedString::from(selector.clone()))
+                    .debug_selector(move || selector.clone())
+                    .flex_none()
+                    .size(ctx.px(BRANCH_TREE_ICON_SLOT_PX + BRANCH_TREE_GAP_PX))
+                    .flex()
+                    .items_center()
+                    .justify_center()
+                    .rounded(px(theme.radii.control))
+                    .control_interaction(
+                        controls::InteractionStyle::new(theme),
+                        controls::InteractionState::default(),
+                    )
+                    .gitcomet_tooltip(theme, tooltip.clone())
+                    .child(
+                        gpui::svg()
+                            .path(icon.clone())
+                            .size(ctx.px(12.0))
+                            .text_color(theme.colors.foreground.secondary),
+                    )
+                    // Its own click, never the row's.
+                    .on_activate(
+                        false,
+                        controls::ControlActivation::Action,
+                        move |_, _, cx| {
+                            cx.stop_propagation();
+                            action.invoke(cx);
+                        },
+                    )
+                    .into_any_element()
+            }
+            _ => div().into_any_element(),
+        }
     }
 
     /// An extension icon's colour; the default keeps the sidebar's icon colour.
@@ -1235,8 +1178,45 @@ impl SidebarRowContext {
         extension_key: Option<gitcomet_extension_api::BuiltinRowKey>,
         cx: &mut gpui::Context<SidebarPaneView>,
     ) -> gpui::Div {
+        self.end_or_menu_button(
+            actions_selector,
+            row_group,
+            end,
+            menu_open,
+            details_open,
+            move |this, e, window, cx| {
+                let mut menu = menu.clone();
+                if let Some(key) = &extension_key {
+                    menu = menu.with_extension_items(this.extension_row_menu(key.clone(), cx));
+                }
+                this.open_popover_at(menu, e.position(), window, cx);
+            },
+            cx,
+        )
+    }
+
+    /// [`Self::end_or_actions`] whose button runs `open`, for a menu that is
+    /// not a popover, such as an extension row's.
+    #[allow(clippy::too_many_arguments)]
+    pub(in crate::view) fn end_or_menu_button(
+        &self,
+        actions_selector: String,
+        row_group: SharedString,
+        end: Option<gpui::Div>,
+        menu_open: bool,
+        details_open: bool,
+        open: impl Fn(
+            &mut SidebarPaneView,
+            &ClickEvent,
+            &mut Window,
+            &mut gpui::Context<SidebarPaneView>,
+        ) + 'static,
+        cx: &mut gpui::Context<SidebarPaneView>,
+    ) -> gpui::Div {
         let theme = self.theme;
-        let slot = components::control_height(self.scale);
+        // The button's own scale, density included, so the slot is as wide
+        // as the button and it cannot reach over the status before it.
+        let slot = components::control_height(ui_scale::UiScale::current(cx));
         let button = more_actions_button(
             actions_selector.clone(),
             theme,
@@ -1248,11 +1228,7 @@ impl SidebarRowContext {
             cx,
             move |this: &mut SidebarPaneView, e, window, cx| {
                 cx.stop_propagation();
-                let mut menu = menu.clone();
-                if let Some(key) = &extension_key {
-                    menu = menu.with_extension_items(this.extension_row_menu(key.clone(), cx));
-                }
-                this.open_popover_at(menu, e.position(), window, cx);
+                open(this, e, window, cx);
             },
         )
         .w(slot)

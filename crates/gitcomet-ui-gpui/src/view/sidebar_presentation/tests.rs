@@ -1991,7 +1991,7 @@ mod contributed {
     }
 
     #[test]
-    fn a_detail_line_makes_a_two_line_row() {
+    fn a_detail_keeps_a_contributed_row_one_line() {
         let (state, _) = review_cache_fixture();
         let mut sections = [section("deploys", SidebarPlacement::End, &["one", "two"])];
         sections[0].rows[0] = sections[0].rows[0].clone().with_detail(
@@ -2012,7 +2012,7 @@ mod contributed {
             .filter(|row| matches!(row, BranchSidebarRow::ContributionItem { .. }))
             .map(BranchSidebarRow::height)
             .collect();
-        assert_eq!(heights, [RowHeight::TwoLine, RowHeight::Line]);
+        assert_eq!(heights, [RowHeight::Line, RowHeight::Line]);
     }
 
     use gitcomet_extension_api::{
@@ -2254,7 +2254,7 @@ mod contributed {
     }
 
     #[test]
-    fn a_detail_line_from_an_extension_makes_a_row_two_lines() {
+    fn a_detail_from_an_extension_keeps_a_row_one_line() {
         let (state, collapsed) = with_tags();
         let decorate = SidebarOverrides::new()
             .with_row(
@@ -2265,11 +2265,11 @@ mod contributed {
             )
             .with_row(
                 BuiltinRowKey::Tag("v2".into()),
-                SidebarRowOverride::Replace(Box::new(SidebarRow::new(
-                    "own",
-                    "own",
-                    HostedAction::new("Open", |_| {}),
-                ))),
+                SidebarRowOverride::Replace(Box::new(
+                    SidebarRow::new("own", "own", HostedAction::new("Open", |_| {})).with_detail(
+                        SidebarLine::new().with(SidebarSpan::text("note", Default::default())),
+                    ),
+                )),
             );
         let p = changed(&state, &collapsed, "", &decorate, &[], &[]);
         let heights: Vec<_> = p
@@ -2279,7 +2279,7 @@ mod contributed {
             .filter(|(row, _)| matches!(row, BranchSidebarRow::TagItem { .. }))
             .map(|(_, height)| *height)
             .collect();
-        assert_eq!(heights, [RowHeight::Line, RowHeight::TwoLine]);
+        assert_eq!(heights, [RowHeight::Line, RowHeight::Line]);
     }
 
     fn item_labels(p: &SidebarPresentation) -> Vec<String> {

@@ -178,11 +178,33 @@ impl SidebarPaneView {
         let patch = ctx.patch_for(gitcomet_extension_api::BuiltinRowKey::Annex(
             uuid.to_string(),
         ));
+        // An extension's detail is a note after the name that gives way
+        // first; its spans follow the row's own detail.
+        let note = patch
+            .and_then(|patch| patch.detail.as_ref())
+            .and_then(|detail| {
+                ctx.extension_note(&detail.spans, format!("annex_extension_detail_{ix}"), cx)
+            });
+        let name = div()
+            .min_w(px(0.0))
+            .text_size(theme.ui_text(14.0))
+            .line_clamp(1)
+            .whitespace_nowrap()
+            .child(filtered_label_element(
+                name,
+                None,
+                &ctx.filter_query,
+                theme.colors.foreground.primary,
+                theme.colors.accent.foreground,
+                theme.ui_text(14.0).into(),
+                FontWeight::NORMAL,
+                cx,
+            ));
         let row = div()
             .id(("annex_repository", ix))
             .debug_selector(move || format!("annex_repository_{ix}"))
             .relative()
-            .h(ctx.item_height(patch))
+            .h(ctx.row_height())
             .w_full()
             .flex()
             .items_center()
@@ -191,24 +213,7 @@ impl SidebarPaneView {
             .pr(ctx.trailing_pad())
             .interactive_row(row_style, row_state)
             .child(ctx.tree_icon_slot(icon, icon_color, BRANCH_TREE_ICON_PX))
-            .child(
-                div()
-                    .flex_1()
-                    .min_w(px(0.0))
-                    .text_size(theme.ui_text(14.0))
-                    .line_clamp(1)
-                    .whitespace_nowrap()
-                    .child(filtered_label_element(
-                        name,
-                        None,
-                        &ctx.filter_query,
-                        theme.colors.foreground.primary,
-                        theme.colors.accent.foreground,
-                        theme.ui_text(14.0).into(),
-                        FontWeight::NORMAL,
-                        cx,
-                    )),
-            )
+            .child(ctx.name_and_note(name, note).flex_1().min_w(px(0.0)))
             .child(
                 div()
                     .flex_none()
@@ -216,6 +221,9 @@ impl SidebarPaneView {
                     .text_color(theme.colors.foreground.secondary)
                     .child(detail),
             )
+            .children(patch.and_then(|patch| {
+                ctx.trailing_spans(&patch.trailing, format!("annex_extension_spans_{ix}"))
+            }))
             .on_pointer_click(
                 MouseButton::Right,
                 cx.listener(move |this, e: &MouseDownEvent, window, cx| {
@@ -235,11 +243,10 @@ impl SidebarPaneView {
                     );
                 }),
             );
-        let row = row.when_some(
+        row.when_some(
             ctx.with_extension_tooltip(None, patch.and_then(|patch| patch.tooltip.as_ref())),
             |row, tooltip| row.gitcomet_tooltip(theme, tooltip),
-        );
-        ctx.decorate_item_row(row, patch, format!("annex_detail_{ix}"))
-            .into_any_element()
+        )
+        .into_any_element()
     }
 }
