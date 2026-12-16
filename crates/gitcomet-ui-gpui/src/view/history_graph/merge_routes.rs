@@ -3,16 +3,34 @@ use crate::view::HISTORY_GRAPH_FULL_WIDTH_LANES;
 use std::sync::Arc;
 
 #[derive(Clone, Copy, Debug, Eq, PartialEq)]
-struct ColorSpan {
+pub(in crate::view) struct LanePoint {
+    pub row: u32,
+    pub col: u16,
+    pub color: LaneColorIx,
+}
+
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+struct MergeSpan {
     start: u32,
     end: u32,
+    parent_col: u16,
     color: LaneColorIx,
     shared_only: bool,
 }
 
+impl MergeSpan {
+    fn parent(&self) -> LanePoint {
+        LanePoint {
+            row: self.end,
+            col: self.parent_col,
+            color: self.color,
+        }
+    }
+}
+
 #[derive(Debug, Default, Eq, PartialEq)]
 pub(in crate::view) struct MergeRoutes {
-    colors: Vec<Vec<ColorSpan>>,
+    spans: Vec<Vec<MergeSpan>>,
     gaps: Vec<Vec<SharedEdge>>,
 }
 
@@ -21,15 +39,13 @@ struct SharedEdge {
     start: u32,
     end: u32,
     target: u16,
-    color: LaneColorIx,
     dotted: bool,
 }
 
 pub(in crate::view) struct MergeLane {
     pub gap: usize,
     pub target: u16,
-    pub identity: LaneColorIx,
-    pub color: LaneColorIx,
+    pub parent: LanePoint,
     pub dotted: bool,
     pub starts: bool,
     pub ends: bool,
@@ -49,16 +65,10 @@ impl MergeRoutes {
         }
     }
 
-    fn span(&self, col: usize, boundary: u32) -> Option<&ColorSpan> {
-        let spans = self.colors.get(col)?;
+    fn span(&self, col: usize, boundary: u32) -> Option<&MergeSpan> {
+        let spans = self.spans.get(col)?;
         let index = spans.partition_point(|span| span.end < boundary);
         spans.get(index).filter(|span| span.start < boundary)
-    }
-
-    fn lane_color(&self, col: usize, boundary: u32, fallback: LaneColorIx) -> LaneColorIx {
-        self.span(col, boundary)
-            .filter(|span| !span.shared_only)
-            .map_or(fallback, |span| span.color)
     }
 }
 
@@ -78,11 +88,11 @@ impl RowLayout {
                     .map(move |edge| MergeLane {
                         gap,
                         target: edge.target,
-                        identity: edge.color,
-                        color: self
+                        parent: self
                             .routes
                             .span(usize::from(edge.target), edge.end)
-                            .map_or(edge.color, |span| span.color),
+                            .expect("a separated merge ends at its parent")
+                            .parent(),
                         dotted: edge.dotted,
                         starts: edge.start == row,
                         ends: edge.end == row,
@@ -90,24 +100,45 @@ impl RowLayout {
             })
     }
 
-    pub fn incoming(&self, col: usize, color: LaneColorIx) -> LaneColorIx {
-        self.routes.lane_color(col, self.row, color)
+    fn lane(&self, col: usize, color: LaneColorIx, boundary: u32) -> LanePoint {
+        self.routes
+            .span(col, boundary)
+            .filter(|span| !span.shared_only)
+            .map_or(
+                LanePoint {
+                    row: self.row,
+                    col: col as u16,
+                    color,
+                },
+                MergeSpan::parent,
+            )
     }
 
-    pub fn outgoing(&self, col: usize, color: LaneColorIx) -> LaneColorIx {
-        self.routes.lane_color(col, self.row + 1, color)
+    pub fn incoming(&self, col: usize, color: LaneColorIx) -> LanePoint {
+        self.lane(col, color, self.row)
     }
 
-    pub fn shared_color(&self, edge: &GraphEdge) -> LaneColorIx {
+    pub fn outgoing(&self, col: usize, color: LaneColorIx) -> LanePoint {
+        self.lane(col, color, self.row + 1)
+    }
+
+    pub fn shared_parent(&self, edge: &GraphEdge) -> LanePoint {
         self.routes
             .span(usize::from(edge.to_col), self.row + 1)
-            .map_or(edge.color_ix, |span| span.color)
+            .map_or(
+                LanePoint {
+                    row: self.row,
+                    col: edge.to_col,
+                    color: edge.color_ix,
+                },
+                MergeSpan::parent,
+            )
     }
 }
 
 #[derive(Default)]
 pub(in crate::view) struct MergeRouteBuilder {
-    pending: Vec<Option<(u32, LaneColorIx, bool)>>,
+    pending: Vec<Option<(u32, bool)>>,
     routes: MergeRoutes,
 }
 
@@ -115,9 +146,19 @@ impl MergeRouteBuilder {
     pub fn visit(&mut self, row: usize, transition: &GraphTransition, walk: &GraphWalk) {
         let paint = &transition.paint;
         if !self.pending.is_empty() {
-            self.arrive(row, usize::from(paint.node_col), paint.node_color_ix);
+            self.arrive(
+                row,
+                usize::from(paint.node_col),
+                paint.node_col,
+                paint.node_color_ix,
+            );
             for edge in &paint.joins_in {
-                self.arrive(row, usize::from(edge.from_col), paint.node_color_ix);
+                self.arrive(
+                    row,
+                    usize::from(edge.from_col),
+                    paint.node_col,
+                    paint.node_color_ix,
+                );
             }
         }
         if !paint.is_merge {
@@ -125,12 +166,12 @@ impl MergeRouteBuilder {
         }
         for &(col, lane) in &transition.next {
             if lane.is_active() {
-                self.begin(row, col, lane.color_ix, false);
+                self.begin(row, col, false);
             }
         }
         for edge in paint.shared_parent_edges() {
             let col = usize::from(edge.to_col);
-            let first = self.begin(row, col, edge.color_ix, true);
+            let first = self.begin(row, col, true);
             if let Some(parent) = walk.shared_parent(col, first) {
                 self.separate(row as u32, parent, edge, paint.node_dotted);
             }
@@ -160,40 +201,35 @@ impl MergeRouteBuilder {
                 start,
                 end,
                 target: edge.to_col,
-                color: edge.color_ix,
                 dotted,
             });
             break;
         }
     }
 
-    fn begin(&mut self, row: usize, col: usize, color: LaneColorIx, shared_only: bool) -> bool {
+    fn begin(&mut self, row: usize, col: usize, shared_only: bool) -> bool {
         if self.pending.len() <= col {
             self.pending.resize(col + 1, None);
         }
         if self.pending[col].is_some() {
             return false;
         }
-        self.pending[col] = Some((row as u32, color, shared_only));
+        self.pending[col] = Some((row as u32, shared_only));
         true
     }
 
-    pub fn arrive(&mut self, row: usize, col: usize, color: LaneColorIx) {
-        let Some((start, provisional, shared_only)) =
-            self.pending.get_mut(col).and_then(Option::take)
-        else {
+    pub fn arrive(&mut self, row: usize, col: usize, parent_col: u16, color: LaneColorIx) {
+        let Some((start, shared_only)) = self.pending.get_mut(col).and_then(Option::take) else {
             return;
         };
-        if color == provisional {
-            return;
+        let spans = &mut self.routes.spans;
+        if spans.len() <= col {
+            spans.resize_with(col + 1, Vec::new);
         }
-        let colors = &mut self.routes.colors;
-        if colors.len() <= col {
-            colors.resize_with(col + 1, Vec::new);
-        }
-        colors[col].push(ColorSpan {
+        spans[col].push(MergeSpan {
             start,
             end: row as u32,
+            parent_col,
             color,
             shared_only,
         });

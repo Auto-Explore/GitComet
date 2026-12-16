@@ -3,6 +3,8 @@ use gitcomet_core::domain::{Commit, CommitId};
 use gitcomet_core::history_perf::{self, Work};
 use std::rc::Rc;
 
+mod selection;
+
 fn commit(id: &str, parent_ids: &[&str]) -> Commit {
     Commit {
         id: CommitId(id.into()),
@@ -483,7 +485,6 @@ fn paint_row_with(
                 paint_history_graph(
                     theme,
                     row,
-                    row_ix,
                     &layout,
                     None,
                     true,

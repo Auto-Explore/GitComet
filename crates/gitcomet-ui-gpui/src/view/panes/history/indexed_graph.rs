@@ -450,7 +450,7 @@ impl IndexedGraph {
         columns.resize_with(columns.len().max(col + 1), Vec::new);
         let spans = &mut columns[col];
         if let Some(last) = spans.last_mut().filter(|span| span.last as usize >= row) {
-            if lane.is_active() && last.color == lane.color_ix {
+            if lane.is_active() && !side && last.color == lane.color_ix {
                 return;
             }
             if last.first as usize == row {
@@ -462,8 +462,8 @@ impl IndexedGraph {
         if lane.is_active() && row < self.projection.len() {
             spans.push(LaneSpan {
                 first: row as u32,
-                from_node: lane.starts_at_node(),
-                from_merge: side && lane.starts_at_node(),
+                from_node: side || lane.starts_at_node(),
+                from_merge: side,
                 last: self.projection.len() as u32 - 1,
                 color: lane.color_ix,
             });
@@ -533,7 +533,7 @@ impl IndexedGraph {
             .walk
             .plain_step(row, &parents, self.dotted_rows[raw])?;
         if let Some(routes) = routes {
-            routes.arrive(row, col, color);
+            routes.arrive(row, col, col as u16, color);
         }
         let width = state.walk.width();
         Some(self.label(row, raw, state, col, &[], &[], width))

@@ -182,7 +182,6 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                                     paint_history_graph_band(
                                         theme,
                                         &row.lanes_now,
-                                        10,
                                         &Arc::new(history_graph::MergeRoutes::default()).row(10),
                                         None,
                                         true,
@@ -214,7 +213,6 @@ fn indexed_history_actual_paint_paths_are_bounded_by_displayed_columns(
                                     paint_history_graph(
                                         theme,
                                         &row,
-                                        10,
                                         &Default::default(),
                                         None,
                                         true,

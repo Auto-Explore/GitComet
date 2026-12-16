@@ -2334,7 +2334,6 @@ pub(super) fn history_commit_row_canvas(
                             super::history_graph_paint::paint_history_graph(
                                 theme,
                                 graph_row,
-                                graph_row_ix,
                                 &graph_layout,
                                 connect_from_top_col,
                                 draw_reserved,

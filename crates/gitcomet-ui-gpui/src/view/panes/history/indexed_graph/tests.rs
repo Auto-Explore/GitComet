@@ -8,9 +8,7 @@ fn raw(row: usize) -> [u8; 20] {
     raw
 }
 
-#[test]
-fn a_merge_side_lane_does_not_claim_the_merge_tip_in_the_sidebar() {
-    use crate::view::rows::history_graph_paint as paint;
+fn merge_graph(rows: &[&[usize]]) -> IndexedGraph {
     let cancellation = CancellationToken::new();
     let mut builder = HistoryIndexBuilder::new(
         HistorySnapshot("merge-side".into()),
@@ -18,18 +16,15 @@ fn a_merge_side_lane_does_not_claim_the_merge_tip_in_the_sidebar() {
         20,
     )
     .unwrap();
-    for (row, parents) in [vec![2, 1], vec![3], vec![3], vec![]]
-        .into_iter()
-        .enumerate()
-    {
-        let parents = parents.into_iter().map(raw).collect::<Vec<_>>();
+    for (row, parents) in rows.iter().enumerate() {
+        let parents = parents.iter().copied().map(raw).collect::<Vec<_>>();
         builder
             .push(&raw(row), parents.iter().map(|id| id.as_slice()), false)
             .unwrap();
     }
     let index = builder.finish(&cancellation).unwrap();
     let head = index.commit_id(0).unwrap();
-    let graph = IndexedGraph::build(
+    IndexedGraph::build(
         index,
         &[],
         &[],
@@ -38,7 +33,14 @@ fn a_merge_side_lane_does_not_claim_the_merge_tip_in_the_sidebar() {
         Some(head.as_ref()),
         &cancellation,
     )
-    .unwrap();
+    .unwrap()
+}
+
+#[test]
+fn a_merge_side_lane_does_not_claim_the_merge_tip_in_the_sidebar() {
+    use crate::view::rows::history_graph_paint as paint;
+    let cancellation = CancellationToken::new();
+    let graph = merge_graph(&[&[2, 1], &[3], &[3], &[]]);
     let window = graph.window(0..4, &cancellation).unwrap();
     let side = paint::selected_lane_at(&window.rows, 1, None).unwrap();
     assert_eq!(
@@ -55,6 +57,29 @@ fn a_merge_side_lane_does_not_claim_the_merge_tip_in_the_sidebar() {
     })
     .unwrap();
     assert_eq!(selected.branch, None);
+}
+
+#[test]
+fn a_side_lane_reused_by_the_next_merge_starts_a_new_selection() {
+    use crate::view::rows::history_graph_paint as paint;
+    let cancellation = CancellationToken::new();
+    let graph = merge_graph(&[&[2, 1], &[2], &[4, 3], &[5], &[5], &[]]);
+    let rows = graph.window(0..6, &cancellation).unwrap().rows;
+    assert_eq!(rows[1].node_col, rows[3].node_col);
+    assert_eq!(rows[1].node_color_ix, rows[3].node_color_ix);
+    for (anchor, other) in [(1, 3), (3, 1)] {
+        let page = paint::selected_lane_at(&rows, anchor, None).unwrap();
+        let col = usize::from(rows[anchor].node_col);
+        let color = rows[anchor].node_color_ix;
+        assert!(page.covers(anchor, col, color));
+        assert!(!page.covers(other, col, color));
+        let cached = graph.lane_for_row(anchor, &rows[anchor], None);
+        assert_eq!(cached, page);
+        let offscreen = graph
+            .selected_lane(anchor, None, other, &cancellation)
+            .unwrap();
+        assert_eq!(offscreen, Some(page.relative_to(other)));
+    }
 }
 
 #[test]

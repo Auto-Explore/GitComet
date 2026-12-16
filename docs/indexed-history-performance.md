@@ -64,8 +64,10 @@ cached row cancels an obsolete selection request for the same graph.
 
 The merge node keeps the receiving branch's color. Each line to a parent
 uses the color of that parent, even when it takes over a lane at a branch
-tip or sits outside the current window. The graph walk records color
-corrections as spans between rows. When a parent already has an incoming
+tip or sits outside the current window. The graph walk records the parent
+row, column and color of each merge path. When two branches use the same
+column on opposite sides of a merge, their highlights stop at the junction
+even if they share a color. When a parent already has an incoming
 line, the walk reserves an unused gap between lanes for the merge. The line
 turns into the parent at its own row, passing through any worktree rows.
 Only full gaps that clear both neighboring author discs can carry a

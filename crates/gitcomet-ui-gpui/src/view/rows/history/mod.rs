@@ -948,7 +948,6 @@ fn worktree_uncommitted_history_row(
             super::history_graph_paint::paint_history_graph_band(
                 theme,
                 &band_lanes,
-                visible_ix,
                 &graph_layout,
                 connect_from_top_col,
                 draw_reserved,
