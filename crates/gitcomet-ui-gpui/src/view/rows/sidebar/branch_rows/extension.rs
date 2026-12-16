@@ -39,7 +39,7 @@ impl SidebarRowContext {
         }
         let theme = self.theme;
         let secondary = theme.colors.foreground.secondary;
-        let mut parts: Vec<AnyElement> = vec![div().flex_none().child("\u{b7}").into_any_element()];
+        let mut parts: Vec<AnyElement> = Vec::new();
         let mut run = NoteRun::default();
         for (ix, span) in spans.iter().enumerate().filter(|(ix, _)| Some(*ix) != skip) {
             match span {
@@ -52,36 +52,25 @@ impl SidebarRowContext {
             }
         }
         parts.extend(run.take(self, &selector, cx));
-        Some(
-            div()
-                .debug_selector(move || selector.clone())
-                .flex()
-                .items_center()
-                .gap(self.gap())
-                .text_size(theme.ui_text(12.0))
-                .text_color(secondary)
-                .children(parts),
-        )
+        Some(self.dot_note(selector, parts))
     }
 
-    /// `first`, then `then`, which gives way first, as one note; `gap` must
-    /// be the line's own gap. Either alone is itself.
-    pub(in crate::view) fn notes(
+    pub(super) fn notes(
         &self,
         first: Option<gpui::Div>,
-        then: Option<gpui::Div>,
-        gap: Pixels,
+        second: Option<gpui::Div>,
     ) -> Option<gpui::Div> {
-        match (first, then) {
-            (Some(first), Some(then)) => Some(
+        let gap = self.px(ROW_NOTE_GAP_PX);
+        match (first, second) {
+            (Some(first), Some(second)) => Some(
                 div()
                     .flex()
                     .items_center()
                     .gap(gap)
                     .child(first.min_w(px(0.0)).overflow_hidden())
-                    .child(self.gives_way(then, gap)),
+                    .child(self.gives_way(second, gap)),
             ),
-            (first, then) => first.or(then),
+            (first, second) => first.or(second),
         }
     }
 

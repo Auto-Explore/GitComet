@@ -579,8 +579,42 @@ impl SidebarRowContext {
             .child(components::painted_when(|| false, name.clone()))
     }
 
-    /// The branch a stash was made on, or a submodule has checked out, as a
-    /// note: the branch mark and the name.
+    fn dot_note(&self, selector: String, parts: impl IntoIterator<Item = AnyElement>) -> gpui::Div {
+        div()
+            .debug_selector(|| selector.clone())
+            .flex()
+            .items_center()
+            .gap(self.gap())
+            .text_size(self.theme.ui_text(12.0))
+            .text_color(self.theme.colors.foreground.secondary)
+            .child(
+                div()
+                    .debug_selector(|| format!("{selector}_dot"))
+                    .flex_none()
+                    .child("\u{b7}"),
+            )
+            .children(parts)
+    }
+
+    fn text_note(
+        &self,
+        selector: String,
+        text: components::TruncatedText,
+        cx: &gpui::Context<SidebarPaneView>,
+    ) -> gpui::Div {
+        let text = text
+            .text_color(self.theme.colors.foreground.secondary)
+            .render(cx);
+        self.dot_note(
+            selector,
+            [div()
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .child(text)
+                .into_any_element()],
+        )
+    }
+
     fn branch_note(
         &self,
         selector: String,
@@ -588,28 +622,50 @@ impl SidebarRowContext {
         branch: Option<SharedString>,
         cx: &gpui::Context<SidebarPaneView>,
     ) -> gpui::Div {
-        let secondary = self.theme.colors.foreground.secondary;
-        div()
-            .debug_selector(move || selector.clone())
-            .flex()
-            .items_center()
-            .gap(self.px(3.0))
+        let text = match branch {
+            Some(branch) => components::TruncatedText::new(branch, self.theme.ui_text(12.0))
+                .profile(REF_NAME_TRUNCATION),
+            None => components::TruncatedText::new("detached", self.theme.ui_text(12.0)),
+        }
+        .id(text_id);
+        self.text_note(selector, text, cx)
+    }
+
+    fn state_note(&self, selector: String, text: &'static str, color: gpui::Rgba) -> gpui::Div {
+        self.dot_note(
+            selector,
+            [div()
+                .flex_none()
+                .whitespace_nowrap()
+                .text_color(color)
+                .child(text)
+                .into_any_element()],
+        )
+        .flex_none()
+    }
+
+    fn name_state_notes(
+        &self,
+        name: impl IntoElement,
+        state: Option<gpui::Div>,
+        notes: Option<gpui::Div>,
+    ) -> gpui::Div {
+        let Some(state) = state else {
+            return self.name_and_note(name, notes);
+        };
+        let gap = self.px(ROW_NOTE_GAP_PX);
+        self.fitted_line(gap)
             .child(
-                self.svg_icon("icons/git_branch.svg", secondary, 10.0)
-                    .flex_none(),
+                div()
+                    .h_full()
+                    .min_w(px(0.0))
+                    .flex()
+                    .items_center()
+                    .overflow_hidden()
+                    .child(name),
             )
-            .child(
-                match branch {
-                    Some(branch) => {
-                        components::TruncatedText::new(branch, self.theme.ui_text(12.0))
-                            .profile(REF_NAME_TRUNCATION)
-                    }
-                    None => components::TruncatedText::new("detached", self.theme.ui_text(12.0)),
-                }
-                .id(text_id)
-                .text_color(secondary)
-                .render(cx),
-            )
+            .child(state)
+            .children(notes.map(|notes| self.gives_way(notes, gap)))
     }
 
     pub(in crate::view) fn part_gap(&self) -> Pixels {

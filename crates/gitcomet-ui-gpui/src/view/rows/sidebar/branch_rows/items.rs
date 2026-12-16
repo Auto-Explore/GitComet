@@ -405,7 +405,7 @@ impl SidebarPaneView {
                     .id(("worktree_path_text", ix))
                     .render(cx),
                 ),
-            ctx.notes(extension_note, folder_note, ctx.px(ROW_NOTE_GAP_PX)),
+            ctx.notes(extension_note, folder_note),
         );
         if let Some((text, color)) = state_note {
             middle = ctx

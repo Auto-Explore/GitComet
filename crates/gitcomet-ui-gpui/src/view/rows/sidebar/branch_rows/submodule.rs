@@ -1,5 +1,4 @@
-//! Submodule rows: the folder name, where it lives and its branch, then its
-//! status and the commit it has checked out.
+//! A submodule's name, state, parent folder, branch and checked-out commit.
 
 use super::*;
 
@@ -12,30 +11,40 @@ pub(super) struct SubmoduleRowData {
     pub(super) branch: Option<SharedString>,
 }
 
-/// A status's pill text, or `None` when there is nothing to flag.
-fn status_badge(status: SubmoduleStatus) -> Option<&'static str> {
-    match status {
-        SubmoduleStatus::NotInitialized => Some("Not loaded"),
-        SubmoduleStatus::HeadMismatch => Some("Head mismatch"),
-        SubmoduleStatus::MergeConflict => Some("Conflict"),
-        SubmoduleStatus::MissingMapping => Some("Missing mapping"),
-        SubmoduleStatus::Unknown(_) => Some("Unknown"),
-        SubmoduleStatus::UpToDate => None,
-    }
+struct SubmoduleAppearance {
+    glyph: &'static str,
+    icon_color: gpui::Rgba,
+    note: Option<(&'static str, gpui::Rgba)>,
 }
 
-/// The box icon's colour for a status, shared by the row and its tooltip.
-fn status_icon_color(theme: AppTheme, status: SubmoduleStatus, primary: gpui::Rgba) -> gpui::Rgba {
-    match status {
-        SubmoduleStatus::NotInitialized => with_alpha(
-            theme.colors.foreground.secondary,
-            if theme.is_dark { 0.78 } else { 0.92 },
-        ),
-        SubmoduleStatus::HeadMismatch => theme.colors.status.warning.foreground,
-        SubmoduleStatus::MergeConflict | SubmoduleStatus::MissingMapping => {
-            theme.colors.status.danger.foreground
+impl SubmoduleAppearance {
+    fn new(theme: AppTheme, status: SubmoduleStatus, primary: gpui::Rgba) -> Self {
+        let warning = theme.colors.status.warning.foreground;
+        let danger = theme.colors.status.danger.foreground;
+        let flagged = |word, color| Self {
+            glyph: "icons/warning.svg",
+            icon_color: color,
+            note: Some((word, color)),
+        };
+        match status {
+            SubmoduleStatus::UpToDate => Self {
+                glyph: "icons/box.svg",
+                icon_color: primary,
+                note: None,
+            },
+            SubmoduleStatus::NotInitialized => Self {
+                glyph: "icons/box.svg",
+                icon_color: with_alpha(
+                    theme.colors.foreground.secondary,
+                    if theme.is_dark { 0.78 } else { 0.92 },
+                ),
+                note: Some(("not loaded", theme.colors.foreground.primary)),
+            },
+            SubmoduleStatus::HeadMismatch => flagged("head mismatch", warning),
+            SubmoduleStatus::MergeConflict => flagged("conflict", danger),
+            SubmoduleStatus::MissingMapping => flagged("missing mapping", danger),
+            SubmoduleStatus::Unknown(_) => flagged("unknown", warning),
         }
-        SubmoduleStatus::UpToDate | SubmoduleStatus::Unknown(_) => primary,
     }
 }
 
@@ -104,8 +113,7 @@ impl SidebarPaneView {
         let theme = ctx.theme;
         let repo_id = ctx.repo_id;
         let secondary = theme.colors.foreground.secondary;
-        let icon_color = status_icon_color(theme, status, ctx.icon_primary);
-        let badge_label = status_badge(status);
+        let appearance = SubmoduleAppearance::new(theme, status, ctx.icon_primary);
         let can_open = !matches!(
             status,
             SubmoduleStatus::NotInitialized
@@ -146,32 +154,15 @@ impl SidebarPaneView {
             crate::view::sidebar_details::DetailsOwner::Submodule(path.clone())
         });
 
-        // An extension's note follows the name. Short of room the branch
-        // gives way first, then the folder, then that note, then the name
-        // shortens. The SHA ends every row in one column.
         let parent = parent.map(|parent| {
-            div()
-                .debug_selector(move || format!("submodule_parent_{ix}"))
-                .flex()
-                .items_center()
-                .gap(ctx.gap())
-                .child(
-                    div()
-                        .debug_selector(move || format!("submodule_parent_dot_{ix}"))
-                        .flex_none()
-                        .child("\u{b7}"),
-                )
-                .child(
-                    components::TruncatedText::path(parent.clone(), theme.ui_text(12.0))
-                        .id(("submodule_parent_text", ix))
-                        .highlights(search_label_highlights(
-                            &ctx.filter_query,
-                            &parent,
-                            theme.colors.accent.foreground,
-                        ))
-                        .text_color(secondary)
-                        .render(cx),
-                )
+            let text = components::TruncatedText::path(parent.clone(), theme.ui_text(12.0))
+                .id(("submodule_parent_text", ix))
+                .highlights(search_label_highlights(
+                    &ctx.filter_query,
+                    &parent,
+                    theme.colors.accent.foreground,
+                ));
+            ctx.text_note(format!("submodule_parent_{ix}"), text, cx)
         });
         // Only a loaded submodule has a HEAD to name.
         let branch_note = checked_out_head.is_some().then(|| {
@@ -192,86 +183,43 @@ impl SidebarPaneView {
                     cx,
                 )
             });
-        let gap = ctx.part_gap();
-        let notes = ctx
-            .notes(extension_note, ctx.notes(parent, branch_note, gap), gap)
-            .map(|notes| notes.text_size(theme.ui_text(12.0)).text_color(secondary));
-        let status_badge = badge_label.map(|badge_label| {
-            let invoker = format!("status_{context_menu_invoker}").into();
+        let notes = ctx.notes(extension_note, ctx.notes(parent, branch_note));
+        let state = appearance
+            .note
+            .map(|(word, color)| ctx.state_note(format!("submodule_state_note_{ix}"), word, color));
+        let name_color = if status == SubmoduleStatus::NotInitialized {
+            secondary
+        } else {
+            theme.colors.foreground.primary
+        };
+        let name_and_notes = ctx.name_state_notes(
             div()
-                .id(("submodule_status", ix))
-                .debug_selector(move || format!("submodule_status_{ix}"))
-                .flex_none()
-                .flex()
-                .items_center()
-                .px(ctx.px(4.0))
-                .rounded(px(theme.radii.pill))
-                .border_1()
-                .border_color(with_alpha(
-                    secondary,
-                    if theme.is_dark { 0.32 } else { 0.24 },
-                ))
-                .bg(with_alpha(
-                    theme.colors.surface.panel,
-                    if theme.is_dark { 0.9 } else { 0.7 },
-                ))
-                .text_size(theme.ui_text(11.0))
-                .text_color(secondary)
-                .when(ctx.active_menu() == Some(&invoker), |badge| {
-                    let open = crate::view::lane_colors::ChipColors::menu_open(theme);
-                    badge
-                        .bg(open.bg)
-                        .border_color(open.border)
-                        .text_color(theme.colors.foreground.emphasis)
-                })
-                .on_pointer_click(
-                    MouseButton::Right,
-                    sidebar_menu_click(
-                        menu.clone().invoked_by(invoker),
-                        Some(menu_key.clone()),
-                        cx,
-                    ),
-                )
-                .child(badge_label)
+                .debug_selector(move || format!("submodule_label_{ix}"))
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .child(
+                    components::TruncatedText::new(name.clone(), theme.ui_text(14.0))
+                        .id(("submodule_name_text", ix))
+                        .highlights(search_label_highlights(
+                            &ctx.filter_query,
+                            &name,
+                            theme.colors.accent.foreground,
+                        ))
+                        // Explicit: TruncatedText's deferred measure misses ancestor colours.
+                        .text_color(name_color)
+                        .render(cx),
+                ),
+            state,
+            notes,
+        );
+        let spans = patch.as_ref().and_then(|patch| {
+            ctx.trailing_spans(&patch.trailing, format!("submodule_extension_spans_{ix}"))
         });
-        let name_and_notes = div()
-            .gap(ctx.part_gap())
-            .child(
-                div()
-                    .debug_selector(move || format!("submodule_label_{ix}"))
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .child(
-                        components::TruncatedText::new(name.clone(), theme.ui_text(14.0))
-                            .id(("submodule_name_text", ix))
-                            .highlights(search_label_highlights(
-                                &ctx.filter_query,
-                                &name,
-                                theme.colors.accent.foreground,
-                            ))
-                            // Explicit: TruncatedText's deferred measure misses ancestor colours.
-                            .text_color(theme.colors.foreground.primary)
-                            .render(cx),
-                    ),
-            )
-            .children(notes.map(|notes| ctx.gives_way(notes, gap)));
-        // The status stays whole after them, unless the pane is too narrow
-        // for it and the name's first letters; then the icon's colour alone
-        // says the status.
-        let line = ctx
-            .fitted_line(ctx.part_gap())
-            .flex_1()
-            .min_w(px(0.0))
-            .h_full()
-            .child(ctx.lead_box(
-                ctx.name_floor(&name, ROW_NAME_FLOOR_PX),
-                name_and_notes.flex().items_center().overflow_hidden(),
-            ))
-            .children(status_badge)
-            // An extension's spans give way before the status.
-            .children(patch.as_ref().and_then(|patch| {
-                ctx.trailing_spans(&patch.trailing, format!("submodule_extension_spans_{ix}"))
-            }));
+        let line = ctx.status_line(
+            ctx.label_floor(&name),
+            name_and_notes,
+            spans.map(IntoElement::into_any_element),
+        );
         let sha = sha.map(|sha| {
             div()
                 .debug_selector(move || format!("submodule_sha_{ix}"))
@@ -320,7 +268,12 @@ impl SidebarPaneView {
                 }
             })
             .children(ctx.leaf_fold_hint(toggle.as_ref(), row_group.clone()))
-            .child(ctx.tree_icon_slot("icons/box.svg", icon_color, BRANCH_TREE_ICON_PX))
+            .child(
+                ctx.icon_slot(
+                    ctx.svg_icon(appearance.glyph, appearance.icon_color, BRANCH_TREE_ICON_PX)
+                        .debug_selector(|| format!("submodule_glyph_{}_{ix}", appearance.glyph)),
+                ),
+            )
             .child(line)
             .child(ctx.end_or_actions(
                 format!("submodule_end_{ix}_actions"),
@@ -385,7 +338,7 @@ pub(super) fn submodule_row_tooltip(
     let mut tooltip = RichTooltip::default()
         .icon(
             "icons/box.svg",
-            status_icon_color(theme, submodule.status, icon_primary),
+            SubmoduleAppearance::new(theme, submodule.status, icon_primary).icon_color,
         )
         .text(name, TooltipTone::Title)
         .line()

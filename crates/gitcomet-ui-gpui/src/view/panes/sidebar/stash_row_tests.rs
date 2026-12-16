@@ -201,7 +201,17 @@ fn stash_and_submodule_rows_are_one_line(cx: &mut gpui::TestAppContext) {
                 .is_some()
         );
     }
-    let status: &'static str = format!("submodule_status_{ix}").leak();
+    let status: &'static str = format!("submodule_state_note_{ix}").leak();
+    let note = cx.debug_bounds(status).unwrap();
+    let label = cx
+        .debug_bounds(format!("submodule_label_{ix}").leak())
+        .unwrap();
+    let folder = cx
+        .debug_bounds(format!("submodule_parent_{ix}").leak())
+        .unwrap();
+    assert!(label.right() < note.left() && note.right() < folder.left());
+    let row = format!("submodule_row_{ix}").leak();
+    let resting = crate::test_support::painted_control_quads(cx, row);
     assert_eq!(
         test_support::right_click_menu(cx, &view, status),
         Some(PopoverKind::submodule(
@@ -211,5 +221,5 @@ fn stash_and_submodule_rows_are_one_line(cx: &mut gpui::TestAppContext) {
             },
         ))
     );
-    test_support::assert_active_badge(cx, status);
+    assert_ne!(crate::test_support::painted_control_quads(cx, row), resting);
 }

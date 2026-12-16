@@ -79,32 +79,26 @@ impl SidebarPaneView {
                 branch.clone(),
                 cx,
             )),
-            ctx.part_gap(),
         );
-        let lead = div()
-            .flex()
-            .items_center()
-            .overflow_hidden()
-            .gap(ctx.part_gap())
-            .child(
-                div()
-                    .debug_selector(move || format!("stash_title_{index}"))
-                    .min_w(px(0.0))
-                    .overflow_hidden()
-                    .child(
-                        components::TruncatedText::new(title.clone(), theme.ui_text(14.0))
-                            .id(("stash_title_text", index))
-                            .highlights(search_label_highlights(
-                                &ctx.filter_query,
-                                &title,
-                                theme.colors.accent.foreground,
-                            ))
-                            // Explicit: TruncatedText's deferred measure misses ancestor colours.
-                            .text_color(title_color)
-                            .render(cx),
-                    ),
-            )
-            .children(notes.map(|notes| ctx.gives_way(notes, ctx.part_gap())));
+        let lead = ctx.name_and_note(
+            div()
+                .debug_selector(move || format!("stash_title_{index}"))
+                .min_w(px(0.0))
+                .overflow_hidden()
+                .child(
+                    components::TruncatedText::new(title.clone(), theme.ui_text(14.0))
+                        .id(("stash_title_text", index))
+                        .highlights(search_label_highlights(
+                            &ctx.filter_query,
+                            &title,
+                            theme.colors.accent.foreground,
+                        ))
+                        // Explicit: TruncatedText's deferred measure misses ancestor colours.
+                        .text_color(title_color)
+                        .render(cx),
+                ),
+            notes,
+        );
         let line = match patch.as_ref().and_then(|patch| {
             ctx.trailing_spans(&patch.trailing, format!("stash_extension_spans_{index}"))
         }) {

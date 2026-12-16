@@ -167,9 +167,7 @@ impl Fit<'_> {
         self.cx.debug_bounds(selector.leak())
     }
 
-    /// A status part of `row`, unless the row left it out: one that does
-    /// not fit wraps onto a second line, below what the row shows.
-    fn status(&mut self, selector: String, row: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
+    fn on_line(&mut self, selector: String, row: Bounds<Pixels>) -> Option<Bounds<Pixels>> {
         self.part(selector).filter(|part| part.top() < row.bottom())
     }
 
@@ -242,8 +240,8 @@ fn a_narrow_worktree_row_gives_up_its_folder_then_its_name_then_its_status_in_or
         let row = fit.whole(format!("worktree_row_81_{long}"));
         let name_bounds = fit.whole(name(long));
         let time_bounds = fit.whole(time(long));
-        let [state, breakdown, pull, push] = status.clone().map(|part| fit.status(part, row));
-        let total_bounds = fit.status(total.clone(), row);
+        let [state, breakdown, pull, push] = status.clone().map(|part| fit.on_line(part, row));
+        let total_bounds = fit.on_line(total.clone(), row);
         let name_cut = name_bounds.size.width < natural_name;
 
         // A part of the status is whole or left out, never cut.
@@ -352,10 +350,10 @@ fn a_narrow_branch_row_folds_its_worktree_badge_to_its_icon_to_keep_its_name(
         fit.at(width);
         let row = fit.whole(row_selector.clone());
         let label = fit.whole(format!("sidebar_branch_label_{branch}"));
-        let Some(visible) = fit.status(badge.clone(), row) else {
+        let Some(visible) = fit.on_line(badge.clone(), row) else {
             continue;
         };
-        if let Some(icon) = fit.status(icon.clone(), row) {
+        if let Some(icon) = fit.on_line(icon.clone(), row) {
             assert!(visible.contains(&icon.center()));
             assert!(
                 visible.size.width < natural.size.width,
@@ -432,15 +430,16 @@ fn branch_tag_stash_and_submodule_rows_stay_one_line_in_a_narrow_pane(
         .iter()
         .map(|(row, end)| end_of(&mut fit, row.clone(), end.clone()))
         .collect();
-    assert!(fit.part("stash_branch_0".to_string()).is_some());
-    let parent = fit.part(format!("submodule_parent_{submodule}")).unwrap();
-    // The folder is a "·" note like every other note after a name.
-    let dot = fit
-        .part(format!("submodule_parent_dot_{submodule}"))
-        .expect("the folder note's dot");
-    assert!(parent.left() <= dot.left() && dot.right() < parent.right());
-    assert!(fit.part(format!("submodule_branch_{submodule}")).is_some());
-    assert!(fit.part(format!("submodule_status_{submodule}")).is_some());
+    let state = format!("submodule_state_note_{submodule}");
+    let parent = format!("submodule_parent_{submodule}");
+    let branch_note = format!("submodule_branch_{submodule}");
+    for note in ["stash_branch_0", &state, &parent, &branch_note] {
+        let bounds = fit.whole(note.to_owned());
+        let dot = fit.whole(format!("{note}_dot"));
+        assert!(bounds.left() <= dot.left() && dot.right() < bounds.right());
+    }
+    let state_width = fit.whole(state.clone()).size.width;
+    let name_width = fit.whole(format!("submodule_label_{submodule}")).size.width;
 
     for width in WIDTHS {
         fit.at(width);
@@ -488,17 +487,44 @@ fn branch_tag_stash_and_submodule_rows_stay_one_line_in_a_narrow_pane(
             label.size.width > px(0.0),
             "the submodule keeps a name at {width}px"
         );
-        // The status is whole beside the name, or left out.
-        if let Some(status) = fit.status(format!("submodule_status_{submodule}"), row) {
-            fit.assert_one_line(width, row, &[label, status, sha]);
+        let warning = fit.whole(format!("submodule_glyph_icons/warning.svg_{submodule}"));
+        let status = fit.on_line(state.clone(), row);
+        let folder = fit.on_line(parent.clone(), row);
+        let branch = fit.on_line(branch_note.clone(), row);
+        if let Some(status) = status {
+            assert_eq!(status.size.width, state_width, "state was cut at {width}px");
+            assert_eq!(label.size.width, name_width, "name was cut at {width}px");
+        } else {
+            assert!(
+                folder.is_none() && branch.is_none(),
+                "state went first at {width}px"
+            );
         }
+        assert!(
+            branch.is_none() || folder.is_some(),
+            "folder went first at {width}px"
+        );
+        let parts: Vec<_> = [
+            Some(warning),
+            Some(label),
+            status,
+            folder,
+            branch,
+            Some(sha),
+        ]
+        .into_iter()
+        .flatten()
+        .collect();
+        fit.assert_one_line(width, row, &parts);
     }
 
     // The narrowest pane has no room for the notes that give way.
     fit.at(WIDTHS[0]);
     assert_eq!(fit.part("stash_branch_0".to_string()), None);
-    assert_eq!(fit.part(format!("submodule_parent_{submodule}")), None);
-    assert_eq!(fit.part(format!("submodule_branch_{submodule}")), None);
+    let row = fit.whole(format!("submodule_row_{submodule}"));
+    assert_eq!(fit.on_line(parent, row), None);
+    assert_eq!(fit.on_line(branch_note, row), None);
+    assert_eq!(fit.on_line(state, row), None);
 }
 
 /// What a coding-agent and a pull-request extension add to the fixture: an
@@ -602,7 +628,7 @@ fn a_narrow_contributed_row_cuts_then_drops_its_note_before_its_label(
         let label = fit.whole(part("label"));
         let note = fit.part(part("detail"));
         let text = fit.part(note_text.clone());
-        let spans = fit.status(part("spans"), row);
+        let spans = fit.on_line(part("spans"), row);
         let time = fit.whole(part("time"));
         let label_cut = label.size.width < natural_label;
         let note_cut = text.is_some_and(|text| text.size.width < natural_note);
@@ -703,13 +729,13 @@ fn a_decorations_note_and_spans_give_way_in_order_on_worktree_and_branch_rows(
     for width in (50..=325).map(|step| step as f32 * 4.0) {
         fit.at(width);
         let row = fit.whole(format!("worktree_row_81_{worktree}"));
-        let folder_bounds = fit.part(folder.clone());
-        let note_bounds = fit.part(note.clone());
+        let folder_bounds = fit.on_line(folder.clone(), row);
+        let note_bounds = fit.on_line(note.clone(), row);
         let note_whole = fit
-            .part(note_text.clone())
+            .on_line(note_text.clone(), row)
             .is_some_and(|text| text.size.width >= natural_note);
-        let spans_bounds = fit.status(spans.clone(), row);
-        let [pull, push] = arrows.clone().map(|arrow| fit.status(arrow, row));
+        let spans_bounds = fit.on_line(spans.clone(), row);
+        let [pull, push] = arrows.clone().map(|arrow| fit.on_line(arrow, row));
         if !note_whole {
             assert_eq!(
                 folder_bounds, None,
@@ -735,9 +761,9 @@ fn a_decorations_note_and_spans_give_way_in_order_on_worktree_and_branch_rows(
         seen[1] |= spans_bounds.is_none() && pull.is_some();
 
         let row = fit.whole(format!("branch_row_81_{branch}"));
-        let spans_bounds = fit.status(branch_spans.clone(), row);
-        let [pull, push] = branch_arrows.clone().map(|arrow| fit.status(arrow, row));
-        let badge = fit.status(branch_badge.clone(), row);
+        let spans_bounds = fit.on_line(branch_spans.clone(), row);
+        let [pull, push] = branch_arrows.clone().map(|arrow| fit.on_line(arrow, row));
+        let badge = fit.on_line(branch_badge.clone(), row);
         if spans_bounds.is_none() {
             assert_eq!(badge, None, "the worktree badge went first at {width}px");
         }
@@ -833,12 +859,15 @@ fn a_decorations_note_outlasts_the_rows_own_on_stash_submodule_and_tag_rows(
         {
             let row_bounds = fit.whole(row.clone());
             let name_bounds = fit.whole(name.clone());
-            let note_bounds = fit.part(note.clone());
+            let note_bounds = fit.on_line(note.clone(), row_bounds);
             let note_whole = fit
-                .part(format!("{note}_text_0"))
+                .on_line(format!("{note}_text_0"), row_bounds)
                 .is_some_and(|text| text.size.width >= *natural_note);
-            let own_bounds: Vec<_> = own.iter().filter_map(|own| fit.part(own.clone())).collect();
-            let spans_bounds = fit.status(spans.clone(), row_bounds);
+            let own_bounds: Vec<_> = own
+                .iter()
+                .filter_map(|own| fit.on_line(own.clone(), row_bounds))
+                .collect();
+            let spans_bounds = fit.on_line(spans.clone(), row_bounds);
             let end_bounds = fit.whole(end.clone());
             if !note_whole {
                 assert!(
