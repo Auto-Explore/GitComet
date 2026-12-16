@@ -1473,6 +1473,18 @@ pub trait GitRepository: Send + Sync {
     }
 
     fn stash_create(&self, message: &str, include_untracked: bool) -> Result<()>;
+    fn stash_snapshot(
+        &self,
+        _cancellation: &CancellationToken,
+    ) -> Result<crate::stash::StashSnapshot> {
+        Err(Error::new(ErrorKind::Unsupported("selective stash")))
+    }
+    fn stash_create_selected(
+        &self,
+        _request: &crate::stash::StashRequest,
+    ) -> Result<crate::stash::StashOutcome> {
+        Err(Error::new(ErrorKind::Unsupported("selective stash")))
+    }
     fn stash_list(&self, cancellation: &CancellationToken) -> Result<Vec<StashEntry>>;
 
     fn stash_apply(&self, index: usize) -> Result<()>;
