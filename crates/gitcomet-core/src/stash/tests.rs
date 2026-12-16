@@ -119,6 +119,39 @@ fn reinstating_a_staged_deletion_does_not_duplicate_the_line() {
 }
 
 #[test]
+fn undoing_a_staged_replacement_cannot_add_a_duplicate_original_line() {
+    let diff = StashDiff {
+        staged: Some(snapshot(
+            DiffArea::Staged,
+            "old\n",
+            "replacement\n",
+            "@@ -1 +1 @@\n-old\n+replacement\n",
+        )),
+        unstaged: Some(snapshot(
+            DiffArea::Unstaged,
+            "replacement\n",
+            "old\nextra\n",
+            "@@ -1 +1,2 @@\n-replacement\n+old\n+extra\n",
+        )),
+    };
+    let mut selected = StashLines {
+        unstaged: lines(&[], &[1]),
+        ..Default::default()
+    };
+    assert_eq!(
+        diff.partition(&selected),
+        Err(StashSplitError::Reintroduced { old: 1, new: 1 })
+    );
+    selected.staged = lines(&[1], &[1]);
+    selected.unstaged.old.insert(1);
+    let split = diff.partition(&selected).unwrap();
+    assert_eq!(split.saved.index.as_deref(), Some("replacement\n"));
+    assert_eq!(split.saved.worktree.as_deref(), Some("old\n"));
+    assert_eq!(split.remaining.index.as_deref(), Some("old\n"));
+    assert_eq!(split.remaining.worktree.as_deref(), Some("old\nextra\n"));
+}
+
+#[test]
 fn removing_the_newline_alone_is_rejected_if_it_would_join_two_lines() {
     let diff = StashDiff {
         staged: None,

@@ -138,6 +138,7 @@ impl<'a> Changes<'a> {
     }
 
     fn validate_overlap(&self, selected: &StashLines) -> Result<(), StashSplitError> {
+        let mut cancelled = Vec::new();
         for &line in self
             .staged
             .index_only
@@ -146,19 +147,23 @@ impl<'a> Changes<'a> {
             if selected.staged.new.contains(&line) != selected.unstaged.old.contains(&line) {
                 return Err(StashSplitError::Overlap(line));
             }
+            cancelled.push(line as usize);
         }
         if self.staged.other_only.is_empty() || self.unstaged.other_only.is_empty() {
             return Ok(());
         }
+        let worktree_gap = |gap| gap - cancelled.partition_point(|&line| line <= gap);
         let mut removed = BTreeMap::new();
         for &(gap, line, text) in &self.staged.other_only {
             removed
-                .entry((gap, text))
+                .entry((worktree_gap(gap), text))
                 .or_insert_with(VecDeque::new)
                 .push_back(line);
         }
         for &(gap, new, text) in &self.unstaged.other_only {
-            if let Some(old) = removed.get_mut(&(gap, text)).and_then(VecDeque::pop_front)
+            if let Some(old) = removed
+                .get_mut(&(worktree_gap(gap), text))
+                .and_then(VecDeque::pop_front)
                 && selected.staged.old.contains(&old) != selected.unstaged.new.contains(&new)
             {
                 return Err(StashSplitError::Reintroduced { old, new });
