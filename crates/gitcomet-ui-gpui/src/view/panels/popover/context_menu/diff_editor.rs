@@ -4,6 +4,7 @@ use crate::kit::components::secondary_shortcut;
 
 #[allow(clippy::too_many_arguments)]
 pub(super) fn model(
+    policy: gitcomet_extension_api::DiffPanePolicy,
     context_actions: &[gitcomet_extension_api::HostedAction],
     repo_id: Option<RepoId>,
     area: DiffArea,
@@ -49,7 +50,7 @@ pub(super) fn model(
             },
             icon: Some(line_icon.into()),
             shortcut: line_shortcut.map(Into::into),
-            disabled: lines_patch.is_none(),
+            disabled: !policy.allow_stage || lines_patch.is_none(),
             action: Box::new(ContextMenuAction::ApplyIndexPatch {
                 repo_id,
                 patch: lines_patch.clone().unwrap_or_default(),
@@ -68,7 +69,7 @@ pub(super) fn model(
                 // U, not D: discard must not sit beside S on the keyboard.
                 // Unstage is U too, but only in a staged diff.
                 shortcut: Some("U".into()),
-                disabled: discard_lines_patch.is_none(),
+                disabled: !policy.allow_edit || discard_lines_patch.is_none(),
                 action: Box::new(ContextMenuAction::ApplyWorktreePatch {
                     repo_id,
                     patch: discard_lines_patch.clone().unwrap_or_default(),
@@ -91,7 +92,7 @@ pub(super) fn model(
             },
             icon: Some(hunk_icon.into()),
             shortcut: None,
-            disabled: hunk_patch.is_none(),
+            disabled: !policy.allow_stage || hunk_patch.is_none(),
             action: Box::new(ContextMenuAction::ApplyIndexPatch {
                 repo_id,
                 patch: hunk_patch.clone().unwrap_or_default(),
@@ -108,7 +109,7 @@ pub(super) fn model(
                 },
                 icon: Some("icons/refresh.svg".into()),
                 shortcut: None,
-                disabled: hunk_patch.is_none(),
+                disabled: !policy.allow_edit || hunk_patch.is_none(),
                 action: Box::new(ContextMenuAction::ApplyWorktreePatch {
                     repo_id,
                     patch: hunk_patch.clone().unwrap_or_default(),

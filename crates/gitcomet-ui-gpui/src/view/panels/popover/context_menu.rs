@@ -935,6 +935,7 @@ impl PopoverHost {
                 copy_text,
                 copy_target,
             } => Some(diff_editor::model(
+                self.diff_renderer.read(cx).store.policy,
                 context_actions,
                 *repo_id,
                 *area,
