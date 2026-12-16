@@ -465,11 +465,14 @@ fn switching_views_focuses_the_selected_view_once(cx: &mut gpui::TestAppContext)
     }));
     click_debug_selector(cx, "repository_view_history");
     test_support::redraw(cx);
+    assert!(cx.debug_bounds("history_mode_header").is_some());
     assert!(cx.update(|window, app| {
         view.read(app)
-            .diff_renderer
+            .main_pane
             .read(app)
-            .diff_panel_focus_handle
+            .history_view
+            .read(app)
+            .history_panel_focus_handle
             .is_focused(window)
     }));
 }
