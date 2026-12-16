@@ -4494,6 +4494,53 @@ fn split_workspace(layout: WorkspaceLayout) -> WorkspaceFile {
 }
 
 #[test]
+fn each_workspace_preserves_four_widths_per_side_panel() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("session.json");
+    let mut workspace = serde_json::to_value(split_workspace(WorkspaceLayout::default())).unwrap();
+    let panels = serde_json::json!({
+        "com.example/unreadable": null,
+        "history_diff": { "split_left": 310, "split_right": 500, "left_edge": 620, "right_edge": 390 },
+        "com.example/notes": { "placement": "right_edge", "right_edge": 430, "split_left": "bad" }
+    });
+    workspace["layout"]["side_panels"] = panels;
+    persist_to_path(
+        &path,
+        &serde_json::json!({
+            "version": CURRENT_SESSION_FILE_VERSION,
+            "workspaces": [workspace]
+        }),
+    )
+    .unwrap();
+    let loaded = load_from_path(&path);
+    assert_eq!(loaded.side_panels, loaded.workspaces[0].layout.side_panels);
+    assert_eq!(loaded.side_panels.len(), 2);
+    let mut sizes = loaded.side_panels["history_diff"];
+    for (placement, expected) in SidePanelPlacement::ALL
+        .into_iter()
+        .zip([310, 500, 620, 390])
+    {
+        assert_eq!(sizes.width(placement), Some(expected));
+        sizes.set_width(placement, expected + 10);
+    }
+    for (placement, expected) in SidePanelPlacement::ALL
+        .into_iter()
+        .zip([320, 510, 630, 400])
+    {
+        assert_eq!(sizes.width(placement), Some(expected));
+    }
+    let layout = serde_json::to_value(&loaded.workspaces[0].layout).unwrap();
+    let saved = &layout["side_panels"];
+    assert_eq!(saved["history_diff"]["split_left"], 310);
+    assert_eq!(saved["history_diff"]["split_right"], 500);
+    assert_eq!(saved["history_diff"]["left_edge"], 620);
+    assert_eq!(saved["history_diff"]["right_edge"], 390);
+    assert_eq!(saved["com.example/notes"]["placement"], "right_edge");
+    assert_eq!(saved["com.example/notes"]["right_edge"], 430);
+    assert!(saved["com.example/notes"]["split_left"].is_null());
+}
+
+#[test]
 fn a_workspace_keeps_its_diff_placement() {
     let dir_guard = tempfile::tempdir().expect("create tempdir");
     let path = dir_guard.path().join("session.json");

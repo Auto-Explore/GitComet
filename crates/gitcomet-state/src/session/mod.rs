@@ -40,6 +40,7 @@ pub struct UiSession {
     /// The restored workspace's diff placement and split height.
     pub diff_placement: Option<String>,
     pub history_split_height: Option<u32>,
+    pub side_panels: SidePanelLayouts,
     pub external_diff_window: Option<PortableWindowPlacement>,
     pub theme_mode: Option<String>,
     pub ui_scale_percent: Option<u32>,
@@ -151,6 +152,20 @@ where
 {
     let value = serde_json::Value::deserialize(deserializer)?;
     Ok(serde_json::from_value(value).unwrap_or_default())
+}
+
+fn lenient_map<'de, D, T>(deserializer: D) -> Result<BTreeMap<String, T>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+    T: serde::de::DeserializeOwned,
+{
+    let serde_json::Value::Object(entries) = serde_json::Value::deserialize(deserializer)? else {
+        return Ok(BTreeMap::new());
+    };
+    Ok(entries
+        .into_iter()
+        .filter_map(|(key, value)| serde_json::from_value(value).ok().map(|item| (key, item)))
+        .collect())
 }
 
 /// Every field but `version` loads leniently: a value this build cannot
@@ -364,10 +379,7 @@ pub(crate) struct UiSessionFile {
     external_diff_command: Option<String>,
     #[serde(default, deserialize_with = "lenient")]
     external_merge_command: Option<String>,
-    #[serde(
-        default,
-        deserialize_with = "repository_preferences::lenient_preferences"
-    )]
+    #[serde(default, deserialize_with = "lenient_map")]
     repository_preferences: BTreeMap<String, crate::model::SharedRepositoryPreferences>,
     #[serde(default, deserialize_with = "lenient")]
     repo_history_modes: Option<BTreeMap<String, HistoryModeSetting>>,
@@ -534,6 +546,7 @@ pub fn load_from_path(path: &Path) -> UiSession {
         sidebar_collapsed,
         diff_placement: layout.diff_placement,
         history_split_height: layout.history_split_height,
+        side_panels: layout.side_panels,
         external_diff_window: layout.external_diff_window,
         theme_mode: file.theme_mode,
         ui_scale_percent: file.ui_scale_percent,
