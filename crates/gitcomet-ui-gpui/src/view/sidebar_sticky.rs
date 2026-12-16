@@ -250,17 +250,61 @@ pub(super) struct SidebarStructure {
 }
 
 pub(super) fn header_key(row: &BranchSidebarRow) -> Option<&SharedString> {
+    header_fold(row).map(|(key, _)| key)
+}
+
+pub(super) fn header_fold(row: &BranchSidebarRow) -> Option<(&SharedString, bool)> {
     match row {
-        BranchSidebarRow::SectionHeader { collapse_key, .. }
-        | BranchSidebarRow::ContributionHeader { collapse_key, .. }
-        | BranchSidebarRow::WorktreesHeader { collapse_key, .. }
-        | BranchSidebarRow::SubmodulesHeader { collapse_key, .. }
-        | BranchSidebarRow::AnnexHeader { collapse_key, .. }
-        | BranchSidebarRow::StashHeader { collapse_key, .. }
-        | BranchSidebarRow::TagsHeader { collapse_key, .. }
-        | BranchSidebarRow::RemoteHeader { collapse_key, .. }
-        | BranchSidebarRow::GroupHeader { collapse_key, .. }
-        | BranchSidebarRow::ContributionGroup { collapse_key, .. } => Some(collapse_key),
+        BranchSidebarRow::SectionHeader {
+            collapse_key,
+            collapsed,
+            ..
+        }
+        | BranchSidebarRow::ContributionHeader {
+            collapse_key,
+            collapsed,
+            ..
+        }
+        | BranchSidebarRow::WorktreesHeader {
+            collapse_key,
+            collapsed,
+            ..
+        }
+        | BranchSidebarRow::SubmodulesHeader {
+            collapse_key,
+            collapsed,
+            ..
+        }
+        | BranchSidebarRow::AnnexHeader {
+            collapse_key,
+            collapsed,
+            ..
+        }
+        | BranchSidebarRow::StashHeader {
+            collapse_key,
+            collapsed,
+            ..
+        }
+        | BranchSidebarRow::TagsHeader {
+            collapse_key,
+            collapsed,
+            ..
+        }
+        | BranchSidebarRow::RemoteHeader {
+            collapse_key,
+            collapsed,
+            ..
+        }
+        | BranchSidebarRow::GroupHeader {
+            collapse_key,
+            collapsed,
+            ..
+        }
+        | BranchSidebarRow::ContributionGroup {
+            collapse_key,
+            collapsed,
+            ..
+        } => Some((collapse_key, *collapsed)),
         _ => None,
     }
 }

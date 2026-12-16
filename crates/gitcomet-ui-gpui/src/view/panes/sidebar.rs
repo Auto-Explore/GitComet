@@ -3,6 +3,7 @@ mod details;
 pub(in crate::view) use details::DetailsToggle;
 mod header;
 pub(in crate::view) mod hidden_sections;
+mod keyboard;
 
 pub(in crate::view) struct SidebarHeaderChanged;
 
@@ -387,6 +388,42 @@ impl SidebarExtensionTabs {
 /// A visible-row list and the indices of its rows the file search matches.
 type FileSearchMatchRows = (Rc<[FileBrowserVisibleRow]>, Rc<[usize]>);
 
+struct ClickedWorktree {
+    repo_id: RepoId,
+    path: PathBuf,
+    tip: Option<CommitId>,
+}
+
+impl ClickedWorktree {
+    fn source_changed(&self, previous: &AppState, next: &AppState) -> bool {
+        if next.active_repo != Some(self.repo_id) {
+            return false;
+        }
+        let source = |state: &AppState| {
+            let listing = state
+                .repos
+                .iter()
+                .find(|repo| repo.id == self.repo_id)
+                .map(|repo| (repo.lifetime(), repo.worktrees_rev));
+            let tab = state
+                .repos
+                .iter()
+                .find(|repo| repo.spec.workdir == self.path)
+                .map(|repo| {
+                    (
+                        repo.id,
+                        repo.lifetime(),
+                        repo.head_branch_rev,
+                        repo.branches_rev,
+                        repo.detached_head_commit.clone(),
+                    )
+                });
+            (listing, tab)
+        };
+        previous.active_repo != next.active_repo || source(previous) != source(next)
+    }
+}
+
 pub(in super::super) struct SidebarPaneView {
     /// Tabs contributed after Branches and Files; `None` without any.
     extension_tabs: Option<SidebarExtensionTabs>,
@@ -420,6 +457,7 @@ pub(in super::super) struct SidebarPaneView {
     state: Arc<AppState>,
     active_repo_index: ActiveRepoIndex,
     pub(in crate::view) sidebar_focus: gpui::FocusHandle,
+    keyboard_row: Option<keyboard::Cursor>,
     _ui_model_subscription: gpui::Subscription,
     documents: crate::view::documents::buffers::DocumentOwner,
     _documents_subscription: gpui::Subscription,
@@ -470,7 +508,7 @@ pub(in super::super) struct SidebarPaneView {
     sidebar_request_fingerprint: SidebarRequestFingerprint,
     pub(in super::super) active_context_menu_invoker: Option<SharedString>,
     selected_branch: Option<SelectedBranch>,
-    clicked_worktree: Option<(RepoId, PathBuf)>,
+    clicked_worktree: Option<ClickedWorktree>,
     /// The day a tag's age falls on is read in this timezone.
     pub(in super::super) timezone: date_time::Timezone,
     /// How an item's details write a full date.
@@ -619,7 +657,11 @@ impl SidebarPaneView {
                 this.active_repo_index.get(&next),
                 &mut this.sidebar_presentation_cache,
             );
-            let should_notify = next_fingerprint != this.notify_fingerprint;
+            let head_changed = this
+                .clicked_worktree
+                .as_ref()
+                .is_some_and(|clicked| clicked.source_changed(&this.state, &next));
+            let should_notify = next_fingerprint != this.notify_fingerprint || head_changed;
             let repo_changed =
                 this.notify_fingerprint.active_repo_id != next_fingerprint.active_repo_id;
 
@@ -630,6 +672,10 @@ impl SidebarPaneView {
             }
             this.sync_shared_sidebar_preferences(&next, cx);
             this.state = next;
+            if head_changed && let Some(mut clicked) = this.clicked_worktree.take() {
+                clicked.tip = this.worktree_head(&clicked.path);
+                this.clicked_worktree = Some(clicked);
+            }
             if this
                 .explorer_pending_focus
                 .as_ref()
@@ -651,6 +697,7 @@ impl SidebarPaneView {
             // Reflect the newly-active repo's stored search query in the input.
             // Guarded by repo change so it never fights per-keystroke edits.
             if repo_changed {
+                this.keyboard_row = None;
                 this.sticky_context = None;
                 this.pending_sidebar_navigation = None;
                 this.sidebar_scroll_animation = None;
@@ -767,6 +814,7 @@ impl SidebarPaneView {
             state,
             active_repo_index: ui_model.read(cx).active_repo_index.clone(),
             sidebar_focus: cx.focus_handle().tab_stop(true),
+            keyboard_row: None,
             _ui_model_subscription: subscription,
             documents,
             _documents_subscription: documents_subscription,
@@ -956,9 +1004,9 @@ impl SidebarPaneView {
             return (!repo.is_bare() && history_primary_selection(repo).is_some())
                 .then_some(&repo.spec.workdir);
         };
-        let (id, path) = self.clicked_worktree.as_ref()?;
-        (*id == repo.id && self.listed_worktree(path)?.head.as_ref() == Some(commit))
-            .then_some(path)
+        let clicked = self.clicked_worktree.as_ref()?;
+        (clicked.repo_id == repo.id && clicked.tip.as_ref() == Some(commit))
+            .then_some(&clicked.path)
     }
 
     /// Remote branch tooltips date each tip from the ref metadata, which reads
@@ -1021,6 +1069,12 @@ impl SidebarPaneView {
             .ready()?
             .iter()
             .find(|worktree| worktree.path == path)
+    }
+
+    pub(in crate::view) fn worktree_head(&self, path: &std::path::Path) -> Option<CommitId> {
+        self.open_repo_for_workdir(path)
+            .and_then(RepoState::head_commit_id)
+            .or_else(|| self.listed_worktree(path)?.head.clone())
     }
 
     pub(in super::super) fn worktree_change_counts(
@@ -1566,6 +1620,12 @@ impl SidebarPaneView {
                 .map(contributions::SidebarContributions::sections),
             repo.and_then(|repo| self.open_details.input(repo)),
         )?;
+        if self.collapsed_popover_section.is_none()
+            && let Some(cursor) = &mut self.keyboard_row
+            && !cursor.restore(&presentation.row_keys)
+        {
+            self.keyboard_row = None;
+        }
         self.update_sticky_context(&presentation);
         Some(presentation)
     }
@@ -1702,6 +1762,7 @@ impl SidebarPaneView {
         let history = self
             .visible_file_history(cx)
             .filter(|_| self.file_history_selected);
+        let branches = history.is_none() && contributed.is_none() && mode == SidebarMode::Branches;
         let content = match (history, contributed, mode) {
             (Some(pane), _, _) => div()
                 .flex_1()
@@ -1730,6 +1791,9 @@ impl SidebarPaneView {
             .track_focus(&self.sidebar_focus)
             .capture_any_mouse_down(cx.listener(Self::focus_sidebar_on_press))
             .on_key_down(cx.listener(Self::on_sidebar_key_down))
+            .when(branches, |pane| {
+                pane.on_key_down(cx.listener(Self::on_branch_key_down))
+            })
             .child(tab_bar)
             .child(content)
     }
@@ -2405,9 +2469,8 @@ impl SidebarPaneView {
     /// Focus a worktree in the log: its uncommitted-changes row when it has
     /// changes, otherwise the commit its HEAD points at.
     ///
-    /// HEAD comes from the worktree listing rather than the dirty scan, because
-    /// the scan skips this tab's own worktree and omits clean ones entirely. The
-    /// listing is loaded by the time a row in it can be clicked.
+    /// An open tab knows the current HEAD even while the worktree listing
+    /// still shows the branch's previous tip.
     pub(in super::super) fn reveal_worktree_in_history(
         &mut self,
         repo_id: RepoId,
@@ -2415,12 +2478,14 @@ impl SidebarPaneView {
         is_current: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        let head = self
-            .listed_worktree(&path)
-            .and_then(|tree| tree.head.clone());
+        let head = self.worktree_head(&path);
         self.selected_branch = None;
         self.selected_branch_pin_key = None;
-        self.clicked_worktree = Some((repo_id, path.clone()));
+        self.clicked_worktree = Some(ClickedWorktree {
+            repo_id,
+            path: path.clone(),
+            tip: head.clone(),
+        });
         let root_view = self.root_view.clone();
         cx.defer(move |cx| {
             let _ = root_view.request(
@@ -2778,6 +2843,8 @@ mod sticky;
 
 #[cfg(test)]
 mod details_tests;
+#[cfg(test)]
+mod keyboard_tests;
 #[cfg(test)]
 mod row_fit_tests;
 #[cfg(test)]

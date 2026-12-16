@@ -290,6 +290,11 @@ or clicking inside its details also reveals the item in the history. A
 double-click still runs the row's action, such as checking out a branch or
 applying a stash.
 
+In the focused Branches list, use **Up** and **Down** to move between rows.
+**Space** toggles details without changing the Git log selection. **Enter**
+on a worktree, branch, stash or tag moves focus to its row in the Git log.
+See [Sidebar navigation](shortcuts.md#sidebar-navigation) for the other keys.
+
 Several rows can stay open at once. Each open item shares a background with
 its details. Hovering an open item highlights just its top line.
 Right-clicking that line keeps it highlighted while the menu is open.

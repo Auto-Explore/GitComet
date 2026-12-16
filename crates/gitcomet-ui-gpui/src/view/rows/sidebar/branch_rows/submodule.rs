@@ -150,9 +150,7 @@ impl SidebarPaneView {
         let patch = ctx.patch_for(menu_key.clone()).cloned();
         let menu =
             PopoverKind::submodule(repo_id, SubmodulePopoverKind::Menu { path: path.clone() });
-        let toggle = ctx.details_toggle(slot, || {
-            crate::view::sidebar_details::DetailsOwner::Submodule(path.clone())
-        });
+        let toggle = ctx.details_toggle(slot);
 
         let parent = parent.map(|parent| {
             let text = components::TruncatedText::path(parent.clone(), theme.ui_text(12.0))

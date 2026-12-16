@@ -115,9 +115,7 @@ impl SidebarPaneView {
             cx,
         );
         let gap = ctx.part_gap();
-        let toggle = ctx.details_toggle(slot, || {
-            crate::view::sidebar_details::DetailsOwner::Branch(target.clone())
-        });
+        let toggle = ctx.details_toggle(slot);
         let pin_marker = surface == SidebarRowSurface::Pins && depth == 0;
         // The fold arrow takes the slot while the pointer is on the row; a
         // pin's marker gives it the room.

@@ -55,9 +55,7 @@ impl SidebarPaneView {
         let patch = ctx
             .patch_for(gitcomet_extension_api::BuiltinRowKey::Stash(id.clone()))
             .cloned();
-        let toggle = ctx.details_toggle(slot, || {
-            crate::view::sidebar_details::DetailsOwner::Stash(id.clone())
-        });
+        let toggle = ctx.details_toggle(slot);
 
         // An extension's note follows the title. Short of room the branch
         // note gives way first, then that note, before the title shortens; an

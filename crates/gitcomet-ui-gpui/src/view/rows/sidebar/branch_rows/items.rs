@@ -2,7 +2,6 @@
 
 use super::*;
 use crate::view::branch_sidebar::worktree_change_kinds;
-use crate::view::sidebar_details::DetailsOwner;
 
 impl SidebarRowContext {
     fn change_mark(&self, icon: &'static str, color: gpui::Rgba, count: usize) -> gpui::Div {
@@ -75,7 +74,7 @@ impl SidebarPaneView {
             name: Some(name.to_string()),
         };
         let patch = ctx.patch_for(gitcomet_extension_api::BuiltinRowKey::Tag(name.to_string()));
-        let toggle = ctx.details_toggle(slot, || DetailsOwner::Tag(name.clone()));
+        let toggle = ctx.details_toggle(slot);
         let label = div()
             .debug_selector(move || format!("tag_label_{ix}"))
             .min_w(px(0.0))
@@ -314,7 +313,7 @@ impl SidebarPaneView {
         let lane = ctx.lane_colors.listed_worktree(listed, open_worktree_repo);
         let row_group: SharedString = format!("worktree_row_{}_{}", repo_id.0, ix).into();
         let row_debug_selector = row_group.as_ref().to_owned();
-        let toggle = ctx.details_toggle(slot, || DetailsOwner::Worktree(path.clone()));
+        let toggle = ctx.details_toggle(slot);
         let (row_style, row_state) = ctx.item_row_look(slot, selected, context_menu_active);
         let details_open = ctx.entry_open(slot);
         let (dirty_counts, worktree_sync_marks) = if details_open {
@@ -516,10 +515,7 @@ impl SidebarPaneView {
                             &path,
                             branch.as_deref(),
                             local,
-                            this.open_repo_for_workdir(&path)
-                                .and_then(RepoState::head_commit_id)
-                                .as_ref()
-                                .or_else(|| this.listed_worktree(&path)?.head.as_ref()),
+                            this.worktree_head(&path).as_ref(),
                             &activity,
                             is_active,
                             detached,

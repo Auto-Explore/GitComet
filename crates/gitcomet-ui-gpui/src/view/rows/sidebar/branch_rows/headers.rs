@@ -8,17 +8,22 @@ const REMOTE_HIDDEN_IN_HISTORY_TOOLTIP: &str =
     "Hidden from the history graph (right-click to show it again)";
 
 impl SidebarPaneView {
-    pub(super) fn activate_section_header(
+    pub(in crate::view) fn activate_section_header(
         &mut self,
-        fold: &SectionFold,
+        key: &SharedString,
+        collapsed: bool,
         stuck: bool,
         cx: &mut gpui::Context<Self>,
     ) {
-        if fold.collapsed || !stuck {
-            self.set_active_repo_collapse_key(fold.fold_key(), !fold.collapsed, cx);
+        if collapsed || !stuck {
+            self.set_active_repo_collapse_key(
+                branch_sidebar::section_fold_storage_key(key).into(),
+                !collapsed,
+                cx,
+            );
         }
-        if fold.collapsed || stuck {
-            self.navigate_sidebar_header(fold.collapse_key.clone(), cx);
+        if collapsed || stuck {
+            self.navigate_sidebar_header(key.clone(), cx);
         }
     }
 
@@ -77,12 +82,12 @@ impl SidebarPaneView {
             .gitcomet_tooltip(theme, tooltip.clone())
             .on_activate(
                 false,
-                ctx.header_activation,
+                controls::ControlActivation::Composite,
                 cx.listener(move |this, e: &ClickEvent, _w, cx| {
                     if !e.standard_click() || e.click_count() != 1 {
                         return;
                     }
-                    this.activate_section_header(&fold, stuck, cx);
+                    this.activate_section_header(&fold.collapse_key, fold.collapsed, stuck, cx);
                 }),
             )
             .on_pointer_click(
@@ -155,12 +160,12 @@ impl SidebarPaneView {
             .gitcomet_tooltip(theme, "Stashes (Right-click for actions)".into())
             .on_activate(
                 false,
-                ctx.header_activation,
+                controls::ControlActivation::Composite,
                 cx.listener(move |this, e: &ClickEvent, _w, cx| {
                     if !e.standard_click() || e.click_count() != 1 {
                         return;
                     }
-                    this.activate_section_header(&fold, stuck, cx);
+                    this.activate_section_header(&fold.collapse_key, fold.collapsed, stuck, cx);
                 }),
             )
             .on_pointer_click(
@@ -232,12 +237,12 @@ impl SidebarPaneView {
             .gitcomet_tooltip(theme, "Tags (Right-click for actions)".into())
             .on_activate(
                 false,
-                ctx.header_activation,
+                controls::ControlActivation::Composite,
                 cx.listener(move |this, e: &ClickEvent, _w, cx| {
                     if !e.standard_click() || e.click_count() != 1 {
                         return;
                     }
-                    this.activate_section_header(&fold, stuck, cx);
+                    this.activate_section_header(&fold.collapse_key, fold.collapsed, stuck, cx);
                 }),
             )
             .on_pointer_click(
@@ -312,7 +317,12 @@ impl SidebarPaneView {
                         false,
                         controls::ControlActivation::Nested,
                         cx.listener(move |this, _, _, cx| {
-                            this.activate_section_header(&toggle, stuck, cx);
+                            this.activate_section_header(
+                                &toggle.collapse_key,
+                                toggle.collapsed,
+                                stuck,
+                                cx,
+                            );
                         }),
                     ),
             )
@@ -338,14 +348,19 @@ impl SidebarPaneView {
             })
             .on_activate(
                 false,
-                ctx.header_activation,
+                controls::ControlActivation::Composite,
                 cx.listener(move |this, e: &ClickEvent, _w, cx| {
                     if !e.standard_click() || e.click_count() != 1 {
                         return;
                     }
                     match &action {
                         Some(action) if !stuck && !fold.collapsed => action.invoke(cx),
-                        _ => this.activate_section_header(&fold, stuck, cx),
+                        _ => this.activate_section_header(
+                            &fold.collapse_key,
+                            fold.collapsed,
+                            stuck,
+                            cx,
+                        ),
                     }
                 }),
             )
@@ -413,12 +428,12 @@ impl SidebarPaneView {
             .gitcomet_tooltip(theme, "Worktrees (Add / Refresh / Open / Remove)".into())
             .on_activate(
                 false,
-                ctx.header_activation,
+                controls::ControlActivation::Composite,
                 cx.listener(move |this, e: &ClickEvent, _w, cx| {
                     if !e.standard_click() || e.click_count() != 1 {
                         return;
                     }
-                    this.activate_section_header(&fold, stuck, cx);
+                    this.activate_section_header(&fold.collapse_key, fold.collapsed, stuck, cx);
                 }),
             )
             .on_pointer_click(
@@ -495,12 +510,12 @@ impl SidebarPaneView {
             .gitcomet_tooltip(theme, "Submodules (Add / Update / Open / Remove)".into())
             .on_activate(
                 false,
-                ctx.header_activation,
+                controls::ControlActivation::Composite,
                 cx.listener(move |this, e: &ClickEvent, _w, cx| {
                     if !e.standard_click() || e.click_count() != 1 {
                         return;
                     }
-                    this.activate_section_header(&fold, stuck, cx);
+                    this.activate_section_header(&fold.collapse_key, fold.collapsed, stuck, cx);
                 }),
             )
             .on_pointer_click(
@@ -669,7 +684,7 @@ impl SidebarPaneView {
             })
             .on_activate(
                 false,
-                ctx.header_activation,
+                controls::ControlActivation::Composite,
                 cx.listener(move |this, e: &ClickEvent, _w, cx| {
                     if !e.standard_click() || e.click_count() != 1 {
                         return;
@@ -923,7 +938,7 @@ impl SidebarPaneView {
             )
             .on_activate(
                 false,
-                ctx.header_activation,
+                controls::ControlActivation::Composite,
                 cx.listener(move |this, e: &ClickEvent, _w, cx| {
                     if !e.standard_click() || e.click_count() != 1 {
                         return;

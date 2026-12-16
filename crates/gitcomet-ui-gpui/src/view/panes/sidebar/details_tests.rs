@@ -41,7 +41,7 @@ fn open_sidebar(cx: &mut gpui::TestAppContext) -> Opened<'_> {
     open_with_state(cx, details_fixture())
 }
 
-fn open_with_state(cx: &mut gpui::TestAppContext, state: Arc<AppState>) -> Opened<'_> {
+pub(super) fn open_with_state(cx: &mut gpui::TestAppContext, state: Arc<AppState>) -> Opened<'_> {
     let (store, events) = AppStore::new_test(Arc::new(TestBackend));
     store.replace_snapshot_for_test(state.clone());
     let (view, cx) =
@@ -58,7 +58,10 @@ fn open_with_state(cx: &mut gpui::TestAppContext, state: Arc<AppState>) -> Opene
     (store, view, pane, cx)
 }
 
-fn rows(pane: &Entity<SidebarPaneView>, cx: &mut gpui::VisualTestContext) -> SidebarPresentation {
+pub(super) fn rows(
+    pane: &Entity<SidebarPaneView>,
+    cx: &mut gpui::VisualTestContext,
+) -> SidebarPresentation {
     cx.update(|_, app| pane.update(app, |pane, _| pane.branch_sidebar_presentation_cached()))
         .expect("the branch list is built")
 }
@@ -90,7 +93,7 @@ fn branch_ix(
 }
 
 /// Whether the row after `ix` is its details.
-fn has_details(
+pub(super) fn has_details(
     pane: &Entity<SidebarPaneView>,
     cx: &mut gpui::VisualTestContext,
     ix: usize,
@@ -101,15 +104,15 @@ fn has_details(
     )
 }
 
-fn bounds(cx: &mut gpui::VisualTestContext, selector: String) -> Option<Bounds<Pixels>> {
+pub(super) fn bounds(cx: &mut gpui::VisualTestContext, selector: String) -> Option<Bounds<Pixels>> {
     cx.debug_bounds(selector.leak())
 }
 
-fn stash_row(cx: &mut gpui::VisualTestContext, index: usize) -> Bounds<Pixels> {
+pub(super) fn stash_row(cx: &mut gpui::VisualTestContext, index: usize) -> Bounds<Pixels> {
     bounds(cx, format!("stash_sidebar_row_{index}")).expect("the stash row is painted")
 }
 
-fn click(cx: &mut gpui::VisualTestContext, at: Point<Pixels>, click_count: usize) {
+pub(super) fn click(cx: &mut gpui::VisualTestContext, at: Point<Pixels>, click_count: usize) {
     cx.simulate_event(MouseDownEvent {
         position: at,
         modifiers: gpui::Modifiers::default(),
@@ -133,7 +136,7 @@ fn ops_rev(store: &AppStore) -> u64 {
 }
 
 /// The commit the history was last asked to reveal, once the store has it.
-fn revealed(store: &AppStore, id: &CommitId) -> bool {
+pub(super) fn revealed(store: &AppStore, id: &CommitId) -> bool {
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     loop {
         if store.snapshot().repos[0]
@@ -910,7 +913,7 @@ fn open_worktree_details_show_fresh_counts_without_replacing_the_rows(
     assert!(std::rc::Rc::ptr_eq(&opened.rows, &rows(&pane, cx).rows));
 }
 
-fn details_with_submodule() -> Arc<AppState> {
+pub(super) fn details_with_submodule() -> Arc<AppState> {
     let mut state = details_fixture();
     let repo = &mut Arc::make_mut(&mut state).repos[0];
     repo.submodules = Loadable::Ready(Arc::new(vec![gitcomet_core::domain::Submodule {

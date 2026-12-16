@@ -297,6 +297,19 @@ impl SidebarPaneView {
             .map(|contributions| Rc::clone(&contributions.overrides))
     }
 
+    pub(super) fn contributed_row_data(
+        &self,
+        section: usize,
+        group: Option<usize>,
+        row: usize,
+    ) -> Option<&gitcomet_extension_api::SidebarRow> {
+        let section = self.contributions.as_ref()?.sections.get(section)?;
+        match group {
+            Some(group) => section.groups.get(group)?.rows.get(row),
+            None => section.rows.get(row),
+        }
+    }
+
     pub(in crate::view) fn contributed_row(
         &self,
         ctx: &SidebarRowContext,
@@ -305,15 +318,7 @@ impl SidebarPaneView {
         row: usize,
         cx: &mut gpui::Context<Self>,
     ) -> AnyElement {
-        let Some(data) = self
-            .contributions
-            .as_ref()
-            .and_then(|p| p.sections.get(section))
-            .and_then(|s| match group {
-                Some(group) => s.groups.get(group)?.rows.get(row),
-                None => s.rows.get(row),
-            })
-        else {
+        let Some(data) = self.contributed_row_data(section, group, row) else {
             return div().into_any_element();
         };
         let id = match group {
@@ -363,7 +368,11 @@ impl SidebarPaneView {
             )
             .on_activate(
                 false,
-                controls::ControlActivation::Action,
+                if self.collapsed_popover_section.is_some() {
+                    controls::ControlActivation::Action
+                } else {
+                    controls::ControlActivation::Composite
+                },
                 cx.listener(move |view, _, _, cx| {
                     view.toggle_active_repo_collapse_key(collapse_key.clone(), cx);
                 }),

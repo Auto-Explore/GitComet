@@ -351,8 +351,34 @@ fn navigation_destination(
     offset
 }
 
+fn keyboard_destination(
+    context: &StickyContext,
+    tops: &RowTops,
+    ix: usize,
+    height: f32,
+    mut scroll: f32,
+) -> f32 {
+    let details = matches!(
+        context.rows.get(ix + 1),
+        Some(BranchSidebarRow::ItemDetails { .. })
+    );
+    let bottom = tops.bottom(ix + usize::from(details));
+    for _ in 0..3 {
+        let layout = context.layout(height, scroll);
+        let before = layout.slots.partition_point(|slot| slot.row() < ix);
+        let after = layout.slots.iter().filter(|slot| slot.row() > ix).count();
+        let latest = tops.top(ix) - before as f32 * tops.line();
+        let earliest = bottom + after as f32 * tops.line() - height;
+        scroll = scroll
+            .clamp(earliest.min(latest), latest)
+            .clamp(0.0, (tops.total() - height).max(0.0));
+    }
+    scroll
+}
+
 #[derive(Clone)]
 pub(super) enum NavigationTarget {
+    Keyboard,
     Header(SharedString),
     Branch(BranchMenuTarget),
     RowKey(SharedString),
@@ -610,6 +636,24 @@ impl SidebarPaneView {
             .expect("the sidebar has drawn its rows")
     }
 
+    pub(super) fn sidebar_row_stuck(&self, ix: usize) -> bool {
+        let Some(context) = &self.sticky_context else {
+            return false;
+        };
+        let Some(tops) = context.tops() else {
+            return false;
+        };
+        let handle = self.branches_scroll.0.borrow();
+        let height = f32::from(handle.base_handle.bounds().size.height);
+        let scroll = -f32::from(handle.base_handle.offset().y);
+        let layout = context.layout(height, scroll);
+        let Some(rank) = layout.slots.iter().position(|slot| slot.row() == ix) else {
+            return false;
+        };
+        sidebar_sticky::row_y(&tops, ix, rank, layout.slots.len(), scroll, height)
+            != tops.top(ix) - scroll
+    }
+
     pub(in crate::view) fn decorated_sidebar_rows(&self) -> Rc<[usize]> {
         let Some(context) = &self.sticky_context else {
             return Rc::from([]);
@@ -705,6 +749,7 @@ impl SidebarPaneView {
         let row_height = tops.line();
         let navigation = self.pending_sidebar_navigation.take();
         let target = navigation.as_ref().and_then(|target| match target {
+            NavigationTarget::Keyboard => self.keyboard_row.as_ref().map(|cursor| (cursor.index, false)),
             NavigationTarget::Header(key) => presentation
                 .structure
                 .headers
@@ -720,10 +765,16 @@ impl SidebarPaneView {
         });
         let offset = if let Some((ix, center)) = target {
             context.anchor = None;
-            let offset = navigation_destination(context, &tops, ix, center, height);
             let current = -f32::from(self.branches_scroll.0.borrow().base_handle.offset().y);
+            let keyboard = matches!(navigation, Some(NavigationTarget::Keyboard));
+            let offset = if keyboard {
+                keyboard_destination(context, &tops, ix, height, current)
+            } else {
+                navigation_destination(context, &tops, ix, center, height)
+            };
             self.sidebar_scroll_animation = None;
-            let animate = !center
+            let animate = !keyboard
+                && !center
                 && crate::ui_runtime::current().uses_pane_animations()
                 && !cx.reduce_motion()
                 && self.collapsed_popover_section.is_none()

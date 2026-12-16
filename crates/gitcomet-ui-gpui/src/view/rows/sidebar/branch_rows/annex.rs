@@ -56,12 +56,12 @@ impl SidebarPaneView {
             )
             .on_activate(
                 false,
-                ctx.header_activation,
+                controls::ControlActivation::Composite,
                 cx.listener(move |this, e: &ClickEvent, _w, cx| {
                     if !e.standard_click() || e.click_count() != 1 {
                         return;
                     }
-                    this.activate_section_header(&fold, stuck, cx);
+                    this.activate_section_header(&fold.collapse_key, fold.collapsed, stuck, cx);
                 }),
             )
             .on_pointer_click(

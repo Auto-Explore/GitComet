@@ -112,7 +112,6 @@ pub(in crate::view) struct SidebarRowContext {
     pub(in crate::view) ui_scale_percent: u32,
     scale: ui_scale::UiScale,
     is_collapsed_popover: bool,
-    header_activation: controls::ControlActivation,
     filter_query: std::rc::Rc<crate::view::sidebar_search::SidebarSearch>,
     pin_count: usize,
     row_keys: std::rc::Rc<[SharedString]>,
@@ -128,7 +127,7 @@ pub(in crate::view) struct SidebarRowContext {
     selected_commit: Option<CommitId>,
     /// The worktree selected in history and its checked-out branch.
     selected_worktree: Option<std::path::PathBuf>,
-    selected_worktree_branch: Option<String>,
+    selected_worktree_branch: Option<SharedString>,
     history_focus: gitcomet_core::domain::HistoryFocusSet,
     /// Whether rows carry the eye column: while the history is focused, and
     /// never in the collapsed rail's popover, which has no room for it.
@@ -179,13 +178,6 @@ struct SectionFold {
     count: Option<usize>,
 }
 
-impl SectionFold {
-    /// The saved key a click on the header flips.
-    fn fold_key(&self) -> SharedString {
-        branch_sidebar::section_fold_storage_key(&self.collapse_key).into()
-    }
-}
-
 /// One row's list index and resolved background.
 #[derive(Clone, Copy)]
 struct SidebarRowSlot {
@@ -214,7 +206,14 @@ impl SidebarRowContext {
             .map(std::path::Path::to_path_buf);
         let selected_worktree_branch = selected_worktree.as_deref().and_then(|path| {
             let tree = this.listed_worktree(path)?;
-            tree.branch.clone().filter(|_| !tree.detached)
+            let branch = tree.branch.as_deref().map(SharedString::new);
+            WorktreeHead::of(
+                branch.as_ref(),
+                tree.detached,
+                this.open_repo_for_workdir(path),
+            )
+            .branch()
+            .cloned()
         });
         Self {
             rows: std::rc::Rc::clone(&presentation.rows),
@@ -226,11 +225,6 @@ impl SidebarRowContext {
             ui_scale_percent,
             scale: ui_scale_percent.into(),
             is_collapsed_popover,
-            header_activation: if is_collapsed_popover {
-                controls::ControlActivation::Composite
-            } else {
-                controls::ControlActivation::Action
-            },
             filter_query: presentation.search,
             pin_count: presentation.pins.len(),
             row_keys: presentation.row_keys,
@@ -923,19 +917,15 @@ impl SidebarRowContext {
     /// What a click on an item row does to its details. `None` in the
     /// rail's flyout and for a copy held at the list's edge: neither opens
     /// details, since they would open out of sight.
-    fn details_toggle(
-        &self,
-        slot: SidebarRowSlot,
-        owner: impl FnOnce() -> crate::view::sidebar_details::DetailsOwner,
-    ) -> Option<crate::view::panes::DetailsToggle> {
+    fn details_toggle(&self, slot: SidebarRowSlot) -> Option<crate::view::panes::DetailsToggle> {
         if self.surface == SidebarRowSurface::Rail || slot.stuck {
             return None;
         }
-        Some(crate::view::panes::DetailsToggle {
-            ix: slot.ix,
-            key: self.row_keys.get(slot.ix)?.clone(),
-            owner: owner(),
-        })
+        crate::view::panes::DetailsToggle::for_row(
+            slot.ix,
+            self.row_keys.get(slot.ix)?,
+            self.rows.get(slot.ix)?,
+        )
     }
 
     /// The arrow that shows an item row folds its details, while the pointer
@@ -1426,7 +1416,7 @@ impl SidebarPaneView {
         range: impl Iterator<Item = (usize, bool)>,
         surface: SidebarRowSurface,
         presentation: SidebarPresentation,
-        _window: &mut Window,
+        window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) -> Vec<AnyElement> {
         #[cfg(any(test, feature = "benchmarks"))]
@@ -1437,6 +1427,7 @@ impl SidebarPaneView {
             return Vec::new();
         };
         let rows = presentation.rows.clone();
+        let focus = this.branch_row_focus(&rows, window);
         let ctx = SidebarRowContext::new(this, repo_id, surface, presentation, cx);
         let decorated: std::rc::Rc<[usize]> = if surface == SidebarRowSurface::Tree {
             this.decorated_sidebar_rows()
@@ -1459,7 +1450,21 @@ impl SidebarPaneView {
             })
             .map(|(ix, row, stuck)| {
                 let slot = ctx.row_slot(ix, stuck);
-                Self::render_sidebar_row(this, &ctx, row, slot, cx)
+                let interactive = surface != SidebarRowSurface::Rail
+                    && !matches!(row, BranchSidebarRow::SectionSpacer);
+                let element = Self::render_sidebar_row(this, &ctx, row, slot, cx);
+                if interactive {
+                    Self::branch_row_surface(
+                        element,
+                        &rows[ix],
+                        &ctx.row_keys[ix],
+                        ix,
+                        focus == Some(ix),
+                        cx,
+                    )
+                } else {
+                    element
+                }
             })
             .collect()
     }

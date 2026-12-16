@@ -14,6 +14,28 @@ pub(in crate::view) struct DetailsToggle {
     pub(in crate::view) owner: DetailsOwner,
 }
 
+impl DetailsToggle {
+    pub(in crate::view) fn for_row(
+        ix: usize,
+        key: &SharedString,
+        row: &BranchSidebarRow,
+    ) -> Option<Self> {
+        let owner = match row {
+            BranchSidebarRow::Branch { target, .. } => DetailsOwner::Branch(target.clone()),
+            BranchSidebarRow::WorktreeItem { path, .. } => DetailsOwner::Worktree(path.clone()),
+            BranchSidebarRow::SubmoduleItem { path, .. } => DetailsOwner::Submodule(path.clone()),
+            BranchSidebarRow::StashItem { id, .. } => DetailsOwner::Stash(id.clone()),
+            BranchSidebarRow::TagItem { name, .. } => DetailsOwner::Tag(name.clone()),
+            _ => return None,
+        };
+        Some(Self {
+            ix,
+            key: key.clone(),
+            owner,
+        })
+    }
+}
+
 impl SidebarPaneView {
     /// A single click on an item row: folds its open details and returns
     /// true, so the click does nothing else; or opens them and returns false.

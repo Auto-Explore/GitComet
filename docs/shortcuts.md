@@ -192,6 +192,24 @@ These shortcuts apply while the commit history list is showing.
 | Previous match | `Shift-Enter`, `F2` | `Shift-Enter`, `F2` | Selects the previous match above the selected commit, wrapping to the bottom. `Shift-Enter` only from the find bar; `F2` also from the list. Also the ↑ button. |
 | Close the find bar | `Escape` | `Escape` | Also the × button, or the search icon in the MESSAGE column header. Focus returns to the history list. |
 
+## Sidebar navigation
+
+With the Branches list focused, the outline follows the keyboard. Moving
+the outline or expanding an item leaves the Git log selection in place.
+
+| Key | Branches tab |
+| --- | --- |
+| `Up`, `Down` | Move to the previous or next header, folder or item. Skip open details and folded children. |
+| `Home`, `End` | Move to the first or last row. |
+| `Space` | Toggle a section, folder or item's details. |
+| `Right`, `Left` | Expand or collapse the focused row. |
+| `Enter` | Focus the matching Git log row for a worktree, local or remote branch, stash or tag. On a header or folder, perform its click action. |
+
+During a search, sections and folders stay open to show matches. The
+keyboard leaves their saved folds unchanged.
+
+On the Files tab, `Space` and `Enter` toggle folders. Only `Enter` opens a file.
+
 ## Review navigation
 
 Start in the graph with `F6` (reverse with `Shift-F6`) or Tab. Each file list is
