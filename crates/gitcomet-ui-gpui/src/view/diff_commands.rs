@@ -112,14 +112,7 @@ pub(super) fn for_window(root: WeakEntity<GitCometView>) -> DiffCommands {
                 DiffCommand::OpenExternal(path) => root.open_path_in_external_code_editor(path, cx),
                 DiffCommand::OpenSubmodule { path, target } => {
                     let bootstrap = SubmoduleDiffBootstrap::new(path, target);
-                    if let gitcomet_extension_api::GateDecision::Deny { reason } =
-                        super::extension_host::entry_decision(
-                            &bootstrap.repo_path,
-                            gitcomet_extension_api::EntryOrigin::Chooser,
-                            cx,
-                        )
-                    {
-                        root.show_repository_entry_denial(reason, cx);
+                    if !root.allow_submodule_entry(&bootstrap.repo_path, cx) {
                         return;
                     }
                     root.submodule_diff_bootstrap = Some(bootstrap);

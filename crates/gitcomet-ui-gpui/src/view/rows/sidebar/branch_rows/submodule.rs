@@ -114,12 +114,7 @@ impl SidebarPaneView {
         let repo_id = ctx.repo_id;
         let secondary = theme.colors.foreground.secondary;
         let appearance = SubmoduleAppearance::new(theme, status, ctx.icon_primary);
-        let can_open = !matches!(
-            status,
-            SubmoduleStatus::NotInitialized
-                | SubmoduleStatus::MergeConflict
-                | SubmoduleStatus::MissingMapping
-        );
+        let can_open = crate::view::repo_open::submodule_can_open(status);
         let name: SharedString = path
             .file_name()
             .map_or_else(

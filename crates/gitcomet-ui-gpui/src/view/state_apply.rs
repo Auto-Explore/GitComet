@@ -847,6 +847,7 @@ impl GitCometView {
         self.sync_title_bar_repo_tab_actions(cx);
         self.drive_focused_mergetool_bootstrap();
         self.drive_submodule_diff_bootstrap();
+        self.reveal_submodule_when_ready(previous.active_repo != self.state.active_repo, cx);
 
         if workspace_membership_changed {
             self.startup_work

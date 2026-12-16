@@ -205,6 +205,10 @@ the outline or expanding an item leaves the Git log selection in place.
 | `Right`, `Left` | Expand or collapse the focused row. |
 | `Enter` | Focus the matching Git log row for a worktree, local or remote branch, stash or tag. On a header or folder, perform its click action. |
 
+On a loaded submodule, `Enter` opens its own Git log at the checked-out
+commit. This can differ from the commit recorded in the parent repository.
+An unloaded submodule stays unloaded and the sidebar keeps focus.
+
 During a search, sections and folders stay open to show matches. The
 keyboard leaves their saved folds unchanged.
 

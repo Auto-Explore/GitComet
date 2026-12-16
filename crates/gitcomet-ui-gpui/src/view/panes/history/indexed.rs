@@ -1624,8 +1624,11 @@ impl HistoryView {
         let Some(pending) = self.pending_history_reveal.clone() else {
             return true;
         };
-        if pending.repo_id != shown.key.repo_id {
+        if Some(pending.repo_id) != self.active_repo_id() {
             self.cancel_history_scroll_reveal();
+            return true;
+        }
+        if pending.repo_id != shown.key.repo_id {
             return true;
         }
         if let Some(visible) = shown

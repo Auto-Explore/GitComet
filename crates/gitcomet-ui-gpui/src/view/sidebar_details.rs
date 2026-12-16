@@ -488,12 +488,7 @@ pub(in crate::view) fn item_details(
             }
             // As the submodule's menu offers them.
             let mut actions = Vec::new();
-            if !matches!(
-                status,
-                SubmoduleStatus::NotInitialized
-                    | SubmoduleStatus::MergeConflict
-                    | SubmoduleStatus::MissingMapping
-            ) {
+            if repo_open::submodule_can_open(*status) {
                 actions.push(DetailAction::OpenSubmodule(repo.spec.workdir.join(path)));
             }
             match status {

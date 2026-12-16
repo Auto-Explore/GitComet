@@ -903,6 +903,39 @@ fn opening_a_worktree_retires_the_previous_tabs_unfinished_reveal(cx: &mut gpui:
 }
 
 #[gpui::test]
+fn a_reveal_during_a_tab_switch_waits_for_the_destinations_index(cx: &mut gpui::TestAppContext) {
+    let (index, commits) = indexed_fixture(250);
+    let (view, cx, mut state, store) = mount(cx, Arc::new(log_page(commits[..100].to_vec(), None)));
+    install_index(&mut state, index);
+    let other = other_tab(&state);
+    let path = other.spec.workdir.clone();
+    state.repos.push(other);
+    store.replace_snapshot_for_test(Arc::new(state.clone()));
+    set_history_view_state_for_tests(cx, &view, Arc::new(state));
+    let history = cx.update(|_, app| view.read(app).main_pane.read(app).history_view.clone());
+    wait_until(cx, "the first tab's index", |cx| {
+        cx.update(|_, app| history.read(app).indexed.presentation.is_some())
+    });
+    let target = commits[185].id.clone();
+    cx.update(|window, app| {
+        view.update(app, |view, cx| {
+            view.open_submodule_log(path, target.clone(), window, cx)
+        });
+    });
+    wait_for_store(cx, &view, "the requested commit in the new tab", || {
+        store.snapshot().repos[1]
+            .history_state
+            .selected_commit
+            .as_ref()
+            == Some(&target)
+    });
+    wait_until(cx, "reveal settled", |cx| {
+        cx.update(|_, app| history.read(app).pending_history_reveal.is_none())
+    });
+    cx.update(|_, app| assert_tip_visible(history.read(app), 185));
+}
+
+#[gpui::test]
 fn indexed_tab_round_trip_reuses_the_presented_graph_without_a_bootstrap_frame(
     cx: &mut gpui::TestAppContext,
 ) {

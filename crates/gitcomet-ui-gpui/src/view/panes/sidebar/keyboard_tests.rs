@@ -369,14 +369,18 @@ fn the_first_arrow_moves_from_the_initial_outline_and_left_respects_a_search(
     ));
 }
 
-#[gpui::test]
-fn enter_brings_the_log_back_from_a_contributed_main_view(cx: &mut gpui::TestAppContext) {
-    use crate::view::repository_views::{MainSlot, RoutedArea};
+fn install_review(cx: &mut gpui::TestAppContext) {
     let registry = gitcomet_extension_api::Registry::build(vec![Box::new(
         gitcomet_extension_example::review::ReviewExtension,
     )])
     .unwrap();
     cx.update(|app| crate::view::extension_host::install(registry, app));
+}
+
+#[gpui::test]
+fn enter_brings_the_log_back_from_a_contributed_main_view(cx: &mut gpui::TestAppContext) {
+    use crate::view::repository_views::{MainSlot, RoutedArea};
+    install_review(cx);
     let (_store, view, _pane, cx) = open_with_state(cx, keyboard_fixture());
     cx.update(|window, app| {
         view.update(app, |view, cx| {
@@ -506,4 +510,299 @@ fn the_selected_worktree_follows_the_open_tabs_branch_and_tip_while_the_listing_
     state.repos[0].worktrees_rev += 1;
     push(cx, &state);
     assert!(selected(cx));
+}
+
+fn sync_submodule_open(
+    store: &AppStore,
+    view: &Entity<GitCometView>,
+    cx: &mut gpui::VisualTestContext,
+) {
+    store
+        .barrier_for_test()
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .unwrap();
+    cx.update(|_, app| view.update(app, |view, cx| test_support::sync_store_snapshot(view, cx)));
+    test_support::redraw(cx);
+}
+
+fn focus_submodule(cx: &mut gpui::VisualTestContext, pane: &Entity<SidebarPaneView>) {
+    let list = rows(pane, cx);
+    let ix = list
+        .rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::SubmoduleItem { .. }))
+        .unwrap();
+    let label = bounds(cx, format!("submodule_label_{ix}")).unwrap();
+    click(cx, label.center(), 1);
+    assert!(has_details(pane, cx, ix));
+}
+
+fn with_submodule_tab(open: Loadable<()>) -> AppState {
+    let mut state = (*keyboard_fixture()).clone();
+    let mut child = state.repos[0].clone();
+    child.id = RepoId(82);
+    child.spec.workdir = child.spec.workdir.join("vendor/lib");
+    child.open = open;
+    state.repos.push(child);
+    state
+}
+
+#[gpui::test]
+fn enter_on_a_loaded_submodule_selects_its_own_checked_out_commit(cx: &mut gpui::TestAppContext) {
+    use gitcomet_core::domain::{Commit, LogPage};
+    let mut state = with_submodule_tab(Loadable::Ready(()));
+    let child = &mut state.repos[1];
+    child.history_state.log = Loadable::Ready(Arc::new(LogPage {
+        commits: ["1111111aaaa", "2222222bbbb"]
+            .map(|id| Commit {
+                id: CommitId(id.into()),
+                parent_ids: Default::default(),
+                summary: id.into(),
+                author: "Test".into(),
+                time: std::time::SystemTime::UNIX_EPOCH,
+            })
+            .into(),
+        next_cursor: None,
+    }));
+    child.history_state.selected_commit = Some(CommitId("1111111aaaa".into()));
+    let (store, view, pane, cx) = open_with_state(cx, Arc::new(state));
+    focus_submodule(cx, &pane);
+    press(cx, "enter");
+    sync_submodule_open(&store, &view, cx);
+    sync_submodule_open(&store, &view, cx);
+    let snapshot = store.snapshot();
+    assert_eq!(snapshot.active_repo, Some(RepoId(82)));
+    assert!(snapshot.repos[0].history_state.selected_commit.is_none());
+    let history = &snapshot.repos[1].history_state;
+    assert_eq!(
+        history.selected_commit,
+        Some(CommitId("2222222bbbb".into()))
+    );
+    cx.update(|window, app| {
+        let main = view.read(app).main_pane.read(app);
+        assert!(main.history_is_active_surface(app));
+        assert!(
+            main.history_view
+                .read(app)
+                .history_panel_focus_handle
+                .is_focused(window)
+        );
+    });
+}
+
+#[gpui::test]
+fn enter_leaves_an_unloaded_submodule_and_the_sidebar_focus_alone(cx: &mut gpui::TestAppContext) {
+    let mut state = keyboard_fixture();
+    let repo = &mut Arc::make_mut(&mut state).repos[0];
+    let mut entries = (**repo.submodules.ready().unwrap()).clone();
+    entries[0].status = gitcomet_core::domain::SubmoduleStatus::NotInitialized;
+    entries[0].checked_out_head = None;
+    repo.submodules = Loadable::Ready(Arc::new(entries));
+    let (store, view, pane, cx) = open_with_state(cx, state);
+    focus_submodule(cx, &pane);
+    let before = store.snapshot();
+    press(cx, "enter");
+    store
+        .barrier_for_test()
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .unwrap();
+    let after = store.snapshot();
+    assert_eq!(before.active_repo, after.active_repo);
+    assert_eq!(after.repos.len(), 1);
+    assert_eq!(before.repos[0].ops_rev, after.repos[0].ops_rev);
+    assert!(after.repos[0].history_state.reveal_target.is_none());
+    cx.update(|window, app| {
+        assert!(pane.read(app).sidebar_focus.is_focused(window));
+        assert!(view.read(app).pending_repo_open_reservations.is_empty());
+    });
+}
+
+#[gpui::test]
+fn a_delayed_submodule_open_respects_new_focus_and_a_change_of_tab(cx: &mut gpui::TestAppContext) {
+    use crate::view::repository_views::{MainSlot, RoutedArea};
+    install_review(cx);
+    enum WhileLoading {
+        SwitchTab,
+        Search,
+        ContributedView,
+    }
+    use WhileLoading::*;
+    for action in [SwitchTab, Search, ContributedView] {
+        let cancel = matches!(action, SwitchTab);
+        let state = with_submodule_tab(Loadable::Loading);
+        let (store, view, pane, cx) = open_with_state(cx, Arc::new(state));
+        let barrier = |cx: &mut gpui::VisualTestContext| sync_submodule_open(&store, &view, cx);
+        focus_submodule(cx, &pane);
+        press(cx, "enter");
+        barrier(cx);
+        assert_eq!(store.snapshot().active_repo, Some(RepoId(82)));
+        cx.update(|_, app| assert!(view.read(app).pending_submodule_log.is_some()));
+        let mut next = (*store.snapshot()).clone();
+        if cancel {
+            next.active_repo = Some(RepoId(81));
+            store.replace_snapshot_for_test(Arc::new(next.clone()));
+            barrier(cx);
+        }
+        let other_focus = cx.update(|window, app| {
+            if !cancel {
+                view.update(app, |view, cx| {
+                    view.select_routed_view(RoutedArea::Main, Some(0), window, cx)
+                });
+                assert_eq!(view.read(app).main_slot(), MainSlot::View(0));
+            }
+            if matches!(action, Search) {
+                pane.update(app, |pane, cx| assert!(pane.open_search(window, cx)));
+            }
+            window.focused(app).unwrap()
+        });
+        test_support::redraw(cx);
+        next.repos[1].open = Loadable::Ready(());
+        next.active_repo = Some(RepoId(82));
+        store.replace_snapshot_for_test(Arc::new(next));
+        barrier(cx);
+        barrier(cx);
+        cx.update(|window, app| {
+            assert!(view.read(app).pending_submodule_log.is_none());
+            assert_eq!(view.read(app).main_slot(), MainSlot::History);
+            match action {
+                Search => assert!(other_focus.is_focused(window)),
+                ContributedView => {
+                    let main = view.read(app).main_pane.read(app);
+                    assert!(
+                        main.history_view
+                            .read(app)
+                            .history_panel_focus_handle
+                            .is_focused(window)
+                    );
+                }
+                SwitchTab => {}
+            }
+        });
+        assert_eq!(
+            store.snapshot().repos[1].history_state.reveal_target,
+            (!cancel).then(|| CommitId("2222222bbbb".into()))
+        );
+    }
+}
+
+#[gpui::test]
+fn a_selection_after_submodule_enter_wins_while_the_tab_is_loading(cx: &mut gpui::TestAppContext) {
+    let state = with_submodule_tab(Loadable::Loading);
+    let (store, view, pane, cx) = open_with_state(cx, Arc::new(state));
+    focus_submodule(cx, &pane);
+    press(cx, "enter");
+    sync_submodule_open(&store, &view, cx);
+    let chosen = CommitId("user-choice".into());
+    store.dispatch(Msg::SelectCommit {
+        request_id: None,
+        repo_id: RepoId(82),
+        commit_id: chosen.clone(),
+    });
+    store
+        .barrier_for_test()
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .unwrap();
+    let mut next = (*store.snapshot()).clone();
+    next.repos[1].open = Loadable::Ready(());
+    store.replace_snapshot_for_test(Arc::new(next));
+    sync_submodule_open(&store, &view, cx);
+    sync_submodule_open(&store, &view, cx);
+    let snapshot = store.snapshot();
+    let child = &snapshot.repos[1].history_state;
+    assert!(child.reveal_target.is_none());
+    assert_eq!(child.selected_commit.as_ref(), Some(&chosen));
+}
+
+#[gpui::test]
+fn a_submodule_without_commits_opens_its_log_without_revealing_the_null_id(
+    cx: &mut gpui::TestAppContext,
+) {
+    let mut state = with_submodule_tab(Loadable::Ready(()));
+    let mut entries = (**state.repos[0].submodules.ready().unwrap()).clone();
+    entries[0].checked_out_head = Some(CommitId("0".repeat(40).into()));
+    state.repos[0].submodules = Loadable::Ready(Arc::new(entries));
+    let (store, view, pane, cx) = open_with_state(cx, Arc::new(state));
+    focus_submodule(cx, &pane);
+    press(cx, "enter");
+    sync_submodule_open(&store, &view, cx);
+    sync_submodule_open(&store, &view, cx);
+    let snapshot = store.snapshot();
+    assert_eq!(snapshot.active_repo, Some(RepoId(82)));
+    assert!(snapshot.repos[1].history_state.reveal_target.is_none());
+    cx.update(|window, app| {
+        let main = view.read(app).main_pane.read(app);
+        assert!(
+            main.history_view
+                .read(app)
+                .history_panel_focus_handle
+                .is_focused(window)
+        );
+    });
+}
+
+#[gpui::test]
+fn a_new_submodule_tab_reserves_the_child_and_drops_the_jump_if_open_fails(
+    cx: &mut gpui::TestAppContext,
+) {
+    let state = keyboard_fixture();
+    let path = state.repos[0].spec.workdir.join("vendor/lib");
+    let (store, view, pane, cx) = open_with_state(cx, state);
+    focus_submodule(cx, &pane);
+    press(cx, "enter");
+    cx.update(|_, app| {
+        assert!(
+            view.read(app)
+                .pending_repo_open_reservations
+                .contains_key(&path)
+        );
+        assert!(view.read(app).pending_submodule_log.is_some());
+    });
+    store
+        .barrier_for_test()
+        .recv_timeout(std::time::Duration::from_secs(3))
+        .unwrap();
+    let mut state = (*store.snapshot()).clone();
+    state.repos.truncate(1);
+    state.active_repo = Some(RepoId(81));
+    state.repo_open_failure_revision += 1;
+    Arc::make_mut(&mut state.repo_open_failures)
+        .insert(path.clone(), state.repo_open_failure_revision);
+    store.replace_snapshot_for_test(Arc::new(state));
+    sync_submodule_open(&store, &view, cx);
+    cx.update(|_, app| {
+        assert!(view.read(app).pending_submodule_log.is_none());
+        assert!(
+            !view
+                .read(app)
+                .pending_repo_open_reservations
+                .contains_key(&path)
+        );
+    });
+}
+
+#[gpui::test]
+fn submodule_enter_observes_the_repository_entry_gate(cx: &mut gpui::TestAppContext) {
+    use gitcomet_extension_example::review;
+    install_review(cx);
+    let parent = tempfile::tempdir().unwrap();
+    let child = parent.path().join("vendor/lib");
+    std::fs::create_dir_all(&child).unwrap();
+    std::fs::write(child.join(review::DENY_MARKER), "").unwrap();
+    let mut state = keyboard_fixture();
+    Arc::make_mut(&mut state).repos[0].spec.workdir = parent.path().to_owned();
+    let (_store, view, pane, cx) = open_with_state(cx, state);
+    focus_submodule(cx, &pane);
+    press(cx, "enter");
+    cx.update(|_, app| {
+        let view = view.read(app);
+        assert!(view.pending_submodule_log.is_none());
+        assert!(view.pending_repo_open_reservations.is_empty());
+        assert!(
+            view.toast_host
+                .read(app)
+                .toasts_for_tests(app)
+                .iter()
+                .any(|(_, text)| text.contains(review::DENY_MARKER))
+        );
+    });
 }

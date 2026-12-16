@@ -202,7 +202,25 @@ impl SidebarPaneView {
             return;
         }
         if key == "enter" {
-            if matches!(row, BranchSidebarRow::SubmoduleItem { .. }) {
+            if let BranchSidebarRow::SubmoduleItem {
+                path,
+                status,
+                checked_out_head,
+                ..
+            } = row
+            {
+                if repo_open::submodule_can_open(*status)
+                    && let (Some(repo), Some(commit)) = (self.active_repo(), checked_out_head)
+                {
+                    let path = repo.spec.workdir.join(path);
+                    let commit = commit.clone();
+                    let root = self.root_view.clone();
+                    window.defer(cx, move |window, cx| {
+                        let _ = root.update(cx, |root, cx| {
+                            root.open_submodule_log(path, commit, window, cx)
+                        });
+                    });
+                }
                 return;
             }
             let pin_key = (ix < list.pins.len()).then(|| row_key.clone());

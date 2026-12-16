@@ -293,7 +293,9 @@ applying a stash.
 In the focused Branches list, use **Up** and **Down** to move between rows.
 **Space** toggles details without changing the Git log selection. **Enter**
 on a worktree, branch, stash or tag moves focus to its row in the Git log.
-See [Sidebar navigation](shortcuts.md#sidebar-navigation) for the other keys.
+On a loaded submodule, **Enter** opens its own Git log at the checked-out
+commit. It leaves unloaded submodules alone. See
+[Sidebar navigation](shortcuts.md#sidebar-navigation) for the other keys.
 
 Several rows can stay open at once. Each open item shares a background with
 its details. Hovering an open item highlights just its top line.
