@@ -2,6 +2,9 @@
 //! with an ellipsis rather than wrapped, and a line of the row's actions.
 
 use super::*;
+use crate::view::branch_sidebar::{
+    SidebarUpstream, branch_sidebar_divergence_count, worktree_change_kinds,
+};
 use crate::view::sidebar_details::{DetailAction, DetailLine, UpstreamFact};
 
 /// A detail line's icon, smaller than a row's.
@@ -51,7 +54,6 @@ impl SidebarRowContext {
         div().flex_none().text_color(color).child(text.into())
     }
 
-    /// Text that takes what room is left and ends in an ellipsis when cut.
     fn cut(&self, text: impl Into<SharedString>, color: gpui::Rgba) -> gpui::Div {
         div()
             .min_w(px(0.0))
@@ -166,14 +168,59 @@ impl SidebarRowContext {
             .gitcomet_tooltip(self.theme, sentence.into())
     }
 
-    /// Line `n` of the details row `ix`. `changes` are a worktree's counts,
-    /// read as the row draws, as (added, modified, deleted).
+    fn tracked_branch(&self, ix: usize, name: SharedString) -> gpui::Div {
+        let colors = self.theme.colors.foreground;
+        self.fitted_line(self.gap())
+            .flex_row_reverse()
+            .min_w(px(0.0))
+            .h_full()
+            .child(
+                div()
+                    .flex_1()
+                    .flex_basis(self.px(ROW_NOTE_MIN_W_PX))
+                    .min_w(px(0.0))
+                    .h_full()
+                    .flex()
+                    .items_center()
+                    .child(
+                        self.cut(name, colors.primary)
+                            .debug_selector(|| format!("sidebar_details_{ix}_tracked_branch")),
+                    ),
+            )
+            .child(
+                self.kept("Tracks", colors.secondary)
+                    .debug_selector(|| format!("sidebar_details_{ix}_tracks")),
+            )
+    }
+
+    fn detail_sync_marks(
+        &self,
+        ix: usize,
+        ahead: usize,
+        behind: usize,
+        upstream: SidebarUpstream,
+    ) -> gpui::Div {
+        div()
+            .flex_none()
+            .flex()
+            .items_center()
+            .gap(self.part_gap())
+            .children(self.sync_marks(
+                "sidebar_details",
+                ix,
+                branch_sidebar_divergence_count(ahead),
+                branch_sidebar_divergence_count(behind),
+                upstream,
+            ))
+    }
+
     fn detail_line_element(
         &self,
         ix: usize,
         n: usize,
         line: &DetailLine,
         changes: Option<(usize, usize, usize)>,
+        last_activity: Option<std::time::SystemTime>,
         cx: &mut gpui::Context<SidebarPaneView>,
     ) -> gpui::Div {
         let theme = self.theme;
@@ -220,17 +267,10 @@ impl SidebarRowContext {
                     ahead,
                     behind,
                 } => {
-                    let mut marks = Vec::new();
-                    if *ahead > 0 {
-                        marks.push(format!("↑{ahead}"));
-                    }
-                    if *behind > 0 {
-                        marks.push(format!("↓{behind}"));
-                    }
-                    let sync = if marks.is_empty() {
-                        " · up to date".to_owned()
+                    let sync = if *ahead == 0 && *behind == 0 {
+                        self.kept("· up to date", secondary)
                     } else {
-                        format!(" {}", marks.join(" "))
+                        self.detail_sync_marks(ix, *ahead, *behind, SidebarUpstream::Tracked)
                     };
                     let mut sentence = format!("Tracks {name}");
                     for (count, what) in [(*ahead, "to push"), (*behind, "to pull")] {
@@ -240,11 +280,9 @@ impl SidebarRowContext {
                         }
                     }
                     row.child(self.details_icon("icons/cloud.svg", secondary))
-                        .child(self.kept("Tracks ", secondary))
-                        .child(self.cut(name.clone(), primary))
+                        .child(self.tracked_branch(ix, name.clone()))
                         .child(
-                            self.kept(sync, secondary)
-                                .id(("sidebar_details_sync", ix))
+                            sync.id(("sidebar_details_sync", ix))
                                 .gitcomet_tooltip(theme, sentence.into()),
                         )
                 }
@@ -261,11 +299,11 @@ impl SidebarRowContext {
                     row.child(
                         self.details_icon(gitcomet_ui_kit::icons::NO_UPSTREAM_ICON_PATH, secondary),
                     )
-                    .child(self.kept("No upstream", secondary))
+                    .child(self.cut("No upstream", secondary))
                     .when(unpushed > 0, |row| {
                         let commits = if unpushed == 1 { "commit" } else { "commits" };
                         row.child(
-                            self.kept(format!(" · ↑{unpushed}"), secondary)
+                            self.detail_sync_marks(ix, unpushed, 0, SidebarUpstream::Untracked)
                                 .id(("sidebar_details_unpushed", ix))
                                 .gitcomet_tooltip(
                                     theme,
@@ -276,53 +314,39 @@ impl SidebarRowContext {
                 }
             },
             DetailLine::Changes => {
-                let (added, modified, deleted) = changes.unwrap_or_default();
-                let kinds = [
-                    ("icons/pencil.svg", warning, modified, "modified"),
-                    (
-                        "icons/plus.svg",
-                        theme.colors.status.success.foreground,
-                        added,
-                        "added",
-                    ),
-                    (
-                        "icons/minus.svg",
-                        theme.colors.status.danger.foreground,
-                        deleted,
-                        "deleted",
-                    ),
-                ];
-                let sentence = kinds
-                    .iter()
-                    .filter(|kind| kind.2 > 0)
+                let changes = changes.unwrap_or_default();
+                let sentence = worktree_change_kinds(theme, changes)
                     .map(|(_, _, count, word)| format!("{count} {word}"))
                     .collect::<Vec<_>>()
                     .join(" · ");
-                // The row's own marks, then what they count.
                 row.child(self.details_icon("icons/file.svg", secondary))
                     .child(
-                        div()
+                        self.fitted_line(self.px(6.0))
+                            .min_w(px(0.0))
+                            .h_full()
                             .id(("sidebar_details_changes", ix))
                             .debug_selector(|| format!("sidebar_details_{ix}_changes"))
-                            .flex_none()
-                            .flex()
-                            .items_center()
-                            .gap(self.px(6.0))
-                            .children(kinds.into_iter().filter(|kind| kind.2 > 0).map(
-                                |(icon, color, count, _)| {
-                                    div()
-                                        .flex()
-                                        .items_center()
-                                        .gap(self.px(2.0))
-                                        .text_color(primary)
-                                        .child(self.svg_icon(icon, color, 11.0))
-                                        .child(count.to_string())
-                                },
-                            ))
+                            .child(
+                                self.worktree_change_breakdown(changes)
+                                    .h_full()
+                                    .text_color(primary),
+                            )
                             .child(self.kept("uncommitted", secondary))
                             .gitcomet_tooltip(theme, sentence.into()),
                     )
             }
+            DetailLine::LastActivity => row.when_some(last_activity, |row, at| {
+                row.child(self.details_icon("icons/clock.svg", secondary))
+                    .child(
+                        self.kept(
+                            format!("Last activity · {}", self.short_time(at)),
+                            secondary,
+                        )
+                        .id(("sidebar_details_activity", ix))
+                        .debug_selector(|| format!("sidebar_details_{ix}_activity"))
+                        .gitcomet_tooltip(theme, self.full_date(at).into()),
+                    )
+            }),
             DetailLine::CheckedOutIn(path) => row
                 .child(self.details_icon(WORKTREE_ICON_PATH, secondary))
                 .child(self.kept("Checked out in ", secondary))
@@ -470,14 +494,18 @@ impl SidebarPaneView {
         let selected = owner
             .as_ref()
             .is_some_and(|owner| this.item_selected(ctx, owner_ix, owner));
-        let changes = match &owner {
-            Some(BranchSidebarRow::WorktreeItem { path, .. }) => this.worktree_change_counts(path),
-            _ => None,
+        let (changes, last_activity) = match &owner {
+            Some(BranchSidebarRow::WorktreeItem { path, .. }) => (
+                this.worktree_change_counts(path),
+                this.listed_worktree(path)
+                    .and_then(|tree| tree.last_activity),
+            ),
+            _ => (None, None),
         };
         let elements: Vec<_> = lines
             .iter()
             .enumerate()
-            .map(|(n, line)| ctx.detail_line_element(ix, n, line, changes, cx))
+            .map(|(n, line)| ctx.detail_line_element(ix, n, line, changes, last_activity, cx))
             .collect();
         div()
             .id(("sidebar_item_details", ix))

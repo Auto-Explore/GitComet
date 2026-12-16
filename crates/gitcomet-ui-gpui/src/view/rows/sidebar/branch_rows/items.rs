@@ -316,10 +316,15 @@ impl SidebarPaneView {
         let row_debug_selector = row_group.as_ref().to_owned();
         let toggle = ctx.details_toggle(slot, || DetailsOwner::Worktree(path.clone()));
         let (row_style, row_state) = ctx.item_row_look(slot, selected, context_menu_active);
-        // The checked-out branch's push and pull state, as on its branch row.
-        let worktree_sync_marks = this.worktree_sync_marks(ctx, ix, attached.map(AsRef::as_ref));
-        // Uncommitted changes, counted as the log's worktree changes row counts them.
-        let dirty_counts = this.worktree_dirty_counts(ctx, ix, &path);
+        let details_open = ctx.entry_open(slot);
+        let (dirty_counts, worktree_sync_marks) = if details_open {
+            (None, smallvec::SmallVec::new())
+        } else {
+            (
+                this.worktree_dirty_counts(ctx, ix, &path),
+                this.worktree_sync_marks(ctx, ix, attached.map(AsRef::as_ref)),
+            )
+        };
         let name_color = if selected {
             selected_branch_label_color(theme)
         } else {
@@ -423,9 +428,9 @@ impl SidebarPaneView {
         let time = ctx.time_or_actions(
             format!("worktree_activity_{ix}"),
             row_group.clone(),
-            Some(activity.clone()),
+            (!details_open).then(|| activity.clone()),
             context_menu_active,
-            ctx.entry_open(slot),
+            details_open,
             worktree_menu
                 .clone()
                 .invoked_by(context_menu_invoker.clone()),

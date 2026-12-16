@@ -111,7 +111,10 @@ impl Fit<'_> {
                 )
             });
         }
-        let state = fit_fixture();
+        Self::open_state(cx, fit_fixture())
+    }
+
+    fn open_state(cx: &mut gpui::TestAppContext, state: Arc<AppState>) -> Fit<'_> {
         let (store, events) = AppStore::new_test(Arc::new(TestBackend));
         store.replace_snapshot_for_test(state.clone());
         let (view, cx) = cx.add_window_view(|window, cx| {
@@ -212,6 +215,126 @@ fn a_clipped_state_note_cannot_intercept_the_next_worktrees_menu(cx: &mut gpui::
             },
         )),
     );
+}
+
+#[gpui::test]
+fn large_sync_counts_fit_open_worktrees_and_nested_branches(cx: &mut gpui::TestAppContext) {
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let mut state = fit_fixture();
+    let Loadable::Ready(branches) = &mut Arc::make_mut(&mut state).repos[0].branches else {
+        unreachable!()
+    };
+    let branches = Arc::make_mut(branches);
+    branches[0].divergence = Some(UpstreamDivergence {
+        ahead: 12345,
+        behind: 67890,
+    });
+    branches.push(Branch {
+        name: "nested/feature/sync".into(),
+        divergence: Some(UpstreamDivergence {
+            ahead: 123,
+            behind: 678,
+        }),
+        ..branches[0].clone()
+    });
+    let mut fit = Fit::open_state(cx, state);
+    fit.at(200.0);
+    for kind in ["worktree", "branch"] {
+        let ix = fit.row(|row| match row {
+            BranchSidebarRow::WorktreeItem { .. } => kind == "worktree",
+            BranchSidebarRow::Branch {
+                section: BranchSection::Local,
+                depth: 2,
+                ..
+            } => kind == "branch",
+            _ => false,
+        });
+        let header = fit.whole(format!("{kind}_row_81_{ix}"));
+        fit.cx
+            .simulate_click(header.center(), gpui::Modifiers::default());
+        test_support::redraw(fit.cx);
+        let details = ix + 1;
+        let content = fit.whole(format!("sidebar_details_{details}_line_0"));
+        let pull = fit.whole(format!("sidebar_details_pull_badge_{details}"));
+        let push = fit.whole(format!("sidebar_details_push_badge_{details}"));
+        let name = fit.whole(format!("sidebar_details_{details}_tracked_branch"));
+        let prefix = format!("sidebar_details_{details}_tracks");
+        assert!(name.size.width > px(0.0) && name.right() <= pull.left());
+        assert!(fit.on_line(prefix.clone(), pull).is_none());
+        assert!(pull.right() <= push.left());
+        assert!(
+            push.right() <= content.right(),
+            "{kind} clips {push:?} at {:?}",
+            content.right()
+        );
+        fit.at(280.0);
+        let name = fit.whole(format!("sidebar_details_{details}_tracked_branch"));
+        assert!(fit.on_line(prefix, name).unwrap().right() <= name.left());
+        fit.at(200.0);
+    }
+}
+
+#[gpui::test]
+fn opening_a_worktree_moves_its_status_under_the_name(cx: &mut gpui::TestAppContext) {
+    gitcomet_ui_kit::test_support::use_real_text_backend(cx);
+    let mut fit = Fit::open(cx);
+    fit.at(WIDE);
+    let ix = fit.row(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }));
+    let header = format!("worktree_row_81_{ix}");
+    let inline = [
+        format!("worktree_dirty_counts_{ix}"),
+        format!("worktree_pull_badge_{ix}"),
+        format!("worktree_push_badge_{ix}"),
+        format!("worktree_activity_{ix}"),
+    ];
+    let closed = fit.whole(header.clone());
+    for selector in &inline {
+        assert!(closed.contains(&fit.whole(selector.clone()).center()));
+    }
+
+    fit.cx
+        .simulate_click(closed.center(), gpui::Modifiers::default());
+    test_support::redraw(fit.cx);
+    assert_eq!(fit.whole(header.clone()), closed);
+    for selector in &inline {
+        assert!(
+            fit.part(selector.clone()).is_none(),
+            "{selector} repeated in the header"
+        );
+    }
+    let details = ix + 1;
+    for width in [WIDE, 280.0, 200.0] {
+        fit.at(width);
+        let body = fit.whole(format!("sidebar_item_details_{details}"));
+        let content = fit.whole(format!("sidebar_details_{details}_line_0"));
+        let pull = fit.whole(format!("sidebar_details_pull_badge_{details}"));
+        let push = fit.whole(format!("sidebar_details_push_badge_{details}"));
+        let changes = fit.whole(format!("sidebar_details_{details}_changes"));
+        let activity = fit.whole(format!("sidebar_details_{details}_activity"));
+        for part in [pull, push, changes, activity] {
+            assert!(body.contains(&part.center()), "{part:?} outside {body:?}");
+            assert!(
+                part.right() <= content.right(),
+                "{part:?} clipped at {width}px"
+            );
+        }
+        assert!(pull.right() <= push.left());
+        assert!(push.bottom() <= changes.top());
+        assert!(changes.bottom() <= activity.top());
+        let actions = fit.whole(format!("worktree_activity_{ix}_actions"));
+        assert!(fit.whole(header.clone()).contains(&actions.center()));
+    }
+    fit.at(WIDE);
+    fit.cx
+        .simulate_click(closed.center(), gpui::Modifiers::default());
+    test_support::redraw(fit.cx);
+    assert!(
+        fit.part(format!("sidebar_item_details_{details}"))
+            .is_none()
+    );
+    for selector in inline {
+        assert!(closed.contains(&fit.whole(selector).center()));
+    }
 }
 
 #[gpui::test]

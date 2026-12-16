@@ -165,6 +165,7 @@ pub(in crate::view) enum DetailLine {
     /// the line is drawn, so a status refresh that leaves the worktree dirty
     /// changes no row.
     Changes,
+    LastActivity,
     /// The other worktree a local branch is checked out in.
     CheckedOutIn(PathBuf),
     Remote(SharedString),
@@ -308,6 +309,8 @@ pub(in crate::view) fn linked_worktree_summary<'a>(
 pub(super) struct WorktreeFacts {
     branch: Option<SharedString>,
     dirty: bool,
+    missing: bool,
+    has_activity: bool,
 }
 
 impl WorktreeFacts {
@@ -327,6 +330,10 @@ impl WorktreeFacts {
         };
         let tab = open_repos.iter().find(|tab| tab.spec.workdir == *path);
         let head = crate::view::rows::sidebar::WorktreeHead::of(branch.as_ref(), *detached, tab);
+        let listed = repo
+            .worktrees
+            .ready()
+            .and_then(|trees| trees.iter().find(|tree| tree.path == *path));
         let dirty = if *path == repo.spec.workdir {
             repo.shows_uncommitted_changes_row()
         } else {
@@ -335,6 +342,8 @@ impl WorktreeFacts {
         Some(Self {
             branch: head.branch().cloned(),
             dirty,
+            missing: listed.is_some_and(|tree| tree.missing),
+            has_activity: listed.is_some_and(|tree| tree.last_activity.is_some()),
         })
     }
 }
@@ -378,12 +387,7 @@ pub(in crate::view) fn item_details(
             ..
         } => {
             let worktree = worktree?;
-            let listed = repo
-                .worktrees
-                .ready()
-                .and_then(|trees| trees.iter().find(|tree| tree.path == *path));
-            let missing = listed.is_some_and(|tree| tree.missing);
-            if missing {
+            if worktree.missing {
                 lines.push(DetailLine::MissingFolder);
             }
             lines.push(DetailLine::Folder(path.clone()));
@@ -397,7 +401,10 @@ pub(in crate::view) fn item_details(
             if worktree.dirty {
                 lines.push(DetailLine::Changes);
             }
-            if missing {
+            if worktree.has_activity {
+                lines.push(DetailLine::LastActivity);
+            }
+            if worktree.missing {
                 lines.push(DetailLine::Actions(vec![DetailAction::RemoveWorktree {
                     path: path.clone(),
                     branch: branch.as_ref().map(ToString::to_string),

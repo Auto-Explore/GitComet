@@ -1441,7 +1441,7 @@ pub(in crate::view) fn branch_sidebar_sync_marks(branch: &Branch) -> SidebarSync
     }
 }
 
-fn branch_sidebar_divergence_count(count: usize) -> Option<NonZeroU32> {
+pub(in crate::view) fn branch_sidebar_divergence_count(count: usize) -> Option<NonZeroU32> {
     if count == 0 {
         None
     } else {

@@ -778,6 +778,67 @@ fn expanded_worktree_header_responds_to_hover_and_its_menu_independently_of_deta
 }
 
 #[gpui::test]
+fn open_worktree_activity_refreshes_in_place_and_only_takes_space_when_known(
+    cx: &mut gpui::TestAppContext,
+) {
+    use std::time::{Duration, UNIX_EPOCH};
+
+    let mut state = current_worktree_state();
+    let (store, view, pane, cx) = open_with_state(cx, state.clone());
+    let ix = rows(&pane, cx)
+        .rows
+        .iter()
+        .position(|row| matches!(row, BranchSidebarRow::WorktreeItem { .. }))
+        .unwrap();
+    let row = bounds(cx, format!("worktree_row_81_{ix}")).unwrap();
+    click(cx, row.center(), 1);
+    let activity: &'static str = format!("sidebar_details_{}_activity", ix + 1).leak();
+    assert!(cx.debug_bounds(activity).is_none());
+    let update = |cx: &mut gpui::VisualTestContext, state: &mut Arc<AppState>, at| {
+        let repo = &mut Arc::make_mut(state).repos[0];
+        let Loadable::Ready(trees) = &mut repo.worktrees else {
+            unreachable!()
+        };
+        Arc::make_mut(trees)[0].last_activity = at;
+        repo.worktrees_rev += 1;
+        repo.branch_sidebar_rev += 1;
+        store.replace_snapshot_for_test(state.clone());
+        cx.update(|_, app| {
+            view.update(app, |view, cx| {
+                test_support::push_test_state(view, state.clone(), cx)
+            })
+        });
+        test_support::redraw(cx);
+    };
+    let read = |cx: &mut gpui::VisualTestContext| {
+        let mark = cx.debug_bounds(activity).expect("last activity is shown");
+        cx.simulate_mouse_move(mark.center(), None, gpui::Modifiers::default());
+        test_support::wait_for_native_tooltip(cx);
+        let value = test_support::tooltip_text(cx, &view).unwrap();
+        cx.simulate_mouse_move(row.center(), None, gpui::Modifiers::default());
+        test_support::redraw(cx);
+        value
+    };
+    update(
+        cx,
+        &mut state,
+        Some(UNIX_EPOCH + Duration::from_secs(86_400)),
+    );
+    let opened = rows(&pane, cx);
+    let first = read(cx);
+    update(
+        cx,
+        &mut state,
+        Some(UNIX_EPOCH + Duration::from_secs(172_800)),
+    );
+    assert_ne!(first, read(cx));
+    assert!(std::rc::Rc::ptr_eq(&opened.rows, &rows(&pane, cx).rows));
+    update(cx, &mut state, None);
+    assert!(has_details(&pane, cx, ix));
+    assert!(cx.debug_bounds(activity).is_none());
+}
+
+#[gpui::test]
 fn open_worktree_details_show_fresh_counts_without_replacing_the_rows(
     cx: &mut gpui::TestAppContext,
 ) {

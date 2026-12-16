@@ -102,7 +102,9 @@ fade with the current worktree’s lane when you highlight another lane.
 The folder name follows the branch name unless it repeats it. A detached
 worktree uses the folder as its name and shows **· detached**. A missing
 worktree shows **· folder missing**. The row ends with uncommitted changes,
-push and pull arrows and the time since the worktree was last used.
+push and pull arrows and the time since the worktree was last used. Open the
+worktree's details to move these below its name. Hover **Last activity** to
+see the full date and time.
 
 ### Rows in a narrow sidebar
 
@@ -115,7 +117,7 @@ see the full state.
 
 | Row | What gives way first, in order | What happens in less space |
 | --- | --- | --- |
-| Worktree | Folder, state label, name | The change counts combine into a total. The arrows disappear next, then the total. |
+| Worktree with details closed | Folder, state label, name | The change counts combine into a total. The arrows disappear next, then the total. |
 | Branch | Name | The worktree badge shrinks to its icon, which keeps its menu and folder tooltip. The icon disappears before the arrows. |
 | Stash | Branch, title | The age stays at the right. |
 | Submodule | Branch, parent folder, state label, name | The short SHA stays at the right. |
@@ -142,7 +144,8 @@ remote branch have solid dots.
 
 A local branch shows an arrow and a count when it has commits to push or pull,
 on its pill in the log and on its sidebar row. Hover either to read the same
-state in words. Counts above 99 show as 99+.
+state in words. Log pills show counts above 99 as 99+. The sidebar shows
+the full number.
 
 | Branch state | Shows |
 | --- | --- |
@@ -288,11 +291,13 @@ an open row.
 
 Each detail fits on one line. Long paths and branch names shorten with an
 ellipsis. Dates have their own line so the commit ID stays readable.
+When space is tight, **Tracks** and **uncommitted** disappear to keep the
+counts visible. Hover the arrows to read the full upstream and counts.
 
 | Row | Details |
 | --- | --- |
-| Worktree | **Folder missing** when it is gone, its folder with a copy button, its branch's upstream with ↑ and ↓ counts, its uncommitted changes by kind, and **Open in new tab**, or **Remove worktree…** for a missing folder |
-| Local branch | Its upstream with ↑ and ↓ counts, the worktree it is checked out in, and **Checkout** or **Open worktree** |
+| Worktree | **Folder missing** when it is gone, its folder with a copy button, its branch's upstream with ↓ and ↑ counts, uncommitted changes by kind, last activity when known, and **Open in new tab** or **Remove worktree…** |
+| Local branch | Its upstream with ↓ and ↑ counts, the worktree it is checked out in, and **Checkout** or **Open worktree** |
 | Remote branch | Its remote, the current branch it is the upstream of, and **Checkout…** |
 | Stash | Its `stash@{n}` and commit with a copy button, the full date, the branch it was made on, and **Apply** and **Pop** |
 | Submodule | Its state, its recorded commit with a copy button, the checked-out commit and its branch or **Detached**, and whichever of **Open**, **Load** and **Use recorded** apply |

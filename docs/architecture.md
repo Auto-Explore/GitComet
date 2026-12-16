@@ -146,7 +146,7 @@ The [sidebar heading](../crates/gitcomet-ui-gpui/src/view/panes/sidebar/header.r
 
 The branch sidebar uses one [virtualized list](../crates/gitcomet-ui-kit/src/variable_height_list.rs). Only open item details and empty-section cards can exceed one line. The list knows every height before layout and renders only the rows in view.
 
-Opening details reuses the filtered rows and their keys. The renderer reads the latest worktree counts when it draws the row and its details. A status refresh changes the layout only when it adds or removes the uncommitted changes line in an open row.
+Opening details reuses the filtered rows and their keys. The renderer reads the latest worktree counts and activity time when it draws them. Refreshing those values changes the layout only when a line appears or disappears in an open worktree.
 
 Extension rows also stay on one line.
 
