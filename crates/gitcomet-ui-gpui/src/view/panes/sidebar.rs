@@ -478,6 +478,7 @@ pub(in super::super) struct SidebarPaneView {
     pub(in crate::view) show_timezone: bool,
     /// The item rows whose details are open, per repository.
     pub(in crate::view) open_details: crate::view::sidebar_details::OpenDetails,
+    worktree_summary_cache: WorktreeSummaryCache,
     // A branch can appear in several pinned groups and as an individual pin.
     // Keep the clicked copy's stable row key; None selects the tree copy.
     selected_branch_pin_key: Option<SharedString>,
@@ -812,6 +813,7 @@ impl SidebarPaneView {
             date_time_format,
             show_timezone,
             open_details: Default::default(),
+            worktree_summary_cache: WorktreeSummaryCache::default(),
             selected_branch_pin_key: None,
             file_search_options: TextSearchOptions::default(),
             file_browser_rows_cache: std::cell::RefCell::new(None),
@@ -1019,6 +1021,18 @@ impl SidebarPaneView {
             .ready()?
             .iter()
             .find(|worktree| worktree.path == path)
+    }
+
+    pub(in super::super) fn worktree_change_counts(
+        &self,
+        path: &std::path::Path,
+    ) -> Option<(usize, usize, usize)> {
+        let repo = self.active_repo()?;
+        if path == repo.spec.workdir {
+            return self.worktree_summary_cache.counts(repo);
+        }
+        let summary = sidebar_details::linked_worktree_summary(repo, path)?;
+        Some((summary.added, summary.modified, summary.deleted))
     }
 
     pub(in super::super) fn open_repo_for_workdir(

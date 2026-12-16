@@ -378,7 +378,7 @@ use caches::{
     HistoryBranchChipKind, HistoryBranchChipVm, HistoryCache, HistoryCacheBuildRequest,
     HistoryDecorationCache, HistoryDecorationCacheRequest, HistoryDecorationRowVm,
     HistoryDisplayKey, HistoryRefListItem, HistoryRefListItemKind, HistoryRemoteBranchesKey,
-    HistoryStashIdsCache, HistoryTextVm, HistoryWorktreeSummaryCache,
+    HistoryStashIdsCache, HistoryTextVm, WorktreeSummaryCache,
 };
 use chrome::TitleBarView;
 use conflict_resolver::{ConflictPickSide, ConflictResolverViewMode};

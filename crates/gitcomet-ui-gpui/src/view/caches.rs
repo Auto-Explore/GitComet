@@ -8,7 +8,7 @@ use gitcomet_core::domain::{
 };
 use rustc_hash::FxHasher;
 use smallvec::SmallVec;
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
 use std::cmp::Ordering;
 use std::hash::{Hash, Hasher};
 use std::ops::Range;
@@ -1773,13 +1773,44 @@ pub(super) struct HistoryListPlanCache {
     pub(super) plan: HistoryListPlan,
 }
 
-#[derive(Clone, Debug)]
-pub(super) struct HistoryWorktreeSummaryCache {
-    pub(super) repo_id: RepoId,
-    pub(super) worktree_status_rev: u64,
-    pub(super) staged_status_rev: u64,
-    pub(super) show_row: bool,
-    pub(super) counts: (usize, usize, usize),
+#[derive(Clone, Copy, Debug)]
+struct WorktreeSummary {
+    repo_id: RepoId,
+    status_rev: u64,
+    counts: (usize, usize, usize),
+}
+
+#[derive(Default)]
+pub(super) struct WorktreeSummaryCache(Cell<Option<WorktreeSummary>>);
+
+impl WorktreeSummaryCache {
+    pub(super) fn counts(&self, repo: &RepoState) -> Option<(usize, usize, usize)> {
+        let worktree = repo.worktree_status_entries();
+        let staged = repo.staged_status_entries();
+        if worktree.is_none() && staged.is_none() {
+            self.0.set(None);
+            return None;
+        }
+
+        let status_rev = repo.status_cache_rev();
+        if let Some(summary) = self.0.get()
+            && summary.repo_id == repo.id
+            && summary.status_rev == status_rev
+        {
+            return Some(summary.counts);
+        }
+
+        let count = gitcomet_core::domain::count_file_statuses;
+        let (added, modified, deleted) = worktree.map_or((0, 0, 0), count);
+        let (a, m, d) = staged.map_or((0, 0, 0), count);
+        let counts = (added + a, modified + m, deleted + d);
+        self.0.set(Some(WorktreeSummary {
+            repo_id: repo.id,
+            status_rev,
+            counts,
+        }));
+        Some(counts)
+    }
 }
 
 #[derive(Clone, Debug)]

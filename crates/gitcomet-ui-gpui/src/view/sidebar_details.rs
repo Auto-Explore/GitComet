@@ -294,42 +294,21 @@ impl DetailAction {
     }
 }
 
-/// A worktree's uncommitted changes as (added, modified, deleted): the
-/// repository's own status for the worktree this tab is in, the per-worktree
-/// scan for a linked one. `None` while they are unknown.
-pub(in crate::view) fn worktree_change_counts(
-    repo: &RepoState,
+pub(in crate::view) fn linked_worktree_summary<'a>(
+    repo: &'a RepoState,
     path: &Path,
-) -> Option<(usize, usize, usize)> {
-    if path == repo.spec.workdir {
-        let count = |entries: Option<&[gitcomet_core::domain::FileStatus]>| {
-            entries.map_or((0, 0, 0), gitcomet_core::domain::count_file_statuses)
-        };
-        if repo.worktree_status_entries().is_none() && repo.staged_status_entries().is_none() {
-            return None;
-        }
-        let (unstaged, staged) = (
-            count(repo.worktree_status_entries()),
-            count(repo.staged_status_entries()),
-        );
-        return Some((
-            unstaged.0 + staged.0,
-            unstaged.1 + staged.1,
-            unstaged.2 + staged.2,
-        ));
-    }
+) -> Option<&'a gitcomet_core::domain::WorktreeDirtySummary> {
     repo.worktree_dirty
         .ready()?
         .iter()
         .find(|summary| summary.path == path)
-        .map(|summary| (summary.added, summary.modified, summary.deleted))
 }
 
 pub(in crate::view) fn worktree_has_changes(repo: &RepoState, path: &Path) -> bool {
     if path == repo.spec.workdir {
         return repo.shows_uncommitted_changes_row();
     }
-    worktree_change_counts(repo, path).is_some_and(|counts| counts != (0, 0, 0))
+    linked_worktree_summary(repo, path).is_some_and(|summary| summary.is_dirty())
 }
 
 fn upstream_fact(branch: &gitcomet_core::domain::Branch) -> UpstreamFact {

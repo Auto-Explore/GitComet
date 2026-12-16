@@ -178,15 +178,6 @@ impl SidebarPaneView {
         ctx.sync_marks("worktree", ix, ahead, behind, upstream)
     }
 
-    /// A worktree's uncommitted changes as (added, modified, deleted), or
-    /// `None` while they are unknown.
-    pub(in crate::view) fn worktree_change_counts(
-        &self,
-        path: &std::path::Path,
-    ) -> Option<(usize, usize, usize)> {
-        crate::view::sidebar_details::worktree_change_counts(self.active_repo()?, path)
-    }
-
     fn worktree_dirty_counts(
         &self,
         ctx: &SidebarRowContext,

@@ -638,7 +638,7 @@ pub(in super::super) struct HistoryView {
     /// Last browse-point commit we scrolled to, so a new one is revealed only when
     /// the historical browse point actually changes.
     last_browse_commit: Option<CommitId>,
-    pub(in super::super) history_worktree_summary_cache: Option<HistoryWorktreeSummaryCache>,
+    worktree_summary_cache: WorktreeSummaryCache,
     history_list_plan_cache: Option<HistoryListPlanCache>,
     presented_history: Option<viewport::PresentedHistory>,
     scroll_interaction: scroll::SharedScrollInteraction,
@@ -1060,7 +1060,7 @@ impl HistoryView {
             pending_history_reveal: None,
             last_page_request: Default::default(),
             last_browse_commit: None,
-            history_worktree_summary_cache: None,
+            worktree_summary_cache: WorktreeSummaryCache::default(),
             history_list_plan_cache: None,
             presented_history: None,
             scroll_interaction: Default::default(),
@@ -2323,95 +2323,15 @@ impl HistoryView {
     }
 
     pub(in super::super) fn ensure_history_worktree_summary_cache(
-        &mut self,
+        &self,
     ) -> (bool, (usize, usize, usize)) {
-        enum Action {
-            Clear,
-            CacheOk {
-                show_row: bool,
-                counts: (usize, usize, usize),
-            },
-            Rebuild {
-                repo_id: RepoId,
-                worktree_status_rev: u64,
-                staged_status_rev: u64,
-                show_row: bool,
-                counts: (usize, usize, usize),
-            },
-        }
-
-        let action = (|| {
-            let Some(repo) = self.active_repo() else {
-                return Action::Clear;
-            };
-            let worktree = repo.worktree_status_entries();
-            let staged = repo.staged_status_entries();
-            if worktree.is_none() && staged.is_none() {
-                return Action::Clear;
-            }
-
-            if repo.is_bare() {
-                return Action::Clear;
-            }
-            let worktree_status_rev = repo.worktree_status_cache_rev();
-            let staged_status_rev = repo.staged_status_cache_rev();
-
-            if let Some(cache) = &self.history_worktree_summary_cache
-                && cache.repo_id == repo.id
-                && cache.worktree_status_rev == worktree_status_rev
-                && cache.staged_status_rev == staged_status_rev
-            {
-                return Action::CacheOk {
-                    show_row: cache.show_row,
-                    counts: cache.counts,
-                };
-            }
-
-            // Shared with the per-worktree scan so the two rows can never
-            // report the same tree differently.
-            let count_for = gitcomet_core::domain::count_file_statuses;
-
-            let unstaged_counts = worktree.map_or((0, 0, 0), count_for);
-            let staged_counts = staged.map_or((0, 0, 0), count_for);
-            let show_row = repo.shows_uncommitted_changes_row();
-            let counts = (
-                unstaged_counts.0 + staged_counts.0,
-                unstaged_counts.1 + staged_counts.1,
-                unstaged_counts.2 + staged_counts.2,
-            );
-
-            Action::Rebuild {
-                repo_id: repo.id,
-                worktree_status_rev,
-                staged_status_rev,
-                show_row,
-                counts,
-            }
-        })();
-
-        match action {
-            Action::Clear => {
-                self.history_worktree_summary_cache = None;
-                (false, (0, 0, 0))
-            }
-            Action::CacheOk { show_row, counts } => (show_row, counts),
-            Action::Rebuild {
-                repo_id,
-                worktree_status_rev,
-                staged_status_rev,
-                show_row,
-                counts,
-            } => {
-                self.history_worktree_summary_cache = Some(HistoryWorktreeSummaryCache {
-                    repo_id,
-                    worktree_status_rev,
-                    staged_status_rev,
-                    show_row,
-                    counts,
-                });
-                (show_row, counts)
-            }
-        }
+        let Some(repo) = self.active_repo().filter(|repo| !repo.is_bare()) else {
+            return Default::default();
+        };
+        (
+            repo.shows_uncommitted_changes_row(),
+            self.worktree_summary_cache.counts(repo).unwrap_or_default(),
+        )
     }
 
     pub(in super::super) fn ensure_history_stash_ids_cache(
