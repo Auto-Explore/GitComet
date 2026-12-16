@@ -49,6 +49,34 @@ fn an_extension_can_open_history_at_every_side_and_keep_the_last_choice(
 }
 
 #[gpui::test]
+fn a_side_diff_only_offers_toolbar_actions_its_extension_allows(cx: &mut gpui::TestAppContext) {
+    let (_directory, store, view, cx) = open_repository(cx);
+    let (list_id, changes) = open_changes_view(cx, &view, &store);
+    click_debug_selector(
+        cx,
+        selector(format!("hosted_file_list_{list_id}_file_a.rs")),
+    );
+    settle(cx, &view, &store, "the current pane", |cx| {
+        cx.debug_bounds("diff_inline").is_some()
+    });
+    click_debug_selector(cx, "example_changes_diff_position");
+    publish(cx, &view, store.snapshot());
+    click_debug_selector(cx, "context_menu_left_edge");
+    publish(cx, &view, store.snapshot());
+    let pane = cx.update(|_, app| changes.read(app).current().unwrap().clone());
+    for (edit, annotate) in [(false, false), (true, false), (false, true), (true, true)] {
+        let mut policy = DiffPanePolicy::default();
+        policy.allow_edit = edit;
+        policy.allow_annotate = annotate;
+        cx.update(|_, app| pane.set_policy(policy, app));
+        publish(cx, &view, store.snapshot());
+        assert_eq!(cx.debug_bounds("diff_edit").is_some(), edit);
+        assert_eq!(cx.debug_bounds("diff_annotate").is_some(), annotate);
+        assert!(cx.debug_bounds("diff_inline").is_some());
+    }
+}
+
+#[gpui::test]
 fn cycling_into_a_side_diff_gives_its_renderer_the_keyboard(cx: &mut gpui::TestAppContext) {
     let (_directory, store, view, cx) = open_repository(cx);
     let (list_id, changes) = open_changes_view(cx, &view, &store);

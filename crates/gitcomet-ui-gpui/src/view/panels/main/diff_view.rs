@@ -1655,6 +1655,26 @@ impl DiffRenderer {
         Some(DiffSearchOverlayLayer { child: overlay }.into_any_element())
     }
 
+    fn diff_file_controls(
+        &self,
+        controls: gpui::Div,
+        editing: bool,
+        cx: &mut gpui::Context<Self>,
+    ) -> gpui::Div {
+        let theme = self.theme;
+        let selected_bg = with_alpha(
+            theme.colors.accent.foreground,
+            if theme.is_dark { 0.26 } else { 0.20 },
+        );
+        controls
+            .when(self.store.policy.allow_edit, |row| {
+                row.child(self.file_edit_toggle_button(theme, selected_bg, editing, cx))
+            })
+            .when(self.store.policy.allow_annotate, |row| {
+                row.child(self.diff_annotate_toggle_button(theme, selected_bg, cx))
+            })
+    }
+
     fn diff_view_toggle(
         &self,
         scale: ui_scale::UiScale,
@@ -1956,11 +1976,6 @@ impl DiffRenderer {
                 cx,
             );
         } else if !is_file_preview && !is_file_editor && !self.hosted_one_sided_diff() {
-            let view_toggle_selected_bg = with_alpha(
-                theme.colors.accent.foreground,
-                if theme.is_dark { 0.26 } else { 0.20 },
-            );
-
             if supports_diff_content_toggle {
                 let diff_mode_invoker: SharedString = "diff_content_mode_header".into();
                 let diff_mode_active = self
@@ -2072,40 +2087,19 @@ impl DiffRenderer {
                     .when(compact, |toggle| toggle.ml_auto());
 
                 controls = controls
-                    .when(!surface.markdown_preview, |d| {
-                        d.child(self.file_edit_toggle_button(
-                            theme,
-                            view_toggle_selected_bg,
-                            is_file_editor,
-                            cx,
-                        ))
-                        .child(self.diff_annotate_toggle_button(theme, view_toggle_selected_bg, cx))
+                    .when(!surface.markdown_preview, |row| {
+                        self.diff_file_controls(row, is_file_editor, cx)
                     })
                     // Keep the view mode near the action menu so it stays
                     // reachable when the header clips its leading controls.
                     .child(view_toggle);
             }
-        } else {
-            // File content view (e.g. a file shown at a commit): expose the
-            // Blame toggle here too so annotations can be walked through history.
-            let annotate_selected_bg = with_alpha(
-                theme.colors.accent.foreground,
-                if theme.is_dark { 0.26 } else { 0.20 },
-            );
+        } else if !surface.markdown_preview {
             // Reached by the file-content view *and* by the editor, including
             // for a file the preview declines: an editable buffer must never sit
             // under Inline/Split and hunk arrows that navigate a diff which is
             // not on screen.
-            controls =
-                controls.when(!surface.markdown_preview, |d| {
-                    d.child(self.file_edit_toggle_button(
-                        theme,
-                        annotate_selected_bg,
-                        is_file_editor,
-                        cx,
-                    ))
-                    .child(self.diff_annotate_toggle_button(theme, annotate_selected_bg, cx))
-                });
+            controls = self.diff_file_controls(controls, is_file_editor, cx);
         }
 
         if !is_conflict_resolver && let Some(preview_kind) = rendered_view_toggle_kind {
