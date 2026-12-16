@@ -248,7 +248,16 @@ impl GitCometView {
                             .read(cx)
                             .visible(owner)
                             .find(|(_, panel)| panel.focus == *focus)
-                            .and_then(|(_, panel)| panel.focus_target.clone())
+                            .and_then(|(_, panel)| {
+                                panel.focus_target.clone().or_else(|| {
+                                    let pane = self.extension_window.as_ref()?.diff_pane_for_keys(
+                                        |child| panel.focus.contains(child, window),
+                                        window,
+                                        cx,
+                                    )?;
+                                    Some(pane.read(cx).diff_panel_focus_handle.clone())
+                                })
+                            })
                     });
                     window.focus(target.as_ref().unwrap_or(focus), cx);
                 }

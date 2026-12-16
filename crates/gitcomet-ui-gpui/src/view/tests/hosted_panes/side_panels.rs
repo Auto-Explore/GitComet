@@ -49,6 +49,37 @@ fn an_extension_can_open_history_at_every_side_and_keep_the_last_choice(
 }
 
 #[gpui::test]
+fn cycling_into_a_side_diff_gives_its_renderer_the_keyboard(cx: &mut gpui::TestAppContext) {
+    let (_directory, store, view, cx) = open_repository(cx);
+    let (list_id, changes) = open_changes_view(cx, &view, &store);
+    click_debug_selector(
+        cx,
+        selector(format!("hosted_file_list_{list_id}_file_a.rs")),
+    );
+    settle(cx, &view, &store, "the current pane", |_| {
+        store.snapshot().repos[0].diff_sessions.len() == 1
+    });
+    click_debug_selector(cx, "example_changes_diff_position");
+    publish(cx, &view, store.snapshot());
+    click_debug_selector(cx, "context_menu_split_right");
+    publish(cx, &view, store.snapshot());
+    let pane = cx.update(|window, app| {
+        crate::app::bind_app_keys_for_test(app);
+        window.focus(&view.read(app).repository_view_focus.clone(), app);
+        changes.read(app).current().unwrap().clone()
+    });
+    let renderer = hosted_renderer(cx, &pane);
+    cx.simulate_keystrokes("f6");
+    publish(cx, &view, store.snapshot());
+    assert!(cx.update(|window, app| {
+        renderer
+            .read(app)
+            .diff_panel_focus_handle
+            .is_focused(window)
+    }));
+}
+
+#[gpui::test]
 fn the_example_moves_one_live_diff_and_a_review_log_without_recreating_the_diff(
     cx: &mut gpui::TestAppContext,
 ) {
