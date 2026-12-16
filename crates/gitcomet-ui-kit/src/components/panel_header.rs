@@ -78,6 +78,11 @@ impl PanelHeader {
         self
     }
 
+    pub fn transparent_track(mut self) -> Self {
+        self.control = self.control.transparent_track();
+        self
+    }
+
     /// Everything the header's minimum width is measured from.
     pub fn measure(&self, theme: AppTheme, scale: UiScale, window: &Window) -> PanelHeaderMeasure {
         PanelHeaderMeasure {

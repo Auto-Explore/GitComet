@@ -106,7 +106,8 @@ impl SidebarPaneView {
             ));
         }
         let mut targets = Vec::with_capacity(tabs.len());
-        let mut header = components::PanelHeader::new("sidebar_view_toggle", cx);
+        let mut header =
+            components::PanelHeader::new("sidebar_view_toggle", cx).transparent_track();
         for (target, id, title, icon, tooltip) in tabs {
             header = header.tab(id, title, icon, active == target, tooltip);
             targets.push(target);
@@ -134,13 +135,13 @@ impl SidebarPaneView {
         let ui_scale = ui_scale::UiScale::current(cx);
         let scaled_px = ui_scale::scaler(ui_scale_percent);
         let (header, targets, active) = self.header(cx);
-        let bg = crate::theme::content_header_bg(theme);
+        let bg = theme.colors.surface.chrome;
         let bg = if active == SidebarTabTarget::Files
             && self
                 .active_repo()
                 .is_some_and(|repo| repo.browsing_commit().is_some())
         {
-            crate::theme::historical_header_bg(theme, bg)
+            crate::theme::historical_surface_bg(theme, bg)
         } else {
             bg
         };

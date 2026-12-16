@@ -978,19 +978,12 @@ impl SidebarRowContext {
         )
     }
 
-    fn row_slot(
-        &self,
-        surface: SidebarRowSurface,
-        ix: usize,
-        row: &BranchSidebarRow,
-        stuck: bool,
-    ) -> SidebarRowSlot {
-        let surface = if ix < self.pin_count && surface != SidebarRowSurface::Rail {
-            SidebarRowSurface::Pins
+    fn row_slot(&self, ix: usize, stuck: bool) -> SidebarRowSlot {
+        let row_surface = if self.is_collapsed_popover {
+            self.theme.colors.surface.raised
         } else {
-            surface
+            self.theme.colors.surface.chrome
         };
-        let row_surface = sidebar_row_background(self.theme, surface, row, stuck);
         SidebarRowSlot {
             ix,
             stuck,
@@ -1457,7 +1450,7 @@ impl SidebarPaneView {
                 })
             })
             .map(|(ix, row, stuck)| {
-                let slot = ctx.row_slot(surface, ix, &row, stuck);
+                let slot = ctx.row_slot(ix, stuck);
                 Self::render_sidebar_row(this, &ctx, row, slot, cx)
             })
             .collect()

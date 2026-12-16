@@ -20,28 +20,6 @@ pub(in crate::view) use badges::*;
 pub(in crate::view) use branch_lookup::*;
 use search_labels::*;
 
-pub(in crate::view) fn sidebar_row_background(
-    theme: AppTheme,
-    surface: SidebarRowSurface,
-    row: &BranchSidebarRow,
-    stuck: bool,
-) -> gpui::Rgba {
-    match surface {
-        SidebarRowSurface::Rail => theme.colors.surface.raised,
-        SidebarRowSurface::Pins => theme.colors.surface.panel,
-        _ if !stuck
-            && matches!(
-                row,
-                BranchSidebarRow::GroupHeader { .. } | BranchSidebarRow::RemoteHeader { .. }
-            ) =>
-        {
-            theme.colors.surface.chrome
-        }
-        _ if crate::view::sidebar_sticky::header_key(row).is_some() => theme.colors.surface.panel,
-        _ => theme.colors.surface.chrome,
-    }
-}
-
 /// Row height of every continuous list in the sidebar. The tabs swap lists in
 /// place, so a differing rhythm would make the rows jump.
 const SIDEBAR_TREE_ROW_HEIGHT_PX: f32 = 24.0;

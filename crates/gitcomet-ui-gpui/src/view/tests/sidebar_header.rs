@@ -81,24 +81,23 @@ fn all_sidebar_tabs_share_one_track_and_keep_the_active_label(cx: &mut gpui::Tes
 }
 
 #[gpui::test]
-fn sidebar_heading_uses_content_header_surface_and_preserves_body_surface(
-    cx: &mut gpui::TestAppContext,
-) {
+fn sidebar_tabs_and_panel_share_one_background(cx: &mut gpui::TestAppContext) {
+    use crate::kit::test_support::painted_control_quads as paint;
+
     let (view, cx) = open_view(cx);
     for theme in [AppTheme::gitcomet_dark(), AppTheme::gitcomet_light()] {
         cx.update(|_, app| view.update(app, |view, cx| view.set_theme(theme, cx)));
         test_support::redraw(cx);
-        let header: gpui::Background = crate::theme::content_header_bg(theme).into();
-        assert!(
-            crate::kit::test_support::painted_control_quads(cx, "sidebar_header")
-                .iter()
-                .any(|(fill, _)| *fill == header)
-        );
         let body: gpui::Background = theme.colors.surface.chrome.into();
+        for selector in ["sidebar_pane", "sidebar_header"] {
+            assert!(
+                paint(cx, selector).iter().any(|(fill, _)| *fill == body),
+                "{selector}"
+            );
+        }
         assert!(
-            crate::kit::test_support::painted_control_quads(cx, "sidebar_pane")
-                .iter()
-                .any(|(fill, _)| *fill == body)
+            paint(cx, "sidebar_view_toggle").is_empty(),
+            "the track shows the panel behind it"
         );
     }
 }

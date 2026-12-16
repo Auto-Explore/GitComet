@@ -158,6 +158,7 @@ pub struct SegmentedControl {
     segments: Vec<Segment>,
     sizing: SegmentSizing,
     font: Option<gpui::Font>,
+    paint_track: bool,
 }
 
 impl SegmentedControl {
@@ -168,6 +169,7 @@ impl SegmentedControl {
             segments: Vec::new(),
             sizing: SegmentSizing::Natural,
             font: None,
+            paint_track: true,
         }
     }
 
@@ -178,6 +180,11 @@ impl SegmentedControl {
 
     pub fn adaptive(mut self) -> Self {
         self.sizing = SegmentSizing::SelectedPriority;
+        self
+    }
+
+    pub(super) fn transparent_track(mut self) -> Self {
+        self.paint_track = false;
         self
     }
 
@@ -281,7 +288,7 @@ impl SegmentedControl {
             .p(scale.px(TRACK_INSET_PX))
             .gap(scale.px(SEGMENT_GAP_PX))
             .rounded(px(theme.radii.row))
-            .bg(theme.hover_overlay())
+            .when(self.paint_track, |track| track.bg(theme.hover_overlay()))
             .when_some(self.font, |track, font| track.font(font));
         if let Some(layout) = &allocation {
             track = track.w(layout.iter().map(|s| s.width).sum::<gpui::Pixels>()

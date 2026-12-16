@@ -931,6 +931,7 @@ impl StickyRows {
             cx,
         );
         let mut rendered = rendered.into_iter();
+        let background = AppTheme::current(cx).colors.surface.chrome;
         layout
             .slots
             .iter()
@@ -969,7 +970,7 @@ impl StickyRows {
                         .top(px(y) - scroll_offset.y)
                         .w(bounds.size.width)
                         .h(row_height)
-                        .bg(AppTheme::current(cx).colors.surface.panel)
+                        .bg(background)
                         .block_mouse_except_scroll()
                         .flex()
                         .items_center()
@@ -1011,16 +1012,6 @@ impl StickyRows {
                     .as_ref()
                     .and_then(|context| context.selected_row.as_ref())
                     .is_some_and(|(row, _)| *row == ix);
-                let background = crate::view::rows::sidebar::sidebar_row_background(
-                    AppTheme::current(cx),
-                    if ix < presentation.pins.len() {
-                        SidebarRowSurface::Pins
-                    } else {
-                        SidebarRowSurface::Sticky { compact }
-                    },
-                    &presentation.rows[ix],
-                    stuck,
-                );
                 let mut row = div()
                     .id(key)
                     .absolute()

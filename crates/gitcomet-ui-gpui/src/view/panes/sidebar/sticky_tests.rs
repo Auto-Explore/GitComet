@@ -1929,7 +1929,7 @@ fn sticky_sidebar_surfaces_and_pin_alignment_follow_theme_density_and_scale(
             assert!(
                 paint(cx, "pinned_branch_row_81_0")
                     .iter()
-                    .any(|(fill, _)| *fill == theme.colors.surface.panel.into())
+                    .any(|(fill, _)| *fill == theme.colors.surface.chrome.into())
             );
             let mut saw_top_stuck = false;
             let mut saw_bottom_stuck = false;
@@ -1954,34 +1954,24 @@ fn sticky_sidebar_surfaces_and_pin_alignment_follow_theme_density_and_scale(
                             .copied()
                             .filter_map(|ix| {
                                 crate::view::sidebar_sticky::header_key(&p.rows[ix])?;
-                                let group = matches!(
-                                    &p.rows[ix],
-                                    BranchSidebarRow::GroupHeader { .. }
-                                        | BranchSidebarRow::RemoteHeader { .. }
-                                );
                                 let tops = pane.sidebar_row_tops_for_test();
                                 let handle = pane.branches_scroll.0.borrow();
                                 let natural_top = handle.base_handle.bounds().top()
                                     + handle.base_handle.offset().y
                                     + px(tops.top(ix));
-                                Some((ix, group, natural_top))
+                                Some((ix, natural_top))
                             })
                             .collect::<Vec<_>>()
                     })
                 });
-                for (ix, group, natural_top) in headers {
+                for (ix, natural_top) in headers {
                     let header = cx.debug_bounds(selector(ix)).unwrap();
                     let stuck = (header.top() - natural_top).abs() > px(0.5);
-                    let background = if group && !stuck {
-                        theme.colors.surface.chrome
-                    } else {
-                        theme.colors.surface.panel
-                    };
                     assert!(
                         paint(cx, selector(ix))
                             .iter()
-                            .any(|(fill, _)| *fill == background.into()),
-                        "groups should use the header background only when held at a sticky edge",
+                            .any(|(fill, _)| *fill == theme.colors.surface.chrome.into()),
+                        "header {ix} should match the panel even when stuck",
                     );
                     saw_top_stuck |= stuck && header.top() > natural_top;
                     saw_bottom_stuck |= stuck && header.top() < natural_top;

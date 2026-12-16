@@ -127,9 +127,10 @@ letters fit on each side of the ellipsis. For example,
 `feat/keyboard-na…ebar-sections`. With less space, the ellipsis moves to the
 end. Hover the row to read the full name.
 
-A branch icon marks a local branch and a cloud marks a remote branch. The
-selected sidebar row and its open details share the Git log's selection
-background.
+A branch icon marks a local branch and a cloud marks a remote branch.
+The sidebar uses one background for its tab bar, section headers, pinned
+items and list. The active tab keeps its outline. The selected row and
+its open details share the Git log's selection background.
 
 The active repository tab’s initials match the current worktree icon.
 Inactive tabs show a faded version of their own worktree colour.
