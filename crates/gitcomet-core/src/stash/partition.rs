@@ -105,6 +105,12 @@ struct Changes<'a> {
     unstaged: Layer<'a>,
 }
 
+#[derive(Default)]
+struct RestoredLines {
+    addition_for_removal: BTreeMap<u32, u32>,
+    removal_for_addition: BTreeMap<u32, u32>,
+}
+
 impl<'a> Changes<'a> {
     fn read(diff: &'a StashDiff) -> Result<Self, StashSplitError> {
         let staged = diff.staged.as_ref().map(|s| s.new.as_ref());
@@ -137,7 +143,8 @@ impl<'a> Changes<'a> {
         }
     }
 
-    fn validate_overlap(&self, selected: &StashLines) -> Result<(), StashSplitError> {
+    fn validate_overlap(&self, selected: &StashLines) -> Result<RestoredLines, StashSplitError> {
+        let mut restored = RestoredLines::default();
         let mut cancelled = Vec::new();
         for &line in self
             .staged
@@ -150,7 +157,7 @@ impl<'a> Changes<'a> {
             cancelled.push(line as usize);
         }
         if self.staged.other_only.is_empty() || self.unstaged.other_only.is_empty() {
-            return Ok(());
+            return Ok(restored);
         }
         let worktree_gap = |gap| gap - cancelled.partition_point(|&line| line <= gap);
         let mut removed = BTreeMap::new();
@@ -164,28 +171,74 @@ impl<'a> Changes<'a> {
             if let Some(old) = removed
                 .get_mut(&(worktree_gap(gap), text))
                 .and_then(VecDeque::pop_front)
-                && selected.staged.old.contains(&old) != selected.unstaged.new.contains(&new)
             {
-                return Err(StashSplitError::Reintroduced { old, new });
+                if selected.staged.old.contains(&old) != selected.unstaged.new.contains(&new) {
+                    return Err(StashSplitError::Reintroduced { old, new });
+                }
+                restored.addition_for_removal.insert(old, new);
+                restored.removal_for_addition.insert(new, old);
             }
         }
-        Ok(())
+        Ok(restored)
     }
 
-    fn version(&self, selected: &StashLines, saved: bool) -> Result<StashVersion, StashSplitError> {
+    fn worktree_edits(
+        &self,
+        restored: &RestoredLines,
+    ) -> impl Iterator<Item = (usize, DiffArea, u32, &'a str)> {
+        let mut removed = self.staged.other_only.iter().peekable();
+        let mut added = self.unstaged.other_only.iter().peekable();
+        std::iter::from_fn(move || {
+            let take_old = match (removed.peek(), added.peek()) {
+                (Some((a, old, _)), Some((b, new, _))) => {
+                    if let Some(pair) = restored.addition_for_removal.get(old) {
+                        pair <= new
+                    } else if let Some(pair) = restored.removal_for_addition.get(new) {
+                        old <= pair
+                    } else if a == b {
+                        let preceding = *a as u32;
+                        let follows_replacement = self.unstaged.index_only.contains(&preceding);
+                        let precedes_replacement =
+                            self.staged.index_only.contains(&(preceding + 1));
+                        !follows_replacement && !precedes_replacement
+                    } else {
+                        a < b
+                    }
+                }
+                (Some(_), None) => true,
+                (None, _) => false,
+            };
+            let (area, &(gap, line, text)) = if take_old {
+                (DiffArea::Staged, removed.next()?)
+            } else {
+                (DiffArea::Unstaged, added.next()?)
+            };
+            Some((gap, area, line, text))
+        })
+    }
+
+    fn version(
+        &self,
+        selected: &StashLines,
+        restored: &RestoredLines,
+        saved: bool,
+    ) -> Result<StashVersion, StashSplitError> {
         let mut index = String::new();
         let mut worktree = String::new();
         let mut deleted = self.staged.other_only.iter().peekable();
-        let mut added = self.unstaged.other_only.iter().peekable();
+        let mut edits = self.worktree_edits(restored).peekable();
         for gap in 0..=self.index.len() {
             while let Some((_, line, text)) = deleted.next_if(|(at, ..)| *at == gap) {
                 if selected.staged.old.contains(line) != saved {
                     append(&mut index, text)?;
-                    append(&mut worktree, text)?;
                 }
             }
-            while let Some((_, line, text)) = added.next_if(|(at, ..)| *at == gap) {
-                if selected.unstaged.new.contains(line) == saved {
+            while let Some((_, area, line, text)) = edits.next_if(|(at, ..)| *at <= gap) {
+                let include = match area {
+                    DiffArea::Staged => selected.staged.old.contains(&line) != saved,
+                    DiffArea::Unstaged => selected.unstaged.new.contains(&line) == saved,
+                };
+                if include {
                     append(&mut worktree, text)?;
                 }
             }
@@ -239,10 +292,10 @@ impl StashDiff {
                 return Err(PatchActionError::Stale.into());
             }
         }
-        changes.validate_overlap(selected)?;
+        let restored = changes.validate_overlap(selected)?;
         Ok(StashSplit {
-            saved: changes.version(selected, true)?,
-            remaining: changes.version(selected, false)?,
+            saved: changes.version(selected, &restored, true)?,
+            remaining: changes.version(selected, &restored, false)?,
         })
     }
 }

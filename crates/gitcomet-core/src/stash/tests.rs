@@ -53,6 +53,42 @@ fn splits_neighbouring_replacements_and_projects_worktree_offsets_on_both_sides(
 }
 
 #[test]
+fn adjacent_staged_and_unstaged_replacements_keep_their_order_on_either_side() {
+    let diff = StashDiff {
+        staged: Some(snapshot(
+            DiffArea::Staged,
+            "a\nb\nc\n",
+            "a\nB\nc\n",
+            "@@ -1,3 +1,3 @@\n a\n-b\n+B\n c\n",
+        )),
+        unstaged: Some(snapshot(
+            DiffArea::Unstaged,
+            "a\nB\nc\n",
+            "A\nB\nC\n",
+            "@@ -1,3 +1,3 @@\n-a\n+A\n B\n-c\n+C\n",
+        )),
+    };
+    let split = diff
+        .partition(&StashLines {
+            staged: lines(&[2], &[2]),
+            unstaged: lines(&[3], &[3]),
+        })
+        .unwrap();
+    assert_eq!(split.saved.index.as_deref(), Some("a\nB\nc\n"));
+    assert_eq!(split.saved.worktree.as_deref(), Some("a\nB\nC\n"));
+    assert_eq!(split.remaining.index.as_deref(), Some("a\nb\nc\n"));
+    assert_eq!(split.remaining.worktree.as_deref(), Some("A\nb\nc\n"));
+    let inverse = diff
+        .partition(&StashLines {
+            unstaged: lines(&[1], &[1]),
+            ..Default::default()
+        })
+        .unwrap();
+    assert_eq!(inverse.saved, split.remaining);
+    assert_eq!(inverse.remaining, split.saved);
+}
+
+#[test]
 fn an_unstaged_removal_of_a_staged_addition_must_follow_that_addition() {
     let diff = StashDiff {
         staged: Some(snapshot(
