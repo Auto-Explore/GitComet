@@ -59,7 +59,7 @@ impl DetailsPaneView {
 
     /// `focus` is the list's own focus handle: a press on the scrollbar
     /// focuses the list, as a press on its rows does.
-    fn vertical_scroll_frame_content(
+    pub(in crate::view) fn vertical_scroll_frame_content(
         theme: AppTheme,
         container_id: impl Into<ElementId>,
         scrollbar_id: impl Into<ElementId>,
