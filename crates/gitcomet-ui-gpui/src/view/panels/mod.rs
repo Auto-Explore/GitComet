@@ -196,16 +196,7 @@ pub(in crate::view) enum ContextMenuAction {
         repo_id: RepoId,
         path: std::path::PathBuf,
     },
-    /// Flip one sidebar collapse key — the branch tree's counterpart to
-    /// clicking a group chevron or a rail section header.
-    ToggleSidebarCollapseKey {
-        collapse_key: SharedString,
-    },
     /// Drive one sidebar collapse key to an explicit state.
-    ///
-    /// For rows whose rendered state can diverge from the stored key — a live
-    /// branch filter force-expands groups — where a flip would
-    /// move the key the opposite way from what the entry's label promised.
     SetSidebarCollapseKey {
         collapse_key: SharedString,
         collapsed: bool,

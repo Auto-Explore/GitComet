@@ -138,7 +138,7 @@ impl SidebarPaneView {
             return;
         }
         self.hidden_sections = hidden;
-        self.sidebar_presentation_cache = SidebarPresentationCache::default();
+        self.sidebar_presentation_cache.invalidate_tree();
         self.sticky_context = None;
         self.sidebar_scroll_animation = None;
         self.pending_sidebar_navigation = None;

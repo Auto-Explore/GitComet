@@ -166,10 +166,6 @@ impl SidebarPaneView {
                 && let Some(action) = self.contributed_section_header_action(*section)
             {
                 action.invoke(cx);
-            } else if !self.branch_filter_query.trim().is_empty() {
-                if key == "enter" {
-                    self.navigate_sidebar_row(ix, cx);
-                }
             } else if branch_sidebar::is_top_level_collapse_key(id) {
                 self.activate_section_header(id, collapsed, stuck, cx);
             } else if stuck {

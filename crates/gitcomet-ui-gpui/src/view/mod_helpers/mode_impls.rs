@@ -464,6 +464,7 @@ pub(crate) enum PopoverKind {
     BranchGroupMenu {
         repo_id: RepoId,
         section: BranchSection,
+        collapsed: bool,
         /// The owning remote for a remote group; `None` for a local one.
         remote: Option<String>,
         /// Full slash path with no trailing separator (`feat`, `feat/sub`).

@@ -942,7 +942,6 @@ impl GitCometView {
                     reflog_pane: reflog_pane.clone(),
                     sidebar_pane: sidebar_pane.clone(),
                     pinned_branches_by_repo: ui_session.repo_sidebar_pinned_branches.clone(),
-                    collapsed_items_by_repo: ui_session.repo_sidebar_collapsed_items.clone(),
                 },
                 window,
                 cx,

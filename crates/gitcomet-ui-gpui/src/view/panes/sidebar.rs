@@ -698,6 +698,7 @@ impl SidebarPaneView {
             // Guarded by repo change so it never fights per-keystroke edits.
             if repo_changed {
                 this.keyboard_row = None;
+                this.sidebar_presentation_cache.clear_search_folds();
                 this.sticky_context = None;
                 this.pending_sidebar_navigation = None;
                 this.sidebar_scroll_animation = None;
@@ -1195,9 +1196,8 @@ impl SidebarPaneView {
             changed = true;
         }
         if changed {
-            self.sidebar_presentation_cache = SidebarPresentationCache::default();
+            self.sidebar_presentation_cache.invalidate_tree();
             self.sync_popover_pinned_branches(cx);
-            self.sync_popover_collapsed_items(cx);
         }
     }
 
@@ -1279,7 +1279,7 @@ impl SidebarPaneView {
             self.sidebar_pinned_branches_by_repo.remove(&repo_path);
         }
 
-        self.sidebar_presentation_cache = SidebarPresentationCache::default();
+        self.sidebar_presentation_cache.invalidate_tree();
         let pinned = self
             .sidebar_pinned_branches_by_repo
             .get(&repo_path)
@@ -1345,7 +1345,7 @@ impl SidebarPaneView {
             self.sidebar_pinned_branches_by_repo.remove(&repo_path);
         }
 
-        self.sidebar_presentation_cache = SidebarPresentationCache::default();
+        self.sidebar_presentation_cache.invalidate_tree();
         self.store.dispatch(Msg::UpdateRepositoryPreference {
             repo_id,
             update: gitcomet_state::model::RepositoryPreferenceUpdate::RemovePins(removed),
@@ -1366,17 +1366,6 @@ impl SidebarPaneView {
         let root_view = self.root_view.clone();
         cx.defer(move |cx| {
             let _ = root_view.request(RootRequest::MirrorBranchFilter { query, options }, None, cx);
-        });
-    }
-
-    /// Mirror the collapse set into the popover host so the branch group menu
-    /// can label its Expand/Collapse entry. Deferred for the same reason as
-    /// [`Self::sync_popover_pinned_branches`].
-    fn sync_popover_collapsed_items(&self, cx: &mut gpui::Context<Self>) {
-        let collapsed = self.sidebar_collapsed_items_by_repo.clone();
-        let root_view = self.root_view.clone();
-        cx.defer(move |cx| {
-            let _ = root_view.request(RootRequest::MirrorCollapsedItems(collapsed), None, cx);
         });
     }
 
@@ -1401,11 +1390,6 @@ impl SidebarPaneView {
     }
 
     /// Drive a collapse key to an explicit state instead of flipping it.
-    ///
-    /// Branch groups render force-expanded while a branch filter is live,
-    /// no matter what the stored key says, so a menu labelling itself from the
-    /// rendered state has to send the state it means — a flip would move the
-    /// key the opposite way from the label the user clicked.
     pub(in super::super) fn set_active_repo_collapse_key(
         &mut self,
         collapse_key: SharedString,
@@ -1422,56 +1406,70 @@ impl SidebarPaneView {
         target: Option<bool>,
         cx: &mut gpui::Context<Self>,
     ) {
+        let key = collapse_key.trim();
+        if key.is_empty() {
+            return;
+        }
+        self.change_sidebar_folds(
+            Some(key),
+            |items| match target {
+                Some(collapsed) => branch_sidebar::set_collapse_state(items, key, collapsed),
+                None => branch_sidebar::toggle_collapse_state(items, key),
+            },
+            cx,
+        );
+    }
+
+    fn change_sidebar_folds(
+        &mut self,
+        single_key: Option<&str>,
+        change: impl Fn(&mut BTreeSet<String>),
+        cx: &mut gpui::Context<Self>,
+    ) {
         let Some(repo) = self.active_repo() else {
             return;
         };
-
-        let repo_path = repo.spec.workdir.clone();
-        let repo_id = repo.id;
-        let submodules_key = branch_sidebar::submodules_section_storage_key();
-        let should_load_submodules_on_expand = (collapse_key.as_ref().trim() == submodules_key
-            || collapse_key.as_ref().trim()
-                == branch_sidebar::section_fold_storage_key(submodules_key))
-            && matches!(repo.submodules, Loadable::NotLoaded | Loadable::Error(_));
-        let collapse_key = collapse_key.as_ref().trim();
-        if collapse_key.is_empty() {
-            return;
+        let filtered = !self.branch_filter_query.trim().is_empty()
+            && single_key.is_none_or(|key| {
+                key != FILE_BROWSER_UNSAVED_SECTION_KEY
+                    && !branch_sidebar::is_top_level_collapse_key(key)
+            });
+        if !filtered || single_key.is_none() {
+            let repo_path = repo.spec.workdir.clone();
+            let repo_id = repo.id;
+            let submodules = branch_sidebar::submodules_section_storage_key();
+            let retry_submodules =
+                single_key.is_some_and(|key| {
+                    key == submodules || key == branch_sidebar::section_fold_storage_key(submodules)
+                }) && matches!(repo.submodules, Loadable::NotLoaded | Loadable::Error(_));
+            let items = self
+                .sidebar_collapsed_items_by_repo
+                .entry(repo_path.clone())
+                .or_default();
+            let before = items.clone();
+            change(items);
+            let retry_submodules = retry_submodules
+                && single_key.is_some_and(|key| !branch_sidebar::is_collapsed(items, key));
+            if items.is_empty() {
+                self.sidebar_collapsed_items_by_repo.remove(&repo_path);
+            }
+            self.sidebar_presentation_cache.invalidate_tree();
+            self.publish_sidebar_collapse_changes(repo_id, &before);
+            if retry_submodules {
+                self.store.dispatch(Msg::LoadSubmodules { repo_id });
+            }
+            self.dispatch_sidebar_data_request_if_needed(cx);
         }
-
-        let before = self
-            .sidebar_collapsed_items_by_repo
-            .get(&repo_path)
-            .cloned()
-            .unwrap_or_default();
-        let items = self
-            .sidebar_collapsed_items_by_repo
-            .entry(repo_path.clone())
-            .or_default();
-        match target {
-            Some(collapsed) => branch_sidebar::set_collapse_state(items, collapse_key, collapsed),
-            None => branch_sidebar::toggle_collapse_state(items, collapse_key),
+        if filtered {
+            self.sidebar_presentation_cache.change_search_folds(change);
+            self.branch_search_cursor = None;
         }
-        if items.is_empty() {
-            self.sidebar_collapsed_items_by_repo.remove(&repo_path);
-        }
-        let expanded_now = self.sidebar_collapsed_items_by_repo.get(&repo_path).map_or(
-            !branch_sidebar::is_collapsed(&BTreeSet::new(), collapse_key),
-            |items| !branch_sidebar::is_collapsed(items, collapse_key),
-        );
-
-        self.sidebar_presentation_cache = SidebarPresentationCache::default();
         // Explicit expansion changes retain the offset; only data refreshes
         // restore a content anchor. GPUI still clamps a shortened list.
         self.sticky_context = None;
         self.pending_sidebar_navigation = None;
         self.sidebar_scroll_animation = None;
         self.branches_scroll.0.borrow_mut().deferred_scroll_to_item = None;
-        self.publish_sidebar_collapse_changes(repo_id, &before);
-        self.sync_popover_collapsed_items(cx);
-        if should_load_submodules_on_expand && expanded_now {
-            self.store.dispatch(Msg::LoadSubmodules { repo_id });
-        }
-        self.dispatch_sidebar_data_request_if_needed(cx);
         cx.notify();
     }
 
@@ -1525,44 +1523,26 @@ impl SidebarPaneView {
             }
         };
 
-        let repo_path = repo.spec.workdir.clone();
-        let repo_id = repo.id;
-        let before = self
-            .sidebar_collapsed_items_by_repo
-            .get(&repo_path)
-            .cloned()
-            .unwrap_or_default();
-        let items = self
-            .sidebar_collapsed_items_by_repo
-            .entry(repo_path.clone())
-            .or_default();
-        if path.is_empty() {
-            let key = branch_sidebar::remote_header_storage_key(remote.as_deref().unwrap());
-            branch_sidebar::set_collapse_state(items, &key, collapsed);
-        }
-        for group_path in &group_paths {
-            let key = match section {
-                BranchSection::Local => branch_sidebar::local_group_storage_key(group_path),
-                BranchSection::Remote => branch_sidebar::remote_group_storage_key(
-                    remote.as_deref().unwrap_or_default(),
-                    group_path,
-                ),
-            };
-            branch_sidebar::set_collapse_state(items, &key, collapsed);
-        }
-        if items.is_empty() {
-            self.sidebar_collapsed_items_by_repo.remove(&repo_path);
-        }
-
-        self.sidebar_presentation_cache = SidebarPresentationCache::default();
-        self.sticky_context = None;
-        self.pending_sidebar_navigation = None;
-        self.sidebar_scroll_animation = None;
-        self.branches_scroll.0.borrow_mut().deferred_scroll_to_item = None;
-        self.publish_sidebar_collapse_changes(repo_id, &before);
-        self.sync_popover_collapsed_items(cx);
-        self.dispatch_sidebar_data_request_if_needed(cx);
-        cx.notify();
+        self.change_sidebar_folds(
+            None,
+            |items| {
+                if path.is_empty() {
+                    let key = branch_sidebar::remote_header_storage_key(remote.as_deref().unwrap());
+                    branch_sidebar::set_collapse_state(items, &key, collapsed);
+                }
+                for group_path in &group_paths {
+                    let key = match section {
+                        BranchSection::Local => branch_sidebar::local_group_storage_key(group_path),
+                        BranchSection::Remote => branch_sidebar::remote_group_storage_key(
+                            remote.as_deref().unwrap_or_default(),
+                            group_path,
+                        ),
+                    };
+                    branch_sidebar::set_collapse_state(items, &key, collapsed);
+                }
+            },
+            cx,
+        );
     }
 
     pub(in crate::view) fn set_expanded_branches_visible(
@@ -2033,7 +2013,6 @@ impl SidebarPaneView {
         self.sidebar_presentation_cache = SidebarPresentationCache::default();
         if collapse_changed {
             self.publish_sidebar_collapse_changes(repo_id, &before);
-            self.sync_popover_collapsed_items(cx);
             self.dispatch_sidebar_data_request_if_needed(cx);
         }
 

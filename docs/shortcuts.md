@@ -209,8 +209,9 @@ On a loaded submodule, `Enter` opens its own Git log at the checked-out
 commit. This can differ from the commit recorded in the parent repository.
 An unloaded submodule stays unloaded and the sidebar keeps focus.
 
-During a search, sections and folders stay open to show matches. The
-keyboard leaves their saved folds unchanged.
+A search opens sections and folders to show matches. You can fold them
+with `Space` or a click. Changing the query or stepping through matches
+reopens them. Clearing the search restores the repository's saved folds.
 
 On the Files tab, `Space` and `Enter` toggle folders. Only `Enter` opens a file.
 

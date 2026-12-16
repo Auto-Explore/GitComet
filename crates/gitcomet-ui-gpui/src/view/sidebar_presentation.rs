@@ -77,6 +77,7 @@ pub(in crate::view) struct SidebarPresentationCache {
     tag_rows: branch_sidebar::SortedTagRows,
     worktree_badges: Option<WorktreeBadgeCache>,
     search: Option<Rc<SidebarSearch>>,
+    search_folds: BTreeSet<String>,
     // Pin/collapse mutations explicitly invalidate this view-owned cache.
     // Comparing entire pin sets here would make every scroll frame O(pins).
     projection: Option<SidebarProjection>,
@@ -193,6 +194,27 @@ struct SidebarProjection {
 }
 
 impl SidebarPresentationCache {
+    pub(in crate::view) fn invalidate_tree(&mut self) {
+        self.branch_rows = None;
+        self.projection = None;
+        self.contributed = None;
+        self.detailed = None;
+    }
+
+    pub(in crate::view) fn change_search_folds(
+        &mut self,
+        change: impl FnOnce(&mut BTreeSet<String>),
+    ) {
+        change(&mut self.search_folds);
+        self.projection = None;
+    }
+
+    pub(in crate::view) fn clear_search_folds(&mut self) {
+        if !self.search_folds.is_empty() {
+            self.change_search_folds(BTreeSet::clear);
+        }
+    }
+
     pub(in crate::view) fn active_worktree_badges_fingerprint(
         &mut self,
         repo: Option<&RepoState>,
@@ -427,6 +449,7 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
     if !cache.search.as_ref().is_some_and(|search| {
         search.query == branch_filter.trim() && search.matcher.options() == options
     }) {
+        cache.clear_search_folds();
         let search = Rc::new(SidebarSearch::new(branch_filter, options));
         if cache
             .search
@@ -510,6 +533,7 @@ pub(in crate::view) fn build_sidebar_presentation_with_details(
                 &tree,
                 &raw_pins,
                 search,
+                &cache.search_folds,
                 scope,
                 hidden_sections,
                 badges.clone(),
@@ -650,6 +674,7 @@ fn project_rows(
     tree: &Rc<[BranchSidebarRow]>,
     raw_pins: &Rc<[BranchSidebarRow]>,
     search: Rc<SidebarSearch>,
+    search_folds: &BTreeSet<String>,
     scope: Option<&str>,
     hidden_sections: &BTreeSet<String>,
     badges: WorktreeBadgeIndex,
@@ -683,6 +708,15 @@ fn project_rows(
                 rows[start + 1..end].to_vec()
             })
             .unwrap_or_default();
+    }
+    let match_count = pins
+        .iter()
+        .chain(&rows)
+        .filter(|row| row.searchable())
+        .count();
+    if !search_folds.is_empty() {
+        SidebarSearch::fold_results(&mut pins, search_folds);
+        SidebarSearch::fold_results(&mut rows, search_folds);
     }
     let pins: Rc<[BranchSidebarRow]> = pins.into();
     let is_section = |row: &BranchSidebarRow| {
@@ -737,21 +771,6 @@ fn project_rows(
         row_keys.push(key);
     }
     let row_keys: Rc<[SharedString]> = row_keys.into();
-    let match_count = rows
-        .iter()
-        .filter(|row| {
-            matches!(
-                row,
-                BranchSidebarRow::Branch { .. }
-                    | BranchSidebarRow::ContributionItem { .. }
-                    | BranchSidebarRow::WorktreeItem { .. }
-                    | BranchSidebarRow::SubmoduleItem { .. }
-                    | BranchSidebarRow::AnnexRepositoryItem { .. }
-                    | BranchSidebarRow::StashItem { .. }
-                    | BranchSidebarRow::TagItem { .. }
-            )
-        })
-        .count();
     // Extensions' rows and decorations stay one line, so no override
     // changes a height.
     let heights = rows.iter().map(BranchSidebarRow::height).collect();

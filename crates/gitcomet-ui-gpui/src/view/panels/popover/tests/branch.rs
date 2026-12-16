@@ -3170,6 +3170,7 @@ fn branch_group_menu_model_filtered(
             this.popover_host.update(cx, |host, cx| {
                 host.context_menu_model(
                     &PopoverKind::BranchGroupMenu {
+                        collapsed: false,
                         repo_id,
                         section,
                         remote: remote.map(ToOwned::to_owned),
@@ -3267,6 +3268,7 @@ fn branch_group_delete_confirm_names_with_head(
             let model = host
                 .context_menu_model(
                     &PopoverKind::BranchGroupMenu {
+                        collapsed: false,
                         repo_id,
                         section,
                         remote: remote.map(ToOwned::to_owned),
@@ -3714,18 +3716,6 @@ fn activate_sidebar_action_with(
         });
         host.update(app, |host, cx| {
             host.set_branch_filter_query(filter.to_string(), cx);
-            host.set_collapsed_items(
-                [(
-                    workdir.clone(),
-                    collapsed_keys
-                        .iter()
-                        .map(|key| (*key).to_string())
-                        .collect::<BTreeSet<_>>(),
-                )]
-                .into_iter()
-                .collect(),
-                cx,
-            );
         });
     });
     cx.run_until_parked();
@@ -4238,6 +4228,7 @@ fn branch_group_menu_pin_action_persists_the_group_key(cx: &mut gpui::TestAppCon
             let menu = host
                 .context_menu_model(
                     &PopoverKind::BranchGroupMenu {
+                        collapsed: false,
                         repo_id: RepoId(83),
                         section,
                         remote: remote.map(str::to_owned),

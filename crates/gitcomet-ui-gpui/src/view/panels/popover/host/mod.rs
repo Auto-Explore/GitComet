@@ -164,7 +164,6 @@ impl PopoverHost {
             reflog_pane,
             sidebar_pane,
             pinned_branches_by_repo,
-            collapsed_items_by_repo,
         } = init;
         let preferences = ui_model.read(cx).preferences.clone();
         let theme_mode = preferences.appearance.theme_mode;
@@ -852,7 +851,6 @@ impl PopoverHost {
             reflog_pane,
             sidebar_pane,
             pinned_branches_by_repo,
-            collapsed_items_by_repo,
             branch_filter_query: String::new(),
             branch_search: crate::view::sidebar_search::SidebarSearch::new("", Default::default()),
             tag_push_preview_key: None,

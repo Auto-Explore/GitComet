@@ -13,6 +13,7 @@ pub(super) fn model(
     section: BranchSection,
     remote: Option<&str>,
     path: &str,
+    collapsed: bool,
 ) -> ContextMenuModel {
     let (member_count, deletable_count) = member_counts(this, repo_id, section, remote, path);
     let filtered = this.active_branch_filter().is_some();
@@ -22,8 +23,6 @@ pub(super) fn model(
             branch_sidebar::remote_group_storage_key(remote.unwrap_or_default(), path)
         }
     };
-    let collapsed = this.sidebar_collapse_key_is_collapsed(repo_id, &collapse_key);
-
     // What the group is called in prose: `origin/feat/` for a remote group so
     // the entries cannot be mistaken for the identically named local one.
     let group_label = match (section, remote) {
@@ -68,8 +67,9 @@ pub(super) fn model(
         ),
         shortcut: None,
         disabled: false,
-        action: Box::new(ContextMenuAction::ToggleSidebarCollapseKey {
+        action: Box::new(ContextMenuAction::SetSidebarCollapseKey {
             collapse_key: collapse_key.clone().into(),
+            collapsed: !collapsed,
         }),
     });
     for (label, icon, collapsed) in [

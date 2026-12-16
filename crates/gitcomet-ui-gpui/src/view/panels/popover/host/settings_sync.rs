@@ -1,5 +1,5 @@
 //! Settings the host mirrors from the root view and persists: pins,
-//! filters, collapsed items, date display, and diff presentation.
+//! filters, date display, and diff presentation.
 
 use super::*;
 
@@ -47,48 +47,6 @@ impl PopoverHost {
     pub(in crate::view) fn active_branch_filter(&self) -> Option<&str> {
         let query = self.branch_filter_query.trim();
         (!query.is_empty()).then_some(query)
-    }
-
-    pub(in crate::view) fn set_collapsed_items(
-        &mut self,
-        collapsed: std::collections::BTreeMap<
-            std::path::PathBuf,
-            std::collections::BTreeSet<String>,
-        >,
-        cx: &mut gpui::Context<Self>,
-    ) {
-        if self.collapsed_items_by_repo == collapsed {
-            return;
-        }
-        self.collapsed_items_by_repo = collapsed;
-        cx.notify();
-    }
-
-    /// Whether a sidebar collapse key is currently collapsed, going through
-    /// `branch_sidebar::is_collapsed` so default-collapsed sections and the
-    /// inverted `expanded:` storage are read the same way the tree reads them.
-    pub(in crate::view) fn sidebar_collapse_key_is_collapsed(
-        &self,
-        repo_id: RepoId,
-        collapse_key: &str,
-    ) -> bool {
-        let Some(repo) = self.state.repos.iter().find(|r| r.id == repo_id) else {
-            return false;
-        };
-        // A repo with nothing stored reads the same as one with an empty set:
-        // `is_collapsed` answers from the key's own default in both cases.
-        static EMPTY: std::sync::LazyLock<std::collections::BTreeSet<String>> =
-            std::sync::LazyLock::new(std::collections::BTreeSet::new);
-        let items = self
-            .collapsed_items_by_repo
-            .get(&repo.spec.workdir)
-            .or_else(|| {
-                repo.shared_preferences
-                    .as_ref()
-                    .map(|snapshot| &snapshot.preferences.collapsed_items)
-            })
-            .unwrap_or(&EMPTY);
-        crate::view::branch_sidebar::is_collapsed(items, collapse_key)
     }
 
     /// Visible pinned roots for the branch section's "Unpin all (N)".

@@ -856,6 +856,7 @@ impl PopoverHost {
             PopoverKind::BranchGroupMenu {
                 repo_id,
                 section,
+                collapsed,
                 remote,
                 path,
             } => Some(branch_group::model(
@@ -864,6 +865,7 @@ impl PopoverHost {
                 *section,
                 remote.as_deref(),
                 path,
+                *collapsed,
             )),
             PopoverKind::SidebarAncestorMenu { section, .. } => {
                 let mut items = vec![ContextMenuItem::Header("Active branch groups".into())];

@@ -233,15 +233,21 @@ fn remote_locator_broadcasts_expansions_and_keeps_them_after_later_updates(
             assert!(collapsed.contains(&unrelated));
             for key in [&header, &group, &nested] {
                 assert!(!collapsed.contains(key));
-                assert!(
-                    !root
-                        .popover_host
-                        .read(app)
-                        .sidebar_collapse_key_is_collapsed(repo.id, key)
-                );
             }
         }
     });
+    let group_ix = cx.update(|_, app| {
+        let sidebar = view.read(app).sidebar_pane.clone();
+        sidebar.update(app, |pane, _| {
+            pane.branch_sidebar_presentation_cached()
+                .unwrap()
+                .structure
+                .headers[group.as_str()]
+        })
+    });
+    let selector = format!("branch_group_{group_ix}").leak();
+    assert!(test_support::right_click_menu(cx, &view, selector).is_some());
+    assert!(cx.debug_bounds("context_menu_collapse").is_some());
 }
 
 #[gpui::test]
@@ -408,24 +414,22 @@ fn shared_snapshots_update_sidebar_menus_and_every_file_list(cx: &mut gpui::Test
                 assert!(
                     pane.sidebar_collapsed_items_by_repo[&repo.spec.workdir].contains(&collapsed)
                 );
-                assert!(
-                    !pane
-                        .branch_sidebar_presentation_cached()
-                        .unwrap()
-                        .pins
-                        .is_empty()
-                );
+                let list = pane.branch_sidebar_presentation_cached().unwrap();
+                assert!(!list.pins.is_empty());
+                let index = list.structure.headers[collapsed.as_str()];
+                assert!(matches!(
+                    &list.rows[index],
+                    BranchSidebarRow::RemoteHeader {
+                        collapsed: true,
+                        ..
+                    }
+                ));
             });
             let root = view.read(app);
             assert!(
                 root.popover_host
                     .read(app)
                     .is_sidebar_item_pinned(active, &pin)
-            );
-            assert!(
-                root.popover_host
-                    .read(app)
-                    .sidebar_collapse_key_is_collapsed(active, &collapsed)
             );
             for list in lists {
                 assert_eq!(

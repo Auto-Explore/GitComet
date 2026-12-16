@@ -474,6 +474,37 @@ pub(super) enum BranchSidebarRow {
 }
 
 impl BranchSidebarRow {
+    /// Whether a branch-list row is something a search finds, rather than a
+    /// heading grouping what it found.
+    pub(super) fn searchable(&self) -> bool {
+        matches!(
+            self,
+            Self::Branch { .. }
+                | Self::ContributionItem { .. }
+                | Self::WorktreeItem { .. }
+                | Self::SubmoduleItem { .. }
+                | Self::AnnexRepositoryItem { .. }
+                | Self::StashItem { .. }
+                | Self::TagItem { .. }
+        )
+    }
+
+    pub(super) fn collapse(&mut self) {
+        if let Self::SectionHeader { collapsed, .. }
+        | Self::WorktreesHeader { collapsed, .. }
+        | Self::SubmodulesHeader { collapsed, .. }
+        | Self::AnnexHeader { collapsed, .. }
+        | Self::StashHeader { collapsed, .. }
+        | Self::TagsHeader { collapsed, .. }
+        | Self::ContributionHeader { collapsed, .. }
+        | Self::GroupHeader { collapsed, .. }
+        | Self::RemoteHeader { collapsed, .. }
+        | Self::ContributionGroup { collapsed, .. } = self
+        {
+            *collapsed = true;
+        }
+    }
+
     pub(super) fn height(&self) -> RowHeight {
         match self {
             Self::SectionSpacer => RowHeight::SectionGap,

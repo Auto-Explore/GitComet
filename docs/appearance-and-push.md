@@ -208,9 +208,14 @@ leaves it open.
 Folded sections are remembered per repository, and shared by its worktrees as
 folded branch folders are. A folded Submodules, Stashes or Tags section does
 not load its list until it is unfolded. Search looks inside folded sections
-too, and loads their lists while it does. The minimized sidebar's section
-popovers show a section's rows whether or not it is folded. The locate
-buttons unfold the section that holds the item they scroll to.
+too, and loads their lists while it does. Within results, click a header or
+press Space to fold it temporarily. Changing the query or stepping through
+matches reopens the results. Clearing the search restores saved folds.
+The menu commands to expand or collapse all folders still update the
+repository's saved layout.
+
+The minimized sidebar's section popovers show the rows of folded sections.
+The locate buttons unfold the section that holds the item they scroll to.
 
 ## Hiding sidebar sections
 

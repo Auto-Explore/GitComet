@@ -2,6 +2,7 @@
 //! projections, highlights and bulk actions use the same compiled expression.
 use super::branch_sidebar::BranchSidebarRow;
 use gitcomet_core::text_search::{TextSearchMatcher, TextSearchOptions};
+use std::collections::BTreeSet;
 
 pub(super) struct SidebarSearch {
     pub query: String,
@@ -30,6 +31,49 @@ impl SidebarSearch {
         self.matches_ref(&format!("{remote}/{name}"))
     }
 
+    fn level(row: &BranchSidebarRow) -> (usize, bool) {
+        match row {
+            BranchSidebarRow::SectionHeader { .. }
+            | BranchSidebarRow::ContributionHeader { .. }
+            | BranchSidebarRow::WorktreesHeader { .. }
+            | BranchSidebarRow::SubmodulesHeader { .. }
+            | BranchSidebarRow::AnnexHeader { .. }
+            | BranchSidebarRow::StashHeader { .. }
+            | BranchSidebarRow::TagsHeader { .. } => (0, true),
+            BranchSidebarRow::RemoteHeader { .. } | BranchSidebarRow::ContributionGroup { .. } => {
+                (1, true)
+            }
+            BranchSidebarRow::ContributionItem { group: Some(_), .. } => (2, false),
+            BranchSidebarRow::GroupHeader { depth, .. } => (usize::from(*depth) + 2, true),
+            BranchSidebarRow::Branch { depth, .. } => (usize::from(*depth) + 2, false),
+            _ => (1, false),
+        }
+    }
+
+    pub(super) fn fold_results(rows: &mut Vec<BranchSidebarRow>, folded: &BTreeSet<String>) {
+        let mut hidden_below = None;
+        rows.retain_mut(|row| {
+            let (level, _) = Self::level(row);
+            if hidden_below.is_some_and(|parent| level > parent) {
+                return false;
+            }
+            hidden_below = None;
+            let Some(key) = super::sidebar_sticky::header_key(row) else {
+                return true;
+            };
+            let closed = if level == 0 {
+                super::branch_sidebar::is_section_folded(folded, key)
+            } else {
+                folded.contains(key.as_ref())
+            };
+            if closed {
+                row.collapse();
+                hidden_below = Some(level);
+            }
+            true
+        });
+    }
+
     /// Input rows have expanded ancestors. Retain only matches and their
     /// context, preserving loading/error rows rather than reporting no results.
     pub fn project(&self, rows: &[BranchSidebarRow]) -> Vec<BranchSidebarRow> {
@@ -46,22 +90,10 @@ impl SidebarSearch {
         let mut keep = vec![false; rows.len()];
         let mut ancestors: Vec<(usize, usize)> = Vec::new();
         for (ix, row) in rows.iter().enumerate() {
-            let (level, header) = match row {
-                BranchSidebarRow::SectionHeader { .. }
-                | BranchSidebarRow::ContributionHeader { .. }
-                | BranchSidebarRow::WorktreesHeader { .. }
-                | BranchSidebarRow::SubmodulesHeader { .. }
-                | BranchSidebarRow::AnnexHeader { .. }
-                | BranchSidebarRow::StashHeader { .. }
-                | BranchSidebarRow::TagsHeader { .. } => (0, true),
-                BranchSidebarRow::RemoteHeader { .. }
-                | BranchSidebarRow::ContributionGroup { .. } => (1, true),
-                BranchSidebarRow::ContributionItem { group: Some(_), .. } => (2, false),
-                BranchSidebarRow::GroupHeader { depth, .. } => (usize::from(*depth) + 2, true),
-                BranchSidebarRow::Branch { depth, .. } => (usize::from(*depth) + 2, false),
-                BranchSidebarRow::SectionSpacer => continue,
-                _ => (1, false),
-            };
+            if matches!(row, BranchSidebarRow::SectionSpacer) {
+                continue;
+            }
+            let (level, header) = Self::level(row);
             while ancestors.last().is_some_and(|(depth, _)| *depth >= level) {
                 ancestors.pop();
             }

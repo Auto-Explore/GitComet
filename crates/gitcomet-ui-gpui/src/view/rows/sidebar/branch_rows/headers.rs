@@ -749,6 +749,7 @@ impl SidebarPaneView {
         let menu_kind = PopoverKind::BranchGroupMenu {
             repo_id,
             section,
+            collapsed,
             remote: remote.as_ref().map(|remote| remote.to_string()),
             path: path.to_string(),
         };

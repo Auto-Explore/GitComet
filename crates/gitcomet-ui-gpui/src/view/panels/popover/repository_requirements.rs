@@ -314,7 +314,6 @@ impl PopoverHost {
             | ContextMenuAction::OpenRepositoryLocation { .. }
             | ContextMenuAction::OpenInCodeEditor { .. }
             | ContextMenuAction::ToggleFileBrowserDir { .. }
-            | ContextMenuAction::ToggleSidebarCollapseKey { .. }
             | ContextMenuAction::SetSidebarCollapseKey { .. }
             | ContextMenuAction::HideSidebarSection { .. }
             | ContextMenuAction::SetBranchGroupCollapsedRecursive { .. }

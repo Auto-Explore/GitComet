@@ -579,21 +579,8 @@ impl PopoverHost {
             PopoverKind::ExplorerSettingsMenu { repo_id } => {
                 self.context_menu_view(PopoverKind::ExplorerSettingsMenu { repo_id }, cx)
             }
-            kind @ PopoverKind::FileListFolderMenu { .. } => self.context_menu_view(kind, cx),
-            PopoverKind::BranchGroupMenu {
-                repo_id,
-                section,
-                remote,
-                path,
-            } => self.context_menu_view(
-                PopoverKind::BranchGroupMenu {
-                    repo_id,
-                    section,
-                    remote,
-                    path,
-                },
-                cx,
-            ),
+            kind @ (PopoverKind::FileListFolderMenu { .. }
+            | PopoverKind::BranchGroupMenu { .. }) => self.context_menu_view(kind, cx),
             PopoverKind::SidebarPinnedOverflow { repo_id, bottom } => {
                 self.sidebar_pin_overflow_view(repo_id, bottom, surface.size.height / 2.0, cx)
             }

@@ -232,11 +232,6 @@ pub(in super::super) struct PopoverHost {
     /// be read at that point.
     pinned_branches_by_repo:
         std::collections::BTreeMap<std::path::PathBuf, std::collections::BTreeSet<String>>,
-    /// Mirror of the sidebar's collapse set, kept here for the same reason as
-    /// [`Self::pinned_branches_by_repo`]: the branch group menu is built while
-    /// the sidebar pane's update borrow is already held.
-    collapsed_items_by_repo:
-        std::collections::BTreeMap<std::path::PathBuf, std::collections::BTreeSet<String>>,
     /// Mirror of the sidebar's branch filter, for the same reason.
     branch_filter_query: String,
     branch_search: crate::view::sidebar_search::SidebarSearch,
@@ -487,8 +482,6 @@ pub(in crate::view) struct PopoverHostInit {
     pub(in crate::view) reflog_pane: Entity<ReflogPaneView>,
     pub(in crate::view) sidebar_pane: Entity<SidebarPaneView>,
     pub(in crate::view) pinned_branches_by_repo:
-        std::collections::BTreeMap<std::path::PathBuf, std::collections::BTreeSet<String>>,
-    pub(in crate::view) collapsed_items_by_repo:
         std::collections::BTreeMap<std::path::PathBuf, std::collections::BTreeSet<String>>,
 }
 

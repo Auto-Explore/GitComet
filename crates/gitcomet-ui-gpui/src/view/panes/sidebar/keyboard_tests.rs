@@ -357,8 +357,40 @@ fn the_first_arrow_moves_from_the_initial_outline_and_left_respects_a_search(
             ..
         }
     ));
+    let open_rows = list.rows.len();
+    let matches = list.match_count;
+    let is_folded = |cx: &mut gpui::VisualTestContext, ix: usize| {
+        let list = rows(&pane, cx);
+        crate::view::sidebar_sticky::header_fold(&list.rows[ix])
+            .unwrap()
+            .1
+    };
+    press(cx, "space");
+    focus_rect(cx, folder);
+    assert!(is_folded(cx, folder));
+    assert!(rows(&pane, cx).rows.len() < open_rows);
+    press(cx, "right");
+    assert!(!is_folded(cx, folder));
+    assert_eq!(rows(&pane, cx).rows.len(), open_rows);
     press(cx, "left");
     focus_rect(cx, folder);
+    assert!(is_folded(cx, folder));
+    press(cx, "up space");
+    focus_rect(cx, folder - 1);
+    assert!(is_folded(cx, folder - 1));
+    assert_eq!(rows(&pane, cx).match_count, matches);
+    let header = focus_rect(cx, folder - 1);
+    click(cx, header.center(), 1);
+    assert!(!is_folded(cx, folder - 1));
+    assert!(is_folded(cx, folder));
+    cx.update(|_, app| {
+        pane.update(app, |pane, cx| {
+            pane.branch_filter_query = "topic-".into();
+            cx.notify();
+        })
+    });
+    test_support::redraw(cx);
+    assert!(!is_folded(cx, folder));
     cx.update(|_, app| {
         pane.update(app, |pane, cx| {
             pane.branch_filter_query.clear();
