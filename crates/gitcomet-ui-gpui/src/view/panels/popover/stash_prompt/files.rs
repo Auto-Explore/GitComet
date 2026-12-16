@@ -10,6 +10,7 @@ use crate::view::changed_file_list::{
 use crate::view::file_list_controller::{
     group_label, group_of, layout_for, mode_for, with_line_stats,
 };
+use crate::view::panels::layout::status_view::{status_section_header, status_section_title};
 use crate::view::{
     ChangeTrackingView, DetailsPaneView, GitCometTooltipExt as _, StatusSection, rows,
 };
@@ -286,46 +287,37 @@ impl Section {
         };
         let header_height = components::content_header_height(scale);
         let row_height = rows::sidebar::sidebar_list_row_height(theme, scale.percent());
-        let header = div()
+        let title = div()
+            .id(SharedString::from(format!("stash_{name}_all")))
+            .debug_selector(move || format!("stash_{name}_all"))
             .flex()
             .items_center()
-            .justify_between()
-            .px_2()
-            .h(header_height)
-            .flex_none()
+            .gap_2()
+            .when(total > 0, |row| row.cursor_pointer())
+            .child(checkbox_mark(mark, theme, cx))
+            .child(status_section_title(theme, title))
             .child(
                 div()
-                    .id(SharedString::from(format!("stash_{name}_all")))
-                    .debug_selector(move || format!("stash_{name}_all"))
-                    .flex()
-                    .items_center()
-                    .gap_2()
-                    .when(total > 0, |row| row.cursor_pointer())
-                    .child(checkbox_mark(mark, theme, cx))
-                    .child(
-                        div()
-                            .text_size(theme.ui_text(14.0))
-                            .font_weight(gpui::FontWeight::SEMIBOLD)
-                            .child(title),
-                    )
-                    .child(
-                        div()
-                            .text_size(theme.ui_text(12.0))
-                            .text_color(theme.colors.foreground.secondary)
-                            .child(format!("{count}/{total}")),
-                    )
-                    .on_activate(
-                        total == 0,
-                        ControlActivation::Action,
-                        cx.listener(move |host, _: &ClickEvent, _, cx| {
-                            cx.stop_propagation();
-                            let paths: Vec<_> =
-                                files.iter().map(|file| file.path.clone()).collect();
-                            host.set_stash_area(&paths, area, mark != CheckState::Checked, cx);
-                        }),
-                    ),
+                    .text_size(theme.ui_text(12.0))
+                    .text_color(theme.colors.foreground.secondary)
+                    .child(format!("{count}/{total}")),
             )
-            .when(total > 0, |header| header.child(self.controls(theme, cx)));
+            .on_activate(
+                total == 0,
+                ControlActivation::Action,
+                cx.listener(move |host, _: &ClickEvent, _, cx| {
+                    cx.stop_propagation();
+                    let paths: Vec<_> = files.iter().map(|file| file.path.clone()).collect();
+                    host.set_stash_area(&paths, area, mark != CheckState::Checked, cx);
+                }),
+            );
+        let header = status_section_header(
+            header_height,
+            format!("stash_{name}_header"),
+            title.into_any_element(),
+            None,
+            (total > 0).then(|| self.controls(theme, cx).into_any_element()),
+        );
         let row_count = self.plan().row_len();
         self.list
             .update(cx, |list, _| list.refresh(Some(row_count), None));
@@ -530,6 +522,7 @@ impl Draft {
         let narrow = width < super::super::popover_scaled_px_fn(cx)(700.0);
         let files = div()
             .id("stash_sections")
+            .bg(theme.colors.surface.canvas)
             .flex()
             .flex_col()
             .min_h(px(0.0))
