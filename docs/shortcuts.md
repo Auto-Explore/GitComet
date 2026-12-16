@@ -261,24 +261,28 @@ window at the position and size saved for the workspace, or over the main
 window on first use. A window closed in full screen comes back at its normal
 size and position.
 
-With the external window, the same `Enter` and `Escape` steps cross between the
-two windows:
+When reviewing a commit with the external window open, you can move between
+the two windows with the keyboard.
 
+- `Enter` in History focuses the changed files. Use `Up` and `Down` to preview
+  a file while keeping the keyboard in the list.
 - `Enter` on a changed file brings the diff's window forward with the keyboard
   in the diff.
 - `Escape` in the diff's window closes its search or menu first. Otherwise it
   brings the main window forward with the keyboard on the changed files, or on
-  History when no file can take it. The diff's window stays open; close it with
-  its close button or the diff's ×.
+  History when no file can take it. The diff's window stays open. Use its
+  close button to dismiss it.
 
 When History and the diff are both visible, these shortcuts apply.
 
 - `F6` follows the visible panes from left to right, visiting stacked panes
   from top to bottom. `Shift-F6` walks back.
 - `Cmd-F` / `Ctrl-F` and `F2`/`F3` search whichever of the two holds focus.
-- `Escape` from a file list, Reveal, and the uncommitted-changes row select in
-  History and leave the diff open.
-- Keys pressed in History, such as `S` and `U`, never act on the diff.
+- Returning to History with `Escape`, revealing a commit or selecting the
+  uncommitted-changes row leaves a regular commit diff open. Leaving a
+  comparison or a linked working tree closes its preview.
+- With History focused, `S` and `U` cannot change the diff. In a split or edge
+  panel, `F7` and `Shift-F7` move focus to the next or previous change.
 
 ## Picker shortcuts
 
