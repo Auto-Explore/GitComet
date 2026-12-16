@@ -24,6 +24,134 @@ impl gpui::Render for GraphPaintView {
     }
 }
 
+#[gpui::test]
+fn pinned_icons_clear_unrelated_strokes_but_keep_their_joins(cx: &mut gpui::TestAppContext) {
+    use history_graph::{GraphEdge, GraphRow, LanePaint};
+    let theme = AppTheme::gitcomet_dark();
+    let (view, cx) = cx.add_window_view(|_, _| GraphPaintView(Rc::new(|_, _| {})));
+    for device in [1.0, 1.25, 2.0] {
+        for (stash, merge, reveal, join, shared) in [
+            (false, false, 0.0, false, false),
+            (false, false, 0.5, false, false),
+            (false, false, 1.0, false, false),
+            (true, false, 1.0, false, false),
+            (false, true, 1.0, false, false),
+            (false, true, 1.0, true, false),
+            (false, true, 1.0, false, true),
+        ] {
+            let quads = cx.update(|window, app| {
+                window.set_scale_factor(device);
+                view.update(app, |view, cx| {
+                    view.0 = Rc::new(move |window, app| {
+                        let scale =
+                            ui_scale::UiScale::from_window(window).with_appearance(theme.metrics);
+                        let grid = GraphGrid::new(window, scale);
+                        let cell = Bounds::new(
+                            point(px(0.0), px(0.0)),
+                            size(grid.margin_x + grid.margin_right, px(40.0)),
+                        );
+                        let mut row = GraphRow {
+                            lanes_now: [
+                                LanePaint::lane(3, true, false),
+                                LanePaint::lane(5, true, false),
+                            ]
+                            .into_iter()
+                            .collect(),
+                            lanes_next: [
+                                LanePaint::lane(3, false, false),
+                                LanePaint::lane(5, false, false),
+                            ]
+                            .into_iter()
+                            .collect(),
+                            joins_in: Default::default(),
+                            edges_out: Default::default(),
+                            node_col: 1,
+                            node_color_ix: 5,
+                            node_dotted: false,
+                            is_merge: merge,
+                            from_node_cols: Default::default(),
+                        };
+                        if join {
+                            let edge = GraphEdge {
+                                from_col: 0,
+                                to_col: 1,
+                                color_ix: 3,
+                            };
+                            row.joins_in.push(edge);
+                            row.edges_out.push(edge);
+                        }
+                        if shared {
+                            row.edges_out.push(GraphEdge {
+                                from_col: 1,
+                                to_col: 0,
+                                color_ix: 3,
+                            });
+                        }
+                        let focus = if reveal == 0.0 {
+                            row.lanes_now.push(LanePaint::lane(3, true, false));
+                            row.lanes_next.push(LanePaint::lane(3, false, false));
+                            None
+                        } else {
+                            Some(SelectedLane::span(0, 3, 0, 2))
+                        };
+                        paint_history_graph(
+                            theme,
+                            &row,
+                            &Default::default(),
+                            None,
+                            true,
+                            stash,
+                            focus.as_ref(),
+                            history_canvas::HistoryRowVisual::new(
+                                theme,
+                                &row,
+                                0,
+                                focus.as_ref(),
+                                theme.colors.surface.canvas,
+                            ),
+                            &HistoryAuthorVm::new("Ada Lovelace".into()),
+                            reveal,
+                            0.0,
+                            cell,
+                            grid,
+                            graph_node_bounds(&row, stash, reveal, cell, grid, scale),
+                            window,
+                            app,
+                        );
+                    });
+                    cx.notify();
+                });
+                let _ = window.draw(app);
+                window.painted_quads()
+            });
+            let (nodes, lines): (Vec<&gpui::Quad>, Vec<&gpui::Quad>) =
+                quads.iter().partition(|q| q.corner_radii.top_left.0 > 0.0);
+            assert_eq!(nodes.len(), 1);
+            assert_eq!(lines.len(), 2);
+            let node = nodes[0].bounds;
+            let center = node.center().y.0;
+            let gap = 4.0 * device;
+            let top_end = if join { center } else { node.top().0 - gap };
+            let bottom_start = if join || shared {
+                center
+            } else {
+                node.bottom().0 + gap
+            };
+            assert!(
+                (lines[0].bounds.bottom().0 - top_end).abs() < 0.01,
+                "incoming {device}x {join} {shared} {reveal}"
+            );
+            assert!(
+                (lines[1].bounds.top().0 - bottom_start).abs() < 0.01,
+                "outgoing {device}x {join} {shared} {reveal}"
+            );
+            for line in lines {
+                assert_eq!(line.background, history_graph::lane_color(theme, 3).into());
+            }
+        }
+    }
+}
+
 /// Each node is one round quad of even device size, centred on its lane.
 #[gpui::test]
 fn history_nodes_paint_as_round_quads_centred_on_their_lane(cx: &mut gpui::TestAppContext) {

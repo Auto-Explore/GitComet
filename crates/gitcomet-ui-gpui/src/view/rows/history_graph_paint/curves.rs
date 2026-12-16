@@ -31,6 +31,24 @@ impl HalfRow {
         }
     }
 
+    pub(super) fn clear_node(
+        &self,
+        radius: Pixels,
+        color: Rgba,
+        dotted: bool,
+        window: &mut Window,
+    ) {
+        let inset = radius + self.grid.snap(px(4.0));
+        let (from, to) = if self.boundary < self.node.y {
+            (self.boundary, self.node.y - inset)
+        } else {
+            (self.node.y + inset, self.boundary)
+        };
+        if from < to {
+            paint_lane_vertical(self.node.x, from, to, self.grid, color, dotted, window);
+        }
+    }
+
     pub(super) fn vertical(&mut self, x: Pixels, color: Rgba, dotted: bool, window: &mut Window) {
         self.verticals.push(x);
         paint_lane_vertical(

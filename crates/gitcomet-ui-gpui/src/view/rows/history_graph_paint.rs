@@ -161,20 +161,13 @@ pub(super) fn paint_history_graph(
     let edge_x = columns.edge;
     let left = grid.snap(bounds.left());
 
-    let node_x = columns.x(usize::from(row.node_col));
+    let node_col = usize::from(row.node_col);
+    let node_x = columns.x(node_col);
     let node_color = row_visual.lane;
     let row_background = row_visual.background;
-    // Beside a node on the edge line, the line matches the node's dot and
-    // gradient; elsewhere on it the selected lane is painted on top.
-    let segment_color = |col: usize, point| {
-        if col != usize::from(row.node_col)
-            && edge_takes_node_colour(node_x, columns.x(col), edge_x)
-        {
-            node_color
-        } else {
-            lane(point)
-        }
-    };
+    let radius = node_bounds.size.width * 0.5;
+    let pinned_behind =
+        |col| node_col >= columns.pin_col && col >= columns.pin_col && col != node_col;
     let paints_last = |col: usize, point| {
         edge_paint_last(col >= columns.pin_col, || {
             selected_lane.is_some_and(|lane| lane.contains_point(point))
@@ -198,14 +191,14 @@ pub(super) fn paint_history_graph(
     // continuous curve, so the plain vertical pass must not draw it twice. A join
     // collapsed onto one x is no bend; the vertical pass draws its lane.
     debug_assert!(row.joins_in.is_sorted_by_key(|edge| edge.from_col));
-    let joins_out_of = |col: usize| {
+    let joins_node = |col| {
         !row.joins_in.is_empty()
-            && !same_x(columns.x(col), node_x)
             && row
                 .joins_in
                 .binary_search_by_key(&col, |edge| usize::from(edge.from_col))
                 .is_ok()
     };
+    let joins_out_of = |col: usize| !same_x(columns.x(col), node_x) && joins_node(col);
 
     let node = point(left + node_x, y_center);
     let mut above = HalfRow::new(node, y_top, grid);
@@ -222,13 +215,13 @@ pub(super) fn paint_history_graph(
         None,
     );
     for (col, lane_paint) in incoming {
-        let x = columns.x(col);
-        above.vertical(
-            left + x,
-            segment_color(col, layout.incoming(col, lane_paint.color_ix)),
-            lane_paint.dotted() || lane_paint.reserved() || !lane_paint.incoming(),
-            window,
-        );
+        let color = lane(layout.incoming(col, lane_paint.color_ix));
+        let dotted = lane_paint.dotted() || lane_paint.reserved() || !lane_paint.incoming();
+        if pinned_behind(col) && !joins_node(col) {
+            above.clear_node(radius, color, dotted, window);
+        } else {
+            above.vertical(left + columns.x(col), color, dotted, window);
+        }
     }
 
     // Draw joins only when a lane actually reaches the node from above,
@@ -277,10 +270,17 @@ pub(super) fn paint_history_graph(
     for (out_col, lane_paint) in continuing {
         let x_out = columns.x(out_col);
         let point = layout.outgoing(out_col, lane_paint.color_ix);
-        let color = segment_color(out_col, point);
+        let color = lane(point);
         let dotted = lane_paint.dotted() || lane_paint.reserved();
         if lane_paint.starts_at_node() {
             below.turn(left + x_out, color, dotted, paints_last(out_col, point));
+        } else if pinned_behind(out_col)
+            && !joins_node(out_col)
+            && !row
+                .shared_parent_edges()
+                .any(|edge| usize::from(edge.to_col) == out_col)
+        {
+            below.clear_node(radius, color, dotted, window);
         } else {
             below.vertical(left + x_out, color, dotted, window);
         }
@@ -342,7 +342,7 @@ pub(super) fn paint_history_graph(
     // node (a quad) would sit under the lane lines no matter the call
     // order. A nested layer gives the node a strictly higher draw order;
     // its bounds include the author disc and its soft selection glow.
-    let node_layer_half = node_bounds.size.width * 0.5 + scaled_px(8.0);
+    let node_layer_half = radius + scaled_px(8.0);
     let node_layer_bounds = Bounds::new(
         point(left + node_x - node_layer_half, y_center - node_layer_half),
         size(node_layer_half * 2.0, node_layer_half * 2.0),
@@ -692,22 +692,12 @@ pub(super) fn paint_history_graph_band(
     let node_center = point(node_x, y_center);
     let mut above = HalfRow::new(node_center, y_top, grid);
     let mut below = HalfRow::new(node_center, y_bottom, grid);
-    let clearance = grid.icon_diameter(scale) * 0.5 + grid.snap(px(4.0));
+    let radius = grid.icon_diameter(scale) * 0.5;
     let mut through = |x, color, dotted| {
         if same_x(x, node_x) {
-            if y_top < y_center - clearance {
-                paint_lane_vertical(x, y_top, y_center - clearance, grid, color, dotted, window);
-            }
-            if !same_x(exit_x, x) && y_center + clearance < y_bottom {
-                paint_lane_vertical(
-                    x,
-                    y_center + clearance,
-                    y_bottom,
-                    grid,
-                    color,
-                    dotted,
-                    window,
-                );
+            above.clear_node(radius, color, dotted, window);
+            if !same_x(exit_x, x) {
+                below.clear_node(radius, color, dotted, window);
             }
         } else {
             above.vertical(x, color, dotted, window);
@@ -1009,13 +999,6 @@ fn same_x(a: Pixels, b: Pixels) -> bool {
 /// keep column order.
 fn edge_paint_last(on_edge: bool, selected: impl FnOnce() -> bool) -> bool {
     on_edge && selected()
-}
-
-/// Whether a segment at `x` takes the node's colour instead of its lane's: both
-/// sit on the edge line, so the collapsed line matches the node's dot and
-/// gradient rather than whichever lane was painted last.
-fn edge_takes_node_colour(node_x: Pixels, x: Pixels, edge_x: Pixels) -> bool {
-    same_x(node_x, edge_x) && same_x(x, edge_x)
 }
 
 fn tangent_length(preferred: Pixels, dx: Pixels, vertical: Pixels) -> Pixels {

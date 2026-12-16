@@ -261,35 +261,6 @@ fn the_edge_line_paints_the_selected_lane_last() {
     assert_eq!(order, [1, 2, 5, 6, 4]);
 }
 
-/// Beside a node on the edge line the line takes the node's colour: in a
-/// one-lane column that is every row, so the line matches each row's dot.
-/// A node that still has a column of its own never recolours the edge.
-#[test]
-fn a_node_on_the_edge_line_colours_the_line_beside_it() {
-    let takes = |node: usize, segment: usize, width: Pixels| {
-        edge_takes_node_colour(col_x(node, width), col_x(segment, width), edge_x(width))
-    };
-
-    let one_lane = px(crate::view::HISTORY_COL_GRAPH_MIN_PX);
-    for node in 0..20 {
-        for segment in 0..20 {
-            assert!(
-                takes(node, segment, one_lane),
-                "node {node}, segment {segment}"
-            );
-        }
-    }
-
-    // Four lanes' room: column 6 is pinned, column 1 is not.
-    let wide = px(80.0);
-    assert!(takes(6, 8, wide), "a pinned node colours the edge line");
-    assert!(!takes(6, 1, wide), "but not a lane that has its own column");
-    assert!(
-        !takes(1, 8, wide),
-        "an on-screen node leaves the edge line alone"
-    );
-}
-
 /// gpui snaps the quads that draw straight runs but not the paths that draw
 /// curves, so an off-grid lane drew 4px solid in one row and 3.2px
 /// antialiased in the next. Every lane edge has to land on a device pixel.

@@ -44,11 +44,12 @@ pattern follows arc length around bends. At a row boundary its phase
 matches the straight lane, including across inserted worktree rows.
 The list position anchors the pattern so scrolling moves it with the graph.
 
-Worktree changes connect to their commit with a dashed line. If a
-committed lane shares the worktree circle's position at the edge,
-the lane keeps its color and stops four logical pixels short of the
-circle on either side. When the connector also lands on that edge,
-the dashed line takes the lower half of the row.
+When a node shares the edge with an unrelated lane, the lane retains
+its color and stops four logical pixels short of the icon. The painter
+checks each half of the row independently. A real join above the icon
+or a merge into an existing lane below it still reaches the node.
+Worktree changes connect to their commit with a dashed line. When
+that connector also lands on the edge, it takes the lower half of the row.
 
 The painter offsets each sample along the normal and extends each edge
 by one device pixel. Each half of the stroke uses the signed inset `d`
@@ -59,7 +60,7 @@ at the stroke edge. This gives both edges a smooth one-pixel transition
 in the existing draw pass.
 
 When several branches share the edge, the selected branch takes precedence
-on both straight runs and curves. A node on the edge colors its own line.
+on both straight runs and curves.
 Nodes retain their own layer above the curves.
 
 Selection follows the logical column over its connected span of rows.
