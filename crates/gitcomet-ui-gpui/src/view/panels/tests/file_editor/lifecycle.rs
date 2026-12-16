@@ -20,11 +20,12 @@ fn leaving_a_detached_editor_flushes_only_auto_saved_edits_and_clears_input_focu
     let pane = cx.update(|_, app| {
         view.update(app, |view, cx| {
             view.set_diff_placement(crate::view::DiffPlacement::ExternalWindow, cx);
-            view.diff_renderer.update(cx, |pane, cx| {
+            let pane = &view.diff_renderer;
+            pane.update(cx, |pane, cx| {
                 pane.auto_save_file_edits = false;
                 pane.ensure_file_editor_loaded(cx);
             });
-            view.diff_renderer.clone()
+            pane.clone()
         })
     });
     cx.run_until_parked();
