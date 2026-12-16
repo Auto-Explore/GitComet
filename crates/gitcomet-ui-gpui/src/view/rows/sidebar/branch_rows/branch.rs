@@ -112,11 +112,16 @@ impl SidebarPaneView {
         } else {
             branch_text_color
         };
-        let branch_icon_color = selected_icon.unwrap_or(if muted {
-            ctx.icon_muted
-        } else {
-            ctx.icon_primary
-        });
+        let branch_icon = match section {
+            BranchSection::Local => "icons/git_branch.svg",
+            BranchSection::Remote => "icons/cloud.svg",
+        };
+        let branch_icon_color =
+            selected_icon.unwrap_or(if muted || section == BranchSection::Remote {
+                ctx.icon_muted
+            } else {
+                ctx.icon_primary
+            });
         let focus_eye = ctx.ref_focus_eye(
             ix,
             in_history_focus,
@@ -178,10 +183,9 @@ impl SidebarPaneView {
             .children(focus_eye)
             .child(toggle_slot)
             .child(
-                ctx.tree_icon_slot(
-                    "icons/git_branch.svg",
-                    branch_icon_color,
-                    BRANCH_TREE_ICON_PX,
+                ctx.icon_slot(
+                    ctx.svg_icon(branch_icon, branch_icon_color, BRANCH_TREE_ICON_PX)
+                        .debug_selector(|| format!("sidebar_branch_glyph_{branch_icon}_{ix}")),
                 )
                 .debug_selector(move || format!("sidebar_branch_icon_{surface:?}_{ix}")),
             );
