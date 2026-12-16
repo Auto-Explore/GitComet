@@ -1627,6 +1627,25 @@ impl DiffRenderer {
         Some(DiffSearchOverlayLayer { child: overlay }.into_any_element())
     }
 
+    fn prepare_diff_frame(&mut self, window: &mut Window, cx: &mut gpui::Context<Self>) {
+        self.diff_text_layout_cache_epoch = self.diff_text_layout_cache_epoch.wrapping_add(1);
+        self.prune_diff_text_layout_cache();
+        // Last chance to read the geometry the previous frame painted: a search
+        // jump can only be measured sideways once its row has been laid out at
+        // the position the vertical scroll put it in.
+        self.apply_pending_diff_search_horizontal_reveal(window);
+        self.diff_text_hitboxes.clear();
+        self.diff_text_motion_targets.clear();
+        self.conflict_text_hitboxes.clear();
+        // The map still holds last frame's buttons, so it is the one place that
+        // knows a hovered button has stopped being painted — the row itself
+        // clears its hover on the next mouse move, but a row that scrolled away
+        // or stopped being a change line paints no handler to do it, and a wheel
+        // scroll delivers no mouse move at all.
+        self.clear_diff_stage_gutter_hover_if_unpainted(cx);
+        self.diff_stage_gutter_cells.clear();
+    }
+
     pub(in crate::view) fn diff_view(
         &mut self,
         window: &mut gpui::Window,
@@ -1638,6 +1657,17 @@ impl DiffRenderer {
         let repo_id = self.active_repo_id();
         let editor_font_family = crate::font_preferences::current_editor_font_family(cx);
         self.sync_display_tab_width(cx);
+        if self.has_patch_controls() {
+            let body = self.render_selected_patch_diff(theme, window, cx);
+            self.prepare_diff_frame(window, cx);
+            return div()
+                .relative()
+                .size_full()
+                .min_h(px(0.0))
+                .overflow_hidden()
+                .bg(theme.colors.surface.canvas)
+                .child(body);
+        }
         let tab_width = self.display_tab_width;
 
         // Intentionally no outer panel header; keep diff controls in the inner header.
@@ -2639,22 +2669,7 @@ impl DiffRenderer {
         } else {
             body
         };
-        self.diff_text_layout_cache_epoch = self.diff_text_layout_cache_epoch.wrapping_add(1);
-        self.prune_diff_text_layout_cache();
-        // Last chance to read the geometry the previous frame painted: a search
-        // jump can only be measured sideways once its row has been laid out at
-        // the position the vertical scroll put it in.
-        self.apply_pending_diff_search_horizontal_reveal(window);
-        self.diff_text_hitboxes.clear();
-        self.diff_text_motion_targets.clear();
-        self.conflict_text_hitboxes.clear();
-        // The map still holds last frame's buttons, so it is the one place that
-        // knows a hovered button has stopped being painted — the row itself
-        // clears its hover on the next mouse move, but a row that scrolled away
-        // or stopped being a change line paints no handler to do it, and a wheel
-        // scroll delivers no mouse move at all.
-        self.clear_diff_stage_gutter_hover_if_unpainted(cx);
-        self.diff_stage_gutter_cells.clear();
+        self.prepare_diff_frame(window, cx);
         let diff_editor_menu_active = self
             .active_context_menu_invoker
             .as_ref()

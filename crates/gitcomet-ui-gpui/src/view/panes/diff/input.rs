@@ -53,6 +53,33 @@ pub(in crate::view) enum DiffPaneInput {
 }
 
 impl DiffPaneInput {
+    pub fn snapshot(
+        path: PathBuf,
+        patch: Option<Arc<gitcomet_core::domain::Diff>>,
+        file: Option<Arc<gitcomet_core::domain::FileDiffText>>,
+        revision: u64,
+    ) -> Self {
+        use gitcomet_core::domain::DiffTarget;
+        use gitcomet_state::model::Loadable;
+        let target = patch
+            .as_ref()
+            .map(|patch| patch.target.clone())
+            .unwrap_or_else(|| DiffTarget::working_tree(path.clone(), DiffArea::Unstaged));
+        Self::Snapshot {
+            state: Arc::new(DiffState {
+                diff_target: Some(target),
+                diff_target_rev: revision,
+                diff_state_rev: revision,
+                diff_rev: revision,
+                diff_file_rev: revision,
+                diff: patch.map(Loadable::Ready).unwrap_or(Loadable::NotLoaded),
+                diff_file: Loadable::Ready(file),
+                ..Default::default()
+            }),
+            path,
+        }
+    }
+
     #[cfg(test)]
     pub fn selected(state: Arc<AppState>) -> Self {
         Self::selected_with_index(state, &Default::default())

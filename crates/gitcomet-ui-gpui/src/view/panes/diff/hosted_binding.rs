@@ -16,8 +16,11 @@ enum DisplayRow {
     View { view: usize, row: usize },
 }
 
+type PatchControl = dyn Fn(usize, &mut gpui::App) -> Option<gpui::Stateful<gpui::Div>>;
+
 #[derive(Default)]
 pub(in crate::view) struct HostedDiffDecor {
+    pub patch_control: Option<std::rc::Rc<PatchControl>>,
     pub view_id: u64,
     pub options: DiffPaneOptions,
     layout_before_one_sided: Option<DiffViewMode>,
@@ -51,6 +54,12 @@ impl HostedDiffDecor {
 }
 
 impl DiffRenderer {
+    pub(in crate::view) fn has_patch_controls(&self) -> bool {
+        self.hosted_decor
+            .as_ref()
+            .is_some_and(|decor| decor.patch_control.is_some())
+    }
+
     pub(in crate::view) fn hosted_one_sided_diff(&self) -> bool {
         self.hosted_decor
             .as_ref()
@@ -615,9 +624,11 @@ impl DiffRenderer {
         decor.key = Some(key);
     }
 
-    /// The column a hosted pane's rows start past, wide enough for its
-    /// largest group of people; zero in a pane that names none.
-    pub(in crate::view) fn hosted_people_column_width(&self, scale: ui_scale::UiScale) -> Pixels {
+    /// The column a hosted pane's rows start past.
+    pub(in crate::view) fn hosted_gutter_width(&self, scale: ui_scale::UiScale) -> Pixels {
+        if self.has_patch_controls() {
+            return scale.px(28.0);
+        }
         self.hosted_decor
             .as_ref()
             .and_then(|decor| decor.most_people)
@@ -669,6 +680,26 @@ impl DiffRenderer {
         cx: &mut gpui::Context<Self>,
     ) -> Vec<AnyElement> {
         let _syntax_pass = this.viewport_syntax.file.inline.begin();
+        if let Some(control) = this
+            .hosted_decor
+            .as_ref()
+            .and_then(|decor| decor.patch_control.clone())
+        {
+            let rows = Self::render_diff_rows(this, range.clone(), window, cx);
+            let width = this.hosted_gutter_width(ui_scale::UiScale::current(cx));
+            return range
+                .zip(rows)
+                .map(|(row, element)| {
+                    let lane = this
+                        .diff_mapped_ix_for_visible_ix(row)
+                        .filter(|&source| {
+                            row == 0 || this.diff_mapped_ix_for_visible_ix(row - 1) != Some(source)
+                        })
+                        .and_then(|source| control(source, cx));
+                    row_with_lane(element, lane, width, px(0.0))
+                })
+                .collect();
+        }
         Self::render_projected(this, range, None, window, cx)
     }
     pub(in crate::view) fn render_projected_left(
@@ -825,7 +856,7 @@ impl DiffRenderer {
                                 .or_else(|| old.map(|n| (DiffLineSide::Old, n))),
                         };
                         let scale = ui_scale::UiScale::current(cx);
-                        let column = this.hosted_people_column_width(scale);
+                        let column = this.hosted_gutter_width(scale);
                         let lane_width = scale.px(GUTTER_LANE_WIDTH);
                         let Some((side, line)) = anchor else {
                             return row_with_lane(element, None, column, lane_width);
@@ -963,13 +994,13 @@ impl DiffRenderer {
 fn row_with_lane(
     element: AnyElement,
     lane: Option<gpui::Stateful<gpui::Div>>,
-    people_column: Pixels,
+    column: Pixels,
     lane_width: Pixels,
 ) -> AnyElement {
-    if people_column > px(0.0) {
+    if column > px(0.0) {
         let lane = match lane {
-            Some(lane) => lane.flex_none().w(people_column).into_any_element(),
-            None => div().flex_none().w(people_column).into_any_element(),
+            Some(lane) => lane.flex_none().w(column).into_any_element(),
+            None => div().flex_none().w(column).into_any_element(),
         };
         return div()
             .flex()

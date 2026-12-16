@@ -217,35 +217,12 @@ impl DiffPaneView {
                 self.host.state(cx).ok()?,
                 self.binding()?,
             )),
-            PaneSource::Snapshot(snapshot) => {
-                let target = snapshot
-                    .patch
-                    .as_ref()
-                    .map(|patch| patch.target.clone())
-                    .unwrap_or_else(|| {
-                        DiffTarget::working_tree(snapshot.path.clone(), DiffArea::Unstaged)
-                    });
-                let state = gitcomet_state::model::DiffState {
-                    diff_target: Some(target),
-                    diff_target_rev: self.snapshot_rev,
-                    diff_state_rev: self.snapshot_rev,
-                    diff_rev: self.snapshot_rev,
-                    diff_file_rev: self.snapshot_rev,
-                    diff: snapshot
-                        .patch
-                        .clone()
-                        .map(Loadable::Ready)
-                        .unwrap_or(Loadable::NotLoaded),
-                    diff_file: Loadable::Ready(
-                        self.file_cache.as_ref().map(|cache| cache.file.clone()),
-                    ),
-                    ..Default::default()
-                };
-                Some(DiffPaneInput::Snapshot {
-                    state: Arc::new(state),
-                    path: snapshot.path.clone(),
-                })
-            }
+            PaneSource::Snapshot(snapshot) => Some(DiffPaneInput::snapshot(
+                snapshot.path.clone(),
+                snapshot.patch.clone(),
+                self.file_cache.as_ref().map(|cache| cache.file.clone()),
+                self.snapshot_rev,
+            )),
         }
     }
 

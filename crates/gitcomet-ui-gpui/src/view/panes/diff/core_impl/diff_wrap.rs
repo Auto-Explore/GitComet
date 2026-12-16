@@ -447,7 +447,7 @@ impl DiffRenderer {
                 px(0.0)
             }
         };
-        self.hosted_people_column_width(scale) + annotation + gutters
+        self.hosted_gutter_width(scale) + annotation + gutters
     }
 
     pub(in crate::view) fn diff_wrap_columns(
