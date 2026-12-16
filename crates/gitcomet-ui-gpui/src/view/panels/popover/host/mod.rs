@@ -10,6 +10,39 @@ mod settings_sync;
 #[cfg(test)]
 pub(super) use remote_prompts::upstream_prompt_submission;
 
+fn stale_stash_prompt(before: &AppState, after: &AppState, popover: Option<&PopoverKind>) -> bool {
+    let Some(kind) = popover else {
+        return false;
+    };
+    let repo_id = match kind {
+        PopoverKind::StashMenu { repo_id, .. }
+        | PopoverKind::StashDropConfirm { repo_id, .. }
+        | PopoverKind::StashBranchPrompt { repo_id, .. } => *repo_id,
+        _ => return false,
+    };
+    let Some(current) = after.repos.iter().find(|repo| repo.id == repo_id) else {
+        return true;
+    };
+    let Some(previous) = before.repos.iter().find(|repo| repo.id == repo_id) else {
+        return false;
+    };
+    if previous.stashes_rev == current.stashes_rev {
+        return false;
+    }
+    match kind {
+        PopoverKind::StashBranchPrompt { stash, .. } => current
+            .stashes
+            .ready()
+            .is_some_and(|entries| stash.resolve(entries).is_none()),
+        PopoverKind::StashMenu { index, .. } | PopoverKind::StashDropConfirm { index, .. } => {
+            let at =
+                |repo: &RepoState| branch_sidebar::StashTarget::at(repo.stashes.ready()?, *index);
+            at(previous) != at(current)
+        }
+        _ => false,
+    }
+}
+
 /// Why an open checkout prompt can no longer be satisfied.
 enum StaleCheckoutPrompt {
     /// The repository the prompt belongs to is gone from state, e.g. its tab
@@ -212,7 +245,16 @@ impl PopoverHost {
                     .find(|repo| repo.id == repo_id)
                     .map(|repo| repo.feedback.hook_activity_rev)
             });
+            let stale_stash = stale_stash_prompt(&this.state, &next_state, this.popover.as_ref());
             this.state = next_state;
+            if stale_stash {
+                this.close_popover(cx);
+                this.push_toast(
+                    components::ToastKind::Warning,
+                    "The stash list changed. Select the stash again.".to_owned(),
+                    cx,
+                );
+            }
             this.git_activity_auto_open = model.read(cx).preferences.activity.auto_open;
             this.sync_bare_mode_confirmation(cx);
             this.close_working_tree_prompt_in_bare_mode(cx);

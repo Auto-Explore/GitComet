@@ -41,7 +41,7 @@ impl DetailsOwner {
             Self::Stash(key) => repo
                 .stashes
                 .ready()
-                .is_none_or(|entries| key.exists(entries)),
+                .is_none_or(|entries| key.resolve(entries).is_some()),
             Self::Submodule(path) => listed(&repo.submodules, |module| module.path == *path),
             Self::Tag(name) => listed(&repo.tags, |tag| tag.name == name.as_ref()),
         }

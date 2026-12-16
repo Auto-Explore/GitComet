@@ -318,7 +318,7 @@ impl PopoverHost {
             })
     }
 
-    /// Branches from the prompt's stash, found again by its commit: popping
+    /// Branches from the prompt's stash, found again by its reflog entry. Popping
     /// or dropping another stash since the prompt opened renumbers it.
     pub(in crate::view::panels::popover) fn submit_stash_branch(
         &mut self,
@@ -341,7 +341,7 @@ impl PopoverHost {
             .iter()
             .find(|repo| repo.id == repo_id)
             .and_then(|repo| repo.stashes.ready())
-            .and_then(|stashes| stashes.iter().find(|entry| entry.id == stash))
+            .and_then(|stashes| stash.resolve(stashes))
             .map(|entry| entry.index);
         self.dismiss_inline_popover(window, cx);
         let Some(index) = index else {

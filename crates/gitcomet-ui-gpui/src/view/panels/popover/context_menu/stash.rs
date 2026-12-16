@@ -15,14 +15,14 @@ pub(super) fn model(
         .iter()
         .find(|repo| repo.id == repo_id)
         .and_then(|repo| repo.stashes.ready())
-        .and_then(|stashes| stashes.iter().find(|stash| stash.index == index));
+        .and_then(|stashes| branch_sidebar::StashTarget::at(stashes, index));
     let reference = format!("stash@{{{index}}}");
     let mut facts = vec![reference.clone()];
     facts.push(match parsed.branch {
         Some(branch) => format!("on {branch}"),
         None => "detached".to_owned(),
     });
-    if let Some(at) = entry.and_then(|entry| entry.created_at) {
+    if let Some(at) = entry.as_ref().and_then(|entry| entry.key.created_at) {
         let secs = at
             .duration_since(std::time::UNIX_EPOCH)
             .map_or(0, |since| since.as_secs() as i64);
@@ -61,8 +61,7 @@ pub(super) fn model(
             action: Box::new(ContextMenuAction::OpenPopover {
                 kind: PopoverKind::StashBranchPrompt {
                     repo_id,
-                    stash: entry.id.clone(),
-                    message: message.to_owned(),
+                    stash: entry.clone(),
                 },
             }),
         });
@@ -74,7 +73,7 @@ pub(super) fn model(
             disabled: false,
             action: Box::new(ContextMenuAction::CompareWithWorkingTree {
                 repo_id,
-                commit_id: entry.id.clone(),
+                commit_id: entry.key.id.clone(),
                 label: reference.clone(),
             }),
         });
@@ -84,7 +83,7 @@ pub(super) fn model(
             shortcut: None,
             disabled: false,
             action: Box::new(ContextMenuAction::CopyCommitSha {
-                commit_id: entry.id.clone(),
+                commit_id: entry.key.id.clone(),
             }),
         });
     } else {

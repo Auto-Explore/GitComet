@@ -793,7 +793,9 @@ impl SidebarPaneView {
                 let Loadable::Ready(stashes) = &repo.stashes else {
                     return None;
                 };
-                let key = branch_sidebar::StashRowKey::newest(stashes, selected)?.row_key();
+                let key =
+                    branch_sidebar::StashRowKey::find(stashes, |entry| &entry.id == selected)?
+                        .row_key();
                 Some(sticky::NavigationTarget::RowKey(
                     format!("tree:{key}").into(),
                 ))

@@ -1865,16 +1865,18 @@ fn dropping_an_older_stash_preserves_the_newer_copy_with_its_own_reflog_time() {
     };
     repo.stashes = Loadable::Ready(Arc::new(vec![entry(0, 20), entry(1, 10)]));
     let before = keys(repo);
-    let first =
-        branch_sidebar::StashRowKey::newest(repo.stashes.ready().unwrap(), &before[0].id).unwrap();
+    let first = branch_sidebar::StashRowKey::find(repo.stashes.ready().unwrap(), |entry| {
+        entry.id == before[0].id
+    })
+    .unwrap();
     assert_eq!(first, before[0]);
     repo.stashes = Loadable::Ready(Arc::new(vec![entry(0, 20)]));
     let after = keys(repo);
     assert_eq!(after[0].row_key(), before[0].row_key());
     assert_ne!(after[0].row_key(), before[1].row_key());
     let remaining = repo.stashes.ready().unwrap();
-    assert!(before[0].exists(remaining));
-    assert!(!before[1].exists(remaining));
+    assert_eq!(before[0].resolve(remaining), remaining.first());
+    assert!(before[1].resolve(remaining).is_none());
 }
 
 #[test]

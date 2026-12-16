@@ -89,8 +89,8 @@ impl PopoverHost {
                 name,
                 is_current_branch,
             } => rename_branch_prompt::panel(self, repo_id, name, is_current_branch, cx),
-            PopoverKind::StashBranchPrompt { message, .. } => {
-                stash_branch_prompt::panel(self, message, cx)
+            PopoverKind::StashBranchPrompt { stash, .. } => {
+                stash_branch_prompt::panel(self, stash.key.message.to_string(), cx)
             }
             PopoverKind::CheckoutRemoteBranchPrompt {
                 repo_id,

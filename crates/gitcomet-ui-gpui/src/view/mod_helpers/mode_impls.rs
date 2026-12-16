@@ -179,11 +179,10 @@ pub(crate) enum PopoverKind {
         repo_id: RepoId,
     },
     /// Names the branch `git stash branch` makes from a stash, which is found
-    /// again by its commit when submitted, since indices shift.
+    /// again by its reflog entry when submitted, since indices shift.
     StashBranchPrompt {
         repo_id: RepoId,
-        stash: CommitId,
-        message: String,
+        stash: branch_sidebar::StashTarget,
     },
     CloneRepo,
     ResetPrompt {

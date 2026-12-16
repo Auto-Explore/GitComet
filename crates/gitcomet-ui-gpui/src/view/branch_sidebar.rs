@@ -314,19 +314,26 @@ impl StashRowKey {
             && entry.message.as_ref() == self.message.as_ref()
     }
 
-    pub(super) fn newest(entries: &[StashEntry], id: &CommitId) -> Option<Self> {
+    fn copies(&self, entries: &[StashEntry]) -> usize {
+        entries.iter().filter(|entry| self.matches(entry)).count()
+    }
+
+    pub(super) fn find(
+        entries: &[StashEntry],
+        matches: impl Fn(&StashEntry) -> bool,
+    ) -> Option<Self> {
         let mut entries = entries.iter();
-        let mut key = Self::new(entries.find(|entry| &entry.id == id)?, 0);
+        let mut key = Self::new(entries.find(|entry| matches(entry))?, 0);
         key.older_copies = entries.filter(|entry| key.matches(entry)).count();
         Some(key)
     }
 
-    pub(super) fn exists(&self, entries: &[StashEntry]) -> bool {
+    pub(super) fn resolve<'a>(&self, entries: &'a [StashEntry]) -> Option<&'a StashEntry> {
         entries
             .iter()
+            .rev()
             .filter(|entry| self.matches(entry))
             .nth(self.older_copies)
-            .is_some()
     }
 
     pub(super) fn row_key(&self) -> String {
@@ -334,6 +341,27 @@ impl StashRowKey {
             "stash:{}:{:?}:{}:{}",
             self.id.0, self.created_at, self.older_copies, self.message
         )
+    }
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub(crate) struct StashTarget {
+    pub(super) key: StashRowKey,
+    copies: usize,
+}
+
+impl StashTarget {
+    pub(super) fn at(entries: &[StashEntry], index: usize) -> Option<Self> {
+        let key = StashRowKey::find(entries, |entry| entry.index == index)?;
+        let copies = key.copies(entries);
+        Some(Self { key, copies })
+    }
+
+    pub(super) fn resolve<'a>(&self, entries: &'a [StashEntry]) -> Option<&'a StashEntry> {
+        if self.key.copies(entries) != self.copies {
+            return None;
+        }
+        self.key.resolve(entries)
     }
 }
 

@@ -259,9 +259,15 @@ this space beside the worktree badge so the badge stays put.
 
 Right-click the **Stashes** header to stash changes, apply, pop or drop a
 stash, or reload the list. Right-click a stash to apply, pop, branch from,
-compare, copy or drop it. **Create branch from stash…** runs `git stash
-branch`: the branch starts at the commit the stash was made on and is checked
-out with the stash applied, and the stash is dropped once it applies cleanly.
+compare, copy or drop it. If a refresh changes which stash occupies that
+slot, GitComet closes the menu or drop confirmation. Select the stash again
+to continue.
+
+**Create branch from stash…** follows the selected stash even if a newer
+stash changes its number while you name the branch. If GitComet can no
+longer identify the stash, it closes the prompt. GitComet runs
+`git stash branch` to check out a new branch at the stash’s base commit.
+Git drops the stash once it applies cleanly.
 
 Right-click the **Tags** header to tag HEAD, fetch tags from a remote or prune
 local tags. Fetching tags never moves a local tag that differs from the

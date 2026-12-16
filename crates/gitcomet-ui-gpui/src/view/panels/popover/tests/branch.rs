@@ -479,6 +479,11 @@ impl GitRepository for TrackingRepo {
         Ok(result)
     }
 
+    fn stash_branch(&self, name: &str, index: usize) -> Result<()> {
+        self.record(format!("stash branch {name} {index}"));
+        Ok(())
+    }
+
     fn stash_apply(&self, _index: usize) -> Result<()> {
         Ok(())
     }
