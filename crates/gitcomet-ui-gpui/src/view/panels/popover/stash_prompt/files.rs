@@ -569,7 +569,12 @@ impl Draft {
         cx: &mut gpui::Context<PopoverHost>,
     ) -> Div {
         if self.snapshot.files.is_empty() {
-            return popover_detail(theme, "No changes to stash.");
+            return if self.has_change_notice() {
+                div()
+            } else {
+                popover_detail(theme, "No changes to stash.")
+                    .debug_selector(|| "stash_empty".to_owned())
+            };
         }
         let has_preview = self.active.is_some();
         let narrow = width < super::super::popover_scaled_px_fn(cx)(700.0);

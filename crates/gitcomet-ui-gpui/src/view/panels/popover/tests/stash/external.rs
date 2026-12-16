@@ -177,6 +177,33 @@ fn later_additions_never_silently_join_the_stash(cx: &mut gpui::TestAppContext) 
 }
 
 #[gpui::test]
+fn an_empty_draft_reports_files_restored_by_an_external_apply(cx: &mut gpui::TestAppContext) {
+    let (dir, store, events, repo_id) = stash_store();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
+    open_named_stash(&view, cx, StashSeed::All);
+    git(dir.path(), &["stash", "push", "-q", "--include-untracked"]);
+    report_change(&view, cx, repo_id, RepoExternalChange::all());
+    wait_for_stash_control(cx, "stash_refresh");
+    click_debug_selector(cx, "stash_refresh");
+    wait_for_stash_control(cx, "stash_empty");
+    assert!(cx.debug_bounds("stash_select_all").is_none());
+    git(dir.path(), &["stash", "apply", "--index"]);
+    report_change(&view, cx, repo_id, RepoExternalChange::all());
+    wait_for_stash_control(cx, "stash_refresh");
+    assert!(cx.debug_bounds("stash_empty").is_none());
+    click_debug_selector(cx, "stash_refresh");
+    wait_for_review(cx);
+    cx.update(|_, app| {
+        let host = view.read(app).popover_host.read(app);
+        assert_eq!(host.stash_message_input.read(app).text(), "part");
+        assert_eq!(host.stash_file_state("a.txt"), CheckState::Clear);
+        assert_eq!(host.stash_file_state("new.txt"), CheckState::Clear);
+        assert!(!host.can_submit_stash(app));
+    });
+}
+
+#[gpui::test]
 fn retry_keeps_the_draft_after_a_temporary_index_conflict(cx: &mut gpui::TestAppContext) {
     let (dir, store, events, repo_id) = stash_store();
     let root = dir.path();

@@ -243,6 +243,8 @@ impl Notice {
         let mut message = format!("{} files changed on disk.", paths.len());
         if draft.selection_is_stale() {
             message.push_str(" Refresh will uncheck the affected files.");
+        } else {
+            message.push_str(" Refresh to review them.");
         }
         (None, message)
     }
