@@ -65,15 +65,13 @@ impl Geometry {
 
     pub(super) fn resize(&mut self, index: usize, start: Pixels, delta: Pixels) -> bool {
         let previous = self.widths[index];
-        let available = self.canvas + previous;
-        let width = (start + delta)
-            .max(self.minimum.min(start))
-            .min(available - self.minimum);
+        let maximum = previous + (self.canvas - self.minimum);
+        let width = (start + delta).max(self.minimum.min(start)).min(maximum);
         if width == previous {
             return false;
         }
         self.widths[index] = width;
-        self.canvas = available - width;
+        self.canvas = self.minimum + (maximum - width);
         true
     }
 }
@@ -149,6 +147,17 @@ mod tests {
         assert!(layout.resize(1, px(500.), px(-450.)));
         assert_eq!(layout.widths, [px(420.), px(280.)]);
         assert_eq!(layout.canvas, px(500.));
+    }
+
+    #[test]
+    fn a_drag_blocked_by_the_canvas_minimum_preserves_the_saved_width() {
+        let mut layout = geometry(560., &[Some(460), None]);
+        let start = layout.widths[0];
+        assert_eq!(layout.canvas, layout.minimum);
+        assert!(!layout.resize(0, start, px(42.)));
+        assert_eq!(layout.widths[0], start);
+        assert!(layout.resize(0, start, px(-42.)));
+        assert_eq!(layout.widths[0], start - px(42.));
     }
 
     #[test]
