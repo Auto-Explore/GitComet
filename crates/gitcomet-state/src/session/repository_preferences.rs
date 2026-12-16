@@ -3,22 +3,6 @@ use crate::model::{RepositoryKey, RepositoryPreferenceUpdate, SharedRepositoryPr
 use gitcomet_core::path_utils::canonicalize_or_original;
 use gitcomet_core::services::GitRepository;
 
-pub(super) fn lenient_preferences<'de, D: serde::Deserializer<'de>>(
-    deserializer: D,
-) -> Result<BTreeMap<String, SharedRepositoryPreferences>, D::Error> {
-    let value = serde_json::Value::deserialize(deserializer)?;
-    Ok(value
-        .as_object()
-        .into_iter()
-        .flatten()
-        .filter_map(|(key, value)| {
-            serde_json::from_value(value.clone())
-                .ok()
-                .map(|prefs| (key.clone(), prefs))
-        })
-        .collect())
-}
-
 /// The listing includes the main worktree first, even when a linked one opens
 /// first. Keep unresolved legacy entries; only this new record is authoritative.
 /// Return the preferences independently of whether their migration was saved.

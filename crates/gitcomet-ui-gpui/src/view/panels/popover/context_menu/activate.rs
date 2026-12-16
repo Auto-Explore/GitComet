@@ -859,34 +859,27 @@ impl PopoverHost {
                     .update(cx, |pane, _| pane.add_text_encoding_rule(rule));
             }
             ContextMenuAction::SetDiffContentMode { mode } => {
-                self.diff_content_mode = mode;
-                let diff_renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    diff_renderer.update(cx, |pane, cx| {
-                        pane.set_diff_content_mode_and_persist(mode, cx);
-                    });
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_content_mode_and_persist(mode, cx);
                 });
+            }
+            ContextMenuAction::SetDiffPlacement { placement } => {
+                use crate::view::panes::diff::services::DiffCommand;
+                let commands = self.primary_diff_renderer.read(cx).commands.clone();
+                commands.defer(DiffCommand::SetPlacement(placement), cx);
             }
             ContextMenuAction::SetDiffWhitespaceMode { mode } => {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
-                self.diff_whitespace_mode = mode;
-                let diff_renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    diff_renderer.update(cx, |pane, cx| {
-                        pane.set_diff_whitespace_mode_and_persist(mode, cx);
-                    });
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_whitespace_mode_and_persist(mode, cx);
                 });
             }
             ContextMenuAction::SetDiffCaseMode { mode } => {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
-                self.diff_case_mode = mode;
-                let diff_renderer = self.diff_renderer.clone();
-                cx.defer(move |cx| {
-                    diff_renderer.update(cx, |pane, cx| {
-                        pane.set_diff_case_mode_and_persist(mode, cx);
-                    });
+                self.defer_diff_update(cx, move |pane, cx| {
+                    pane.set_diff_case_mode_and_persist(mode, cx);
                 });
             }
             ContextMenuAction::SetDiffEngineOverride { engine } => {
@@ -899,7 +892,6 @@ impl PopoverHost {
             ContextMenuAction::SetDiffRevealWhitespaceChars { enabled } => {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
-                self.diff_reveal_whitespace_chars = enabled;
                 self.defer_diff_update(cx, move |pane, cx| {
                     pane.set_diff_reveal_whitespace_chars_and_persist(enabled, cx);
                 });
@@ -907,7 +899,6 @@ impl PopoverHost {
             ContextMenuAction::SetDiffWordWrap { enabled } => {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
-                self.diff_word_wrap = enabled;
                 self.defer_diff_update(cx, move |pane, cx| {
                     pane.set_diff_word_wrap_and_persist(enabled, cx);
                 });
@@ -915,7 +906,6 @@ impl PopoverHost {
             ContextMenuAction::SetDiffShowLineNumbers { enabled } => {
                 close_after_action = false;
                 restore_diff_panel_focus_after_action = true;
-                self.diff_show_line_numbers = enabled;
                 self.defer_diff_update(cx, move |pane, cx| {
                     pane.set_diff_show_line_numbers_and_persist(enabled, cx);
                 });
@@ -1600,11 +1590,23 @@ impl PopoverHost {
 
     pub(super) fn context_menu_activate_model_entry(
         &mut self,
+        generation: u64,
         model: &ContextMenuModel,
         ix: usize,
         window: &mut Window,
         cx: &mut gpui::Context<Self>,
     ) {
+        if self.menu_generation != generation {
+            return;
+        }
+        if self
+            .store
+            .snapshot()
+            .is_some_and(|state| self.diff_menu_invalidated_by(&state))
+        {
+            self.close_popover(cx);
+            return;
+        }
         if let Some(action) = context_menu_entry_action_at(model, ix) {
             self.context_menu_activate_action(action, window, cx);
         }

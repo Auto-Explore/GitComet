@@ -9,13 +9,15 @@ fn diff_mode_menu_follows_the_pane_when_the_preference_differs(cx: &mut gpui::Te
         cx.add_window_view(|window, cx| GitCometView::new(store, events, None, window, cx));
     cx.update(|_, app| {
         view.update(app, |view, cx| {
+            view.set_diff_content_mode(DiffContentMode::Collapsed, cx);
+            view.set_diff_case_mode(DiffCaseMode::Sensitive, cx);
             view.popover_host.update(cx, |host, cx| {
-                host.diff_content_mode = DiffContentMode::Collapsed;
                 host.diff_renderer.update(cx, |pane, cx| {
                     pane.set_diff_content_mode(DiffContentMode::Full, cx);
+                    pane.set_diff_case_mode(DiffCaseMode::Ignore, cx);
                 });
                 let menu = host
-                    .context_menu_model(&PopoverKind::DiffContentModeSettings, cx)
+                    .context_menu_model(&PopoverKind::DiffMenu(DiffMenu::ContentMode), cx)
                     .expect("diff mode menu");
                 let checked: Vec<_> = menu
                     .items
@@ -30,6 +32,17 @@ fn diff_mode_menu_follows_the_pane_when_the_preference_differs(cx: &mut gpui::Te
                     })
                     .collect();
                 assert_eq!(checked, [DiffContentMode::Full.label()]);
+
+                let actions = host
+                    .context_menu_model(&PopoverKind::DiffMenu(DiffMenu::Actions), cx)
+                    .expect("diff actions menu");
+                assert!(actions.items.iter().any(|item| matches!(
+                    item,
+                    ContextMenuItem::Entry { icon: Some(_), action, disabled: false, .. }
+                        if matches!(action.as_ref(), ContextMenuAction::SetDiffCaseMode {
+                            mode: DiffCaseMode::Sensitive
+                        })
+                )));
             });
         });
     });

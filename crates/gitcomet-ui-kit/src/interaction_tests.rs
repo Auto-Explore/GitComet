@@ -1059,8 +1059,14 @@ fn discrete_control_styles_and_activation_are_owned_by_the_interaction_kit() {
         &crate::test_support::source_guards::DiscreteControlAllowlist {
             // Editing focus is intentionally different from a discrete action.
             custom_styling: &["interaction.rs", "text_input/render.rs"],
-            release_gestures: &["text_input/render.rs"],
-            primary_press: &["text_input/clipboard.rs", "text_input/render.rs"],
+            // The title bar's window drag and the frame's resize band are
+            // gestures; its window controls use on_activate.
+            release_gestures: &["text_input/render.rs", "window_chrome/title_bar.rs"],
+            primary_press: &[
+                "text_input/clipboard.rs",
+                "text_input/render.rs",
+                "window_chrome/title_bar.rs",
+            ],
             context_press: &["text_input/clipboard.rs", "text_input/render.rs"],
         },
     );

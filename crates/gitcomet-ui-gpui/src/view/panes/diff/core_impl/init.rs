@@ -41,16 +41,9 @@ impl DiffRenderer {
         } = init;
         Self::register_renderer(&services, cx);
         let date_time_format = preferences.appearance.date_time_format;
-        let diff_scroll_sync = preferences.diff.scroll_sync;
-        let diff_content_mode = preferences.diff.content_mode;
         let diff_whitespace_mode = preferences.diff.whitespace_mode;
         let diff_case_mode = preferences.diff.case_mode;
-        let diff_view_mode = preferences.diff.view_mode;
-        let annotate_enabled = preferences.diff.annotate_enabled;
-        let diff_reveal_whitespace_chars = preferences.diff.reveal_whitespace_chars;
-        let diff_word_wrap = preferences.diff.word_wrap;
         let default_tab_size = preferences.diff.tab_size;
-        let diff_show_line_numbers = preferences.diff.show_line_numbers;
         let remote_markdown_image_policy = preferences.security.remote_markdown_images;
         let auto_save_file_edits = preferences.file_editing.auto_save;
         let initial_fingerprint = Self::notify_fingerprint_for(&input);
@@ -277,10 +270,12 @@ impl DiffRenderer {
         let editor_documents =
             crate::view::documents::repository::RepositoryDocuments::new(services.documents);
         let mut pane = Self {
+            #[cfg(any(test, feature = "benchmarks"))]
+            render_count: 0,
             store: services.store,
             commands: services.commands,
             tooltip_host: services.tooltip,
-            hosted_content_width: None,
+            measured_content_width: None,
             hosted_decor: None,
             input,
             pending_target: None,
@@ -298,14 +293,15 @@ impl DiffRenderer {
             layout_details_render_width: px(420.0),
             layout_sidebar_collapsed: false,
             layout_details_collapsed: false,
-            reveal_whitespace_chars: diff_reveal_whitespace_chars,
+            reveal_whitespace_chars: preferences.diff.reveal_whitespace_chars,
             mergetool_auto_advance: preferences.merge_tool.auto_advance,
             mergetool_collapse_unchanged: preferences.merge_tool.collapse_unchanged,
             mergetool_output_scroll_sync: preferences.merge_tool.output_scroll_sync,
             mergetool_show_line_numbers: preferences.merge_tool.show_line_numbers,
             mergetool_view_three_way: preferences.merge_tool.view_three_way,
-            diff_view: diff_view_mode,
-            annotate_enabled,
+            diff_view: preferences.diff.view_mode,
+            annotate_enabled: preferences.diff.annotate_enabled,
+            placement: DiffPlacement::default(),
             annotate_column_width: rows::DIFF_ANNOTATION_COLUMN_WIDTH_PX,
             annotate_resize: None,
             blame_annot_hover: None,
@@ -315,12 +311,12 @@ impl DiffRenderer {
             rendered_preview_modes: RenderedPreviewModes::default(),
             diagram_search_target: None,
             remote_markdown_images: RemoteMarkdownImages::new(remote_markdown_image_policy),
-            diff_word_wrap,
+            diff_word_wrap: preferences.diff.word_wrap,
             default_tab_size,
             display_tab_width: usize::from(default_tab_size),
-            diff_show_line_numbers,
-            diff_scroll_sync,
-            diff_content_mode,
+            diff_show_line_numbers: preferences.diff.show_line_numbers,
+            diff_scroll_sync: preferences.diff.scroll_sync,
+            diff_content_mode: preferences.diff.content_mode,
             diff_whitespace_mode,
             diff_case_mode,
             diff_split_ratio: 0.5,
@@ -542,10 +538,7 @@ impl DiffRenderer {
             worktree_preview_segments_cache: FxHashMap::default(),
             diff_preview_is_new_file: false,
             worktree_preview_disk: DiskIdentity::default(),
-            worktree_preview_restore_scroll_offset: None,
-            held_place: None,
-            worktree_preview_list_built: Default::default(),
-            file_editor_leaving_place: None,
+            file_scroll: Default::default(),
             file_editor_input,
             _file_editor_input_subscription: file_editor_subscription,
             editor_documents,

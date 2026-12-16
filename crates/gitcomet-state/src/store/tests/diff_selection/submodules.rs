@@ -747,6 +747,7 @@ fn a_submodule_inline_diff_survives_the_worktree_invariant() {
         Msg::ClearCommitSelection {
             request_id: None,
             repo_id: RepoId(1),
+            close_diff: false,
         },
     );
 

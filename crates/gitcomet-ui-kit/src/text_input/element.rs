@@ -153,15 +153,13 @@ impl Element for TextElement {
         window: &mut Window,
         cx: &mut App,
     ) -> Self::PrepaintState {
-        // gpui has applied (and clamped) the offset before laying out children.
-        let scroll_offset = self
-            .input
-            .read(cx)
-            .interaction
-            .vertical_scroll_handle
-            .as_ref()
-            .map(ScrollHandle::offset);
         self.input.update(cx, |input, cx| {
+            // gpui has applied (and clamped) the offset before laying out children.
+            let scroll_offset = input
+                .interaction
+                .vertical_scroll_handle
+                .as_ref()
+                .map(ScrollHandle::offset);
             let content = input.content.snapshot();
             let selected_range = input.selection.range.clone();
             let cursor = input.cursor_offset();
@@ -860,15 +858,18 @@ impl Element for TextElement {
         }
 
         let needs_another_frame = self.input.update(cx, |input, cx| {
-            let prev_height_rows = if input.multiline && input.soft_wrap {
-                input
-                    .wrap
-                    .cache
-                    .map(|cache| cache.rows)
-                    .or(input.wrap.last_rows)
-            } else {
-                None
+            let height_rows = |input: &TextInput| {
+                if input.multiline && input.soft_wrap {
+                    input
+                        .wrap
+                        .cache
+                        .map(|cache| cache.rows)
+                        .or(input.wrap.last_rows)
+                } else {
+                    None
+                }
             };
+            let prev_height_rows = height_rows(input);
             let had_pending_cursor_autoscroll = input.interaction.pending_cursor_autoscroll;
             input.layout.last = prepaint.layout.take();
             input.layout.line_starts = prepaint.line_starts.clone();
@@ -891,17 +892,8 @@ impl Element for TextElement {
             } else {
                 had_pending_cursor_autoscroll && input.ensure_cursor_visible_in_vertical_scroll(cx)
             };
-            let next_height_rows = if input.multiline && input.soft_wrap {
-                input
-                    .wrap
-                    .cache
-                    .map(|cache| cache.rows)
-                    .or(input.wrap.last_rows)
-            } else {
-                None
-            };
             let rows_changed = std::mem::take(&mut input.wrap.ancestor_rows_stale)
-                || prev_height_rows != next_height_rows;
+                || prev_height_rows != height_rows(input);
             if rows_changed {
                 // Re-render ancestors with the measured rows next frame.
                 cx.notify();

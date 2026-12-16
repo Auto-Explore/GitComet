@@ -2,7 +2,7 @@ use super::{
     ContributionId, Destination, Entry, GitCometView, NavigationMsg, NavigationRow, Pixels, Place,
     Point, RepoKey, ViewNavDir, Window, repo_key,
 };
-use gitcomet_core::{domain::CommitId, services::CancellationToken};
+use gitcomet_core::services::CancellationToken;
 use gitcomet_extension_api::RepositoryHandle;
 use gitcomet_state::model::{
     AppState, NAV_HISTORY_CAP, NavEntryId, NavInputId, NavigationVisitKind,
@@ -115,9 +115,9 @@ pub(super) enum WindowCommand {
         view: Option<usize>,
         place: Option<Place>,
     },
-    Reveal {
+    History {
         repository: RepositoryHandle,
-        reference: CommitId,
+        action: super::HistoryAction,
     },
     LocalChanges(RepoKey),
 }
@@ -125,7 +125,7 @@ pub(super) enum WindowCommand {
 impl WindowCommand {
     fn target_repository(&self) -> Option<RepoKey> {
         match self {
-            Self::View { repository, .. } | Self::Reveal { repository, .. } => {
+            Self::View { repository, .. } | Self::History { repository, .. } => {
                 Some((repository.repo_id(), repository.lifetime()))
             }
             Self::LocalChanges(repo) => Some(*repo),
@@ -344,10 +344,9 @@ impl GitCometView {
                     view,
                     place,
                 } => self.navigate_to_view(&repository, view, place, window, cx),
-                WindowCommand::Reveal {
-                    repository,
-                    reference,
-                } => self.reveal_repository_commit(&repository, reference, window, cx),
+                WindowCommand::History { repository, action } => {
+                    self.navigate_to_history(&repository, action, window, cx)
+                }
                 WindowCommand::LocalChanges(key) => self.review_local_changes(key.0, window, cx),
             }
         }

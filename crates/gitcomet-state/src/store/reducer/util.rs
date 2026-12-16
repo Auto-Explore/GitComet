@@ -294,6 +294,18 @@ fn classify_diff_target(
     repo_state: &RepoState,
     target: &DiffTarget,
 ) -> DiffTargetClassification {
+    let diff = &repo_state.diff_state;
+    if matches!(target, DiffTarget::Commit { .. })
+        && diff.diff_target.as_ref() == Some(target)
+        && repo_state.history_state.listed_files(target).is_none()
+    {
+        if !matches!(diff.submodule_summary, Loadable::NotLoaded) {
+            return DiffTargetClassification::Submodule;
+        }
+        if !diff.content_preview {
+            return DiffTargetClassification::Ordinary(diff.one_sided_side);
+        }
+    }
     let is_submodule = match target {
         DiffTarget::WorkingTree { path, area, .. } => {
             match repo_state.status_entries_for_area(*area) {

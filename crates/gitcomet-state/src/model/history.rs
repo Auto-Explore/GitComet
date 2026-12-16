@@ -85,6 +85,25 @@ impl HistoryState {
     }
 }
 
+#[derive(Clone, Debug, Eq, Hash, PartialEq)]
+pub struct PendingDiffFollow {
+    pub commit_id: CommitId,
+    pub diff_target_rev: u64,
+    pub stage: DiffFollowStage,
+}
+
+#[derive(Clone, Copy, Debug, Eq, Hash, PartialEq)]
+pub enum DiffFollowStage {
+    AwaitingDetails,
+    AwaitingFirstRow,
+}
+
+#[derive(Clone, Debug, Eq, PartialEq)]
+pub struct DiffFollowRow {
+    pub path: PathBuf,
+    pub old_path: Option<PathBuf>,
+}
+
 #[derive(Clone, Debug)]
 pub struct HistoryState {
     pub indexed: crate::indexed_history::IndexedHistoryState,
@@ -113,6 +132,7 @@ pub struct HistoryState {
     file_history_request: FileHistoryRequestId,
     pub selected_commit: Option<CommitId>,
     pub selected_commit_rev: u64,
+    pub(crate) selected_commit_id_rev: u64,
     /// Last processed UI selection request, even when it did not change focus.
     /// Automatic store reconciliation leaves this acknowledgment unchanged.
     pub selection_ack: Option<u64>,
@@ -124,6 +144,7 @@ pub struct HistoryState {
     pub reveal_target: Option<CommitId>,
     pub commit_details: Loadable<Shared<CommitDetails>>,
     pub commit_details_rev: u64,
+    pub pending_diff_follow: Option<PendingDiffFollow>,
     /// Signature verdicts by commit, shared by the details pane and the
     /// history rows. Only badge-worthy commits appear: absent means no badge.
     /// Behind `Arc` because `AppState` is deep-copied on every dispatch.
@@ -289,10 +310,12 @@ impl Default for HistoryState {
             file_history_request: FileHistoryRequestId::default(),
             selected_commit: None,
             selected_commit_rev: 0,
+            selected_commit_id_rev: 0,
             selection_ack: None,
             reveal_target: None,
             commit_details: Loadable::NotLoaded,
             commit_details_rev: 0,
+            pending_diff_follow: None,
             commit_signatures: Shared::default(),
             commit_signatures_rev: 0,
             commit_signatures_epoch: 0,
@@ -829,6 +852,15 @@ impl RepoState {
         if self.history_state.reveal_target != v {
             self.history_state.reveal_target = None;
         }
+        // A diff follow waits for one selection's details and ends with it.
+        if self
+            .history_state
+            .pending_diff_follow
+            .as_ref()
+            .is_some_and(|pending| Some(&pending.commit_id) != v.as_ref())
+        {
+            self.history_state.pending_diff_follow = None;
+        }
         if v.is_none() {
             // Clearing the selection always dissolves any multi-selection too;
             // every clear site (scope change, repo switch, diff selection)
@@ -838,7 +870,11 @@ impl RepoState {
             self.history_state.selected_ids = Arc::new(FxHashSet::default());
             self.clear_range_comparison();
         }
-        self.history_state.selected_commit = v;
+        if self.history_state.selected_commit != v {
+            self.history_state.selected_commit_id_rev =
+                self.history_state.selected_commit_id_rev.wrapping_add(1);
+            self.history_state.selected_commit = v;
+        }
         self.history_state.selected_commit_rev =
             self.history_state.selected_commit_rev.wrapping_add(1);
     }

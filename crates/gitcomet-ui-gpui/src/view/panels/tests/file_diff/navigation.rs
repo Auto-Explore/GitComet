@@ -614,22 +614,19 @@ index 1111111..2222222 100644
         2,
     );
     let mixed_row = shown[1];
+    let renderer = diff_renderer(cx, &view);
     let changed_words = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_window, app| {
-            view.update(app, |this, cx| {
-                this.diff_renderer.update(cx, |pane, _cx| {
-                    let words = |pane: &mut DiffRenderer, region, line: &str| {
-                        pane.file_diff_split_word_ranges(mixed_row, region)
-                            .iter()
-                            .map(|range| line[range.clone()].to_string())
-                            .collect::<Vec<_>>()
-                    };
-                    (
-                        words(pane, DiffTextRegion::SplitLeft, "SELECT name FROM users"),
-                        words(pane, DiffTextRegion::SplitRight, "select email FROM users"),
-                    )
-                })
-            })
+        renderer.update(cx, |pane, _cx| {
+            let words = |pane: &mut DiffRenderer, region, line: &str| {
+                pane.file_diff_split_word_ranges(mixed_row, region)
+                    .iter()
+                    .map(|range| line[range.clone()].to_string())
+                    .collect::<Vec<_>>()
+            };
+            (
+                words(pane, DiffTextRegion::SplitLeft, "SELECT name FROM users"),
+                words(pane, DiffTextRegion::SplitRight, "select email FROM users"),
+            )
         })
     };
     assert_eq!(
@@ -642,10 +639,8 @@ index 1111111..2222222 100644
     );
 
     cx.update(|window, app| {
-        view.update(app, |this, cx| {
-            this.diff_renderer.update(cx, |pane, cx| {
-                pane.set_diff_case_mode(DiffCaseMode::Ignore, cx);
-            });
+        renderer.update(app, |pane, cx| {
+            pane.set_diff_case_mode(DiffCaseMode::Ignore, cx);
         });
         let _ = window.draw(app);
     });
@@ -677,7 +672,7 @@ index 1111111..2222222 100644
 
     // The comparison is a display setting: both sides keep their exact text.
     cx.update(|_window, app| {
-        let pane = view.read(app).diff_renderer.read(app);
+        let pane = renderer.read(app);
         assert_eq!(pane.file_diff_old_text.as_ref(), old_text);
         assert_eq!(pane.file_diff_new_text.as_ref(), new_text);
         let row = pane.file_diff_split_row(shown[0]).expect("case-only row");

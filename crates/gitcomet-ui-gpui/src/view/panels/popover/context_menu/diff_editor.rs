@@ -2,8 +2,17 @@ use super::*;
 
 use crate::kit::components::secondary_shortcut;
 
+fn action_label(singular: &'static str, count: usize) -> SharedString {
+    if count > 1 {
+        format!("{singular}s ({count})").into()
+    } else {
+        singular.into()
+    }
+}
+
 #[allow(clippy::too_many_arguments)]
 pub(super) fn model(
+    policy: gitcomet_extension_api::DiffPanePolicy,
     context_actions: &[gitcomet_extension_api::HostedAction],
     repo_id: Option<RepoId>,
     area: DiffArea,
@@ -42,14 +51,10 @@ pub(super) fn model(
             DiffArea::Staged => ("Unstage line", "icons/minus.svg", Some("U"), true),
         };
         items.push(ContextMenuItem::Entry {
-            label: if lines_count > 1 {
-                format!("{line_label}s ({lines_count})").into()
-            } else {
-                line_label.into()
-            },
+            label: action_label(line_label, lines_count),
             icon: Some(line_icon.into()),
             shortcut: line_shortcut.map(Into::into),
-            disabled: lines_patch.is_none(),
+            disabled: !policy.allow_stage || lines_patch.is_none(),
             action: Box::new(ContextMenuAction::ApplyIndexPatch {
                 repo_id,
                 patch: lines_patch.clone().unwrap_or_default(),
@@ -59,16 +64,12 @@ pub(super) fn model(
 
         if area == DiffArea::Unstaged {
             items.push(ContextMenuItem::Entry {
-                label: if lines_count > 1 {
-                    format!("Discard lines ({lines_count})").into()
-                } else {
-                    "Discard line".into()
-                },
+                label: action_label("Discard line", lines_count),
                 icon: Some("icons/refresh.svg".into()),
                 // U, not D: discard must not sit beside S on the keyboard.
                 // Unstage is U too, but only in a staged diff.
                 shortcut: Some("U".into()),
-                disabled: discard_lines_patch.is_none(),
+                disabled: !policy.allow_edit || discard_lines_patch.is_none(),
                 action: Box::new(ContextMenuAction::ApplyWorktreePatch {
                     repo_id,
                     patch: discard_lines_patch.clone().unwrap_or_default(),
@@ -84,14 +85,10 @@ pub(super) fn model(
             DiffArea::Staged => ("Unstage hunk", "icons/minus.svg", true),
         };
         items.push(ContextMenuItem::Entry {
-            label: if hunks_count > 1 {
-                format!("{}s ({hunks_count})", hunk_label).into()
-            } else {
-                hunk_label.into()
-            },
+            label: action_label(hunk_label, hunks_count),
             icon: Some(hunk_icon.into()),
             shortcut: None,
-            disabled: hunk_patch.is_none(),
+            disabled: !policy.allow_stage || hunk_patch.is_none(),
             action: Box::new(ContextMenuAction::ApplyIndexPatch {
                 repo_id,
                 patch: hunk_patch.clone().unwrap_or_default(),
@@ -101,14 +98,10 @@ pub(super) fn model(
 
         if area == DiffArea::Unstaged {
             items.push(ContextMenuItem::Entry {
-                label: if hunks_count > 1 {
-                    format!("Discard hunks ({hunks_count})").into()
-                } else {
-                    "Discard hunk".into()
-                },
+                label: action_label("Discard hunk", hunks_count),
                 icon: Some("icons/refresh.svg".into()),
                 shortcut: None,
-                disabled: hunk_patch.is_none(),
+                disabled: !policy.allow_edit || hunk_patch.is_none(),
                 action: Box::new(ContextMenuAction::ApplyWorktreePatch {
                     repo_id,
                     patch: hunk_patch.clone().unwrap_or_default(),

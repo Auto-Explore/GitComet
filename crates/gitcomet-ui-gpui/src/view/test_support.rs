@@ -1,6 +1,13 @@
 use super::*;
 use std::time::Duration;
 
+pub(in crate::view) fn diff_renderer(
+    cx: &mut gpui::VisualTestContext,
+    view: &Entity<GitCometView>,
+) -> Entity<DiffRenderer> {
+    cx.update(|_, app| view.read(app).diff_renderer.clone())
+}
+
 /// Hides `remotes` from the history graph, as the repository's shared
 /// preferences would after the menu toggle.
 pub(crate) fn hide_remotes_in_history(repo: &mut RepoState, remotes: &[&str]) {

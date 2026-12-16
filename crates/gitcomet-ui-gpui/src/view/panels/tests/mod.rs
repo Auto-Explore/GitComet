@@ -4,7 +4,7 @@ pub(super) use super::main::{next_conflict_diff_split_ratio, show_external_merge
 pub(super) use super::*;
 pub(super) use crate::view::panes::diff::helpers::state::PreparedSyntaxViewMode;
 pub(super) use crate::view::show_diff_file_navigation;
-pub(super) use crate::view::test_support::TestBackend;
+pub(super) use crate::view::test_support::{TestBackend, diff_renderer};
 pub(super) use gitcomet_state::store::AppStore;
 pub(super) use gpui::{Modifiers, MouseButton, MouseDownEvent, MouseUpEvent, Pixels, point, px};
 pub(super) use std::path::Path;
@@ -755,14 +755,6 @@ pub(super) fn draw_and_drain_test_window(cx: &mut gpui::VisualTestContext) {
         let _ = window.draw(app);
     });
     cx.run_until_parked();
-}
-
-/// The window's diff renderer.
-pub(super) fn diff_renderer(
-    cx: &mut gpui::VisualTestContext,
-    view: &gpui::Entity<crate::view::GitCometView>,
-) -> gpui::Entity<crate::view::panes::diff::helpers::state::DiffRenderer> {
-    cx.update(|_window, app| view.read(app).diff_renderer.clone())
 }
 
 /// Draws one frame with the details pane `width` wide, as a pane resize does.

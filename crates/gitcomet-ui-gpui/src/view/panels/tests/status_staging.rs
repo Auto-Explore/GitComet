@@ -2002,3 +2002,79 @@ fn resolve_button_menu_discards_a_conflict_as_ours(cx: &mut gpui::TestAppContext
     store.dispatch(Msg::CloseRepo { repo_id: REPO });
     crate::view::test_support::drain_store_worker(&view, cx);
 }
+
+/// With the diff in a window of its own, Stage in the main window's status
+/// list keeps that window in front. The button's hop to the diff raised the
+/// diff's window, so the next click and the arrow keys went there.
+#[gpui::test]
+fn the_stage_button_leaves_a_detached_diff_behind(cx: &mut gpui::TestAppContext) {
+    let dir = tempfile::tempdir().unwrap();
+    restore_repository(dir.path(), clean_repository_template());
+    std::fs::write(dir.path().join("a.txt"), "one\n").unwrap();
+    git(dir.path(), &["add", "a.txt"]);
+    commit(dir.path(), "base");
+    std::fs::write(dir.path().join("a.txt"), "two\n").unwrap();
+    let backend = gitcomet_git_gix::GixBackend.open(dir.path()).unwrap();
+    let status = backend
+        .status(&gitcomet_core::services::CancellationToken::new())
+        .unwrap();
+    let mut repo = opening_repo_state(REPO, dir.path());
+    repo.open = Loadable::Ready(());
+    repo.repository_mode = Some(gitcomet_core::domain::RepositoryMode::WorkingTree);
+    repo.worktree_status = Loadable::Ready(status.unstaged.clone());
+    repo.staged_status = Loadable::Ready(status.staged.clone());
+    repo.status = Loadable::Ready(Arc::new(status));
+    let (store, events) = AppStore::new_test(Arc::new(TestBackend));
+    store.disable_repo_monitors_for_test();
+    let (view, cx) =
+        cx.add_window_view(|window, cx| GitCometView::new(store.clone(), events, None, window, cx));
+    crate::view::test_support::drain_store_worker(&view, cx);
+    super::shortcuts::apply_state(cx, &view, app_state_with_repo(repo, REPO));
+    store.insert_repo_for_test(REPO, backend);
+    cx.simulate_resize(gpui::size(px(1600.0), px(1000.0)));
+    cx.update(|_, app| {
+        view.update(app, |root, cx| {
+            root.set_diff_placement(DiffPlacement::ExternalWindow, cx)
+        });
+    });
+    let target = DiffTarget::working_tree("a.txt".into(), DiffArea::Unstaged);
+    store.dispatch(Msg::SelectDiff {
+        repo_id: REPO,
+        target: target.clone(),
+    });
+    wait_for(cx, &view, &store, "the diff opens", |repo| {
+        repo.diff_state.diff_target.as_ref() == Some(&target)
+    });
+    let main = cx.update(|window, app| {
+        assert!(
+            view.read(app)
+                .main_pane
+                .read(app)
+                .external_diff_window()
+                .is_some(),
+            "the diff has a window of its own"
+        );
+        window.activate();
+        window.window_handle()
+    });
+    draw_and_drain_test_window(cx);
+    assert_eq!(cx.cx.update(|app| app.active_window()), Some(main));
+
+    let row = format!("status_row_{}_unstaged_0", REPO.0);
+    let bounds = cx.debug_bounds(Box::leak(row.into_boxed_str())).unwrap();
+    cx.simulate_mouse_move(bounds.center(), None, Modifiers::default());
+    draw_and_drain_test_window(cx);
+    click(cx, &format!("status_stage_button_{}_unstaged_0", REPO.0));
+    assert_eq!(
+        cx.cx.update(|app| app.active_window()),
+        Some(main),
+        "Stage keeps the main window in front"
+    );
+
+    wait_for(cx, &view, &store, "the file staged", |repo| {
+        repo.local_actions_in_flight == 0
+            && matches!(&repo.status, Loadable::Ready(status) if status.unstaged.is_empty())
+    });
+    store.dispatch(Msg::CloseRepo { repo_id: REPO });
+    crate::view::test_support::drain_store_worker(&view, cx);
+}

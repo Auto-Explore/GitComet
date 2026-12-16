@@ -213,6 +213,7 @@ impl DiffRenderer {
                     // These contents belong to another checkout, and the path
                     // alone gives no hint of that.
                     .children(self.foreign_worktree_diff_chip(theme, cx))
+                    .children(self.unselected_commit_badge(theme, cx))
                     .into_any_element()
             })
             .unwrap_or_else(|| {
@@ -222,6 +223,49 @@ impl DiffRenderer {
                     .child("Select a file to view diff")
                     .into_any_element()
             })
+    }
+
+    fn unselected_commit_badge(
+        &self,
+        theme: AppTheme,
+        cx: &mut gpui::Context<Self>,
+    ) -> Option<AnyElement> {
+        if self.store.binding.is_some() {
+            return None;
+        }
+        let repo = self.active_repo()?;
+        // Opened content shows the viewer's own badge. A commit's added or
+        // deleted file also draws whole, and is still that commit's diff.
+        if self.bound_diff_state(repo).content_preview {
+            return None;
+        }
+        let commit_id = Self::unselected_shown_commit(repo, self.rendered_diff_target())?;
+        let repo_id = repo.id;
+        let commit = commit_id.clone();
+        let chip = revision_chip(
+            "diff_unselected_commit_badge",
+            "icons/git_commit.svg",
+            short_sha(commit_id),
+            theme,
+            crate::ui_scale::UiScale::current(cx),
+        );
+        Some(
+            chip.on_activate(
+                false,
+                controls::ControlActivation::Action,
+                cx.listener(move |this, _e: &ClickEvent, _window, cx| {
+                    this.commands.defer(
+                        crate::view::panes::diff::services::DiffCommand::SelectShownCommit {
+                            repo: repo_id,
+                            commit: commit.clone(),
+                        },
+                        cx,
+                    );
+                }),
+            )
+            .gitcomet_tooltip(theme, "Select this commit".into())
+            .into_any_element(),
+        )
     }
 
     /// Revision controls in the bottom bar of the file content
@@ -241,66 +285,37 @@ impl DiffRenderer {
         let can_back = repo.navigation.view_history.can_back();
         let can_forward = repo.navigation.view_history.can_forward();
         let scale = crate::ui_scale::UiScale::current(cx);
-        let scaled_px = crate::ui_scale::scaler(scale.percent());
-
         let (badge_label, path): (SharedString, std::path::PathBuf) =
             match self.rendered_diff_target()? {
                 DiffTarget::Commit {
                     commit_id, path, ..
-                } => (
-                    commit_id
-                        .as_ref()
-                        .chars()
-                        .take(8)
-                        .collect::<String>()
-                        .into(),
-                    path.clone(),
-                ),
+                } => (short_sha(commit_id), path.clone()),
                 DiffTarget::WorkingTree { path, .. } => ("Working tree".into(), path.clone()),
                 // Range diffs are not file content views.
                 _ => return None,
             };
 
-        // Monospace label so the badge keeps a constant width as the SHA changes.
-        let badge = div()
-            .id("viewer_revision_badge")
-            .debug_selector(|| "viewer_revision_badge".to_string())
-            .flex()
-            .items_center()
-            .gap_1()
-            .px_1()
-            .h(components::control_height(scale))
-            .rounded(px(theme.radii.row))
-            .control_interaction(
-                controls::InteractionStyle::header(theme),
-                controls::InteractionState::default(),
-            )
-            .child(svg_icon(
-                "icons/history.svg",
-                theme.colors.foreground.secondary,
-                scaled_px(12.0),
-            ))
-            .child(
-                div()
-                    .font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
-                    .text_size(theme.ui_text(12.0))
-                    .whitespace_nowrap()
-                    .child(badge_label),
-            )
-            .on_activate(
-                false,
-                controls::ControlActivation::Action,
-                cx.listener(move |this, _e: &ClickEvent, _window, cx| {
-                    this.commands.defer(
-                        crate::view::panes::diff::services::DiffCommand::OpenFileHistory {
-                            repo: repo_id,
-                            path: path.clone(),
-                        },
-                        cx,
-                    );
-                }),
-            )
-            .gitcomet_tooltip(theme, "Show file history".into());
+        let badge = revision_chip(
+            "viewer_revision_badge",
+            "icons/history.svg",
+            badge_label,
+            theme,
+            scale,
+        )
+        .on_activate(
+            false,
+            controls::ControlActivation::Action,
+            cx.listener(move |this, _e: &ClickEvent, _window, cx| {
+                this.commands.defer(
+                    crate::view::panes::diff::services::DiffCommand::OpenFileHistory {
+                        repo: repo_id,
+                        path: path.clone(),
+                    },
+                    cx,
+                );
+            }),
+        )
+        .gitcomet_tooltip(theme, "Show file history".into());
 
         let back_btn = components::nav_arrow_button(
             "viewer_nav_back",
@@ -370,4 +385,48 @@ impl DiffRenderer {
 
         (added > 0 || removed > 0).then_some((added, removed))
     }
+}
+
+fn revision_chip(
+    id: &'static str,
+    icon: &'static str,
+    label: SharedString,
+    theme: AppTheme,
+    scale: crate::ui_scale::UiScale,
+) -> gpui::Stateful<gpui::Div> {
+    div()
+        .id(id)
+        .debug_selector(move || id.to_string())
+        .flex()
+        .items_center()
+        .gap_1()
+        .px_1()
+        .h(components::control_height(scale))
+        .rounded(px(theme.radii.row))
+        .control_interaction(
+            controls::InteractionStyle::header(theme),
+            controls::InteractionState::default(),
+        )
+        .child(svg_icon(
+            icon,
+            theme.colors.foreground.secondary,
+            scale.px(12.0),
+        ))
+        .child(
+            // Monospace label so the badge keeps a constant width as the SHA changes.
+            div()
+                .font_family(crate::font_preferences::EDITOR_MONOSPACE_FONT_FAMILY)
+                .text_size(theme.ui_text(12.0))
+                .whitespace_nowrap()
+                .child(label),
+        )
+}
+
+fn short_sha(commit_id: &CommitId) -> SharedString {
+    commit_id
+        .as_ref()
+        .chars()
+        .take(8)
+        .collect::<String>()
+        .into()
 }

@@ -843,7 +843,7 @@ fn status_row(
         .style(components::ButtonStyle::Solid)
         .on_click(theme, cx, move |this, e, window, cx| {
             cx.stop_propagation();
-            this.focus_diff_panel(window, cx);
+            this.focus_diff_panel_in_window(window, cx);
 
             if is_conflicted {
                 this.open_popover_at(

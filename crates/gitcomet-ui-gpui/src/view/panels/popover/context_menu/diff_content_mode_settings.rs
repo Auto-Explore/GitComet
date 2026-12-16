@@ -1,4 +1,4 @@
-use super::*;
+use super::{ContextMenuAction, ContextMenuItem, ContextMenuModel, DiffContentMode};
 
 pub(super) fn model(mode: DiffContentMode) -> ContextMenuModel {
     let check = |enabled: bool| enabled.then_some("icons/check.svg".into());

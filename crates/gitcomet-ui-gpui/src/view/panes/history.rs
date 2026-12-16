@@ -262,6 +262,18 @@ struct PendingHistorySelection {
     multi_selection: PendingHistoryMembers,
 }
 
+struct PendingCommitStep {
+    repo_id: RepoId,
+    epoch: gitcomet_state::model::RepoLoadEpoch,
+    walk: gitcomet_core::services::HistoryWalk,
+    author: Option<String>,
+    focus: gitcomet_core::domain::HistoryFocusSet,
+    from: HistoryPrimarySelection,
+    page: Arc<LogPage>,
+    snapshot: Option<gitcomet_core::services::HistorySnapshot>,
+    log_rev: u64,
+}
+
 /// Keep a pending indexed range compact: shift-clicking across a large
 /// history must not materialize its commit IDs on the UI thread. Membership
 /// is only needed if another modifier click arrives before the acknowledgment.
@@ -612,7 +624,15 @@ fn decide_pending_history_reveal(
     decision
 }
 
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(super) enum HistoryStep {
+    AnyRow,
+    CommitRow,
+}
+
 pub(in super::super) struct HistoryView {
+    #[cfg(any(test, feature = "benchmarks"))]
+    pub(in crate::view) render_count: usize,
     pub(in super::super) store: crate::view::pane_store::PaneStore,
     state: Arc<AppState>,
     active_repo_index: ActiveRepoIndex,
@@ -625,6 +645,8 @@ pub(in super::super) struct HistoryView {
     pub(in super::super) history_highlight_commit_chain: bool,
     _ui_model_subscription: gpui::Subscription,
     root_view: WeakEntity<GitCometView>,
+    /// Read for whether the diff sits below History in the split.
+    diff_renderer: WeakEntity<DiffRenderer>,
     tooltip_host: WeakEntity<TooltipHost>,
     /// Which row sub-area the pointer is over, so the shared tooltip is only
     /// rewritten when the hover actually moves rather than on every pixel.
@@ -637,6 +659,7 @@ pub(in super::super) struct HistoryView {
     pub(in super::super) active_context_menu_invoker: Option<SharedString>,
     pub(in super::super) last_window_size: Size<Pixels>,
     pub(in super::super) history_content_width: Pixels,
+    shares_canvas: bool,
 
     pub(in super::super) history_cache_seq: u64,
     pub(in super::super) history_cache_inflight: Option<HistoryCacheBuildRequest>,
@@ -664,6 +687,7 @@ pub(in super::super) struct HistoryView {
     history_selected_list_index_cache: Option<HistorySelectedListIndexCache>,
     selected_branch: Option<SelectedBranch>,
     pending_history_reveal: Option<PendingHistoryReveal>,
+    pending_commit_step: Option<PendingCommitStep>,
     last_page_request: std::sync::Weak<AppState>,
     /// Last browse-point commit we scrolled to, so a new one is revealed only when
     /// the historical browse point actually changes.
@@ -928,6 +952,7 @@ impl HistoryView {
         if switched_repo {
             self.history_find_repo_changed();
             self.pending_history_selections.clear();
+            self.pending_commit_step = None;
         } else if selection_ack_changed
             && let Some(ix) = self
                 .pending_history_selections
@@ -939,6 +964,11 @@ impl HistoryView {
             self.pending_history_selections.drain(..=ix);
         }
         self.state = next;
+        if self.pending_commit_step.is_some() {
+            // An unchanged refresh can release the page reader without changing
+            // the History fingerprint or causing the pane to render.
+            self.finish_pending_commit_step(cx);
+        }
         self.guess_unpublished_lane(cx);
         self.prune_retained_indexed_history();
         if selected_remote_branch_is_missing(&self.state, self.selected_branch.as_ref()) {
@@ -1018,6 +1048,7 @@ impl HistoryView {
         history_show_tags: bool,
         history_auto_fetch_tags_on_repo_activation: bool,
         root_view: WeakEntity<GitCometView>,
+        diff_renderer: WeakEntity<DiffRenderer>,
         tooltip_host: WeakEntity<TooltipHost>,
         last_window_size: Size<Pixels>,
         _window: &mut Window,
@@ -1041,6 +1072,8 @@ impl HistoryView {
             .filter(|registry| !registry.history_annotators().is_empty())
             .map(|registry| annotations::HistoryAnnotations::new(registry.history_annotators()));
         Self {
+            #[cfg(any(test, feature = "benchmarks"))]
+            render_count: 0,
             history_annotations,
             store: store.into(),
             state,
@@ -1054,6 +1087,7 @@ impl HistoryView {
             history_highlight_commit_chain,
             _ui_model_subscription: subscription,
             root_view,
+            diff_renderer,
             tooltip_host,
             row_hover: None,
             row_hover_scroll_position: 0.0,
@@ -1062,6 +1096,7 @@ impl HistoryView {
             active_context_menu_invoker: None,
             last_window_size,
             history_content_width: history_columns_available_width(last_window_size.width),
+            shares_canvas: false,
             history_cache_seq: 0,
             history_cache_inflight: None,
             history_col_branch_design: default_design_widths.branch,
@@ -1088,6 +1123,7 @@ impl HistoryView {
             history_selected_list_index_cache: None,
             selected_branch: None,
             pending_history_reveal: None,
+            pending_commit_step: None,
             last_page_request: Default::default(),
             last_browse_commit: None,
             history_worktree_summary_cache: None,
@@ -1398,18 +1434,15 @@ impl HistoryView {
     ) {
         self.cancel_history_find_navigation();
         let request_id = self.note_history_selection(repo_id, HistoryPrimarySelection::WorkingTree);
+        let shown_beside_diff = self
+            .diff_renderer
+            .upgrade()
+            .is_some_and(|diff| diff.read(cx).effective_placement() != DiffPlacement::FullScreen);
         self.store.dispatch(Msg::ClearCommitSelection {
             request_id: Some(request_id),
             repo_id,
+            close_diff: !shown_beside_diff,
         });
-        let keep_file_view = self.state.file_browser_settings.follow_selected_commit
-            && self.state.sidebar_mode == gitcomet_state::model::SidebarMode::Files
-            && self
-                .active_repo()
-                .is_some_and(|repo| repo.file_browser.active && repo.diff_state.content_preview);
-        if !keep_file_view {
-            self.store.dispatch(Msg::ClearDiffSelection { repo_id });
-        }
         self.dismiss_history_refs_hover(cx);
         if let Some(logical) = &mut self.scroll_interaction.borrow_mut().logical {
             logical.set_position(0.0);
@@ -1507,7 +1540,7 @@ impl HistoryView {
             show_date: self.history_show_date,
             show_sha: self.history_show_sha,
             branch_w: self.history_ref_column_width(),
-            graph_w: self.history_col_graph,
+            graph_w: self.history_graph_width(),
             author_w: self.history_col_author,
             date_w: self.history_col_date,
             sha_w: self.history_col_sha,
@@ -1673,8 +1706,41 @@ impl HistoryView {
         )
     }
 
+    pub(in super::super) fn history_graph_width(&self) -> Pixels {
+        if !self.shares_canvas {
+            return self.history_col_graph;
+        }
+        let cap =
+            (self.history_content_width * 0.4).max(self.ui_scale().px(HISTORY_COL_GRAPH_MIN_PX));
+        self.history_col_graph.min(cap)
+    }
+
+    pub(in super::super) fn displayed_branch_names(&self) -> HistoryBranchNamesMode {
+        if !self.shares_canvas {
+            return self.history_branch_names;
+        }
+        if let Some(resize) = self.history_col_resize {
+            return if resize.separate_branches {
+                HistoryBranchNamesMode::SeparateColumn
+            } else {
+                HistoryBranchNamesMode::Inline
+            };
+        }
+        let graph = if self.history_show_graph {
+            self.history_graph_width()
+        } else {
+            px(0.)
+        };
+        let message = self.history_content_width - graph - self.history_col_branch;
+        if message < self.ui_scale().px(HISTORY_COL_MESSAGE_MIN_PX) / 2. {
+            HistoryBranchNamesMode::Inline
+        } else {
+            self.history_branch_names
+        }
+    }
+
     pub(in super::super) fn history_ref_column_width(&self) -> Pixels {
-        match self.history_branch_names {
+        match self.displayed_branch_names() {
             HistoryBranchNamesMode::SeparateColumn => self.history_col_branch,
             HistoryBranchNamesMode::Inline => px(0.0),
         }
@@ -1746,7 +1812,12 @@ impl HistoryView {
         self.last_window_size = size;
     }
 
-    pub(in super::super) fn set_history_content_width(&mut self, width: Pixels) {
+    pub(in super::super) fn set_history_content_width(
+        &mut self,
+        width: Pixels,
+        shares_canvas: bool,
+    ) {
+        self.shares_canvas = shares_canvas;
         self.history_content_width = history_columns_available_width(width);
     }
 
