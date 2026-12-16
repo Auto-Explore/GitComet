@@ -86,8 +86,10 @@ GitComet picks a lane colour from the branch name. Switching worktrees can
 move a branch to the leftmost lane without changing its colour. Local and
 remote branches of the same name share a colour.
 
-When several branches point to one commit, each badge keeps its branch’s
-colour. The commit dot keeps the same colour whichever worktree is active.
+When several branches point to one commit, each branch badge in the log
+keeps its own colour. The commit dot keeps the same colour whichever
+worktree is active. Selecting any of those branches in the sidebar gives
+its icon the colour of that dot.
 A detached worktree gets its badge and changes row colour from the checked-out
 commit ID. Colours can repeat when the palette fills up. Highlighting a
 commit still follows its lane even when another lane has the same colour.

@@ -2112,6 +2112,7 @@ impl HistoryView {
         }
         LaneSelection {
             focus: LaneFocus::Lane(lane.color_ix),
+            branch_tip: None,
             worktree,
             washed_worktrees,
         }
@@ -2131,10 +2132,26 @@ impl HistoryView {
             return;
         };
         let repo_id = repo.id;
-        let selection = selected_lane
+        let mut selection = selected_lane
             .as_ref()
             .map(|lane| self.worktree_lane_selection(repo, lane))
             .unwrap_or_default();
+        // The graph resolves shared tips even with chain highlighting off.
+        // Use its cached choice without scanning the branch lists again.
+        if self
+            .selected_branch
+            .as_ref()
+            .is_some_and(|branch| branch.repo_id == repo_id)
+            && let Some(commit) = &repo.history_state.selected_commit
+            && let Some(&color) = self
+                .history_graph_refs(repo)
+                .style
+                .tip_colors
+                .by_commit
+                .get(commit.as_ref())
+        {
+            selection.branch_tip = Some((commit.clone(), color));
+        }
         if cx
             .try_global::<SelectedLaneColors>()
             .is_some_and(|current| current.holds(repo_id, &selection))

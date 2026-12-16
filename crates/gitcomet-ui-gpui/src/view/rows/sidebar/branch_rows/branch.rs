@@ -84,10 +84,11 @@ impl SidebarPaneView {
             ctx.branch_tree_color(section)
         };
         let selected_icon = branch_selected.then(|| {
-            lane_rgba(
+            ctx.lane_selection.branch_icon_color(
                 theme,
-                ctx.lane_colors.branch(target.branch_name()),
-                LaneTone::Full,
+                &ctx.lane_colors,
+                target.branch_name(),
+                ctx.selected_branch_commit_id.as_ref(),
             )
         });
         let branch_selected_label_color = if in_history_focus {

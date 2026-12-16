@@ -317,6 +317,10 @@ pub(in crate::view) enum LaneFocus {
 #[derive(Clone, Debug, Default, Eq, PartialEq)]
 pub(in crate::view) struct LaneSelection {
     pub(in crate::view) focus: LaneFocus,
+    /// The graph node at the selected branch tip. A second branch at this
+    /// commit can have a different badge colour. Keep the ID so a delayed
+    /// update cannot colour a branch selected at a different commit.
+    pub(in crate::view) branch_tip: Option<(CommitId, LaneColorIx)>,
     pub(in crate::view) worktree: Option<LaneTone>,
     /// Linked worktrees that share the selected colour but sit on a different lane.
     pub(in crate::view) washed_worktrees: Vec<std::path::PathBuf>,
@@ -332,6 +336,20 @@ impl LaneSelection {
     pub(in crate::view) fn worktree_tone(&self, index: LaneColorIx) -> LaneTone {
         self.worktree
             .unwrap_or_else(|| LaneTone::beside(index, self.focus))
+    }
+
+    pub(in crate::view) fn branch_icon_color(
+        &self,
+        theme: AppTheme,
+        colors: &BranchLaneColors,
+        branch: &str,
+        tip: Option<&CommitId>,
+    ) -> Rgba {
+        let index = match &self.branch_tip {
+            Some((commit, color)) if Some(commit) == tip => *color,
+            _ => colors.branch(branch),
+        };
+        lane_rgba(theme, index, LaneTone::Full)
     }
 
     pub(in crate::view) fn worktree_color(&self, theme: AppTheme, index: LaneColorIx) -> Rgba {

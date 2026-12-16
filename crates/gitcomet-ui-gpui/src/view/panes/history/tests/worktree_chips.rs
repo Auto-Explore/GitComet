@@ -291,6 +291,64 @@ fn clean_and_dirty_worktrees_sharing_a_commit_keep_their_own_branch_colours(
 }
 
 #[gpui::test]
+fn selecting_a_second_branch_at_the_same_commit_uses_the_graph_node_for_its_icon(
+    cx: &mut gpui::TestAppContext,
+) {
+    let Mounted {
+        cx, history, view, ..
+    } = mount(cx, &[("one", "fix"), ("two", "side")], &[]);
+    let mut repo = cx.update(|_, app| history.read(app).active_repo().unwrap().clone());
+    let tip = CommitId("base".into());
+    repo.history_state.selected_commit = Some(tip.clone());
+    let repo_id = repo.id;
+    let colors = lane_colors::BranchLaneColors::for_repo(&repo);
+    ensure_history_cache_for_tests(
+        cx,
+        &view,
+        Arc::new(AppState {
+            active_repo: Some(repo_id),
+            repos: vec![repo],
+            ..AppState::test_default()
+        }),
+    );
+    for highlight in [true, false] {
+        let node = cx.update(|_, app| {
+            history.update(app, |view, cx| {
+                view.history_highlight_commit_chain = highlight;
+                view.set_selected_branch(repo_id, BranchMenuTarget::local("side"), cx);
+                view.publish_lane_focus(cx);
+                let base = &view.history_cache.as_ref().unwrap().base;
+                base.graph_rows[base.visible_ix_by_commit[&tip]].node_color_ix
+            })
+        });
+        assert_ne!(
+            node,
+            colors.branch("side"),
+            "the two branches have distinct colours"
+        );
+        let (theme, selection) = cx.update(|_, app| {
+            (
+                AppTheme::current(app),
+                lane_colors::LaneSelection::current(repo_id, app),
+            )
+        });
+        assert_eq!(
+            selection.branch_icon_color(theme, &colors, "side", Some(&tip)),
+            history_graph::lane_color(theme, node),
+            "chain highlighting {highlight}"
+        );
+        // A worktree selection or a click at a different tip must not
+        // inherit the previous commit's node.
+        for other in [None, Some(&CommitId("next".into()))] {
+            assert_eq!(
+                selection.branch_icon_color(theme, &colors, "side", other),
+                history_graph::lane_color(theme, colors.branch("side"))
+            );
+        }
+    }
+}
+
+#[gpui::test]
 fn selecting_a_worktree_highlights_its_branch_even_if_another_owns_the_commit(
     cx: &mut gpui::TestAppContext,
 ) {
