@@ -126,6 +126,8 @@ impl StashDiff {
 pub enum StashSplitError {
     #[error("Select the staged addition and unstaged removal at index line {0} together.")]
     Overlap(u32),
+    #[error("Select staged removal {old} and the matching unstaged addition {new} together.")]
+    Reintroduced { old: u32, new: u32 },
     #[error("Select the changes to the final newline together.")]
     FinalNewline,
     #[error("This change can only be stashed as a whole file.")]

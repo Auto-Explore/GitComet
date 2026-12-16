@@ -4,7 +4,7 @@ use crate::patch_action::{
     DiffActionSnapshot, PatchActionError, SourceLineSelection, interleave_replacements,
     validated_patch_rows,
 };
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet, VecDeque};
 
 #[derive(Default)]
 struct Layer<'a> {
@@ -50,6 +50,13 @@ impl<'a> Layer<'a> {
                 }
                 (None, None) => {
                     let header = row.text.as_ref();
+                    if let Some(mode) = header
+                        .strip_prefix("new file mode ")
+                        .or_else(|| header.strip_prefix("deleted file mode "))
+                        && !matches!(mode, "100644" | "100755")
+                    {
+                        return Err(StashSplitError::WholeFile);
+                    }
                     layer.adds_file |= header.starts_with("new file mode ");
                     layer.deletes_file |= header.starts_with("deleted file mode ");
                     if ["old mode ", "new mode ", "rename ", "copy "]
@@ -130,6 +137,36 @@ impl<'a> Changes<'a> {
         }
     }
 
+    fn validate_overlap(&self, selected: &StashLines) -> Result<(), StashSplitError> {
+        for &line in self
+            .staged
+            .index_only
+            .intersection(&self.unstaged.index_only)
+        {
+            if selected.staged.new.contains(&line) != selected.unstaged.old.contains(&line) {
+                return Err(StashSplitError::Overlap(line));
+            }
+        }
+        if self.staged.other_only.is_empty() || self.unstaged.other_only.is_empty() {
+            return Ok(());
+        }
+        let mut removed = BTreeMap::new();
+        for &(gap, line, text) in &self.staged.other_only {
+            removed
+                .entry((gap, text))
+                .or_insert_with(VecDeque::new)
+                .push_back(line);
+        }
+        for &(gap, new, text) in &self.unstaged.other_only {
+            if let Some(old) = removed.get_mut(&(gap, text)).and_then(VecDeque::pop_front)
+                && selected.staged.old.contains(&old) != selected.unstaged.new.contains(&new)
+            {
+                return Err(StashSplitError::Reintroduced { old, new });
+            }
+        }
+        Ok(())
+    }
+
     fn version(&self, selected: &StashLines, saved: bool) -> Result<StashVersion, StashSplitError> {
         let mut index = String::new();
         let mut worktree = String::new();
@@ -197,11 +234,7 @@ impl StashDiff {
                 return Err(PatchActionError::Stale.into());
             }
         }
-        for &line in all.staged.new.intersection(&all.unstaged.old) {
-            if selected.staged.new.contains(&line) != selected.unstaged.old.contains(&line) {
-                return Err(StashSplitError::Overlap(line));
-            }
-        }
+        changes.validate_overlap(selected)?;
         Ok(StashSplit {
             saved: changes.version(selected, true)?,
             remaining: changes.version(selected, false)?,

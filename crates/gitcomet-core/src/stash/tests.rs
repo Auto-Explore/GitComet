@@ -84,6 +84,62 @@ fn an_unstaged_removal_of_a_staged_addition_must_follow_that_addition() {
 }
 
 #[test]
+fn reinstating_a_staged_deletion_does_not_duplicate_the_line() {
+    let diff = StashDiff {
+        staged: Some(snapshot(
+            DiffArea::Staged,
+            "a\nb\nc\n",
+            "a\nc\n",
+            "@@ -1,3 +1,2 @@\n a\n-b\n c\n",
+        )),
+        unstaged: Some(snapshot(
+            DiffArea::Unstaged,
+            "a\nc\n",
+            "a\nb\nextra\nc\n",
+            "@@ -1,2 +1,4 @@\n a\n+b\n+extra\n c\n",
+        )),
+    };
+    let mut selected = StashLines {
+        staged: lines(&[2], &[]),
+        ..Default::default()
+    };
+    assert_eq!(
+        diff.partition(&selected),
+        Err(StashSplitError::Reintroduced { old: 2, new: 2 })
+    );
+    selected.unstaged = lines(&[], &[2]);
+    let split = diff.partition(&selected).unwrap();
+    assert_eq!(split.saved.index.as_deref(), Some("a\nc\n"));
+    assert_eq!(split.saved.worktree.as_deref(), Some("a\nb\nc\n"));
+    assert_eq!(split.remaining.index.as_deref(), Some("a\nb\nc\n"));
+    assert_eq!(
+        split.remaining.worktree.as_deref(),
+        Some("a\nb\nextra\nc\n")
+    );
+}
+
+#[test]
+fn removing_the_newline_alone_is_rejected_if_it_would_join_two_lines() {
+    let diff = StashDiff {
+        staged: None,
+        unstaged: Some(snapshot(
+            DiffArea::Unstaged,
+            "a",
+            "a\nb\n",
+            "@@ -1 +1,2 @@\n-a\n\\ No newline at end of file\n+a\n+b\n",
+        )),
+    };
+    let selected = StashLines {
+        unstaged: lines(&[], &[2]),
+        ..Default::default()
+    };
+    assert_eq!(
+        diff.partition(&selected),
+        Err(StashSplitError::FinalNewline)
+    );
+}
+
+#[test]
 fn splits_single_added_line_and_removal_without_changing_line_endings() {
     let diff = StashDiff {
         staged: None,
