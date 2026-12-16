@@ -125,6 +125,7 @@ pub(in crate::view) struct SidebarRowContext {
     icon_muted: gpui::Rgba,
     selected_branch_commit_id: Option<CommitId>,
     selected_commit: Option<CommitId>,
+    selected_graph_commit: Option<CommitId>,
     /// The worktree selected in history and its checked-out branch.
     selected_worktree: Option<std::path::PathBuf>,
     selected_worktree_branch: Option<SharedString>,
@@ -202,9 +203,7 @@ impl SidebarRowContext {
             .active_repo()
             .map(|repo| repo.history_state.history_focus.clone())
             .unwrap_or_default();
-        let selected_worktree = this
-            .selected_worktree_path()
-            .map(std::path::Path::to_path_buf);
+        let (selected_worktree, selected_graph_commit) = this.selected_worktree_and_tip();
         let selected_worktree_branch = selected_worktree.as_deref().and_then(|path| {
             let tree = this.listed_worktree(path)?;
             let branch = tree.branch.as_deref().map(SharedString::new);
@@ -244,6 +243,7 @@ impl SidebarRowContext {
             selected_commit: this
                 .active_repo()
                 .and_then(|repo| repo.history_state.selected_commit.clone()),
+            selected_graph_commit,
             selected_worktree,
             selected_worktree_branch,
             focus_eyes: !history_focus.is_empty() && !is_collapsed_popover,

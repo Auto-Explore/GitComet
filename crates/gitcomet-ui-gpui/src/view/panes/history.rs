@@ -2158,6 +2158,35 @@ impl HistoryView {
         }
     }
 
+    fn displayed_branch_tip(
+        &self,
+        repo: &RepoState,
+    ) -> Option<(CommitId, history_graph::LaneColorIx)> {
+        let request = self
+            .indexed
+            .presentation
+            .as_ref()
+            .map(|p| &p.key)
+            .or_else(|| self.history_cache.as_ref().map(|cache| &cache.base.request))
+            .filter(|request| request.repo_id == repo.id)?;
+        if repo.history_state.worktree_selection.is_some() {
+            return None;
+        }
+        let commit = match &repo.history_state.selected_commit {
+            Some(commit) => commit,
+            None if repo.shown_working_tree_selection().is_none() => {
+                request.head_branch_target.as_ref()?
+            }
+            None => return None,
+        };
+        let color = request
+            .graph_style
+            .tip_colors
+            .by_commit
+            .get(commit.as_ref())?;
+        Some((commit.clone(), *color))
+    }
+
     /// Tells the sidebar and top bar which lane the active log highlights.
     /// Called on every render, rows or not, so a log without rows still
     /// settles a guessed `Unknown`. Deferred: a global set mid-render would not
@@ -2178,20 +2207,7 @@ impl HistoryView {
             .unwrap_or_default();
         // The graph resolves shared tips even with chain highlighting off.
         // Use its cached choice without scanning the branch lists again.
-        if self
-            .selected_branch
-            .as_ref()
-            .is_some_and(|branch| branch.repo_id == repo_id)
-            && let Some(commit) = &repo.history_state.selected_commit
-            && let Some(&color) = self
-                .history_graph_refs(repo)
-                .style
-                .tip_colors
-                .by_commit
-                .get(commit.as_ref())
-        {
-            selection.branch_tip = Some((commit.clone(), color));
-        }
+        selection.branch_tip = self.displayed_branch_tip(repo);
         if cx
             .try_global::<SelectedLaneColors>()
             .is_some_and(|current| current.holds(repo_id, &selection))

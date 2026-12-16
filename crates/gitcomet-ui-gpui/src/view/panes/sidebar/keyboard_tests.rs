@@ -478,7 +478,9 @@ fn the_selected_worktree_follows_the_open_tabs_branch_and_tip_while_the_listing_
             .any(|(fill, _)| *fill == selected_branch_row_bg(theme).into())
     };
     let selected = |cx: &mut gpui::VisualTestContext| {
-        cx.update(|_, app| pane.read(app).selected_worktree_path() == Some(path.as_path()))
+        cx.update(|_, app| {
+            pane.read(app).selected_worktree_and_tip().0.as_deref() == Some(path.as_path())
+        })
     };
     let push = |cx: &mut gpui::VisualTestContext, state: &AppState| {
         cx.update(|_, app| {

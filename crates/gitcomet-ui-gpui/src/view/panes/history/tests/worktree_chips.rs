@@ -291,7 +291,7 @@ fn clean_and_dirty_worktrees_sharing_a_commit_keep_their_own_branch_colours(
 }
 
 #[gpui::test]
-fn selecting_a_second_branch_at_the_same_commit_uses_the_graph_node_for_its_icon(
+fn selecting_a_branch_or_its_clean_worktree_uses_the_shared_commit_node_for_the_branch_icon(
     cx: &mut gpui::TestAppContext,
 ) {
     let Mounted {
@@ -311,11 +311,15 @@ fn selecting_a_second_branch_at_the_same_commit_uses_the_graph_node_for_its_icon
             ..AppState::test_default()
         }),
     );
-    for highlight in [true, false] {
+    for (from_worktree, highlight) in [(true, true), (true, false), (false, true), (false, false)] {
         let node = cx.update(|_, app| {
             history.update(app, |view, cx| {
                 view.history_highlight_commit_chain = highlight;
-                view.set_selected_branch(repo_id, BranchMenuTarget::local("side"), cx);
+                if from_worktree {
+                    assert!(view.selected_branch.is_none());
+                } else {
+                    view.set_selected_branch(repo_id, BranchMenuTarget::local("side"), cx);
+                }
                 view.publish_lane_focus(cx);
                 let base = &view.history_cache.as_ref().unwrap().base;
                 base.graph_rows[base.visible_ix_by_commit[&tip]].node_color_ix
@@ -335,9 +339,9 @@ fn selecting_a_second_branch_at_the_same_commit_uses_the_graph_node_for_its_icon
         assert_eq!(
             selection.branch_icon_color(theme, &colors, "side", Some(&tip)),
             history_graph::lane_color(theme, node),
-            "chain highlighting {highlight}"
+            "chain highlighting {highlight}, selected via worktree {from_worktree}"
         );
-        // A worktree selection or a click at a different tip must not
+        // A pending-changes row or a click at a different tip must not
         // inherit the previous commit's node.
         for other in [None, Some(&CommitId("next".into()))] {
             assert_eq!(
@@ -346,6 +350,93 @@ fn selecting_a_second_branch_at_the_same_commit_uses_the_graph_node_for_its_icon
             );
         }
     }
+}
+
+#[gpui::test]
+fn opening_a_clean_worktree_uses_the_graph_node_for_the_checked_out_branch_icon(
+    cx: &mut gpui::TestAppContext,
+) {
+    let Mounted {
+        cx, history, view, ..
+    } = mount(cx, &[("one", "fix"), ("two", "side")], &[]);
+    let mut repo = cx.update(|_, app| history.read(app).active_repo().unwrap().clone());
+    let tip = CommitId("base".into());
+    repo.spec.workdir = worktree_path("two");
+    repo.head_branch = Loadable::Ready("side".to_owned());
+    repo.head_branch_rev += 1;
+    repo.status = Loadable::Ready(Arc::new(Default::default()));
+    let repo_id = repo.id;
+    let colors = lane_colors::BranchLaneColors::for_repo(&repo);
+    assert_eq!(
+        history_primary_selection(&repo),
+        Some(HistoryPrimarySelection::Commit(tip.clone()))
+    );
+    ensure_history_cache_for_tests(
+        cx,
+        &view,
+        Arc::new(AppState {
+            active_repo: Some(repo_id),
+            repos: vec![repo],
+            ..AppState::test_default()
+        }),
+    );
+    let node = cx.update(|_, app| {
+        let view = history.read(app);
+        let base = &view.history_cache.as_ref().unwrap().base;
+        base.graph_rows[base.visible_ix_by_commit[&tip]].node_color_ix
+    });
+    assert_ne!(node, colors.branch("side"));
+    cx.update(|_, app| {
+        let theme = AppTheme::current(app);
+        let selection = lane_colors::LaneSelection::current(repo_id, app);
+        assert_eq!(
+            selection.branch_icon_color(theme, &colors, "side", Some(&tip)),
+            history_graph::lane_color(theme, node)
+        );
+    });
+}
+
+#[gpui::test]
+fn a_shared_tip_changes_its_icon_colour_only_when_the_new_graph_is_displayed(
+    cx: &mut gpui::TestAppContext,
+) {
+    let Mounted {
+        cx, history, view, ..
+    } = mount(cx, &[("one", "fix"), ("two", "side")], &[]);
+    let tip = CommitId("base".into());
+    let mut next = cx.update(|_, app| history.read(app).state.clone());
+    let repo = &mut Arc::make_mut(&mut next).repos[0];
+    let id = repo.id;
+    let colors = lane_colors::BranchLaneColors::for_repo(repo);
+    repo.history_state.selected_commit = Some(tip.clone());
+    let Loadable::Ready(branches) = &mut repo.branches else {
+        unreachable!()
+    };
+    Arc::make_mut(branches)
+        .iter_mut()
+        .find(|branch| branch.name == "fix")
+        .unwrap()
+        .target = CommitId("tip".into());
+    repo.branches_rev += 1;
+    cx.update(|_, app| {
+        history.update(app, |view, cx| {
+            view.history_highlight_commit_chain = false;
+            view.state = next.clone();
+            view.publish_lane_focus(cx);
+        })
+    });
+    let assert_displayed = |cx: &mut gpui::VisualTestContext, owner: &str| {
+        cx.update(|_, app| {
+            let base = &history.read(app).history_cache.as_ref().unwrap().base;
+            let node = base.graph_rows[base.visible_ix_by_commit[&tip]].node_color_ix;
+            assert_eq!(node, colors.branch(owner));
+            let selection = lane_colors::LaneSelection::current(id, app);
+            assert_eq!(selection.branch_tip, Some((tip.clone(), node)));
+        })
+    };
+    assert_displayed(cx, "fix");
+    ensure_history_cache_for_tests(cx, &view, next);
+    assert_displayed(cx, "side");
 }
 
 #[gpui::test]

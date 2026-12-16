@@ -995,18 +995,28 @@ impl SidebarPaneView {
             .filter(|_| self.selected_branch_pin_key.as_ref() == pin_key)
     }
 
-    pub(in crate::view) fn selected_worktree_path(&self) -> Option<&std::path::Path> {
-        let repo = self.active_repo()?;
-        if let Some(path) = &repo.history_state.worktree_selection {
-            return Some(path);
-        }
-        let Some(commit) = &repo.history_state.selected_commit else {
-            return (!repo.is_bare() && history_primary_selection(repo).is_some())
-                .then_some(&repo.spec.workdir);
+    pub(in crate::view) fn selected_worktree_and_tip(&self) -> (Option<PathBuf>, Option<CommitId>) {
+        let Some(repo) = self.active_repo() else {
+            return (None, None);
         };
-        let clicked = self.clicked_worktree.as_ref()?;
-        (clicked.repo_id == repo.id && clicked.tip.as_ref() == Some(commit))
-            .then_some(&clicked.path)
+        match history_primary_selection(repo) {
+            Some(HistoryPrimarySelection::Worktree(path)) => (Some(path), None),
+            Some(HistoryPrimarySelection::WorkingTree) => (Some(repo.spec.workdir.clone()), None),
+            Some(HistoryPrimarySelection::Commit(commit)) => {
+                let path = if repo.history_state.selected_commit.is_none() {
+                    (!repo.is_bare()).then(|| repo.spec.workdir.clone())
+                } else {
+                    self.clicked_worktree
+                        .as_ref()
+                        .filter(|clicked| {
+                            clicked.repo_id == repo.id && clicked.tip.as_ref() == Some(&commit)
+                        })
+                        .map(|clicked| clicked.path.clone())
+                };
+                (path, Some(commit))
+            }
+            None => (None, None),
+        }
     }
 
     /// Remote branch tooltips date each tip from the ref metadata, which reads

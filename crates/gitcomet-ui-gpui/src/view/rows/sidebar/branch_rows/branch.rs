@@ -88,7 +88,7 @@ impl SidebarPaneView {
                 theme,
                 &ctx.lane_colors,
                 target.branch_name(),
-                ctx.selected_branch_commit_id.as_ref(),
+                ctx.selected_graph_commit.as_ref(),
             )
         });
         let branch_selected_label_color = if in_history_focus {
